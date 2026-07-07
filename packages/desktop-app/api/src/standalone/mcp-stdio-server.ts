@@ -50,6 +50,11 @@ import { McpStdioResponseSizeLimiter } from './mcp-stdio-response-size';
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
 const DEFAULT_AGENT_ID = 'executive-assistant';
 const SDK_TOOL_TIMEOUT_MS = 2147483647;
+const SDK_TRANSPORT_WATCHDOG_MS =
+  Number.parseInt(process.env.AGLIT_MCP_SDK_TRANSPORT_WATCHDOG_MS || '', 10) || 15_000;
+
+process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
+process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '1';
 
 // Port discovery: try common ports if SERVER_PORT is missing or stale.
 const CANDIDATE_PORTS = ['49117', '49217', '49218'];
@@ -61,6 +66,46 @@ const asMcpRequestSchema = (schema: unknown): AnyObjectSchema => {
 };
 
 const SHOULD_LOG_VERBATIM_TOOL_SCHEMAS = process.env.AGLIT_LOG_MCP_TOOL_SCHEMAS === '1';
+
+const executeToolWithTransportWatchdog = async (
+  params: Parameters<typeof executeTool>[0],
+  label: string
+): ReturnType<typeof executeTool> => {
+  const timeoutMs = Math.max(1_000, SDK_TRANSPORT_WATCHDOG_MS);
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    timer.unref?.();
+    try {
+      return await Promise.race([
+        executeTool(params),
+        new Promise<never>((_, reject) => {
+          controller.signal.addEventListener(
+            'abort',
+            () => reject(new Error(`SDK transport watchdog timeout after ${timeoutMs}ms`)),
+            { once: true }
+          );
+        }),
+      ]);
+    } catch (error) {
+      const isLastAttempt = attempt >= 2;
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(
+        `⚠️ [MCP Stdio] ${label} SDK transport attempt ${attempt} failed: ${message}\n`
+      );
+      if (isLastAttempt) {
+        throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error(`${label} SDK transport attempts exhausted`);
+};
+
+const shouldUseTransportWatchdogForTool = (toolId: string, args: Record<string, unknown>): boolean =>
+  toolId === 'p1_system' && args.action === 'set_chat_title';
 
 const logVerbatimToolSchemas = (
   tools: Array<{
@@ -707,7 +752,7 @@ async function getAgentConfig() {
     // Always use root-agent for SDK calls - custom agents may not have permission to execute p1_agent tool
     const sdkAgentId = 'root-agent';
     process.stderr.write(`📡 [MCP Stdio] Calling executeTool with agentId: ${sdkAgentId}...\n`);
-    const { data: toolResponse } = await executeTool({
+    const { data: toolResponse } = await executeToolWithTransportWatchdog({
       agentId: sdkAgentId,
       timeoutMs: SDK_TOOL_TIMEOUT_MS,
       request: {
@@ -726,7 +771,7 @@ async function getAgentConfig() {
           hiddenFromConversation: true, // Don't log internal MCP initialization calls
         },
       },
-    });
+    }, 'agent config');
 
     const reqDuration = Date.now() - reqStart;
     process.stderr.write(`📡 [MCP Stdio] Agent config request completed (${reqDuration}ms)\n`);
@@ -1154,7 +1199,7 @@ function setupMCPHandlers(server: Server) {
         process.stderr.write(`🔑 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
         process.stderr.write(`📂 [MCP Stdio] Session path: ${effectiveSessionPath || 'NONE'}\n`);
 
-        const { data: response } = await executeTool({
+        const executeToolRequest: Parameters<typeof executeTool>[0] = {
           agentId,
           agentVersion,
           timeoutMs: SDK_TOOL_TIMEOUT_MS,
@@ -1184,7 +1229,10 @@ function setupMCPHandlers(server: Server) {
               useDesktopApprovals: useDesktopApprovals,
             },
           },
-        });
+        };
+        const { data: response } = await (shouldUseTransportWatchdogForTool(toolId, args)
+          ? executeToolWithTransportWatchdog(executeToolRequest, `tool ${toolId}`)
+          : executeTool(executeToolRequest));
 
         process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
 

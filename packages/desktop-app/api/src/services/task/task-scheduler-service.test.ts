@@ -23,22 +23,6 @@ jest.mock('sharp', () => {
   }));
 });
 
-jest.mock('@aglit-ai/default-workspace', () => ({
-  ALL_ROOT_AGENT_EXAMPLE_PHRASES: [],
-  BASE_SYSTEM_PROMPT: '',
-  COMBINED_SYSTEM_PROMPT: '',
-  OSWORLD_BENCHMARK_PROMPTS: [],
-  OSWORLD_STATS: {},
-  ROOT_AGENT: { id: 'root-agent', name: 'Root Agent' },
-  ROOT_AGENT_EXAMPLE_PHRASES: [],
-  ROOT_AGENT_FILLER_PHRASES: [],
-  ROOT_AGENT_ID: 'root-agent',
-  ROOT_AGENT_INTRODUCTION_PHRASES: [],
-  ROOT_AGENT_QUEUED_MESSAGE_PHRASES: [],
-  ROOT_AGENT_SCENARIOS: [],
-  ROOT_AGENT_TOOLS: [],
-}));
-
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { TaskSchedulerService } =
   require('./task-scheduler-service') as typeof import('./task-scheduler-service');
@@ -209,12 +193,18 @@ const createConstructedService = (): TaskSchedulerServiceType =>
 
 describe('TaskSchedulerService polling interval', () => {
   const originalIntervalOverride = process.env.AGLIT_TASK_POLL_INTERVAL_MS;
+  const originalDisableTaskResumption = process.env.AGLIT_DISABLE_TASK_RESUMPTION;
 
   afterEach(() => {
     if (originalIntervalOverride === undefined) {
       delete process.env.AGLIT_TASK_POLL_INTERVAL_MS;
     } else {
       process.env.AGLIT_TASK_POLL_INTERVAL_MS = originalIntervalOverride;
+    }
+    if (originalDisableTaskResumption === undefined) {
+      delete process.env.AGLIT_DISABLE_TASK_RESUMPTION;
+    } else {
+      process.env.AGLIT_DISABLE_TASK_RESUMPTION = originalDisableTaskResumption;
     }
     jest.restoreAllMocks();
   });
@@ -325,6 +315,36 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
+  it('does not start scheduled tasks when task resumption is disabled', async () => {
+    process.env.AGLIT_DISABLE_TASK_RESUMPTION = '1';
+    const service = createService();
+    const now = new Date();
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const dueTask = {
+      id: 'task-disabled-scheduled',
+      name: 'Disabled scheduled task',
+      status: 'draft',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: yesterday.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([dueTask]);
+    (service as any).startTaskExecution = jest.fn();
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.toolsProviderService.executeTool).not.toHaveBeenCalled();
+  });
+
   it('loads lightweight latest run state before scheduling decisions', async () => {
     const service = createService();
     service.taskService.listTasks.mockResolvedValue([]);
@@ -333,7 +353,7 @@ describe('TaskSchedulerService polling interval', () => {
 
     expect(service.taskService.listTasks).toHaveBeenCalledWith({
       includeLatestRuns: false,
-      includeFastRunState: true,
+      includeFastRunState: false,
     });
   });
 
@@ -1193,6 +1213,7 @@ describe('TaskSchedulerService polling interval', () => {
 describe('TaskSchedulerService chat task session routing', () => {
   const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
   const originalEmailTaskTriggersEnabled = process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;
+  const originalDisableTaskResumption = process.env.AGLIT_DISABLE_TASK_RESUMPTION;
 
   afterEach(() => {
     if (originalManagedDevice === undefined) {
@@ -1204,6 +1225,11 @@ describe('TaskSchedulerService chat task session routing', () => {
       delete process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;
     } else {
       process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED = originalEmailTaskTriggersEnabled;
+    }
+    if (originalDisableTaskResumption === undefined) {
+      delete process.env.AGLIT_DISABLE_TASK_RESUMPTION;
+    } else {
+      process.env.AGLIT_DISABLE_TASK_RESUMPTION = originalDisableTaskResumption;
     }
     jest.restoreAllMocks();
   });
@@ -1267,9 +1293,10 @@ describe('TaskSchedulerService chat task session routing', () => {
       expect.objectContaining({
         action: 'send_message',
         agent_id: 'lucas',
-        message: 'Refresh personalization',
+        message: expect.stringContaining('Refresh personalization'),
         create_session_id: 'task-task-123-run-123',
         completion_mode: 'finalized',
+        enable_agent_mode: true,
       }),
       expect.objectContaining({
         sessionId: 'hidden',
@@ -2720,6 +2747,39 @@ describe('TaskSchedulerService chat task session routing', () => {
       { source: 'slack_webhook' }
     );
     expect(service.taskService.listTasks).not.toHaveBeenCalled();
+  });
+
+  it('does not start webhook tasks when task resumption is disabled', async () => {
+    process.env.AGLIT_DISABLE_TASK_RESUMPTION = '1';
+    const service = createService();
+    service.taskService.listTasks.mockResolvedValue([
+      {
+        id: 'task-disabled-webhook',
+        name: 'Disabled webhook task',
+        trigger: [{ type: 'webhook', eventType: 'slack.message_received' }],
+        sequence: {
+          tool: {
+            config: {
+              agentId: 'lucas',
+              toolId: 'p1_chat',
+              arguments: { action: 'send_message', message: 'Handle Slack' },
+            },
+          },
+        },
+      } as any,
+    ]);
+    (service as any).startTaskExecution = jest.fn();
+
+    const result = await service.triggerWebhookEvent({
+      eventType: 'slack.message_received',
+      payload: {},
+      headers: {},
+      receivedAt: new Date().toISOString(),
+    } as any);
+
+    expect(result).toEqual({ matchedTaskIds: [] });
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.toolsProviderService.executeTool).not.toHaveBeenCalled();
   });
 
   it('routes email replies directly to waiting sessions before task matching', async () => {

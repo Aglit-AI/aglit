@@ -1000,6 +1000,8 @@ trust_level = "trusted"
       // Bypass macOS XPC for SDK tool calls from the MCP process. Codex/Agle sessions
       // can otherwise hang behind local IPC and never stream an assistant response.
       AGLIT_SDK_BYPASS_XPC: '1',
+      AGLIT_SDK_ALLOW_SOCKET_FALLBACK: '1',
+      AGLIT_SDK_ALLOW_HTTP_FALLBACK: '1',
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
       // Set MCP timeouts to effectively infinite to allow long-running operations

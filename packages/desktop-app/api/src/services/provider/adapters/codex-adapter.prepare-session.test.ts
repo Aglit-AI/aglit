@@ -770,6 +770,9 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(env.CODEX_SESSION_ID).toBe('chat-test-session');
     expect(env.CODEX_SESSION_PATH).toBe(sessionPath);
+    expect(env.AGLIT_SDK_BYPASS_XPC).toBe('1');
+    expect(env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK).toBe('1');
+    expect(env.AGLIT_SDK_ALLOW_HTTP_FALLBACK).toBe('1');
     expect(env.CODEX_HOME).toContain(path.join('session', '.codex-home', '.codex'));
     expect(env.CODEX_XDG_CONFIG_DIR).toContain(
       path.join('session', '.codex-home', '.config', 'codex')

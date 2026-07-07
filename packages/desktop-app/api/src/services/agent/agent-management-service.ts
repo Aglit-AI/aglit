@@ -1193,6 +1193,11 @@ const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = [
 const ROOT_AGENT_SYSTEM_INHERITED_FIELDS = ['chatProvider', 'chatModel'] as const;
 const ROOT_AGENT_SYNC_CHECK_INTERVAL_MS = 2000;
 
+function isAutomaticSessionResumptionDisabled(): boolean {
+  const raw = process.env.AGLIT_DISABLE_TASK_RESUMPTION?.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}
+
 // Cache for resolved agent configs to avoid redundant hydration
 // during session init → stream request sequence (30 second TTL)
 const AGENT_CONFIG_CACHE_TTL_MS = 30000;
@@ -6250,6 +6255,7 @@ try {
           toolId: resolvedToolIdForMetadata,
           hiddenFromConversation: hideToolExecutionFromConversation,
           metadata: {
+            ..._meta,
             hiddenFromConversation: hideToolExecutionFromConversation,
           },
           source: typeof _meta?.source === 'string' ? _meta.source : undefined,
@@ -11462,6 +11468,9 @@ try {
     sseResponse?: Response | null;
   }): boolean {
     const { sessionPath, providerActive, sseResponse } = options;
+    if (isAutomaticSessionResumptionDisabled()) {
+      return false;
+    }
     if (!sessionPath) {
       return false;
     }
@@ -11482,6 +11491,15 @@ try {
     toolResult: CallToolResult;
   }): Promise<void> {
     const { agentId, sessionId, sessionPath, toolName, toolResult } = options;
+
+    if (isAutomaticSessionResumptionDisabled()) {
+      verboseLog('⏸️ [AgentManagementService] Deferred tool resume disabled', {
+        agentId,
+        sessionId,
+        toolName,
+      });
+      return;
+    }
 
     if (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId)) {
       verboseLog(
@@ -11529,6 +11547,13 @@ try {
 
   private async maybeResumeDeferredAutoContinue(sessionId: string | undefined): Promise<void> {
     if (!sessionId) {
+      return;
+    }
+    if (isAutomaticSessionResumptionDisabled()) {
+      this.deferredAutoContinueRequests.delete(sessionId);
+      verboseLog('⏸️ [AgentManagementService] Deferred auto-continue disabled', {
+        sessionId,
+      });
       return;
     }
     if (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId)) {
@@ -11593,6 +11618,16 @@ try {
     reason?: string;
   }): Promise<void> {
     const { agentId, sessionId, sessionPath, reason } = options;
+
+    if (isAutomaticSessionResumptionDisabled()) {
+      this.deferredAutoContinueRequests.delete(sessionId);
+      verboseLog('⏸️ [AgentManagementService] Missing-finalize auto-continue disabled', {
+        agentId,
+        sessionId,
+        reason,
+      });
+      return;
+    }
 
     if (!sessionPath) {
       console.warn(
@@ -11688,6 +11723,12 @@ try {
     resumeMessage: string;
   }): Promise<void> {
     const { agentId, sessionId, sessionPath, resumeMessage } = options;
+    if (isAutomaticSessionResumptionDisabled()) {
+      console.warn(
+        `⏸️ [AgentManagementService] Automatic session resumption disabled; not spawning provider for ${sessionId}`
+      );
+      return;
+    }
 
     const { provider, model } = this.resolveProviderAndModelForSession(sessionPath);
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';

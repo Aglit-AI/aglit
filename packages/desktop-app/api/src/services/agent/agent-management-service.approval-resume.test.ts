@@ -20,6 +20,17 @@ import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 import type { PendingApprovalEntry } from './paused-tool-service';
 
 describe('AgentManagementService approval resume handling', () => {
+  const originalDisableTaskResumption = process.env.AGLIT_DISABLE_TASK_RESUMPTION;
+
+  afterEach(() => {
+    if (originalDisableTaskResumption === undefined) {
+      delete process.env.AGLIT_DISABLE_TASK_RESUMPTION;
+    } else {
+      process.env.AGLIT_DISABLE_TASK_RESUMPTION = originalDisableTaskResumption;
+    }
+    jest.restoreAllMocks();
+  });
+
   it('resumes approved background tool executions when no live SSE response exists', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
@@ -129,5 +140,72 @@ describe('AgentManagementService approval resume handling', () => {
         toolName: 'p1_memory',
       })
     );
+  });
+
+  it('does not resume approved background tool executions when task resumption is disabled', async () => {
+    process.env.AGLIT_DISABLE_TASK_RESUMPTION = '1';
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const triggerSessionResumeSpy = jest
+      .spyOn(service, 'triggerSessionResume')
+      .mockResolvedValue(undefined);
+    jest.spyOn(service, 'isSessionProviderActive').mockReturnValue(false);
+    jest.spyOn(service, 'logToolExecution').mockResolvedValue(undefined);
+
+    const pendingEntry: PendingApprovalEntry = {
+      id: 'approval-resume-disabled',
+      agentId: 'root-agent',
+      toolName: 'p1_memory',
+      presentation: {
+        resolvedToolId: 'p1_memory',
+        displayName: 'Memory',
+      },
+      arguments: {
+        action: 'search',
+        query: 'disabled approval resume',
+      },
+      sessionId: 'task-approval-resume-disabled',
+      sessionPath: '/tmp/task-approval-resume-disabled',
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+      message: 'Reading the workspace after approval with resumption disabled',
+    };
+
+    service.toolApprovalService.registerPendingApproval(pendingEntry);
+
+    const result = await service.approvePendingTool('root-agent', pendingEntry.id);
+
+    expect(result.content?.[0]?.type).toBe('text');
+    expect(result.content?.[0]?.text).toContain('Tool execution started in background');
+
+    await new Promise(resolve => setTimeout(resolve, 25));
+
+    expect(triggerSessionResumeSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not send or retain missing-finalize auto-continue requests when disabled', async () => {
+    process.env.AGLIT_DISABLE_TASK_RESUMPTION = '1';
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const sendSessionResumeRequestSpy = jest
+      .spyOn(service, 'sendSessionResumeRequest')
+      .mockResolvedValue(undefined);
+    service.deferredAutoContinueRequests.set('missing-finalize-disabled', {
+      agentId: 'root-agent',
+      sessionId: 'missing-finalize-disabled',
+      sessionPath: '/tmp/missing-finalize-disabled',
+      resumeMessage: 'resume',
+    });
+
+    await service.autoContinueSessionAfterMissingFinalize({
+      agentId: 'root-agent',
+      sessionId: 'missing-finalize-disabled',
+      sessionPath: '/tmp/missing-finalize-disabled',
+      reason: 'provider exited',
+    });
+
+    expect(sendSessionResumeRequestSpy).not.toHaveBeenCalled();
+    expect(service.deferredAutoContinueRequests.has('missing-finalize-disabled')).toBe(false);
   });
 });

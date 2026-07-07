@@ -74,16 +74,10 @@ const resolveXpcServiceName = (): string =>
 
 const isXpcOnly = (): boolean => {
   const override = process.env.AGLIT_SDK_XPC_ONLY?.trim();
-  if (override === '0') {
-    return false;
-  }
   if (override === '1') {
     return process.platform === 'darwin';
   }
-  if (process.env.NODE_ENV !== 'production') {
-    return false;
-  }
-  return process.platform === 'darwin';
+  return false;
 };
 
 const ensureIpcDir = (dirPath: string): void => {

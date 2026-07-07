@@ -133,6 +133,24 @@ import {
 const DEFAULT_PROVIDER_IDLE_TIMEOUT_MS = 90_000;
 const TASK_PROVIDER_IDLE_TIMEOUT_MS = 15 * 60_000;
 
+function isAutomaticSessionResumptionDisabled(): boolean {
+  const raw = process.env.AGLIT_DISABLE_TASK_RESUMPTION?.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}
+
+function resumeProviderSession(
+  sessionId: string,
+  message?: string
+): ReturnType<typeof resumePausedSession> {
+  if (isAutomaticSessionResumptionDisabled()) {
+    console.warn(
+      `⏸️ [ProviderInvocationRouter] Automatic session resumption disabled; not resuming ${sessionId}`
+    );
+    return { resumed: false } as ReturnType<typeof resumePausedSession>;
+  }
+  return resumePausedSession(sessionId, message);
+}
+
 function hasUnresolvedSessionTodos(sessionPath: string): boolean {
   try {
     const todoPath = path.join(sessionPath, 'todo-list.json');
@@ -2170,6 +2188,49 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         suppressUserMessageLog !== true &&
         !hiddenInvocation &&
         !isRecoverySession;
+      const isAutomaticResumeRequest =
+        !isExplicitUserFollowUp &&
+        (hiddenInvocation ||
+          suppressUserMessageLog === true ||
+          isRecoverySession ||
+          isPrewarmInvocation ||
+          reconnect === true);
+
+      if (isAutomaticSessionResumptionDisabled() && isAutomaticResumeRequest) {
+        console.warn(
+          `⏸️ [ProviderInvocationRouter] Blocking automatic provider spawn while task resumption is disabled`,
+          {
+            agentId,
+            sessionId,
+            hiddenInvocation,
+            suppressUserMessageLog,
+            isRecoverySession,
+            isPrewarmInvocation,
+            reconnect,
+          }
+        );
+        if (!res.headersSent) {
+          res.setHeader('Content-Type', 'text/event-stream');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Connection', 'keep-alive');
+        }
+        if (!res.writableEnded) {
+          res.write(
+            `data: ${JSON.stringify({
+              type: 'session_stop',
+              status: 'stopped',
+              reason: 'task_resumption_disabled',
+              message:
+                'Automatic session resumption is disabled. Send a new user message to continue.',
+              sessionId,
+              agentId,
+              timestamp: new Date().toISOString(),
+            })}\n\n`
+          );
+          res.end();
+        }
+        return;
+      }
 
       if (sessionId && wasSessionUserCancelled(sessionId)) {
         if (isExplicitUserFollowUp) {
@@ -2726,7 +2787,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             verboseLog(
               `âœ… [ProviderInvocationRouter] Prewarmed session ${sessionId} received message, reconnecting`
             );
-            const resumeResult = resumePausedSession(sessionId);
+            const resumeResult = resumeProviderSession(sessionId);
             if (resumeResult.resumed) {
               verboseLog(
                 `âœ… [ProviderInvocationRouter] Resumed paused prewarm session ${sessionId} before reconnect`
@@ -2756,7 +2817,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       if (sessionId && query) {
         const trimmedQuery = String(query).trim();
         if (trimmedQuery) {
-          const resumeResult = resumePausedSession(sessionId, trimmedQuery);
+          const resumeResult = resumeProviderSession(sessionId, trimmedQuery);
           if (resumeResult.resumed) {
             try {
               const sessionPath = resolveSessionPath(storageManager, { sessionId });

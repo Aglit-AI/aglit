@@ -1098,6 +1098,22 @@ function isEmailRelayFinalResponseMissing(result: unknown): boolean {
   );
 }
 
+function isTaskResumptionDisabled(): boolean {
+  const raw = process.env.AGLIT_DISABLE_TASK_RESUMPTION?.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}
+
+function resumeTaskSession(
+  sessionId: string,
+  query?: string
+): ReturnType<typeof resumePausedSession> {
+  if (isTaskResumptionDisabled()) {
+    console.warn(`⏸️ [TaskScheduler] Task resumption disabled; not resuming session ${sessionId}`);
+    return { resumed: false, reason: 'disabled_by_env' } as ReturnType<typeof resumePausedSession>;
+  }
+  return resumePausedSession(sessionId, query);
+}
+
 @singleton()
 export class TaskSchedulerService {
   private readonly intervalMs: number;
@@ -1290,7 +1306,7 @@ export class TaskSchedulerService {
         toolExecutionId: resolution.toolExecutionId,
         error: resolution.error,
       });
-      resumePausedSession(trimmedSessionId);
+      resumeTaskSession(trimmedSessionId);
       return true;
     } catch (error) {
       appendEmailApprovalDebugLog('resolveEmailApprovalReply.error', {
@@ -1357,6 +1373,13 @@ export class TaskSchedulerService {
   }
 
   private runEmailTriggersIfIdle(tasks: Task[]): void {
+    if (isTaskResumptionDisabled()) {
+      appendTaskSchedulerDebugLog('email_triggers.skipped', {
+        reason: 'task_resumption_disabled',
+        taskCount: tasks.length,
+      });
+      return;
+    }
     if (this.emailTriggerTickInFlight) {
       return;
     }
@@ -1793,16 +1816,24 @@ export class TaskSchedulerService {
 
     if (this.pendingUserMessageService.hasWaiter(mappedSessionId)) {
       this.pendingUserMessageService.queue(mappedSessionId, inbound.text, { source });
-      resumePausedSession(mappedSessionId);
+      resumeTaskSession(mappedSessionId);
       return true;
     }
 
     const agentId = sessionAgentId ?? taskAgentId;
     if (!agentId) {
       this.pendingUserMessageService.queue(mappedSessionId, inbound.text, { source });
-      resumePausedSession(mappedSessionId);
+      resumeTaskSession(mappedSessionId);
       console.warn(
         `⚠️ [TaskScheduler] Routed mapped email ${inbound.messageId} to pending queue for ${mappedSessionId}; session agent could not be resolved`
+      );
+      return true;
+    }
+
+    if (isTaskResumptionDisabled()) {
+      this.pendingUserMessageService.queue(mappedSessionId, inbound.text, { source });
+      console.warn(
+        `⏸️ [TaskScheduler] Task resumption disabled; queued mapped email ${inbound.messageId} for ${mappedSessionId} without resuming`
       );
       return true;
     }
@@ -1828,7 +1859,7 @@ export class TaskSchedulerService {
       );
     } catch (error) {
       this.pendingUserMessageService.queue(mappedSessionId, inbound.text, { source });
-      resumePausedSession(mappedSessionId);
+      resumeTaskSession(mappedSessionId);
       console.warn(
         `⚠️ [TaskScheduler] Failed p1_chat follow-up for mapped email ${inbound.messageId}; queued pending message for ${mappedSessionId}:`,
         error
@@ -1872,11 +1903,11 @@ export class TaskSchedulerService {
           this.pendingUserMessageService.queue(mappedSessionId, slackInbound.text, {
             source: 'slack_webhook',
           });
-          resumePausedSession(mappedSessionId);
+          resumeTaskSession(mappedSessionId);
           return { matchedTaskIds: [] };
         }
 
-        const resumeResult = resumePausedSession(mappedSessionId);
+        const resumeResult = resumeTaskSession(mappedSessionId);
         if (resumeResult.resumed) {
           this.pendingUserMessageService.queue(mappedSessionId, slackInbound.text, {
             source: 'slack_webhook',
@@ -1911,7 +1942,7 @@ export class TaskSchedulerService {
     try {
       tasks = await this.taskService.listTasks({
         includeLatestRuns: false,
-        includeFastRunState: true,
+        includeFastRunState: false,
       });
     } catch (error) {
       console.error('❌ [TaskScheduler] Failed to list tasks for webhook:', error);
@@ -1921,6 +1952,15 @@ export class TaskSchedulerService {
     const matchingTasks = tasks.filter(
       task => !isTaskSchedulingDisabled(task) && matchesWebhookTrigger(task.trigger, event)
     );
+
+    if (isTaskResumptionDisabled() && matchingTasks.length > 0) {
+      appendTaskSchedulerDebugLog('webhook_tasks.skipped', {
+        reason: 'task_resumption_disabled',
+        eventType: event.eventType,
+        matchedTaskIds: matchingTasks.map(task => task.id),
+      });
+      return { matchedTaskIds: [] };
+    }
 
     const matchedTaskIds: string[] = [];
     let startedEmailRunCount = 0;
@@ -2226,7 +2266,7 @@ export class TaskSchedulerService {
       appendTaskSchedulerDebugLog('tick.list_tasks.start');
       tasks = await this.taskService.listTasks({
         includeLatestRuns: false,
-        includeFastRunState: true,
+        includeFastRunState: false,
       });
       appendTaskSchedulerDebugLog('tick.list_tasks.end', { taskCount: tasks.length });
     } catch (error) {
@@ -2326,6 +2366,11 @@ export class TaskSchedulerService {
         nextRunAt: nextRun.toISOString(),
         reason: 'due',
       });
+
+      if (isTaskResumptionDisabled()) {
+        dueCandidates[dueCandidates.length - 1].reason = 'task_resumption_disabled';
+        continue;
+      }
 
       const activeScheduledRunCount = this.getActiveRunCount() + scheduledStartsReservedThisTick;
       if (
@@ -2521,6 +2566,15 @@ export class TaskSchedulerService {
     const startedAt = new Date();
     const runId = randomUUID();
     const triggerSource = options?.triggerSource ?? 'time';
+    if (
+      isTaskResumptionDisabled() &&
+      triggerSource !== 'manual' &&
+      triggerSource !== 'scenario'
+    ) {
+      throw new Error(
+        `Automatic task execution is disabled by AGLIT_DISABLE_TASK_RESUMPTION for task ${task.id}`
+      );
+    }
     const persistedTask = (await this.taskService.getTask(task.id).catch(() => null)) ?? task;
     const latestRun = await this.getLatestTaskRun(task.id);
     const shouldUseFreshRunSession =
@@ -4196,6 +4250,7 @@ export class TaskSchedulerService {
     if (
       isChatSendMessage &&
       isAwaitFinalMessageRequested(toolArgs) &&
+      !isTaskResumptionDisabled() &&
       !isToolError(result) &&
       isAwaitFinalMessageBlockedByUnresolvedTodos(result)
     ) {

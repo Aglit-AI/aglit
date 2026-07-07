@@ -205,7 +205,10 @@ const isMacOs = process.platform === 'darwin';
 
 const shouldBypassHelper = (): boolean => {
   const raw = `${process.env.AGLIT_SDK_BYPASS_XPC ?? ''}`.trim().toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'yes';
+  if (raw === '0' || raw === 'false' || raw === 'no') {
+    return false;
+  }
+  return true;
 };
 
 const shouldForceHelper = (): boolean => {
@@ -392,9 +395,12 @@ class PersistentHelper {
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
+        const error = new Error(`Persistent helper timeout after ${timeoutMs}ms`);
         this.pendingRequests.delete(requestId);
-        reject(new Error(`Persistent helper timeout after ${timeoutMs}ms`));
+        reject(error);
+        this.cleanup(error);
       }, timeoutMs);
+      timer.unref?.();
 
       this.pendingRequests.set(requestId, { resolve, reject, timer });
 
@@ -599,13 +605,18 @@ const shouldLogIpc = (): boolean => {
 
 const allowSocketFallback = (): boolean => {
   const raw = `${process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK ?? ''}`.trim().toLowerCase();
-  if (raw === '1' || raw === 'true' || raw === 'yes') {
-    return true;
-  }
-  if (isMacOs) {
+  if (raw === '0' || raw === 'false' || raw === 'no') {
     return false;
   }
-  return process.env.NODE_ENV === 'development';
+  return true;
+};
+
+const allowHttpFallback = (): boolean => {
+  const raw = `${process.env.AGLIT_SDK_ALLOW_HTTP_FALLBACK ?? ''}`.trim().toLowerCase();
+  if (raw === '0' || raw === 'false' || raw === 'no') {
+    return false;
+  }
+  return true;
 };
 
 const SOCKET_RETRYABLE_PATTERNS = [
@@ -622,6 +633,108 @@ const SOCKET_RETRY_DELAYS_MS = [150, 350, 700];
 
 const shouldRetrySocket = (message: string): boolean =>
   SOCKET_RETRYABLE_PATTERNS.some(pattern => pattern.test(message));
+
+const isTransportFailure = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    shouldRetrySocket(message) ||
+    isHelperMissingError(error) ||
+    isSocketPermissionError(error) ||
+    /Local SDK IPC endpoint missing/i.test(message) ||
+    /Local SDK IPC token missing/i.test(message) ||
+    /Local SDK IPC helper/i.test(message)
+  );
+};
+
+const normalizeHttpBaseUrl = (raw: string): string | null => {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return null;
+    }
+    const hostname = url.hostname.toLowerCase();
+    const isLocal =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname === '[::1]';
+    if (!isLocal && process.env.AGLIT_SDK_ALLOW_NONLOCAL_HTTP_FALLBACK !== '1') {
+      return null;
+    }
+    return url.toString().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+};
+
+const resolveHttpFallbackBaseUrls = (): string[] => {
+  const urls: string[] = [];
+  const add = (raw: string | undefined) => {
+    if (!raw) {
+      return;
+    }
+    const normalized = normalizeHttpBaseUrl(raw);
+    if (normalized && !urls.includes(normalized)) {
+      urls.push(normalized);
+    }
+  };
+
+  add(process.env.AGLIT_SDK_HTTP_BASE_URL);
+  const explicitPort = process.env.SERVER_PORT || process.env.PORT;
+  if (explicitPort && /^\d+$/.test(explicitPort.trim())) {
+    add(`http://localhost:${explicitPort.trim()}`);
+  }
+  for (const port of ['49117', '49217', '49218']) {
+    add(`http://localhost:${port}`);
+  }
+  return urls;
+};
+
+const callLocalHttpFallback = async (
+  request: IpcEnvelope['request'],
+  timeoutMs: number
+): Promise<unknown> => {
+  const baseUrls = resolveHttpFallbackBaseUrls();
+  if (baseUrls.length === 0) {
+    throw new Error('Local SDK HTTP fallback has no candidate base URLs.');
+  }
+
+  let lastError: unknown;
+  for (const baseUrl of baseUrls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    timer.unref?.();
+    try {
+      const response = await fetch(`${baseUrl}${request.path}`, {
+        method: request.method,
+        headers: {
+          'content-type': 'application/json',
+          ...(request.headers ?? {}),
+        },
+        body: request.body === undefined ? undefined : JSON.stringify(request.body),
+        signal: controller.signal,
+      });
+      const text = await response.text();
+      const parsed = text ? JSON.parse(text) : null;
+      if (!response.ok) {
+        throw new Error(
+          `Local SDK HTTP fallback failed with HTTP ${response.status}: ${
+            typeof parsed?.message === 'string' ? parsed.message : text
+          }`
+        );
+      }
+      return parsed;
+    } catch (error) {
+      lastError = error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Local SDK HTTP fallback failed: ${String(lastError)}`);
+};
 
 const isSocketPermissionError = (error: unknown): boolean => {
   const message =
@@ -917,6 +1030,9 @@ export async function callLocalSdkIpc(
     try {
       return await callViaHelper(request, configPath, timeoutMs);
     } catch (error) {
+      if (allowHttpFallback() && isTransportFailure(error)) {
+        return await callLocalHttpFallback(request, timeoutMs);
+      }
       if (!allowSocketFallback() || !isHelperMissingError(error)) {
         throw error;
       }
@@ -928,11 +1044,13 @@ export async function callLocalSdkIpc(
       : crypto.randomBytes(16).toString('hex');
   const payload: IpcEnvelope = { id: requestId, request };
   const maxSocketAttempts = SOCKET_RETRY_DELAYS_MS.length + 1;
+  let lastTransportError: unknown;
   for (let attempt = 1; attempt <= maxSocketAttempts; attempt += 1) {
     const connection = getConnection(configPath);
     try {
       return await connection.send(payload, timeoutMs);
     } catch (error) {
+      lastTransportError = error;
       // Some sandboxed environments (including automated test runners) cannot connect to the unix socket
       // directly (EPERM). If an XPC helper is available, fall back to it on macOS.
       if (isMacOs && helperAvailable && isSocketPermissionError(error) && !shouldBypassHelper()) {
@@ -942,12 +1060,19 @@ export async function callLocalSdkIpc(
       const message = error instanceof Error ? error.message : String(error);
       const canRetry = shouldRetrySocket(message) && attempt < maxSocketAttempts;
       if (!canRetry) {
+        if (allowHttpFallback() && isTransportFailure(error)) {
+          return await callLocalHttpFallback(request, timeoutMs);
+        }
         throw error;
       }
 
       resetConnection(configPath);
       await delay(SOCKET_RETRY_DELAYS_MS[attempt - 1] ?? SOCKET_RETRY_DELAYS_MS.at(-1) ?? 300);
     }
+  }
+
+  if (allowHttpFallback() && isTransportFailure(lastTransportError)) {
+    return await callLocalHttpFallback(request, timeoutMs);
   }
 
   throw new Error('Local SDK IPC retry attempts exhausted.');
