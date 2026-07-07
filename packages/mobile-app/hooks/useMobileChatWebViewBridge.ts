@@ -61,6 +61,9 @@ export function useMobileChatWebViewBridge(props: any) {
   const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
   const mobileDesktopStreamFullscreenRef = useRef<boolean | null>(null);
   const mobileDesktopStreamOrientationEnforcedAtRef = useRef(0);
+  const mobileDesktopStreamOrientationRetryTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>(
+    []
+  );
   const closeActiveView =
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
   const closeForFatalAuthFailure = isRemoteSurface ? () => {} : closeActiveView;
@@ -143,6 +146,15 @@ export function useMobileChatWebViewBridge(props: any) {
   useEffect(() => {
     runtimeErrorRecoveryKeyRef.current = null;
   }, [renderedChatTargetKey]);
+
+  useEffect(() => {
+    return () => {
+      mobileDesktopStreamOrientationRetryTimeoutsRef.current.forEach(timeoutId =>
+        clearTimeout(timeoutId)
+      );
+      mobileDesktopStreamOrientationRetryTimeoutsRef.current = [];
+    };
+  }, []);
 
   const recoverFromWebViewRuntimeFailure = useCallback(
     (kind: string, detail: unknown, sourceIsRemoteSurface = isRemoteSurface) => {
@@ -271,24 +283,36 @@ export function useMobileChatWebViewBridge(props: any) {
         }
         mobileDesktopStreamFullscreenRef.current = fullscreen;
         mobileDesktopStreamOrientationEnforcedAtRef.current = now;
-        try {
-          if (fullscreen) {
-            await OrientationLockModule?.lockLandscape();
-          } else if (OrientationLockModule?.unlockAll) {
-            await OrientationLockModule.unlockAll();
-          } else {
-            await OrientationLockModule?.lockPortrait?.();
+        mobileDesktopStreamOrientationRetryTimeoutsRef.current.forEach(timeoutId =>
+          clearTimeout(timeoutId)
+        );
+        mobileDesktopStreamOrientationRetryTimeoutsRef.current = [];
+        const applyDesktopStreamOrientation = async (source: string) => {
+          try {
+            if (fullscreen) {
+              await OrientationLockModule?.lockLandscape();
+            } else if (OrientationLockModule?.unlockAll) {
+              await OrientationLockModule.unlockAll();
+            } else {
+              await OrientationLockModule?.lockPortrait?.();
+            }
+          } catch (error) {
+            console.warn('[mobile orientation] Failed to apply desktop stream orientation', {
+              active,
+              fullscreen,
+              source,
+              error,
+            });
           }
-        } catch (error) {
-          console.warn('[mobile orientation] Failed to apply desktop stream orientation', {
-            active,
-            fullscreen,
-            error,
-          });
-        }
+        };
+        await applyDesktopStreamOrientation('state-message');
         if (typeof onMobileDesktopStreamStateChange === 'function') {
           [100, 350, 900, 1600].forEach(delayMs => {
-            setTimeout(() => onMobileDesktopStreamStateChange(fullscreen), delayMs);
+            const timeoutId = setTimeout(() => {
+              void applyDesktopStreamOrientation(`retry-${delayMs}`);
+              onMobileDesktopStreamStateChange(fullscreen);
+            }, delayMs);
+            mobileDesktopStreamOrientationRetryTimeoutsRef.current.push(timeoutId);
           });
         }
         return;
