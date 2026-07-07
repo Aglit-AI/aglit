@@ -5,8 +5,6 @@ module.exports = {
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
     '^@api/(.*)$': '<rootDir>/src/$1',
-    '^@aglit-ai/default-workspace$': '<rootDir>/../../default-workspace/src/index.ts',
-    '^@aglit-ai/default-workspace/(.*)$': '<rootDir>/../../default-workspace/src/$1',
     '^(\\.{1,2}/.*)\\.js$': '$1',
   },
   // Transform ESM packages (like @aglit-ai/types) to CommonJS for Jest

@@ -49,7 +49,7 @@ describe('sessionStreamingStore', () => {
         }
         postMessage() {}
         close() {}
-      } as typeof BroadcastChannel;
+      } as unknown as typeof BroadcastChannel;
     }
 
     ({ useSessionStreamingStore } = await import('./sessionStreamingStore'));
@@ -81,6 +81,13 @@ describe('sessionStreamingStore', () => {
         sessionId,
         tool: {
           name: 'p1_desktop',
+          presentation: {
+            resolvedToolId: 'p1_desktop',
+            displayName: 'Desktop',
+            actionLabel: 'View',
+            appIcon: null,
+            appId: null,
+          },
           arguments: {},
         },
       },
@@ -154,7 +161,7 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
   });
 
-  it('keeps awaiting-user-message sessions active through stale inactive snapshots', () => {
+  it('preserves awaiting-user-message state without treating it as run-active', () => {
     const sessionId = 'session-awaiting-user';
     const now = Date.now();
 
@@ -179,13 +186,13 @@ describe('sessionStreamingStore', () => {
 
     const current = useSessionStreamingStore.getState().activeSessions[sessionId];
     expect(current.awaitingUserMessage).toBe(true);
-    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
     expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(
-      true
+      false
     );
   });
 
-  it('does not treat status-only sessions as active', () => {
+  it('treats backend status-active sessions as active before stream or tool flags arrive', () => {
     const sessionId = 'session-status-only';
     const now = Date.now();
 
@@ -198,6 +205,29 @@ describe('sessionStreamingStore', () => {
         isStreaming: false,
         hasPendingApproval: false,
         pausedAction: null,
+      },
+    });
+
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(
+      true
+    );
+  });
+
+  it('does not treat prewarmed status-active sessions as active', () => {
+    const sessionId = 'session-prewarm';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: {
+        startedAt: now - 10_000,
+        lastActivity: now - 1000,
+        streamId: 'stream-prewarm',
+        status: 'active',
+        isStreaming: false,
+        hasPendingApproval: false,
+        pausedAction: null,
+        prewarm: true,
       },
     });
 

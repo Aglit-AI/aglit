@@ -6955,7 +6955,19 @@ const allowMultipleInstances = parseBoolEnv(
   process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES,
   allowMultipleInstancesDefault
 );
-const isSupervisedRuntimeGeneration = process.env.AGLIT_SUPERVISED_GENERATION === '1';
+const isSupervisedRuntimeGeneration =
+  process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
+  !!(process.env.AGLIT_DEPLOY_GENERATION_ID || '').trim() ||
+  process.argv.includes('--aglit-supervised-generation');
+if (isElectronContext && app?.isPackaged) {
+  console.log('[Startup] Single-instance policy', {
+    allowMultipleInstances,
+    deployGenerationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
+    electronUserDataPath: process.env.AGLIT_ELECTRON_USER_DATA_PATH || null,
+    isSupervisedRuntimeGeneration,
+    runtimeChannel: runtimeChannelForSingleInstance || null,
+  });
+}
 const shouldRunRuntimeSupervisor =
   !isSupervisedRuntimeGeneration &&
   (process.argv.includes('--aglit-runtime-supervisor') ||
@@ -6998,6 +7010,7 @@ const shouldEnforceSingleInstance =
   app.isPackaged &&
   !isDevModeEarly() &&
   !allowMultipleInstances &&
+  !isSupervisedRuntimeGeneration &&
   !shouldRunRuntimeSupervisor;
 const hasSingleInstanceLock = shouldEnforceSingleInstance ? app.requestSingleInstanceLock() : true;
 if (shouldEnforceSingleInstance && !hasSingleInstanceLock) {

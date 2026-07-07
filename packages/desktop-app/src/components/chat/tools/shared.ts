@@ -23,6 +23,7 @@ export interface ToolResponseProps {
   /** Typed metadata from execution._meta - contains structured output from tool execution */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   _meta?: Record<string, any>;
+  sessionId?: string | null;
 }
 
 /**
@@ -91,7 +92,7 @@ export function normalizeTerminalOutput(output: string): string {
 
   // Terminal tool responses append history/debug helper text for auditability.
   // Keep that out of the compact chat preview so users see the actual command output.
-  normalized = normalized.replace(/\n?\*\*Explore Terminal History\*\*[\s\S]*$/u, '');
+  normalized = normalized.replace(/\n?\*\*Explore Terminal History\*\*[\s\S]*$/iu, '');
 
   return normalized.trimEnd();
 }

@@ -82,9 +82,6 @@ module.exports = {
     '^@api/(.*)$': '<rootDir>/packages/desktop-app/api/src/$1',
     '^electron/(.*)$': '<rootDir>/packages/desktop-app/electron/$1',
     '^tests/(.*)$': '<rootDir>/packages/desktop-app/src/testing/$1',
-    '^@aglit-ai/default-workspace$': '<rootDir>/packages/default-workspace/src/index.ts',
-    '^@aglit-ai/default-workspace/agents/root-agent$':
-      '<rootDir>/packages/desktop-app/src/testing/mocks/root-agent.ts',
     '^mime$': '<rootDir>/packages/desktop-app/src/testing/mocks/mime.ts',
     '^react-i18next$': '<rootDir>/packages/desktop-app/src/testing/mocks/react-i18next.ts',
     '^react-markdown$': '<rootDir>/packages/desktop-app/src/testing/mocks/react-markdown.tsx',

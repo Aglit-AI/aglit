@@ -6,7 +6,7 @@ import type { FileFrame } from '@aglit-ai/types';
 import { FileText, Files, Minus, Plus } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
-import { FilePreviewSurface } from '../shared/FilePreviewSurface';
+import { FilePreviewSurface, inferPreviewKind } from '../shared/FilePreviewSurface';
 import { CodePreview } from './CodePreview';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -255,6 +255,15 @@ function SessionFileActivityDiffSection({
   const sourceUrl = buildPreviewSourceUrl(event, item);
   const previewContent = getPreviewContent(item.latestFrame ?? null);
   const preferSourcePreview = shouldPreferSourcePreview(item);
+  const sourcePreviewKind = sourceUrl
+    ? inferPreviewKind(item.filePath, item.mimeType ?? undefined)
+    : 'unknown';
+  const hasSourcePreview =
+    Boolean(sourceUrl) && sourcePreviewKind !== 'unknown' && sourcePreviewKind !== 'model3d';
+
+  if (!item.diff && !(previewContent && !preferSourcePreview) && !hasSourcePreview) {
+    return null;
+  }
 
   return (
     <article className="overflow-hidden rounded-lg border border-black/10 bg-white/55">
@@ -308,18 +317,14 @@ function SessionFileActivityDiffSection({
             showLineNumbers
             textSize="sm"
           />
-        ) : sourceUrl ? (
+        ) : hasSourcePreview ? (
           <FilePreviewSurface
             filePath={item.filePath}
             sourceUrl={sourceUrl}
             mimeType={item.mimeType ?? undefined}
             maxHeightClassName="min-h-[260px] max-h-[min(56vh,520px)]"
           />
-        ) : (
-          <div className="flex h-24 items-center justify-center text-xs text-black/55">
-            Preview unavailable
-          </div>
-        )}
+        ) : null}
       </div>
     </article>
   );

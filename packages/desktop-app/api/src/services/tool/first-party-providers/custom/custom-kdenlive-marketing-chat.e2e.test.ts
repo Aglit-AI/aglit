@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { TestHarness } from '@aglit-ai/testing';
-import { ROOT_AGENT_EXAMPLE_PHRASES } from '@aglit-ai/default-workspace';
+import { ROOT_AGENT_EXAMPLE_PHRASES } from '../../../../../../../../default-workspace/src/agents/root-agent';
 
 const harness = new TestHarness();
 

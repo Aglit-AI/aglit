@@ -185,6 +185,26 @@ const debugSessionStreamingStore = (
   console.debug(`[SessionStreamingStore] ${source}`, payload);
 };
 
+const INACTIVE_AWAITING_SYSTEM_ACTIONS = new Set([
+  'reply_to_user',
+  'respond_to_user',
+  'request_clarification',
+]);
+
+const isInactiveAwaitingUserAction = (pausedAction: SessionPausedAction | null | undefined) => {
+  const tool = pausedAction?.tool;
+  if (!tool || tool.name !== 'p1_system') {
+    return false;
+  }
+  const args = tool.arguments;
+  const action = typeof args?.action === 'string' ? args.action : null;
+  const hasFinalMessage = typeof args?.finalMessage === 'string' && args.finalMessage.length > 0;
+  return Boolean(
+    (action && INACTIVE_AWAITING_SYSTEM_ACTIONS.has(action)) ||
+      (!action && hasFinalMessage)
+  );
+};
+
 export const deriveSessionActivityState = (
   entry: ActiveSessionEntry | undefined,
   options?: { optimisticRunActive?: boolean }
@@ -192,14 +212,23 @@ export const deriveSessionActivityState = (
   const isStopped = entry?.status === 'stopped';
   const isEnded = entry?.status === 'ended';
   const canShowRunControls = options?.optimisticRunActive === true || (!isStopped && !isEnded);
+  const hasInactiveAwaitingUserState =
+    entry?.awaitingUserMessage === true &&
+    entry?.isStreaming !== true &&
+    entry?.hasPendingApproval !== true &&
+    (entry.pausedAction == null || isInactiveAwaitingUserAction(entry.pausedAction));
+  const hasActiveStatus =
+    entry?.status === 'active' && entry?.prewarm !== true && !hasInactiveAwaitingUserState;
+  const hasActivePausedAction =
+    entry?.pausedAction != null && !isInactiveAwaitingUserAction(entry.pausedAction);
   const isRunActive =
     canShowRunControls &&
     Boolean(
         options?.optimisticRunActive === true ||
+        hasActiveStatus ||
         entry?.isStreaming === true ||
         entry?.hasPendingApproval === true ||
-        entry?.awaitingUserMessage === true ||
-        entry?.pausedAction != null
+        hasActivePausedAction
     );
 
   return {
@@ -246,6 +275,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
       if (
+        (session?.status === 'active' && session?.prewarm !== true) ||
         session?.messageStreamActive ||
         session?.toolExecutionActive ||
         session?.hasPendingApproval
@@ -262,7 +292,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       }
       const session = sseSubscriptionManager.getSession(sessionId);
       const managerRunActive = Boolean(
-        session?.messageStreamActive || session?.toolExecutionActive || session?.hasPendingApproval
+        (session?.status === 'active' && session?.prewarm !== true) ||
+          session?.messageStreamActive ||
+          session?.toolExecutionActive ||
+          session?.hasPendingApproval
       );
       return deriveSessionActivityState(undefined, {
         optimisticRunActive: options?.optimisticRunActive === true || managerRunActive,
@@ -477,32 +510,32 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           const isLocalRecent =
             localEntry.lastActivity &&
             Date.now() - localEntry.lastActivity < LOCAL_ACTIVE_SSE_GRACE_MS;
-          const localHasActiveSignals =
-            localEntry.isStreaming === true ||
-            localEntry.hasPendingApproval === true ||
-            localEntry.awaitingUserMessage === true ||
-            localEntry.pausedAction != null;
-          const isLocalActive = localEntry.status === 'active' && localHasActiveSignals;
+          const isLocalActive = deriveSessionActivityState(localEntry).isRunActive;
           const isSseMissing = !sseEntry;
           const isSseStoppedOrEnded =
             sseEntry?.status === 'stopped' || sseEntry?.status === 'ended';
-          const isSseActive =
-            !!sseEntry &&
-            (sseEntry.isStreaming === true ||
-              sseEntry.hasPendingApproval === true ||
-              sseEntry.awaitingUserMessage === true ||
-              sseEntry.pausedAction != null);
+          const isSseActive = !!sseEntry && deriveSessionActivityState(sseEntry).isRunActive;
           const localLastActivity = localEntry.lastActivity ?? 0;
           const sseLastActivity = sseEntry?.lastActivity ?? 0;
           const isSseStaleInactive =
             !!sseEntry && !isSseActive && localLastActivity > sseLastActivity;
 
+          const isSseStaleWeaker =
+            !!sseEntry &&
+            localLastActivity > sseLastActivity &&
+            ((localEntry.isStreaming === true && sseEntry.isStreaming !== true) ||
+              (localEntry.hasPendingApproval === true && sseEntry.hasPendingApproval !== true) ||
+              (localEntry.awaitingUserMessage === true && sseEntry.awaitingUserMessage !== true) ||
+              (localEntry.pausedAction != null && sseEntry.pausedAction == null) ||
+              (localEntry.showInRecentConversations === true &&
+                sseEntry.showInRecentConversations !== true));
+
           if (
-            isLocalActive &&
+            (isLocalActive || localEntry.awaitingUserMessage === true) &&
             isLocalRecent &&
             !nextEnded[sessionId] &&
             !isSseStoppedOrEnded &&
-            (isSseMissing || isSseStaleInactive)
+            (isSseMissing || isSseStaleInactive || isSseStaleWeaker)
           ) {
             mergedActiveSessions[sessionId] = localEntry;
             decisions.push({
@@ -510,6 +543,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               decision: 'preserve-local-active',
               isSseMissing,
               isSseStaleInactive,
+              isSseStaleWeaker,
               local: summarizeSessionEntryForDebug(localEntry),
               sse: summarizeSessionEntryForDebug(sseEntry),
             });

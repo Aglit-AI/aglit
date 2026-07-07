@@ -602,6 +602,46 @@ launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || true
 launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+/usr/bin/python3 <<'TART_TCC_PY'
+import sqlite3
+import time
+from pathlib import Path
+
+tart_agent = Path("/opt/homebrew/bin/tart-guest-agent")
+tcc_db = Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"
+if tart_agent.exists() and tcc_db.exists():
+    try:
+        con = sqlite3.connect(str(tcc_db), timeout=5)
+        try:
+            client = str(tart_agent)
+            service = "kTCCServiceScreenCapture"
+            con.execute("delete from access where service=? and client=?", (service, client))
+            con.execute(
+                """
+                insert into access (
+                    service,
+                    client,
+                    client_type,
+                    auth_value,
+                    auth_reason,
+                    auth_version,
+                    csreq,
+                    policy_id,
+                    indirect_object_identifier_type,
+                    indirect_object_identifier,
+                    indirect_object_code_identity,
+                    flags,
+                    last_modified
+                ) values (?, ?, 1, 2, 3, 1, NULL, NULL, 0, 'UNUSED', NULL, 0, ?)
+                """,
+                (service, client, int(time.time())),
+            )
+            con.commit()
+        finally:
+            con.close()
+    except Exception as exc:
+        print(f"warning: unable to seed Tart guest agent Screen Recording permission: {exc}")
+TART_TCC_PY
 audio_guard="$HOME/Library/Application Support/Aglit AI/managed-audio-output-guard.sh"
 mkdir -p "$(dirname "$audio_guard")"
 if command -v brew >/dev/null 2>&1; then

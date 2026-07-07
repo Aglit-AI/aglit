@@ -866,8 +866,7 @@ export function RemoteWorkspaceDeviceSelector({
         options.push({
           workspace,
           device,
-          label:
-            isEnterpriseDevice && !hasMultipleDevicesForWorkspace ? workspaceLabel : employeeName,
+          label: employeeName,
           description:
             managedWorkspace?.primaryAssistantShortDescription?.trim() ||
             workspaceDeviceDescriptions?.[workspace.id]?.trim() ||
@@ -905,27 +904,29 @@ export function RemoteWorkspaceDeviceSelector({
     lastNonEmptyFlattenedWorkspaceOptionsRef.current.length > 0
       ? lastNonEmptyFlattenedWorkspaceOptionsRef.current
       : flattenedWorkspaceOptions;
+  const exactFlattenedSelectedOption = visibleFlattenedWorkspaceOptions.find(
+    option =>
+      option.workspace.id === selectedWorkspace?.id &&
+      option.device.deviceId === selectedDevice?.deviceId
+  );
   const flattenedSelectedOption =
-    visibleFlattenedWorkspaceOptions.find(
-      option =>
-        option.workspace.id === selectedWorkspace?.id &&
-        option.device.deviceId === selectedDevice?.deviceId
-    ) ??
-    visibleFlattenedWorkspaceOptions.find(
-      option => option.workspace.id === selectedWorkspace?.id
-    ) ??
-    visibleFlattenedWorkspaceOptions[0];
+    exactFlattenedSelectedOption ??
+    (!selectedDeviceId
+      ? (visibleFlattenedWorkspaceOptions.find(
+          option => option.workspace.id === selectedWorkspace?.id
+        ) ?? visibleFlattenedWorkspaceOptions[0])
+      : undefined);
   const selectedLabel =
     flattenedSelectedOption?.label ||
+    (selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : null) ||
+    (selectedDeviceNameLoading ? 'Loading employee' : null) ||
     (selectedWorkspace ? toWorkspaceEmployeeName(selectedWorkspace) : selectedDeviceLabel);
   const pendingEmployeeSelectionLabel = pendingEmployeeSelection?.label.trim() || null;
   const visibleEmployeeSelectionLabel = pendingEmployeeSelectionLabel
     ? `Contacting ${pendingEmployeeSelectionLabel}...`
     : selectedLabel;
 
-  const beginPendingEmployeeSelection = (
-    nextSelection: PendingEmployeeSelection | null
-  ): void => {
+  const beginPendingEmployeeSelection = (nextSelection: PendingEmployeeSelection | null): void => {
     if (pendingEmployeeSelectionTimerRef.current !== null) {
       window.clearTimeout(pendingEmployeeSelectionTimerRef.current);
       pendingEmployeeSelectionTimerRef.current = null;
@@ -1066,7 +1067,7 @@ export function RemoteWorkspaceDeviceSelector({
           }`}
           aria-haspopup="dialog"
           aria-expanded={isOpen}
-          aria-label="Select employee"
+          aria-label={`Select employee, current selection ${visibleSelectedLabel}`}
           title={selectedTooltip}
         >
           {pendingEmployeeSelection ? (
@@ -1188,7 +1189,7 @@ export function RemoteWorkspaceDeviceSelector({
                             ? 'border-neutral-300 bg-neutral-100'
                             : isPendingSelection
                               ? 'border-neutral-300 bg-neutral-50'
-                            : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
+                              : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
                         } ${onDeleteDevice && isDeletable ? 'pr-12' : 'pr-3'}`}
                       >
                         <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">

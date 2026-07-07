@@ -21,7 +21,6 @@ import { approvePendingToolRequest, rejectPendingToolRequest } from '@/utils/cha
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { ROOT_AGENT_FILLER_PHRASES } from '@aglit-ai/default-workspace/agents/root-agent';
 import {
   AVATAR_MODELS,
   DEFAULT_NEW_AGENT_AVATAR_ID,
@@ -30,6 +29,8 @@ import {
   type ToolExecutionRecord,
   getAvatarModel,
 } from '@aglit-ai/types';
+
+const ROOT_AGENT_FILLER_PHRASES = ['Give me a second...'];
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import {

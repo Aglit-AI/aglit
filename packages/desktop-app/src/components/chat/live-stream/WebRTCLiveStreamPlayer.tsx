@@ -445,8 +445,16 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
   const useStableDesktopMediaSurface = streamType === 'desktop' && !isPreview;
   const nativeCursor = isInteractive ? getNativeCursorForOverlay(localCursorOverlay) : undefined;
+  const hasSyntheticCursorPosition = Boolean(
+    localCursorOverlay?.pressed ||
+      (typeof localCursorOverlay?.x === 'number' && localCursorOverlay.x !== 0) ||
+      (typeof localCursorOverlay?.y === 'number' && localCursorOverlay.y !== 0)
+  );
   const shouldRenderSyntheticCursorOverlay =
-    isInteractive && localCursorOverlay?.visible && localCursorOverlay.source !== 'host';
+    isInteractive &&
+    localCursorOverlay?.visible &&
+    localCursorOverlay.source !== 'host' &&
+    hasSyntheticCursorPosition;
   const streamSessionId = stream.sessionId;
   const streamStreamId = stream.streamId;
   const streamDisplayId =

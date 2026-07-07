@@ -205,6 +205,14 @@ body,
   color: rgb(2 6 23 / 0.94);
 }
 
+.aglit-count-badge {
+  background: rgb(255 255 255 / 0.96);
+  box-shadow:
+    0 0 0 1px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.38),
+    0 0 12px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.3);
+  color: rgb(10 10 10 / 0.96);
+}
+
 .settings-section-shell {
   color: #111827;
 }
@@ -2081,7 +2089,7 @@ h6 {
   overflow: hidden;
   border-radius: 20px;
   border: 0;
-  background: transparent;
+  background: #000;
   box-shadow: none;
 }
 
@@ -2142,7 +2150,7 @@ h6 {
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'] {
   border-radius: inherit;
   overflow: hidden;
-  background: transparent !important;
+  background: #000 !important;
 }
 
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'],
@@ -2375,15 +2383,15 @@ h6 {
 }
 
 .aglit-new-chat-composer-dock {
-  bottom: -56px;
+  bottom: clamp(0.75rem, 2vh, 1.25rem);
 }
 
 @media (max-width: 640px) {
   .aglit-new-chat-composer-input {
-    min-height: 112px !important;
+    min-height: 72px !important;
     padding-left: 0.5rem !important;
     padding-right: 1rem !important;
-    padding-bottom: 4.25rem !important;
+    padding-bottom: 3.75rem !important;
   }
 
   .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
@@ -2476,15 +2484,16 @@ h6 {
   .aglit-new-chat-composer-input {
     padding-left: 0.5rem !important;
     padding-right: 0.5rem !important;
-    padding-bottom: 4.5rem !important;
+    padding-bottom: 3.75rem !important;
   }
 
   html.mobile-embedded-mode .aglit-new-chat-composer-input,
   body.mobile-embedded-mode .aglit-new-chat-composer-input {
-    min-height: 104px !important;
-    padding: 0.875rem 1rem 4rem !important;
+    min-height: 68px !important;
+    max-height: 88px !important;
+    padding: 0.625rem 8rem 3.25rem 0.625rem !important;
     font-size: 16px !important;
-    line-height: 1.4 !important;
+    line-height: 1.3 !important;
   }
 
   html.mobile-embedded-mode
@@ -2651,7 +2660,9 @@ h6 {
 
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid='webrtc-live-stream-player'],
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-interactive-container'],
+    [data-testid='webrtc-live-stream-interactive-container']:not(
+      [data-tiny-landscape-rotation='true']
+    ),
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid='webrtc-live-stream-video'] {
     inset: 0 !important;
     height: 100dvh !important;
@@ -2693,7 +2704,7 @@ h6 {
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
     [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
     [data-testid='webrtc-live-stream-video-mobile'] {
-    object-fit: cover !important;
+    object-fit: contain !important;
   }
 
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
@@ -2714,7 +2725,7 @@ h6 {
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
     [data-aglit-stream-type='desktop']
     [data-testid='webrtc-live-stream-video-mobile'] {
-    object-fit: cover !important;
+    object-fit: contain !important;
   }
 }
 
@@ -2788,10 +2799,6 @@ h6 {
   opacity: 0.45;
 }
 
-.aglit-remote-header-icon-button .aglit-remote-header-todo-count {
-  color: #fff !important;
-}
-
 .aglit-new-chat-account-button {
   display: inline-flex;
   height: 38px;
@@ -2852,6 +2859,7 @@ h6 {
   .aglit-remote-workspace-selector {
     min-width: 0;
     flex: 1 1 auto;
+    max-width: none;
   }
 
   .aglit-remote-workspace-selector > * {
@@ -2862,6 +2870,8 @@ h6 {
   .aglit-remote-workspace-selector button {
     max-width: 100%;
     min-height: 38px;
+    padding-left: 10px;
+    padding-right: 8px;
   }
 
   .aglit-remote-workspace-actions {
@@ -2883,6 +2893,31 @@ h6 {
     height: 38px;
     width: 38px;
     padding: 0;
+  }
+}
+
+@media (max-width: 420px) {
+  .aglit-remote-workspace-brand {
+    max-width: 42px;
+    overflow: hidden;
+    font-size: 0;
+    letter-spacing: 0;
+  }
+
+  .aglit-remote-workspace-brand::first-letter {
+    font-size: 13px;
+    letter-spacing: 0;
+  }
+
+  .aglit-remote-workspace-actions {
+    gap: 4px;
+  }
+
+  .aglit-remote-header-icon-button,
+  .aglit-remote-new-chat-link,
+  .aglit-new-chat-account-button {
+    height: 34px;
+    width: 34px;
   }
 }
 

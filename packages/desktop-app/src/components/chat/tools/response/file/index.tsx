@@ -20,7 +20,7 @@ import {
 
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { SplitDiffPreview } from '../../../live-stream/SplitDiffPreview';
-import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
+import { FilePreviewSurface, inferPreviewKind } from '../../../shared/FilePreviewSurface';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
@@ -50,7 +50,7 @@ function extractContentText(content: unknown): string | null {
 }
 
 // p1_file_view
-export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+export const FileViewResponse = memo(({ args, isError, result, _meta, sessionId }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const output = extractTypedOutput<{
@@ -87,7 +87,23 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
         (mimeType.toLowerCase().includes('gltf') ||
           mimeType.toLowerCase().includes('stl') ||
           mimeType.toLowerCase().includes('fbx'))));
-  const sourceUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
+  const sourceUrl = filePath
+    ? resolveSessionAssetSrc(
+        [filePath],
+        sessionId ? { hostFileContext: { sessionId } } : undefined
+      )
+    : null;
+  const sourcePreviewKind = sourceUrl ? inferPreviewKind(filePath, mimeType) : 'unknown';
+  const hasSourcePreview =
+    Boolean(sourceUrl) && sourcePreviewKind !== 'unknown' && sourcePreviewKind !== 'model3d';
+  const hasInlineTextPreview = Boolean(content && !show3dPreview);
+  const hasRenderablePreview =
+    hasError || show3dPreview || hasSourcePreview || hasInlineTextPreview;
+
+  if (!hasRenderablePreview) {
+    return null;
+  }
+
   return (
     <div className="space-y-2 rounded-lg border border-black/10 bg-white/55 p-2 text-black">
       <div className="flex items-center gap-1.5 text-black">
@@ -103,7 +119,7 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
         {isTruncated ? <span>truncated</span> : null}
         {mimeType ? <span>{mimeType}</span> : null}
       </div>
-      {sourceUrl && !show3dPreview ? (
+      {sourceUrl && hasSourcePreview && !show3dPreview ? (
         <FilePreviewSurface
           filePath={filePath}
           sourceUrl={sourceUrl}

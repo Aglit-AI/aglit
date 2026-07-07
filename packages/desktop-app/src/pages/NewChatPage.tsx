@@ -27,6 +27,7 @@ import {
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import {
   buildRemoteAccessViewPath,
+  getPublicChatAuthSessionId,
   getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteSessionId,
@@ -81,21 +82,13 @@ import {
   normalizeExamplePhraseList,
   normalizeSessionProvider,
 } from '@aglit-ai/types';
-import {
-  AlertTriangle,
-  Globe2,
-  ListTodo,
-  Loader2,
-  Mail,
-  Sparkles,
-  Terminal,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, Globe2, ListTodo, Loader2, Mail, Terminal, X } from 'lucide-react';
 
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
+import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
   type SampledLibraryPhoto,
@@ -1108,7 +1101,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             }}
             isFullscreenOverride={fullscreenLiveStreamId === primaryStream.streamId}
             fullBleed={true}
-            suppressInternalLandscapeRotation
+            suppressInternalLandscapeRotation={fullscreenLiveStreamId !== primaryStream.streamId}
             showDesktopActionControls={fullscreenLiveStreamId === primaryStream.streamId}
             showAppPickerControl={false}
             workspaceId={workspaceId}
@@ -2028,7 +2021,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       : isDefaultSelectedWorkspace
         ? null
         : canonicalSelectedWorkspaceId;
-  const workspaceReferenceResources = useWorkspaceReferenceResources(workspaceReferenceResourceScopeId);
+  const workspaceReferenceResources = useWorkspaceReferenceResources(
+    workspaceReferenceResourceScopeId
+  );
   const primaryAssistantId = React.useMemo(() => {
     const normalizedPrimaryAssistantId = normalizePrimaryAssistantAgentId(
       selectedWorkspace.primaryAssistantAgentId
@@ -2075,7 +2070,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const workspaceAgents = React.useMemo<WorkspaceAssistantOption[]>(() => {
     const shouldUseWorkspaceResourceAgents =
       !isDefaultSelectedWorkspace ||
-      (isRemoteScopedPage && workspaceReferenceResourceScopeId && workspaceReferenceResources.agents.length > 0);
+      (isRemoteScopedPage &&
+        workspaceReferenceResourceScopeId &&
+        workspaceReferenceResources.agents.length > 0);
     if (shouldUseWorkspaceResourceAgents) {
       const resourceAgents = workspaceReferenceResources.agents.map(resource => {
         const isPrimaryAssistant = matchesPrimaryAssistantAgentId(primaryAssistantId, {
@@ -2314,11 +2311,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => normalizeSessionAgentId(routeAgentId) ?? normalizeSessionAgentId(routeSessionInitAgentId),
     [routeAgentId, routeSessionInitAgentId]
   );
-  const routeChatAgentId = routeRequestedChatAgentId ?? agentId;
+  const routeChatAgentId =
+    routeRequestedChatAgentId ?? (isRemoteScopedPage ? primaryAssistantId : agentId);
   const remoteScopedChatAgentReady =
-    !isRemoteScopedPage ||
-    routeRequestedChatAgentId !== null ||
-    agentId !== ROOT_AGENT_ID;
+    !isRemoteScopedPage || routeRequestedChatAgentId !== null || routeChatAgentId !== ROOT_AGENT_ID;
   const isRemoteScopedRoute = isRemoteScopedLocation();
   const isRemoteLaunchedDesktopView = React.useMemo(() => {
     if (typeof window === 'undefined' || !isRemoteScopedRoute) {
@@ -2367,10 +2363,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ) {
       return;
     }
-    const requestKey = [
-      routeDeviceId,
-      effectiveRemoteWorkspaceTaskScopeId || 'workspace',
-    ].join(':');
+    const requestKey = [routeDeviceId, effectiveRemoteWorkspaceTaskScopeId || 'workspace'].join(
+      ':'
+    );
     if (mobileRemoteMaterialRequestKeyRef.current === requestKey) {
       return;
     }
@@ -2397,9 +2392,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     sessionLaunchAgentId,
     activeSessionsScopeKey
   );
-  const shouldLoadTasks = isRemoteScopedRoute
-    ? Boolean(remoteScopedAgentReady && sessionLaunchAgentId && effectiveRemoteWorkspaceTaskScopeId)
-    : true;
+  const shouldLoadTasks = !isRemoteScopedRoute;
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
     workspaceId: effectiveRemoteWorkspaceTaskScopeId,
@@ -2749,6 +2742,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   } | null>(null);
   const [todoDialogOpen, setTodoDialogOpen] = React.useState(false);
   const [queuedMessages, setQueuedMessages] = React.useState<SessionTodoItem[]>([]);
+  const queuedPendingCount = React.useMemo(
+    () => deriveQueuedTodoPendingCount({ items: queuedMessages }) ?? 0,
+    [queuedMessages]
+  );
   const [sampledLibraryPhotos, setSampledLibraryPhotos] = React.useState<
     Awaited<ReturnType<typeof sampleLibraryPhotos>>
   >([]);
@@ -4359,7 +4356,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           workspacePhraseItems.push({
             id: `agent-example-phrase-${phraseSource.agentId}-${workspacePhraseItems.length}`,
             title: buildTryPhraseLabel('Try saying', phrase, MAX_RAIL_EXAMPLE_PHRASE_CHARS),
-            icon: providerOverride ? Terminal : Sparkles,
+            icon: providerOverride ? Terminal : undefined,
             compact: true,
             onClick: () => {
               handleExamplePhraseClickRef.current?.({
@@ -4396,7 +4393,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return {
         id: `agent-example-phrase-${agentId}-${index}`,
         title: buildTryPhraseLabel('Try saying', phrase, MAX_RAIL_EXAMPLE_PHRASE_CHARS),
-        icon: providerOverride ? Terminal : Sparkles,
+        icon: providerOverride ? Terminal : undefined,
         compact: true,
         onClick: () => {
           handleExamplePhraseClickRef.current?.({
@@ -4661,17 +4658,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
     };
 
+    const workspaceId =
+      effectiveRemoteWorkspaceTaskScopeId ||
+      (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
+    const deviceId = getRemoteDeviceId();
+    const scopedAuthSessionId = getPublicChatAuthSessionId()?.trim() || '';
     const existingSessionToken = getRemoteSessionToken()?.trim() || '';
     const existingSessionId = getRemoteSessionId()?.trim() || '';
     if (
       existingSessionToken.length > 0 &&
       existingSessionId.length > 0 &&
+      scopedAuthSessionId.length > 0 &&
       hasMobileRemoteAuthMaterial()
     ) {
       await ensureRemoteScopedEncryptionReady('reuse-mobile-bootstrap');
       console.log('[NewChatPage] ensureRemoteScopedSession:reuse-mobile-bootstrap', {
         hasSessionToken: true,
         hasSessionId: true,
+        hasScopedAuthSession: true,
         mobileAuthMaterial: true,
         authReady: isRemoteAccessAuthReady(),
       });
@@ -4683,6 +4687,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ]);
     if (
       existingSessionToken.length > 0 &&
+      scopedAuthSessionId.length > 0 &&
       existingSigningKey &&
       existingEncryptionKey &&
       isRemoteAccessAuthReady()
@@ -4692,21 +4697,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
         authReady: isRemoteAccessAuthReady(),
         hasSessionToken: existingSessionToken.length > 0,
         hasSessionId: existingSessionId.length > 0,
+        hasScopedAuthSession: scopedAuthSessionId.length > 0,
         hasSigningKey: existingSigningKey,
         hasEncryptionKey: existingEncryptionKey,
       });
       return;
     }
 
-    const workspaceId =
-      effectiveRemoteWorkspaceTaskScopeId ||
-      (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
-    const deviceId = getRemoteDeviceId();
     const clientInstanceId = getRemoteSessionClientId();
 
     console.log('[NewChatPage] ensureRemoteScopedSession:authenticate:start', {
       workspaceId: workspaceId ?? null,
       deviceId: deviceId ?? null,
+      hasScopedAuthSession: scopedAuthSessionId.length > 0,
       hasExistingSessionToken: existingSessionToken.length > 0,
       hasExistingSessionId: existingSessionId.length > 0,
       hasExistingSigningKey: existingSigningKey,
@@ -5021,14 +5024,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const autostartWorkspaceId =
       effectiveRemoteWorkspaceTaskScopeId ||
       (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
+    const autostartAgentId = sessionLaunchAgentId || agentId;
     const autostartKey = [
-      agentId,
+      autostartAgentId,
       autostartDeviceId || 'device',
       autostartWorkspaceId || 'workspace',
       concreteRouteSessionId || 'draft',
     ].join(':');
     const autostartLeaseKey = getDesktopAutostartLeaseKey({
-      agentId,
+      agentId: autostartAgentId,
       deviceId: autostartDeviceId,
       workspaceId: autostartWorkspaceId,
     });
@@ -7405,18 +7409,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentId
     : agentId;
   const rightChatPanelOpen = Boolean(activeChatSessionId);
-  React.useEffect(() => {
-    if (!rightChatPanelOpen || typeof window === 'undefined') {
-      return;
-    }
-    if (!window.matchMedia('(max-width: 720px), (max-height: 560px)').matches) {
-      return;
-    }
-    const frameElement = document.querySelector<HTMLElement>('.aglit-new-chat-desktop-frame');
-    window.requestAnimationFrame(() => {
-      frameElement?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    });
-  }, [rightChatPanelOpen, activeChatSessionId]);
   const closeActiveChatPanel = React.useCallback(() => {
     if (activeRouteSessionId && liveStreams.length > 0) {
       setPreservedStreamSessionId(activeRouteSessionId);
@@ -7588,7 +7580,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               chatsOpen={chatsDrawerOpen}
               tasksOpen={false}
               showChatToggle={false}
-              todoCount={queuedMessages.length}
+              todoCount={queuedPendingCount}
               chatMode={activeChatSessionId ? 'existing' : 'new'}
               onToggleChats={() => {
                 setChatsDrawerOpen(open => !open);
@@ -7645,7 +7637,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             chatsOpen={chatsDrawerOpen}
             tasksOpen={false}
             showChatToggle={false}
-            todoCount={queuedMessages.length}
+            todoCount={queuedPendingCount}
             chatMode={activeChatSessionId ? 'existing' : 'new'}
             onToggleChats={() => {
               setChatsDrawerOpen(open => !open);
@@ -7661,7 +7653,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         <main
           className={`relative min-h-0 flex-1 ${
-            isRemoteLaunchedDesktopView ? 'p-0' : 'pb-12 pt-4'
+            isRemoteLaunchedDesktopView ? 'p-0' : 'pb-0 pt-3 sm:pb-12 sm:pt-4'
           }`}
         >
           {activeChatSessionId ? (
@@ -7740,7 +7732,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               </div>
 
               {!activeChatSessionId && !isRemoteLaunchedDesktopView ? (
-                <div className="aglit-new-chat-composer-dock pointer-events-none absolute inset-x-0 bottom-[-56px] z-20 flex flex-col items-center gap-2 px-4">
+                <div className="aglit-new-chat-composer-dock pointer-events-none absolute inset-x-0 z-20 flex flex-col items-center gap-2 px-4">
                   <div className="pointer-events-auto w-full max-w-[960px]">
                     <NewChatComposer
                       agentDisplayName={agentDisplayName}

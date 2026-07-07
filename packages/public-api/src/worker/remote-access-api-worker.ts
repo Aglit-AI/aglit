@@ -2118,6 +2118,26 @@ const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 52
 const REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS = 4_000;
 const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
 
+const isRetryableRemoteProxyFetchError = (error: unknown): boolean => {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  const errorName = error.name.toLowerCase();
+  const errorMessage = error.message.toLowerCase();
+  if (errorName === 'aborterror') {
+    return true;
+  }
+  if (errorName !== 'typeerror') {
+    return false;
+  }
+  return (
+    errorMessage.includes('fetch failed') ||
+    errorMessage.includes('network') ||
+    errorMessage.includes('aborted') ||
+    errorMessage.includes('terminated')
+  );
+};
+
 class TunnelRefreshRequiredError extends Error {
   constructor(message: string) {
     super(message);
@@ -7505,6 +7525,11 @@ const serveRemoteAccessPageEntry = async (
     </style>`;
 
   const chatModeForBootstrap = isScopedAccessRoute ? 'workspace' : 'user';
+  const disableAnalyticsForMobileEmbed =
+    url.searchParams.get('client') === 'mobile' ||
+    url.searchParams.has('_mobileSurface') ||
+    url.searchParams.get('mobile') === '1';
+  const analyticsDisabledForHtml = isDev || disableAnalyticsForMobileEmbed;
   const bootstrapWorkspaceId = exposeScopedIds ? (workspaceId ?? null) : null;
   const bootstrapDeviceId = exposeScopedIds
     ? (remoteBootstrap?.selectedDeviceId ?? deviceId)
@@ -7528,8 +7553,8 @@ const serveRemoteAccessPageEntry = async (
   // the wrong frontend auth/runtime branches.
   const authenticatedBootstrapScript = `
     <script nonce="${nonce}">
-      window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = ${safeJson(isDev)};
-      window.__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = ${safeJson(isDev)};
+      window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = ${safeJson(analyticsDisabledForHtml)};
+      window.__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = ${safeJson(analyticsDisabledForHtml)};
       window.__AGLIT_REMOTE_BOOTSTRAP__ = ${safeJson(remoteBootstrap)};
       window.__AGLIT_REMOTE_DEVICE_ID__ = ${safeJson(bootstrapDeviceId)};
       window.__REMOTE_CHAT_BASE_PATH__ = ${safeJson(basePath)};
@@ -7611,8 +7636,8 @@ const serveRemoteAccessPageEntry = async (
     </script>`;
   const unauthenticatedBootstrapScript = `
     <script nonce="${nonce}">
-      window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = ${safeJson(isDev)};
-      window.__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = ${safeJson(isDev)};
+      window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = ${safeJson(analyticsDisabledForHtml)};
+      window.__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = ${safeJson(analyticsDisabledForHtml)};
       window.__AGLIT_PUBLIC_LOGIN_HINT__ = ${safeJson(publicLoginHint)};
       (function() {
         var workspaceColorThemesEnabled = ${safeJson(WORKSPACE_COLOR_THEMES_ENABLED)};
@@ -8511,6 +8536,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       const isReadOnlyAuthProbe = c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD';
       const recoveryMetadata = await buildPublicTunnelRecoveryMetadata();
       if (!isReadOnlyAuthProbe) {
+        const fallbackStatus = fallbackAuth.authenticated ? 200 : 401;
         return attachFallbackHeaders(
           c.json(
             stripLoginMetadataButKeepRecovery(
@@ -8524,10 +8550,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                   ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
                   : {}),
                 ...(publishedWorkspaceAccess ? { aglitAccess: publishedWorkspaceAccess } : {}),
+                tunnelState: 'starting',
+                retryable: true,
+                fallback: 'workspace_bootstrap',
+                tunnelStatus: status,
               },
               recoveryMetadata
             ),
-            502
+            fallbackStatus
           )
         );
       }
@@ -10793,7 +10823,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           response = await executeFetch();
         } catch (error) {
           lastFetchError = error;
-          if (canUseWorkspaceTunnelFallback(forwardedPath)) {
+          if (
+            canUseWorkspaceTunnelFallback(forwardedPath) ||
+            !isRetryableRemoteProxyFetchError(error)
+          ) {
             throw error;
           }
           if (hasSignedNonce && !allowSignedTransportRetry) {

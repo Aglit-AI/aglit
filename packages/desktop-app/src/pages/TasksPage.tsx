@@ -1259,19 +1259,19 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-2 py-3 backdrop-blur-sm sm:px-4 sm:py-6">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-task-dialog-title"
-        className="flex max-h-[calc(100vh-2rem)] w-full max-w-[1180px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
+        className="flex max-h-[calc(100vh-1rem)] w-full max-w-[1180px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl sm:max-h-[calc(100vh-2rem)]"
       >
-        <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-6 py-5">
+        <div className="flex items-start justify-between gap-3 border-b border-neutral-100 px-4 py-3 sm:gap-4 sm:px-6 sm:py-5">
           <div className="min-w-0">
-            <h2 id="new-task-dialog-title" className="text-xl font-semibold leading-7">
+            <h2 id="new-task-dialog-title" className="text-lg font-semibold leading-6 sm:text-xl sm:leading-7">
               New task
             </h2>
-            <p className="mt-1 text-sm leading-5 text-neutral-500">
+            <p className="mt-1 text-xs leading-4 text-neutral-500 sm:text-sm sm:leading-5">
               Compose a task-backed chat for {agentName} in {workspaceName}. Target:{' '}
               {defaultColumnLabel}.
             </p>
@@ -1287,8 +1287,8 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
           </button>
         </div>
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto bg-neutral-50 px-6 py-5">
-            <div className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-neutral-50 px-3 py-3 sm:space-y-5 sm:px-6 sm:py-5">
+            <div className="rounded-lg border border-neutral-200 bg-white p-3 shadow-sm sm:p-4">
               <label className="block">
                 <NewTaskFieldLabel>Title</NewTaskFieldLabel>
                 <input
@@ -1298,7 +1298,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                     setDraft(current => ({ ...current, name: event.target.value }))
                   }
                   placeholder="Name the exact outcome"
-                  className="h-12 w-full rounded-lg border border-neutral-200 bg-white px-3 text-lg font-semibold text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                  className="h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 text-base font-semibold text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10 sm:h-12 sm:text-lg"
                   disabled={creating}
                 />
               </label>
@@ -1339,7 +1339,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 </div>
               </div>
             </div>
-            <div className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
+            <div className="rounded-lg border border-neutral-200 bg-white p-3 shadow-sm sm:p-4">
               <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
                 <fieldset className="block">
                   <legend>
@@ -1360,7 +1360,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                             }))
                           }
                           disabled={creating}
-                          className={`min-h-[5rem] rounded-lg border px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                          className={`min-h-[4.25rem] rounded-lg border px-2.5 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[5rem] sm:px-3 ${
                             selected
                               ? 'border-neutral-950 bg-neutral-950 text-white shadow-sm'
                               : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
@@ -1556,7 +1556,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 </label>
               ) : null}
             </div>
-            <div className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
+            <div className="rounded-lg border border-neutral-200 bg-white p-3 shadow-sm sm:p-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block">
                   <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
@@ -1655,19 +1655,19 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
               </div>
             </details>
           </div>
-          <div className="flex items-center justify-end gap-2 border-t border-neutral-100 bg-neutral-50 px-5 py-4">
+          <div className="flex items-center justify-stretch gap-2 border-t border-neutral-100 bg-neutral-50 px-3 py-3 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] sm:justify-end sm:px-5 sm:py-4 sm:pb-4">
             <button
               type="button"
               onClick={onClose}
               disabled={creating}
-              className="inline-flex h-10 items-center rounded-lg border border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-10 flex-1 items-center justify-center rounded-lg border border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!canCreateTask || creating}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-neutral-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300"
+              className="inline-flex h-10 flex-[1.2] items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300 sm:flex-none"
             >
               {creating ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -2824,9 +2824,9 @@ export const TasksPage = React.memo(function TasksPage() {
     </div>
   );
   return (
-    <div className="aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
+    <div className="aglit-new-chat-surface aglit-tasks-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-      <div className="relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-5 pb-5 pt-4 sm:px-7 sm:pb-7">
+      <div className="relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-3 pb-3 pt-3 sm:px-7 sm:pb-7 sm:pt-4">
         <RemoteWorkspaceHeader
           selector={headerSelector}
           chatsOpen={false}
@@ -2841,21 +2841,21 @@ export const TasksPage = React.memo(function TasksPage() {
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
         />
-        <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-4">
-          <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 pb-5">
+        <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">
+          <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
             <div className="min-w-0 flex-1">
-              <h1 className="text-[28px] font-semibold leading-8 text-neutral-950">Tasks</h1>
-              <p className="mt-1 text-[15px] font-medium leading-6 text-slate-700">
+              <h1 className="text-[22px] font-semibold leading-7 text-neutral-950 sm:text-[28px] sm:leading-8">Tasks</h1>
+              <p className="mt-1 line-clamp-2 text-[13px] font-medium leading-5 text-slate-700 sm:text-[15px] sm:leading-6">
                 Track work across {tasksAgentName}. Manage recurring work, scheduled work, and ad
                 hoc work.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="aglit-tasks-actions flex min-w-0 flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => handleSelectWeek(previousTaskWeekStart)}
                 disabled={previousTaskWeekStart == null}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:border-neutral-100 disabled:bg-neutral-50 disabled:text-neutral-300 disabled:shadow-none"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:border-neutral-100 disabled:bg-neutral-50 disabled:text-neutral-300 disabled:shadow-none sm:h-10 sm:w-10"
                 aria-label="Previous week"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -2863,7 +2863,7 @@ export const TasksPage = React.memo(function TasksPage() {
               <button
                 type="button"
                 onClick={handleSelectCurrentWeek}
-                className="inline-flex h-10 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-900 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50"
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-semibold text-neutral-900 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:px-3 sm:text-sm"
               >
                 <span>This week</span>
               </button>
@@ -2871,15 +2871,15 @@ export const TasksPage = React.memo(function TasksPage() {
                 type="button"
                 onClick={() => handleSelectWeek(nextTaskWeekStart)}
                 disabled={nextTaskWeekStart == null}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:border-neutral-100 disabled:bg-neutral-50 disabled:text-neutral-300 disabled:shadow-none"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:border-neutral-100 disabled:bg-neutral-50 disabled:text-neutral-300 disabled:shadow-none sm:h-10 sm:w-10"
                 aria-label="Next week"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
-              <span className="px-2 text-sm font-medium text-slate-500">
+              <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium text-slate-500 sm:flex-none sm:px-2 sm:text-sm">
                 {formatWeekRange(selectedWeekStartMs)}
               </span>
-              <label className="inline-flex h-10 min-w-[220px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10">
+              <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 sm:order-none sm:h-10 sm:w-auto sm:min-w-[220px]">
                 <Search className="h-4 w-4 text-neutral-500" aria-hidden="true" />
                 <input
                   value={taskSearch}
@@ -2893,7 +2893,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 <button
                   type="button"
                   onClick={() => setTaskFiltersOpen(open => !open)}
-                  className={`inline-flex h-10 items-center gap-2 rounded-lg border px-3 text-sm font-semibold shadow-sm transition ${
+                  className={`inline-flex h-9 items-center gap-2 rounded-lg border px-2.5 text-xs font-semibold shadow-sm transition sm:h-10 sm:px-3 sm:text-sm ${
                     taskFiltersOpen || activeTaskFilterCount > 0
                       ? 'border-neutral-950 bg-neutral-950 text-white'
                       : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
@@ -3013,7 +3013,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   event.preventDefault();
                   handleTasksViewChange('board');
                 }}
-                className={`inline-flex h-10 w-10 items-center justify-center rounded-lg shadow-sm transition ${
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg shadow-sm transition sm:h-10 sm:w-10 ${
                   tasksView === 'board'
                     ? 'bg-neutral-950 text-white'
                     : 'border border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
@@ -3032,7 +3032,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   event.preventDefault();
                   handleTasksViewChange('list');
                 }}
-                className={`inline-flex h-10 w-10 items-center justify-center rounded-lg shadow-sm transition ${
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg shadow-sm transition sm:h-10 sm:w-10 ${
                   tasksView === 'list'
                     ? 'bg-neutral-950 text-white'
                     : 'border border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
@@ -3044,7 +3044,7 @@ export const TasksPage = React.memo(function TasksPage() {
               </a>
             </div>
           </div>
-          <div className="shrink-0 pb-5">{taskReviewSummary}</div>
+          <div className="shrink-0 pb-3 sm:pb-5">{taskReviewSummary}</div>
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' ? (
               <TaskBoardPanel

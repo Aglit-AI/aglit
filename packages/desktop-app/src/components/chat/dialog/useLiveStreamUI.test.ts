@@ -301,6 +301,64 @@ describe('useLiveStreamUI helper logic', () => {
 
     expect(result?.streamId).toBe('desktop-1');
   });
+
+  it('keeps pinned desktop proof preferred when desktop metadata is stale', () => {
+    const now = 60_000;
+    const desktopStream = {
+      streamId: 'desktop-1',
+      appId: 'desktop',
+      status: 'running',
+      updatedAt: 1,
+      frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: 1 }],
+    } as any;
+    const browserStream = {
+      streamId: 'browser-1',
+      appId: 'com.google.Chrome',
+      status: 'running',
+      updatedAt: now,
+      frames: [{ type: 'visual', path: 'browser.jpg', timestamp: now }],
+    } as any;
+    const result = selectPreferredPublicVisualStream({
+      scopedVisualCandidates: [desktopStream, browserStream],
+      desktopStream,
+      publicToolHoldState: {
+        streamId: browserStream.streamId,
+        holdUntil: now + PUBLIC_LIVE_STREAM_TOOL_HOLD_MS,
+      },
+      preserveDesktopStream: true,
+      now,
+    });
+    expect(result?.streamId).toBe('desktop-1');
+  });
+
+  it('allows fresh tool streams when stale desktop proof is not pinned', () => {
+    const now = 60_000;
+    const desktopStream = {
+      streamId: 'desktop-1',
+      appId: 'desktop',
+      status: 'running',
+      updatedAt: 1,
+      frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: 1 }],
+    } as any;
+    const browserStream = {
+      streamId: 'browser-1',
+      appId: 'com.google.Chrome',
+      status: 'running',
+      updatedAt: now,
+      frames: [{ type: 'visual', path: 'browser.jpg', timestamp: now }],
+    } as any;
+    const result = selectPreferredPublicVisualStream({
+      scopedVisualCandidates: [desktopStream, browserStream],
+      desktopStream,
+      publicToolHoldState: {
+        streamId: browserStream.streamId,
+        holdUntil: now + PUBLIC_LIVE_STREAM_TOOL_HOLD_MS,
+      },
+      now,
+    });
+    expect(result?.streamId).toBe('browser-1');
+  });
+
   it('returns to desktop proof after the public tool stream hold expires', () => {
     const now = 10_000;
     const desktopStream = {

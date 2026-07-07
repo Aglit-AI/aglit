@@ -766,7 +766,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   <ListChecks size={actionIconSize} />
                 )}
                 {(todo.queuedPendingCount ?? 0) > 0 ? (
-                  <span className="aglit-accent-badge absolute -right-1 -top-1 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full px-0.5 text-[10px] font-semibold text-white">
+                  <span className="aglit-count-badge absolute -right-1 -top-1 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full bg-white px-0.5 text-[10px] font-semibold leading-none text-neutral-950 ring-2 ring-neutral-950/15">
                     {todo.queuedPendingCount}
                   </span>
                 ) : null}

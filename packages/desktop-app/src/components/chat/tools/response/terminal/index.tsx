@@ -5,7 +5,7 @@ import { memo } from 'react';
 
 import { CheckCircle2, Eye, XCircle } from 'lucide-react';
 
-import { ToolResponseProps, extractTypedOutput } from '../../shared';
+import { ToolResponseProps, extractTypedOutput, normalizeTerminalOutput } from '../../shared';
 
 export { OpenTerminalResponse } from './OpenTerminalResponse';
 export { TerminalTypeResponse } from './TerminalTypeResponse';
@@ -51,7 +51,10 @@ export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponse
       : null) ??
     (_meta?.content as string) ??
     null;
-  const hasOutput = typeof outputPreview === 'string' && outputPreview.length > 0;
+  const normalizedOutputPreview =
+    typeof outputPreview === 'string' ? normalizeTerminalOutput(outputPreview) : null;
+  const hasOutput =
+    typeof normalizedOutputPreview === 'string' && normalizedOutputPreview.length > 0;
 
   return (
     <div className="space-y-1">
@@ -69,9 +72,9 @@ export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponse
       </div>
       {hasOutput && (
         <pre className="px-2 py-1 rounded bg-slate-900 border border-slate-700/60 text-[10px] text-slate-300 font-mono overflow-x-auto max-h-[120px]">
-          {(outputPreview?.length || 0) > 800
-            ? outputPreview?.slice(0, 800) + '\n...'
-            : outputPreview}
+          {normalizedOutputPreview.length > 800
+            ? normalizedOutputPreview.slice(0, 800) + '\n...'
+            : normalizedOutputPreview}
         </pre>
       )}
     </div>

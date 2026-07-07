@@ -7,9 +7,7 @@ import {
 
 import { memo, useEffect, useState } from 'react';
 
-import { File as FileIcon } from 'lucide-react';
-
-type FilePreviewKind =
+export type FilePreviewKind =
   | 'image'
   | 'video'
   | 'audio'
@@ -19,7 +17,7 @@ type FilePreviewKind =
   | 'text'
   | 'unknown';
 
-function inferPreviewKind(filePath?: string, mimeType?: string): FilePreviewKind {
+export function inferPreviewKind(filePath?: string, mimeType?: string): FilePreviewKind {
   const lowerPath = (filePath || '').toLowerCase();
   const lowerMime = (mimeType || '').toLowerCase();
 
@@ -185,67 +183,34 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   }
 
   if (kind === 'markdown') {
+    if (textPreviewState !== 'ready' || textContent === null) {
+      return null;
+    }
     return (
       <div className={markdownContainerClass}>
-        {textPreviewState === 'ready' && textContent !== null ? (
-          <pre
-            className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-black ${maxHeightClassName}`}
-          >
-            {textContent}
-          </pre>
-        ) : textPreviewState === 'loading' ? (
-          <div
-            className={`flex w-full items-center justify-center text-xs text-black/65 ${maxHeightClassName}`}
-          >
-            Loading preview...
-          </div>
-        ) : (
-          <div
-            className={`flex w-full items-center justify-center gap-2 text-xs text-black/65 ${maxHeightClassName}`}
-          >
-            <FileIcon className="h-4 w-4" />
-            Preview unavailable
-          </div>
-        )}
+        <pre
+          className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-black ${maxHeightClassName}`}
+        >
+          {textContent}
+        </pre>
       </div>
     );
   }
 
   if (kind === 'text') {
+    if (textPreviewState !== 'ready' || textContent === null) {
+      return null;
+    }
     return (
       <div className={containerClass}>
-        {textPreviewState === 'ready' && textContent !== null ? (
-          <pre
-            className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-black ${maxHeightClassName}`}
-          >
-            {textContent}
-          </pre>
-        ) : textPreviewState === 'loading' ? (
-          <div
-            className={`flex w-full items-center justify-center text-xs text-black/65 ${maxHeightClassName}`}
-          >
-            Loading preview...
-          </div>
-        ) : (
-          <div
-            className={`flex w-full items-center justify-center gap-2 text-xs text-black/65 ${maxHeightClassName}`}
-          >
-            <FileIcon className="h-4 w-4" />
-            Preview unavailable
-          </div>
-        )}
+        <pre
+          className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-black ${maxHeightClassName}`}
+        >
+          {textContent}
+        </pre>
       </div>
     );
   }
 
-  return (
-    <div className={containerClass}>
-      <div
-        className={`flex w-full items-center justify-center gap-2 text-xs text-black/65 ${maxHeightClassName}`}
-      >
-        <FileIcon className="h-4 w-4" />
-        Preview unavailable
-      </div>
-    </div>
-  );
+  return null;
 });

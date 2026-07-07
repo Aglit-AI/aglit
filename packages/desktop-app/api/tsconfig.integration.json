@@ -33,8 +33,6 @@
       "@aglit-ai/sdk/*": ["packages/sdk/src/*"],
       "@aglit-ai/testing": ["packages/testing/src/index"],
       "@aglit-ai/testing/*": ["packages/testing/src/*"],
-      "@aglit-ai/default-workspace": ["packages/default-workspace/src/index"],
-      "@aglit-ai/default-workspace/*": ["packages/default-workspace/src/*"],
       "@api/*": ["packages/desktop-app/api/src/*"],
       "tsyringe": ["node_modules/.pnpm/tsyringe@4.10.0/node_modules/tsyringe/dist/typings"]
     }
@@ -44,7 +42,6 @@
     "../../packages/desktop-app/api/src/**/*",
     "../../packages/types/src/**/*",
     "../../packages/crypto/src/**/*",
-    "../../packages/default-workspace/src/**/*",
     "../../packages/testing/src/**/*",
     "../../packages/sdk/src/**/*"
   ],

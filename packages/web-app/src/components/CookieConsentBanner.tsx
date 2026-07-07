@@ -4,12 +4,42 @@ import { Link } from 'react-router-dom';
 import { useTypedTranslation } from '../i18n';
 import { type ConsentStatus, getConsentStatus, setConsentStatus } from '../utils/analytics';
 
+const isEmbeddedMobileRoute = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    if (
+      searchParams.get('client') === 'mobile' ||
+      searchParams.has('_mobileSurface') ||
+      searchParams.get('mobile') === '1'
+    ) {
+      return true;
+    }
+    const classList = window.document?.documentElement?.classList;
+    return Boolean(
+      classList?.contains('mobile-embedded-mode') ||
+        classList?.contains('aglit-mobile-webview-embed') ||
+        (window as Window & { ReactNativeWebView?: unknown }).ReactNativeWebView
+    );
+  } catch {
+    return false;
+  }
+};
+
 export function CookieConsentBanner() {
   const { t } = useTypedTranslation();
   const [status, setStatus] = useState<ConsentStatus>('pending');
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
+    if (isEmbeddedMobileRoute()) {
+      setConsentStatus('denied');
+      setStatus('denied');
+      setVisible(false);
+      return;
+    }
     const currentStatus = getConsentStatus();
     setStatus(currentStatus);
     // Only show banner if consent is pending (not yet decided)

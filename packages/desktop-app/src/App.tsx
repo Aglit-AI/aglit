@@ -3028,7 +3028,7 @@ function AppShell({
                             remoteScoped ? '' : 'animate-page-transition'
                           }`}
                         >
-                          {!hasMountedNewChatOnce ? (
+                          {!remoteScoped && !hasMountedNewChatOnce ? (
                             <div className="flex h-full w-full items-center justify-center px-6">
                               <div
                                 className="aglit-remote-loading-mark"

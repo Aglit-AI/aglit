@@ -90,4 +90,32 @@ describe('useRemoteRouteStore', () => {
       sessionInitAgentId: null,
     });
   });
+
+  it('uses an explicit route agent instead of a stale preserved session init agent', () => {
+    useRemoteRouteStore.setState({
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      view: 'new-chat',
+      sessionId: null,
+      mode: 'text',
+      agentId: null,
+      sessionInitAgentId: 'thrshld-ai-lucas-agent',
+      remoteSurfaceChatOpen: false,
+    });
+
+    window.history.replaceState(
+      null,
+      '',
+      '/remote-access?workspaceId=workspace-1&deviceId=device-1&view=new-chat&agentId=thrshld-ai-iris-agent'
+    );
+    useRemoteRouteStore.getState().hydrateFromLocation();
+
+    expect(useRemoteRouteStore.getState()).toMatchObject({
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      view: 'new-chat',
+      agentId: 'thrshld-ai-iris-agent',
+      sessionInitAgentId: 'thrshld-ai-iris-agent',
+    });
+  });
 });

@@ -118,17 +118,22 @@ export function selectPreferredPublicVisualStream({
   scopedVisualCandidates,
   desktopStream,
   publicToolHoldState,
+  preserveDesktopStream = false,
   now = Date.now(),
 }: {
   scopedVisualCandidates: LiveStream[];
   desktopStream: LiveStream | null;
   publicToolHoldState: { streamId: string | null; holdUntil: number };
+  preserveDesktopStream?: boolean;
   now?: number;
 }): LiveStream | null {
   const freshScopedVisualCandidates = scopedVisualCandidates.filter(stream =>
     isFreshPublicVisualStream(stream, now)
   );
-  if (isRunningDesktopLiveStream(desktopStream) && isFreshPublicVisualStream(desktopStream, now)) {
+  if (
+    isRunningDesktopLiveStream(desktopStream) &&
+    (preserveDesktopStream || isFreshPublicVisualStream(desktopStream, now))
+  ) {
     return desktopStream;
   }
 
@@ -159,11 +164,13 @@ export function usePreferredPublicVisualStream({
   isPublicLayout,
   scopedVisualCandidates,
   desktopStream,
+  preserveDesktopStream = false,
   resetKey,
 }: {
   isPublicLayout: boolean;
   scopedVisualCandidates: LiveStream[];
   desktopStream: LiveStream | null;
+  preserveDesktopStream?: boolean;
   resetKey: string | null;
 }): {
   preferredPublicVisualStream: LiveStream | null;
@@ -248,9 +255,11 @@ export function usePreferredPublicVisualStream({
       scopedVisualCandidates,
       desktopStream,
       publicToolHoldState,
+      preserveDesktopStream,
     });
   }, [
     desktopStream,
+    preserveDesktopStream,
     publicToolHoldState.holdUntil,
     publicToolHoldState.streamId,
     scopedVisualCandidates,

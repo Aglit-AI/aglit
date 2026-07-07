@@ -4333,12 +4333,14 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
         env as any
       );
 
-      expect(response.status).toBe(502);
+      expect(response.status).toBe(200);
       const payload = (await response.json()) as {
         authenticated?: boolean;
         accountAuthenticated?: boolean;
         fallback?: string;
         retryable?: boolean;
+        tunnelState?: string;
+        tunnelStatus?: number;
         sessionToken?: string;
       };
       expect(payload).toEqual(
@@ -4347,6 +4349,8 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
           accountAuthenticated: true,
           fallback: 'workspace_bootstrap',
           retryable: true,
+          tunnelState: 'starting',
+          tunnelStatus: 502,
         })
       );
       expect(payload.sessionToken).toBeUndefined();

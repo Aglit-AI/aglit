@@ -74,6 +74,109 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
 
 const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
 
+const FILE_VIEW_TOOL_IDS = new Set(['p1_file_view', 'p1_file_read']);
+
+const getRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+const extractToolPreviewOutput = (execution: ToolExecutionRecord): Record<string, unknown> | null => {
+  const directMeta = getRecord((execution as Record<string, unknown>)._meta);
+  const directMetaResult = getRecord(directMeta?.result);
+  if (directMetaResult) {
+    return directMetaResult;
+  }
+  if (directMeta && Object.keys(directMeta).length > 0) {
+    return directMeta;
+  }
+
+  const result = getRecord(execution.result);
+  const resultMeta = getRecord(result?._meta);
+  const resultMetaResult = getRecord(resultMeta?.result);
+  if (resultMetaResult) {
+    return resultMetaResult;
+  }
+  if (resultMeta) {
+    return resultMeta;
+  }
+  return result;
+};
+
+const extractPreviewText = (value: unknown): string | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const text = value
+    .map(item => {
+      const record = getRecord(item);
+      const itemText = record?.text;
+      return typeof itemText === 'string' && itemText.trim().length > 0 ? itemText : null;
+    })
+    .filter((item): item is string => Boolean(item))
+    .join('\n');
+  return text.trim().length > 0 ? text : null;
+};
+
+const hasPreviewableFilePath = (filePath: unknown, mimeType: unknown): boolean => {
+  const lowerPath = typeof filePath === 'string' ? filePath.toLowerCase() : '';
+  const lowerMime = typeof mimeType === 'string' ? mimeType.toLowerCase() : '';
+  return (
+    /\.(avif|bmp|gif|heic|heif|jpe?g|png|svg|tiff?|webp|mp4|webm|mov|avi|mkv|m4v|mp3|wav|m4a|aac|ogg|oga|opus|flac|weba|aif|aiff|amr|wma|caf|alac|pdf|glb|gltf|stl|fbx|md|mdx|txt|log|json|ya?ml|xml|csv|ts|tsx|js|jsx|py|java|go|rs|swift|c|cc|cpp|h|hpp|sh|bash|zsh|ps1|rb|php|html?|css|scss|sass|sql|toml|ini|conf|env)$/i.test(
+      lowerPath
+    ) ||
+    lowerMime.startsWith('image/') ||
+    lowerMime.startsWith('video/') ||
+    lowerMime.startsWith('audio/') ||
+    lowerMime.startsWith('text/') ||
+    lowerMime.includes('pdf') ||
+    lowerMime.includes('json') ||
+    lowerMime.includes('xml') ||
+    lowerMime.includes('gltf') ||
+    lowerMime.includes('stl') ||
+    lowerMime.includes('fbx') ||
+    lowerMime.includes('markdown')
+  );
+};
+
+const hasMeaningfulInlineFormattedPreview = (execution: ToolExecutionRecord): boolean => {
+  if (!hasFormattedView(execution)) {
+    return false;
+  }
+  const metadata = getRecord(execution.metadata);
+  const normalizedToolId = normalizeToolIdentifier(
+    typeof metadata?.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
+      ? metadata.resolvedToolId
+      : execution.toolName
+  );
+  const args = getRecord(execution.arguments) ?? {};
+  const rawAction = typeof args.action === 'string' ? args.action.trim().toLowerCase() : null;
+  const fileAction = rawAction === 'read' ? 'view' : rawAction;
+  const isFileView =
+    FILE_VIEW_TOOL_IDS.has(normalizedToolId) ||
+    (normalizedToolId === 'p1_file' && fileAction === 'view');
+  if (!isFileView) {
+    return true;
+  }
+
+  const output = extractToolPreviewOutput(execution);
+  const outputMeta = getRecord(output?._meta);
+  const filePath = output?.filePath ?? outputMeta?.filePath ?? args.file_path;
+  const mimeType = output?.mimeType ?? outputMeta?.mimeType;
+  const content =
+    extractPreviewText(output?.content) ??
+    extractPreviewText(output?.contentItems) ??
+    extractPreviewText(getRecord(execution.result)?.content);
+  const hasError =
+    execution.isError === true || output?.success === false || output?.isError === true;
+
+  return hasError || hasPreviewableFilePath(filePath, mimeType) || Boolean(content);
+};
+
 const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
   const timestamp = toTimestampValue(message.timestamp) ?? 0;
   const explicitId =
@@ -865,11 +968,14 @@ export const MessageItem = memo(function MessageItem({
     }
     for (let index = toolPillDisplayTargets.length - 1; index >= 0; index -= 1) {
       const candidate = toolPillDisplayTargets[index];
-      if (candidate && hasFormattedView(candidate)) {
+      if (candidate && hasMeaningfulInlineFormattedPreview(candidate)) {
         return candidate;
       }
     }
-    return resolveSessionLevelAssistantPreviewTool(message, session);
+    const sessionPreviewTool = resolveSessionLevelAssistantPreviewTool(message, session);
+    return sessionPreviewTool && hasMeaningfulInlineFormattedPreview(sessionPreviewTool)
+      ? sessionPreviewTool
+      : null;
   }, [isAssistantMessage, message, session, toolPillDisplayTargets, truncateToOneLine]);
   const rawFormattedPreviewToolKey = rawFormattedPreviewTool
     ? resolveToolExecutionKey(rawFormattedPreviewTool, 'formatted-preview')

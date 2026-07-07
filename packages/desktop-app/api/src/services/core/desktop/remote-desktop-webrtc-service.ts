@@ -627,6 +627,7 @@ type PersistedRemoteDesktopWebRtcState = {
 export interface RemoteDesktopWebRtcServiceOptions {
   storageFilePath?: string | null;
   processStartedAt?: number;
+  userDataPath?: string;
 }
 
 const globalWithState = globalThis as typeof globalThis & {
@@ -647,6 +648,7 @@ export class RemoteDesktopWebRtcService {
   private readonly explicitStorageFilePath: boolean;
   private readonly processStartedAt: number;
   private readonly explicitProcessStartedAt: boolean;
+  private readonly userDataPath: string;
   private readonly storageManager: FileStorageManager;
   private diskSessionCache: {
     loadedAt: number;
@@ -659,12 +661,13 @@ export class RemoteDesktopWebRtcService {
     this.explicitProcessStartedAt = options.processStartedAt !== undefined;
     this.processStartedAt = options.processStartedAt ?? Date.now();
     this.explicitStorageFilePath = options.storageFilePath !== undefined;
+    this.userDataPath = options.userDataPath ?? PathManager.getUserDataPath();
     this.storageFilePath =
       options.storageFilePath !== undefined
         ? options.storageFilePath
-        : process.env.NODE_ENV === 'test'
+        : process.env.NODE_ENV === 'test' && options.userDataPath === undefined
           ? null
-          : path.join(PathManager.getUserDataPath(), 'remote-access', 'remote-desktop-webrtc.json');
+          : path.join(this.userDataPath, 'remote-access', 'remote-desktop-webrtc.json');
     this.storageManager = this.resolveStorageManagerSafe();
     if (this.explicitProcessStartedAt) {
       this.sessions.clear();
@@ -731,7 +734,49 @@ export class RemoteDesktopWebRtcService {
 
   private getWebrtcStorageDbPath(): string {
     const normalized = WEBRTC_STORAGE_DB.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
-    return path.join(PathManager.getUserDataPath(), `${normalized}.json`);
+    return path.join(this.userDataPath, `${normalized}.json`);
+  }
+
+  private claimStalePersistedOwner(reason: string, dbPath?: string): void {
+    this.diskSessionCache = null;
+    const payload: PersistedRemoteDesktopWebRtcState = {
+      version: 2,
+      ownerPid: process.pid,
+      processStartedAt: this.processStartedAt,
+      sessions: {},
+    };
+
+    try {
+      if (this.explicitStorageFilePath && this.storageFilePath) {
+        writeJsonFileAtomicSync(this.storageFilePath, payload);
+        return;
+      }
+
+      const targetDbPath = dbPath ?? this.getWebrtcStorageDbPath();
+      let dbContent: Record<string, unknown> = {};
+      try {
+        if (fs.existsSync(targetDbPath)) {
+          const raw = fs.readFileSync(targetDbPath, 'utf8').trim();
+          dbContent = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+        }
+      } catch (readError) {
+        console.warn(
+          '[RemoteDesktopWebRtcService] Failed to read storage while claiming stale webrtc owner:',
+          readError
+        );
+      }
+      dbContent[WEBRTC_STORAGE_KEY] = payload;
+      writeJsonFileAtomicSync(targetDbPath, dbContent);
+      console.warn('[RemoteDesktopWebRtcService] Claimed stale persisted WebRTC owner', {
+        reason,
+        ownerPid: payload.ownerPid,
+      });
+    } catch (error) {
+      console.warn('[RemoteDesktopWebRtcService] Failed to claim stale persisted WebRTC owner:', {
+        reason,
+        error,
+      });
+    }
   }
 
   private async migrateWebrtcStateToStorage(
@@ -819,6 +864,7 @@ export class RemoteDesktopWebRtcService {
         const ownerPid = parsed.ownerPid;
         const samePid = ownerPid === process.pid;
         if (!samePid && !isProcessAlive(ownerPid)) {
+          this.claimStalePersistedOwner('explicit-storage-dead-owner');
           return new Map();
         }
         if (
@@ -894,8 +940,8 @@ export class RemoteDesktopWebRtcService {
               const ownerPid = parsedLegacy.ownerPid;
               const samePid = ownerPid === process.pid;
               if (!samePid && !isProcessAlive(ownerPid)) {
-                // Stale owner, treat as empty but still attempt migrate above (will have unlinked after put).
-                this.diskSessionCache = null;
+                // Stale owner, treat as empty and let the current runtime own fresh signaling.
+                this.claimStalePersistedOwner('legacy-storage-dead-owner');
                 return new Map();
               }
               if (
@@ -1000,6 +1046,7 @@ export class RemoteDesktopWebRtcService {
       const ownerPid = parsed.ownerPid;
       const samePid = ownerPid === process.pid;
       if (!samePid && !isProcessAlive(ownerPid)) {
+        this.claimStalePersistedOwner('unified-storage-dead-owner', dbPath);
         return new Map();
       }
       if (

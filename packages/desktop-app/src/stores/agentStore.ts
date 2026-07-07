@@ -3,7 +3,6 @@ import {
   type AgentToolContext as ToolAgentToolContext,
   type AvatarTraitItem as ApiAvatarTraitItem,
 } from '@aglit-ai/types';
-import { ROOT_AGENT_FILLER_PHRASES } from '@aglit-ai/default-workspace/agents/root-agent';
 import { create } from 'zustand';
 
 import { runtimeAPI } from '../api/runtime-api';
@@ -16,6 +15,8 @@ import { buildManagedSourceStableKey, resolveManagedAgentSource } from '../utils
 import { isCanonicalRemoteDeviceSurfacePath } from '../utils/remoteSurfaceScope';
 import { useRemoteScopeStore } from './remoteScopeStore';
 import type { ApiAgent, ApiKey } from '../types/api';
+
+const ROOT_AGENT_FILLER_PHRASES = ['Give me a second...'];
 
 // Helper function to get tool context with fallback to default
 

@@ -1,7 +1,7 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 
 import {
   deriveToolIcon,
@@ -240,6 +240,7 @@ interface FormattedToolRequestAndResponseProps {
 }
 
 const EMPTY_STREAMS: LiveStream[] = [];
+const TOOL_PREVIEW_FRAME_HOLD_MS = 4_000;
 
 // Helper to extract screenshot URL from result
 const extractScreenshotUrl = (
@@ -648,7 +649,25 @@ function FormattedToolRequestAndResponseComponent({
     effectiveResolveStreamById,
   ]);
   // When hideStreamPreview is true, don't resolve stream frames (for dialogs with separate stream view)
-  const previewFrame = hideStreamPreview ? null : (previewResolution?.frame ?? null);
+  const resolvedPreviewFrame = hideStreamPreview ? null : (previewResolution?.frame ?? null);
+  const [heldPreviewFrame, setHeldPreviewFrame] = useState<VisualFrame | null>(null);
+
+  useEffect(() => {
+    if (hideStreamPreview) {
+      setHeldPreviewFrame(null);
+      return;
+    }
+    if (resolvedPreviewFrame) {
+      setHeldPreviewFrame(resolvedPreviewFrame);
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setHeldPreviewFrame(null);
+    }, TOOL_PREVIEW_FRAME_HOLD_MS);
+    return () => window.clearTimeout(timeout);
+  }, [hideStreamPreview, resolvedPreviewFrame]);
+
+  const previewFrame = resolvedPreviewFrame ?? heldPreviewFrame;
   const previewStream = hideStreamPreview ? null : (previewResolution?.stream ?? null);
   const previewStreamId = hideStreamPreview
     ? null
@@ -970,6 +989,7 @@ function FormattedToolRequestAndResponseComponent({
               result={result}
               isError={execution.isError}
               _meta={previewMeta}
+              sessionId={executionSessionId}
             />
           );
         case 'image_analyze':

@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -249,7 +250,9 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     });
 
     const firstPoll = service.getEventsSince(session.sessionId, 0, 'viewer');
-    expect(firstPoll?.events.map(event => event.payload?.candidate?.candidate)).toEqual([
+    expect(
+      firstPoll?.events.map(event => (event.payload as any)?.candidate?.candidate)
+    ).toEqual([
       'candidate:1 1 udp 1 127.0.0.1 1 typ host',
       'candidate:2 1 udp 1 127.0.0.1 2 typ host',
       'candidate:3 1 udp 1 127.0.0.1 3 typ host',
@@ -262,7 +265,9 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     });
 
     const secondPoll = service.getEventsSince(session.sessionId, firstCursor, 'viewer');
-    expect(secondPoll?.events.map(event => event.payload?.candidate?.candidate)).toEqual([
+    expect(
+      secondPoll?.events.map(event => (event.payload as any)?.candidate?.candidate)
+    ).toEqual([
       'candidate:4 1 udp 1 127.0.0.1 4 typ host',
     ]);
   });
@@ -349,6 +354,79 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     );
 
     expect(runtime.getSession(session.sessionId)?.sessionId).toBe(session.sessionId);
+  });
+
+  it('claims stale dedicated storage when the previous owner process is dead', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-rdw-'));
+    const storageFilePath = path.join(tempRoot, 'remote-desktop-webrtc.json');
+    const deadOwnerPid = 999_999_999;
+
+    fs.writeFileSync(
+      storageFilePath,
+      JSON.stringify({
+        version: 2,
+        ownerPid: deadOwnerPid,
+        processStartedAt: 1_000,
+        sessions: {},
+      }),
+      'utf8'
+    );
+
+    const runtime = new RemoteDesktopWebRtcService({
+      storageFilePath,
+      processStartedAt: 2_000,
+    });
+    const session = runtime.createSession(agentId, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+
+    const persisted = JSON.parse(fs.readFileSync(storageFilePath, 'utf8')) as {
+      ownerPid?: number;
+      sessions?: Record<string, unknown>;
+    };
+    expect(persisted.ownerPid).toBe(process.pid);
+    expect(persisted.sessions?.[session.sessionId]).toBeTruthy();
+  });
+
+  it('claims stale unified storage when the previous owner process is dead', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-rdw-'));
+    const remoteAccessJsonPath = path.join(tempRoot, 'remote-access.json');
+    const deadOwnerPid = 999_999_999;
+
+    fs.writeFileSync(
+      remoteAccessJsonPath,
+      JSON.stringify({
+        'remote-desktop-webrtc': {
+          version: 2,
+          ownerPid: deadOwnerPid,
+          processStartedAt: 1_000,
+          sessions: {},
+        },
+        otherRemoteAccessState: { preserved: true },
+      }),
+      'utf8'
+    );
+
+    const runtime = new RemoteDesktopWebRtcService({
+      processStartedAt: 2_000,
+      userDataPath: tempRoot,
+    });
+    const session = runtime.createSession(agentId, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+
+    const persisted = JSON.parse(fs.readFileSync(remoteAccessJsonPath, 'utf8')) as {
+      'remote-desktop-webrtc'?: {
+        ownerPid?: number;
+        sessions?: Record<string, unknown>;
+      };
+      otherRemoteAccessState?: { preserved?: boolean };
+    };
+    expect(persisted['remote-desktop-webrtc']?.ownerPid).toBe(process.pid);
+    expect(persisted['remote-desktop-webrtc']?.sessions?.[session.sessionId]).toBeTruthy();
+    expect(persisted.otherRemoteAccessState?.preserved).toBe(true);
   });
 });
 

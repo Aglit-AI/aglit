@@ -50,6 +50,7 @@ import {
   compareToolsByTimelineDesc,
   isToolHiddenFromConversation,
   resolveToolTimelineTimestamp,
+  sortTimelineRecordsByTimestamp,
   toTimelineTimestampValue as toTimestampValue,
 } from '../timelineModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
@@ -345,15 +346,16 @@ export function buildTimelineItems(
   const visibleMessages = includeHiddenMessages
     ? allMessages
     : allMessages.filter(message => message.hidden !== true);
-  const userIndices = visibleMessages
+  const orderedVisibleMessages = sortTimelineRecordsByTimestamp(visibleMessages);
+  const userIndices = orderedVisibleMessages
     .map((message, index) => (message.role === 'user' ? index : -1))
     .filter(index => index >= 0);
-  const displayMessages: typeof visibleMessages = [];
+  const displayMessages: typeof orderedVisibleMessages = [];
   if (userIndices.length === 0) {
     displayMessages.push(
       ...(includeHiddenMessages
-        ? visibleMessages
-        : visibleMessages.filter(message => {
+        ? orderedVisibleMessages
+        : orderedVisibleMessages.filter(message => {
             if (isAssistantThoughtMessage(message)) {
               return false;
             }
@@ -365,13 +367,13 @@ export function buildTimelineItems(
       const windowEnd =
         windowIndex + 1 < userIndices.length
           ? userIndices[windowIndex + 1]
-          : visibleMessages.length;
-      const userMessage = visibleMessages[userIndex];
+          : orderedVisibleMessages.length;
+      const userMessage = orderedVisibleMessages[userIndex];
       if (userMessage) {
         displayMessages.push(userMessage);
       }
       for (let i = userIndex + 1; i < windowEnd; i += 1) {
-        const message = visibleMessages[i];
+        const message = orderedVisibleMessages[i];
         if (!message || message.role !== 'assistant') {
           continue;
         }

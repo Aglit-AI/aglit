@@ -23,6 +23,28 @@ export const toTimelineTimestampValue = (
   return null;
 };
 
+export const sortTimelineRecordsByTimestamp = <T extends { timestamp?: Date | string | number | null }>(
+  records: readonly T[]
+): T[] =>
+  records
+    .map((record, index) => ({ record, index }))
+    .sort((left, right) => {
+      const leftTimestamp = toTimelineTimestampValue(left.record.timestamp);
+      const rightTimestamp = toTimelineTimestampValue(right.record.timestamp);
+      if (leftTimestamp !== null && rightTimestamp !== null) {
+        const delta = leftTimestamp - rightTimestamp;
+        return delta !== 0 ? delta : left.index - right.index;
+      }
+      if (leftTimestamp !== null) {
+        return -1;
+      }
+      if (rightTimestamp !== null) {
+        return 1;
+      }
+      return left.index - right.index;
+    })
+    .map(entry => entry.record);
+
 const parseToolTimestampFromFileName = (fileName: string | null | undefined): number | null => {
   if (!fileName) {
     return null;

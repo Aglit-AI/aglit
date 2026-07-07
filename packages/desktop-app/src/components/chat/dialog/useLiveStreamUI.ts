@@ -330,6 +330,16 @@ export function useLiveStreamUI({
   const pendingDesktopOpenRef = useRef(false);
   const pendingDesktopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const isPinnedDesktopStreamUsable = useCallback(
+    (stream: LiveStream | null | undefined): stream is LiveStream => {
+      if (!isRunningDesktopLiveStream(stream)) {
+        return false;
+      }
+      return !isPublicLayout || desktopStreamPinned || pendingDesktopOpenRef.current;
+    },
+    [desktopStreamPinned, isPublicLayout]
+  );
+
   useEffect(() => {
     if (!isPublicLayout || !preferTerminalOpen) {
       return;
@@ -598,6 +608,7 @@ export function useLiveStreamUI({
     isPublicLayout,
     scopedVisualCandidates,
     desktopStream,
+    preserveDesktopStream: desktopStreamPinned || pendingDesktopOpenRef.current,
     resetKey: streamSelectionSessionId,
   });
   const effectivePreferredPublicVisualStream = useMemo(() => {
@@ -727,7 +738,7 @@ export function useLiveStreamUI({
     if (isPublicLayout && effectivePreferredPublicVisualStream) {
       if (
         desktopStreamPinned &&
-        isReadyDesktopStream(desktopStream) &&
+        isPinnedDesktopStreamUsable(desktopStream) &&
         (!effectivePreferredPublicVisualStream.streamId ||
           effectivePreferredPublicVisualStream.streamId !== desktopStream.streamId)
       ) {
@@ -738,7 +749,9 @@ export function useLiveStreamUI({
 
     if (
       (selectPublicDesktopAutostart || desktopStreamPinned) &&
-      isReadyDesktopStream(desktopStream)
+      (desktopStreamPinned
+        ? isPinnedDesktopStreamUsable(desktopStream)
+        : isReadyDesktopStream(desktopStream))
     ) {
       return desktopStream;
     }
@@ -810,6 +823,12 @@ export function useLiveStreamUI({
     if (
       getVisualFrames(selectedStream).length > 0 &&
       canRenderInLiveStreamSurface(selectedStream)
+    ) {
+      return selectedStream;
+    }
+    if (
+      isPinnedDesktopStreamUsable(selectedStream) &&
+      (desktopStreamPinned || pendingDesktopOpenRef.current || isPublicLayout)
     ) {
       return selectedStream;
     }
@@ -909,7 +928,7 @@ export function useLiveStreamUI({
       if (
         desktopStream &&
         streamMatchesSelectionSession(desktopStream) &&
-        isReadyDesktopStream(desktopStream) &&
+        isPinnedDesktopStreamUsable(desktopStream) &&
         desktopStream.streamId
       ) {
         lastPublicPaneStreamRef.current = desktopStream;
@@ -946,7 +965,12 @@ export function useLiveStreamUI({
     if (!streamMatchesSelectionSession(fallbackStream)) {
       return null;
     }
-    if (isDesktopStream(fallbackStream) && !isReadyDesktopStream(fallbackStream)) {
+    if (
+      isDesktopStream(fallbackStream) &&
+      !(desktopStreamPinned
+        ? isPinnedDesktopStreamUsable(fallbackStream)
+        : isReadyDesktopStream(fallbackStream))
+    ) {
       return null;
     }
     return fallbackStream;
@@ -958,6 +982,7 @@ export function useLiveStreamUI({
     sessionId,
     isPublicLayout,
     isReadyDesktopStream,
+    isPinnedDesktopStreamUsable,
     pendingPublicPaneStream,
     publicSelectedVisualStream,
     selectPublicDesktopAutostart,
@@ -1065,10 +1090,10 @@ export function useLiveStreamUI({
     if (pendingDesktopOpenRef.current || startingPublicDesktopStream) {
       return;
     }
-    if (!desktopStream?.streamId || !isReadyDesktopStream(desktopStream)) {
+    if (!desktopStream?.streamId || !isRunningDesktopLiveStream(desktopStream)) {
       setDesktopStreamPinned(false);
     }
-  }, [desktopStream, desktopStreamPinned, isReadyDesktopStream, startingPublicDesktopStream]);
+  }, [desktopStream, desktopStreamPinned, startingPublicDesktopStream]);
 
   useEffect(() => {
     if (!desktopStreamPinned) {
@@ -1080,7 +1105,7 @@ export function useLiveStreamUI({
     ) {
       return;
     }
-    if (!desktopStream?.streamId || !isReadyDesktopStream(desktopStream)) {
+    if (!desktopStream?.streamId || !isPinnedDesktopStreamUsable(desktopStream)) {
       return;
     }
     if (activeStreamId === desktopStream.streamId) {
@@ -1095,6 +1120,7 @@ export function useLiveStreamUI({
     desktopStream,
     desktopStreamPinned,
     effectivePreferredPublicVisualStream,
+    isPinnedDesktopStreamUsable,
     isReadyDesktopStream,
     selectedStreamIdForSession,
   ]);

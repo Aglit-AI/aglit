@@ -845,11 +845,7 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
   await removePathRecursive(tempPath);
   const cpPath = fs.existsSync('/bin/cp') ? '/bin/cp' : 'cp';
   try {
-    if (process.platform === 'darwin') {
-      await runProcess(cpPath, ['-cR', sourcePath, tempPath], { timeoutMs: 300_000 });
-    } else {
-      await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
-    }
+    await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
     await fs.promises.rename(tempPath, destinationPath);
   } catch (error) {
     await removePathRecursive(tempPath).catch(() => undefined);
@@ -1801,6 +1797,9 @@ export class RuntimeGenerationSupervisor {
     if (shouldStartHidden) {
       args.push('--aglit-managed-start-hidden');
     }
+    if (!args.includes('--aglit-supervised-generation')) {
+      args.push('--aglit-supervised-generation');
+    }
     const managedDeviceId = getManagedRemoteAccessDeviceId();
     const managedDeviceName = getManagedRemoteAccessDeviceName();
     const niceValue = getManagedGenerationNiceValue();
@@ -2624,11 +2623,14 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
-  private async promoteGenerationWithRollback(id: string): Promise<void> {
+  private async promoteGenerationWithRollback(
+    id: string,
+    options: { skipDesktopCaptureReadyGate?: boolean } = {}
+  ): Promise<void> {
     const previousId = this.state.activeGenerationId;
     await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
     await this.verifyPublicCandidateCanary(id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
-    await this.verifyDesktopCaptureReadyBeforePromotion(id, previousId);
+    await this.verifyDesktopCaptureReadyBeforePromotion(id, previousId, options);
     await this.promoteGeneration(id);
     try {
       await this.verifyActiveGenerationRouting(id, ROUTED_VERIFY_TIMEOUT_MS);
@@ -2673,12 +2675,14 @@ export class RuntimeGenerationSupervisor {
 
   private async verifyDesktopCaptureReadyBeforePromotion(
     id: string,
-    previousId: string | null
+    previousId: string | null,
+    options: { skipDesktopCaptureReadyGate?: boolean } = {}
   ): Promise<void> {
     if (
       process.platform !== 'darwin' ||
       !previousId ||
       previousId === id ||
+      options.skipDesktopCaptureReadyGate ||
       readBoolEnv(SKIP_DESKTOP_CAPTURE_READY_GATE_ENV, false)
     ) {
       return;
@@ -3487,7 +3491,27 @@ export class RuntimeGenerationSupervisor {
         const shouldActivateCanonicalAfterCommit =
           path.resolve(preparedApp.appPath) !== path.resolve(this.appPath) &&
           shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath);
-        if (shouldActivateCanonicalAfterCommit) {
+        const promotionOptions = {
+          skipDesktopCaptureReadyGate: body.skipDesktopCaptureReadyGate === true,
+        };
+        if (shouldActivateCanonicalAfterCommit && preserveCanonicalApp) {
+          await this.promoteGenerationWithRollback(generation.id, promotionOptions);
+          const committedApp = preparedApp;
+          preparedApp = null;
+          void committedApp
+            .commit()
+            .then(() => {
+              console.log(
+                `[DeploySupervisor] Refreshed canonical app bundle for ${generationId} after supervised promotion.`
+              );
+            })
+            .catch(error => {
+              console.warn(
+                `[DeploySupervisor] Failed to refresh canonical app bundle for ${generationId} after supervised promotion; active immutable generation remains live:`,
+                error
+              );
+            });
+        } else if (shouldActivateCanonicalAfterCommit) {
           await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
           await this.verifyPublicCandidateCanary(generation.id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
           await preparedApp.commit();
@@ -3497,7 +3521,7 @@ export class RuntimeGenerationSupervisor {
             appPath: this.appPath,
           });
           await this.waitForGenerationReady(canonicalGeneration.id, PROMOTE_TIMEOUT_MS);
-          await this.promoteGenerationWithRollback(canonicalGeneration.id);
+          await this.promoteGenerationWithRollback(canonicalGeneration.id, promotionOptions);
           const candidateChild = this.children.get(generation.id);
           await terminateCloudflaredDescendants(candidateChild?.pid || generation.pid);
           await terminateProcessTree(candidateChild?.pid || generation.pid);
@@ -3508,7 +3532,7 @@ export class RuntimeGenerationSupervisor {
           this.persistState();
           generation = canonicalGeneration;
         } else {
-          await this.promoteGenerationWithRollback(generation.id);
+          await this.promoteGenerationWithRollback(generation.id, promotionOptions);
           await preparedApp.commit();
         }
         jsonResponse(res, 200, {

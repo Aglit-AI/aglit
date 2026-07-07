@@ -402,14 +402,6 @@ export default defineConfig(async ({ mode, command }) => {
           '../public-api-client/src/mobile-remote-session-client.ts'
         ),
         '@aglit-ai/public-api-client': path.resolve(__dirname, '../public-api-client/src/index.ts'),
-        '@aglit-ai/default-workspace/agents/root-agent': path.resolve(
-          __dirname,
-          '../default-workspace/src/agents/root-agent.ts'
-        ),
-        '@aglit-ai/default-workspace': path.resolve(
-          __dirname,
-          'src/vite-shims/default-workspace.ts'
-        ),
         // Types package: resolve subpaths before main entry for generated modules
         '@aglit-ai/types/generated': path.resolve(__dirname, '../types/src/generated'),
         '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),

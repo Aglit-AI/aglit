@@ -67,8 +67,9 @@ HOST_LOCAL_MODE=0
 GUEST_SIGN_TIMEOUT_SECONDS=900
 REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
 GUEST_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_GUEST_DEPLOY_LOCK_TTL_SECONDS:-1800}"
-PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-150}"
+PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-360}"
 ALLOW_ACTIVE_WEBRTC_PROMOTION="${AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION:-0}"
+SKIP_DESKTOP_CAPTURE_READY_GATE="${AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE:-0}"
 GUEST_METADATA_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_GUEST_METADATA_TIMEOUT_SECONDS:-60}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
@@ -1620,7 +1621,7 @@ elif [[ ! -x "$host_fanout_python" ]]; then
   host_fanout_python="$(command -v python3)"
 fi
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -1639,6 +1640,7 @@ remote_env_cmd="$(
     "$ALLOW_UNSUPERVISED_CUTOVER" \
     "${AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER:-0}" \
     "$ALLOW_ACTIVE_WEBRTC_PROMOTION" \
+    "$SKIP_DESKTOP_CAPTURE_READY_GATE" \
     "$CAPTURE_DISPLAY" \
     "${AGLIT_TART_RUN_EXTRA_ARGS:-}" \
     "$GUEST_LOCK_TTL_SECONDS" \
@@ -1717,6 +1719,9 @@ delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME
 allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
 force_legacy_cutover_requested = os.environ.get('HOST_FANOUT_FORCE_LEGACY_CUTOVER') == '1'
 allow_active_webrtc_promotion = os.environ.get('HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION') == '1'
+skip_desktop_capture_ready_gate = (
+    os.environ.get('HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE') == '1'
+)
 if force_legacy_cutover_requested and not allow_unsupervised_cutover:
     raise RuntimeError(
         'AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER requires --allow-unsupervised-cutover; '
@@ -2673,9 +2678,12 @@ stage_app={q(stage_app)}
 test -d "$stage_app"
 test -x "$stage_app/Contents/MacOS/Aglit AI"
 test -d "$stage_app/Contents/Resources"
+test -f "$stage_app/Contents/Resources/app/dist/index.html"
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
+test -d "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app"
+test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
 ''',
         timeout=30,
     )
@@ -3351,17 +3359,17 @@ import urllib.request
 remote_port = int(sys.argv[1])
 payload = json.loads(sys.argv[2])
 promote_timeout = int(sys.argv[3])
-body = json.dumps(payload).encode("utf-8")
-req = urllib.request.Request(
-    f"http://127.0.0.1:{remote_port}/__aglit/deploy/promote",
-    data=body,
-    headers={"Content-Type": "application/json", "Accept": "application/json"},
-    method="POST",
-)
 last_err = None
 success = False
 for attempt in range(1, 3):
     try:
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{remote_port}/__aglit/deploy/promote",
+            data=body,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
         with urllib.request.urlopen(req, timeout=promote_timeout) as response:
             text = response.read().decode()
             if response.status != 200:
@@ -3382,7 +3390,12 @@ if not success and last_err:
     raise last_err
 # success if we broke without raising
 '''.encode('utf-8')
-    payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
+    payload = json.dumps({
+        'appPath': app_path,
+        'generationId': generation_id,
+        'allowActiveWebRtcPromotion': allow_active_webrtc_promotion,
+        'skipDesktopCaptureReadyGate': skip_desktop_capture_ready_gate,
+    })
     promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
     result = tart_python(vm_name, [str(remote_port), payload, str(promote_timeout)], script, timeout=promote_timeout + 90)
     return json.loads(result.stdout.decode('utf-8'))
@@ -3464,8 +3477,33 @@ with urllib.request.urlopen(req, timeout=60) as response:
 def supervisor_safe_for_managed_cutover(vm_name, remote_port):
     script = r'''
 import json
+import os
+import glob
 import sys
 import urllib.request
+
+def session_config_paths(session_id):
+    home = os.path.expanduser("~")
+    user_data = os.path.join(home, "Library", "Application Support", "Aglit AI")
+    return [
+        os.path.join(user_data, "sessions", session_id, "session-config.json"),
+        *glob.glob(os.path.join(user_data, "agents", "*", "sessions", session_id, "session-config.json")),
+    ]
+
+def is_awaiting_user_session(session_id):
+    if not isinstance(session_id, str) or not session_id.strip():
+        return False
+    for path in session_config_paths(session_id.strip()):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                config = json.load(handle)
+            if config.get("awaitingUserMessage") is True:
+                return True
+        except FileNotFoundError:
+            continue
+        except Exception:
+            continue
+    return False
 
 remote_port = int(sys.argv[1])
 status_req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
@@ -3483,11 +3521,27 @@ with urllib.request.urlopen(drain_req, timeout=5) as response:
     drain = json.loads(response.read().decode())
 active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
 active_webrtc_sessions = int(drain.get("activeWebRtcSessions") or 0)
+active_provider_session_ids = [
+    str(session_id)
+    for session_id in (drain.get("activeProviderSessionIds") or drain.get("activeSessionIds") or [])
+    if isinstance(session_id, str) and session_id.strip()
+]
+awaiting_provider_session_ids = sorted(
+    {session_id for session_id in active_provider_session_ids if is_awaiting_user_session(session_id)}
+)
+provider_sessions_are_nonblocking = (
+    active_provider_invocations > 0
+    and active_webrtc_sessions == 0
+    and len(active_provider_session_ids) > 0
+    and set(active_provider_session_ids).issubset(set(awaiting_provider_session_ids))
+)
 print(json.dumps({
-    "safe": active_provider_invocations == 0 and active_webrtc_sessions == 0,
+    "safe": (active_provider_invocations == 0 and active_webrtc_sessions == 0)
+        or provider_sessions_are_nonblocking,
     "activeGenerationId": active_id,
     "activeRemotePort": active_remote_port,
     "drain": drain,
+    "nonBlockingAwaitingSessionIds": awaiting_provider_session_ids,
 }))
 '''.encode('utf-8')
     result = tart_python(vm_name, [str(remote_port)], script, timeout=15)
@@ -4246,7 +4300,10 @@ pkill -f 'screen-capture-helper' || true
 if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
-elif [ ! -d {q(target_app)} ] && [ -d {q(fallback_stage_app)} ]; then
+elif [ ! -d {q(target_app)} ] && \
+  [ -x {q(os.path.join(fallback_stage_app, 'Contents', 'MacOS', 'Aglit AI'))} ] && \
+  [ -f {q(os.path.join(fallback_stage_app, 'Contents', 'Resources', 'app', 'dist', 'index.html'))} ] && \
+  [ -x {q(os.path.join(fallback_stage_app, 'Contents', 'Frameworks', 'Aglit AI Helper (Renderer).app', 'Contents', 'MacOS', 'Aglit AI Helper (Renderer)'))} ]; then
   mv {q(fallback_stage_app)} {q(target_app)}
 fi
 rm -rf {q(stage_dir)}
@@ -4513,11 +4570,9 @@ mkdir -p {q(stage_dir)}
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                     supervised_promote_attempted = False
                     generation_app_path = ((result or {}).get('generation') or {}).get('appPath') or target_app
-                    refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(
-                        vm_name,
-                        generation_app_path,
-                        target_app,
-                        backup_app,
+                    print(
+                        'supervised promotion is live from an immutable generation; '
+                        'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
                     )
                     tart_shell(
                         vm_name,
@@ -4572,9 +4627,10 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                         try:
                             smoke_check(vm_name, stage_app, candidate_remote_port)
                         except Exception as preflight_exc:
-                            print(
+                            raise RuntimeError(
                                 'isolated staged preflight failed before legacy bootstrap cutover; '
-                                f'continuing under --allow-unsupervised-cutover with post-cutover rollback safety: {preflight_exc}'
+                                'refusing to stop the active managed runtime: '
+                                f'{preflight_exc}'
                             )
                     finally:
                         stop_guest_app_path_processes(vm_name, stage_app)
@@ -4793,6 +4849,9 @@ delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME
 allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
 force_legacy_cutover_requested = os.environ.get('HOST_FANOUT_FORCE_LEGACY_CUTOVER') == '1'
 allow_active_webrtc_promotion = os.environ.get('HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION') == '1'
+skip_desktop_capture_ready_gate = (
+    os.environ.get('HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE') == '1'
+)
 if force_legacy_cutover_requested and not allow_unsupervised_cutover:
     raise RuntimeError(
         'AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER requires --allow-unsupervised-cutover; '
@@ -6424,17 +6483,17 @@ import urllib.request
 remote_port = int(sys.argv[1])
 payload = json.loads(sys.argv[2])
 promote_timeout = int(sys.argv[3])
-body = json.dumps(payload).encode("utf-8")
-req = urllib.request.Request(
-    f"http://127.0.0.1:{remote_port}/__aglit/deploy/promote",
-    data=body,
-    headers={"Content-Type": "application/json", "Accept": "application/json"},
-    method="POST",
-)
 last_err = None
 success = False
 for attempt in range(1, 3):
     try:
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{remote_port}/__aglit/deploy/promote",
+            data=body,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
         with urllib.request.urlopen(req, timeout=promote_timeout) as response:
             text = response.read().decode()
             if response.status != 200:
@@ -6455,7 +6514,12 @@ if not success and last_err:
     raise last_err
 # success if we broke without raising
 '''.encode('utf-8')
-    payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
+    payload = json.dumps({
+        'appPath': app_path,
+        'generationId': generation_id,
+        'allowActiveWebRtcPromotion': allow_active_webrtc_promotion,
+        'skipDesktopCaptureReadyGate': skip_desktop_capture_ready_gate,
+    })
     promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
     result = tart_python(vm_name, [str(remote_port), payload, str(promote_timeout)], script, timeout=promote_timeout + 90)
     return json.loads(result.stdout.decode('utf-8'))
@@ -6537,8 +6601,33 @@ with urllib.request.urlopen(req, timeout=60) as response:
 def supervisor_safe_for_managed_cutover(vm_name, remote_port):
     script = r'''
 import json
+import os
+import glob
 import sys
 import urllib.request
+
+def session_config_paths(session_id):
+    home = os.path.expanduser("~")
+    user_data = os.path.join(home, "Library", "Application Support", "Aglit AI")
+    return [
+        os.path.join(user_data, "sessions", session_id, "session-config.json"),
+        *glob.glob(os.path.join(user_data, "agents", "*", "sessions", session_id, "session-config.json")),
+    ]
+
+def is_awaiting_user_session(session_id):
+    if not isinstance(session_id, str) or not session_id.strip():
+        return False
+    for path in session_config_paths(session_id.strip()):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                config = json.load(handle)
+            if config.get("awaitingUserMessage") is True:
+                return True
+        except FileNotFoundError:
+            continue
+        except Exception:
+            continue
+    return False
 
 remote_port = int(sys.argv[1])
 status_req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
@@ -6556,11 +6645,27 @@ with urllib.request.urlopen(drain_req, timeout=5) as response:
     drain = json.loads(response.read().decode())
 active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
 active_webrtc_sessions = int(drain.get("activeWebRtcSessions") or 0)
+active_provider_session_ids = [
+    str(session_id)
+    for session_id in (drain.get("activeProviderSessionIds") or drain.get("activeSessionIds") or [])
+    if isinstance(session_id, str) and session_id.strip()
+]
+awaiting_provider_session_ids = sorted(
+    {session_id for session_id in active_provider_session_ids if is_awaiting_user_session(session_id)}
+)
+provider_sessions_are_nonblocking = (
+    active_provider_invocations > 0
+    and active_webrtc_sessions == 0
+    and len(active_provider_session_ids) > 0
+    and set(active_provider_session_ids).issubset(set(awaiting_provider_session_ids))
+)
 print(json.dumps({
-    "safe": active_provider_invocations == 0 and active_webrtc_sessions == 0,
+    "safe": (active_provider_invocations == 0 and active_webrtc_sessions == 0)
+        or provider_sessions_are_nonblocking,
     "activeGenerationId": active_id,
     "activeRemotePort": active_remote_port,
     "drain": drain,
+    "nonBlockingAwaitingSessionIds": awaiting_provider_session_ids,
 }))
 '''.encode('utf-8')
     result = tart_python(vm_name, [str(remote_port)], script, timeout=15)
@@ -7578,11 +7683,9 @@ mkdir -p {q(stage_dir)}
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                     supervised_promote_attempted = False
                     generation_app_path = ((result or {}).get('generation') or {}).get('appPath') or target_app
-                    refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(
-                        vm_name,
-                        generation_app_path,
-                        target_app,
-                        backup_app,
+                    print(
+                        'supervised promotion is live from an immutable generation; '
+                        'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
                     )
                     tart_shell(
                         vm_name,
