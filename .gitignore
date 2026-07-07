@@ -99,6 +99,7 @@ scripts/tmp_*.mjs
 .deploy-logs/
 .nx/
 .artifacts/
+.build-logs/
 tmp_*.png
 # Occasionally a stray template-expansion artifact ends up at repo root.
 *normalized.code*
@@ -172,6 +173,8 @@ packages/desktop-app/python-venvs/
 google-play-key.json
 **/google-play-key.json
 packages/mobile-app/google-play-key.json
+packages/mobile-app/ios/build-host-device/
+packages/mobile-app/ios/build-host-device-direct/
 
 # APNs Push Notification secrets
 *.p8

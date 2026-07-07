@@ -29,7 +29,6 @@
   "type": "commonjs",
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
-    "@aglit-ai/default-workspace": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { assertExportSanity } from '../../template-workspace/scripts/export-sanity-checks.ts';
+import { assertExportSanity } from '../../../scripts/workspaces/export-sanity-checks.mjs';
 import { resolveBuildDistRoot, resolveDistDirName } from './dist-paths.ts';
 
 const __filename = fileURLToPath(import.meta.url);

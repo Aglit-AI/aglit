@@ -44,6 +44,18 @@ function runPnpmScript(filter, scriptName) {
   }
 }
 
+function runNodeScript(...args) {
+  const result = spawnSync(process.execPath, args, {
+    cwd: repoRoot,
+    stdio: 'inherit',
+    shell: false,
+  });
+  if (result.status !== 0) {
+    const reason = result.error?.message || `status ${result.status}`;
+    throw new Error(`${args.join(' ')} failed with ${reason}`);
+  }
+}
+
 function fixWorkspaceEsmImports(packageName) {
   const packageRoot = path.join(repoRoot, 'packages', packageName);
   const scriptPath = path.join(repoRoot, 'scripts', 'build', 'fix-esm-imports.js');
@@ -85,7 +97,7 @@ function ensureDefaultWorkspaceDistEntrypoint() {
   if (fs.existsSync(entrypoint)) {
     return;
   }
-  runPnpmScript('@aglit-ai/default-workspace', 'build');
+  runNodeScript('--experimental-strip-types', 'scripts/sync/sync-action-tools.ts');
 }
 
 function syncWorkspacesIntoApp(appPath) {
@@ -120,7 +132,6 @@ function syncWorkspacesIntoApp(appPath) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.skipExport) {
-    fixWorkspaceEsmImports('template-workspace');
     fixWorkspaceEsmImports('default-workspace');
     ensureDefaultWorkspaceDistEntrypoint();
     fixWorkspaceEsmImports('aglit-workspace');

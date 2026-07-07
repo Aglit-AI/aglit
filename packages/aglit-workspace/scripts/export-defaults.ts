@@ -7,7 +7,7 @@ import {
   AGLIT_MANAGED_DEVICE_CANARY_PRD_PLACEHOLDER,
   AGLIT_MANAGED_DEVICE_CANARY_PRD_TASK_ID,
 } from '../dist/src/tasks/aglit-tasks.js';
-import { assertExportSanity } from '../../template-workspace/scripts/export-sanity-checks.ts';
+import { assertExportSanity } from '../../../scripts/workspaces/export-sanity-checks.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

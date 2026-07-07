@@ -577,8 +577,6 @@ const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy
 const NX_DESKTOP_PROJECT = '@aglit-ai/desktop-app';
 const MANAGED_NX_WORKSPACE_BUILD_PROJECTS = [
   '@aglit-ai/public-api-client',
-  '@aglit-ai/template-workspace',
-  '@aglit-ai/default-workspace',
   '@aglit-ai/aglit-workspace',
   '@aglit-ai/enterprise-workspace',
 ];
@@ -586,20 +584,6 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
   {
     project: '@aglit-ai/public-api-client',
     trackedPrefixes: ['packages/public-api-client/'],
-    dependents: [],
-  },
-  {
-    project: '@aglit-ai/template-workspace',
-    trackedPrefixes: ['packages/template-workspace/'],
-    dependents: [
-      '@aglit-ai/default-workspace',
-      '@aglit-ai/aglit-workspace',
-      '@aglit-ai/enterprise-workspace',
-    ],
-  },
-  {
-    project: '@aglit-ai/default-workspace',
-    trackedPrefixes: ['packages/default-workspace/'],
     dependents: [],
   },
   {
@@ -715,7 +699,6 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/crypto/',
   'packages/types/',
   'packages/default-workspace/',
-  'packages/template-workspace/',
   'packages/aglit-workspace/',
   'packages/enterprise-workspace/',
   'scripts/sync/',
@@ -3095,7 +3078,10 @@ function resolveTarExecutable() {
   return 'tar';
 }
 
-function getRuntimeToolsArchiveName({ targetPlatform = process.platform, targetArch = process.arch } = {}) {
+function getRuntimeToolsArchiveName({
+  targetPlatform = process.platform,
+  targetArch = process.arch,
+} = {}) {
   return `runtime-tools-${targetPlatform}-${targetArch}.tar.gz`;
 }
 
@@ -3147,7 +3133,10 @@ function resolveRuntimeVenvManifestPath() {
   return path.join(DESKTOP_APP_DIR, 'resources', 'python-venvs', process.platform, 'manifest.json');
 }
 
-function collectRuntimeToolDependencyState({ targetPlatform = process.platform, targetArch = process.arch } = {}) {
+function collectRuntimeToolDependencyState({
+  targetPlatform = process.platform,
+  targetArch = process.arch,
+} = {}) {
   const rootNodeModules = path.join(REPO_ROOT, 'node_modules');
   const runtimeToolEntryPackages = Array.from(
     new Set([...DEFAULT_PROVIDER_ENTRY_PACKAGES, ...RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES])
@@ -3244,7 +3233,10 @@ function copyRuntimeToolPackageIntoStaging({ packageName, stagingNodeModulesRoot
   });
 }
 
-function ensureStagedCloudflaredBinary({ stagingNodeModulesRoot, targetPlatform = process.platform }) {
+function ensureStagedCloudflaredBinary({
+  stagingNodeModulesRoot,
+  targetPlatform = process.platform,
+}) {
   const cloudflaredRoot = path.join(stagingNodeModulesRoot, 'cloudflared');
   if (!fs.existsSync(cloudflaredRoot)) {
     throw new Error(`cloudflared package missing in runtime tool staging: ${cloudflaredRoot}`);
@@ -3394,7 +3386,10 @@ function stageRuntimeToolsBundle(
   { forceRebuild = false, targetPlatform = process.platform, targetArch = process.arch } = {}
 ) {
   const runtimeDir = path.join(releaseDir, 'runtime-tools');
-  const archivePath = path.join(runtimeDir, getRuntimeToolsArchiveName({ targetPlatform, targetArch }));
+  const archivePath = path.join(
+    runtimeDir,
+    getRuntimeToolsArchiveName({ targetPlatform, targetArch })
+  );
   const manifestPath = path.join(runtimeDir, RUNTIME_TOOL_MANIFEST_NAME);
   const dependencyState = collectRuntimeToolDependencyState({ targetPlatform, targetArch });
 
@@ -3605,7 +3600,9 @@ async function runChecks({ managedRollout = false, changedFiles = null } = {}) {
       run('pnpm --filter @aglit-ai/types exec tsc', { cwd: REPO_ROOT });
       run('pnpm --filter @aglit-ai/sdk run build', { cwd: REPO_ROOT });
       run('pnpm --filter @aglit-ai/crypto run build', { cwd: REPO_ROOT });
-      run('pnpm --filter @aglit-ai/default-workspace run build', { cwd: REPO_ROOT });
+      run('node --experimental-strip-types scripts/sync/sync-action-tools.ts', {
+        cwd: REPO_ROOT,
+      });
       success('Workspace dependency builds completed');
     } catch (err) {
       error(`Workspace dependency build failed: ${err.message}`);
@@ -5149,7 +5146,9 @@ function syncManagedActionToolsResources(resourcesDir) {
 function syncManagedChromeExtensionResources(resourcesDir) {
   const chromeExtensionSource = path.join(REPO_ROOT, 'packages', 'chrome-extension');
   if (!fs.existsSync(path.join(chromeExtensionSource, 'manifest.json'))) {
-    log(`Skipping managed Chrome extension resource sync; source missing: ${chromeExtensionSource}`);
+    log(
+      `Skipping managed Chrome extension resource sync; source missing: ${chromeExtensionSource}`
+    );
     return;
   }
 
@@ -6060,12 +6059,7 @@ function shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles) {
 }
 
 function copyManagedWindowsRuntimeRepairPackages(unpackedRootDir) {
-  const nodeModulesRoot = path.join(
-    unpackedRootDir,
-    'dist-electron',
-    'runtime',
-    'node_modules'
-  );
+  const nodeModulesRoot = path.join(unpackedRootDir, 'dist-electron', 'runtime', 'node_modules');
   const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
   const tempRoots = [];
   const copiedPackages = [];
@@ -6103,9 +6097,7 @@ function copyManagedWindowsRuntimeRepairPackages(unpackedRootDir) {
     }
   }
 
-  log(
-    `Prepared managed Windows runtime repair package(s): ${copiedPackages.join(', ')}`
-  );
+  log(`Prepared managed Windows runtime repair package(s): ${copiedPackages.join(', ')}`);
 }
 
 function createManagedWindowsRootNodeModulesRepairArchive({ changedFiles } = {}) {
@@ -6135,9 +6127,7 @@ function createManagedWindowsRootNodeModulesRepairArchive({ changedFiles } = {})
     archivePath: MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH,
     gzip: true,
   });
-  log(
-    `Prepared managed Windows repair payload: ${MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH}`
-  );
+  log(`Prepared managed Windows repair payload: ${MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH}`);
   return MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH;
 }
 
