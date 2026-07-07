@@ -4534,17 +4534,34 @@ export class SystemToolsProvider {
 
   private ensureSessionPaths(
     agentId: string,
-    sessionId: string
+    sessionId: string,
+    explicitSessionPath?: string | null
   ): {
     sessionPath: string;
   } {
-    const sessionPath = path.join(
-      PathManager.getUserDataPath(),
-      'agents',
-      agentId,
-      'sessions',
-      sessionId
-    );
+    const userDataPath = PathManager.getUserDataPath();
+    const normalizedExplicitPath =
+      typeof explicitSessionPath === 'string' && explicitSessionPath.trim().length > 0
+        ? path.resolve(explicitSessionPath.trim())
+        : null;
+    const allowedSessionRoots = [
+      path.join(userDataPath, 'sessions'),
+      path.join(userDataPath, 'agents', agentId, 'sessions'),
+    ].map(root => path.resolve(root));
+    const isAllowedExplicitPath =
+      normalizedExplicitPath !== null &&
+      path.basename(normalizedExplicitPath) === sessionId &&
+      allowedSessionRoots.some(root => {
+        const relative = path.relative(root, normalizedExplicitPath);
+        return relative === sessionId;
+      });
+    const topLevelSessionPath = path.join(userDataPath, 'sessions', sessionId);
+    const agentSessionPath = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId);
+    const sessionPath = isAllowedExplicitPath
+      ? normalizedExplicitPath
+      : fs.existsSync(topLevelSessionPath)
+        ? topLevelSessionPath
+        : agentSessionPath;
     try {
       if (!fs.existsSync(sessionPath)) {
         fs.mkdirSync(sessionPath, { recursive: true });
@@ -4558,6 +4575,17 @@ export class SystemToolsProvider {
 
     ensureSessionTimeline(sessionPath);
     return { sessionPath };
+  }
+
+  private resolveExplicitSessionPathFromContext(context?: ToolExecutionContext): string | null {
+    const metadata = context?.metadata ?? {};
+    if (typeof metadata.conversationSessionPath === 'string') {
+      return metadata.conversationSessionPath;
+    }
+    if (typeof metadata.sessionPath === 'string') {
+      return metadata.sessionPath;
+    }
+    return null;
   }
 
   private async mcpCopyMessage(
@@ -4593,7 +4621,8 @@ export class SystemToolsProvider {
       };
     }
 
-    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
+    const explicitSessionPath = this.resolveExplicitSessionPathFromContext(context);
+    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId, explicitSessionPath);
 
     const logEntry = {
       role,
@@ -4664,7 +4693,8 @@ export class SystemToolsProvider {
       context
     );
 
-    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
+    const explicitSessionPath = this.resolveExplicitSessionPathFromContext(context);
+    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId, explicitSessionPath);
 
     const systemEntry = {
       role: 'system',
@@ -5443,7 +5473,8 @@ export class SystemToolsProvider {
       };
     }
 
-    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
+    const explicitSessionPath = this.resolveExplicitSessionPathFromContext(context);
+    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId, explicitSessionPath);
     setSessionTitle(sessionId, title);
     emitEventToSession(sessionId, {
       type: 'session_title_updated',

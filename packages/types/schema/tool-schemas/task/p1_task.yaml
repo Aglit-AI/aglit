@@ -232,6 +232,7 @@ p1_task:
       - $ref: ./update.yaml#/$defs/P1TaskUpdateInput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteInput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneInput
+      - $ref: ./continue.yaml#/$defs/P1TaskContinueInput
       - $ref: ./list.yaml#/$defs/P1TaskListInput
       - $ref: ./get.yaml#/$defs/P1TaskGetInput
       - $ref: ./run.yaml#/$defs/P1TaskRunInput
@@ -257,6 +258,7 @@ p1_task:
         update: ./update.yaml#/$defs/P1TaskUpdateInput
         delete: ./delete.yaml#/$defs/P1TaskDeleteInput
         clone: ./clone.yaml#/$defs/P1TaskCloneInput
+        continue: ./continue.yaml#/$defs/P1TaskContinueInput
         list: ./list.yaml#/$defs/P1TaskListInput
         get: ./get.yaml#/$defs/P1TaskGetInput
         run: ./run.yaml#/$defs/P1TaskRunInput
@@ -409,6 +411,7 @@ p1_task:
       - $ref: ./update.yaml#/$defs/P1TaskUpdateOutput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteOutput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneOutput
+      - $ref: ./continue.yaml#/$defs/P1TaskContinueOutput
       - $ref: ./list.yaml#/$defs/P1TaskListOutput
       - $ref: ./get.yaml#/$defs/P1TaskGetOutput
       - $ref: ./run.yaml#/$defs/P1TaskRunOutput

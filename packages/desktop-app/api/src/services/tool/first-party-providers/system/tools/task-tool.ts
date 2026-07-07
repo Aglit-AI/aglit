@@ -9,6 +9,7 @@
  * - update: Update an existing automation task
  * - delete: Delete an automation task
  * - clone: Clone an automation task
+ * - continue: Search unfinished tasks and queue a follow-up into matching task chats
  * - list: List all automation tasks
  * - get: Get a single automation task
  */
@@ -37,6 +38,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { enrichTasksWithRecentPreviews } from '../../../../task/task-preview-enrichment';
 import { container } from 'tsyringe';
+import { ToolsProviderService } from '../../../tools-provider-service';
 import {
   buildTaskWorkspaceSource,
   getAgentWorkspaceId,
@@ -363,6 +365,181 @@ const readRecord = (value: unknown): Record<string, unknown> | undefined =>
     ? (value as Record<string, unknown>)
     : undefined;
 
+type TaskContinuationDecision = 'continued' | 'create_new' | 'needs_review';
+
+type TaskContinuationCandidate = {
+  taskId: string;
+  ticketId?: string;
+  chatSessionId?: string;
+  agentId?: string;
+  name: string;
+  status: TaskStatus;
+  score: number;
+  reasons: string[];
+  updatedAt?: string;
+};
+
+const STOP_WORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'are',
+  'as',
+  'at',
+  'be',
+  'can',
+  'do',
+  'for',
+  'from',
+  'get',
+  'has',
+  'have',
+  'how',
+  'i',
+  'in',
+  'into',
+  'is',
+  'it',
+  'of',
+  'on',
+  'or',
+  'our',
+  'that',
+  'the',
+  'this',
+  'to',
+  'up',
+  'use',
+  'we',
+  'with',
+  'work',
+]);
+
+const tokenizeForTaskMatching = (value: unknown): string[] => {
+  if (typeof value !== 'string') {
+    return [];
+  }
+  return value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/g)
+    .map(token => token.trim())
+    .filter(token => token.length >= 3 && !STOP_WORDS.has(token));
+};
+
+const getTaskRecordString = (task: Task, key: string): string | undefined =>
+  parseOptionalNonEmptyString((task as Record<string, unknown>)[key]);
+
+const getTaskTicketIdForOutput = (task: Task): string | undefined =>
+  getTaskRecordString(task, 'ticketId');
+
+const getTaskChatSessionIdForOutput = (task: Task): string | undefined =>
+  getTaskRecordString(task, 'chatSessionId');
+
+const getTaskAgentIdForOutput = (task: Task): string | undefined =>
+  parseOptionalNonEmptyString(getConfiguredTaskAgentId(task)) ??
+  getTaskRecordString(task, 'agentId');
+
+const getTaskMatchIdentifierSet = (task: Task): Set<string> =>
+  new Set(
+    [task.id, getTaskTicketIdForOutput(task), getTaskChatSessionIdForOutput(task)]
+      .map(value => parseOptionalNonEmptyString(value))
+      .filter((value): value is string => Boolean(value))
+  );
+
+const clampMatchScore = (value: number): number =>
+  Math.max(0, Math.min(1, Number(value.toFixed(3))));
+
+const taskUpdatedAtMillis = (task: Task): number => {
+  const updatedAt = Date.parse(String((task as Record<string, unknown>).updatedAt ?? ''));
+  return Number.isFinite(updatedAt) ? updatedAt : 0;
+};
+
+const scoreTaskContinuationCandidate = (
+  task: Task,
+  objective: string,
+  categories: string[],
+  currentTaskId?: string,
+  options: { includeCompleted?: boolean } = {}
+): TaskContinuationCandidate | null => {
+  if (task.status === 'completed' && options.includeCompleted !== true) {
+    return null;
+  }
+
+  const reasons: string[] = [];
+  let score = 0;
+  const identifiers = getTaskMatchIdentifierSet(task);
+  const normalizedCurrentTaskId = parseOptionalNonEmptyString(currentTaskId);
+  if (normalizedCurrentTaskId && identifiers.has(normalizedCurrentTaskId)) {
+    score += 0.9;
+    reasons.push('matched the current task, ticket, or chat session id');
+  }
+
+  const objectiveTokens = new Set(tokenizeForTaskMatching(objective));
+  const categoryTokens = new Set(categories.flatMap(tokenizeForTaskMatching));
+  const taskCategories = Array.isArray(task.categories) ? task.categories.map(String) : [];
+  const taskText = [task.name, task.description, ...taskCategories].filter(Boolean).join(' ');
+  const taskTokens = new Set(tokenizeForTaskMatching(taskText));
+
+  const sharedObjectiveTokens = [...objectiveTokens].filter(token => taskTokens.has(token));
+  if (sharedObjectiveTokens.length > 0) {
+    const coverage = sharedObjectiveTokens.length / Math.max(1, objectiveTokens.size);
+    score += Math.min(0.5, 0.18 + coverage * 0.42);
+    reasons.push(`matched objective terms: ${sharedObjectiveTokens.slice(0, 6).join(', ')}`);
+  }
+
+  const taskCategoryTokens = new Set(taskCategories.flatMap(tokenizeForTaskMatching));
+  const sharedCategoryTokens = [...categoryTokens].filter(token => taskCategoryTokens.has(token));
+  if (sharedCategoryTokens.length > 0) {
+    score += Math.min(0.25, 0.1 + sharedCategoryTokens.length * 0.05);
+    reasons.push(`matched categories: ${sharedCategoryTokens.slice(0, 4).join(', ')}`);
+  }
+
+  if (task.status === 'active') {
+    score += 0.12;
+    reasons.push('task is active');
+  } else if (task.status === 'paused') {
+    score += 0.07;
+    reasons.push('task is paused and can be resumed');
+  } else if (task.status === 'draft') {
+    score += 0.03;
+    reasons.push('task is a draft');
+  } else if (task.status === 'completed') {
+    reasons.push('task is completed; use as scope guardrail, not a continuation target');
+  }
+
+  const ageMs = Date.now() - taskUpdatedAtMillis(task);
+  if (Number.isFinite(ageMs) && ageMs >= 0) {
+    const daysOld = ageMs / 86_400_000;
+    if (daysOld <= 7) {
+      score += 0.1;
+      reasons.push('updated in the last week');
+    } else if (daysOld <= 30) {
+      score += 0.05;
+      reasons.push('updated in the last month');
+    }
+  }
+
+  if (score < 0.18) {
+    return null;
+  }
+
+  return {
+    taskId: task.id,
+    ...(getTaskTicketIdForOutput(task) ? { ticketId: getTaskTicketIdForOutput(task) } : {}),
+    ...(getTaskChatSessionIdForOutput(task)
+      ? { chatSessionId: getTaskChatSessionIdForOutput(task) }
+      : {}),
+    ...(getTaskAgentIdForOutput(task) ? { agentId: getTaskAgentIdForOutput(task) } : {}),
+    name: task.name || task.id,
+    status: task.status,
+    score: clampMatchScore(score),
+    reasons,
+    ...(parseOptionalNonEmptyString((task as Record<string, unknown>).updatedAt)
+      ? { updatedAt: parseOptionalNonEmptyString((task as Record<string, unknown>).updatedAt) }
+      : {}),
+  };
+};
+
 const extractAgentIdFromToolResult = (value: unknown): string | undefined => {
   const record = readRecord(value);
   const meta = readRecord(record?._meta);
@@ -417,7 +594,7 @@ export class TaskTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Unified automation task management. Use this directly when the user asks to create, list, update, delete, clone, run, schedule, or manage reusable tasks/automations inside Aglit. For multi-step work, create explicit subtasks with parentTaskId and blockedByTaskIds before delegating or running independent work so the Tasks page can track progress and dependencies. Actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, create_ephemeral_play_music_task, create_ephemeral_play_video_task, update, delete, clone, list, get, run, cancel, and webhook/socket config.';
+    return 'Unified automation task management. Use action="continue" before creating overlapping complex work so existing unfinished task chats can receive follow-ups. Use create for new reusable tasks/automations only after continuation search is not a strong match. For multi-step work, create explicit subtasks with parentTaskId and blockedByTaskIds before delegating or running independent work so the Tasks page can track progress and dependencies. Actions: continue, create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, create_ephemeral_play_music_task, create_ephemeral_play_video_task, update, delete, clone, list, get, run, cancel, and webhook/socket config.';
   }
 
   get shortDescription(): string {
@@ -437,7 +614,7 @@ export class TaskTool extends BaseTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, update, delete, clone, list, get, run'
+        'action is required. Valid actions: continue, create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, update, delete, clone, list, get, run'
       );
     }
 
@@ -481,6 +658,8 @@ export class TaskTool extends BaseTool {
           return await this.deleteTask(scopedArgs);
         case 'clone':
           return await this.cloneTask(scopedArgs);
+        case 'continue':
+          return await this.continueTask(scopedArgs, context);
         case 'list':
           return await this.listTasks(scopedArgs);
         case 'get':
@@ -539,6 +718,86 @@ export class TaskTool extends BaseTool {
     }
   }
 
+  private async findContinuationCandidates(
+    args: TaskToolArgs,
+    objective: string,
+    categories: string[],
+    currentTaskId: string | undefined,
+    maxCandidates: number
+  ): Promise<TaskContinuationCandidate[]> {
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
+    const strictWorkspaceScope = shouldUseStrictWorkspaceScope(args);
+    const tasks = await this.taskService.listTasks({
+      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
+      ...(defaultWorkspaceId && !strictWorkspaceScope ? { defaultWorkspaceId } : {}),
+      includeLatestRuns: false,
+    });
+
+    return tasks
+      .filter(task =>
+        isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+          strict: strictWorkspaceScope,
+        })
+      )
+      .map(task =>
+        scoreTaskContinuationCandidate(task, objective, categories, currentTaskId)
+      )
+      .filter((candidate): candidate is TaskContinuationCandidate => Boolean(candidate))
+      .sort(
+        (a, b) =>
+          b.score - a.score || String(b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')
+      )
+      .slice(0, maxCandidates);
+  }
+
+  private async findRelatedCompletedTasks(
+    args: TaskToolArgs,
+    objective: string,
+    categories: string[],
+    maxCandidates = 3
+  ): Promise<TaskContinuationCandidate[]> {
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
+    const strictWorkspaceScope = shouldUseStrictWorkspaceScope(args);
+    const tasks = await this.taskService.listTasks({
+      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
+      ...(defaultWorkspaceId && !strictWorkspaceScope ? { defaultWorkspaceId } : {}),
+      includeLatestRuns: false,
+    });
+
+    return tasks
+      .filter(task => task.status === 'completed')
+      .filter(task =>
+        isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+          strict: strictWorkspaceScope,
+        })
+      )
+      .map(task =>
+        scoreTaskContinuationCandidate(task, objective, categories, undefined, {
+          includeCompleted: true,
+        })
+      )
+      .filter((candidate): candidate is TaskContinuationCandidate => Boolean(candidate))
+      .sort(
+        (a, b) =>
+          b.score - a.score || String(b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')
+      )
+      .slice(0, maxCandidates);
+  }
+
+  private formatScopeGuardrail(relatedCompletedTasks: TaskContinuationCandidate[]): string | undefined {
+    if (relatedCompletedTasks.length === 0) {
+      return undefined;
+    }
+    return (
+      'Related completed work exists; use it as scope guardrail and avoid undoing or reworking it: ' +
+      relatedCompletedTasks
+        .map(task => `${task.ticketId || task.taskId} (${task.name})`)
+        .join('; ')
+    );
+  }
+
   // ─────────────────────────────────────────────────────────────
   // CREATE
   // ─────────────────────────────────────────────────────────────
@@ -563,11 +822,26 @@ export class TaskTool extends BaseTool {
     const scopedWorkspaceId = getScopedWorkspaceId(args);
     const workspaceSource = buildTaskWorkspaceSource(scopedWorkspaceId);
     const explicitSource = parseOptionalNonEmptyString(args.source);
+    const normalizedCategories = Array.isArray(categories) ? categories.map(String) : [];
+    const creationObjective = [name, description, ...normalizedCategories].filter(Boolean).join(' ');
+    const continuationCandidates = await this.findContinuationCandidates(
+      args,
+      creationObjective,
+      normalizedCategories,
+      undefined,
+      3
+    );
+    const relatedCompletedTasks = await this.findRelatedCompletedTasks(
+      args,
+      creationObjective,
+      normalizedCategories,
+      3
+    );
 
     const payload: CreateTaskRequest = {
       name: String(name),
       description: description ? String(description) : undefined,
-      categories: Array.isArray(categories) ? categories.map(String) : undefined,
+      categories: normalizedCategories.length > 0 ? normalizedCategories : undefined,
       ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
       source: workspaceSource || explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
@@ -583,9 +857,28 @@ export class TaskTool extends BaseTool {
     };
 
     const task = materializeTaskForOutput(await this.taskService.createTask(payload));
+    const strongestExisting = continuationCandidates[0];
+    const continuationGuidance =
+      strongestExisting && strongestExisting.score >= 0.32
+        ? `Existing unfinished work may already cover this: ${
+            strongestExisting.ticketId || strongestExisting.taskId
+          } (${strongestExisting.name}). Prefer p1_task continue or a follow-up to its chat before creating more overlapping tasks.`
+        : undefined;
+    const scopeGuidance = this.formatScopeGuardrail(relatedCompletedTasks);
     return this.createSuccessResult(
-      { success: true, action: 'create', task },
-      `Task created (${task.status}): ${task.name} [${task.id}]`
+      {
+        success: true,
+        action: 'create',
+        task,
+        ...(continuationCandidates.length > 0
+          ? { continuationCandidates, continuationGuidance }
+          : {}),
+        ...(relatedCompletedTasks.length > 0 ? { relatedCompletedTasks } : {}),
+        ...(scopeGuidance ? { scopeGuidance } : {}),
+      },
+      `Task created (${task.status}): ${task.name} [${task.id}]${
+        continuationGuidance ? `\n${continuationGuidance}` : ''
+      }${scopeGuidance ? `\n${scopeGuidance}` : ''}`
     );
   }
 
@@ -1195,6 +1488,126 @@ export class TaskTool extends BaseTool {
   }
 
   // ─────────────────────────────────────────────────────────────
+  // CONTINUE
+  // ─────────────────────────────────────────────────────────────
+
+  private async continueTask(
+    args: TaskToolArgs,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const objective = parseOptionalNonEmptyString((args as Record<string, unknown>).objective);
+    if (!objective) {
+      return this.createErrorResult('objective is required for continue action');
+    }
+
+    const followUpMessage =
+      parseOptionalNonEmptyString((args as Record<string, unknown>).message) ?? objective;
+    const categories = readStringList((args as Record<string, unknown>).categories) ?? [];
+    const currentTaskId = parseOptionalNonEmptyString(
+      (args as Record<string, unknown>).currentTaskId
+    );
+    const sendFollowUp = (args as Record<string, unknown>).sendFollowUp !== false;
+    const focus = (args as Record<string, unknown>).focus === true;
+    const rawMaxCandidates = (args as Record<string, unknown>).maxCandidates;
+    const maxCandidates =
+      typeof rawMaxCandidates === 'number' && Number.isInteger(rawMaxCandidates)
+        ? Math.max(1, Math.min(10, rawMaxCandidates))
+        : 5;
+
+    const candidates = await this.findContinuationCandidates(
+      args,
+      objective,
+      categories,
+      currentTaskId,
+      maxCandidates
+    );
+    const relatedCompletedTasks = await this.findRelatedCompletedTasks(
+      args,
+      objective,
+      categories,
+      3
+    );
+    const scopeGuidance = this.formatScopeGuardrail(relatedCompletedTasks);
+
+    const top = candidates[0];
+    const second = candidates[1];
+    let decision: 'continued' | 'create_new' | 'needs_review' = 'create_new';
+    let rationale = 'No sufficiently similar unfinished task was found.';
+    let followUpQueued = false;
+    let followUpResult: CallToolResult | null = null;
+
+    if (top) {
+      const exactCurrentTaskMatch =
+        currentTaskId &&
+        [top.taskId, top.ticketId, top.chatSessionId].filter(Boolean).includes(currentTaskId);
+      const scoreGap = top.score - (second?.score ?? 0);
+      if (exactCurrentTaskMatch || (top.score >= 0.55 && scoreGap >= 0.12)) {
+        decision = 'continued';
+        rationale = `Continue ${top.ticketId || top.taskId}; it is the strongest unfinished match.`;
+      } else if (top.score >= 0.32) {
+        decision = 'needs_review';
+        rationale =
+          second && top.score - second.score < 0.12
+            ? 'Multiple unfinished tasks plausibly match this objective.'
+            : 'A possible unfinished match exists, but the score is not strong enough to auto-select.';
+      }
+    }
+
+    if (decision === 'continued' && sendFollowUp && top?.chatSessionId && top.agentId) {
+      const toolsProvider = container.resolve(ToolsProviderService);
+      followUpResult = await toolsProvider.executeTool(
+        'p1_chat',
+        {
+          action: 'send_message',
+          agent_id: top.agentId,
+          session_id: top.chatSessionId,
+          message: followUpMessage,
+          completion_mode: 'queued',
+          focus,
+        },
+        {
+          ...context,
+          id: context?.id ?? `task-continue-${top.taskId}`,
+          agentId: context?.agentId ?? top.agentId,
+          sessionId: context?.sessionId ?? top.chatSessionId,
+        }
+      );
+      followUpQueued = followUpResult.isError !== true;
+      if (!followUpQueued) {
+        rationale = `Matched ${top.ticketId || top.taskId}, but the follow-up could not be queued.`;
+      }
+    } else if (decision === 'continued' && sendFollowUp && top && !top.chatSessionId) {
+      rationale = `Matched ${top.ticketId || top.taskId}, but it has no chat session to receive a follow-up.`;
+    } else if (decision === 'continued' && sendFollowUp && top && !top.agentId) {
+      rationale = `Matched ${top.ticketId || top.taskId}, but its owning agent could not be determined.`;
+    }
+
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: 'continue',
+        decision,
+        ...(decision === 'continued' && top
+          ? {
+              selectedTaskId: top.taskId,
+              ...(top.ticketId ? { selectedTicketId: top.ticketId } : {}),
+              ...(top.chatSessionId ? { selectedChatSessionId: top.chatSessionId } : {}),
+            }
+          : {}),
+        followUpQueued,
+        candidates,
+        rationale,
+        ...(relatedCompletedTasks.length > 0 ? { relatedCompletedTasks } : {}),
+        ...(scopeGuidance ? { scopeGuidance } : {}),
+        ...(followUpResult?._meta ? { followUp: followUpResult._meta } : {}),
+      },
+      `${this.formatContinuationSummary(decision, candidates, rationale)}${
+        scopeGuidance ? `\n${scopeGuidance}` : ''
+      }`
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
   // LIST
   // ─────────────────────────────────────────────────────────────
 
@@ -1681,6 +2094,26 @@ export class TaskTool extends BaseTool {
     ]
       .filter(Boolean)
       .join('\n');
+  }
+
+  private formatContinuationSummary(
+    decision: TaskContinuationDecision,
+    candidates: TaskContinuationCandidate[],
+    rationale: string
+  ): string {
+    const lines = [
+      `Task continuation decision: ${decision}`,
+      `Rationale: ${rationale}`,
+    ];
+    if (candidates.length > 0) {
+      lines.push('Candidates:');
+      for (const candidate of candidates) {
+        lines.push(
+          `- ${candidate.ticketId || candidate.taskId}: ${candidate.name} (${candidate.status}, score ${candidate.score})`
+        );
+      }
+    }
+    return lines.join('\n');
   }
 
   private isSlackSocketModeAction(args: TaskToolArgs): boolean {

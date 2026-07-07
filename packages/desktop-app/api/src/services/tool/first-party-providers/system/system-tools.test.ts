@@ -121,6 +121,22 @@ type ToolResultCallFixture = {
   };
 };
 
+const waitForCondition = async (
+  predicate: () => boolean,
+  options: { timeoutMs?: number; intervalMs?: number } = {}
+): Promise<void> => {
+  const timeoutMs = options.timeoutMs ?? 1000;
+  const intervalMs = options.intervalMs ?? 20;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) {
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, intervalMs));
+  }
+  expect(predicate()).toBe(true);
+};
+
 function firstTextContent(result: unknown): TextToolContent | undefined {
   const content = (result as { content?: unknown }).content as readonly unknown[] | undefined;
   const first = content?.[0];
@@ -2016,6 +2032,67 @@ describe('SystemToolsProvider approval gating', () => {
 
       expect(result.isError).toBe(false);
       expect(speakSpy).not.toHaveBeenCalled();
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('sets chat title on the explicit top-level remote session path', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `set-chat-title-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-title-top-level';
+    const topLevelSessionDir = path.join(tmpRoot, 'sessions', sessionId);
+    const agentSessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const title = 'Remote chat continuation';
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(topLevelSessionDir, { recursive: true });
+      fs.mkdirSync(agentSessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(topLevelSessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString(), title: 'Old top-level title' }, null, 2),
+        'utf-8'
+      );
+      fs.writeFileSync(
+        path.join(agentSessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString(), title: 'Agent scoped title' }, null, 2),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs();
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'set_chat_title', title },
+        {
+          id: 'exec-title-1',
+          sessionId,
+          agentId,
+          metadata: {
+            sessionPath: topLevelSessionDir,
+            conversationSessionPath: topLevelSessionDir,
+          },
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+
+      await waitForCondition(() => {
+        const sessionConfig = JSON.parse(
+          fs.readFileSync(path.join(topLevelSessionDir, 'session-config.json'), 'utf-8')
+        );
+        return sessionConfig.title === title;
+      });
+
+      const topLevelConfig = JSON.parse(
+        fs.readFileSync(path.join(topLevelSessionDir, 'session-config.json'), 'utf-8')
+      );
+      const agentConfig = JSON.parse(
+        fs.readFileSync(path.join(agentSessionDir, 'session-config.json'), 'utf-8')
+      );
+      expect(topLevelConfig.title).toBe(title);
+      expect(agentConfig.title).toBe('Agent scoped title');
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
