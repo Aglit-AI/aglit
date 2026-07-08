@@ -985,13 +985,6 @@ async function main() {
       ROOT_DIR,
       'ENTERPRISE-WORKSPACE-BUILD'
     );
-    await runCommand(
-      'pnpm',
-      ['--filter', '@aglit-ai/default-workspace', 'run', 'build'],
-      ROOT_DIR,
-      'DEFAULT-WORKSPACE-BUILD'
-    );
-
     log('Verifying native dependencies...', colors.yellow);
     await runCommand(
       'pnpm',
@@ -1134,16 +1127,6 @@ async function main() {
       } else {
         log('PUBLIC-API', 'Skipping public API dev server (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable).', colors.yellow);
       }
-
-      watchers.push(
-        runCommandBackground(
-          'pnpm',
-          ['--filter', '@aglit-ai/default-workspace', 'run', 'dev'],
-          ROOT_DIR,
-          'DEFAULT-WORKSPACE',
-          { failOnExit: false }
-        )
-      );
 
       if (WITH_MOBILE) {
         const mobileScript = BOOT_MOBILE_SIMULATOR

@@ -305,7 +305,6 @@ if (enableWorkspaceWatchers) {
     'pnpm --filter @aglit-ai/types run watch',
     'pnpm --filter @aglit-ai/public-api-client run watch',
     'pnpm --filter @aglit-ai/sdk run dev',
-    'pnpm --filter @aglit-ai/default-workspace run dev',
     'pnpm run dev:aglit-packages'
   );
 } else {
