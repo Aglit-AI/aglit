@@ -296,6 +296,9 @@ export const shouldUseAglitModelProviderForAttempt = (options: {
   currentRouteCandidate?: AglitResolvedCandidate;
 }): boolean =>
   options.invocationProvider === 'codex' &&
+  ['1', 'true', 'yes', 'on'].includes(
+    (process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER || '').trim().toLowerCase()
+  ) &&
   Boolean(options.aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()) &&
   ((options.aglitRoutedAttempt &&
     options.currentRouteCandidate?.transport === 'public-model-proxy') ||

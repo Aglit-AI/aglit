@@ -18,6 +18,8 @@ describe('CodexAdapter prepareSession', () => {
     AGLIT_LOCAL_MODEL_PROXY_BASE_URL: process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL,
     AGLIT_PUBLIC_API_ACCESS_TOKEN: process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN,
     AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL,
+    AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER,
+    AGLIT_CODEX_SERVICE_TIER: process.env.AGLIT_CODEX_SERVICE_TIER,
   };
 
   beforeEach(() => {
@@ -26,6 +28,8 @@ describe('CodexAdapter prepareSession', () => {
     delete process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
     delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
     delete process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
+    delete process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
+    delete process.env.AGLIT_CODEX_SERVICE_TIER;
   });
 
   afterEach(() => {
@@ -101,6 +105,7 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
       env: {
+        AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1',
         AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-token',
       },
     });
@@ -116,6 +121,7 @@ describe('CodexAdapter prepareSession', () => {
     const sessionPath = path.join(tempRoot, 'session');
     const sessionCodexDir = path.join(workingDirectory, '.codex-home', '.codex');
     const previousToken = process.env.AGLIT_PROXY_DUMMY_TOKEN;
+    const previousForce = process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
 
     fs.mkdirSync(appCodexDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
@@ -128,6 +134,7 @@ describe('CodexAdapter prepareSession', () => {
     jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
     jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
     process.env.AGLIT_PROXY_DUMMY_TOKEN = 'process-dummy-token';
+    process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER = '1';
 
     try {
       const adapter = new CodexAdapter();
@@ -140,6 +147,11 @@ describe('CodexAdapter prepareSession', () => {
         delete process.env.AGLIT_PROXY_DUMMY_TOKEN;
       } else {
         process.env.AGLIT_PROXY_DUMMY_TOKEN = previousToken;
+      }
+      if (previousForce === undefined) {
+        delete process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
+      } else {
+        process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER = previousForce;
       }
     }
   });
@@ -267,9 +279,6 @@ describe('CodexAdapter prepareSession', () => {
     adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
     expect(fs.existsSync(staleSkillDir)).toBe(false);
-    expect(fs.existsSync(path.join(workingDirectory, '.codex-home', '.codex', 'skills'))).toBe(
-      true
-    );
   });
 
   it('forces unified_exec and view_image off when --aglit-disable-tools is set', () => {
@@ -332,11 +341,12 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('--dangerously-bypass-approvals-and-sandbox');
   });
 
-  it('does not force a Codex service tier by default', () => {
+  it('uses the configured default Codex service tier', () => {
+    delete process.env.AGLIT_CODEX_SERVICE_TIER;
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
 
-    expect(sanitized.cliArgs.some(arg => /service_tier\s*=/.test(arg))).toBe(false);
+    expect(sanitized.cliArgs).toContain('service_tier="fast"');
   });
 
   it('keeps Codex native computer use off unless explicitly enabled', () => {
@@ -447,7 +457,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('"--use-desktop-approvals"');
   });
 
-  it('configures Codex to use the Aglit model provider when a public API token is present', () => {
+  it('keeps native Codex provider by default when a public API token is present', () => {
     const adapter = new CodexAdapter();
 
     const config = adapter.buildConfig({
@@ -456,6 +466,26 @@ describe('CodexAdapter prepareSession', () => {
       commandPath: '/tmp/mcp-stdio-server.js',
       projectPath: '/tmp/project',
       env: {
+        AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-token',
+        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
+      },
+    });
+
+    expect(config).not.toContain('model_provider = "aglit"');
+    expect(config).not.toContain('[model_providers.aglit]');
+    expect(config).not.toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
+  });
+
+  it('configures Codex to use the Aglit model provider when explicitly forced', () => {
+    const adapter = new CodexAdapter();
+
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {
+        AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1',
         AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-token',
         AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
       },
@@ -471,7 +501,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).not.toContain('Bearer ');
   });
 
-  it('configures Codex to use the local Aglit model provider when a proxy dummy token is present', () => {
+  it('keeps native Codex provider by default when a proxy dummy token is present', () => {
     const adapter = new CodexAdapter();
 
     const config = adapter.buildConfig({
@@ -484,20 +514,19 @@ describe('CodexAdapter prepareSession', () => {
       },
     });
 
-    expect(config).toContain('model_provider = "aglit"');
-    expect(config).toContain('[model_providers.aglit]');
-    expect(config).toContain('base_url = "http://127.0.0.1:49281/v1"');
-    expect(config).toContain('env_key = "AGLIT_PROXY_DUMMY_TOKEN"');
-    expect(config).toContain('requires_openai_auth = false');
-    expect(config).not.toContain('Bearer ');
+    expect(config).not.toContain('model_provider = "aglit"');
+    expect(config).not.toContain('[model_providers.aglit]');
+    expect(config).not.toContain('env_key = "AGLIT_PROXY_DUMMY_TOKEN"');
   });
 
-  it('configures Codex to use the local Aglit model provider from process env', () => {
+  it('configures Codex to use the local Aglit model provider from process env when explicitly forced', () => {
     const adapter = new CodexAdapter();
     const previousToken = process.env.AGLIT_PROXY_DUMMY_TOKEN;
     const previousBaseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
+    const previousForce = process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
     process.env.AGLIT_PROXY_DUMMY_TOKEN = 'process-dummy-token';
     process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = 'http://127.0.0.1:49333/v1/';
+    process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER = '1';
 
     try {
       const config = adapter.buildConfig({
@@ -525,6 +554,11 @@ describe('CodexAdapter prepareSession', () => {
       } else {
         process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = previousBaseUrl;
       }
+      if (previousForce === undefined) {
+        delete process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
+      } else {
+        process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER = previousForce;
+      }
     }
   });
 
@@ -547,6 +581,7 @@ describe('CodexAdapter prepareSession', () => {
   });
 
   it('uses canonical codex config keys for disabling native built-ins', () => {
+    delete process.env.AGLIT_CODEX_SERVICE_TIER;
     const adapter = new CodexAdapter();
 
     const config = adapter.buildConfig({
@@ -558,7 +593,7 @@ describe('CodexAdapter prepareSession', () => {
     });
 
     expect(config).toContain('web_search = "disabled"');
-    expect(config).not.toContain('service_tier =');
+    expect(config).toContain('service_tier = "fast"');
     expect(config).toContain('tools_view_image = true');
     expect(config).toContain('computer_use = false');
     expect(config).toContain('memories = true');

@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 /** @jest-environment node */
 
+import 'reflect-metadata';
 import { ReadableStream } from 'node:stream/web';
 import * as crypto from 'node:crypto';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
@@ -115,8 +116,37 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
     AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token',
     AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:9/api/models/v1',
   };
+  const originalForce = process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
 
-  it('uses proxy env only for the active public-model-proxy candidate', () => {
+  beforeEach(() => {
+    delete process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
+  });
+
+  afterEach(() => {
+    if (originalForce === undefined) {
+      delete process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
+    } else {
+      process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER = originalForce;
+    }
+  });
+
+  it('does not use proxy env by default for the active public-model-proxy candidate', () => {
+    expect(
+      shouldUseAglitModelProviderForAttempt({
+        invocationProvider: 'codex',
+        aglitModelProxyEnv: proxyEnv,
+        aglitRoutedAttempt: true,
+        currentRouteCandidate: {
+          provider: 'codex',
+          model: 'gpt-5.5',
+          transport: 'public-model-proxy',
+        },
+      })
+    ).toBe(false);
+  });
+
+  it('uses proxy env for the active public-model-proxy candidate when explicitly forced', () => {
+    process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER = '1';
     expect(
       shouldUseAglitModelProviderForAttempt({
         invocationProvider: 'codex',
@@ -146,7 +176,18 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
     ).toBe(false);
   });
 
-  it('uses model provider env for direct Codex recovery attempts with an explicit scoped token', () => {
+  it('does not use model provider env for direct Codex recovery attempts by default', () => {
+    expect(
+      shouldUseAglitModelProviderForAttempt({
+        invocationProvider: 'codex',
+        aglitModelProxyEnv: proxyEnv,
+        aglitRoutedAttempt: false,
+      })
+    ).toBe(false);
+  });
+
+  it('uses model provider env for direct Codex recovery attempts when explicitly forced', () => {
+    process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER = '1';
     expect(
       shouldUseAglitModelProviderForAttempt({
         invocationProvider: 'codex',
