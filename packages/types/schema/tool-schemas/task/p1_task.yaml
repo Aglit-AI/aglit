@@ -1,6 +1,6 @@
 p1_task:
   displayName: Task
-  description: Unified automation task management. For multi-step work, create explicit subtasks with parentTaskId and blockedByTaskIds before delegating or running independent work so progress and dependencies are visible on the Tasks page.
+  description: Unified automation task management. Use action="continue" before creating or delegating overlapping complex, recovery, bug-fix, or repeated work so unfinished task chats receive follow-ups instead of duplicate tasks. For multi-step work, create explicit subtasks with parentTaskId and blockedByTaskIds only after continuation search is not a strong match, so progress and dependencies are visible on the Tasks page.
   x_aglit_ai_autoexecute:
     - get
     - list

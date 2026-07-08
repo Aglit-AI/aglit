@@ -1208,8 +1208,7 @@ interface CachedResolvedAgent {
 const resolvedAgentCache = new Map<string, CachedResolvedAgent>();
 
 /**
- * Clear the resolved agent cache. Called by HMR when default-workspace changes
- * to ensure fresh agent configs are loaded.
+ * Clear the resolved agent cache so fresh agent configs are loaded after HMR.
  */
 export function clearResolvedAgentCache(): void {
   const count = resolvedAgentCache.size;
