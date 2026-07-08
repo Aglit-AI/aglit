@@ -3,6 +3,7 @@
 const { createHash, createSign, randomUUID } = require('crypto');
 const fs = require('fs');
 const http = require('http');
+const https = require('https');
 const os = require('os');
 const path = require('path');
 
@@ -194,6 +195,68 @@ function stripRequestHeaders(headers) {
   return forwardedHeaders;
 }
 
+function stripUpgradeHeaders(headers) {
+  const blockedHeaders = new Set([
+    'authorization',
+    'content-length',
+    'host',
+    'proxy-authenticate',
+    'proxy-authorization',
+  ]);
+
+  const forwardedHeaders = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (blockedHeaders.has(key.toLowerCase()) || value === undefined) {
+      continue;
+    }
+    forwardedHeaders[key] = value;
+  }
+
+  return forwardedHeaders;
+}
+
+function buildSignedHeaders({ req, config, body, upgrade = false }) {
+  const requestPath = req.url || '/';
+  const timestamp = new Date().toISOString();
+  const nonce = randomUUID();
+  const dispatchId = randomUUID();
+  const bodySha256 = sha256Hex(body);
+  const canonical = buildCanonical({
+    bodySha256,
+    method: req.method || 'GET',
+    nonce,
+    requestPath,
+    timestamp,
+    workerId: config.workerId,
+  });
+  const signature = signCanonical(config.privateKey, canonical);
+  const headers = {
+    ...(upgrade ? stripUpgradeHeaders(req.headers) : stripRequestHeaders(req.headers)),
+    'x-aglit-authenticated-user-email': config.authenticatedUserEmail,
+    'x-aglit-authenticated-user-id': 'local-codex-cli',
+    'x-aglit-body-sha256': bodySha256,
+    'x-aglit-company-id': config.companyId,
+    'x-aglit-company-tier': config.companyTier,
+    'x-aglit-device-host': config.deviceHost,
+    'x-aglit-device-id': config.deviceId,
+    'x-aglit-dispatch-id': dispatchId,
+    'x-aglit-request-nonce': nonce,
+    'x-aglit-request-signature': signature,
+    'x-aglit-request-timestamp': timestamp,
+    'x-aglit-signature-algorithm': 'RSA-SHA256',
+    'x-aglit-signature-version': 'v1',
+    'x-aglit-signed-path': requestPath,
+    'x-aglit-worker-id': config.workerId,
+  };
+  if (config.sessionId) {
+    headers['x-aglit-session-id'] = config.sessionId;
+  }
+  if (config.workspaceId) {
+    headers['x-aglit-workspace-id'] = config.workspaceId;
+  }
+  return headers;
+}
+
 async function readBody(req) {
   const chunks = [];
   for await (const chunk of req) {
@@ -231,45 +294,8 @@ async function handleRequest(req, res, config) {
 
   const requestPath = req.url || '/';
   const body = await readBody(req);
-  const timestamp = new Date().toISOString();
-  const nonce = randomUUID();
-  const dispatchId = randomUUID();
-  const bodySha256 = sha256Hex(body);
-  const canonical = buildCanonical({
-    bodySha256,
-    method: req.method || 'GET',
-    nonce,
-    requestPath,
-    timestamp,
-    workerId: config.workerId,
-  });
-  const signature = signCanonical(config.privateKey, canonical);
   const upstreamUrl = new URL(requestPath, config.targetBaseUrl);
-
-  const headers = {
-    ...stripRequestHeaders(req.headers),
-    'x-aglit-authenticated-user-email': config.authenticatedUserEmail,
-    'x-aglit-authenticated-user-id': 'local-codex-cli',
-    'x-aglit-body-sha256': bodySha256,
-    'x-aglit-company-id': config.companyId,
-    'x-aglit-company-tier': config.companyTier,
-    'x-aglit-device-host': config.deviceHost,
-    'x-aglit-device-id': config.deviceId,
-    'x-aglit-dispatch-id': dispatchId,
-    'x-aglit-request-nonce': nonce,
-    'x-aglit-request-signature': signature,
-    'x-aglit-request-timestamp': timestamp,
-    'x-aglit-signature-algorithm': 'RSA-SHA256',
-    'x-aglit-signature-version': 'v1',
-    'x-aglit-signed-path': requestPath,
-    'x-aglit-worker-id': config.workerId,
-  };
-  if (config.sessionId) {
-    headers['x-aglit-session-id'] = config.sessionId;
-  }
-  if (config.workspaceId) {
-    headers['x-aglit-workspace-id'] = config.workspaceId;
-  }
+  const headers = buildSignedHeaders({ req, config, body });
 
   const upstream = await fetch(upstreamUrl, {
     body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
@@ -291,6 +317,62 @@ async function handleRequest(req, res, config) {
   await pipeResponseBody(upstream, res);
 }
 
+function handleUpgrade(req, socket, head, config) {
+  const requestPath = req.url || '/';
+  const upstreamUrl = new URL(requestPath, config.targetBaseUrl);
+  const transport = upstreamUrl.protocol === 'http:' ? http : https;
+  const headers = buildSignedHeaders({
+    req,
+    config,
+    body: Buffer.alloc(0),
+    upgrade: true,
+  });
+
+  const upstreamReq = transport.request({
+    protocol: upstreamUrl.protocol,
+    hostname: upstreamUrl.hostname,
+    port: upstreamUrl.port || (upstreamUrl.protocol === 'http:' ? 80 : 443),
+    method: req.method || 'GET',
+    path: `${upstreamUrl.pathname}${upstreamUrl.search}`,
+    headers,
+  });
+
+  upstreamReq.on('upgrade', (upstreamRes, upstreamSocket, upstreamHead) => {
+    socket.write(
+      `HTTP/${upstreamRes.httpVersion} ${upstreamRes.statusCode} ${upstreamRes.statusMessage}\r\n`
+    );
+    for (const [key, value] of Object.entries(upstreamRes.headers)) {
+      if (Array.isArray(value)) {
+        for (const entry of value) socket.write(`${key}: ${entry}\r\n`);
+      } else if (value !== undefined) {
+        socket.write(`${key}: ${value}\r\n`);
+      }
+    }
+    socket.write('\r\n');
+    if (upstreamHead?.length) socket.write(upstreamHead);
+    if (head?.length) upstreamSocket.write(head);
+    upstreamSocket.pipe(socket);
+    socket.pipe(upstreamSocket);
+  });
+
+  upstreamReq.on('response', upstreamRes => {
+    socket.write(
+      `HTTP/${upstreamRes.httpVersion} ${upstreamRes.statusCode || 502} ${upstreamRes.statusMessage || 'Bad Gateway'}\r\n\r\n`
+    );
+    upstreamRes.resume();
+    socket.end();
+  });
+
+  upstreamReq.on('error', error => {
+    socket.write(
+      `HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\n\r\n${error instanceof Error ? error.message : String(error)}`
+    );
+    socket.end();
+  });
+
+  upstreamReq.end();
+}
+
 function main() {
   const config = resolveConfig();
   const server = http.createServer((req, res) => {
@@ -307,6 +389,9 @@ function main() {
         })
       );
     });
+  });
+  server.on('upgrade', (req, socket, head) => {
+    handleUpgrade(req, socket, head, config);
   });
 
   server.listen(config.listenPort, config.listenHost, () => {

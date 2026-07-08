@@ -105,6 +105,7 @@ CONFIG_ARGS=(
   -c 'model_providers.aglit.wire_api="responses"'
   -c 'model_providers.aglit.env_key="AGLIT_PROXY_DUMMY_TOKEN"'
   -c 'model_providers.aglit.requires_openai_auth=false'
+  -c 'model_providers.aglit.supports_websockets=true'
 )
 
 if [[ ! -x "$SIGNED_PROXY" ]]; then

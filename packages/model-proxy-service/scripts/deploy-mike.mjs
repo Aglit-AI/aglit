@@ -329,9 +329,15 @@ if [ -n "$configured_retry_after_quota_rotation" ]; then
 fi
 cat >> "$plist" <<PLIST
     <key>MODEL_PROXY_HOST</key>
-    <string>127.0.0.1</string>
+    <string>0.0.0.0</string>
     <key>MODEL_PROXY_PORT</key>
     <string>49280</string>
+    <key>MODEL_PROXY_REQUEST_LOG_PATH</key>
+    <string>$SERVICE_DIR/logs/requests.jsonl</string>
+    <key>MODEL_PROXY_REQUEST_LOG_MAX_BYTES</key>
+    <string>52428800</string>
+    <key>MODEL_PROXY_REQUEST_LOG_MAX_FILES</key>
+    <string>5</string>
 PLIST
 if [ -f "$release_dir/trusted-worker-public-key.b64" ]; then
   printf '    <key>MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY</key>\n' >> "$plist"
@@ -349,6 +355,7 @@ cat >> "$plist" <<PLIST
 </plist>
 PLIST
 mkdir -p "$SERVICE_DIR/logs"
+chmod u+rwx "$SERVICE_DIR/logs" || true
 plutil -lint "$plist"
 
 wait_for_model_proxy_health() {
@@ -374,12 +381,6 @@ wait_for_model_proxy_health() {
 
 reload_model_proxy_launchd() {
   launchd_service="gui/$(id -u)/$LAUNCHD_LABEL"
-  if launchctl print "$launchd_service" >/dev/null 2>&1; then
-    if launchctl kickstart -k "$launchd_service" 2>/dev/null; then
-      return 0
-    fi
-    echo "[model-proxy deploy] launchctl kickstart failed; falling back to bootout/bootstrap" >&2
-  fi
   launchctl bootout "$launchd_service" 2>/dev/null || launchctl unload "$plist" 2>/dev/null || true
   if ! launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null; then
     echo "[model-proxy deploy] launchctl bootstrap failed; trying launchctl load fallback" >&2

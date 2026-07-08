@@ -58,9 +58,11 @@ import_proxy_secrets() {
 }
 
 write_proxy_config() {
+  local default_model_worker_base_url="${AGLIT_CODEX_MODEL_WORKER_BASE_URL:-http://mike.tailnet.ts.net:49280}"
   {
     echo "# Durable local pointer used by the Aglit Codex signed proxy helper."
     echo "AGLIT_CODEX_SIGNED_PROXY_ENV_FILE=$secrets_file"
+    echo "MODEL_WORKER_BASE_URL=${MODEL_WORKER_BASE_URL:-$default_model_worker_base_url}"
   } >"$config_file"
   chmod 600 "$config_file"
 }
@@ -90,6 +92,7 @@ configure_codex_toml() {
     printf 'wire_api = "responses"\n'
     printf 'env_key = "AGLIT_PROXY_DUMMY_TOKEN"\n'
     printf 'requires_openai_auth = false\n'
+    printf 'supports_websockets = true\n'
   } >"$codex_config_file"
 
   rm -f "$tmp_file"
@@ -247,9 +250,41 @@ if [[ "${AGLIT_CODEX_INSTALL_LAUNCH_AGENT:-1}" != "0" && "$(uname -s)" == "Darwi
 PLIST
 
   plutil -lint "$launch_agent_plist" >/dev/null
-  launchctl bootout "gui/$(id -u)/$launch_agent_label" >/dev/null 2>&1 || true
-  launchctl bootstrap "gui/$(id -u)" "$launch_agent_plist"
-  launchctl kickstart -k "gui/$(id -u)/$launch_agent_label" >/dev/null 2>&1 || true
+
+  launch_agent_domain="gui/$(id -u)"
+  launch_agent_service="$launch_agent_domain/$launch_agent_label"
+  launchctl bootout "$launch_agent_service" >/dev/null 2>&1 || true
+
+  bootstrap_ok=0
+  for attempt in 1 2 3; do
+    if launchctl bootstrap "$launch_agent_domain" "$launch_agent_plist"; then
+      bootstrap_ok=1
+      break
+    fi
+    sleep "$attempt"
+  done
+
+  if [[ "$bootstrap_ok" != "1" ]]; then
+    if launchctl print "$launch_agent_service" >/dev/null 2>&1; then
+      echo "Warning: launchctl bootstrap failed, but $launch_agent_label is already loaded; kickstarting existing service." >&2
+    else
+      echo "Error: failed to bootstrap $launch_agent_label; proxy was not loaded." >&2
+      exit 1
+    fi
+  fi
+
+  launchctl kickstart -k "$launch_agent_service" >/dev/null 2>&1 || true
+
+  for attempt in 1 2 3 4 5; do
+    if curl -fsS --max-time 2 "http://${AGLIT_CODEX_SIGNED_PROXY_HOST:-127.0.0.1}:${AGLIT_CODEX_SIGNED_PROXY_PORT:-49281}/health" >/dev/null; then
+      break
+    fi
+    if [[ "$attempt" == "5" ]]; then
+      echo "Error: $launch_agent_label loaded but did not become healthy on port ${AGLIT_CODEX_SIGNED_PROXY_PORT:-49281}." >&2
+      exit 1
+    fi
+    sleep 1
+  done
 fi
 
 cat <<STATUS

@@ -5,8 +5,19 @@ import {
   verify as verifySignature,
 } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import http, { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
+import https from 'node:https';
 import { delimiter as pathDelimiter, dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
@@ -30,6 +41,9 @@ type ServiceConfig = {
   codexHomeFailureCooldownMs?: number;
   codexRetryAfterQuotaRotation?: boolean;
   responsesStatefulRewriteEnabled?: boolean;
+  requestLogPath?: string | null;
+  requestLogMaxBytes?: number;
+  requestLogMaxFiles?: number;
   hourlyTokenLimit?: number | null;
   weeklyTokenLimit?: number | null;
   allowUnsignedRequests?: boolean;
@@ -170,14 +184,26 @@ const DEFAULT_HOST = '127.0.0.1';
 const DISPATCH_SIGNATURE_TOLERANCE_SECONDS = 300;
 const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 const CODEX_REFRESH_TOKEN_URL = 'https://auth.openai.com/oauth/token';
+const CODEX_CHATGPT_BASE_URL = 'https://chatgpt.com';
 const CODEX_REFRESH_TIMEOUT_MS = 30_000;
 const CODEX_HOME_FAILURE_COOLDOWN_MS = 30 * 60 * 1000;
 const STATUS_UPSTREAM_TIMEOUT_MS = 10_000;
 const HOUR_MS = 60 * 60 * 1000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
+const DEFAULT_REQUEST_LOG_MAX_BYTES = 50 * 1024 * 1024;
+const DEFAULT_REQUEST_LOG_MAX_FILES = 5;
 const TRUSTED_WORKER_PUBLIC_KEY =
   'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoeWRN/V9J6sBqpQY2taCQ1kVfr1+bSYy16tApg04EPTzmjMXYHbsbjFj4/yIsE40CxN+ZmbpaPESkTOXz+Q72acmJ8pO6VJMr2kzIumzjuyn+vb3GsLbCdgnFyWg9Wfnqjs0KLc43nGfem/h9M0HfWDRqL1F/QswCdfFq5POKOzagTR9BdFH1DmlFLbzF5elbhtPmKwz9yWJRMUKFO7LCY/5PRVHpburW/wLE/rqhFsLT/6BX1CWApGCOOcH/fHD2TTrdkkK7Hdfrh2cd7w57vHPA4UD4KD80k+YWbMVUsSPwXfYk2SYL3Kddd6FfxCx04TRZYfaTcKzkTUYDmgYJwIDAQAB';
 const codexTokenRefreshPromises = new Map<string, Promise<boolean>>();
+
+const isNativeCodexRelayPath = (pathname: string): boolean =>
+  pathname.startsWith('/backend-api/codex/') ||
+  pathname.startsWith('/ps/') ||
+  pathname.startsWith('/api/codex/') ||
+  pathname.startsWith('/codex/');
+
+const isCodexResponsesWebSocketRelayPath = (pathname: string): boolean =>
+  pathname === '/v1/responses' || pathname === '/responses';
 
 const normalizePublicKeyMaterial = (input: string): string =>
   input.includes('BEGIN PUBLIC KEY')
@@ -216,41 +242,6 @@ const safeJsonParse = (body: Buffer): unknown => {
   } catch {
     return null;
   }
-};
-
-const ensureCodexImageGenerationTool = (
-  body: Buffer
-): { body: Buffer; injected: boolean; reason: string | null } => {
-  const parsed = safeJsonParse(body);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { body, injected: false, reason: 'body_not_json_object' };
-  }
-  const record = parsed as Record<string, unknown>;
-  const tools = Array.isArray(record.tools) ? record.tools : null;
-  if (!tools) {
-    return { body, injected: false, reason: 'tools_not_array' };
-  }
-  if (
-    tools.some(
-      tool =>
-        tool &&
-        typeof tool === 'object' &&
-        !Array.isArray(tool) &&
-        (tool as Record<string, unknown>).type === 'image_generation'
-    )
-  ) {
-    return { body, injected: false, reason: 'already_present' };
-  }
-  return {
-    body: Buffer.from(
-      JSON.stringify({
-        ...record,
-        tools: [{ type: 'image_generation' }, ...tools],
-      })
-    ),
-    injected: true,
-    reason: 'injected',
-  };
 };
 
 const stableJsonStringify = (value: unknown): string => JSON.stringify(value);
@@ -430,6 +421,73 @@ const aggregateUsageEvents = (
 
 const configuredPositiveNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+
+const configuredPositiveInteger = (
+  value: string | undefined,
+  fallback: number,
+  min = 1
+): number => {
+  const parsed = Number.parseInt(value || '', 10);
+  return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
+};
+
+const rotateRequestLogIfNeeded = (
+  logPath: string,
+  nextLineBytes: number,
+  maxBytes: number,
+  maxFiles: number
+): void => {
+  if (maxBytes <= 0 || maxFiles <= 0 || !existsSync(logPath)) {
+    return;
+  }
+  let currentBytes = 0;
+  try {
+    currentBytes = statSync(logPath).size;
+  } catch {
+    return;
+  }
+  if (currentBytes + nextLineBytes <= maxBytes) {
+    return;
+  }
+  const oldestPath = `${logPath}.${maxFiles}`;
+  try {
+    unlinkSync(oldestPath);
+  } catch {
+    // Missing old rotated logs are normal.
+  }
+  for (let index = maxFiles - 1; index >= 1; index -= 1) {
+    const source = `${logPath}.${index}`;
+    const target = `${logPath}.${index + 1}`;
+    if (!existsSync(source)) {
+      continue;
+    }
+    renameSync(source, target);
+  }
+  renameSync(logPath, `${logPath}.1`);
+};
+
+const writeRequestLog = (config: ServiceConfig, record: Record<string, unknown>): void => {
+  const logPath = config.requestLogPath?.trim();
+  if (!logPath) {
+    return;
+  }
+  const line = `${JSON.stringify(record)}\n`;
+  try {
+    mkdirSync(dirname(logPath), { recursive: true });
+    rotateRequestLogIfNeeded(
+      logPath,
+      Buffer.byteLength(line),
+      config.requestLogMaxBytes ?? DEFAULT_REQUEST_LOG_MAX_BYTES,
+      config.requestLogMaxFiles ?? DEFAULT_REQUEST_LOG_MAX_FILES
+    );
+    appendFileSync(logPath, line, 'utf8');
+  } catch (error) {
+    console.warn('[ModelProxy] Failed to write request log', {
+      logPath,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+};
 
 const defaultResponsesContinuationRewrite = (enabled: boolean): ResponsesContinuationRewrite => ({
   enabled,
@@ -1192,6 +1250,7 @@ const stripHopByHopHeaders = (headers: IncomingHttpHeaders): Headers => {
     'connection',
     'content-length',
     'host',
+    'cookie',
     'keep-alive',
     'proxy-authenticate',
     'proxy-authorization',
@@ -1234,6 +1293,52 @@ const stripHopByHopHeaders = (headers: IncomingHttpHeaders): Headers => {
     } else {
       forwarded.set(key, value);
     }
+  }
+  return forwarded;
+};
+
+const stripSignedProxyHeadersForUpgrade = (
+  headers: IncomingHttpHeaders
+): Record<string, string | string[]> => {
+  const forwarded: Record<string, string | string[]> = {};
+  const blocked = new Set([
+    'authorization',
+    'content-length',
+    'host',
+    'cookie',
+    'proxy-authenticate',
+    'proxy-authorization',
+    'x-aglit-authenticated-user-id',
+    'x-aglit-authenticated-user-email',
+    'x-aglit-body-sha256',
+    'x-aglit-company-id',
+    'x-aglit-company-tier',
+    'x-aglit-device-host',
+    'x-aglit-device-id',
+    'x-aglit-dispatch-id',
+    'x-aglit-request-nonce',
+    'x-aglit-request-signature',
+    'x-aglit-request-timestamp',
+    'x-aglit-session-id',
+    'x-aglit-signed-path',
+    'x-aglit-signature-algorithm',
+    'x-aglit-signature-version',
+    'x-aglit-workspace-id',
+    'x-aglit-worker-id',
+    'x-forwarded-for',
+    'x-forwarded-host',
+    'x-forwarded-proto',
+    'x-real-ip',
+    'forwarded',
+    'cdn-loop',
+  ]);
+
+  for (const [key, value] of Object.entries(headers)) {
+    const lowerKey = key.toLowerCase();
+    if (blocked.has(lowerKey) || lowerKey.startsWith('cf-') || value === undefined) {
+      continue;
+    }
+    forwarded[key] = value;
   }
   return forwarded;
 };
@@ -1620,6 +1725,12 @@ const resolveCodexRootUrl = (requestPath: string, config: ServiceConfig): URL =>
   return new URL(requestPath, `${baseUrl.origin}/`);
 };
 
+const resolveCodexResponsesWebSocketUrl = (requestUrl: URL): URL => {
+  const upstream = new URL('/backend-api/codex/responses', CODEX_CHATGPT_BASE_URL);
+  requestUrl.searchParams.forEach((value, key) => upstream.searchParams.append(key, value));
+  return upstream;
+};
+
 const resolveChatGptAccountId = (accessToken: string | null): string | null => {
   if (!accessToken) {
     return null;
@@ -1629,6 +1740,27 @@ const resolveChatGptAccountId = (accessToken: string | null): string | null => {
     return null;
   }
   return stringField((authClaims as Record<string, unknown>).chatgpt_account_id);
+};
+
+const applyManagedCodexAuthHeaders = (headers: Headers, token: string): void => {
+  headers.set('Authorization', `Bearer ${token}`);
+  headers.set('OAI-Product-Sku', 'codex');
+  const accountId = resolveChatGptAccountId(token);
+  if (accountId) {
+    headers.set('ChatGPT-Account-Id', accountId);
+  }
+};
+
+const applyManagedCodexAuthHeaderRecord = (
+  headers: Record<string, string | string[]>,
+  token: string
+): void => {
+  headers.Authorization = `Bearer ${token}`;
+  headers['OAI-Product-Sku'] = 'codex';
+  const accountId = resolveChatGptAccountId(token);
+  if (accountId) {
+    headers['ChatGPT-Account-Id'] = accountId;
+  }
 };
 
 const findNumberByKey = (
@@ -2167,6 +2299,90 @@ const handleStatusRequest = async (
   });
 };
 
+const resolveManagedCodexAccessToken = async (
+  config: ServiceConfig,
+  runtimeState: RuntimeState,
+  attemptMetrics: UpstreamAttemptMetrics,
+  pool: CodexPoolResolution
+): Promise<{ token: string; codexHome: string } | { error: string; quotaReason?: string }> => {
+  const codexHomes = pool.homes;
+  attemptMetrics.codexHomePoolSize = codexHomes.length;
+  if (codexHomes.length === 0) {
+    return { error: 'Codex auth token is unavailable for the model proxy.' };
+  }
+
+  let activeIndex = normalizeActiveCodexHomeIndexForPool(
+    runtimeState,
+    pool.poolId,
+    codexHomes.length
+  );
+  let lastError = 'Codex auth token is unavailable for the model proxy.';
+  let lastQuotaReason: string | undefined;
+
+  for (let attempts = 0; attempts < codexHomes.length; attempts += 1) {
+    const activeHome = codexHomes[activeIndex] || codexHomes[0];
+    attemptMetrics.codexHomeAttempts += 1;
+    attemptMetrics.codexHome = activeHome;
+
+    const homeFailure = runtimeState.codexHomeFailures.get(activeHome);
+    const now = Date.now();
+    if (homeFailure && homeFailure.retryAfterMs > now) {
+      lastError = `Codex home ${activeHome} is temporarily unavailable until ${new Date(homeFailure.retryAfterMs).toISOString()}.`;
+      if (homeFailure.kind === 'quota_exhausted') {
+        lastQuotaReason = homeFailure.reason || homeFailure.kind;
+      }
+      if (attempts < codexHomes.length - 1) {
+        rotateActiveCodexHome(
+          config,
+          runtimeState,
+          homeFailure.kind,
+          {
+            codexHome: activeHome,
+            retryAfter: new Date(homeFailure.retryAfterMs).toISOString(),
+            status: homeFailure.status,
+            reason: homeFailure.reason,
+          },
+          pool
+        );
+        activeIndex = normalizeActiveCodexHomeIndexForPool(
+          runtimeState,
+          pool.poolId,
+          codexHomes.length
+        );
+        continue;
+      }
+      break;
+    }
+    if (homeFailure) {
+      runtimeState.codexHomeFailures.delete(activeHome);
+    }
+
+    let accessToken = resolveCodexAccessToken(config, activeHome);
+    if (codexAccessTokenExpiresSoon(accessToken)) {
+      await refreshCodexAuthToken(config, activeHome);
+      accessToken = resolveCodexAccessToken(config, activeHome);
+    }
+    if (accessToken) {
+      setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
+      return { token: accessToken, codexHome: activeHome };
+    }
+
+    lastError = `Codex auth token is unavailable for home ${activeHome}.`;
+    markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable');
+    if (attempts < codexHomes.length - 1) {
+      rotateActiveCodexHome(config, runtimeState, 'auth_unusable', { codexHome: activeHome }, pool);
+      activeIndex = normalizeActiveCodexHomeIndexForPool(
+        runtimeState,
+        pool.poolId,
+        codexHomes.length
+      );
+      continue;
+    }
+  }
+
+  return { error: lastError, quotaReason: lastQuotaReason };
+};
+
 const handleCodexBackendProxyRequest = async (
   req: IncomingMessage,
   res: ServerResponse,
@@ -2182,7 +2398,7 @@ const handleCodexBackendProxyRequest = async (
   const fetchCodexBackend = async (token: string): Promise<globalThis.Response> => {
     attemptMetrics.upstreamAttempts += 1;
     const headers = stripHopByHopHeaders(req.headers);
-    headers.set('Authorization', `Bearer ${token}`);
+    applyManagedCodexAuthHeaders(headers, token);
     return fetch(upstreamUrl, {
       method: req.method,
       headers,
@@ -2463,6 +2679,240 @@ const handleCodexBackendProxyRequest = async (
   }
 };
 
+const handleNativeCodexBackendRelayRequest = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: Buffer,
+  config: ServiceConfig,
+  runtimeState: RuntimeState,
+  responseMetrics: ResponseMetrics,
+  attemptMetrics: UpstreamAttemptMetrics,
+  pool: CodexPoolResolution
+) => {
+  const upstreamUrl = new URL(req.url || '/', CODEX_CHATGPT_BASE_URL);
+  const auth = await resolveManagedCodexAccessToken(config, runtimeState, attemptMetrics, pool);
+  if ('error' in auth) {
+    json(res, auth.quotaReason ? 429 : 502, {
+      error: auth.quotaReason ? 'Quota Exceeded' : 'Bad Gateway',
+      message: auth.error,
+      quotaReason: auth.quotaReason,
+    });
+    return;
+  }
+
+  const fetchNativeCodexBackend = async (token: string): Promise<globalThis.Response> => {
+    attemptMetrics.upstreamAttempts += 1;
+    const headers = stripHopByHopHeaders(req.headers);
+    applyManagedCodexAuthHeaders(headers, token);
+    return fetch(upstreamUrl, {
+      method: req.method,
+      headers,
+      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+    });
+  };
+
+  let upstream: globalThis.Response;
+  try {
+    upstream = await fetchNativeCodexBackend(auth.token);
+  } catch (error) {
+    json(res, 502, {
+      error: 'Bad Gateway',
+      message: error instanceof Error ? error.message : 'Native Codex backend relay failed.',
+    });
+    return;
+  }
+
+  if (upstream.status === 401) {
+    attemptMetrics.retriedAfter401 = true;
+    const authFailureBody = await upstream.text().catch(() => '');
+    console.warn(
+      '[ModelProxy] Native Codex backend rejected access token; refreshing and retrying',
+      {
+        codexHome: auth.codexHome,
+        status: upstream.status,
+        ...summarizeErrorBody(authFailureBody),
+      }
+    );
+    if (await refreshCodexAuthToken(config, auth.codexHome)) {
+      const refreshedToken = resolveCodexAccessToken(config, auth.codexHome);
+      if (refreshedToken) {
+        try {
+          upstream = await fetchNativeCodexBackend(refreshedToken);
+        } catch (error) {
+          json(res, 502, {
+            error: 'Bad Gateway',
+            message: error instanceof Error ? error.message : 'Native Codex backend retry failed.',
+          });
+          return;
+        }
+      }
+    }
+  }
+
+  if (upstream.status >= 400) {
+    const quotaSignal = parseQuotaFailureSignal(
+      upstream.status,
+      await upstream
+        .clone()
+        .text()
+        .catch(() => '')
+    );
+    if (quotaSignal.shouldRotate) {
+      attemptMetrics.rotatedAfterQuota = true;
+      markCodexHomeFailure(
+        config,
+        runtimeState,
+        auth.codexHome,
+        'quota_exhausted',
+        {
+          status: upstream.status,
+          reason: quotaSignal.reason ?? undefined,
+        },
+        upstream.headers.get('retry-after')
+      );
+    }
+  } else {
+    clearCodexHomeFailure(runtimeState, auth.codexHome);
+  }
+
+  res.statusCode = upstream.status;
+  res.statusMessage = upstream.statusText;
+  copyHeaders(upstream.headers, res);
+  if (!upstream.body) {
+    res.end();
+    return;
+  }
+
+  const reader = upstream.body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      const chunk = Buffer.from(value);
+      recordResponseChunk(responseMetrics, chunk);
+      res.write(chunk);
+    }
+    finalizeResponseMetrics(responseMetrics);
+    res.end();
+  } catch (error) {
+    req.destroy(error instanceof Error ? error : undefined);
+    res.destroy(error instanceof Error ? error : undefined);
+  }
+};
+
+const handleNativeCodexBackendUpgrade = async (
+  req: IncomingMessage,
+  socket: import('node:stream').Duplex,
+  head: Buffer,
+  config: ServiceConfig,
+  runtimeState: RuntimeState
+) => {
+  const requestUrl = new URL(req.url || '/', 'http://model-proxy.local');
+  const isResponsesWebSocket = isCodexResponsesWebSocketRelayPath(requestUrl.pathname);
+  if (
+    config.backend !== 'codex' ||
+    (!isNativeCodexRelayPath(requestUrl.pathname) && !isResponsesWebSocket)
+  ) {
+    socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+    socket.end();
+    return;
+  }
+
+  if (!config.allowUnsignedRequests) {
+    const verification = verifyDispatch(req, Buffer.alloc(0), config);
+    if (!verification.ok) {
+      socket.write(`HTTP/1.1 ${verification.status} Unauthorized\r\n\r\n${verification.message}`);
+      socket.end();
+      return;
+    }
+  }
+
+  const requestedModelAccountPoolId =
+    singleHeader(req.headers, 'x-aglit-model-account-pool-id') ??
+    stringField(requestUrl.searchParams.get('poolId'));
+  const pool = resolveCodexPool(config, requestedModelAccountPoolId);
+  const attemptMetrics = createUpstreamAttemptMetrics();
+  const auth = await resolveManagedCodexAccessToken(config, runtimeState, attemptMetrics, pool);
+  if ('error' in auth) {
+    socket.write(`HTTP/1.1 ${auth.quotaReason ? 429 : 502} Bad Gateway\r\n\r\n${auth.error}`);
+    socket.end();
+    return;
+  }
+
+  const upstreamUrl = isResponsesWebSocket
+    ? resolveCodexResponsesWebSocketUrl(requestUrl)
+    : new URL(req.url || '/', CODEX_CHATGPT_BASE_URL);
+  const headers = stripSignedProxyHeadersForUpgrade(req.headers);
+  applyManagedCodexAuthHeaderRecord(headers, auth.token);
+  headers.Host = upstreamUrl.host;
+
+  const upstreamReq = https.request({
+    protocol: upstreamUrl.protocol,
+    hostname: upstreamUrl.hostname,
+    port: upstreamUrl.port || 443,
+    method: req.method || 'GET',
+    path: `${upstreamUrl.pathname}${upstreamUrl.search}`,
+    headers,
+  });
+
+  upstreamReq.on('upgrade', (upstreamRes, upstreamSocket, upstreamHead) => {
+    socket.write(
+      `HTTP/${upstreamRes.httpVersion} ${upstreamRes.statusCode} ${upstreamRes.statusMessage}\r\n`
+    );
+    for (const [key, value] of Object.entries(upstreamRes.headers)) {
+      if (Array.isArray(value)) {
+        for (const entry of value) socket.write(`${key}: ${entry}\r\n`);
+      } else if (value !== undefined) {
+        socket.write(`${key}: ${value}\r\n`);
+      }
+    }
+    socket.write('\r\n');
+    if (upstreamHead?.length) socket.write(upstreamHead);
+    if (head?.length) upstreamSocket.write(head);
+    upstreamSocket.pipe(socket);
+    socket.pipe(upstreamSocket);
+    clearCodexHomeFailure(runtimeState, auth.codexHome);
+  });
+
+  upstreamReq.on('response', upstreamRes => {
+    if (upstreamRes.statusCode === 401) {
+      void refreshCodexAuthToken(config, auth.codexHome);
+    }
+    const chunks: Buffer[] = [];
+    upstreamRes.on('data', chunk => {
+      if (chunks.reduce((total, entry) => total + entry.length, 0) < 4096) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+    });
+    upstreamRes.on('end', () => {
+      const bodySample = Buffer.concat(chunks).toString('utf8').slice(0, 4096);
+      console.warn('[ModelProxy] Native Codex websocket upgrade returned non-upgrade response', {
+        codexHome: auth.codexHome,
+        status: upstreamRes.statusCode,
+        statusMessage: upstreamRes.statusMessage,
+        path: `${upstreamUrl.pathname}${upstreamUrl.search}`,
+        bodySample,
+      });
+    });
+    socket.write(
+      `HTTP/${upstreamRes.httpVersion} ${upstreamRes.statusCode || 502} ${upstreamRes.statusMessage || 'Bad Gateway'}\r\n\r\n`
+    );
+    upstreamRes.resume();
+    socket.end();
+  });
+
+  upstreamReq.on('error', error => {
+    socket.write(
+      `HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\n\r\n${error instanceof Error ? error.message : String(error)}`
+    );
+    socket.end();
+  });
+
+  upstreamReq.end();
+};
+
 const handleCodexResponsesRequest = async (
   req: IncomingMessage,
   res: ServerResponse,
@@ -2737,7 +3187,6 @@ const handleProxyRequest = async (
   const attemptMetrics = createUpstreamAttemptMetrics();
   let requestedReasoningEffort: string | null = null;
   let requestedServiceTier: string | null = null;
-  let codexImageGenerationToolInjection: { injected: boolean; reason: string | null } | null = null;
   res.on('finish', () => {
     if (requestPathname === '/health' || requestPathname === '/status') {
       return;
@@ -2757,48 +3206,47 @@ const handleProxyRequest = async (
         usage: responseMetrics.usage,
       });
     }
-    console.log(
-      JSON.stringify({
-        event: 'model_proxy_request',
-        method: req.method,
-        url: req.url,
-        statusCode: res.statusCode,
-        dispatchId,
-        authenticatedUserEmail,
-        authenticatedUserId,
-        companyId,
-        companyTier,
-        deviceId,
-        deviceHost,
-        workspaceId,
-        sessionId,
-        requestedModelAccountPoolId,
-        modelAccountPoolId: codexPool.poolId,
-        modelAccountPoolFallbackApplied: codexPool.fallbackApplied || undefined,
-        requestedModel,
-        requestedReasoningEffort,
-        requestedServiceTier,
-        bodyByteLength,
-        requestShape,
-        responsesContinuationRewrite,
-        codexImageGenerationToolInjection,
-        responseByteLength: responseMetrics.responseByteLength,
-        responseId: responseMetrics.responseId,
-        responseCompleted: responseMetrics.responseCompleted || undefined,
-        sseEventCount: responseMetrics.sseEventCount || undefined,
-        responseErrorSample:
-          res.statusCode >= 400 ? responseMetrics.textSample.slice(0, 1_000) : undefined,
-        usage: responseMetrics.usage,
-        upstreamAttempts: attemptMetrics.upstreamAttempts || undefined,
-        codexHomeAttempts: attemptMetrics.codexHomeAttempts || undefined,
-        codexHome: attemptMetrics.codexHome,
-        codexHomePoolSize: attemptMetrics.codexHomePoolSize,
-        retriedAfter401: attemptMetrics.retriedAfter401 || undefined,
-        rotatedAfterQuota: attemptMetrics.rotatedAfterQuota || undefined,
-        startedAt: new Date(requestStartedAt).toISOString(),
-        durationMs: Date.now() - requestStartedAt,
-      })
-    );
+    const logRecord = {
+      event: 'model_proxy_request',
+      method: req.method,
+      url: req.url,
+      statusCode: res.statusCode,
+      dispatchId,
+      authenticatedUserEmail,
+      authenticatedUserId,
+      companyId,
+      companyTier,
+      deviceId,
+      deviceHost,
+      workspaceId,
+      sessionId,
+      requestedModelAccountPoolId,
+      modelAccountPoolId: codexPool.poolId,
+      modelAccountPoolFallbackApplied: codexPool.fallbackApplied || undefined,
+      requestedModel,
+      requestedReasoningEffort,
+      requestedServiceTier,
+      bodyByteLength,
+      requestShape,
+      responsesContinuationRewrite,
+      responseByteLength: responseMetrics.responseByteLength,
+      responseId: responseMetrics.responseId,
+      responseCompleted: responseMetrics.responseCompleted || undefined,
+      sseEventCount: responseMetrics.sseEventCount || undefined,
+      responseErrorSample:
+        res.statusCode >= 400 ? responseMetrics.textSample.slice(0, 1_000) : undefined,
+      usage: responseMetrics.usage,
+      upstreamAttempts: attemptMetrics.upstreamAttempts || undefined,
+      codexHomeAttempts: attemptMetrics.codexHomeAttempts || undefined,
+      codexHome: attemptMetrics.codexHome,
+      codexHomePoolSize: attemptMetrics.codexHomePoolSize,
+      retriedAfter401: attemptMetrics.retriedAfter401 || undefined,
+      rotatedAfterQuota: attemptMetrics.rotatedAfterQuota || undefined,
+      startedAt: new Date(requestStartedAt).toISOString(),
+      durationMs: Date.now() - requestStartedAt,
+    };
+    console.log(JSON.stringify(logRecord));
+    writeRequestLog(config, logRecord);
   });
 
   if (requestPathname === '/health') {
@@ -2850,20 +3298,21 @@ const handleProxyRequest = async (
     return;
   }
 
-  let forwardedBody = body;
-  if (
-    config.backend === 'codex' &&
-    req.method === 'POST' &&
-    req.url &&
-    (req.url === '/v1/responses' || req.url.startsWith('/v1/responses?'))
-  ) {
-    const injection = ensureCodexImageGenerationTool(body);
-    forwardedBody = injection.body;
-    codexImageGenerationToolInjection = {
-      injected: injection.injected,
-      reason: injection.reason,
-    };
+  if (config.backend === 'codex' && isNativeCodexRelayPath(requestPathname)) {
+    await handleNativeCodexBackendRelayRequest(
+      req,
+      res,
+      body,
+      config,
+      runtimeState,
+      responseMetrics,
+      attemptMetrics,
+      codexPool
+    );
+    return;
   }
+
+  let forwardedBody = body;
   if (
     config.backend === 'codex' &&
     req.method === 'POST' &&
@@ -2969,7 +3418,7 @@ export const createModelProxyServer = (config: ServiceConfig) => {
     responsesContinuations: new Map(),
     usageEvents: [],
   };
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     void handleProxyRequest(req, res, normalizedConfig, runtimeState).catch(error => {
       console.error('[ModelProxy] Unhandled request failure:', error);
       if (!res.headersSent) {
@@ -2979,6 +3428,18 @@ export const createModelProxyServer = (config: ServiceConfig) => {
       }
     });
   });
+  server.on('upgrade', (req, socket, head) => {
+    void handleNativeCodexBackendUpgrade(req, socket, head, normalizedConfig, runtimeState).catch(
+      error => {
+        console.error('[ModelProxy] Unhandled upgrade failure:', error);
+        socket.write(
+          `HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\n\r\n${error instanceof Error ? error.message : String(error)}`
+        );
+        socket.end();
+      }
+    );
+  });
+  return server;
 };
 
 export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): ServiceConfig => {
@@ -3053,6 +3514,15 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     responsesStatefulRewriteEnabled:
       env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === '1' ||
       env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === 'true',
+    requestLogPath: env.MODEL_PROXY_REQUEST_LOG_PATH?.trim() || null,
+    requestLogMaxBytes: configuredPositiveInteger(
+      env.MODEL_PROXY_REQUEST_LOG_MAX_BYTES,
+      DEFAULT_REQUEST_LOG_MAX_BYTES
+    ),
+    requestLogMaxFiles: configuredPositiveInteger(
+      env.MODEL_PROXY_REQUEST_LOG_MAX_FILES,
+      DEFAULT_REQUEST_LOG_MAX_FILES
+    ),
     hourlyTokenLimit:
       Number.isFinite(hourlyTokenLimit) && hourlyTokenLimit > 0 ? hourlyTokenLimit : null,
     weeklyTokenLimit:

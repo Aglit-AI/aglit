@@ -29,6 +29,9 @@ Useful environment variables:
 - `MODEL_PROXY_RESPONSES_STATEFUL_REWRITE`: set to `1` to rewrite eligible stateless Responses API Codex requests into `store: true` continuation requests. The proxy only rewrites when the next request is an exact prefix-extension of the previous input plus previous response output; otherwise it forwards the full body with `store: true` and logs the miss reason.
 - `MODEL_PROXY_HOURLY_TOKEN_LIMIT`: optional local hourly token limit. When set, `/status` reports observed rolling hourly token usage and remaining tokens for the current proxy process.
 - `MODEL_PROXY_WEEKLY_TOKEN_LIMIT`: optional local weekly token limit. When set, `/status` reports observed rolling weekly token usage and remaining tokens for the current proxy process.
+- `MODEL_PROXY_REQUEST_LOG_PATH`: optional JSONL request log path. When set, each completed model request is appended as metadata only; raw request bodies, prompts, and tokens are not written.
+- `MODEL_PROXY_REQUEST_LOG_MAX_BYTES`: optional per-file JSONL rotation threshold, default `52428800`.
+- `MODEL_PROXY_REQUEST_LOG_MAX_FILES`: optional number of rotated JSONL files to keep, default `5`.
 - `MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY`: base64 DER or PEM public key that must match the public API `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY`.
 
 All paths are proxied as-is. For example, a public request to `/api/models/v1/responses` reaches this service as `/v1/responses`, then forwards to `${MODEL_PROXY_UPSTREAM_BASE_URL}/v1/responses`.
