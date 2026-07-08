@@ -8820,6 +8820,20 @@ async function initializeServices() {
       const distDir = resolveDesktopDistDir();
       console.log(`📁 [STATIC] Serving static assets from: ${distDir}`);
 
+      expressApp.get('/remote-desktop-host', (_req: any, res: any, next: any) => {
+        const indexPath = path.join(resolveDesktopDistDir(), 'index.html');
+        try {
+          if (fs.existsSync(indexPath)) {
+            console.log('📄 [RemoteDesktopWebRtc] Serving isolated host page');
+            res.type('html').send(fs.readFileSync(indexPath, 'utf8'));
+            return;
+          }
+        } catch (error) {
+          console.warn('[RemoteDesktopWebRtc] Failed to serve isolated host page:', error);
+        }
+        next();
+      });
+
       // In packaged app, serve from the unpacked directory FIRST for large binary files (VRM, FBX models)
       // These are extracted via asarUnpack in electron-builder config to avoid streaming issues with asar
       // The unpacked middleware must come first so it takes precedence for files that exist in both locations

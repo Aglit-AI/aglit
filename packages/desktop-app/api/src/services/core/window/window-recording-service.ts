@@ -341,29 +341,44 @@ export class WindowRecordingService {
     if (process.platform !== 'darwin') {
       return;
     }
-    await Promise.race([
-      this.captureDisplayScreenshotBuffer(1, {
+    const probe = async (): Promise<void> => {
+      const buffer = await this.captureDisplayScreenshotBuffer(1, {
         format: 'jpeg',
         quality: 70,
         width: 320,
         height: 200,
-      }).then(buffer => {
-        if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
-          throw new Error('Screen capture helper readiness probe returned an empty frame');
-        }
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () =>
-            reject(
-              new Error(
-                `Screen capture helper display readiness probe timed out after ${timeoutMs}ms`
-              )
-            ),
-          Math.max(1, timeoutMs)
-        )
-      ),
-    ]);
+      });
+      if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+        throw new Error('Screen capture helper readiness probe returned an empty frame');
+      }
+    };
+
+    const runWithTimeout = (): Promise<void> =>
+      Promise.race([
+        probe(),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () =>
+              reject(
+                new Error(
+                  `Screen capture helper display readiness probe timed out after ${timeoutMs}ms`
+                )
+              ),
+            Math.max(1, timeoutMs)
+          )
+        ),
+      ]);
+
+    try {
+      await runWithTimeout();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/declined TCCs|Screen Recording permission/i.test(message)) {
+        throw error;
+      }
+      await this.restartScreenCaptureHelper();
+      await runWithTimeout();
+    }
   }
 
   private getScreenCaptureKitWorker(): ScreenCaptureKitWorker {

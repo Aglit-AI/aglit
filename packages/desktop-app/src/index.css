@@ -2481,29 +2481,6 @@ h6 {
     padding-right: max(0.25rem, env(safe-area-inset-right)) !important;
   }
 
-  .aglit-new-chat-composer-input {
-    padding-left: 0.5rem !important;
-    padding-right: 0.5rem !important;
-    padding-bottom: 3.75rem !important;
-  }
-
-  html.mobile-embedded-mode .aglit-new-chat-composer-input,
-  body.mobile-embedded-mode .aglit-new-chat-composer-input {
-    min-height: 68px !important;
-    max-height: 88px !important;
-    padding: 0.625rem 8rem 3.25rem 0.625rem !important;
-    font-size: 16px !important;
-    line-height: 1.3 !important;
-  }
-
-  html.mobile-embedded-mode
-    .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before,
-  body.mobile-embedded-mode
-    .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
-    -webkit-line-clamp: 1;
-    white-space: nowrap;
-  }
-
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {
     overflow: visible !important;
     border-radius: 0 !important;
@@ -3175,28 +3152,6 @@ h6 {
 .aglit-new-chat-recents-drawer [class*='bg-slate-800'],
 .aglit-new-chat-recents-drawer [class*='bg-slate-900'] {
   background: #ffffff !important;
-}
-
-@media (max-width: 520px) {
-  .chat-input-mobile-friendly {
-    flex-wrap: wrap;
-    align-items: stretch;
-    gap: 8px;
-  }
-
-  .chat-input-mobile-field {
-    order: 1;
-    min-width: 100%;
-  }
-
-  .chat-input-mobile-actions {
-    order: 2;
-    flex-direction: row;
-  }
-
-  .chat-input-mobile-friendly .chat-input-textarea-theme {
-    min-height: 42px;
-  }
 }
 
 .aglit-new-chat-drawer,

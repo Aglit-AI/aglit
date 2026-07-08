@@ -653,7 +653,18 @@ export class ScreenCaptureKitWorker {
     }
 
     if (parsed.type === 'error') {
-      pending.reject(this.normalizeHelperError(parsed.error?.message));
+      const error = this.normalizeHelperError(parsed.error?.message);
+      console.warn(
+        '[ScreenCaptureKitWorker] Helper request failed',
+        JSON.stringify({
+          requestId: parsed.requestId,
+          kind: pending.kind,
+          message: error.message,
+          helperPath: this.helperPath,
+          helperPid: this.child?.pid ?? null,
+        })
+      );
+      pending.reject(error);
       return;
     }
 
