@@ -55,6 +55,7 @@ const SDK_TRANSPORT_WATCHDOG_MS =
 
 process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
 process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '1';
+process.env.AGLIT_SDK_ALLOW_HTTP_FALLBACK = process.env.AGLIT_SDK_ALLOW_HTTP_FALLBACK || '1';
 
 // Port discovery: try common ports if SERVER_PORT is missing or stale.
 const CANDIDATE_PORTS = ['49117', '49217', '49218'];
@@ -75,7 +76,6 @@ const executeToolWithTransportWatchdog = async (
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    timer.unref?.();
     try {
       return await Promise.race([
         executeTool(params),
@@ -178,6 +178,8 @@ async function discoverServerPort(): Promise<string> {
   if (process.env.SERVER_PORT) {
     if (await probeServerPort(process.env.SERVER_PORT)) {
       SERVER_PORT = process.env.SERVER_PORT;
+      process.env.AGLIT_SDK_HTTP_BASE_URL =
+        process.env.AGLIT_SDK_HTTP_BASE_URL || `http://${SERVER_HOST}:${SERVER_PORT}`;
       return SERVER_PORT;
     }
     process.stderr.write(
@@ -202,6 +204,9 @@ async function discoverServerPort(): Promise<string> {
       if (result) {
         process.stderr.write(`✅ [MCP Stdio] Found server on port ${port}\n`);
         SERVER_PORT = port;
+        process.env.SERVER_PORT = port;
+        process.env.AGLIT_SDK_HTTP_BASE_URL =
+          process.env.AGLIT_SDK_HTTP_BASE_URL || `http://${SERVER_HOST}:${port}`;
         return port;
       }
     } catch {
@@ -212,6 +217,8 @@ async function discoverServerPort(): Promise<string> {
   process.stderr.write(
     `⚠️  [MCP Stdio] No server found on candidate ports, using default ${SERVER_PORT}\n`
   );
+  process.env.AGLIT_SDK_HTTP_BASE_URL =
+    process.env.AGLIT_SDK_HTTP_BASE_URL || `http://${SERVER_HOST}:${SERVER_PORT}`;
   return SERVER_PORT;
 }
 

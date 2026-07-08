@@ -400,7 +400,6 @@ class PersistentHelper {
         reject(error);
         this.cleanup(error);
       }, timeoutMs);
-      timer.unref?.();
 
       this.pendingRequests.set(requestId, { resolve, reject, timer });
 
@@ -646,6 +645,13 @@ const isTransportFailure = (error: unknown): boolean => {
   );
 };
 
+const isConfiguredEndpointMissing = (config: LocalSdkIpcConfig): boolean => {
+  if (config.transport !== 'unix') {
+    return false;
+  }
+  return typeof config.endpoint !== 'string' || !fs.existsSync(config.endpoint);
+};
+
 const normalizeHttpBaseUrl = (raw: string): string | null => {
   try {
     const url = new URL(raw);
@@ -667,7 +673,7 @@ const normalizeHttpBaseUrl = (raw: string): string | null => {
   }
 };
 
-const resolveHttpFallbackBaseUrls = (): string[] => {
+const resolveConfiguredHttpBaseUrls = (): string[] => {
   const urls: string[] = [];
   const add = (raw: string | undefined) => {
     if (!raw) {
@@ -684,26 +690,56 @@ const resolveHttpFallbackBaseUrls = (): string[] => {
   if (explicitPort && /^\d+$/.test(explicitPort.trim())) {
     add(`http://localhost:${explicitPort.trim()}`);
   }
+  return urls;
+};
+
+const resolveHttpFallbackBaseUrls = (): string[] => {
+  const urls = resolveConfiguredHttpBaseUrls();
+  const add = (raw: string | undefined) => {
+    if (!raw) {
+      return;
+    }
+    const normalized = normalizeHttpBaseUrl(raw);
+    if (normalized && !urls.includes(normalized)) {
+      urls.push(normalized);
+    }
+  };
+
   for (const port of ['49117', '49217', '49218']) {
     add(`http://localhost:${port}`);
   }
   return urls;
 };
 
-const callLocalHttpFallback = async (
+const isHttpBaseUrlHealthy = async (baseUrl: string, timeoutMs = 1_000): Promise<boolean> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${baseUrl}/health`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const callLocalHttp = async (
   request: IpcEnvelope['request'],
-  timeoutMs: number
+  timeoutMs: number,
+  baseUrls: string[]
 ): Promise<unknown> => {
-  const baseUrls = resolveHttpFallbackBaseUrls();
   if (baseUrls.length === 0) {
-    throw new Error('Local SDK HTTP fallback has no candidate base URLs.');
+    throw new Error('Local SDK HTTP transport has no candidate base URLs.');
   }
 
   let lastError: unknown;
   for (const baseUrl of baseUrls) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    timer.unref?.();
     try {
       const response = await fetch(`${baseUrl}${request.path}`, {
         method: request.method,
@@ -733,7 +769,29 @@ const callLocalHttpFallback = async (
 
   throw lastError instanceof Error
     ? lastError
-    : new Error(`Local SDK HTTP fallback failed: ${String(lastError)}`);
+    : new Error(`Local SDK HTTP transport failed: ${String(lastError)}`);
+};
+
+const callLocalHttpFallback = async (
+  request: IpcEnvelope['request'],
+  timeoutMs: number
+): Promise<unknown> => callLocalHttp(request, timeoutMs, resolveHttpFallbackBaseUrls());
+
+const callConfiguredLocalHttpIfHealthy = async (
+  request: IpcEnvelope['request'],
+  timeoutMs: number
+): Promise<{ handled: true; result: unknown } | { handled: false }> => {
+  const baseUrls = resolveConfiguredHttpBaseUrls();
+  for (const baseUrl of baseUrls) {
+    if (!(await isHttpBaseUrlHealthy(baseUrl))) {
+      continue;
+    }
+    return {
+      handled: true,
+      result: await callLocalHttp(request, timeoutMs, [baseUrl]),
+    };
+  }
+  return { handled: false };
 };
 
 const isSocketPermissionError = (error: unknown): boolean => {
@@ -835,21 +893,22 @@ class PersistentIpcConnection {
     if (this.readyPromise) {
       return this.readyPromise;
     }
-    this.ensureConfig();
-    if (!this.socket) {
-      if (!this.config.endpoint) {
-        throw new Error('Local SDK IPC endpoint missing.');
-      }
-      this.socket = net.createConnection(this.config.endpoint);
-      this.socket.setEncoding('utf8');
-      this.socket.on('connect', () => this.sendHandshake());
-      this.socket.on('data', chunk => this.handleData(chunk));
-      this.socket.on('error', error => this.handleError(error));
-      this.socket.on('close', () => this.handleClose());
-    }
     this.readyPromise = new Promise((resolve, reject) => {
       this.readyResolve = resolve;
       this.readyReject = reject;
+      this.ensureConfig();
+      if (!this.socket) {
+        if (!this.config.endpoint) {
+          reject(new Error('Local SDK IPC endpoint missing.'));
+          return;
+        }
+        this.socket = net.createConnection(this.config.endpoint);
+        this.socket.setEncoding('utf8');
+        this.socket.on('connect', () => this.sendHandshake());
+        this.socket.on('data', chunk => this.handleData(chunk));
+        this.socket.on('error', error => this.handleError(error));
+        this.socket.on('close', () => this.handleClose());
+      }
     });
 
     // If the server never responds to the handshake (e.g., socket accepted but handshake lost),
@@ -1017,11 +1076,22 @@ export async function callLocalSdkIpc(
   if (shouldLogIpc()) {
     console.error('[sdk-ipc] request', { method: request.method, path: request.path });
   }
-  const configPath = resolveConfigPath(options?.configPath);
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  if (allowHttpFallback()) {
+    const configuredHttpResult = await callConfiguredLocalHttpIfHealthy(request, timeoutMs);
+    if (configuredHttpResult.handled) {
+      return configuredHttpResult.result;
+    }
+  }
+
+  const configPath = resolveConfigPath(options?.configPath);
   const config = loadConfig(configPath);
   const helperPath = resolveHelperPath(config);
   const helperAvailable = Boolean(helperPath && fs.existsSync(helperPath));
+  if (allowHttpFallback() && isConfiguredEndpointMissing(config)) {
+    return await callLocalHttpFallback(request, timeoutMs);
+  }
   const shouldUseHelper =
     isMacOs &&
     !shouldBypassHelper() &&
