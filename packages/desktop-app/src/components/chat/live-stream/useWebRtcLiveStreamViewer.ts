@@ -2754,6 +2754,7 @@ export const useWebRtcLiveStreamViewer = ({
       setWebRtcUnavailableMessage('Live connection stalled. Reconnecting to the desktop stream.');
       stopWebRtcViewer({
         reason: `media-progress-stalled:${reason}`,
+        terminateRemoteSession: false,
         preserveRemoteStream: true,
       });
       requestRateLimitedWebRtcReconnect(`media-progress-stalled:${reason}`);
@@ -3099,6 +3100,7 @@ export const useWebRtcLiveStreamViewer = ({
         });
         stopWebRtcViewer({
           reason: 'active-reconnect-stale-connecting',
+          terminateRemoteSession: false,
           preserveRemoteStream: true,
         });
         requestRateLimitedWebRtcReconnect('active-reconnect-stale-connecting', {

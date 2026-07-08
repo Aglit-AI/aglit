@@ -36,6 +36,15 @@ const toValidDate = (value: unknown): Date => {
   return new Date();
 };
 
+const getAgentDisplayName = (agent: any): string | null =>
+  firstLocalNonEmptyString(
+    agent?.displayName,
+    agent?.name,
+    agent?.title,
+    agent?.managedSource?.displayName,
+    agent?.managedSource?.name
+  );
+
 const buildRecentConversationSnapshot = ({
   conversation,
   agentId,
@@ -681,11 +690,23 @@ export function useMobileChatOpeners(props: any) {
         matchingAgent?.workspaceId,
         matchingAgent?.workspace_id
       );
+      const resolvedAgentName =
+        getAgentDisplayName(matchingAgent) ??
+        firstLocalNonEmptyString(
+          conversation.agentName,
+          conversation.sessionContext?.agentName,
+          conversation.metadata?.agentName,
+          resolvedAgent.agentId
+        ) ??
+        resolvedAgent.agentId;
+      const conversationTitle =
+        firstLocalNonEmptyString(conversation.title, conversation.agentName, resolvedAgentName) ??
+        resolvedAgentName;
       const initialSessionSnapshot = buildRecentConversationSnapshot({
         conversation,
         agentId: resolvedAgent.agentId,
-        agentName: conversation.agentName || conversation.title || resolvedAgent.agentId,
-        title: conversation.title || conversation.agentName,
+        agentName: resolvedAgentName,
+        title: conversationTitle,
       });
       const sessionReady = await recoverRemoteSessionForDevice(resolvedAgent.deviceId);
       if (!sessionReady.ok) {
@@ -696,7 +717,7 @@ export function useMobileChatOpeners(props: any) {
         queuePendingChatTargetAfterAuth?.({
           agentId: resolvedAgent.agentId,
           sessionId: conversation.id,
-          title: conversation.title || conversation.agentName,
+          title: conversationTitle,
           workspaceId: workspaceId ?? undefined,
           mode: 'chat',
           initialSessionSnapshot,
@@ -721,7 +742,7 @@ export function useMobileChatOpeners(props: any) {
       queueActiveChat({
         agentId: resolvedAgent.agentId,
         sessionId: conversation.id,
-        title: conversation.title || conversation.agentName,
+        title: conversationTitle,
         workspaceId: workspaceId ?? undefined,
         mode: 'chat',
         initialSessionSnapshot,

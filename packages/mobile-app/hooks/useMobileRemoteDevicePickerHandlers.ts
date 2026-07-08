@@ -131,7 +131,7 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
       suppressAutoTwoFactorDialogRef.current = true;
       try {
         pinnedRemoteDeviceIdRef.current = device.deviceId;
-        applyRemoteSessionForDevice(device.deviceId, { reloadWebView: false });
+        applyRemoteSessionForDevice(device.deviceId, null, { reloadWebView: false });
         const reuseResult = await tryReuseWithTimeout();
         if (reuseResult.ok) {
           setShowDevicePicker(false);

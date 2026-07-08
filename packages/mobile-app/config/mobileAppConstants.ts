@@ -24,6 +24,7 @@ export const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 export const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
 export const REMOTE_SESSION_MAP_STORAGE_KEY = 'aglit_remote_session_by_device';
 export const ACTIVE_REMOTE_DEVICE_STORAGE_KEY = 'aglit_active_remote_device_id';
+export const ACTIVE_REMOTE_WORKSPACE_STORAGE_KEY = 'aglit_active_remote_workspace_id';
 export const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 export const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 export const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';

@@ -1,6 +1,10 @@
 import { create } from 'zustand';
+import * as SecureStore from 'expo-secure-store';
 
-import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
+import {
+  ACTIVE_REMOTE_WORKSPACE_STORAGE_KEY,
+  DEFAULT_CHAT_LANDING_AGLIT_ID,
+} from '../config/mobileAppConstants';
 
 type MobileRemoteSelectionState = {
   selectedDeviceId: string | null;
@@ -21,6 +25,14 @@ const normalizeWorkspaceId = (workspaceId: string | null | undefined): string =>
   return trimmed.length > 0 ? trimmed : DEFAULT_CHAT_LANDING_AGLIT_ID;
 };
 
+const persistSelectedWorkspaceId = (workspaceId: string) => {
+  if (workspaceId === DEFAULT_CHAT_LANDING_AGLIT_ID) {
+    void SecureStore.deleteItemAsync(ACTIVE_REMOTE_WORKSPACE_STORAGE_KEY).catch(() => {});
+    return;
+  }
+  void SecureStore.setItemAsync(ACTIVE_REMOTE_WORKSPACE_STORAGE_KEY, workspaceId).catch(() => {});
+};
+
 export const useMobileRemoteSelectionStore = create<MobileRemoteSelectionState>(set => ({
   selectedDeviceId: null,
   selectedWorkspaceId: DEFAULT_CHAT_LANDING_AGLIT_ID,
@@ -31,9 +43,11 @@ export const useMobileRemoteSelectionStore = create<MobileRemoteSelectionState>(
       ),
     })),
   setSelectedWorkspaceId: workspaceId =>
-    set(state => ({
-      selectedWorkspaceId: normalizeWorkspaceId(
+    set(state => {
+      const selectedWorkspaceId = normalizeWorkspaceId(
         typeof workspaceId === 'function' ? workspaceId(state.selectedWorkspaceId) : workspaceId
-      ),
-    })),
+      );
+      persistSelectedWorkspaceId(selectedWorkspaceId);
+      return { selectedWorkspaceId };
+    }),
 }));

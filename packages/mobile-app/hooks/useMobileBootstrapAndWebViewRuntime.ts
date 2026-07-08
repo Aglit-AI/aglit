@@ -95,6 +95,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     setUserEmail,
     setRemoteSessionByDevice,
     setActiveRemoteDeviceId,
+    setSelectedWorkspaceId,
     setHasSession,
     setAuthError,
     setIsRestoringSession,
@@ -111,6 +112,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     remoteSessionIdStorageKey,
     remoteSessionMapStorageKey,
     activeRemoteDeviceStorageKey,
+    activeRemoteWorkspaceStorageKey,
     clientInstanceStorageKey,
     signingKeysStorageKey,
     encryptionKeysStorageKey,
@@ -478,6 +480,9 @@ true;
         const storedRemoteSessionId = await SecureStore.getItemAsync(remoteSessionIdStorageKey);
         const storedSessionMap = await SecureStore.getItemAsync(remoteSessionMapStorageKey);
         const storedActiveDeviceId = await SecureStore.getItemAsync(activeRemoteDeviceStorageKey);
+        const storedActiveWorkspaceId = activeRemoteWorkspaceStorageKey
+          ? await SecureStore.getItemAsync(activeRemoteWorkspaceStorageKey)
+          : null;
         const storedClientInstanceId = await SecureStore.getItemAsync(clientInstanceStorageKey);
 
         if (storedEmail && !userEmail) {
@@ -521,6 +526,13 @@ true;
         if (normalizedStoredActiveDeviceId && normalizedStoredActiveDeviceId !== 'legacy') {
           activeRemoteDeviceIdRef.current = normalizedStoredActiveDeviceId;
           setActiveRemoteDeviceId(activeRemoteDeviceIdRef.current);
+        }
+        const normalizedStoredWorkspaceId =
+          storedActiveWorkspaceId && storedActiveWorkspaceId.trim().length > 0
+            ? storedActiveWorkspaceId.trim()
+            : null;
+        if (normalizedStoredWorkspaceId && typeof setSelectedWorkspaceId === 'function') {
+          setSelectedWorkspaceId(normalizedStoredWorkspaceId);
         }
 
         const activeSession =
@@ -977,6 +989,7 @@ true;
     setHasSession,
     setIsRestoringSession,
     setChatReady,
+    setSelectedWorkspaceId,
     setRemoteAuthBootstrapReady,
     setRemoteSessionByDevice,
     setUserEmail,
@@ -984,6 +997,7 @@ true;
     signingKeysRef,
     signingKeysStorageKey,
     activeRemoteDeviceStorageKey,
+    activeRemoteWorkspaceStorageKey,
     apiBaseUrl,
     userEmailStorageKey,
   ]);

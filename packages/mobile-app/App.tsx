@@ -78,8 +78,6 @@ import type { ActiveChatTarget } from './types/mobileApp';
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
-const AGLE_CANARY_DEVICE_ID = '6274c588cc041450';
-const AGLE_CANARY_WORKSPACE_ID = '5c380cb04542b8c3a1d56ae108cd7c7d';
 const SHOW_WEBVIEW_DEBUG_OVERLAY =
   __DEV__ || process.env.EXPO_PUBLIC_MOBILE_WEBVIEW_DEBUG_OVERLAY === '1';
 const remoteRuntimeClient = createRuntimeApiClient({
@@ -571,6 +569,7 @@ function AppContent(): React.JSX.Element {
     setRemoteSessionByDevice,
     activeRemoteDeviceIdRef,
     setActiveRemoteDeviceId,
+    setSelectedWorkspaceId,
     webViewAuthVersionRef,
     webViewUserEmailRef,
     setWebViewReloadKey,
@@ -737,10 +736,7 @@ function AppContent(): React.JSX.Element {
       return null;
     }
     const activeDevice = remoteDevices.find(device => device.deviceId === mobileWebChatDeviceId);
-    return (
-      activeDevice?.managedWorkspaces?.[0]?.workspaceId?.trim() ||
-      (mobileWebChatDeviceId === AGLE_CANARY_DEVICE_ID ? AGLE_CANARY_WORKSPACE_ID : null)
-    );
+    return activeDevice?.managedWorkspaces?.[0]?.workspaceId?.trim() || null;
   }, [mobileWebChatDeviceId, remoteDevices, selectedMobileWebChatWorkspaceId]);
   const effectiveMobileWebChatWorkspaceId =
     selectedMobileWebChatWorkspaceId ?? inferredManagedWorkspaceId;

@@ -124,6 +124,7 @@ type UseMobileDeepLinkNotificationsProps = {
   activeRemoteDeviceIdRef: MutableRefObject<string | null>;
   applyRemoteSessionForDevice: (
     deviceId: string | null,
+    session?: { sessionId: string; sessionToken: string; serverPublicKey: string } | null,
     options?: { reloadWebView?: boolean }
   ) => void;
   selectDeepLinkWorkspaceId: (workspaceId: string | null | undefined) => void;
@@ -283,7 +284,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         }
         if (target.deviceId) {
           setSelectedDeviceId(target.deviceId);
-          applyRemoteSessionForDevice(resolvedDeviceId, { reloadWebView: false });
+          applyRemoteSessionForDevice(resolvedDeviceId, null, { reloadWebView: false });
         }
         if (target.workspaceId) {
           selectDeepLinkWorkspaceId(target.workspaceId);
@@ -310,7 +311,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       }
       if (target.deviceId) {
         setSelectedDeviceId(target.deviceId);
-        applyRemoteSessionForDevice(target.deviceId, { reloadWebView: false });
+        applyRemoteSessionForDevice(target.deviceId, null, { reloadWebView: false });
       }
       if (target.workspaceId) {
         selectDeepLinkWorkspaceId(target.workspaceId);

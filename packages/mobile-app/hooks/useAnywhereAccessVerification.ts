@@ -294,7 +294,7 @@ export function useAnywhereAccessVerification(props: any) {
         activeRemoteDeviceIdRef.current ??
         pickPreferredRemoteDeviceId(null);
       if (resolvedDeviceId && resolvedDeviceId !== activeRemoteDeviceIdRef.current) {
-        applyRemoteSessionForDevice(resolvedDeviceId, { reloadWebView: false });
+        applyRemoteSessionForDevice(resolvedDeviceId, null, { reloadWebView: false });
       }
       console.log('[2FA] Completing Anywhere Access flow', {
         source,
@@ -755,7 +755,7 @@ export function useAnywhereAccessVerification(props: any) {
           },
         });
         pinnedRemoteDeviceIdRef.current = targetDeviceId;
-        applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+        applyRemoteSessionForDevice(targetDeviceId, null, { reloadWebView: false });
       }
 
       forceNewChallengeRef.current = false;
@@ -1102,7 +1102,7 @@ export function useAnywhereAccessVerification(props: any) {
             };
             persistRemoteSessionMap(nextMap);
             pinnedRemoteDeviceIdRef.current = targetDeviceId;
-            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            applyRemoteSessionForDevice(targetDeviceId, null, { reloadWebView: false });
 
             if (payloadServerPublicKey && encryptionKeysRef.current?.privateKeyBase64) {
               encryptionKeysRef.current = {
@@ -1163,7 +1163,7 @@ export function useAnywhereAccessVerification(props: any) {
               },
             });
             pinnedRemoteDeviceIdRef.current = targetDeviceId;
-            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            applyRemoteSessionForDevice(targetDeviceId, null, { reloadWebView: false });
             forceNewChallengeRef.current = false;
             handleAnywhereAccessComplete('request-challenge:add-flow reuse active session');
             return;
@@ -1192,7 +1192,7 @@ export function useAnywhereAccessVerification(props: any) {
             linkedTargetSession?.sessionToken
           ) {
             pinnedRemoteDeviceIdRef.current = targetDeviceId;
-            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            applyRemoteSessionForDevice(targetDeviceId, null, { reloadWebView: false });
             forceNewChallengeRef.current = false;
             handleAnywhereAccessComplete('request-challenge:add-flow existing linked session');
             return;
@@ -1274,7 +1274,7 @@ export function useAnywhereAccessVerification(props: any) {
               },
             });
             pinnedRemoteDeviceIdRef.current = targetDeviceId;
-            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            applyRemoteSessionForDevice(targetDeviceId, null, { reloadWebView: false });
           }
 
           const persistTasks: Array<Promise<void>> = [
@@ -1384,7 +1384,7 @@ export function useAnywhereAccessVerification(props: any) {
             !forceNewChallengeRef.current
           ) {
             pinnedRemoteDeviceIdRef.current = targetDeviceId;
-            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            applyRemoteSessionForDevice(targetDeviceId, null, { reloadWebView: false });
             handleAnywhereAccessComplete(
               'request-challenge:connect-flow reused linked session after auth-only response'
             );
@@ -1442,7 +1442,7 @@ export function useAnywhereAccessVerification(props: any) {
 
           if (decision === 'reuse-linked-session' && targetDeviceId) {
             pinnedRemoteDeviceIdRef.current = targetDeviceId;
-            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            applyRemoteSessionForDevice(targetDeviceId, null, { reloadWebView: false });
             handleAnywhereAccessComplete('request-challenge:connect-flow existing linked session');
             return;
           }
@@ -2019,7 +2019,7 @@ export function useAnywhereAccessVerification(props: any) {
       );
       if (bootstrapped) {
         if (targetDeviceId && targetDeviceId !== activeRemoteDeviceIdRef.current) {
-          applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+          applyRemoteSessionForDevice(targetDeviceId, null, { reloadWebView: false });
         }
         return true;
       }

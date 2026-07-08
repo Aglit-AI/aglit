@@ -338,11 +338,16 @@ export function useMobileChatActivation(props: any) {
             ? normalizedTarget.title.trim()
             : null) ??
           null;
+        const snapshotAgentName =
+          typeof normalizedTarget.initialSessionSnapshot?.agentName === 'string' &&
+          normalizedTarget.initialSessionSnapshot.agentName.trim().length > 0
+            ? normalizedTarget.initialSessionSnapshot.agentName.trim()
+            : null;
         const nowIso = new Date(now).toISOString();
         upsertMobileCachedConversation({
           id: normalizedSessionId,
           agentId: normalizedTarget.agentId,
-          agentName: normalizedTarget.title,
+          agentName: snapshotAgentName ?? normalizedTarget.title,
           title: normalizedTarget.title ?? previewText ?? 'Active chat',
           workspaceId: normalizedTarget.workspaceId,
           preview: previewText,
@@ -370,7 +375,7 @@ export function useMobileChatActivation(props: any) {
             startTime: existing?.startTime ?? now,
             status: 'active',
             lastActivity: now,
-            agentName: existing?.agentName ?? normalizedTarget.title,
+            agentName: existing?.agentName ?? snapshotAgentName ?? normalizedTarget.title,
             title: normalizedTarget.title,
             hasPendingApproval: existing?.hasPendingApproval === true,
           });

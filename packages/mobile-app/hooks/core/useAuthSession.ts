@@ -37,6 +37,7 @@ const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
 const REMOTE_SESSION_MAP_STORAGE_KEY = 'aglit_remote_session_by_device';
 const ACTIVE_REMOTE_DEVICE_STORAGE_KEY = 'aglit_active_remote_device_id';
+const ACTIVE_REMOTE_WORKSPACE_STORAGE_KEY = 'aglit_active_remote_workspace_id';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
@@ -157,6 +158,7 @@ export function useAuthSession(props: any) {
     setRemoteSessionByDevice,
     activeRemoteDeviceIdRef,
     setActiveRemoteDeviceId,
+    setSelectedWorkspaceId,
     webViewAuthVersionRef,
     webViewUserEmailRef,
     setWebViewReloadKey,
@@ -605,6 +607,7 @@ export function useAuthSession(props: any) {
     setUserEmail,
     setRemoteSessionByDevice,
     setActiveRemoteDeviceId,
+    setSelectedWorkspaceId,
     setHasSession,
     setAuthError,
     setIsRestoringSession,
@@ -621,6 +624,7 @@ export function useAuthSession(props: any) {
     remoteSessionIdStorageKey: REMOTE_SESSION_ID_STORAGE_KEY,
     remoteSessionMapStorageKey: REMOTE_SESSION_MAP_STORAGE_KEY,
     activeRemoteDeviceStorageKey: ACTIVE_REMOTE_DEVICE_STORAGE_KEY,
+    activeRemoteWorkspaceStorageKey: ACTIVE_REMOTE_WORKSPACE_STORAGE_KEY,
     clientInstanceStorageKey: CLIENT_INSTANCE_STORAGE_KEY,
     signingKeysStorageKey: SIGNING_KEYS_STORAGE_KEY,
     encryptionKeysStorageKey: ENCRYPTION_KEYS_STORAGE_KEY,

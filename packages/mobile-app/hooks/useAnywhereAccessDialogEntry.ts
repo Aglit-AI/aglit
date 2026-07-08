@@ -108,7 +108,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
         twoFactorTargetDeviceIdRef.current = deviceId;
         pinnedRemoteDeviceIdRef.current = deviceId;
         if (twoFactorFlowRef.current !== 'add') {
-          applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
+          applyRemoteSessionForDevice(deviceId, null, { reloadWebView: false });
         }
       } else {
         twoFactorTargetDeviceIdRef.current = null;
@@ -260,7 +260,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
       twoFactorTargetDeviceIdRef.current = target.deviceId;
       if (twoFactorFlowRef.current !== 'add') {
         pinnedRemoteDeviceIdRef.current = target.deviceId;
-        applyRemoteSessionForDevice(target.deviceId, { reloadWebView: false });
+        applyRemoteSessionForDevice(target.deviceId, null, { reloadWebView: false });
       }
     },
     [
