@@ -62,10 +62,6 @@ const filesToCopy = [
     source: path.join(projectRoot, 'scripts', 'install', 'install-playwright-browsers.js'),
     target: path.join(runtimeScriptsDir, 'install-playwright-browsers.js'),
   },
-  {
-    source: path.join(packageDir, 'scripts', 'ensure-runtime-models.js'),
-    target: path.join(runtimeScriptsDir, 'ensure-runtime-models.js'),
-  },
   // {
   //   source: path.join(projectRoot, 'scripts', 'install-node-runtime.js'),
   //   target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),

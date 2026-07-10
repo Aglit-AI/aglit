@@ -30,7 +30,6 @@ export const shouldEmitWakeWordSignal = (
   pruneByTimestamp(map, now, value => value.timestamp, retentionMs);
   return true;
 };
-
 export const shouldRecordLearningFrameSignature = (
   map: Map<string, number>,
   signature: string,

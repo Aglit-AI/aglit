@@ -1,7 +1,6 @@
 import { Dialog } from '@/components/Dialog';
 import { GradientButton } from '@/components/GradientButton';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
-import avatarsDoc from '@/content/models/avatars.md?raw';
 import modelSpiDoc from '@/content/models/model-spi.md?raw';
 import { useToastStore } from '@/hooks/useToast';
 import { useTypedTranslation } from '@/i18n';
@@ -10,9 +9,7 @@ import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  AVATAR_MODELS,
   CARTESIA_VOICE_AGENT_VOICE_IDS,
-  type AvatarModelInfo,
   type EndpointCapability,
   type RegisteredEndpoint,
   type STTModelInfo,
@@ -20,12 +17,9 @@ import {
   type TTSModelInfo,
   TTS_MODELS,
 } from '@aglit-ai/types';
-import { VRM, VRMLoaderPlugin } from '@pixiv/three-vrm';
-import { VRMHumanBoneName } from '@pixiv/three-vrm';
 import {
   BookOpen,
   Check,
-  ExternalLink,
   Globe,
   Loader2,
   Mic,
@@ -33,11 +27,7 @@ import {
   Plus,
   Square,
   Trash2,
-  User,
 } from 'lucide-react';
-import * as THREE from 'three';
-import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 import {
   CustomEndpointConfig,
@@ -45,7 +35,7 @@ import {
   createCustomEndpointState,
 } from './CustomEndpointConfig';
 
-type DialogMode = 'tts' | 'stt' | 'avatar';
+type DialogMode = 'tts' | 'stt';
 
 interface VoiceProviderSetupDialogProps {
   isOpen: boolean;
@@ -314,7 +304,6 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
   const providerSettings = useProviderSettingsStore();
   const [isSaving, setIsSaving] = useState(false);
   const [showModelSpiDocs, setShowModelSpiDocs] = useState(false);
-  const [showAvatarDocs, setShowAvatarDocs] = useState(false);
 
   // Registered endpoints state (copy to allow local edits)
   const [registeredEndpoints, setRegisteredEndpoints] = useState<RegisteredEndpoint[]>(
@@ -350,18 +339,6 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
   );
   const [isAddingSTTEndpoint, setIsAddingSTTEndpoint] = useState(false);
 
-  // Avatar state - only show male/female avatars (filter out aglit and mini)
-  const availableAvatarModels = useMemo(
-    () => AVATAR_MODELS.filter(m => m.id === 'avatar-sample-a' || m.id === 'avatar-sample-c'),
-    []
-  );
-  const [selectedAvatarModel, setSelectedAvatarModel] = useState<string>(
-    providerSettings.avatarModel ?? 'avatar-sample-a'
-  );
-  const [customAvatarPath, setCustomAvatarPath] = useState<string>(
-    providerSettings.customAvatarPath ?? ''
-  );
-
   // Filter endpoints by capability
   const ttsEndpoints = useMemo(
     () => registeredEndpoints.filter(ep => ep.capabilities.includes('tts')),
@@ -393,9 +370,6 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
       setIsAddingSTTEndpoint(false);
       setCustomSTTConfig(createCustomEndpointState());
 
-      // Avatar state
-      setSelectedAvatarModel(providerSettings.avatarModel ?? 'avatar-sample-a');
-      setCustomAvatarPath(providerSettings.customAvatarPath ?? '');
     }
   }, [isOpen, providerSettings]);
 
@@ -519,8 +493,6 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
 
       // Build the settings object
       const settings: Record<string, any> = {
-        avatarModel: selectedAvatarModel,
-        customAvatarPath: customAvatarPath.trim() || undefined,
         customEndpoints: finalEndpoints,
       };
 
@@ -573,7 +545,6 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
     selectedTTSModel,
     selectedTTSVoice,
     selectedSTTModel,
-    selectedAvatarModel,
     selectedTTSEndpointId,
     selectedSTTEndpointId,
     registeredEndpoints,
@@ -595,9 +566,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
     () =>
       mode === 'tts'
         ? t('dialogs.voiceSetup.dialogTitles.tts')
-        : mode === 'stt'
-          ? t('dialogs.voiceSetup.dialogTitles.stt')
-          : t('dialogs.voiceSetup.dialogTitles.avatar'),
+        : t('dialogs.voiceSetup.dialogTitles.stt'),
     [mode, t]
   );
 
@@ -645,27 +614,16 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
             />
           )}
 
-          {mode === 'avatar' && (
-            <AvatarSettings
-              models={availableAvatarModels}
-              selectedModel={selectedAvatarModel}
-              onSelectModel={setSelectedAvatarModel}
-              customPath={customAvatarPath}
-              onCustomPathChange={setCustomAvatarPath}
-            />
-          )}
         </div>
 
         {/* Actions */}
         <div className="flex justify-between items-center pt-4 border-t border-slate-700">
           <button
-            onClick={() =>
-              mode === 'avatar' ? setShowAvatarDocs(true) : setShowModelSpiDocs(true)
-            }
+            onClick={() => setShowModelSpiDocs(true)}
             className="flex items-center gap-2 px-3 py-2 text-xs text-slate-400 hover:text-blue-400 transition-colors"
           >
             <BookOpen size={14} />
-            {mode === 'avatar' ? t('settings.avatarDocs') : t('settings.modelSpiDocs')}
+            {t('settings.modelSpiDocs')}
           </button>
           <div className="flex gap-3">
             <button
@@ -700,17 +658,6 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
         </div>
       </Dialog>
 
-      {/* Avatar Documentation Dialog */}
-      <Dialog
-        isOpen={showAvatarDocs}
-        onClose={() => setShowAvatarDocs(false)}
-        title={t('dialogs.voiceSetup.avatarDocs')}
-        maxWidth="4xl"
-      >
-        <div className="max-h-[70vh] overflow-y-auto px-4 pb-6 sm:px-6">
-          <MarkdownRenderer content={avatarsDoc} />
-        </div>
-      </Dialog>
     </Dialog>
   );
 }
@@ -1125,384 +1072,3 @@ function STTSettings({
     </div>
   );
 }
-
-// Mixamo to VRM bone mapping for animation conversion
-const MIXAMO_VRM_RIG_MAP: Record<string, string> = {
-  mixamorigHips: 'hips',
-  mixamorigSpine: 'spine',
-  mixamorigSpine1: 'chest',
-  mixamorigSpine2: 'upperChest',
-  mixamorigNeck: 'neck',
-  mixamorigHead: 'head',
-  mixamorigLeftShoulder: 'leftShoulder',
-  mixamorigLeftArm: 'leftUpperArm',
-  mixamorigLeftForeArm: 'leftLowerArm',
-  mixamorigLeftHand: 'leftHand',
-  mixamorigRightShoulder: 'rightShoulder',
-  mixamorigRightArm: 'rightUpperArm',
-  mixamorigRightForeArm: 'rightLowerArm',
-  mixamorigRightHand: 'rightHand',
-  mixamorigLeftUpLeg: 'leftUpperLeg',
-  mixamorigLeftLeg: 'leftLowerLeg',
-  mixamorigLeftFoot: 'leftFoot',
-  mixamorigLeftToeBase: 'leftToes',
-  mixamorigRightUpLeg: 'rightUpperLeg',
-  mixamorigRightLeg: 'rightLowerLeg',
-  mixamorigRightFoot: 'rightFoot',
-  mixamorigRightToeBase: 'rightToes',
-};
-
-// Convert Mixamo FBX animation to VRM-compatible clip
-function convertMixamoToVRM(fbxAsset: THREE.Group, vrm: VRM): THREE.AnimationClip | null {
-  const clip =
-    THREE.AnimationClip.findByName(fbxAsset.animations, 'mixamo.com') || fbxAsset.animations[0];
-  if (!clip) return null;
-
-  const tracks: THREE.KeyframeTrack[] = [];
-  const isVrm0 = vrm.meta?.metaVersion !== '1';
-
-  clip.tracks.forEach(track => {
-    const trackSplitted = track.name.split('.');
-    const mixamoRigName = trackSplitted[0];
-    const vrmBoneName = MIXAMO_VRM_RIG_MAP[mixamoRigName];
-    if (!vrmBoneName) return;
-
-    const vrmBoneNode = vrm.humanoid?.getNormalizedBoneNode(vrmBoneName as VRMHumanBoneName);
-    const vrmNodeName = vrmBoneNode?.name;
-    const mixamoRigNode = fbxAsset.getObjectByName(mixamoRigName);
-
-    if (!vrmNodeName || !mixamoRigNode) return;
-
-    const propertyName = trackSplitted[1];
-
-    if (track instanceof THREE.QuaternionKeyframeTrack) {
-      const values = track.values.map((v, i) => (isVrm0 ? -v : v) * (i % 2 === 0 ? -1 : 1));
-      const newTrack = new THREE.QuaternionKeyframeTrack(
-        `${vrmNodeName}.${propertyName}`,
-        [...track.times],
-        values
-      );
-      tracks.push(newTrack);
-    } else if (track instanceof THREE.VectorKeyframeTrack && propertyName === 'position') {
-      const scale = 0.01;
-      const values = track.values.map(v => v * scale);
-      const newTrack = new THREE.VectorKeyframeTrack(
-        `${vrmNodeName}.${propertyName}`,
-        [...track.times],
-        values
-      );
-      tracks.push(newTrack);
-    }
-  });
-
-  return new THREE.AnimationClip('idle', clip.duration, tracks);
-}
-
-// VRM Avatar Preview Component
-interface VRMAvatarPreviewProps {
-  modelPath: string;
-}
-
-function VRMAvatarPreview({ modelPath }: VRMAvatarPreviewProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
-  const sceneRef = useRef<THREE.Scene | null>(null);
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
-  const vrmRef = useRef<VRM | null>(null);
-  const mixerRef = useRef<THREE.AnimationMixer | null>(null);
-  const clockRef = useRef<THREE.Clock>(new THREE.Clock());
-  const animationIdRef = useRef<number | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    // Initialize Three.js scene
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1e293b); // slate-800
-    sceneRef.current = scene;
-
-    const camera = new THREE.PerspectiveCamera(
-      30,
-      container.clientWidth / container.clientHeight,
-      0.1,
-      100
-    );
-    camera.position.set(0, 1.2, 2.5);
-    camera.lookAt(0, 1, 0);
-    cameraRef.current = camera;
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    container.appendChild(renderer.domElement);
-    rendererRef.current = renderer;
-
-    // Lighting
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
-    scene.add(ambientLight);
-
-    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
-    directionalLight.position.set(2, 3, 2);
-    scene.add(directionalLight);
-
-    const fillLight = new THREE.DirectionalLight(0x88ccff, 0.3);
-    fillLight.position.set(-2, 1, -1);
-    scene.add(fillLight);
-
-    // Animation loop
-    const clock = clockRef.current;
-    const animate = () => {
-      animationIdRef.current = requestAnimationFrame(animate);
-      const delta = clock.getDelta();
-      if (mixerRef.current) {
-        mixerRef.current.update(delta);
-      }
-      if (vrmRef.current) {
-        vrmRef.current.update(delta);
-      }
-      renderer.render(scene, camera);
-    };
-    animate();
-
-    // Cleanup
-    return () => {
-      if (animationIdRef.current) {
-        cancelAnimationFrame(animationIdRef.current);
-      }
-      if (rendererRef.current && container) {
-        container.removeChild(rendererRef.current.domElement);
-        rendererRef.current.dispose();
-      }
-      if (mixerRef.current) {
-        mixerRef.current.stopAllAction();
-        mixerRef.current = null;
-      }
-      if (vrmRef.current) {
-        const vrm = vrmRef.current;
-        vrm.scene.traverse(obj => {
-          if (obj instanceof THREE.Mesh) {
-            obj.geometry?.dispose();
-            if (Array.isArray(obj.material)) {
-              obj.material.forEach(m => m.dispose());
-            } else {
-              obj.material?.dispose();
-            }
-          }
-        });
-      }
-    };
-  }, []);
-
-  // Load VRM model and idle animation when path changes
-  useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-
-    setIsLoading(true);
-
-    // Clean up old resources
-    if (mixerRef.current) {
-      mixerRef.current.stopAllAction();
-      mixerRef.current = null;
-    }
-    if (vrmRef.current) {
-      scene.remove(vrmRef.current.scene);
-      vrmRef.current = null;
-    }
-
-    const loader = new GLTFLoader();
-    loader.register(parser => new VRMLoaderPlugin(parser));
-
-    // Use the path directly - modelPath already has leading slash (e.g., /models/AvatarSample_A.vrm)
-    loader.load(
-      modelPath,
-      gltf => {
-        const vrm = gltf.userData.vrm as VRM;
-        if (vrm) {
-          vrm.scene.rotation.y = Math.PI; // Face camera
-          scene.add(vrm.scene);
-          vrmRef.current = vrm;
-
-          // Load idle animation
-          const fbxLoader = new FBXLoader();
-          fbxLoader.load(
-            '/models/idle.fbx',
-            fbx => {
-              const clip = convertMixamoToVRM(fbx, vrm);
-              if (clip) {
-                const mixer = new THREE.AnimationMixer(vrm.scene);
-                mixerRef.current = mixer;
-                const action = mixer.clipAction(clip);
-                action.play();
-              }
-              setIsLoading(false);
-            },
-            undefined,
-            () => {
-              // Animation load failed, still show static avatar
-              setIsLoading(false);
-            }
-          );
-        } else {
-          setIsLoading(false);
-        }
-      },
-      undefined,
-      error => {
-        console.error('Failed to load VRM:', error);
-        setIsLoading(false);
-      }
-    );
-  }, [modelPath]);
-
-  return (
-    <div className="relative w-full h-full rounded-xl overflow-hidden bg-slate-800">
-      <div ref={containerRef} className="w-full h-full" />
-      {isLoading && (
-        <div className="absolute inset-0 flex items-center justify-center bg-slate-800/80">
-          <Loader2 size={24} className="animate-spin text-blue-400" />
-        </div>
-      )}
-    </div>
-  );
-}
-
-// Avatar Settings Component
-interface AvatarSettingsProps {
-  models: AvatarModelInfo[];
-  selectedModel: string;
-  onSelectModel: (model: string) => void;
-  customPath: string;
-  onCustomPathChange: (path: string) => void;
-}
-
-function AvatarSettings({
-  models,
-  selectedModel,
-  onSelectModel,
-  customPath,
-  onCustomPathChange,
-}: AvatarSettingsProps) {
-  const { t } = useTypedTranslation();
-  // Display names for a cleaner UI
-  const getDisplayName = (id: string) => {
-    if (id === 'avatar-sample-a') return t('dialogs.voiceSetup.avatar.preset.female');
-    if (id === 'avatar-sample-c') return t('dialogs.voiceSetup.avatar.preset.male');
-    return id;
-  };
-
-  const selectedModelInfo = models.find(m => m.id === selectedModel);
-  // Use custom path for preview if provided, otherwise use selected model's path
-  const previewPath = customPath.trim() || selectedModelInfo?.path || '/models/AvatarSample_A.vrm';
-
-  return (
-    <div className="flex gap-6">
-      {/* Left side - Selection */}
-      <div className="flex-1 space-y-4">
-        <div>
-          <h3 className="text-sm font-medium text-slate-300 mb-2">
-            {t('dialogs.voiceSetup.avatar.modelTitle')}
-          </h3>
-          <p className="text-xs text-slate-500 mb-4">
-            {t('dialogs.voiceSetup.avatar.modelDescription')}
-          </p>
-          <div className="space-y-2">
-            {models.map(model => (
-              <button
-                key={model.id}
-                onClick={() => {
-                  onSelectModel(model.id);
-                  onCustomPathChange(''); // Clear custom path when selecting a preset
-                }}
-                className={`
-                  w-full p-3 rounded-xl border text-left transition-all
-                  ${
-                    selectedModel === model.id && !customPath.trim()
-                      ? 'border-blue-500 bg-blue-500/10'
-                      : 'border-slate-700 hover:border-slate-600 bg-slate-800/50'
-                  }
-                `}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-slate-700 flex items-center justify-center">
-                      <User size={20} className="text-slate-400" />
-                    </div>
-                    <div>
-                      <span className="font-medium text-white">{getDisplayName(model.id)}</span>
-                      <p className="text-xs text-slate-500">
-                        {t('dialogs.voiceSetup.avatar.casualStyle')}
-                      </p>
-                    </div>
-                  </div>
-                  {selectedModel === model.id && !customPath.trim() && (
-                    <Check size={16} className="text-blue-500" />
-                  )}
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Custom VRM Path */}
-        <div className="space-y-2">
-          <h3 className="text-sm font-medium text-slate-300">
-            {t('dialogs.voiceSetup.avatar.customPathTitle')}
-          </h3>
-          <p className="text-xs text-slate-500">
-            {t('dialogs.voiceSetup.avatar.customPathDescription')}
-          </p>
-          <input
-            type="text"
-            value={customPath}
-            onChange={e => onCustomPathChange(e.target.value)}
-            placeholder={t('dialogs.voiceSetup.avatar.customPathPlaceholder')}
-            className="w-full px-3 py-2 text-sm bg-slate-900 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
-          />
-        </div>
-
-        {/* Custom Avatars Info */}
-        <div className="rounded-xl border border-slate-700 bg-slate-800/30 p-3">
-          <p className="text-xs text-slate-400 mb-2">
-            {t('dialogs.voiceSetup.avatar.findCustomAvatars')}
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            <a
-              href="https://hub.vroid.com/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium text-slate-300 hover:text-white bg-slate-700/50 hover:bg-slate-700 rounded transition-colors"
-            >
-              VRoid Hub
-              <ExternalLink size={10} />
-            </a>
-            <a
-              href="https://booth.pm/en/browse/3D%20Models"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium text-slate-300 hover:text-white bg-slate-700/50 hover:bg-slate-700 rounded transition-colors"
-            >
-              BOOTH
-              <ExternalLink size={10} />
-            </a>
-          </div>
-        </div>
-      </div>
-
-      {/* Right side - Preview */}
-      <div className="w-48 flex flex-col">
-        <h3 className="text-sm font-medium text-slate-300 mb-2">
-          {t('dialogs.voiceSetup.avatar.previewTitle')}
-        </h3>
-        <div className="flex-1 min-h-[200px]">
-          <VRMAvatarPreview modelPath={previewPath} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export default VoiceProviderSetupDialog;

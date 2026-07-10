@@ -17,7 +17,7 @@ export interface ProviderModelInfo {
  * Stored in settings/UI state and resolved to a concrete model at runtime.
  */
 export const PROVIDER_DEFAULT_MODEL_SELECTION = 'default';
-export const DEFAULT_AGLIT_MODEL = 'gpt-5.5';
+export const DEFAULT_AGLIT_MODEL = 'gpt-5.6';
 export const PROVIDER_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
 export type ProviderReasoningEffort = (typeof PROVIDER_REASONING_EFFORTS)[number];
 
@@ -105,6 +105,7 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
       isDefault: true,
       isDefaultVision: true,
     },
+    { id: 'gpt-5.5', name: 'gpt-5.5', supportsVision: true },
     { id: 'gpt-5.4', name: 'gpt-5.4', supportsVision: true },
     { id: 'gpt-5.3-codex', name: 'gpt-5.3-codex', supportsVision: true },
     { id: 'gpt-5.3-codex-spark', name: 'gpt-5.3-codex-spark', supportsVision: true },
@@ -139,11 +140,16 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   ],
   codex: [
     {
-      id: 'gpt-5.5',
-      name: 'gpt-5.5',
+      id: 'gpt-5.6',
+      name: 'gpt-5.6',
       supportsVision: true,
       isDefault: true,
       isDefaultVision: true,
+    },
+    {
+      id: 'gpt-5.5',
+      name: 'gpt-5.5',
+      supportsVision: true,
     },
     {
       id: 'gpt-5.4',
@@ -514,114 +520,6 @@ export interface SelectedEndpointConfig {
   modelId?: string;
   /** Selected voice ID (TTS only) */
   voiceId?: string;
-}
-
-// =============================================================================
-// Avatar Model Types
-// =============================================================================
-
-export interface AvatarModelInfo {
-  id: string;
-  name: string;
-  path: string;
-  thumbnail?: string;
-  isDefault?: boolean;
-  /** Description of the avatar's appearance and personality */
-  description?: string;
-  /** Category of the avatar */
-  category?: 'system' | 'user';
-}
-
-export interface AvatarSceneInfo {
-  id: string;
-  name: string;
-  isDefault?: boolean;
-}
-
-// =============================================================================
-// Avatar Constants
-// =============================================================================
-
-/** Avatar ID used by the root agent */
-export const ROOT_AGENT_AVATAR_ID = 'aglit';
-/** Default avatar ID for new agents */
-export const DEFAULT_NEW_AGENT_AVATAR_ID = 'avatar-sample-a';
-/** Default TTS voice ID for new agents */
-export const DEFAULT_NEW_AGENT_VOICE_ID = CARTESIA_VOICE_AGENT_VOICE_IDS.feminine;
-
-export const AVATAR_MODELS: AvatarModelInfo[] = [
-  {
-    id: 'aglit',
-    name: 'Aglit',
-    path: '/models/aglit.vrm',
-    isDefault: false, // Root agent uses this, but not default for new agents
-    description:
-      'Primary Aglit assistant avatar with blue hair and white sweater. Professional and friendly appearance.',
-    category: 'system',
-  },
-  // VRoid AvatarSample_A - CC0 licensed
-  // Source: https://github.com/madjin/vrm-samples/tree/master/vroid/stable
-  {
-    id: 'avatar-sample-a',
-    name: 'Assistant (Female)',
-    path: '/models/AvatarSample_A.vrm',
-    isDefault: true, // Default for new agents
-    description:
-      'A friendly female avatar with casual clothing. Clean anime style suitable for any assistant.',
-    category: 'system',
-  },
-  // VRoid AvatarSample_C - CC0 licensed
-  // Source: https://github.com/madjin/vrm-samples/tree/master/vroid/stable
-  {
-    id: 'avatar-sample-c',
-    name: 'Assistant (Male)',
-    path: '/models/AvatarSample_C.vrm',
-    description:
-      'A friendly male avatar with casual clothing. Clean anime style suitable for any assistant.',
-    category: 'system',
-  },
-  // Modified AvatarSample_C with long hair - programmatically generated
-  {
-    id: 'avatar-sample-c-longhair',
-    name: 'Assistant (Male, Long Hair)',
-    path: '/models/AvatarSample_C_longhair.vrm',
-    description:
-      'Male avatar with long flowing hair extending to waist. Experimental LLM-generated modification.',
-    category: 'system',
-  },
-];
-
-export const AVATAR_SCENES: AvatarSceneInfo[] = [
-  { id: 'office-anime', name: 'Office (Anime)', isDefault: true },
-];
-
-export function getAvatarModel(id: string | null | undefined): AvatarModelInfo | undefined {
-  if (!id) return AVATAR_MODELS.find(m => m.isDefault);
-  return AVATAR_MODELS.find(m => m.id === id);
-}
-
-export function getDefaultAvatarModel(): AvatarModelInfo {
-  return AVATAR_MODELS.find(m => m.isDefault) ?? AVATAR_MODELS[0];
-}
-
-/**
- * Get the avatar intended for new agents (not root agent)
- */
-export function getAvatarForNewAgent(): AvatarModelInfo {
-  return (
-    AVATAR_MODELS.find(m => m.id === DEFAULT_NEW_AGENT_AVATAR_ID) ??
-    AVATAR_MODELS.find(m => m.isDefault) ??
-    AVATAR_MODELS[0]
-  );
-}
-
-export function getAvatarScene(id: string | null | undefined): AvatarSceneInfo | undefined {
-  if (!id) return AVATAR_SCENES.find(scene => scene.isDefault);
-  return AVATAR_SCENES.find(scene => scene.id === id);
-}
-
-export function getDefaultAvatarScene(): AvatarSceneInfo {
-  return AVATAR_SCENES.find(scene => scene.isDefault) ?? AVATAR_SCENES[0];
 }
 
 /**

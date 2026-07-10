@@ -39,9 +39,6 @@ importers:
       '@cartesia/cartesia-js':
         specifier: ^3.0.0
         version: 3.0.0(ws@8.20.0)
-      '@dimforge/rapier3d-compat':
-        specifier: ^0.12.0
-        version: 0.12.0
       '@electron/asar':
         specifier: ^3.2.0
         version: 3.4.1
@@ -84,24 +81,12 @@ importers:
       '@jrichman/ink':
         specifier: 6.4.7
         version: 6.4.7(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.1.0)
-      '@mediapipe/camera_utils':
-        specifier: ^0.3.1675466862
-        version: 0.3.1675466862
-      '@mediapipe/drawing_utils':
-        specifier: ^0.3.1675466124
-        version: 0.3.1675466124
-      '@mediapipe/holistic':
-        specifier: ^0.5.1675471629
-        version: 0.5.1675471629
       '@modelcontextprotocol/sdk':
         specifier: ^1.22.0
         version: 1.29.0(zod@4.4.3)
       '@openai/codex':
-        specifier: ^0.134.0
-        version: 0.134.0
-      '@pixiv/three-vrm':
-        specifier: 3.4.4
-        version: 3.4.4(three@0.182.0)
+        specifier: ^0.144.0
+        version: 0.144.0
       '@qwen-code/qwen-code':
         specifier: ^0.14.5
         version: 0.14.5
@@ -201,9 +186,6 @@ importers:
       isomorphic-git:
         specifier: ^1.34.0
         version: 1.37.6
-      kalidokit:
-        specifier: ^1.1.5
-        version: 1.1.5
       katex:
         specifier: ^0.16.25
         version: 0.16.45
@@ -465,9 +447,6 @@ importers:
       '@cartesia/cartesia-js':
         specifier: ^3.0.0
         version: 3.0.0(ws@8.20.0)
-      '@dimforge/rapier3d-compat':
-        specifier: ^0.12.0
-        version: 0.12.0
       '@electron/asar':
         specifier: ^3.2.0
         version: 3.4.1
@@ -510,24 +489,12 @@ importers:
       '@jrichman/ink':
         specifier: 6.4.7
         version: 6.4.7(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.1.0)
-      '@mediapipe/camera_utils':
-        specifier: ^0.3.1675466862
-        version: 0.3.1675466862
-      '@mediapipe/drawing_utils':
-        specifier: ^0.3.1675466124
-        version: 0.3.1675466124
-      '@mediapipe/holistic':
-        specifier: ^0.5.1675471629
-        version: 0.5.1675471629
       '@modelcontextprotocol/sdk':
         specifier: ^1.22.0
         version: 1.29.0(zod@4.4.3)
       '@openai/codex':
-        specifier: ^0.134.0
-        version: 0.134.0
-      '@pixiv/three-vrm':
-        specifier: 3.4.4
-        version: 3.4.4(three@0.182.0)
+        specifier: ^0.144.0
+        version: 0.144.0
       '@qwen-code/qwen-code':
         specifier: ^0.14.5
         version: 0.14.5
@@ -627,9 +594,6 @@ importers:
       isomorphic-git:
         specifier: ^1.34.0
         version: 1.37.6
-      kalidokit:
-        specifier: ^1.1.5
-        version: 1.1.5
       katex:
         specifier: ^0.16.25
         version: 0.16.45
@@ -1152,8 +1116,8 @@ importers:
   packages/model-proxy-service:
     dependencies:
       '@openai/codex':
-        specifier: 0.134.0
-        version: 0.134.0
+        specifier: 0.144.0
+        version: 0.144.0
     devDependencies:
       '@types/node':
         specifier: ^20.0.0
@@ -4184,15 +4148,6 @@ packages:
     resolution: {integrity: sha512-9QOtNffcOF/c1seMCDnjckb3R9WHcG34tky+FHpNKKCW0wc/scYLwMtO+ptyGUfMW0/b/n4qRiALlaFHc9Oj7Q==}
     engines: {node: '>= 10.0.0'}
 
-  '@mediapipe/camera_utils@0.3.1675466862':
-    resolution: {integrity: sha512-siuXBoUxWo9WL0MeAxIxvxY04bvbtdNl7uCxoJxiAiRtNnCYrurr7Vl5VYQ94P7Sq0gVq6PxIDhWWeZ/pLnSzw==}
-
-  '@mediapipe/drawing_utils@0.3.1675466124':
-    resolution: {integrity: sha512-/IWIB/iYRMtiUKe3k7yGqvwseWHCOqzVpRDfMgZ6gv9z7EEimg6iZbRluoPbcNKHbYSxN5yOvYTzUYb8KVf22Q==}
-
-  '@mediapipe/holistic@0.5.1675471629':
-    resolution: {integrity: sha512-qY+cxtDeSOvVtevrLgnodiwXYaAtPi7dHZtNv/bUCGEjFicAOYtMmrZSqMmbPkTB2+4jLnPF1vgshkAqQRSYAw==}
-
   '@mermaid-js/parser@0.6.3':
     resolution: {integrity: sha512-lnjOhe7zyHjc+If7yT4zoedx2vo4sHaTmtkl1+or8BRTnCtDmcTpAjpzDSfCZrshM5bCoz0GyidzadJAH1xobA==}
 
@@ -4451,43 +4406,43 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@openai/codex@0.134.0':
-    resolution: {integrity: sha512-N0vmdTXl/rglZjgd3PaMe9oRrqjO6zZ//uAvUhCDRnJNAUT3LrpYvCK3y9B/ev7QcChfXR43IGUh3ssqWRvMmA==}
+  '@openai/codex@0.144.0':
+    resolution: {integrity: sha512-QFh6f+v5QUx/Vg0HjIl9HB94p7aDLBDkZjc4IXX5RXUcXHPVCZNb6Hl2R49Og/fqW7orgZkeDcgWfRANUa1WoQ==}
     engines: {node: '>=16'}
     hasBin: true
 
-  '@openai/codex@0.134.0-darwin-arm64':
-    resolution: {integrity: sha512-pOxwQjb1HHtY6KG66+g/rX7uP4yBvchfCrQw22ddYy64s7fJqnD6UV/Ur60j6MWXt71jcaWLEkV1pJthQy9CFQ==}
+  '@openai/codex@0.144.0-darwin-arm64':
+    resolution: {integrity: sha512-rqFAJdOa2I0VRgepVsSZeLxs96+Y+LXTjccOOvH6894FyaFAYPZ/o+6hgpB1iGHxxdoY/DsGa8jrJC8Leqn9Kg==}
     engines: {node: '>=16'}
     cpu: [arm64]
     os: [darwin]
 
-  '@openai/codex@0.134.0-darwin-x64':
-    resolution: {integrity: sha512-XjRtq8PB9dtpxQ5QU6TrzR/z8EVlLLk55oonsyRp3VkMOsKjJWXvLxAnmzUm1MuVZqz90Ua7CJbr+8BG+ZUWpA==}
+  '@openai/codex@0.144.0-darwin-x64':
+    resolution: {integrity: sha512-4p2jxRbN+Khg5UQzpkzT9upFj+qkEF/abmdvrtflkkWmVKP6Nt+yi8ospdqv9PDqvQ9SotPvX7iXaFaeUTrtmA==}
     engines: {node: '>=16'}
     cpu: [x64]
     os: [darwin]
 
-  '@openai/codex@0.134.0-linux-arm64':
-    resolution: {integrity: sha512-fqI8iClQGvrANFx/dJwZK8KNQlqlQKo7A/UB5G7IaeTAAJ+y/CG2R33Bbd9GboH/8ormY39ureNk27eqt++51g==}
+  '@openai/codex@0.144.0-linux-arm64':
+    resolution: {integrity: sha512-k++xhZrn9P3laO00Q92APG6mdOFDD66nUBo+8ExCa1NXi2pjLEMLC4+UNJTUUtUT1PEflOZ5pDKxPXgzaiFFFg==}
     engines: {node: '>=16'}
     cpu: [arm64]
     os: [linux]
 
-  '@openai/codex@0.134.0-linux-x64':
-    resolution: {integrity: sha512-d/o1AVAniQU2oSEq7ZV0hVwzmk6Dj2IWeNPLnX/KXyv1DfIMJbY+qEg/xhfRmuVW4VPhrhQLBITwrkAYviy1MA==}
+  '@openai/codex@0.144.0-linux-x64':
+    resolution: {integrity: sha512-GmKtQeX+cO9lN7mQD1FEVcXYEMLMgMByHwZdvlluH0bj/+c2ind3hwbRtE3eECFDekNhEiB80Ez0FfbkyFQqoA==}
     engines: {node: '>=16'}
     cpu: [x64]
     os: [linux]
 
-  '@openai/codex@0.134.0-win32-arm64':
-    resolution: {integrity: sha512-8OdRmbCcyLLMF3Bg6945PW6INZ7bZVygYo2lusnC0Q2KZ3MRYrMnXRJ6mfvkDc8kPpFE+djMFnQ70gt/jBLVCA==}
+  '@openai/codex@0.144.0-win32-arm64':
+    resolution: {integrity: sha512-e2yGSgwdzrT1SoJMoOzWD58WBEsIaAMZpEchuV2VGkE2T955SG7dn7EyVQTQcy7/rdpE8aEDktZ/1eQQfjkdtQ==}
     engines: {node: '>=16'}
     cpu: [arm64]
     os: [win32]
 
-  '@openai/codex@0.134.0-win32-x64':
-    resolution: {integrity: sha512-hW1omBcN1jKeVUVnTqWlpc42nF2qAwCEN6l1IFeKFJegYoZ39YrE7pdh56gAmaZTyT5Eexx7cgNpaEK3JElxvA==}
+  '@openai/codex@0.144.0-win32-x64':
+    resolution: {integrity: sha512-QiholLCYqNeYvNM77HOmPtrOFrY0rQc/N9nXt+sQGXO3rEGmcWjpLzujY4Oegl3CLRHoieWqlep3EqEvFBjoIA==}
     engines: {node: '>=16'}
     cpu: [x64]
     os: [win32]
@@ -4719,62 +4674,6 @@ packages:
 
   '@pdf-lib/upng@1.0.1':
     resolution: {integrity: sha512-dQK2FUMQtowVP00mtIksrlZhdFXQZPC+taih1q4CvPZ5vqdxR/LKBaFg0oAfzd1GlHZXXSPdQfzQnt+ViGvEIQ==}
-
-  '@pixiv/three-vrm-core@3.4.4':
-    resolution: {integrity: sha512-jxTZSRrs8kiZovxuPe1c3dVUNRgVzMG5YPK4DVFfVGBoWARLsjrK3uGqJmdmALGIgDh8d7gUNciuVYBCStG3FA==}
-    peerDependencies:
-      three: '>=0.137'
-
-  '@pixiv/three-vrm-materials-hdr-emissive-multiplier@3.4.4':
-    resolution: {integrity: sha512-iveCXh+cn2RaV/9L2qSdBWkH921gbh0c1c8Xii7hwPaNoTogVFKebeSiCD7Tf+EptS/0xj/ldxq2im3gT1I72w==}
-    peerDependencies:
-      three: '>=0.137'
-
-  '@pixiv/three-vrm-materials-mtoon@3.4.4':
-    resolution: {integrity: sha512-ALzG5UXdiUWx7PPLchLwb0LIUwB+JjLzOq27G1v1TMu1jsj8kPjxJwzQhG9TQRE+krvsFeu/W+wi+8W9PfljAA==}
-    peerDependencies:
-      three: '>=0.137'
-
-  '@pixiv/three-vrm-materials-v0compat@3.4.4':
-    resolution: {integrity: sha512-Z752CZTra8cL/dcfqZCDTHDWXIL0/45ERfCjnrT8kd7W4SJAj3uKopdMnRgzuxsDFXyV+rrEUChFDrwOJZrUuA==}
-    peerDependencies:
-      three: '>=0.137'
-
-  '@pixiv/three-vrm-node-constraint@3.4.4':
-    resolution: {integrity: sha512-sLH0TA5hZmLcBKiQyOXD4mvJocldsYsirmJ3gHxiyijQWWrCe36j21R7uvzKQvXranto+8Qk1+XX+ZsYIHWboA==}
-    peerDependencies:
-      three: '>=0.137'
-
-  '@pixiv/three-vrm-springbone@3.4.4':
-    resolution: {integrity: sha512-orgX+HhdFxyy2XnlKPLDZvp4l0IanAIPTSiPBMmabVLxKpSEgyqgoPhElCjrKc7F35rJK5aVANCGeIPSghIwmw==}
-    peerDependencies:
-      three: '>=0.137'
-
-  '@pixiv/three-vrm@3.4.4':
-    resolution: {integrity: sha512-8/5Mx6uiCQDdb89Q5C4MsdSZTA/3Wi95snf3ydgysV8dZczE+J/FoMcDSAyk/jDT69EDzryOSJWwmQknyaBGjQ==}
-    peerDependencies:
-      three: '>=0.137'
-
-  '@pixiv/types-vrm-0.0@3.4.4':
-    resolution: {integrity: sha512-a/57fkqjw+eu4zHrBtneqcQjktBNu2CbUTXIwHeIWl5iIGCWk7hdBkjokRVxxOubhYB1aj5gaZ0WnCnJ0gTSSQ==}
-
-  '@pixiv/types-vrmc-materials-hdr-emissive-multiplier-1.0@3.4.4':
-    resolution: {integrity: sha512-JwKrbNx4YGc6nycDDYQxtfHNECQjHFye/LmdnaFKD97KIinm0zcCyou/JTj4mKizZB2F7Mpez64IZfpbK09B8A==}
-
-  '@pixiv/types-vrmc-materials-mtoon-1.0@3.4.4':
-    resolution: {integrity: sha512-KzLZ4rEdWVkL0WLI9aaxPWnUt77Wjz8zdAEzoJ+s4xoRC1T9uYDVIh1FgdBnkFosLMzFU9J7afD61oUccqVkaA==}
-
-  '@pixiv/types-vrmc-node-constraint-1.0@3.4.4':
-    resolution: {integrity: sha512-I8+GRLV1a04j0Mx4cQAaBZtSnKf/zvTWfMSdUHfloZWcZfJFtvtimLxWSZCZK7SeltFzz3hWI1RqOrM9rDlz+g==}
-
-  '@pixiv/types-vrmc-springbone-1.0@3.4.4':
-    resolution: {integrity: sha512-65/Nm/M578ZxHLMCh/vzKCdGpl6o/AGn8eS0SIu+S2ggs9GuHx04+sdQ9BvolnBjoXmqV/pk9cbQWNrn+EzjKA==}
-
-  '@pixiv/types-vrmc-springbone-extended-collider-1.0@3.4.4':
-    resolution: {integrity: sha512-1dGNULdu+2FT4TStGTRI/w/UNQh57yojiUJ/TftE6n1yueYXCgcsWRFXt43ndRwInc73lOsq+TCxZVmc8R+nJg==}
-
-  '@pixiv/types-vrmc-vrm-1.0@3.4.4':
-    resolution: {integrity: sha512-NrgAe3ifMPRm1bPu/KLYrx4c1L+mvCGgFAkf1U6VIiHsWQdvKIMjQA8CqVoZZqBBHUCNHI4fVK7WEpX2YrKmhg==}
 
   '@pkgjs/parseargs@0.11.0':
     resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
@@ -9868,9 +9767,6 @@ packages:
 
   jws@4.0.1:
     resolution: {integrity: sha512-EKI/M/yqPncGUUh44xz0PxSidXFr/+r0pA70+gIYhjv+et7yxM+s29Y+VGDkovRofQem0fs7Uvf4+YmAdyRduA==}
-
-  kalidokit@1.1.5:
-    resolution: {integrity: sha512-cLaPfCK5UB1QUesFSF12s1/ZsOz4FMcaZDqfFoIYYAzouAjzreishAKIMuoN4zhz2KLuJudGKYWVjI+VVb0W1Q==}
 
   katex@0.16.45:
     resolution: {integrity: sha512-pQpZbdBu7wCTmQUh7ufPmLr0pFoObnGUoL/yhtwJDgmmQpbkg/0HSVti25Fu4rmd1oCR6NGWe9vqTWuWv3GcNA==}
@@ -17040,12 +16936,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@mediapipe/camera_utils@0.3.1675466862': {}
-
-  '@mediapipe/drawing_utils@0.3.1675466124': {}
-
-  '@mediapipe/holistic@0.5.1675471629': {}
-
   '@mermaid-js/parser@0.6.3':
     dependencies:
       langium: 3.3.1
@@ -17270,31 +17160,31 @@ snapshots:
   '@nx/nx-win32-x64-msvc@22.7.1':
     optional: true
 
-  '@openai/codex@0.134.0':
+  '@openai/codex@0.144.0':
     optionalDependencies:
-      '@openai/codex-darwin-arm64': '@openai/codex@0.134.0-darwin-arm64'
-      '@openai/codex-darwin-x64': '@openai/codex@0.134.0-darwin-x64'
-      '@openai/codex-linux-arm64': '@openai/codex@0.134.0-linux-arm64'
-      '@openai/codex-linux-x64': '@openai/codex@0.134.0-linux-x64'
-      '@openai/codex-win32-arm64': '@openai/codex@0.134.0-win32-arm64'
-      '@openai/codex-win32-x64': '@openai/codex@0.134.0-win32-x64'
+      '@openai/codex-darwin-arm64': '@openai/codex@0.144.0-darwin-arm64'
+      '@openai/codex-darwin-x64': '@openai/codex@0.144.0-darwin-x64'
+      '@openai/codex-linux-arm64': '@openai/codex@0.144.0-linux-arm64'
+      '@openai/codex-linux-x64': '@openai/codex@0.144.0-linux-x64'
+      '@openai/codex-win32-arm64': '@openai/codex@0.144.0-win32-arm64'
+      '@openai/codex-win32-x64': '@openai/codex@0.144.0-win32-x64'
 
-  '@openai/codex@0.134.0-darwin-arm64':
+  '@openai/codex@0.144.0-darwin-arm64':
     optional: true
 
-  '@openai/codex@0.134.0-darwin-x64':
+  '@openai/codex@0.144.0-darwin-x64':
     optional: true
 
-  '@openai/codex@0.134.0-linux-arm64':
+  '@openai/codex@0.144.0-linux-arm64':
     optional: true
 
-  '@openai/codex@0.134.0-linux-x64':
+  '@openai/codex@0.144.0-linux-x64':
     optional: true
 
-  '@openai/codex@0.134.0-win32-arm64':
+  '@openai/codex@0.144.0-win32-arm64':
     optional: true
 
-  '@openai/codex@0.134.0-win32-x64':
+  '@openai/codex@0.144.0-win32-x64':
     optional: true
 
   '@openapitools/openapi-generator-cli@2.32.0(class-validator@0.14.3)':
@@ -17619,65 +17509,6 @@ snapshots:
   '@pdf-lib/upng@1.0.1':
     dependencies:
       pako: 1.0.11
-
-  '@pixiv/three-vrm-core@3.4.4(three@0.182.0)':
-    dependencies:
-      '@pixiv/types-vrm-0.0': 3.4.4
-      '@pixiv/types-vrmc-vrm-1.0': 3.4.4
-      three: 0.182.0
-
-  '@pixiv/three-vrm-materials-hdr-emissive-multiplier@3.4.4(three@0.182.0)':
-    dependencies:
-      '@pixiv/types-vrmc-materials-hdr-emissive-multiplier-1.0': 3.4.4
-      three: 0.182.0
-
-  '@pixiv/three-vrm-materials-mtoon@3.4.4(three@0.182.0)':
-    dependencies:
-      '@pixiv/types-vrm-0.0': 3.4.4
-      '@pixiv/types-vrmc-materials-mtoon-1.0': 3.4.4
-      three: 0.182.0
-
-  '@pixiv/three-vrm-materials-v0compat@3.4.4(three@0.182.0)':
-    dependencies:
-      '@pixiv/types-vrm-0.0': 3.4.4
-      '@pixiv/types-vrmc-materials-mtoon-1.0': 3.4.4
-      three: 0.182.0
-
-  '@pixiv/three-vrm-node-constraint@3.4.4(three@0.182.0)':
-    dependencies:
-      '@pixiv/types-vrmc-node-constraint-1.0': 3.4.4
-      three: 0.182.0
-
-  '@pixiv/three-vrm-springbone@3.4.4(three@0.182.0)':
-    dependencies:
-      '@pixiv/types-vrm-0.0': 3.4.4
-      '@pixiv/types-vrmc-springbone-1.0': 3.4.4
-      '@pixiv/types-vrmc-springbone-extended-collider-1.0': 3.4.4
-      three: 0.182.0
-
-  '@pixiv/three-vrm@3.4.4(three@0.182.0)':
-    dependencies:
-      '@pixiv/three-vrm-core': 3.4.4(three@0.182.0)
-      '@pixiv/three-vrm-materials-hdr-emissive-multiplier': 3.4.4(three@0.182.0)
-      '@pixiv/three-vrm-materials-mtoon': 3.4.4(three@0.182.0)
-      '@pixiv/three-vrm-materials-v0compat': 3.4.4(three@0.182.0)
-      '@pixiv/three-vrm-node-constraint': 3.4.4(three@0.182.0)
-      '@pixiv/three-vrm-springbone': 3.4.4(three@0.182.0)
-      three: 0.182.0
-
-  '@pixiv/types-vrm-0.0@3.4.4': {}
-
-  '@pixiv/types-vrmc-materials-hdr-emissive-multiplier-1.0@3.4.4': {}
-
-  '@pixiv/types-vrmc-materials-mtoon-1.0@3.4.4': {}
-
-  '@pixiv/types-vrmc-node-constraint-1.0@3.4.4': {}
-
-  '@pixiv/types-vrmc-springbone-1.0@3.4.4': {}
-
-  '@pixiv/types-vrmc-springbone-extended-collider-1.0@3.4.4': {}
-
-  '@pixiv/types-vrmc-vrm-1.0@3.4.4': {}
 
   '@pkgjs/parseargs@0.11.0':
     optional: true
@@ -24114,8 +23945,6 @@ snapshots:
     dependencies:
       jwa: 2.0.1
       safe-buffer: 5.2.1
-
-  kalidokit@1.1.5: {}
 
   katex@0.16.45:
     dependencies:

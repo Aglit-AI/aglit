@@ -366,12 +366,7 @@ import {
 import { resolveSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SystemSettingsService } from '../../../../system-settings-service';
-import {
-  AVATAR_MODELS,
-  CARTESIA_VOICE_AGENT_VOICE_IDS,
-  getAvatarModel,
-  DEFAULT_NEW_AGENT_VOICE_ID,
-} from '@aglit-ai/types';
+import { CARTESIA_VOICE_AGENT_VOICE_IDS } from '@aglit-ai/types';
 import { voiceWebSocketService } from '../../../../voice/voice-websocket-service';
 
 // NOTE: Cartesia warmup is handled by voice-websocket-service.initialize() and server.ts.
@@ -388,9 +383,7 @@ type AvatarAction =
   | 'spawn_object'
   | 'remove_object'
   | 'modify_material'
-  | 'mimic'
-  | 'list_avatars'
-  | 'test_avatar';
+  | 'mimic';
 
 type MimicMode =
   | 'start'
@@ -712,8 +705,6 @@ export class AvatarTool extends BaseTool {
         force_file,
         output_path,
         suggestions,
-        avatarId,
-        testText,
         __remoteAccess,
       } = args as AvatarToolArgs;
 
@@ -735,42 +726,12 @@ export class AvatarTool extends BaseTool {
         'remove_object',
         'modify_material',
         'mimic',
-        'list_avatars',
-        'test_avatar',
       ];
       if (!validActions.includes(action)) {
         return this.createErrorResult(
           `Invalid action: ${action}. Must be one of: ${validActions.join(', ')}`,
           { windowId: 'system' }
         );
-      }
-
-      // Handle list_avatars action early (no further validation needed)
-      if (action === 'list_avatars') {
-        const avatars = AVATAR_MODELS.map(avatar => ({
-          id: avatar.id,
-          name: avatar.name,
-          description: avatar.description,
-          path: avatar.path,
-          category: avatar.category,
-          isDefault: avatar.isDefault,
-        }));
-
-        return this.createSuccessResult(
-          {
-            success: true,
-            action: 'list_avatars',
-            avatars,
-            message: `Found ${avatars.length} available avatars`,
-          },
-          'system',
-          `Listed ${avatars.length} available avatars`
-        );
-      }
-
-      // Handle test_avatar action
-      if (action === 'test_avatar') {
-        return this.executeTestAvatar(avatarId, testText, language, speed, context);
       }
 
       // Validate action-specific parameters
@@ -2475,132 +2436,5 @@ export class AvatarTool extends BaseTool {
     )}/artifacts/captures/${encodeURIComponent(fileName)}`;
   }
 
-  /**
-   * Execute test_avatar action - preview an avatar by displaying it and speaking sample text
-   */
-  private async executeTestAvatar(
-    avatarId: string | undefined,
-    testText: string | undefined,
-    language: string,
-    speed: number | undefined,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    try {
-      // Get the target avatar (use default if not specified)
-      const avatarInfo = avatarId ? getAvatarModel(avatarId) : getAvatarModel(undefined);
-      if (!avatarInfo) {
-        return this.createErrorResult(`Avatar not found: ${avatarId}`, { windowId: 'system' });
-      }
 
-      const sessionId = context?.sessionId;
-      const sampleText = testText || "Hello! I'm ready to assist you. How can I help today?";
-
-      // Emit event to switch avatar display
-      if (sessionId) {
-        emitEventToSession(sessionId, {
-          type: 'avatar_action' as const,
-          payload: {
-            action: 'set_avatar',
-            avatarId: avatarInfo.id,
-            avatarPath: avatarInfo.path,
-          },
-          timestamp: Date.now(),
-        });
-        console.log(`[AvatarTool] Switched to avatar: ${avatarInfo.id}`);
-      }
-
-      // Use default voice for testing (agent providerSettings.ttsVoice is SSOT for actual usage)
-      const testVoice = DEFAULT_NEW_AGENT_VOICE_ID;
-
-      // Resolve voice and language with auto-detection from sample text
-      const resolved = resolveVoiceAndLanguage(testVoice, language || undefined, sampleText);
-      const ttsVoice = resolved.voice;
-      const ttsLang = resolved.lang;
-
-      // Check if language is supported
-      const effectiveLang = resolved.detectedLang || language || 'en';
-      if (!isLanguageSupported(effectiveLang)) {
-        return this.createErrorResult(
-          `Language "${effectiveLang}" requires espeak-ng to be installed. On macOS: brew install espeak-ng`,
-          { windowId: 'system' }
-        );
-      }
-
-      // Generate output path
-      const sessionDirs = resolveSessionDirectories(context);
-      let outputPath: string;
-      let audioPath: string;
-      if (sessionDirs && context?.agentId && context?.sessionId) {
-        const sessionDir = path.join(sessionDirs.sessionPath, 'artifacts', 'speech');
-        fs.mkdirSync(sessionDir, { recursive: true });
-        const fileName = `test-avatar-${Date.now()}.wav`;
-        outputPath = path.join(sessionDir, fileName);
-        audioPath = `/session-assets/sessions/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
-          fileName
-        )}`;
-      } else {
-        const fileName = `test-avatar-${Date.now()}.wav`;
-        outputPath = path.join(os.tmpdir(), fileName);
-        audioPath = outputPath;
-      }
-
-      // Generate TTS with avatar's voice
-      console.log('[AvatarTool] 🎤 Testing avatar with TTS:', {
-        avatar: avatarInfo.id,
-        voice: ttsVoice,
-        lang: ttsLang,
-        speed,
-      });
-      const result = await speak({
-        text: sampleText,
-        voice: ttsVoice,
-        lang: ttsLang,
-        speed,
-        outputPath,
-      });
-
-      if (result.error) {
-        console.error('[AvatarTool] ❌ Test avatar TTS error:', result.error);
-        return this.createErrorResult(result.error, { windowId: 'system' });
-      }
-
-      // Emit speak event with audio
-      if (sessionId) {
-        emitEventToSession(sessionId, {
-          type: 'avatar_action' as const,
-          payload: {
-            action: 'speak',
-            text: sampleText,
-            audioPath,
-          },
-          timestamp: Date.now(),
-        });
-      }
-
-      console.log('[AvatarTool] ✅ Avatar test completed:', avatarInfo.id);
-      return this.createSuccessResult(
-        {
-          success: true,
-          action: 'test_avatar',
-          avatarId: avatarInfo.id,
-          avatarConfig: {
-            id: avatarInfo.id,
-            name: avatarInfo.name,
-            description: avatarInfo.description,
-            path: avatarInfo.path,
-            category: avatarInfo.category,
-          },
-          audioPath,
-          message: `Testing avatar: ${avatarInfo.name} (voice: ${ttsVoice})`,
-        },
-        'system',
-        `Testing avatar: ${avatarInfo.name} with voice ${ttsVoice}`
-      );
-    } catch (error: any) {
-      console.error('[AvatarTool] Test avatar error:', error);
-      return this.createErrorResult(error.message || 'Test avatar failed', {
-        windowId: 'system',
-      });
-    }
-  }
 }

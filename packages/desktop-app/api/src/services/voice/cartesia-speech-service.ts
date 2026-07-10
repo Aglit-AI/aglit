@@ -168,7 +168,6 @@ function getStoredRemoteAccessDeviceId(): string | null {
     return null;
   }
 }
-
 function resolveSignedDeviceId(): string {
   return (
     getManagedRemoteAccessDeviceOverrides().deviceId ||

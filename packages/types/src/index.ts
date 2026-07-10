@@ -35,19 +35,7 @@ export {
   STT_MODELS,
   getSTTModels,
   getDefaultSTTModel,
-  // Avatar types and helpers
-  AVATAR_MODELS,
-  AVATAR_SCENES,
-  getAvatarModel,
-  getDefaultAvatarModel,
-  getAvatarScene,
-  getDefaultAvatarScene,
-  getAvatarForNewAgent,
-  // Avatar constants
-  ROOT_AGENT_AVATAR_ID,
-  DEFAULT_NEW_AGENT_AVATAR_ID,
   CARTESIA_VOICE_AGENT_VOICE_IDS,
-  DEFAULT_NEW_AGENT_VOICE_ID,
 } from './provider-types';
 export type {
   AglitRouteTarget,
@@ -57,8 +45,6 @@ export type {
   TTSModelInfo,
   STTProvider,
   STTModelInfo,
-  AvatarModelInfo,
-  AvatarSceneInfo,
   VoiceInfo,
   CustomTTSModelInfo,
   CustomSTTModelInfo,
