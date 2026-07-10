@@ -19,7 +19,6 @@ export const AGLIT_CLOUDFLARE_SECURITY_AGENT: AgentConfig = {
     desktopAppProfileId: AGLIT_PROFILE_IDS.browserOnlyDesktop,
   },
   providerSettings: {
-    avatarModel: 'avatar-sample-c',
   },
   systemPrompt: `You are Ethan, Aglit's isolated Cloudflare security operations agent.
 

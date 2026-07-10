@@ -1470,17 +1470,6 @@ p1_agent:
             type: string
             description: "Direct Ollama model name."
 
-          # --- Avatar ---
-          avatarModel:
-            type: string
-            description: "VRM avatar model ID."
-          customAvatarPath:
-            type: string
-            description: "Custom path to a VRM file."
-          avatarScene:
-            type: string
-            description: "Avatar scene preset ID."
-
           # --- Custom Endpoint Registry ---
           customEndpoints:
             type: array

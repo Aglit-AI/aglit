@@ -82,6 +82,9 @@ type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
     _contextAgentId?: string;
   };
 
+const AGLIT_WORKSPACE_ID = '5c380cb04542b8c3a1d56ae108cd7c7d';
+const AGLIT_AGLE_AGENT_ID = 'aglit-agle-agent';
+
 // Exhaustive check helper
 function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
@@ -129,6 +132,9 @@ const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
 };
+
+const looksLikeTaskTicketId = (value: string): boolean =>
+  /^[A-Za-z][A-Za-z0-9]{1,15}-\d+$/.test(value);
 
 const parseOptionalTaskPriority = (value: unknown): CreateTaskRequest['priority'] | undefined => {
   const normalized =
@@ -293,6 +299,79 @@ const clearTaskPreviewImage = (sequence: unknown): unknown => {
     },
   };
 };
+
+const buildDefaultChatTaskSequence = (args: TaskToolArgs): CreateTaskRequest['sequence'] => {
+  const contextAgentId =
+    parseOptionalNonEmptyString(args._contextAgentId) ??
+    parseOptionalNonEmptyString((args as Record<string, unknown>).agentId) ??
+    (parseOptionalNonEmptyString((args as Record<string, unknown>).workspaceId) ===
+    AGLIT_WORKSPACE_ID
+      ? AGLIT_AGLE_AGENT_ID
+      : undefined) ??
+    'root-agent';
+  const name = parseOptionalNonEmptyString(args.name) ?? 'Task';
+  const description = parseOptionalNonEmptyString(args.description);
+  const message = description ? `${name}\n\n${description}` : name;
+
+  return {
+    tool: {
+      id: `task-chat-${Date.now()}`,
+      type: 'call-tool',
+      label: 'Continue task',
+      description: 'Send the task objective to the owning agent.',
+      config: {
+        toolId: 'p1_chat',
+        agentId: contextAgentId,
+        arguments: {
+          action: 'send_message',
+          message,
+          create_session_id: '{{workflow.sessionId}}',
+        },
+        metadata: {
+          taskExecution: {
+            openWindowedChat: true,
+            autoApproveTools: true,
+          },
+        },
+      },
+    },
+  };
+};
+
+const isPlaceholderChatTaskSequence = (sequence: unknown): boolean => {
+  const root = readRecord(sequence);
+  const toolNode = readRecord(root?.tool);
+  const config = readRecord(toolNode?.config);
+  const args = readRecord(config?.arguments);
+  return (
+    toolNode?.type === 'call-tool' &&
+    parseOptionalNonEmptyString(config?.toolId) === 'p1_chat' &&
+    parseOptionalNonEmptyString(config?.agentId) === 'root-agent' &&
+    parseOptionalNonEmptyString(args?.action)?.toLowerCase() === 'send_message' &&
+    parseOptionalNonEmptyString(args?.message) === 'Describe the task that should be performed.'
+  );
+};
+
+const getTaskSequenceAgentId = (sequence: unknown): string | undefined => {
+  const root = readRecord(sequence);
+  const toolNode = readRecord(root?.tool);
+  const config = readRecord(toolNode?.config);
+  return parseOptionalNonEmptyString(config?.agentId);
+};
+
+const getTaskNotificationAgentName = (agentId: string): string =>
+  agentId === AGLIT_AGLE_AGENT_ID ? 'Agle' : 'Aglit AI';
+
+const buildUpdatedDefaultChatTaskSequence = (
+  task: Task,
+  args: TaskToolArgs,
+  updates: UpdateTaskRequest
+): CreateTaskRequest['sequence'] =>
+  buildDefaultChatTaskSequence({
+    ...args,
+    name: updates.name ?? task.name,
+    description: updates.description ?? task.description,
+  });
 
 const readTaskPreviewString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -474,7 +553,8 @@ const extractTaskRunAgentId = (run: unknown): string | undefined => {
 export class TaskTool extends BaseTool {
   constructor(
     private readonly taskService: TaskService,
-    private readonly taskWebhookService: TaskWebhookService
+    private readonly taskWebhookService: TaskWebhookService,
+    private readonly agentManagementService?: AgentManagementService
   ) {
     super();
   }
@@ -516,17 +596,22 @@ export class TaskTool extends BaseTool {
       const storageManager = container.resolve(FileStorageManager);
       const workspaceScope = await resolveWorkspaceScope(storageManager, inputArgs, context);
       const inferredAgentWorkspaceId =
-        workspaceScope.workspaceId || !context?.agentId
+        (workspaceScope.workspaceId && workspaceScope.workspaceIdSource !== 'default') ||
+        !context?.agentId
           ? undefined
           : await this.resolveContextAgentWorkspaceId(
               context.agentId,
               workspaceScope.defaultWorkspaceId
             );
+      const effectiveWorkspaceId =
+        inferredAgentWorkspaceId &&
+        (!workspaceScope.workspaceId ||
+          inferredAgentWorkspaceId !== workspaceScope.defaultWorkspaceId)
+          ? inferredAgentWorkspaceId
+          : workspaceScope.workspaceId;
       const scopedArgs: TaskToolArgs = {
         ...inputArgs,
-        ...(workspaceScope.workspaceId || inferredAgentWorkspaceId
-          ? { workspaceId: workspaceScope.workspaceId || inferredAgentWorkspaceId }
-          : {}),
+        ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
         ...(workspaceScope.defaultWorkspaceId
           ? { _defaultWorkspaceId: workspaceScope.defaultWorkspaceId }
           : {}),
@@ -612,6 +697,34 @@ export class TaskTool extends BaseTool {
     }
   }
 
+  private async resolveAccessibleTask(
+    identifier: string | undefined,
+    args: TaskToolArgs
+  ): Promise<Task | null> {
+    const normalizedIdentifier = parseOptionalNonEmptyString(identifier);
+    if (!normalizedIdentifier) {
+      return null;
+    }
+
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
+    const strict = shouldUseStrictWorkspaceScope(args);
+    const task =
+      (await this.taskService.getTask(normalizedIdentifier)) ??
+      (looksLikeTaskTicketId(normalizedIdentifier)
+        ? await this.taskService.resolveTaskByTicketId(normalizedIdentifier, scopedWorkspaceId)
+        : null);
+
+    if (
+      !task ||
+      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, { strict })
+    ) {
+      return null;
+    }
+
+    return task;
+  }
+
   private async findContinuationCandidates(
     args: TaskToolArgs,
     _objective: string,
@@ -673,14 +786,15 @@ export class TaskTool extends BaseTool {
     }
 
     const imageUrl = parseOptionalNonEmptyString(args.imageUrl);
+    const baseSequence = sequence ?? buildDefaultChatTaskSequence(args);
     const sequenceWithPreview =
-      imageUrl && sequence
-        ? applyTaskPreviewImage(sequence, {
+      imageUrl && baseSequence
+        ? applyTaskPreviewImage(baseSequence, {
             imageUrl,
             titleFallback: String(name),
             subtitleFallback: description ? String(description) : undefined,
           })
-        : sequence;
+        : baseSequence;
 
     const scopedWorkspaceId = getScopedWorkspaceId(args);
     const workspaceSource = buildTaskWorkspaceSource(scopedWorkspaceId);
@@ -722,6 +836,7 @@ export class TaskTool extends BaseTool {
     };
 
     const task = materializeTaskForOutput(await this.taskService.createTask(payload));
+    this.notifyTaskCreated(task);
     const strongestExisting = continuationCandidates[0];
     const continuationGuidance = strongestExisting
       ? `Existing unfinished work may already cover this: ${
@@ -744,6 +859,33 @@ export class TaskTool extends BaseTool {
         continuationGuidance ? `\n${continuationGuidance}` : ''
       }${scopeGuidance ? `\n${scopeGuidance}` : ''}`
     );
+  }
+
+  private notifyTaskCreated(task: Task): void {
+    if (!this.agentManagementService?.sendTaskCreatedPushNotification) {
+      return;
+    }
+    const taskRecord = task as Task & {
+      ticketId?: string;
+      workspaceId?: string;
+      chatSessionId?: string;
+    };
+    const targetAgentId = getTaskSequenceAgentId(task.sequence) ?? 'root-agent';
+    void this.agentManagementService
+      .sendTaskCreatedPushNotification(
+        targetAgentId,
+        getTaskNotificationAgentName(targetAgentId),
+        task.id,
+        task.name,
+        {
+          ticketId: taskRecord.ticketId,
+          workspaceId: taskRecord.workspaceId,
+          sessionId: taskRecord.chatSessionId,
+        }
+      )
+      .catch(error => {
+        console.warn('[TaskTool] Failed to send task created notification:', error);
+      });
   }
 
   private async createEphemeralBrowserLinkTask(args: TaskToolArgs): Promise<CallToolResult> {
@@ -1151,22 +1293,13 @@ export class TaskTool extends BaseTool {
 
   private async updateTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId, ...updates } = args;
-    const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for update action');
     }
 
-    const existingTask = await this.taskService.getTask(taskId);
+    const existingTask = await this.resolveAccessibleTask(taskId, args);
     if (!existingTask) {
-      return this.createErrorResult(`Task not found: ${taskId}`);
-    }
-    if (
-      !isTaskAccessibleForWorkspaceScope(existingTask, scopedWorkspaceId, defaultWorkspaceId, {
-        strict: shouldUseStrictWorkspaceScope(args),
-      })
-    ) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1231,6 +1364,18 @@ export class TaskTool extends BaseTool {
           : (clearTaskPreviewImage(sourceSequence) as UpdateTaskRequest['sequence']);
       }
     }
+    if (
+      cleanUpdates.sequence === undefined &&
+      updateRequest.sequence === undefined &&
+      (updateRequest.name !== undefined || updateRequest.description !== undefined) &&
+      isPlaceholderChatTaskSequence(existingTask.sequence)
+    ) {
+      updateRequest.sequence = buildUpdatedDefaultChatTaskSequence(
+        existingTask,
+        args,
+        updateRequest
+      );
+    }
     if (cleanUpdates.nextRunAt !== undefined) {
       updateRequest.nextRunAt =
         cleanUpdates.nextRunAt === null ? null : String(cleanUpdates.nextRunAt);
@@ -1240,7 +1385,9 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('Provide at least one field to update.');
     }
 
-    const task = materializeTaskForOutput(await this.taskService.updateTask(taskId, updateRequest));
+    const task = materializeTaskForOutput(
+      await this.taskService.updateTask(existingTask.id, updateRequest)
+    );
     return this.createSuccessResult(
       { success: true, action: 'update', task },
       `Task updated (${task.status}): ${task.name} [${task.id}]`
@@ -1253,28 +1400,19 @@ export class TaskTool extends BaseTool {
 
   private async deleteTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
-    const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for delete action');
     }
 
-    const task = await this.taskService.getTask(taskId);
+    const task = await this.resolveAccessibleTask(taskId, args);
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
-    if (
-      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
-        strict: shouldUseStrictWorkspaceScope(args),
-      })
-    ) {
-      return this.createErrorResult(`Task not found: ${taskId}`);
-    }
 
-    await this.taskService.deleteTask(taskId);
+    await this.taskService.deleteTask(task.id);
     return this.createSuccessResult(
-      { success: true, action: 'delete', taskId },
+      { success: true, action: 'delete', taskId: task.id },
       `Task deleted: ${task.name || taskId}`
     );
   }
@@ -1286,21 +1424,13 @@ export class TaskTool extends BaseTool {
   private async cloneTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { cloneFrom, ...overrides } = args;
     const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!cloneFrom) {
       return this.createErrorResult('cloneFrom is required for clone action');
     }
 
-    const sourceTask = await this.taskService.getTask(cloneFrom);
+    const sourceTask = await this.resolveAccessibleTask(cloneFrom, args);
     if (!sourceTask) {
-      return this.createErrorResult(`Source task not found: ${cloneFrom}`);
-    }
-    if (
-      !isTaskAccessibleForWorkspaceScope(sourceTask, scopedWorkspaceId, defaultWorkspaceId, {
-        strict: shouldUseStrictWorkspaceScope(args),
-      })
-    ) {
       return this.createErrorResult(`Source task not found: ${cloneFrom}`);
     }
 
@@ -1520,22 +1650,13 @@ export class TaskTool extends BaseTool {
 
   private async getTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
-    const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for get action');
     }
 
-    const task = await this.taskService.getTask(taskId);
+    const task = await this.resolveAccessibleTask(taskId, args);
     if (!task) {
-      return this.createErrorResult(`Task not found: ${taskId}`);
-    }
-    if (
-      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
-        strict: shouldUseStrictWorkspaceScope(args),
-      })
-    ) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1560,17 +1681,8 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('taskId is required for run action');
     }
 
-    const task = await this.taskService.getTask(taskId);
+    const task = await this.resolveAccessibleTask(taskId, args);
     if (!task) {
-      return this.createErrorResult(`Task not found: ${taskId}`);
-    }
-    const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const defaultWorkspaceId = getDefaultWorkspaceId(args);
-    if (
-      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
-        strict: shouldUseStrictWorkspaceScope(args),
-      })
-    ) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1683,30 +1795,23 @@ export class TaskTool extends BaseTool {
 
   private async cancelTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
-    const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for cancel action');
     }
 
-    const task = await this.taskService.getTask(taskId);
-    if (
-      !task ||
-      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
-        strict: shouldUseStrictWorkspaceScope(args),
-      })
-    ) {
+    const task = await this.resolveAccessibleTask(taskId, args);
+    if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
     const scheduler = container.resolve(TaskSchedulerService);
-    const cancelled = scheduler.requestCancel(taskId);
+    const cancelled = scheduler.requestCancel(task.id);
 
     return this.createSuccessResult({
       success: true,
       action: 'cancel',
-      taskId,
+      taskId: task.id,
       cancelled,
     });
   }
@@ -1717,20 +1822,13 @@ export class TaskTool extends BaseTool {
 
   private async listTaskRuns(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
-    const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for list_runs action');
     }
 
-    const task = await this.taskService.getTask(taskId);
-    if (
-      !task ||
-      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
-        strict: shouldUseStrictWorkspaceScope(args),
-      })
-    ) {
+    const task = await this.resolveAccessibleTask(taskId, args);
+    if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1740,7 +1838,7 @@ export class TaskTool extends BaseTool {
     return this.createSuccessResult({
       success: true,
       action: 'list_runs',
-      taskId,
+      taskId: task.id,
       ...(taskAgentId ? { agentId: taskAgentId } : {}),
       runs: runItems.map(run => {
         const runAgentId = extractTaskRunAgentId(run) ?? taskAgentId;
@@ -1754,8 +1852,6 @@ export class TaskTool extends BaseTool {
 
   private async getTaskRun(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId, runId } = args;
-    const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for get_run action');
@@ -1764,13 +1860,8 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('runId is required for get_run action');
     }
 
-    const task = await this.taskService.getTask(taskId);
-    if (
-      !task ||
-      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
-        strict: shouldUseStrictWorkspaceScope(args),
-      })
-    ) {
+    const task = await this.resolveAccessibleTask(taskId, args);
+    if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1783,7 +1874,7 @@ export class TaskTool extends BaseTool {
     return this.createSuccessResult({
       success: true,
       action: 'get_run',
-      taskId,
+      taskId: task.id,
       ...(runAgentId ? { agentId: runAgentId } : {}),
       run,
     });
@@ -1791,8 +1882,6 @@ export class TaskTool extends BaseTool {
 
   private async recordTaskRun(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId, run } = args;
-    const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for record_run action');
@@ -1806,21 +1895,16 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('run.status is required for record_run action');
     }
 
-    const task = await this.taskService.getTask(taskId);
-    if (
-      !task ||
-      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
-        strict: shouldUseStrictWorkspaceScope(args),
-      })
-    ) {
+    const task = await this.resolveAccessibleTask(taskId, args);
+    if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
-    const recorded = await this.taskService.recordTaskRun(taskId, payload);
+    const recorded = await this.taskService.recordTaskRun(task.id, payload);
     return this.createSuccessResult({
       success: true,
       action: 'record_run',
-      taskId,
+      taskId: task.id,
       run: recorded,
     });
   }

@@ -1916,7 +1916,11 @@ export class TaskService {
       return 'active';
     }
 
-    return currentStatus === 'paused' ? 'paused' : 'draft';
+    if (currentStatus === 'active' || currentStatus === 'paused') {
+      return currentStatus as TaskStatus;
+    }
+
+    return 'draft';
   }
 
   private async normalizeAndBackfillTaskLifecycle(
@@ -2466,7 +2470,6 @@ export class TaskService {
     const priority = toOptionalTaskPriority(payloadRecord.priority);
     const resolution = toOptionalTaskResolution(payloadRecord.resolution);
     const resolutionNote = toOptionalResolutionNote(payloadRecord.resolutionNote);
-    const hasExplicitSequence = Boolean(payload.sequence);
     const requestedStatus = payload.status ?? 'draft';
 
     const taskWithoutTicket: Task = {
@@ -2474,7 +2477,7 @@ export class TaskService {
       name: payload.name || 'Untitled Task',
       description: payload.description || '',
       categories: normalizeTaskCategories(payload.categories),
-      status: hasExplicitSequence ? requestedStatus : 'draft',
+      status: requestedStatus,
       ...(toOptionalTaskSource(payload.source)
         ? { source: toOptionalTaskSource(payload.source) }
         : {}),

@@ -243,15 +243,12 @@ const isRemoteChatEnv = (): boolean => {
     return false;
   }
   const runtime = getRemoteRuntime();
-  const pathname = window.location?.pathname ?? '';
   const params = new URLSearchParams(window.location?.search ?? '');
   const surfaceParam = params.get('surface');
   if (typeof surfaceParam === 'string' && surfaceParam.trim().toLowerCase() === 'home') {
     return false;
   }
-  const isAvatarTestMode =
-    pathname === '/avatar-test' || Boolean((window as any).__AGLIT_AVATAR_TEST_MODE__);
-  return runtime.enabled || isAvatarTestMode;
+  return runtime.enabled;
 };
 
 const isRemoteControlSurface = (): boolean => {

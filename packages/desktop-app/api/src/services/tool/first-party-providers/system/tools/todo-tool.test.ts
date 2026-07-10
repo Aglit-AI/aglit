@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 
+import 'reflect-metadata';
 import { TodoTool } from './todo-tool';
 
 describe('TodoTool', () => {
@@ -59,6 +60,14 @@ describe('TodoTool', () => {
         content: 'Do the thing',
         status: 'completed',
         type: 'todo',
+      }),
+      list: jest.fn().mockResolvedValue([]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 0,
+        pending: 0,
+        inProgress: 0,
+        completed: 0,
+        cancelled: 0,
       }),
     } as any;
 
@@ -138,6 +147,78 @@ describe('TodoTool', () => {
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
+  it('notifies when a todo is marked done with proof', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-test';
+    const todoId = 'todo-1';
+    const toolExecutionId = 'tool-1';
+    const completedTodo = {
+      id: todoId,
+      content: 'Verify the mobile stream proof',
+      status: 'completed',
+      type: 'todo',
+    };
+
+    const todoService = {
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: completedTodo.content,
+        status: 'pending',
+        type: 'todo',
+      }),
+      markTodoDone: jest.fn().mockResolvedValue(completedTodo),
+      list: jest.fn().mockResolvedValue([completedTodo]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 1,
+        pending: 0,
+        inProgress: 0,
+        completed: 1,
+        cancelled: 0,
+      }),
+    } as any;
+
+    const chatHistoryService = {
+      getConversationById: jest.fn().mockResolvedValue({
+        id: sessionId,
+        toolExecutions: [
+          {
+            id: toolExecutionId,
+            toolName: 'p1_browser',
+            presentation: { displayName: 'Browser' },
+            timestamp: new Date('2026-02-09T00:00:00.000Z'),
+            isError: false,
+            result: 'Captured proof',
+            metadata: {
+              sessionAssetUri: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
+            },
+            toolExecutionContext: { status: 'completed' },
+          },
+        ],
+      }),
+    } as any;
+    const notifyTodoCompleted = jest.fn().mockResolvedValue(undefined);
+
+    const tool = new TodoTool(todoService, chatHistoryService, notifyTodoCompleted as any);
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId,
+        toolExecutionId,
+        notes: 'Proof checked',
+      } as any,
+      { agentId, sessionId, id: 'exec-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(notifyTodoCompleted).toHaveBeenCalledWith({
+      agentId,
+      sessionId,
+      todoContent: completedTodo.content,
+      proofLabel: 'Tool: Browser (tool-1)',
+      imageUrl: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
+    });
+  });
+
   it('rejects cancellation when reason is only transient tool instability', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';
@@ -171,5 +252,104 @@ describe('TodoTool', () => {
     expect(result.isError).toBe(true);
     expect(String((result.content as any[])?.[0]?.text)).toMatch(/cannot cancel this todo/i);
     expect(todoService.markCancelled).not.toHaveBeenCalled();
+  });
+
+  it('rejects cancellation when reason is a placeholder', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-test';
+    const todoId = 'todo-1';
+
+    const todoService = {
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Do the thing',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markCancelled: jest.fn(),
+    } as any;
+
+    const chatHistoryService = {
+      getConversationById: jest.fn(),
+    } as any;
+
+    const tool = new TodoTool(todoService, chatHistoryService);
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId,
+        cancelledType: 'other',
+        cancelledReason: 'reason placeholder',
+      } as any,
+      { agentId, sessionId, id: 'exec-1' } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(String((result.content as any[])?.[0]?.text)).toMatch(/placeholder or vague reason/i);
+    expect(todoService.markCancelled).not.toHaveBeenCalled();
+  });
+
+  it('notifies when a todo is cancelled with a concrete reason', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-test';
+    const todoId = 'todo-1';
+    const cancelledTodo = {
+      id: todoId,
+      content: 'Verify desktop stream reconnects',
+      status: 'cancelled',
+      type: 'todo',
+      cancelledType: 'no_longer_needed',
+      cancelledReason: 'No longer needed after the upstream fix',
+    };
+
+    const todoService = {
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: cancelledTodo.content,
+        status: 'pending',
+        type: 'todo',
+      }),
+      markCancelled: jest.fn().mockResolvedValue(cancelledTodo),
+      list: jest.fn().mockResolvedValue([cancelledTodo]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 1,
+        pending: 0,
+        inProgress: 0,
+        completed: 0,
+        cancelled: 1,
+      }),
+    } as any;
+
+    const chatHistoryService = {
+      getConversationById: jest.fn(),
+    } as any;
+    const notifyTodoCompleted = jest.fn().mockResolvedValue(undefined);
+    const notifyTodoCancelled = jest.fn().mockResolvedValue(undefined);
+
+    const tool = new TodoTool(
+      todoService,
+      chatHistoryService,
+      notifyTodoCompleted as any,
+      notifyTodoCancelled as any
+    );
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId,
+        cancelledType: 'no_longer_needed',
+        cancelledReason: cancelledTodo.cancelledReason,
+      } as any,
+      { agentId, sessionId, id: 'exec-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(notifyTodoCompleted).not.toHaveBeenCalled();
+    expect(notifyTodoCancelled).toHaveBeenCalledWith({
+      agentId,
+      sessionId,
+      todoContent: cancelledTodo.content,
+      cancelledReason: cancelledTodo.cancelledReason,
+      cancelledType: cancelledTodo.cancelledType,
+    });
   });
 });

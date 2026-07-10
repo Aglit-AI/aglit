@@ -90,6 +90,7 @@ describe('TaskTool', () => {
       {
         action: 'create',
         name: 'Agent-created task',
+        description: 'Continue the mobile QA work.',
         status: 'draft',
         trigger: [],
       },
@@ -105,8 +106,161 @@ describe('TaskTool', () => {
     expect(taskService.createTask).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'Agent-created task',
+        description: 'Continue the mobile QA work.',
         workspaceId: 'workspace-agent-home',
         source: 'workspace:workspace-agent-home',
+        sequence: expect.objectContaining({
+          tool: expect.objectContaining({
+            type: 'call-tool',
+            config: expect.objectContaining({
+              toolId: 'p1_chat',
+              agentId: 'workspace-agent',
+              arguments: expect.objectContaining({
+                action: 'send_message',
+                message: 'Agent-created task\n\nContinue the mobile QA work.',
+                create_session_id: '{{workflow.sessionId}}',
+              }),
+              metadata: expect.objectContaining({
+                taskExecution: expect.objectContaining({
+                  autoApproveTools: true,
+                }),
+              }),
+            }),
+          }),
+        }),
+      })
+    );
+  });
+
+  it('repairs legacy root-agent placeholder chat sequences when updating task objectives', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'workspace-agent-home',
+      defaultWorkspaceId: 'workspace-agent-home',
+    });
+
+    const existingTask = {
+      id: 'task-legacy-placeholder',
+      name: 'Old placeholder task',
+      description: '',
+      status: 'active',
+      workspaceId: 'workspace-agent-home',
+      sequence: {
+        tool: {
+          id: 'legacy-node',
+          type: 'call-tool',
+          label: 'Create chat',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'root-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Describe the task that should be performed.',
+              create_session_id: '{{workflow.sessionId}}',
+            },
+          },
+        },
+      },
+    };
+
+    const taskService = {
+      getTask: jest.fn().mockResolvedValue(existingTask),
+      updateTask: jest.fn().mockImplementation(async (_id, updates) => ({
+        ...existingTask,
+        ...updates,
+      })),
+    };
+
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'update',
+        taskId: 'task-legacy-placeholder',
+        description: 'Continue the physical iPhone QA work.',
+      },
+      {
+        agentId: 'aglit-agle-agent',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(taskService.updateTask).toHaveBeenCalledWith(
+      'task-legacy-placeholder',
+      expect.objectContaining({
+        description: 'Continue the physical iPhone QA work.',
+        sequence: expect.objectContaining({
+          tool: expect.objectContaining({
+            type: 'call-tool',
+            config: expect.objectContaining({
+              toolId: 'p1_chat',
+              agentId: 'aglit-agle-agent',
+              arguments: expect.objectContaining({
+                action: 'send_message',
+                message: 'Old placeholder task\n\nContinue the physical iPhone QA work.',
+                create_session_id: '{{workflow.sessionId}}',
+              }),
+            }),
+          }),
+        }),
+      })
+    );
+  });
+
+  it('prefers the current agent workspace over the default workspace fallback', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'default-workspace',
+      defaultWorkspaceId: 'default-workspace',
+      workspaceIdSource: 'default',
+    });
+
+    const agentManagementService = {
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'workspace-agent',
+        managedSource: {
+          workspaceId: 'agent-workspace',
+        },
+      }),
+    };
+
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') {
+        return {};
+      }
+      if (token?.name === 'AgentManagementService') {
+        return agentManagementService;
+      }
+      throw new Error(`Unexpected container token: ${token?.name || 'unknown'}`);
+    });
+
+    const taskService = {
+      listTasks: jest.fn().mockResolvedValue([]),
+      createTask: jest.fn().mockImplementation(async payload => ({
+        id: 'task-789',
+        status: payload.status || 'draft',
+        ...payload,
+      })),
+    };
+
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'create',
+        name: 'Agent workspace task',
+        status: 'draft',
+        trigger: [],
+      },
+      {
+        agentId: 'workspace-agent',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(agentManagementService.getAgent).toHaveBeenCalledWith('workspace-agent', {
+      skipProviderHydration: true,
+    });
+    expect(taskService.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: 'agent-workspace',
+        source: 'workspace:agent-workspace',
       })
     );
   });
@@ -115,6 +269,7 @@ describe('TaskTool', () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: 'explicit-workspace',
       defaultWorkspaceId: 'explicit-workspace',
+      workspaceIdSource: 'explicit',
     });
 
     const agentManagementService = {
@@ -164,10 +319,11 @@ describe('TaskTool', () => {
     );
   });
 
-  it('attaches continuation guidance when creating overlapping work', async () => {
+  it('resolves task ticket ids for task lookups inside workspace scope', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: 'aglit',
       defaultWorkspaceId: 'aglit',
+      workspaceIdSource: 'explicit',
     });
 
     mockContainerResolve.mockImplementation((token: { name?: string }) => {
@@ -178,51 +334,41 @@ describe('TaskTool', () => {
     });
 
     const taskService = {
-      listTasks: jest.fn().mockResolvedValue([
-        {
-          id: 'task-iphone-bridge',
-          ticketId: 'AGLI-9',
-          workspaceId: 'aglit',
-          name: 'Repair host iOS bridge binding',
-          description: 'Make physical iPhone validation reachable from the VM.',
-          categories: ['Mobile'],
-          status: 'active',
-          trigger: [],
-          sequence: { tool: { id: 'node', type: 'call-tool', config: {} } },
-          createdAt: '2026-07-06T10:00:00.000Z',
-          updatedAt: new Date().toISOString(),
-        },
-      ]),
-      createTask: jest.fn().mockImplementation(async payload => ({
-        id: 'task-new-mobile',
-        status: payload.status || 'draft',
-        ...payload,
-      })),
+      getTask: jest.fn().mockResolvedValue(null),
+      resolveTaskByTicketId: jest.fn().mockResolvedValue({
+        id: 'task-agle-501',
+        ticketId: 'AGLE-501',
+        workspaceId: 'aglit',
+        name: 'Fix mobile fullscreen desktop stream landscape',
+        description: 'Finish physical iPhone validation.',
+        categories: [],
+        status: 'active',
+        trigger: [],
+        sequence: { tool: { id: 'node', type: 'call-tool', config: {} } },
+        createdAt: '2026-07-07T18:00:00.000Z',
+        updatedAt: '2026-07-07T19:00:00.000Z',
+      }),
+      getTaskRunList: jest.fn().mockResolvedValue({ runs: [] }),
     };
 
     const tool = new TaskTool(taskService as any, {} as any);
     const result = await tool.execute(
       {
-        action: 'create',
+        action: 'get',
         workspaceId: 'aglit',
-        name: 'Validate mobile landscape proof',
-        description: 'Check the stream rotation path.',
-        categories: ['Mobile'],
-        status: 'draft',
-        trigger: [],
+        taskId: 'AGLE-501',
       },
-      { agentId: 'root-agent' } as any
+      { agentId: 'aglit-agle-agent' } as any
     );
 
     expect(result.isError).toBe(false);
-    expect((result._meta as any)?.result?.continuationCandidates?.[0]).toEqual(
+    expect(taskService.getTask).toHaveBeenCalledWith('AGLE-501');
+    expect(taskService.resolveTaskByTicketId).toHaveBeenCalledWith('AGLE-501', 'aglit');
+    expect((result._meta as any)?.result?.task).toEqual(
       expect.objectContaining({
-        taskId: 'task-iphone-bridge',
-        ticketId: 'AGLI-9',
+        id: 'task-agle-501',
+        ticketId: 'AGLE-501',
       })
-    );
-    expect((result._meta as any)?.result?.continuationGuidance).toContain(
-      'Existing unfinished work may already cover this'
     );
   });
 
@@ -485,102 +631,6 @@ describe('TaskTool', () => {
     expect(JSON.stringify(runOptions)).not.toContain('agentId');
   });
 
-  it('resolves a matching unfinished task before creating duplicate work', async () => {
-    mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'aglit',
-      defaultWorkspaceId: 'aglit',
-    });
-
-    const toolsProvider = {
-      executeTool: jest.fn().mockResolvedValue({
-        isError: false,
-        content: [],
-        _meta: { sessionId: 'session-kb' },
-      }),
-    };
-
-    mockContainerResolve.mockImplementation((token: { name?: string }) => {
-      if (token?.name === 'FileStorageManager') {
-        return {};
-      }
-      if (token?.name === 'ToolsProviderService') {
-        return toolsProvider;
-      }
-      throw new Error(`Unexpected container token: ${token?.name || 'unknown'}`);
-    });
-
-    const taskService = {
-      listTasks: jest.fn().mockResolvedValue([
-        {
-          id: 'task-kb',
-          ticketId: 'AGLIT-42',
-          chatSessionId: 'session-kb',
-          workspaceId: 'aglit',
-          name: 'Implement workspace knowledge base task continuity',
-          description: 'Add PRD and sequence diagram context for Aglit agents.',
-          categories: ['Knowledge', 'Tasks'],
-          status: 'active',
-          trigger: [],
-          sequence: {
-            tool: {
-              id: 'node',
-              type: 'call-tool',
-              config: { agentId: 'aglit-agle-agent' },
-            },
-          },
-          createdAt: '2026-07-06T10:00:00.000Z',
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: 'task-stream',
-          workspaceId: 'aglit',
-          name: 'Fix desktop stream reconnect flicker',
-          description: 'Repair WebRTC reconnection behavior.',
-          categories: ['Stream'],
-          status: 'active',
-          trigger: [],
-          sequence: { tool: { id: 'node', type: 'call-tool', config: {} } },
-          createdAt: '2026-07-06T10:00:00.000Z',
-          updatedAt: new Date().toISOString(),
-        },
-      ]),
-    };
-
-    const tool = new TaskTool(taskService as any, {} as any);
-    const result = await tool.execute(
-      {
-        action: 'continue',
-        workspaceId: 'aglit',
-        objective: 'Build the workspace knowledge base and keep PRDs associated with tasks',
-        categories: ['Knowledge', 'Tasks'],
-        message: 'Please continue the workspace KB and PRD work.',
-      },
-      { agentId: 'root-agent' } as any
-    );
-
-    expect(result.isError).toBe(false);
-    expect(result._meta?.result).toEqual(
-      expect.objectContaining({
-        decision: 'continued',
-        selectedTaskId: 'task-kb',
-        selectedTicketId: 'AGLIT-42',
-        selectedChatSessionId: 'session-kb',
-        followUpQueued: true,
-      })
-    );
-    expect(toolsProvider.executeTool).toHaveBeenCalledWith(
-      'p1_chat',
-      expect.objectContaining({
-        action: 'send_message',
-        agent_id: 'aglit-agle-agent',
-        session_id: 'session-kb',
-        message: 'Please continue the workspace KB and PRD work.',
-        completion_mode: 'queued',
-      }),
-      expect.any(Object)
-    );
-  });
-
   it('prefers an explicit current task id even when objective text is weak', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: undefined,
@@ -682,77 +732,4 @@ describe('TaskTool', () => {
     );
   });
 
-  it('returns related completed tasks as scope guardrails without continuing them', async () => {
-    mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'aglit',
-      defaultWorkspaceId: 'aglit',
-    });
-
-    mockContainerResolve.mockImplementation((token: { name?: string }) => {
-      if (token?.name === 'FileStorageManager') {
-        return {};
-      }
-      throw new Error(`Unexpected container token: ${token?.name || 'unknown'}`);
-    });
-
-    const taskService = {
-      listTasks: jest.fn().mockResolvedValue([
-        {
-          id: 'task-robot-icon',
-          ticketId: 'AGLE-466',
-          workspaceId: 'aglit',
-          name: 'Render robot icon in task card previews',
-          description:
-            'Show the robot icon before task-card update messages without changing unrelated headers, New Chat buttons, live stream layout, task columns, or global navigation.',
-          categories: ['UI', 'Tasks'],
-          status: 'completed',
-          trigger: [],
-          sequence: { tool: { id: 'node', type: 'call-tool', config: {} } },
-          createdAt: '2026-07-06T10:00:00.000Z',
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: 'task-stream-clicks',
-          ticketId: 'AGLE-424',
-          workspaceId: 'aglit',
-          name: 'P0 Fix WebRTC Iris Windows Stream Clicks',
-          description: 'Repair unrelated stream click behavior.',
-          categories: ['Stream'],
-          status: 'active',
-          trigger: [],
-          sequence: { tool: { id: 'node', type: 'call-tool', config: {} } },
-          createdAt: '2026-07-06T10:00:00.000Z',
-          updatedAt: new Date().toISOString(),
-        },
-      ]),
-    };
-
-    const tool = new TaskTool(taskService as any, {} as any);
-    const result = await tool.execute(
-      {
-        action: 'continue',
-        workspaceId: 'aglit',
-        objective:
-          'Task cards should show robot icon before update messages; do not change stream layout or global header.',
-        categories: ['UI', 'Tasks'],
-        sendFollowUp: false,
-      },
-      { agentId: 'root-agent' } as any
-    );
-
-    expect(result.isError).toBe(false);
-    expect((result._meta as any)?.result?.candidates ?? []).not.toEqual(
-      expect.arrayContaining([expect.objectContaining({ taskId: 'task-robot-icon' })])
-    );
-    expect((result._meta as any)?.result?.relatedCompletedTasks).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          taskId: 'task-robot-icon',
-          ticketId: 'AGLE-466',
-          status: 'completed',
-        }),
-      ])
-    );
-    expect((result._meta as any)?.result?.scopeGuidance).toContain('AGLE-466');
-  });
 });

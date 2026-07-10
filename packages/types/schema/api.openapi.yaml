@@ -4170,12 +4170,6 @@ components:
           type: string
         sttEndpointId:
           type: string
-        avatarModel:
-          type: string
-        customAvatarPath:
-          type: string
-        avatarScene:
-          type: string
         customEndpoints:
           type: array
           items:

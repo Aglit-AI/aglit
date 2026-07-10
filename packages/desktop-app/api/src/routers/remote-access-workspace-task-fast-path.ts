@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Response } from 'express';
 import { container } from 'tsyringe';
-import type { Task, TaskRun } from '@aglit-ai/types';
+import type { CreateTaskRequest, Task, TaskRun, TaskStatus } from '@aglit-ai/types';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
 import { TaskService } from '../services/task/task-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
@@ -54,6 +54,81 @@ const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
 };
+
+const parseStringList = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const items = value
+    .map(item => (typeof item === 'string' ? item.trim() : ''))
+    .filter(item => item.length > 0);
+  return items.length > 0 ? items : undefined;
+};
+
+const parseTaskStatus = (value: unknown): TaskStatus | undefined => {
+  const status = parseOptionalNonEmptyString(value);
+  return status === 'draft' ||
+    status === 'active' ||
+    status === 'paused' ||
+    status === 'completed'
+    ? status
+    : undefined;
+};
+
+const parseTaskPriority = (value: unknown): CreateTaskRequest['priority'] | undefined => {
+  const priority = parseOptionalNonEmptyString(value);
+  return priority === 'p0' || priority === 'p1' || priority === 'p2' ? priority : undefined;
+};
+
+const buildDefaultTrigger = (): CreateTaskRequest['trigger'] => {
+  const now = new Date();
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  return [
+    {
+      type: 'time',
+      frequency: 'once',
+      startDate: now.toISOString().slice(0, 10),
+      timeOfDay: '09:00',
+      timezone,
+    },
+  ];
+};
+
+const buildDefaultChatTaskSequence = (params: {
+  name: string;
+  description?: string;
+  workspaceId?: string;
+  agentId?: string;
+}): CreateTaskRequest['sequence'] => {
+  const message = params.description ? `${params.name}\n\n${params.description}` : params.name;
+  const agentId = params.agentId || (params.workspaceId === '5c380cb04542b8c3a1d56ae108cd7c7d' ? 'aglit-agle-agent' : 'root-agent');
+  return {
+    tool: {
+      id: `task-chat-${Date.now()}`,
+      type: 'call-tool',
+      label: 'Continue task',
+      description: 'Send the task objective to the owning agent.',
+      config: {
+        toolId: 'p1_chat',
+        agentId,
+        arguments: {
+          action: 'send_message',
+          message,
+          create_session_id: '{{workflow.sessionId}}',
+        },
+        metadata: {
+          taskExecution: {
+            openWindowedChat: true,
+            autoApproveTools: true,
+          },
+        },
+      },
+    },
+  };
+};
+
+const looksLikeTaskTicketId = (value: string): boolean =>
+  /^[A-Za-z][A-Za-z0-9]{1,15}-\d+$/.test(value);
 
 const INVALID_AGENT_ID_PREFIXES = ['vm-device:'];
 
@@ -325,7 +400,11 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
     if (!taskId) {
       return null;
     }
-    const task = await taskService.getTask(taskId);
+    const task =
+      (await taskService.getTask(taskId)) ??
+      (looksLikeTaskTicketId(taskId)
+        ? await taskService.resolveTaskByTicketId(taskId, scopedReferenceId)
+        : null);
     if (!task || !isWorkspaceTaskAccessible(task, scopedReferenceId, defaultWorkspaceId)) {
       return null;
     }
@@ -333,6 +412,56 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
   };
 
   switch (action) {
+    case 'create': {
+      const name = parseOptionalNonEmptyString(args.name);
+      if (!name) {
+        res
+          .status(200)
+          .json(
+            buildDirectJsonRpcResponse(
+              requestBody,
+              createDirectToolErrorResult('name is required for creating a new task.')
+            )
+          );
+        return true;
+      }
+
+      const description = parseOptionalNonEmptyString(args.description);
+      const agentId = parseOptionalNonEmptyString(args.agentId) ?? parseOptionalNonEmptyString(args._agentId);
+      const payload: CreateTaskRequest = {
+        name,
+        description,
+        categories: parseStringList(args.categories),
+        status: parseTaskStatus(args.status) ?? 'draft',
+        ...(defaultWorkspaceId ? { workspaceId: defaultWorkspaceId } : {}),
+        source: parseOptionalNonEmptyString(args.source) ?? 'workspace-task-fast-path',
+        parentTaskId: parseOptionalNonEmptyString(args.parentTaskId),
+        blockedByTaskIds: parseStringList(args.blockedByTaskIds),
+        priority: parseTaskPriority(args.priority),
+        trigger: buildDefaultTrigger(),
+        sequence: buildDefaultChatTaskSequence({
+          name,
+          description,
+          workspaceId: defaultWorkspaceId,
+          agentId,
+        }),
+      };
+      const task = materializeTaskForOutput(await taskService.createTask(payload));
+      res.status(200).json(
+        buildDirectJsonRpcResponse(
+          requestBody,
+          createDirectToolSuccessResult(
+            {
+              success: true,
+              action: 'create',
+              task,
+            },
+            `Task created (${task.status}): ${task.name} [${task.id}]`
+          )
+        )
+      );
+      return true;
+    }
     case 'list': {
       const statusFilter = parseOptionalNonEmptyString(args.status);
       const search = parseOptionalNonEmptyString(args.search)?.toLowerCase() ?? '';

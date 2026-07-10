@@ -23,7 +23,6 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   providerSettings: {
-    avatarModel: 'avatar-sample-c',
   },
   extendedSystemPrompt: `You are Agle, Aglit AI's principal software engineer for Mac and iOS.
 

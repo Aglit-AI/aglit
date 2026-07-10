@@ -49,7 +49,6 @@ export const AGLIT_GIZMO_AGENT: AgentConfig = {
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   providerSettings: {
-    avatarModel: 'avatar-sample-c-longhair',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
     ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,

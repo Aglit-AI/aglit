@@ -21,11 +21,30 @@ type ProofResolutionResult =
   | { proof: SessionTodoProof; error?: undefined }
   | { proof: null; error?: string };
 
+type TodoCompletedNotifier = (details: {
+  agentId: string;
+  sessionId: string;
+  todoContent: string;
+  proofLabel: string;
+  imageUrl?: string;
+}) => Promise<void>;
+
+type TodoCancelledNotifier = (details: {
+  agentId: string;
+  sessionId: string;
+  todoContent: string;
+  cancelledReason: string;
+  cancelledType?: string;
+}) => Promise<void>;
+
 const TRANSIENT_TOOL_STATE_REASON_PATTERN =
   /\b(pending_execution|pending_approval|metadata\.isexecuting|isexecuting|still executing|tool pipeline|tool execution|stuck|timeout|timed out|transient|unstable)\b/i;
 
 const CONCRETE_IMPOSSIBLE_REASON_PATTERN =
   /\b(not possible|impossible|no longer needed|user cancelled|permission denied|access denied|missing credential|missing permission|service removed|unsupported|not available)\b/i;
+
+const VAGUE_CANCELLATION_REASON_PATTERN =
+  /^(?:because\s+)?(?:placeholder|reason placeholder|cancelled|canceled|cancelled reason|canceled reason|n\/a|na|none|unknown|not applicable|no reason|todo cancelled|todo canceled|other|error)$/i;
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined => {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -138,7 +157,9 @@ function assertNever(x: never): never {
 export class TodoTool extends BaseTool {
   constructor(
     private todoService: SessionTodoService,
-    private chatHistoryService: ChatHistoryService
+    private chatHistoryService: ChatHistoryService,
+    private notifyTodoCompleted?: TodoCompletedNotifier,
+    private notifyTodoCancelled?: TodoCancelledNotifier
   ) {
     super();
   }
@@ -313,6 +334,17 @@ export class TodoTool extends BaseTool {
       );
     }
 
+    if (
+      hasCancellation &&
+      trimmedCancellationReason &&
+      this.isVagueCancellationReason(trimmedCancellationReason)
+    ) {
+      return this.createErrorResult(
+        'Cannot cancel this todo with a placeholder or vague reason. Provide the concrete reason the todo is no longer needed, impossible, or intentionally cancelled.',
+        { windowId: 'system' }
+      );
+    }
+
     try {
       const existingTodo = await this.todoService.getItem(agentId, sessionId, todoId);
       if (!existingTodo) {
@@ -356,6 +388,13 @@ export class TodoTool extends BaseTool {
         }[typedCancelledType];
 
         await this.emitTodosUpdated(agentId, sessionId);
+        await this.notifyCancelledTodo(
+          agentId,
+          sessionId,
+          updatedItem.content,
+          updatedItem.cancelledReason ?? trimmedCancellationReason!,
+          updatedItem.cancelledType ?? typedCancelledType
+        );
 
         return this.createSuccessResult(
           {
@@ -445,6 +484,13 @@ export class TodoTool extends BaseTool {
       const proofFrameSummary = proof.proof.framePath
         ? `\nScreenshot: ${proof.proof.framePath}`
         : '';
+      await this.notifyProofBackedTodoCompleted(
+        agentId,
+        sessionId,
+        updatedItem.content,
+        proofSummary,
+        proof.proof.framePath
+      );
 
       return this.createSuccessResult(
         {
@@ -469,12 +515,81 @@ export class TodoTool extends BaseTool {
     }
   }
 
+  private async notifyProofBackedTodoCompleted(
+    agentId: string,
+    sessionId: string,
+    todoContent: string,
+    proofLabel: string,
+    framePath?: string
+  ): Promise<void> {
+    if (!this.notifyTodoCompleted) {
+      return;
+    }
+
+    try {
+      await this.notifyTodoCompleted({
+        agentId,
+        sessionId,
+        todoContent,
+        proofLabel,
+        imageUrl: this.getNotificationImageUrl(framePath),
+      });
+    } catch (error) {
+      console.warn('[TodoTool] Failed to send todo completion notification:', error);
+    }
+  }
+
+  private async notifyCancelledTodo(
+    agentId: string,
+    sessionId: string,
+    todoContent: string,
+    cancelledReason: string,
+    cancelledType?: string
+  ): Promise<void> {
+    if (!this.notifyTodoCancelled) {
+      return;
+    }
+
+    try {
+      await this.notifyTodoCancelled({
+        agentId,
+        sessionId,
+        todoContent,
+        cancelledReason,
+        cancelledType,
+      });
+    } catch (error) {
+      console.warn('[TodoTool] Failed to send todo cancellation notification:', error);
+    }
+  }
+
+  private getNotificationImageUrl(framePath?: string): string | undefined {
+    if (!framePath) {
+      return undefined;
+    }
+
+    const trimmed = framePath.trim();
+    if (
+      trimmed.startsWith('http://') ||
+      trimmed.startsWith('https://') ||
+      trimmed.startsWith('/session-assets/')
+    ) {
+      return trimmed;
+    }
+
+    return undefined;
+  }
+
   private isTransientToolWaitingReason(reason: string): boolean {
     const normalized = reason.trim();
     return (
       TRANSIENT_TOOL_STATE_REASON_PATTERN.test(normalized) &&
       !CONCRETE_IMPOSSIBLE_REASON_PATTERN.test(normalized)
     );
+  }
+
+  private isVagueCancellationReason(reason: string): boolean {
+    return VAGUE_CANCELLATION_REASON_PATTERN.test(reason.trim().replace(/\s+/g, ' '));
   }
 
   private async emitTodosUpdated(agentId: string, sessionId: string): Promise<void> {

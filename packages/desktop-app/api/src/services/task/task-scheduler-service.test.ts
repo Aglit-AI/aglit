@@ -2186,6 +2186,84 @@ describe('TaskSchedulerService chat task session routing', () => {
     ).toBe('agle-session');
   });
 
+  it('stops scheduling unresolved-todo continuations after the automatic retry limit', async () => {
+    const originalMaxRetries = process.env.AGLIT_MAX_AUTOMATIC_TASK_FAILURE_RETRIES;
+    process.env.AGLIT_MAX_AUTOMATIC_TASK_FAILURE_RETRIES = '1';
+    const service = createService();
+    const blockedResult = {
+      isError: false,
+      content: [{ type: 'text', text: 'Still blocked by todos.' }],
+      _meta: {
+        sessionId: 'agle-session',
+        agentId: 'aglit-agle-agent',
+        awaitFinalMessage: true,
+        awaitFinalMessageTimedOut: true,
+        awaitFinalMessageBlockedByUnresolvedTodos: true,
+        awaitFinalMessageUnresolvedTodosMessage: 'Cannot finalize: 1 todo(s) are not resolved.',
+      },
+    };
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce(blockedResult)
+      .mockResolvedValueOnce(blockedResult)
+      .mockResolvedValueOnce({ isError: false });
+
+    const task = {
+      id: 'task-agle-continue-capped',
+      name: 'Fix delegated issues',
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-agle-continue-capped',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Fix Iris and Eglit',
+            },
+          },
+        },
+      },
+    } as any;
+    const startedAt = new Date();
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-agle-continue-capped',
+      sessionId: 'task-task-agle-continue-capped-run-agle-continue-capped',
+      triggeredAt: startedAt.toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    try {
+      await (service as any).executeTask(task, context, startedAt);
+    } finally {
+      if (originalMaxRetries === undefined) {
+        delete process.env.AGLIT_MAX_AUTOMATIC_TASK_FAILURE_RETRIES;
+      } else {
+        process.env.AGLIT_MAX_AUTOMATIC_TASK_FAILURE_RETRIES = originalMaxRetries;
+      }
+    }
+
+    expect(service.taskService.updateTask).toHaveBeenLastCalledWith(
+      task.id,
+      expect.objectContaining({
+        nextRunAt: null,
+      })
+    );
+    expect(service.taskService.updateTask).not.toHaveBeenLastCalledWith(
+      task.id,
+      expect.objectContaining({
+        nextRunAt: expect.any(String),
+      })
+    );
+  });
+
   it('tracks the real delegated chat session from node metadata when inspecting task runs', () => {
     const service = createService();
     const run = {

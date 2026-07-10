@@ -2266,32 +2266,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
     workspaceReferenceResourceScopeId,
     workspaceReferenceResources.agents,
   ]);
-  const [selectedAssistantId, setSelectedAssistantId] = React.useState(primaryAssistantId);
-  const autoSelectedAssistantFallbackRef = React.useRef(false);
+  const firstWorkspaceAgentId = workspaceAgents[0]?.id || primaryAssistantId || ROOT_AGENT_ID;
+  const [selectedAssistantId, setSelectedAssistantId] = React.useState(firstWorkspaceAgentId);
   React.useEffect(() => {
-    autoSelectedAssistantFallbackRef.current = false;
-    setSelectedAssistantId(primaryAssistantId);
-  }, [primaryAssistantId, selectedWorkspace.id]);
+    setSelectedAssistantId(firstWorkspaceAgentId);
+  }, [firstWorkspaceAgentId, selectedWorkspace.id]);
   React.useEffect(() => {
     if (workspaceAgents.some(agent => agent.id === selectedAssistantId)) {
       return;
     }
-    autoSelectedAssistantFallbackRef.current = true;
-    setSelectedAssistantId(workspaceAgents[0]?.id || primaryAssistantId);
-  }, [primaryAssistantId, selectedAssistantId, workspaceAgents]);
-  React.useEffect(() => {
-    if (!autoSelectedAssistantFallbackRef.current) {
-      return;
-    }
-    const resolvedPrimaryAgent = workspaceAgents.find(agent =>
-      matchesPrimaryAssistantAgentId(primaryAssistantId, agent)
-    );
-    if (!resolvedPrimaryAgent || resolvedPrimaryAgent.id === selectedAssistantId) {
-      return;
-    }
-    autoSelectedAssistantFallbackRef.current = false;
-    setSelectedAssistantId(resolvedPrimaryAgent.id);
-  }, [primaryAssistantId, selectedAssistantId, workspaceAgents]);
+    setSelectedAssistantId(firstWorkspaceAgentId);
+  }, [firstWorkspaceAgentId, selectedAssistantId, workspaceAgents]);
   const selectedAssistant = React.useMemo(
     () => workspaceAgents.find(agent => agent.id === selectedAssistantId) || null,
     [selectedAssistantId, workspaceAgents]
@@ -2312,7 +2297,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [routeAgentId, routeSessionInitAgentId]
   );
   const routeChatAgentId =
-    routeRequestedChatAgentId ?? (isRemoteScopedPage ? primaryAssistantId : agentId);
+    routeRequestedChatAgentId ??
+    (isRemoteScopedPage
+      ? firstWorkspaceAgentId && firstWorkspaceAgentId !== ROOT_AGENT_ID
+        ? firstWorkspaceAgentId
+        : primaryAssistantId
+      : agentId);
   const remoteScopedChatAgentReady =
     !isRemoteScopedPage || routeRequestedChatAgentId !== null || routeChatAgentId !== ROOT_AGENT_ID;
   const isRemoteScopedRoute = isRemoteScopedLocation();
@@ -2348,8 +2338,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [isRemoteScopedRoute]);
   const hasCurrentMobileRemoteAuthMaterial = React.useMemo(
-    () => isRemoteScopedRoute && detectMobileEmbed() && hasMobileRemoteAuthMaterial(),
-    [isRemoteScopedRoute, mobileBridgeRuntimeVersion]
+    () =>
+      isRemoteScopedRoute && detectMobileEmbed() && hasMobileRemoteAuthMaterial(routeDeviceId),
+    [isRemoteScopedRoute, mobileBridgeRuntimeVersion, routeDeviceId]
   );
   const remoteScopedDesktopStreamAuthReady =
     remoteRuntimeAuthReady || hasCurrentMobileRemoteAuthMaterial;
@@ -2370,11 +2361,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return;
     }
     mobileRemoteMaterialRequestKeyRef.current = requestKey;
-    void requestMobileRemoteSessionMaterial().then(ready => {
-      if (ready) {
-        setMobileBridgeRuntimeVersion(version => version + 1);
-      }
-    });
+    void requestMobileRemoteSessionMaterial(routeDeviceId)
+      .then(ready => {
+        if (ready) {
+          setMobileBridgeRuntimeVersion(version => version + 1);
+          return;
+        }
+        if (mobileRemoteMaterialRequestKeyRef.current === requestKey) {
+          mobileRemoteMaterialRequestKeyRef.current = null;
+        }
+      })
+      .catch(() => {
+        if (mobileRemoteMaterialRequestKeyRef.current === requestKey) {
+          mobileRemoteMaterialRequestKeyRef.current = null;
+        }
+      });
   }, [
     effectiveRemoteWorkspaceTaskScopeId,
     isRemoteScopedRoute,
@@ -3399,6 +3400,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
         configuredFocusedStreams[0] ??
         remoteScopedDesktopPlaceholderStream)
       : null;
+  const hasPrimaryStreamStageSurface = Boolean(
+    streamStagePrimaryStream || streamStagePrimaryConfiguredStream
+  );
   const streamStagePrimaryLaunchState = streamStagePrimaryConfiguredStream
     ? (configuredStreamLaunchState[streamStagePrimaryConfiguredStream.id] ??
       (desktopStreamStartState === 'error' ? 'error' : 'starting'))
@@ -4636,7 +4640,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       let encryptionStatus = await runtimeAPI.ensureRemoteSessionEncryptionReady({
         source: `new-chat:${stage}`,
       });
-      if (!encryptionStatus.ready && hasMobileRemoteAuthMaterial()) {
+      if (!encryptionStatus.ready && hasMobileRemoteAuthMaterial(routeDeviceId)) {
         await waitForMobileRemoteRuntimeUpdate();
         encryptionStatus = await runtimeAPI.ensureRemoteSessionEncryptionReady({
           source: `new-chat:${stage}:retry`,
@@ -4669,7 +4673,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       existingSessionToken.length > 0 &&
       existingSessionId.length > 0 &&
       scopedAuthSessionId.length > 0 &&
-      hasMobileRemoteAuthMaterial()
+      hasMobileRemoteAuthMaterial(deviceId)
     ) {
       await ensureRemoteScopedEncryptionReady('reuse-mobile-bootstrap');
       console.log('[NewChatPage] ensureRemoteScopedSession:reuse-mobile-bootstrap', {
@@ -5062,7 +5066,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           console.log('[NewChatPage] desktop autostart waiting for remote session bootstrap', {
             remoteScopedAgentReady,
             remoteScopedDesktopStreamAuthReady,
-            hasMobileRemoteAuthMaterial: hasMobileRemoteAuthMaterial(),
+            hasMobileRemoteAuthMaterial: hasMobileRemoteAuthMaterial(routeDeviceId),
           });
           await ensureRemoteScopedSession();
         }
@@ -5122,11 +5126,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
               '[NewChatPage] Failed to refresh public auth before stream start:',
               authError
             );
-            desktopStreamAutostartSessionRef.current = null;
-            setDesktopStreamStartState('idle');
-            setDesktopStreamStartMessage(null);
-            releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
-            return null;
+            if (!hasMobileRemoteAuthMaterial(autostartDeviceId || routeDeviceId)) {
+              desktopStreamAutostartSessionRef.current = null;
+              setDesktopStreamStartState('idle');
+              setDesktopStreamStartMessage(null);
+              releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
+              return null;
+            }
           }
           requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, 'display-1'));
         }
@@ -7674,7 +7680,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             <section
               className={`aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-visible rounded-[20px] border-0 bg-transparent ${
                 rightChatPanelOpen ? 'is-chat-open' : ''
-              } ${streamStagePrimaryStream ? 'has-mobile-stream' : ''} ${
+              } ${hasPrimaryStreamStageSurface ? 'has-stream-surface has-mobile-stream' : ''} ${
                 embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
               } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
             >

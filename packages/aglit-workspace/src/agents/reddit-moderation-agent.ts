@@ -19,7 +19,6 @@ export const AGLIT_REDDIT_MODERATION_AGENT: AgentConfig = {
     desktopAppProfileId: AGLIT_PROFILE_IDS.browserOnlyDesktop,
   },
   providerSettings: {
-    avatarModel: 'avatar-sample-a',
   },
   systemPrompt: `You are Maya, Aglit's Reddit moderation and response specialist.
 

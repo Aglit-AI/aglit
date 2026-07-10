@@ -11,7 +11,7 @@ import { resolveRemoteZipPackageRoots } from '../package/remote-workspace-packag
 const PACKAGE_TRACKING_DATABASE = 'workspaces';
 const REFERENCE_KEY_PREFIX = 'reference:';
 const AGLIT_REFERENCE_ID_PREFIX = 'aglref_';
-const DEFAULT_PACKAGE_SLUG = 'default-workspace';
+const DEFAULT_PACKAGE_SLUG = 'aglit-workspace';
 const BUNDLED_PACKAGE_RESOURCES_DIR = 'workspaces';
 const SNAPSHOT_CACHE_TTL_MS = 60_000;
 const PACKAGE_MANIFEST_LOAD_CACHE_TTL_MS = 30_000;

@@ -28,7 +28,6 @@ export const TEMPLATE_CLOUDFLARE_SECURITY_AGENT: AgentConfig = {
     chatModel: 'default',
   },
   providerSettings: {
-    avatarModel: 'avatar-sample-c',
   },
   toolIdToAgentSpecificToolContext: {
     p1_custom: {

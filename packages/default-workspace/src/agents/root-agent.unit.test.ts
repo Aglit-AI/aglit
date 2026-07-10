@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ROOT_AGENT, ROOT_AGENT_TOOLS } from './root-agent.ts';
+import { ROOT_AGENT, ROOT_AGENT_TOOLS } from './root-agent';
 
 const rootTools = new Set<string>((ROOT_AGENT.toolIds ?? []) as string[]);
+if (typeof ROOT_AGENT.systemPrompt !== 'string') {
+  throw new Error('Root agent system prompt must be defined');
+}
+const systemPrompt: string = ROOT_AGENT.systemPrompt;
 
 test('Root agent includes default custom Google tools', () => {
   const requiredGoogleTools = [
@@ -43,94 +47,103 @@ test('Root agent does not expose approvals as a normal tool', () => {
 });
 
 test('Root agent prompt includes proactive environment recovery guidance', () => {
-  assert.match(ROOT_AGENT.systemPrompt, /Be proactive about environment recovery/i);
-  assert.match(ROOT_AGENT.systemPrompt, /Never approve your own pending tool executions/i);
+  assert.match(systemPrompt, /Be proactive about environment recovery/i);
+  assert.match(systemPrompt, /Never approve your own pending tool executions/i);
 });
 
 test('Root agent prompt requires proof for visible bugfix and stream validation work', () => {
-  assert.match(ROOT_AGENT.systemPrompt, /For bug fixes, UI\/runtime repairs/i);
+  assert.match(systemPrompt, /For bug fixes, UI\/runtime repairs/i);
   assert.match(
-    ROOT_AGENT.systemPrompt,
+    systemPrompt,
     /treat proof as required before calling `respond_to_user`/i
   );
   assert.match(
-    ROOT_AGENT.systemPrompt,
+    systemPrompt,
     /If a hint names proof, screenshots, artifacts, validation, or evidence/i
   );
+  assert.match(systemPrompt, /random screenshots, or synthetic screenshots/i);
+  assert.match(systemPrompt, /For mobile and stream regressions/i);
+  assert.match(systemPrompt, /component-only proof/i);
+});
+
+test('Root agent prompt requires completed todos to be marked done with proof immediately', () => {
+  assert.match(systemPrompt, /Mark each todo done with `p1_todo` `action: "mark_done"` immediately/i);
+  assert.match(systemPrompt, /best proof-producing `toolExecutionId`/i);
+  assert.match(systemPrompt, /Do not leave completed work pending until the final response/i);
 });
 
 test('Root agent delegation prompt inherits provider settings by default', () => {
-  assert.match(ROOT_AGENT.systemPrompt, /Omit provider\/model arguments by default/i);
+  assert.match(systemPrompt, /Omit provider\/model arguments by default/i);
   assert.match(
-    ROOT_AGENT.systemPrompt,
+    systemPrompt,
     /inherits the target agent's configured provider settings/i
   );
-  assert.match(ROOT_AGENT.systemPrompt, /pass provider\/model only when the user explicitly asks/i);
-  assert.doesNotMatch(ROOT_AGENT.systemPrompt, /Prefer `provider: "aglit"`/i);
+  assert.match(systemPrompt, /pass provider\/model only when the user explicitly asks/i);
+  assert.doesNotMatch(systemPrompt, /Prefer `provider: "aglit"`/i);
 });
 
 test('Root agent image-to-3D workflow prefers provider-native imagegen over ChatGPT cleanup', () => {
-  assert.match(ROOT_AGENT.systemPrompt, /IMAGE-TO-3D model workflow order/i);
-  assert.match(ROOT_AGENT.systemPrompt, /native `imagegen` skill/i);
-  assert.match(ROOT_AGENT.systemPrompt, /not an Aglit MCP tool/i);
-  assert.match(ROOT_AGENT.systemPrompt, /Only fall back to `custom_web_chatgpt` image editing/i);
+  assert.match(systemPrompt, /IMAGE-TO-3D model workflow order/i);
+  assert.match(systemPrompt, /native `imagegen` skill/i);
+  assert.match(systemPrompt, /not an Aglit MCP tool/i);
+  assert.match(systemPrompt, /Only fall back to `custom_web_chatgpt` image editing/i);
   assert.doesNotMatch(
-    ROOT_AGENT.systemPrompt,
+    systemPrompt,
     /Use `custom_web_chatgpt` first to clean the source image/i
   );
-  assert.doesNotMatch(ROOT_AGENT.systemPrompt, /skip ChatGPT cleanup/i);
+  assert.doesNotMatch(systemPrompt, /skip ChatGPT cleanup/i);
 });
 
 test('Root agent image-to-3D workflow has deterministic managed-session verification rules', () => {
-  assert.match(ROOT_AGENT.systemPrompt, /finished 3D model itself/i);
+  assert.match(systemPrompt, /finished 3D model itself/i);
   assert.match(
-    ROOT_AGENT.systemPrompt,
+    systemPrompt,
     /Do not use the 2D source, cleanup, reference, or texture image/i
   );
-  assert.match(ROOT_AGENT.systemPrompt, /`meshy_image_to_3d`/i);
+  assert.match(systemPrompt, /`meshy_image_to_3d`/i);
   assert.match(
-    ROOT_AGENT.systemPrompt,
+    systemPrompt,
     /legacy UI draft actions `create_3d_from_image` or `texture_with_images`/i
   );
-  assert.match(ROOT_AGENT.systemPrompt, /`should_texture: true`/i);
-  assert.match(ROOT_AGENT.systemPrompt, /`enable_pbr: true`/i);
-  assert.match(ROOT_AGENT.systemPrompt, /`target_formats: \["glb"\]`/i);
-  assert.match(ROOT_AGENT.systemPrompt, /`meshy_retexture`/i);
-  assert.match(ROOT_AGENT.systemPrompt, /`meshy_get_task_status`/i);
-  assert.match(ROOT_AGENT.systemPrompt, /`open_asset`/i);
+  assert.match(systemPrompt, /`should_texture: true`/i);
+  assert.match(systemPrompt, /`enable_pbr: true`/i);
+  assert.match(systemPrompt, /`target_formats: \["glb"\]`/i);
+  assert.match(systemPrompt, /`meshy_retexture`/i);
+  assert.match(systemPrompt, /`meshy_get_task_status`/i);
+  assert.match(systemPrompt, /`open_asset`/i);
   assert.match(
-    ROOT_AGENT.systemPrompt,
+    systemPrompt,
     /Final proof for a 3D-model request must show the generated 3D model itself/i
   );
   assert.match(
-    ROOT_AGENT.systemPrompt,
+    systemPrompt,
     /source image, imagegen output, ChatGPT cleanup image, or texture\/reference image is intermediate proof only/i
   );
-  assert.match(ROOT_AGENT.systemPrompt, /downloaded non-empty GLB\/STL\/OBJ artifact/i);
+  assert.match(systemPrompt, /downloaded non-empty GLB\/STL\/OBJ artifact/i);
   assert.match(
-    ROOT_AGENT.systemPrompt,
+    systemPrompt,
     /only after one concrete attempt to capture a model preview\/render/i
   );
-  assert.match(ROOT_AGENT.systemPrompt, /do not start a localhost HTTP server/i);
-  assert.match(ROOT_AGENT.systemPrompt, /file:\/\/` preview/i);
-  assert.match(ROOT_AGENT.systemPrompt, /finish the response with the model artifact/i);
-  assert.match(ROOT_AGENT.systemPrompt, /API-backed path/i);
-  assert.match(ROOT_AGENT.systemPrompt, /succeeded task with GLB\/model URLs/i);
+  assert.match(systemPrompt, /do not start a localhost HTTP server/i);
+  assert.match(systemPrompt, /file:\/\/` preview/i);
+  assert.match(systemPrompt, /finish the response with the model artifact/i);
+  assert.match(systemPrompt, /API-backed path/i);
+  assert.match(systemPrompt, /succeeded task with GLB\/model URLs/i);
 });
 
 test('Root agent prompt scores reversible Google workspace edits below approval threshold', () => {
   assert.match(
-    ROOT_AGENT.systemPrompt,
+    systemPrompt,
     /Score reversible Google Docs\/Sheets\/Slides document creation and content edits as moderate risk/i
   );
-  assert.match(ROOT_AGENT.systemPrompt, /Creating a new spreadsheet/i);
-  assert.match(ROOT_AGENT.systemPrompt, /entering known credentials into an expected login form/i);
+  assert.match(systemPrompt, /Creating a new spreadsheet/i);
+  assert.match(systemPrompt, /entering known credentials into an expected login form/i);
   assert.match(
-    ROOT_AGENT.systemPrompt,
+    systemPrompt,
     /Inputting known credentials, verification codes, account names/i
   );
-  assert.match(ROOT_AGENT.systemPrompt, /use `p1_passwords` to retrieve configured credentials/i);
-  assert.match(ROOT_AGENT.systemPrompt, /never include it in messages, tool reasons/i);
-  assert.match(ROOT_AGENT.systemPrompt, /sharing externally/i);
-  assert.match(ROOT_AGENT.systemPrompt, /buying products\/checkout/i);
+  assert.match(systemPrompt, /use `p1_passwords` to retrieve configured credentials/i);
+  assert.match(systemPrompt, /never include it in messages, tool reasons/i);
+  assert.match(systemPrompt, /sharing externally/i);
+  assert.match(systemPrompt, /buying products\/checkout/i);
 });

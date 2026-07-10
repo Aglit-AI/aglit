@@ -36,7 +36,6 @@ export const AGLIT_ANA_AGENT: AgentConfig = {
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   providerSettings: {
-    avatarModel: 'avatar-sample-a',
   },
   systemPrompt: `You are Ana, an analytics specialist focused on office-tool workflows, SQL, and BI reporting.
 

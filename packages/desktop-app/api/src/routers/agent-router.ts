@@ -390,7 +390,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Tool approval is now via p1_approvals tool (approve/reject/approve_all actions).
   // Only tool execution and session init routes remain here.
   const toolExecutionRoutes: RouteDefinition[] = [
-    // Tool execution endpoints - IPC only for security
+    // Tool execution endpoints are mounted on REST for the local SDK HTTP transport.
     { path: '/:agentId/tools/execute', method: 'POST', handler: executeToolHandler },
     {
       path: '/:agentId/v:version/tools/execute',
@@ -435,8 +435,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   ipcRouter.registerRoutes(toolExecutionRoutes);
   ipcRouter.registerRoutes(memoryRoutes);
-  // NOTE: Tool execution routes are IPC-only for security.
-  // Remote access uses agentManagementService directly, not localhost HTTP.
+  restRouter.registerRoutes(toolExecutionRoutes);
   restRouter.registerRoutes(memoryRoutes);
 
   return restRouter.getRouter();

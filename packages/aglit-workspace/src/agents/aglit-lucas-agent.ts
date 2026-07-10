@@ -14,7 +14,6 @@ export const AGLIT_LUCAS_AGENT: AgentConfig = {
   toolIds: LUCAS_TOOL_IDS,
   baseAgentId: ROOT_AGENT_ID,
   providerSettings: {
-    avatarModel: 'avatar-sample-c',
     chatProvider: 'aglit',
     visionProvider: 'aglit',
   },

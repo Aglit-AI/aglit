@@ -39,7 +39,8 @@ import { UserOAuthRouter } from './user-oauth-router';
 
 const PACKAGE_TRACKING_DATABASE = 'workspaces';
 const REFERENCE_KEY_PREFIX = 'reference:';
-const DEFAULT_PACKAGE_SLUG = 'default-workspace';
+const DEFAULT_PACKAGE_SLUG = 'aglit-workspace';
+const LEGACY_DEFAULT_PACKAGE_SLUG = 'default-workspace';
 const AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX = 'aglit_reference';
 const AGLIT_COMPANY_DOMAIN = 'aglit.ai';
 const AGLIT_COMPANY_NAME = 'Aglit AI';
@@ -1272,7 +1273,7 @@ async function resolvePackageRoots(
     candidates.push(process.env.AGLIT_WORKSPACE_PACKAGE_PATH);
   }
 
-  candidates.push(path.join(process.cwd(), 'packages', 'default-workspace'));
+  candidates.push(path.join(process.cwd(), 'packages', DEFAULT_PACKAGE_SLUG));
 
   for (const candidate of candidates) {
     const resolved = await resolvePackageRootsFromCandidate(candidate);
@@ -1301,7 +1302,7 @@ async function resolvePackageRootsFromPackageSource(
     return null;
   }
 
-  if (packageName === 'default-workspace') {
+  if (packageName === DEFAULT_PACKAGE_SLUG || packageName === LEGACY_DEFAULT_PACKAGE_SLUG) {
     return resolvePackageRoots();
   }
 
@@ -3590,7 +3591,9 @@ function isInternalAglitPackageSource(
   return (
     isInternalAglitCompanyId(companyId) ||
     normalizedSlug === DEFAULT_PACKAGE_SLUG ||
-    normalizedSource === `package:@aglit-ai/${DEFAULT_PACKAGE_SLUG}`
+    normalizedSlug === LEGACY_DEFAULT_PACKAGE_SLUG ||
+    normalizedSource === `package:@aglit-ai/${DEFAULT_PACKAGE_SLUG}` ||
+    normalizedSource === `package:@aglit-ai/${LEGACY_DEFAULT_PACKAGE_SLUG}`
   );
 }
 
@@ -6656,7 +6659,7 @@ export function createWorkspaceRouter(
               success: true,
               available: false,
               reason:
-                'Could not locate local default workspace defaults. Build packages/default-workspace or set packagePath.',
+                'Could not locate local Aglit workspace defaults. Build packages/aglit-workspace or set packagePath.',
             });
             return;
           }
@@ -7023,7 +7026,7 @@ export function createWorkspaceRouter(
           res.status(404).json({
             success: false,
             error:
-              'Could not locate local default workspace defaults. Build packages/default-workspace or provide packagePath.',
+              'Could not locate local Aglit workspace defaults. Build packages/aglit-workspace or provide packagePath.',
           });
           return;
         }
@@ -7321,7 +7324,7 @@ export function createWorkspaceRouter(
           res.status(404).json({
             success: false,
             error:
-              'Could not locate local default workspace defaults. Build packages/default-workspace or provide packagePath.',
+              'Could not locate local Aglit workspace defaults. Build packages/aglit-workspace or provide packagePath.',
           });
           return;
         }

@@ -22,7 +22,6 @@ export const AGLIT_GILFOYLE_AGENT: AgentConfig = {
   toolIds: GILFOYLE_TOOL_IDS,
   startDirectory: '~/Projects/aglit-ai',
   providerSettings: {
-    avatarModel: 'avatar-sample-c',
     chatProvider: 'aglit',
     visionProvider: 'aglit',
   },

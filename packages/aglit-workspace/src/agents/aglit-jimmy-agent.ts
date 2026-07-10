@@ -18,7 +18,6 @@ export const AGLIT_JIMMY_AGENT: AgentConfig = {
   categories: ['Aglit', 'Business Ops', 'Operations'],
   toolIds: JIMMY_TOOL_IDS,
   providerSettings: {
-    avatarModel: 'avatar-sample-a',
     chatProvider: 'aglit',
     visionProvider: 'aglit',
   },

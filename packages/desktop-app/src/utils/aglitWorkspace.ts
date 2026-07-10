@@ -458,12 +458,6 @@ const buildExpectedWorkspaceAgentOriginalIds = (
     expected.add(primaryAssistantAgentId);
   }
 
-  const slug = workspace.slug?.trim();
-  if (slug) {
-    expected.add(normalizeAgentIdentity(`${slug}-myra-agent`));
-    expected.add(normalizeAgentIdentity(`${slug}-gizmo-agent`));
-  }
-
   return Array.from(expected).filter(Boolean);
 };
 

@@ -44,14 +44,6 @@ function run(): void {
   );
   assert(redditAgent.name === 'Maya', 'Template Reddit agent should use human name Maya.');
   assert(
-    cloudflareAgent.providerSettings?.avatarModel === 'avatar-sample-c',
-    'Template Cloudflare agent should use a default VRM avatar.'
-  );
-  assert(
-    redditAgent.providerSettings?.avatarModel === 'avatar-sample-a',
-    'Template Reddit agent should use a default VRM avatar.'
-  );
-  assert(
     cloudflareAgent.securityConfig?.browserProfileId === TEMPLATE_PROFILE_IDS.cloudflareBrowser,
     'Template Cloudflare agent should use cloudflare browser profile.'
   );

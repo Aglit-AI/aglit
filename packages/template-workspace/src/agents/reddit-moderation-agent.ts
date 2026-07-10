@@ -27,7 +27,6 @@ export const TEMPLATE_REDDIT_MODERATION_AGENT: AgentConfig = {
     chatModel: 'default',
   },
   providerSettings: {
-    avatarModel: 'avatar-sample-a',
   },
   toolIdToAgentSpecificToolContext: {
     p1_custom: {

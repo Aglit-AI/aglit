@@ -252,6 +252,19 @@ describe('TaskService email trigger runtime state', () => {
     ]);
   });
 
+  it('preserves requested active status when creating a task with the default sequence', async () => {
+    const task = await taskService.createTask({
+      name: 'Fix mobile employee switch remote-session decrypt state',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+
+    expect(task.status).toBe('active');
+
+    const persisted = await taskService.getTask(task.id);
+    expect(persisted?.status).toBe('active');
+  });
+
   it('does not infer the default placeholder prompt as a task title', () => {
     expect(
       (taskService as any).buildChatTaskTitleFromMessage(

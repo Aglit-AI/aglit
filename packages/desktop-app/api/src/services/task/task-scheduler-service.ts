@@ -2590,6 +2590,7 @@ export class TaskSchedulerService {
       ((Number.isFinite(persistedTaskNextRunAt) && persistedTaskNextRunAt <= startedAt.getTime()) ||
         (Number.isFinite(taskNextRunAt) && taskNextRunAt <= startedAt.getTime()));
     const latestRunNodeSessionId = this.getTaskRunNodeSessionId(latestRun);
+    const newTaskSessionId = `task-${task.id}-${runId}`;
     const taskSessionId =
       (shouldPreferLatestRunSession ? latestRunNodeSessionId : null) ??
       (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(persistedTask)) ??
@@ -2597,7 +2598,7 @@ export class TaskSchedulerService {
       (shouldUseFreshRunSession || shouldPreferLatestRunSession
         ? null
         : this.getTaskRunResumeSessionId(latestRun)) ??
-      runId;
+      (shouldUseFreshRunSession ? runId : newTaskSessionId);
     appendTaskSchedulerDebugLog('task.session.resolve', {
       taskId: task.id,
       ticketId: (task as Record<string, unknown>).ticketId ?? null,
@@ -2695,8 +2696,8 @@ export class TaskSchedulerService {
       return false;
     }
     return (
-      coerceOptionalString(args.create_session_id) !== null ||
-      coerceOptionalString(args.createSessionId) !== null
+      coerceOptionalString(args.create_session_id) !== undefined ||
+      coerceOptionalString(args.createSessionId) !== undefined
     );
   }
 
@@ -2755,7 +2756,9 @@ export class TaskSchedulerService {
       text.includes('marked stale after runtime recovery') ||
       text.includes('process was dead') ||
       text.includes('stopped unexpectedly') ||
-      text.includes('ended before reaching respond_to_user')
+      text.includes('ended before reaching respond_to_user') ||
+      text.includes('still has unresolved todos after automatic resume') ||
+      text.includes('task todos are still unresolved')
     );
   }
 
@@ -2788,6 +2791,9 @@ export class TaskSchedulerService {
 
     let consecutiveFailures =
       currentFailure && this.isAutomaticRetryFailure(currentFailure) ? 1 : 0;
+    if (consecutiveFailures >= maxRetries) {
+      return { hold: true, reason: 'retry_limit' };
+    }
     try {
       const runs = await this.taskService.listTaskRuns(task.id);
       for (const run of runs) {
@@ -3742,11 +3748,13 @@ export class TaskSchedulerService {
       !shouldContinueUnresolvedTodosTask &&
       timeTrigger?.frequency === 'once' &&
       timeTrigger.runOnNextAvailability === true;
-    const retryHold = shouldRetryFailedOnceTask
+    const retryHold = shouldContinueUnresolvedTodosTask || shouldRetryFailedOnceTask
       ? await this.shouldHoldAutomaticTaskRetry(task, recordedRun)
       : { hold: false as const };
     const next = shouldContinueUnresolvedTodosTask
-      ? new Date(Date.now() + DEFAULT_TASK_UNRESOLVED_TODOS_CONTINUATION_DELAY_MS)
+      ? retryHold.hold
+        ? null
+        : new Date(Date.now() + DEFAULT_TASK_UNRESOLVED_TODOS_CONTINUATION_DELAY_MS)
       : shouldRetryFailedOnceTask
       ? retryHold.hold
         ? null

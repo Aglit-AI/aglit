@@ -10,7 +10,7 @@ import {
 } from '../../../../workspace/workspace-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
-const DEFAULT_PACKAGE_SLUG = 'default-workspace';
+const DEFAULT_PACKAGE_SLUG = 'aglit-workspace';
 const WORKSPACE_TASK_SOURCE_PREFIX = 'workspace:';
 
 const trimToUndefined = (value: unknown): string | undefined => {
@@ -99,6 +99,7 @@ const readSessionWorkspaceId = async (
 export type ResolvedWorkspaceScope = {
   workspaceId?: string;
   defaultWorkspaceId?: string;
+  workspaceIdSource?: 'explicit' | 'session' | 'default';
 };
 
 export type WorkspaceScopedArgs = {
@@ -116,6 +117,7 @@ export const resolveWorkspaceScope = async (
     return {
       workspaceId: explicitWorkspaceId,
       defaultWorkspaceId: explicitWorkspaceId,
+      workspaceIdSource: 'explicit',
     };
   }
 
@@ -128,6 +130,7 @@ export const resolveWorkspaceScope = async (
   return {
     workspaceId: sessionWorkspaceId || defaultWorkspaceId,
     defaultWorkspaceId,
+    workspaceIdSource: sessionWorkspaceId ? 'session' : defaultWorkspaceId ? 'default' : undefined,
   };
 };
 

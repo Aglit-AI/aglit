@@ -20,7 +20,6 @@ export const AGLIT_DWIGHT_AGENT: AgentConfig = {
   categories: ['Aglit', 'Sales', 'Customer'],
   toolIds: DWIGHT_TOOL_IDS,
   providerSettings: {
-    avatarModel: 'avatar-sample-b',
     chatProvider: 'aglit',
     visionProvider: 'aglit',
   },
