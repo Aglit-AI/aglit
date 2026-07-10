@@ -2943,9 +2943,17 @@ export const useWebRtcLiveStreamInteractions = ({
         deltaY: event.deltaY,
         x: scrollOrigin?.x,
         y: scrollOrigin?.y,
+        coordinateSystem,
       });
     },
-    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints, updateZoom]
+    [
+      convertToVideoCoordinates,
+      interaction,
+      interaction.isReady,
+      isInteractive,
+      resolveInteractionPoints,
+      updateZoom,
+    ]
   );
 
   const handleTouchStart = useCallback(

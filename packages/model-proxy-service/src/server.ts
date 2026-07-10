@@ -3133,6 +3133,7 @@ const handleCodexResponsesRequest = async (
 const handleCodexModelsRequest = (res: ServerResponse) => {
   const modelIds = [
     'codex',
+    'gpt-5.6',
     'gpt-5.5',
     'gpt-5.4',
     'gpt-5.3-codex',

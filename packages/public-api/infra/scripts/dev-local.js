@@ -91,7 +91,10 @@ const LOCAL_DESKTOP_RUNTIME_PORT = Number.parseInt(
   10
 );
 const LOCAL_REMOTE_ACCESS_PORT = Number.parseInt(
-  process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT || '49118',
+  process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT ||
+    process.env.REMOTE_ACCESS_SERVER_PORT ||
+    process.env.VITE_REMOTE_ACCESS_SERVER_PORT ||
+    '49118',
   10
 );
 const LOCAL_DEV_BIND_HOST =
@@ -1871,44 +1874,20 @@ function startLocalSubdomainHostProxy() {
   });
 }
 
-function deployDefaultWorkspace() {
+function deployBundledWorkspaceDefaults() {
   if (isProdMode) {
-    // Skip in production mode - don't overwrite production data
     return;
   }
   if (process.env.AGLIT_SKIP_DEFAULT_WORKSPACE_DEPLOY === '1') {
     console.log(
-      `${YELLOW}Skipping default-workspace deploy (AGLIT_SKIP_DEFAULT_WORKSPACE_DEPLOY=1).${RESET}`
+      `${YELLOW}Skipping bundled workspace defaults seed (AGLIT_SKIP_DEFAULT_WORKSPACE_DEPLOY=1).${RESET}`
     );
     return;
   }
 
-  console.log(`${GREEN}Deploying default-workspace to local KV...${RESET}`);
-  const defaultWorkspaceDir = path.resolve(__dirname, '..', '..', '..', 'default-workspace');
-  const child =
-    process.platform === 'win32'
-      ? spawn('cmd.exe', ['/c', 'pnpm run build && pnpm run deploy:dev'], {
-          cwd: defaultWorkspaceDir,
-          env: process.env,
-        })
-      : spawn('sh', ['-lc', 'pnpm run build && pnpm run deploy:dev'], {
-          cwd: defaultWorkspaceDir,
-          env: process.env,
-        });
-
-  prefixOutput('default-workspace', CYAN, child.stdout);
-  prefixOutput('default-workspace', CYAN, child.stderr);
-
-  child.on('close', code => {
-    if (code === 0) {
-      console.log(`${GREEN}✓ Default-workspace deployed to local KV${RESET}`);
-      return;
-    }
-    console.log(
-      `${YELLOW}Warning: Failed to deploy default-workspace (exit ${code ?? 'unknown'})${RESET}`
-    );
-    console.log(`${YELLOW}Run 'pnpm run deploy' in packages/default-workspace manually${RESET}`);
-  });
+  console.log(
+    `${GREEN}Bundled workspace defaults are code-exported; skipping legacy local KV workspace seed.${RESET}`
+  );
 }
 
 async function main() {
@@ -1952,7 +1931,7 @@ async function main() {
   const localSubdomainHostProxy = await startLocalSubdomainHostProxy();
   if (!isProdMode) {
     console.log('');
-    deployDefaultWorkspace();
+    deployBundledWorkspaceDefaults();
     console.log('');
   }
 

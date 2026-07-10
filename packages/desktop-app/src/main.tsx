@@ -22,7 +22,6 @@ import { clearRemoteRuntimeWindowState, isRemoteRuntimeScoped } from './config/r
 // Initialize i18n before rendering - must be imported early
 import i18n from './i18n';
 import './index.css';
-import { AvatarTestPage } from './pages/AvatarTestPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import type { View } from './stores/pageStore';
 import { useThemeStore } from './stores/themeStore';
@@ -106,8 +105,6 @@ if (!isRemotePageMode && !shouldTreatAsRemoteChat && !isTwoFactorMode) {
     }
   }
 }
-const isAvatarTestMode = window.location.pathname === '/avatar-test';
-
 const resolveInitialLocalView = (pathname: string): View | undefined => {
   switch (pathname) {
     case '/home':
@@ -136,7 +133,7 @@ const resolveInitialLocalView = (pathname: string): View | undefined => {
 };
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
-const MIN_STARTUP_SCREEN_MS = isRemotePageMode || isAvatarTestMode ? 0 : 5000;
+const MIN_STARTUP_SCREEN_MS = isRemotePageMode ? 0 : 5000;
 const splashShownAt = performance.now();
 const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
 
@@ -178,11 +175,7 @@ const scheduleInitialSplashHide = () => {
 };
 
 const scheduleDependencyStatusMessage = () => {
-  if (
-    isRemotePageMode ||
-    isAvatarTestMode ||
-    MIN_STARTUP_SCREEN_MS <= 0
-  ) {
+  if (isRemotePageMode || MIN_STARTUP_SCREEN_MS <= 0) {
     return;
   }
 
@@ -251,8 +244,6 @@ root.render(
       </BrowserRouter>
     ) : isRemotePageMode ? (
       <App remoteScoped />
-    ) : isAvatarTestMode ? (
-      <AvatarTestPage />
     ) : (
       <>
         <WakeWordSummonListener />
@@ -271,7 +262,7 @@ if (typeof window !== 'undefined') {
 // For remote chat, RemoteChatPage now controls when splash hides so there is no
 // handoff to a second loading surface. Desktop app still hides after APIs load.
 scheduleDependencyStatusMessage();
-if (isRemotePageMode || isAvatarTestMode) {
+if (isRemotePageMode) {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();

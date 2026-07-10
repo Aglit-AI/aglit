@@ -2,6 +2,7 @@ import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualS
 import { shouldUseEmbeddedDesktopFullscreenActivation } from './embeddedDesktopStreamActivation';
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 import { shouldShowWebRtcFallbackFrame } from './webRtcLiveStreamRenderState';
+import { shouldRenderLocalCursorOverlay } from './localCursorOverlay';
 import {
   resolveContainedDesktopSurfaceSize,
   resolveStableDesktopSurfaceAspectRatio,
@@ -163,14 +164,14 @@ describe('getLatestVisualFramePath', () => {
 });
 
 describe('shouldShowWebRtcFallbackFrame', () => {
-  it('does not flash the last frame while a connected WebRTC track is waiting to decode', () => {
+  it('keeps the last frame visible while a connected WebRTC track is waiting to decode', () => {
     expect(
       shouldShowWebRtcFallbackFrame({
         latestFramePath: 'frame-latest.webp',
         hasConnectedRemoteVideoTrack: true,
         hasRenderableVideo: false,
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it('keeps the last frame visible after WebRTC disconnects', () => {
@@ -191,5 +192,38 @@ describe('shouldShowWebRtcFallbackFrame', () => {
         hasRenderableVideo: true,
       })
     ).toBe(false);
+  });
+});
+
+describe('shouldRenderLocalCursorOverlay', () => {
+  const baseCursor = {
+    visible: true,
+    x: 20,
+    y: 24,
+    pressed: false,
+    pulseKey: 0,
+    cursorShape: 'default' as const,
+    source: 'mouse' as const,
+  };
+
+  it('does not render host cursors in the local overlay', () => {
+    expect(
+      shouldRenderLocalCursorOverlay({ ...baseCursor, source: 'host' }, true)
+    ).toBe(false);
+  });
+
+  it('suppresses passive text cursors over desktop streams', () => {
+    expect(
+      shouldRenderLocalCursorOverlay({ ...baseCursor, cursorShape: 'text' }, true)
+    ).toBe(false);
+  });
+
+  it('keeps an active pressed text cursor visible during direct interaction', () => {
+    expect(
+      shouldRenderLocalCursorOverlay(
+        { ...baseCursor, cursorShape: 'text', pressed: true },
+        true
+      )
+    ).toBe(true);
   });
 });

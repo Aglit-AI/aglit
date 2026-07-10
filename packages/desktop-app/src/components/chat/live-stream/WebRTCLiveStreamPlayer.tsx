@@ -23,11 +23,12 @@ import {
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
-import { GripVertical, Loader2, Maximize, Minimize } from 'lucide-react';
+import { Loader2, Maximize, Minimize } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { shouldUseEmbeddedDesktopFullscreenActivation } from './embeddedDesktopStreamActivation';
+import { shouldRenderLocalCursorOverlay } from './localCursorOverlay';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import type { VisualStreamType } from './useVisualStreamInteraction';
@@ -444,17 +445,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const mobileClient = detectMobileEmbed();
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
   const useStableDesktopMediaSurface = streamType === 'desktop' && !isPreview;
-  const nativeCursor = isInteractive ? getNativeCursorForOverlay(localCursorOverlay) : undefined;
-  const hasSyntheticCursorPosition = Boolean(
-    localCursorOverlay?.pressed ||
-      (typeof localCursorOverlay?.x === 'number' && localCursorOverlay.x !== 0) ||
-      (typeof localCursorOverlay?.y === 'number' && localCursorOverlay.y !== 0)
+  const nativeCursor = getNativeCursorForOverlay(localCursorOverlay);
+  const shouldRenderSyntheticCursorOverlay = shouldRenderLocalCursorOverlay(
+    localCursorOverlay,
+    isInteractive
   );
-  const shouldRenderSyntheticCursorOverlay =
-    isInteractive &&
-    localCursorOverlay?.visible &&
-    localCursorOverlay.source !== 'host' &&
-    hasSyntheticCursorPosition;
   const streamSessionId = stream.sessionId;
   const streamStreamId = stream.streamId;
   const streamDisplayId =
@@ -473,15 +468,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number } | null>(() =>
     typeof window === 'undefined' ? null : { width: window.innerWidth, height: window.innerHeight }
   );
-  const [actionRailOffset, setActionRailOffset] = useState({ x: 0, y: 0 });
   const [desktopStreamPeerCount, setDesktopStreamPeerCount] = useState(0);
-  const actionRailDragRef = useRef<{
-    pointerId: number;
-    startClientX: number;
-    startClientY: number;
-    startOffsetX: number;
-    startOffsetY: number;
-  } | null>(null);
   const [webRtcVideoElement, setWebRtcVideoElement] = useState<HTMLVideoElement | null>(null);
   const playerRootRef = useRef<HTMLDivElement | null>(null);
   const surfaceViewportRef = useRef<HTMLDivElement | null>(null);
@@ -1061,9 +1048,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
   const hasLiveRemoteVideoTrack = hasLiveVideoTrack(webRtcRemoteStream);
   const hasConnectedRemoteVideoTrack = Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack;
-  const shouldRevealVideoSurface =
-    hasRenderableVideo ||
-    (mobileClient && streamType === 'desktop' && hasConnectedRemoteVideoTrack);
+  const shouldRevealVideoSurface = hasRenderableVideo;
   const prefersConnectedVideoSurface = shouldRevealVideoSurface;
 
   const { waitingForDecodedVideo, showStatusOverlay: shouldShowStatusOverlay } =
@@ -1175,22 +1160,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     </div>
   ) : null;
 
-  const handleActionRailDragPointerDown = useCallback(
-    (event: PointerEvent<HTMLButtonElement>) => {
-      event.preventDefault();
-      event.stopPropagation();
-      actionRailDragRef.current = {
-        pointerId: event.pointerId,
-        startClientX: event.clientX,
-        startClientY: event.clientY,
-        startOffsetX: actionRailOffset.x,
-        startOffsetY: actionRailOffset.y,
-      };
-      event.currentTarget.setPointerCapture(event.pointerId);
-    },
-    [actionRailOffset.x, actionRailOffset.y]
-  );
-
   const activateEmbeddedDesktopFullscreen = useCallback(
     (event: PointerEvent<HTMLDivElement> | MouseEvent<HTMLDivElement>) => {
       if (!shouldUseEmbeddedDesktopFullscreenMode) {
@@ -1234,39 +1203,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     [activateEmbeddedDesktopFullscreen]
   );
 
-  const handleActionRailDragPointerMove = useCallback((event: PointerEvent<HTMLButtonElement>) => {
-    const drag = actionRailDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    const nextX = Math.max(
-      -280,
-      Math.min(96, drag.startOffsetX + event.clientX - drag.startClientX)
-    );
-    const nextY = Math.max(
-      -160,
-      Math.min(220, drag.startOffsetY + event.clientY - drag.startClientY)
-    );
-    setActionRailOffset({ x: nextX, y: nextY });
-  }, []);
-
-  const handleActionRailDragPointerUp = useCallback((event: PointerEvent<HTMLButtonElement>) => {
-    const drag = actionRailDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    actionRailDragRef.current = null;
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // Pointer capture may already be released by the browser.
-    }
-  }, []);
-
   const floatingDesktopControls = useMemo(() => {
     if (!showControls || isPreview) {
       return null;
@@ -1275,7 +1211,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (!controlsContent && !onBack) {
       return null;
     }
-    const useFixedControlRail = true;
     const dockPositionClassName = hideWindowChrome
       ? shouldUseTinyLandscapeStreamLayout
         ? 'right-4 top-[9rem]'
@@ -1348,13 +1283,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             data-dock-action="true"
             data-testid="webrtc-live-stream-action-rail"
             className={`pointer-events-none absolute z-[70] touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`}
-            style={
-              useFixedControlRail
-                ? undefined
-                : {
-                    transform: `translate(${actionRailOffset.x}px, ${actionRailOffset.y}px)`,
-                  }
-            }
             onPointerDown={stopControlEvent}
             onPointerUp={stopControlEvent}
             onClick={stopControlEvent}
@@ -1375,20 +1303,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 color: '#ffffff',
               }}
             >
-              {!useFixedControlRail ? (
-                <button
-                  type="button"
-                  className="mb-1 flex h-5 w-8 cursor-grab items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/70 active:cursor-grabbing"
-                  aria-label="Drag stream controls"
-                  title="Drag controls"
-                  onPointerDown={handleActionRailDragPointerDown}
-                  onPointerMove={handleActionRailDragPointerMove}
-                  onPointerUp={handleActionRailDragPointerUp}
-                  onPointerCancel={handleActionRailDragPointerUp}
-                >
-                  <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              ) : null}
               {controlsContent}
             </div>
           </div>
@@ -1401,14 +1315,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     onBack,
     floatingRightContent,
     rightContent,
-    actionRailOffset.x,
-    actionRailOffset.y,
     showControls,
     shouldUseTinyLandscapeStreamLayout,
     t,
-    handleActionRailDragPointerDown,
-    handleActionRailDragPointerMove,
-    handleActionRailDragPointerUp,
   ]);
 
   useEffect(() => {
@@ -1534,9 +1443,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ref={playerRootRef}
       data-testid="webrtc-live-stream-player"
       data-aglit-stream-type={streamType}
-      data-aglit-stream-fullscreen={
-        isFullscreenLike || shouldUseMobileDesktopFullBleed ? 'true' : undefined
-      }
+      data-aglit-stream-fullscreen={isFullscreenLike ? 'true' : undefined}
       data-aglit-stream-full-bleed={
         shouldUseEmbeddedDesktopFullscreenMode ||
         shouldUseMobileDesktopFullBleed ||
@@ -1599,7 +1506,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               : borderless
                 ? 'min-h-0 flex-1'
                 : 'min-h-[420px] flex-1'
-        } ${isInteractive ? 'cursor-none' : ''} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-transparent outline-none`}
+        } ${isInteractive ? 'cursor-none' : 'cursor-default'} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-transparent outline-none`}
         style={{
           ...(isFullscreenLike ? { height: '100dvh', minHeight: '100dvh', width: '100dvw' } : {}),
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
@@ -1616,7 +1523,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             : {}),
           ...(tinyLandscapeContentStyle ?? {}),
           ...(shouldUseTinyLandscapeStreamLayout ? { zIndex: 0 } : {}),
-          ...(nativeCursor && !isInteractive ? { cursor: nativeCursor } : {}),
+          ...(!isInteractive ? { cursor: nativeCursor ?? 'default' } : {}),
         }}
         onClick={onClick}
         onClickCapture={handleInteractiveClickCapture}
@@ -1684,7 +1591,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             </div>
           </div>
         ) : null}
-        {shouldRenderSyntheticCursorOverlay ? (
+        {shouldRenderSyntheticCursorOverlay && localCursorOverlay ? (
           <div
             className="pointer-events-none absolute left-0 top-0 z-[70]"
             style={{
@@ -1731,7 +1638,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             } ${streamSurfaceRadiusClass}`}
             style={{
               ...(isInteractive ? { touchAction: 'none' as const } : null),
-              ...(nativeCursor && !isInteractive ? { cursor: nativeCursor } : {}),
+              ...(!isInteractive ? { cursor: nativeCursor ?? 'default' } : {}),
               ...(useStableDesktopMediaSurface
                 ? stableDesktopSurfaceStyle
                 : mobileClient

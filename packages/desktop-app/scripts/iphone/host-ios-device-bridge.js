@@ -18,7 +18,8 @@ const { pipeline } = require('node:stream/promises');
 const { URL } = require('node:url');
 
 const DEFAULT_PORT = 51873;
-const bindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || '127.0.0.1';
+const configuredBindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || '127.0.0.1';
+let bindHost = configuredBindHost;
 const port = Number.parseInt(process.env.AGLIT_HOST_IOS_BRIDGE_PORT || `${DEFAULT_PORT}`, 10);
 const token = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
 const pymobiledevice3Bin =
@@ -89,9 +90,9 @@ const screenshotCacheByUdid = new Map();
 const screenshotRefreshByUdid = new Map();
 let metroProxyState = null;
 
-const isLoopbackBind = ['127.0.0.1', '::1', 'localhost'].includes(bindHost);
-const isTartHostOnlyBind = bindHost === '192.168.64.1';
-if (!isLoopbackBind && !isTartHostOnlyBind && !token) {
+const isLoopbackBind = host => ['127.0.0.1', '::1', 'localhost'].includes(host);
+const isTartHostOnlyBind = host => host === '192.168.64.1';
+if (!isLoopbackBind(bindHost) && !isTartHostOnlyBind(bindHost) && !token) {
   console.error(
     '[host-ios-device-bridge] Refusing to bind outside loopback without AGLIT_HOST_IOS_BRIDGE_TOKEN.'
   );
@@ -429,7 +430,7 @@ function getAdvertisableIPv4Address() {
       candidates.push(address);
     }
   }
-  const preferLinkLocal = process.env.AGLIT_IOS_METRO_PROXY_PREFER_LINK_LOCAL !== '0';
+  const preferLinkLocal = process.env.AGLIT_IOS_METRO_PROXY_PREFER_LINK_LOCAL === '1';
   return (
     process.env.AGLIT_IOS_METRO_PROXY_ADVERTISE_HOST ||
     (preferLinkLocal ? linkLocalCandidates[0] : null) ||
@@ -1448,6 +1449,11 @@ async function screenshot(payload) {
   if (!udid) {
     throw new Error('Missing udid');
   }
+  const requestedTimeoutMs = Number.parseInt(String(payload.timeoutMs || ''), 10);
+  const screenshotTimeoutMs =
+    Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0
+      ? requestedTimeoutMs
+      : SCREENSHOT_TIMEOUT_MS;
   const passwordProtected = await readDeviceKey(udid, 'PasswordProtected');
   if (String(passwordProtected).toLowerCase() === 'true') {
     return {
@@ -1485,7 +1491,7 @@ async function screenshot(payload) {
     : 'idevicescreenshot';
   if (commandExists(screenshotBin)) {
     const result = await run(screenshotBin, ['-u', udid, outputPath], {
-      timeoutMs: Math.min(SCREENSHOT_TIMEOUT_MS, 6000),
+      timeoutMs: Math.min(screenshotTimeoutMs, 30000),
     });
     attempts.push({
       backend: 'idevicescreenshot',
@@ -1500,7 +1506,7 @@ async function screenshot(payload) {
   if (hasPymobiledevice3()) {
     const coreDeviceResult = await runPymobiledevice3(
       ['developer', 'core-device', 'screen-capture', 'screenshot', '--tunnel', udid, outputPath],
-      { timeoutMs: Math.min(SCREENSHOT_TIMEOUT_MS, 5000) }
+      { timeoutMs: Math.min(screenshotTimeoutMs, 30000) }
     );
     attempts.push({
       backend: 'pymobiledevice3-core-device-screen-capture',
@@ -1515,7 +1521,7 @@ async function screenshot(payload) {
     const pmdResult = await runPymobiledevice3(
       ['developer', 'dvt', 'screenshot', outputPath, '--udid', udid],
       {
-        timeoutMs: SCREENSHOT_TIMEOUT_MS,
+        timeoutMs: screenshotTimeoutMs,
       }
     );
     attempts.push({
@@ -1532,7 +1538,7 @@ async function screenshot(payload) {
         action: 'screenshot',
         outputPath,
         authorizeXCTest: false,
-        timeoutMs: SCREENSHOT_TIMEOUT_MS,
+        timeoutMs: screenshotTimeoutMs,
       });
       attempts.push({
         backend: 'pymobiledevice3-wda-python-screenshot',
@@ -2273,6 +2279,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, {
         ok: true,
         bindHost,
+        configuredBindHost,
         port,
         capabilities: await getCapabilities(),
         devices: deviceList.devices,
@@ -2349,6 +2356,13 @@ server.on('listening', () => {
 server.on('error', error => {
   if (listenStarted || !['EADDRNOTAVAIL', 'EADDRINUSE'].includes(error?.code)) {
     throw error;
+  }
+  if (error.code === 'EADDRNOTAVAIL' && !isLoopbackBind(bindHost)) {
+    const previousBindHost = bindHost;
+    bindHost = '127.0.0.1';
+    console.warn(
+      `[host-ios-device-bridge] Bind host ${previousBindHost} is not assigned; falling back to http://${bindHost}:${port}.`
+    );
   }
   const retryMs = Math.max(LISTEN_RETRY_MS, 1000);
   console.warn(

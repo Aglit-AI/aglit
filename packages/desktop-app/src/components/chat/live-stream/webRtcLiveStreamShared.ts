@@ -154,9 +154,15 @@ export const hasWebRtcTurnIceServer = (iceServers: RTCIceServer[]): boolean =>
 
 export const createWebRtcPeerConnectionConfiguration = (
   iceServers: RTCIceServer[]
-): RTCConfiguration => ({
-  iceServers,
-});
+): RTCConfiguration => {
+  const config: RTCConfiguration = {
+    iceServers,
+  };
+  if (hasWebRtcTurnIceServer(iceServers)) {
+    config.iceTransportPolicy = 'relay';
+  }
+  return config;
+};
 
 const cloneIceServerWithUrl = (server: RTCIceServer, url: string): RTCIceServer => ({
   urls: url,

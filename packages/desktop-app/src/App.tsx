@@ -3,9 +3,7 @@ import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  AVATAR_MODELS,
   P1DesktopInput,
-  ROOT_AGENT_AVATAR_ID,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
   isBrowserHostedAppHostname,
@@ -25,7 +23,6 @@ import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
-import { preloadVRM } from './components/chat/voice';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
@@ -82,7 +79,6 @@ import { useSessionConversationStore } from './stores/sessionConversationStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
-import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
@@ -153,7 +149,6 @@ const DEPENDENCY_SPLASH_LABEL_KEYS: Record<string, TranslationKey> = {
   python: 'common.startup.dependencies.python',
   whisper: 'common.startup.dependencies.speechRecognition',
   vision: 'common.startup.dependencies.vision',
-  'kokoro-tts': 'common.startup.dependencies.voice',
 };
 
 const isAppDebugLoggingEnabled = (): boolean => {
@@ -2045,37 +2040,6 @@ function AppShell({
       }
     };
   }, [remoteScoped, t]);
-
-  // Preload root agent avatar model for faster smart summons UPL
-  // This runs on app startup with a delay to not compete with critical tasks
-  useEffect(() => {
-    const preloadRootAgentAvatar = async () => {
-      try {
-        // Find the root agent's avatar model
-        const rootAgentModel = AVATAR_MODELS.find(m => m.id === ROOT_AGENT_AVATAR_ID);
-        if (!rootAgentModel) {
-          console.warn('[App] Root agent avatar model not found:', ROOT_AGENT_AVATAR_ID);
-          return;
-        }
-
-        // Resolve the model path (handles dev vs production asset paths)
-        const modelPath = getAssetPath(rootAgentModel.path);
-        const success = await preloadVRM(modelPath);
-        if (!success) {
-          console.warn('[App] ⚠️ Root agent avatar model preload failed');
-        }
-      } catch (error) {
-        console.warn('[App] Failed to preload root agent avatar:', error);
-      }
-    };
-
-    // Delay preload to avoid competing with critical startup tasks.
-    const preloadTimer = setTimeout(preloadRootAgentAvatar, 5000);
-
-    return () => {
-      clearTimeout(preloadTimer);
-    };
-  }, []);
 
   useEffect(() => {
     if (remoteScoped) {

@@ -150,6 +150,7 @@ type UseMobileDeepLinkNotificationsProps = {
 
 const MOBILE_OPEN_PATH = '/mobile/open';
 const MOBILE_OPEN_NATIVE_TARGET_PARAMS = [
+  'agentId',
   'deviceId',
   'workspaceId',
   'mode',
@@ -254,6 +255,31 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
   const recentDeepLinkRef = useRef<{ url: string; handledAt: number } | null>(null);
   const pendingDeepLinkReplayDiagnosticRef = useRef<string | null>(null);
 
+  const resolveDeepLinkDeviceId = useCallback(
+    (requestedDeviceId?: string | null) => {
+      const normalizedRequested =
+        typeof requestedDeviceId === 'string' && requestedDeviceId.trim().length > 0
+          ? requestedDeviceId.trim()
+          : null;
+      if (normalizedRequested) {
+        return normalizedRequested;
+      }
+      const activeRemoteDeviceId =
+        typeof activeRemoteDeviceIdRef.current === 'string' &&
+        activeRemoteDeviceIdRef.current.trim().length > 0
+          ? activeRemoteDeviceIdRef.current.trim()
+          : null;
+      if (activeRemoteDeviceId) {
+        return activeRemoteDeviceId;
+      }
+      const sessionDeviceIds = Object.keys(remoteSessionByDeviceRef.current ?? {}).filter(
+        deviceId => deviceId.trim().length > 0
+      );
+      return sessionDeviceIds.length === 1 ? sessionDeviceIds[0] : null;
+    },
+    [activeRemoteDeviceIdRef, remoteSessionByDeviceRef]
+  );
+
   const resolveAgentTitle = useCallback(
     (agentId?: string | null) => {
       if (!agentId || agentId === rootAgentId) {
@@ -278,12 +304,18 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         return;
       }
       if (target.type === 'session') {
-        const resolvedDeviceId = target.deviceId || activeRemoteDeviceIdRef.current;
+        const resolvedDeviceId = resolveDeepLinkDeviceId(target.deviceId);
         if (!resolvedDeviceId) {
+          console.warn('[DeepLink] Cannot open session deep link without a resolved device', {
+            agentId: target.agentId,
+            sessionId: target.sessionId,
+            hasTargetDeviceId: Boolean(target.deviceId),
+            remoteSessionDeviceCount: Object.keys(remoteSessionByDeviceRef.current ?? {}).length,
+          });
           return;
         }
-        if (target.deviceId) {
-          setSelectedDeviceId(target.deviceId);
+        if (resolvedDeviceId !== activeRemoteDeviceIdRef.current) {
+          setSelectedDeviceId(resolvedDeviceId);
           applyRemoteSessionForDevice(resolvedDeviceId, null, { reloadWebView: false });
         }
         if (target.workspaceId) {
@@ -305,13 +337,13 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       }
 
       const agentId = target.agentId || rootAgentId;
-      const resolvedDeviceId = target.deviceId || activeRemoteDeviceIdRef.current;
+      const resolvedDeviceId = resolveDeepLinkDeviceId(target.deviceId);
       if (!resolvedDeviceId) {
         return;
       }
-      if (target.deviceId) {
-        setSelectedDeviceId(target.deviceId);
-        applyRemoteSessionForDevice(target.deviceId, null, { reloadWebView: false });
+      if (resolvedDeviceId !== activeRemoteDeviceIdRef.current) {
+        setSelectedDeviceId(resolvedDeviceId);
+        applyRemoteSessionForDevice(resolvedDeviceId, null, { reloadWebView: false });
       }
       if (target.workspaceId) {
         selectDeepLinkWorkspaceId(target.workspaceId);
@@ -342,6 +374,8 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       defaultTextChatMode,
       logAppEvent,
       queueActiveChat,
+      remoteSessionByDeviceRef,
+      resolveDeepLinkDeviceId,
       resolveAgentTitle,
       rootAgentId,
       selectDeepLinkWorkspaceId,
@@ -382,9 +416,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         return true;
       }
       const targetDeviceId =
-        typeof target.deviceId === 'string' && target.deviceId.trim().length > 0
-          ? target.deviceId.trim()
-          : null;
+        resolveDeepLinkDeviceId(typeof target.deviceId === 'string' ? target.deviceId : null);
       const activeRemoteDeviceId =
         typeof activeRemoteDeviceIdRef.current === 'string' &&
         activeRemoteDeviceIdRef.current.trim().length > 0
@@ -419,6 +451,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
     [
       activeRemoteDeviceIdRef,
       encryptionKeysRef,
+      resolveDeepLinkDeviceId,
       remoteSessionByDeviceRef,
       remoteSessionTokenRef,
       signingKeysRef,

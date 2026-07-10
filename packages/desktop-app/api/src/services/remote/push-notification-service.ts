@@ -91,6 +91,18 @@ function notificationFallbackBody(message: string | undefined, fallback: string)
   return `${trimmed.slice(0, maxLength - 1).trimEnd()}…`;
 }
 
+function isVagueNotificationReason(message: string | undefined): boolean {
+  const normalized = typeof message === 'string' ? message.trim().replace(/\s+/g, ' ') : '';
+  return /^(?:because\s+)?(?:placeholder|reason placeholder|cancelled|canceled|cancelled reason|canceled reason|n\/a|na|none|unknown|not applicable|no reason|todo cancelled|todo canceled|other|error)$/i.test(
+    normalized
+  );
+}
+
+function notificationProofImagePayload(imageUrl: string | undefined): Record<string, string> {
+  const trimmed = typeof imageUrl === 'string' ? imageUrl.trim() : '';
+  return trimmed ? { imageUrl: trimmed, proofImageUrl: trimmed } : {};
+}
+
 /**
  * Check if a push token looks like a valid APNs device token.
  * Real APNs tokens are 64-character hex strings.
@@ -774,14 +786,22 @@ export class PushNotificationService {
 
             try {
               let deviceSensitivePayload = sensitivePayload;
+              let encryptedImageUrl: string | null = null;
               if (resolvedLocalImageSource) {
-                const encryptedImageUrl = this.createEncryptedNotificationImageUrl(
+                const originalImageUrl =
+                  typeof sensitivePayload.imageUrl === 'string'
+                    ? sensitivePayload.imageUrl
+                    : typeof payload.imageUrl === 'string'
+                      ? payload.imageUrl
+                      : undefined;
+                encryptedImageUrl = this.createEncryptedNotificationImageUrl(
                   device,
                   resolvedLocalImageSource
                 );
                 if (encryptedImageUrl) {
                   deviceSensitivePayload = {
                     ...sensitivePayload,
+                    ...(originalImageUrl ? { proofImageUrl: originalImageUrl } : {}),
                     imageUrl: encryptedImageUrl,
                   };
                 } else {
@@ -801,6 +821,9 @@ export class PushNotificationService {
               };
               if (sanitizedPayload.imageUrl) {
                 delete (sanitizedPayload as { imageUrl?: string }).imageUrl;
+              }
+              if (encryptedImageUrl) {
+                sanitizedPayload.imageUrl = encryptedImageUrl;
               }
 
               return [
@@ -899,13 +922,13 @@ export class PushNotificationService {
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     // Generic title/body for unencrypted envelope (what Apple servers see)
-    const genericTitle = 'Aglit AI';
+    const agentLabel = notificationFallbackBody(options?.agentName, 'Agent');
+    const genericTitle = `${agentLabel} needs approval`;
     const genericBody = 'Needs your approval';
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
-    const agentLabel = options?.agentName || 'Agent';
     const toolLabel = options?.toolName || 'Tool';
-    const sensitiveTitle = `${agentLabel}`;
+    const sensitiveTitle = `${agentLabel} needs approval`;
     const actionLabel = notificationFallbackBody(options?.actionLabel ?? undefined, toolLabel);
     const sensitiveBody = notificationFallbackBody(
       options?.toolReason,
@@ -940,6 +963,68 @@ export class PushNotificationService {
     return this.sendToUser(accessToken, payload, sensitivePayload);
   }
 
+  async sendTaskCreatedNotification(
+    accessToken: string,
+    agentId: string,
+    taskId: string,
+    options: {
+      agentName?: string;
+      taskName: string;
+      ticketId?: string;
+      workspaceId?: string;
+      sessionId?: string;
+    }
+  ): Promise<PushNotificationDeliveryResult[]> {
+    const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
+    const taskLabel = notificationFallbackBody(options.taskName, 'New task');
+    const title = `${agentLabel} created task`;
+    const body = options.ticketId ? `${options.ticketId}: ${taskLabel}` : taskLabel;
+    const deepLinkParams = new URLSearchParams();
+    if (options.workspaceId) {
+      deepLinkParams.set('workspaceId', options.workspaceId);
+    }
+    deepLinkParams.set('taskId', taskId);
+    if (options.ticketId) {
+      deepLinkParams.set('ticketId', options.ticketId);
+    }
+    const deepLinkQuery = deepLinkParams.toString();
+    const deepLink = options.sessionId
+      ? `${APP_SCHEME}://session/${agentId}/${options.sessionId}${deepLinkQuery ? `?${deepLinkQuery}` : ''}`
+      : `${APP_SCHEME}://dashboard${deepLinkQuery ? `?${deepLinkQuery}` : ''}`;
+
+    const sensitivePayload = {
+      type: 'task_created',
+      title,
+      subtitle: options.ticketId ?? 'Task created',
+      body,
+      agentId,
+      taskId,
+      taskName: options.taskName,
+      ticketId: options.ticketId,
+      workspaceId: options.workspaceId,
+      sessionId: options.sessionId,
+      deepLink,
+    };
+
+    const payload: PushNotificationPayload = {
+      type: 'task_created',
+      title,
+      body,
+      actionable: false,
+      data: {
+        agentId,
+        taskId,
+        taskName: options.taskName,
+        ticketId: options.ticketId,
+        workspaceId: options.workspaceId,
+        sessionId: options.sessionId,
+        deepLink,
+      },
+    };
+
+    return this.sendToUser(accessToken, payload, sensitivePayload);
+  }
+
   /**
    * Send a session completed notification
    */
@@ -954,12 +1039,13 @@ export class PushNotificationService {
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     // Generic title/body for unencrypted envelope (what Apple servers see)
-    const genericTitle = 'Aglit AI';
+    const agentLabel = notificationFallbackBody(options?.agentName, 'Aglit AI');
+    const genericTitle = `${agentLabel} replied`;
     const genericBody = notificationFallbackBody(options?.finalMessage, 'Your task is complete');
     const deepLink = `${APP_SCHEME}://session/${agentId}/${sessionId}`;
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
-    const sensitiveTitle = options?.agentName || 'Aglit AI';
+    const sensitiveTitle = `${agentLabel} replied`;
     const sensitiveBody = notificationFallbackBody(options?.finalMessage, 'Your task is complete');
 
     const sensitivePayload = {
@@ -969,7 +1055,7 @@ export class PushNotificationService {
       agentId,
       sessionId,
       deepLink,
-      ...(options?.imageUrl ? { imageUrl: options.imageUrl } : {}),
+      ...notificationProofImagePayload(options?.imageUrl),
     };
 
     const payload: PushNotificationPayload = {
@@ -981,8 +1067,104 @@ export class PushNotificationService {
         agentId,
         sessionId,
         deepLink,
+        ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
-      ...(options?.imageUrl ? { imageUrl: options.imageUrl } : {}),
+      ...notificationProofImagePayload(options?.imageUrl),
+    };
+
+    return this.sendToUser(accessToken, payload, sensitivePayload);
+  }
+
+  async sendTodoCompletedNotification(
+    accessToken: string,
+    agentId: string,
+    sessionId: string,
+    options: {
+      agentName?: string;
+      todoContent: string;
+      proofLabel?: string;
+      imageUrl?: string;
+    }
+  ): Promise<PushNotificationDeliveryResult[]> {
+    const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
+    const todoLabel = notificationFallbackBody(options.todoContent, 'Todo completed');
+    const proofLabel = notificationFallbackBody(options.proofLabel, '');
+    const title = `${agentLabel} finished todo`;
+    const body = proofLabel ? `${todoLabel}\nProof: ${proofLabel}` : todoLabel;
+    const deepLink = `${APP_SCHEME}://session/${agentId}/${sessionId}`;
+
+    const sensitivePayload = {
+      type: 'todo_completed',
+      title,
+      subtitle: 'Todo completed',
+      body,
+      agentId,
+      sessionId,
+      deepLink,
+      ...notificationProofImagePayload(options.imageUrl),
+    };
+
+    const payload: PushNotificationPayload = {
+      type: 'todo_completed',
+      title,
+      body,
+      actionable: false,
+      data: {
+        agentId,
+        sessionId,
+        deepLink,
+        ...(options.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
+      },
+      ...notificationProofImagePayload(options.imageUrl),
+    };
+
+    return this.sendToUser(accessToken, payload, sensitivePayload);
+  }
+
+  async sendTodoCancelledNotification(
+    accessToken: string,
+    agentId: string,
+    sessionId: string,
+    options: {
+      agentName?: string;
+      todoContent: string;
+      cancelledReason: string;
+      cancelledType?: string;
+    }
+  ): Promise<PushNotificationDeliveryResult[]> {
+    const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
+    const todoLabel = notificationFallbackBody(options.todoContent, 'Todo cancelled');
+    const reasonLabel = isVagueNotificationReason(options.cancelledReason)
+      ? 'Cancelled without a concrete reason'
+      : notificationFallbackBody(options.cancelledReason, 'Cancelled by agent');
+    const title = `${agentLabel} cancelled todo`;
+    const body = `${todoLabel}\nReason: ${reasonLabel}`;
+    const deepLink = `${APP_SCHEME}://session/${agentId}/${sessionId}`;
+
+    const sensitivePayload = {
+      type: 'todo_cancelled',
+      title,
+      subtitle: 'Todo cancelled',
+      body,
+      agentId,
+      sessionId,
+      cancelledType: options.cancelledType,
+      cancelledReason: reasonLabel,
+      deepLink,
+    };
+
+    const payload: PushNotificationPayload = {
+      type: 'todo_cancelled',
+      title,
+      body,
+      actionable: false,
+      data: {
+        agentId,
+        sessionId,
+        cancelledType: options.cancelledType,
+        cancelledReason: reasonLabel,
+        deepLink,
+      },
     };
 
     return this.sendToUser(accessToken, payload, sensitivePayload);

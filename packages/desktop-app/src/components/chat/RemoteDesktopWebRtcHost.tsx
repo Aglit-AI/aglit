@@ -216,7 +216,7 @@ const PENDING_WEBRTC_SESSION_RETRY_TTL_MS = 30_000;
 const WARM_DESKTOP_CAPTURE_WEBRTC_SESSION_ID = 'warm-desktop-capture';
 const DEFAULT_DESKTOP_WEBRTC_STREAM_ID = 'display-1';
 const DEFAULT_DESKTOP_WEBRTC_DISPLAY_ID = 1;
-const WARM_DESKTOP_CAPTURE_RETRY_MS = 5_000;
+const WARM_DESKTOP_CAPTURE_RETRY_MS = 60_000;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const HOST_EVENT_POLL_FAILURE_LIMIT = 24;
@@ -252,12 +252,14 @@ const WEBRTC_HOST_MUTED_CAPTURE_RECOVERY_DELAY_MS = 20_000;
 
 const isIpcFrameWebRtcFallbackEnabled = (): boolean =>
   typeof window !== 'undefined' &&
-  (window as any).__AGLIT_ENABLE_DESKTOP_WEBRTC_IPC_FRAME_FALLBACK__ !== false;
+  (window as any).__AGLIT_ENABLE_DESKTOP_WEBRTC_IPC_FRAME_FALLBACK__ === true;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
 const WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS = 0;
 const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = 1_000;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 20_000;
 const WEBRTC_FANOUT_PUBLISHER_IDLE_TTL_MS = 10 * 60 * 1000;
+const DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS = 8_000;
+const DESKTOP_WEBRTC_USER_MEDIA_TIMEOUT_MS = 12_000;
 
 const getCloudflareWhipPublishUrl = (): string | null => {
   if (typeof process === 'undefined') {
@@ -2259,55 +2261,6 @@ export function RemoteDesktopWebRtcHostProvider({
       } catch (error) {
         stopMediaStreamTracks(displayStream);
         const nativeErrorMessage = error instanceof Error ? error.message : String(error);
-        try {
-          const fallbackCapture = await createIpcFrameWebRtcMediaStream(warmRequest, {
-            fps: DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS,
-          });
-          displayStream = fallbackCapture.mediaStream;
-          const [fallbackTrack] = displayStream.getVideoTracks();
-          if (!fallbackTrack) {
-            fallbackCapture.cleanup();
-            throw new Error('Warm IPC frame fallback returned no video track');
-          }
-          fallbackTrack.contentHint = 'detail';
-          const release = registerSharedCapture(captureKey, displayStream, fallbackCapture.cleanup);
-          warmDesktopCaptureReleaseRef.current = () => {
-            warmDesktopCaptureReleaseRef.current = null;
-            release();
-          };
-          fallbackTrack.addEventListener(
-            'ended',
-            () => {
-              console.warn('[RemoteDesktopWebRtcHost] Warm IPC fallback track ended', {
-                captureKey,
-              });
-              warmDesktopCaptureReleaseRef.current?.();
-              scheduleRetry();
-            },
-            { once: true }
-          );
-          await reportWarmDesktopCaptureReady().catch(reportError => {
-            console.warn('[RemoteDesktopWebRtcHost] Failed to report warm IPC fallback ready', {
-              captureKey,
-              error: reportError,
-            });
-          });
-          logWebRtcHostInfo('Warm desktop capture ready via IPC frame fallback', {
-            captureKey,
-            startupMs: Date.now() - startedAt,
-            nativeError: nativeErrorMessage,
-            track: summarizeVideoTrackQuality(fallbackTrack),
-          });
-          return;
-        } catch (fallbackError) {
-          stopMediaStreamTracks(displayStream);
-          console.warn('[RemoteDesktopWebRtcHost] Warm desktop capture failed', {
-            captureKey,
-            error: nativeErrorMessage,
-            fallbackError:
-              fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
-          });
-        }
         console.warn('[RemoteDesktopWebRtcHost] Warm desktop capture failed', {
           captureKey,
           error: nativeErrorMessage,
@@ -2836,12 +2789,16 @@ export function RemoteDesktopWebRtcHostProvider({
               }
               const getDisplayMediaStartedAt = Date.now();
               resolutionHint = getCaptureResolutionHintFromSource(targetResult);
-              displayStream = await navigator.mediaDevices.getDisplayMedia(
-                buildDisplayMediaCaptureConstraints(
-                  request.captureSpeakerAudio === true,
-                  request.streamType,
-                  resolutionHint
-                )
+              displayStream = await withHostOperationTimeout(
+                navigator.mediaDevices.getDisplayMedia(
+                  buildDisplayMediaCaptureConstraints(
+                    request.captureSpeakerAudio === true,
+                    request.streamType,
+                    resolutionHint
+                  )
+                ),
+                DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS,
+                `Timed out waiting for display media capture after ${DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS}ms`
               );
               const [displayMediaTrack] = displayStream.getVideoTracks();
               logWebRtcHostInfo('Display media desktop capture ready', {
@@ -2964,13 +2921,17 @@ export function RemoteDesktopWebRtcHostProvider({
             const resolutionHint = getCaptureResolutionHintFromSource(sourceResult);
             try {
               const getUserMediaStartedAt = Date.now();
-              displayStream = await navigator.mediaDevices.getUserMedia(
-                buildDesktopCaptureConstraints(
-                  sourceResult.sourceId,
-                  request.captureSpeakerAudio === true,
-                  request.streamType,
-                  resolutionHint
-                )
+              displayStream = await withHostOperationTimeout(
+                navigator.mediaDevices.getUserMedia(
+                  buildDesktopCaptureConstraints(
+                    sourceResult.sourceId,
+                    request.captureSpeakerAudio === true,
+                    request.streamType,
+                    resolutionHint
+                  )
+                ),
+                DESKTOP_WEBRTC_USER_MEDIA_TIMEOUT_MS,
+                `Timed out waiting for native desktop capture after ${DESKTOP_WEBRTC_USER_MEDIA_TIMEOUT_MS}ms`
               );
               const [nativeTrack] = displayStream.getVideoTracks();
               let audioTracks = displayStream.getAudioTracks();

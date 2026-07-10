@@ -96,16 +96,19 @@ const resolvePipeName = (seed: string): string => {
   return `\\\\.\\pipe\\aglit-ai-sdk-${hash}`;
 };
 
-const resolveEndpointName = (): string => {
-  const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
+const resolveEndpointName = (generationIdOverride?: string): string => {
+  const generationId = generationIdOverride?.trim() || process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
   if (!generationId) {
     return 'sdk';
   }
   return `sdk-${generationId.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 96)}`;
 };
 
-const resolveEndpoint = (ipcDir: string): { transport: IpcTransport; endpoint: string } => {
-  const endpointName = resolveEndpointName();
+const resolveEndpoint = (
+  ipcDir: string,
+  generationIdOverride?: string
+): { transport: IpcTransport; endpoint: string } => {
+  const endpointName = resolveEndpointName(generationIdOverride);
   if (process.platform === 'win32') {
     return { transport: 'pipe', endpoint: resolvePipeName(`${ipcDir}-${endpointName}`) };
   }
@@ -194,6 +197,16 @@ const writeConfig = (configPath: string, config: LocalSdkIpcConfig): void => {
   }
 };
 
+const shouldPublishConfigOnStart = (): boolean => {
+  if (process.env.AGLIT_SDK_PUBLISH_SUPERVISED_CONFIG === '1') {
+    return true;
+  }
+  const isSupervisedGeneration =
+    process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
+    process.argv.includes('--aglit-supervised-generation');
+  return !isSupervisedGeneration;
+};
+
 const ensureConfigOnDisk = (config: LocalSdkIpcConfig): void => {
   const configPath = resolveConfigPath();
   const ipcDir = resolveIpcDir();
@@ -272,7 +285,9 @@ const createConflictRecoveryConfig = (
   };
 };
 
-const loadOrCreateConfig = (options: { forceNewToken?: boolean } = {}): LocalSdkIpcConfig => {
+const loadOrCreateConfig = (
+  options: { forceNewToken?: boolean; publishConfig?: boolean } = {}
+): LocalSdkIpcConfig => {
   const ipcDir = resolveIpcDir();
   ensureIpcDir(ipcDir);
   const configPath = resolveConfigPath();
@@ -282,6 +297,7 @@ const loadOrCreateConfig = (options: { forceNewToken?: boolean } = {}): LocalSdk
   const existing = loadConfig(configPath);
   const now = new Date().toISOString();
   const forceNewToken = options.forceNewToken === true;
+  const publishConfig = options.publishConfig !== false;
   let helperPath: string | undefined;
   try {
     helperPath = PathManager.getSdkIpcHelperPath();
@@ -304,7 +320,9 @@ const loadOrCreateConfig = (options: { forceNewToken?: boolean } = {}): LocalSdk
         createdAt: existing.createdAt || now,
         updatedAt: now,
       };
-      writeConfig(configPath, updated);
+      if (publishConfig) {
+        writeConfig(configPath, updated);
+      }
       return updated;
     }
     if (
@@ -318,7 +336,9 @@ const loadOrCreateConfig = (options: { forceNewToken?: boolean } = {}): LocalSdk
         helperPath,
         updatedAt: now,
       };
-      writeConfig(configPath, updated);
+      if (publishConfig) {
+        writeConfig(configPath, updated);
+      }
       return updated;
     }
     if (helperPath && existing.helperPath !== helperPath) {
@@ -327,7 +347,9 @@ const loadOrCreateConfig = (options: { forceNewToken?: boolean } = {}): LocalSdk
         helperPath,
         updatedAt: now,
       };
-      writeConfig(configPath, updated);
+      if (publishConfig) {
+        writeConfig(configPath, updated);
+      }
       return updated;
     }
     if (!helperPath && existing.helperPath) {
@@ -336,7 +358,9 @@ const loadOrCreateConfig = (options: { forceNewToken?: boolean } = {}): LocalSdk
         ...updatedWithoutHelperPath,
         updatedAt: now,
       };
-      writeConfig(configPath, updated);
+      if (publishConfig) {
+        writeConfig(configPath, updated);
+      }
       return updated;
     }
     return existing;
@@ -361,10 +385,62 @@ const loadOrCreateConfig = (options: { forceNewToken?: boolean } = {}): LocalSdk
 
   if (isXpcOnly()) {
     const clientConfig = buildClientConfig(config, helperPath, xpcEndpointPath, xpcServiceName);
-    writeConfig(configPath, clientConfig);
-  } else {
+    if (publishConfig) {
+      writeConfig(configPath, clientConfig);
+    }
+  } else if (publishConfig) {
     writeConfig(configPath, config);
   }
+  return config;
+};
+
+export const publishLocalSdkConfigForGeneration = (
+  generationId: string,
+  appPath: string
+): LocalSdkIpcConfig | null => {
+  const trimmedGenerationId = generationId.trim();
+  if (!trimmedGenerationId) {
+    return null;
+  }
+  const ipcDir = resolveIpcDir();
+  ensureIpcDir(ipcDir);
+  const configPath = resolveConfigPath();
+  const tokenPath = resolveTokenPath(ipcDir);
+  const xpcEndpointPath = resolveXpcEndpointPath(ipcDir);
+  const xpcServiceName = resolveXpcServiceName();
+  let token = loadToken(tokenPath);
+  if (!token) {
+    token = crypto.randomBytes(32).toString('hex');
+    writeToken(tokenPath, token);
+  }
+  const { transport, endpoint } = resolveEndpoint(ipcDir, trimmedGenerationId);
+  const now = new Date().toISOString();
+  const existing = loadConfig(configPath);
+  const helperPath =
+    process.platform === 'darwin'
+      ? path.join(
+          appPath,
+          'Contents',
+          'Resources',
+          'app',
+          'dist-electron',
+          'desktop-app',
+          'bin',
+          'sdk-xpc-client'
+        )
+      : undefined;
+  const config: LocalSdkIpcConfig = {
+    version: IPC_VERSION,
+    transport,
+    endpoint,
+    token,
+    helperPath,
+    xpcEndpointPath: isXpcOnly() ? xpcEndpointPath : undefined,
+    xpcServiceName: isXpcOnly() ? xpcServiceName : undefined,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+  ensureConfigOnDisk(config);
   return config;
 };
 
@@ -451,8 +527,14 @@ const startLocalSdkServerWithConflictRecovery = (
     return null;
   }
 
-  let config = loadOrCreateConfig({ forceNewToken: shouldRotateTokenOnStart() });
-  ensureConfigOnDisk(config);
+  const publishConfigOnStart = shouldPublishConfigOnStart();
+  let config = loadOrCreateConfig({
+    forceNewToken: shouldRotateTokenOnStart(),
+    publishConfig: publishConfigOnStart,
+  });
+  if (publishConfigOnStart) {
+    ensureConfigOnDisk(config);
+  }
   if (!config.endpoint || !config.token) {
     throw new Error('Local SDK IPC config missing endpoint or token.');
   }
@@ -642,7 +724,7 @@ const startLocalSdkServerWithConflictRecovery = (
           try {
             const recoveredConfig = createConflictRecoveryConfig(config);
             listenOnEndpoint(recoveredConfig, 'after live socket conflict recovery', {
-              publishAfterListen: true,
+              publishAfterListen: publishConfigOnStart,
             });
             return;
           } catch (recoveryError) {
@@ -658,7 +740,7 @@ const startLocalSdkServerWithConflictRecovery = (
       try {
         const recoveredConfig = createConflictRecoveryConfig(config);
         listenOnEndpoint(recoveredConfig, 'after conflict recovery', {
-          publishAfterListen: true,
+          publishAfterListen: publishConfigOnStart,
         });
         return;
       } catch (recoveryError) {
@@ -688,7 +770,7 @@ const startLocalSdkServerWithConflictRecovery = (
         }
         try {
           listenOnEndpoint(recoveredConfig, 'after missing socket path recovery', {
-            publishAfterListen: true,
+            publishAfterListen: publishConfigOnStart,
           });
         } finally {
           endpointRecoveryInFlight = false;

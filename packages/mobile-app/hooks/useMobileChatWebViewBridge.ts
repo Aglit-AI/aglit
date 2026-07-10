@@ -16,6 +16,7 @@ import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
 import { shouldIgnoreRemoteSessionAuthEventForChat } from '../utils/mobileRemoteSessionAuthEvents';
+import { resolveTargetDeviceId } from '../utils/mobileRemoteSessionTarget';
 
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
@@ -64,6 +65,9 @@ export function useMobileChatWebViewBridge(props: any) {
   const mobileDesktopStreamOrientationRetryTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>(
     []
   );
+  const mobileDesktopStreamOrientationUnlockTimeoutRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
   const closeActiveView =
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
   const closeForFatalAuthFailure = isRemoteSurface ? () => {} : closeActiveView;
@@ -153,6 +157,10 @@ export function useMobileChatWebViewBridge(props: any) {
         clearTimeout(timeoutId)
       );
       mobileDesktopStreamOrientationRetryTimeoutsRef.current = [];
+      if (mobileDesktopStreamOrientationUnlockTimeoutRef.current) {
+        clearTimeout(mobileDesktopStreamOrientationUnlockTimeoutRef.current);
+        mobileDesktopStreamOrientationUnlockTimeoutRef.current = null;
+      }
     };
   }, []);
 
@@ -188,13 +196,7 @@ export function useMobileChatWebViewBridge(props: any) {
         );
       }
     },
-    [
-      activeWebViewRef,
-      isRemoteSurface,
-      renderedChatTargetKey,
-      setChatReady,
-      setLoadedChatTargetKey,
-    ]
+    [activeWebViewRef, isRemoteSurface, renderedChatTargetKey, setChatReady, setLoadedChatTargetKey]
   );
 
   const handleWebViewMessage = useCallback(
@@ -276,8 +278,7 @@ export function useMobileChatWebViewBridge(props: any) {
         const fullscreen = parsed.fullscreen === true;
         const now = Date.now();
         const shouldRetryFullscreenLock =
-          fullscreen &&
-          now - mobileDesktopStreamOrientationEnforcedAtRef.current > 2000;
+          fullscreen && now - mobileDesktopStreamOrientationEnforcedAtRef.current > 2000;
         if (mobileDesktopStreamFullscreenRef.current === fullscreen && !shouldRetryFullscreenLock) {
           return;
         }
@@ -287,6 +288,10 @@ export function useMobileChatWebViewBridge(props: any) {
           clearTimeout(timeoutId)
         );
         mobileDesktopStreamOrientationRetryTimeoutsRef.current = [];
+        if (mobileDesktopStreamOrientationUnlockTimeoutRef.current) {
+          clearTimeout(mobileDesktopStreamOrientationUnlockTimeoutRef.current);
+          mobileDesktopStreamOrientationUnlockTimeoutRef.current = null;
+        }
         const applyDesktopStreamOrientation = async (source: string) => {
           try {
             if (fullscreen) {
@@ -305,15 +310,27 @@ export function useMobileChatWebViewBridge(props: any) {
             });
           }
         };
-        await applyDesktopStreamOrientation('state-message');
-        if (typeof onMobileDesktopStreamStateChange === 'function') {
-          [100, 350, 900, 1600].forEach(delayMs => {
-            const timeoutId = setTimeout(() => {
-              void applyDesktopStreamOrientation(`retry-${delayMs}`);
-              onMobileDesktopStreamStateChange(fullscreen);
-            }, delayMs);
-            mobileDesktopStreamOrientationRetryTimeoutsRef.current.push(timeoutId);
-          });
+        if (fullscreen) {
+          await applyDesktopStreamOrientation('state-message');
+          if (typeof onMobileDesktopStreamStateChange === 'function') {
+            [100, 350, 900, 1600].forEach(delayMs => {
+              const timeoutId = setTimeout(() => {
+                void applyDesktopStreamOrientation(`retry-${delayMs}`);
+                onMobileDesktopStreamStateChange(fullscreen);
+              }, delayMs);
+              mobileDesktopStreamOrientationRetryTimeoutsRef.current.push(timeoutId);
+            });
+          }
+        } else {
+          mobileDesktopStreamOrientationUnlockTimeoutRef.current = setTimeout(() => {
+            mobileDesktopStreamOrientationUnlockTimeoutRef.current = null;
+            if (mobileDesktopStreamFullscreenRef.current === false) {
+              void applyDesktopStreamOrientation('state-message-debounced');
+              if (typeof onMobileDesktopStreamStateChange === 'function') {
+                onMobileDesktopStreamStateChange(false);
+              }
+            }
+          }, 1400);
         }
         return;
       }
@@ -380,14 +397,18 @@ export function useMobileChatWebViewBridge(props: any) {
           const viewerSteps = Array.isArray(webRtcDebug?.viewerSteps)
             ? webRtcDebug.viewerSteps
             : [];
-          const lastStep = viewerSteps.at(-1) as { step?: unknown; webrtcSessionId?: unknown } | undefined;
+          const lastStep = viewerSteps.at(-1) as
+            | { step?: unknown; webrtcSessionId?: unknown }
+            | undefined;
           const player = webRtcDebug?.player;
           const href = typeof parsed.href === 'string' ? parsed.href : '';
           const route = href ? href.replace(/^https?:\/\/[^/]+/, '') : 'unknown-route';
           const videoSummary = firstVideo
             ? `v=${firstVideo.videoWidth ?? 0}x${firstVideo.videoHeight ?? 0} t=${Number(
                 firstVideo.currentTime ?? 0
-              ).toFixed(1)} rs=${firstVideo.readyState ?? 'n/a'} src=${firstVideo.hasSrcObject ? 1 : 0}`
+              ).toFixed(
+                1
+              )} rs=${firstVideo.readyState ?? 'n/a'} src=${firstVideo.hasSrcObject ? 1 : 0}`
             : 'v=none';
           const playerSummary = player
             ? `remote=${player.hasRemoteStream ? 1 : 0} track=${
@@ -527,10 +548,62 @@ export function useMobileChatWebViewBridge(props: any) {
           runtime.activeRemoteDeviceIdRef.current.trim().length > 0
             ? runtime.activeRemoteDeviceIdRef.current.trim()
             : null;
-        const deviceRemoteSession =
-          activeRemoteDeviceId && runtime.remoteSessionByDeviceRef?.current
-            ? runtime.remoteSessionByDeviceRef.current[activeRemoteDeviceId]
+        const requestedRemoteDeviceId =
+          typeof parsed.deviceId === 'string' && parsed.deviceId.trim().length > 0
+            ? parsed.deviceId.trim()
             : null;
+        const targetRemoteDeviceId =
+          requestedRemoteDeviceId ?? resolveTargetDeviceId(mountedChatTarget, activeRemoteDeviceId);
+        const deviceRemoteSession =
+          targetRemoteDeviceId && runtime.remoteSessionByDeviceRef?.current
+            ? runtime.remoteSessionByDeviceRef.current[targetRemoteDeviceId]
+            : null;
+        const hasCompleteDeviceRemoteSession = Boolean(
+          deviceRemoteSession &&
+          typeof deviceRemoteSession.sessionId === 'string' &&
+          deviceRemoteSession.sessionId.trim().length > 0 &&
+          typeof deviceRemoteSession.sessionToken === 'string' &&
+          deviceRemoteSession.sessionToken.trim().length > 0 &&
+          typeof deviceRemoteSession.serverPublicKey === 'string' &&
+          deviceRemoteSession.serverPublicKey.trim().length > 0
+        );
+        if (targetRemoteDeviceId && !hasCompleteDeviceRemoteSession) {
+          injectSafeMobileJavaScript(
+            responseWebViewRef.current,
+            'remote-session-material-clear-stale',
+            `
+              (function() {
+                var requestedDeviceId = ${JSON.stringify(targetRemoteDeviceId)};
+                try { delete window.__AGLIT_RESTORED_REMOTE_SESSION_ID__; } catch (error) { window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = undefined; }
+                try { delete window.__AGLIT_REMOTE_SESSION_ID__; } catch (error) { window.__AGLIT_REMOTE_SESSION_ID__ = undefined; }
+                try { delete window.__AGLIT_REMOTE_SESSION_TOKEN__; } catch (error) { window.__AGLIT_REMOTE_SESSION_TOKEN__ = undefined; }
+                try { delete window.__AGLIT_REMOTE_SESSION_DEVICE_ID__; } catch (error) { window.__AGLIT_REMOTE_SESSION_DEVICE_ID__ = undefined; }
+                try { delete window.__AGLIT_RESTORED_ENCRYPTION_KEYS__; } catch (error) { window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = undefined; }
+                try { window.localStorage.removeItem('aglit.remoteSession.sessionId'); } catch (error) {}
+                try { window.localStorage.removeItem('aglit.remoteSession.token'); } catch (error) {}
+                try { window.localStorage.removeItem('aglit.remoteSession.deviceId'); } catch (error) {}
+                try { document.cookie = 'aglit_remote_session=; path=/; Max-Age=0; SameSite=Lax'; } catch (error) {}
+                try { document.cookie = 'aglit_remote_session_token=; path=/; Max-Age=0; SameSite=Lax'; } catch (error) {}
+                window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+                  detail: { source: 'requestRemoteSessionMaterial', ready: false, deviceId: requestedDeviceId }
+                }));
+                window.dispatchEvent(new CustomEvent('remoteSessionAuthRequired', {
+                  detail: {
+                    source: 'requestRemoteSessionMaterial',
+                    reason: 'missing_session',
+                    deviceId: requestedDeviceId
+                  }
+                }));
+              })();
+              true;
+            `
+          );
+          console.warn('[mobile-web-shell] Missing requested remote session material', {
+            requestedRemoteDeviceId: targetRemoteDeviceId,
+            hasDeviceRemoteSession: Boolean(deviceRemoteSession),
+          });
+          return;
+        }
         const remoteSessionId =
           typeof deviceRemoteSession?.sessionId === 'string' &&
           deviceRemoteSession.sessionId.trim().length > 0
@@ -555,10 +628,12 @@ export function useMobileChatWebViewBridge(props: any) {
           : encryptionKeys;
         const shouldReuseDerivedAesKey =
           !serverPublicKey || encryptionKeysRef.current?.serverPublicKeyBase64 === serverPublicKey;
-        const derivedAesKeyBase64 = shouldReuseDerivedAesKey && derivedAesKeyRef.current
-          ? arrayBufferToBase64(derivedAesKeyRef.current)
-          : null;
+        const derivedAesKeyBase64 =
+          shouldReuseDerivedAesKey && derivedAesKeyRef.current
+            ? arrayBufferToBase64(derivedAesKeyRef.current)
+            : null;
         const material = {
+          remoteDeviceId: targetRemoteDeviceId,
           remoteSessionId,
           remoteSessionToken,
           clientInstanceId: runtime.clientInstanceIdRef?.current ?? null,
@@ -572,6 +647,10 @@ export function useMobileChatWebViewBridge(props: any) {
           `
             (function() {
               var material = ${JSON.stringify(material)};
+              if (material.remoteDeviceId) {
+                window.__AGLIT_REMOTE_SESSION_DEVICE_ID__ = material.remoteDeviceId;
+                try { window.localStorage.setItem('aglit.remoteSession.deviceId', material.remoteDeviceId); } catch (error) {}
+              }
               if (material.remoteSessionId) {
                 window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = material.remoteSessionId;
                 window.__AGLIT_REMOTE_SESSION_ID__ = material.remoteSessionId;

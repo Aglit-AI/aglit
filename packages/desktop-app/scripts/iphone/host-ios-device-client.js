@@ -9,9 +9,20 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-const bridgeUrl = (
+const configuredBridgeUrl = (
   process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL || 'http://192.168.64.1:51873'
 ).replace(/\/$/, '');
+const bridgeUrlCandidates = Array.from(
+  new Set(
+    [
+      configuredBridgeUrl,
+      'http://127.0.0.1:51873',
+      'http://localhost:51873',
+      'http://192.168.64.1:51873',
+    ].map(value => value.replace(/\/$/, ''))
+  )
+);
+let activeBridgeUrl = configuredBridgeUrl;
 const token = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
 const command = process.argv[2] || 'status';
 const args = process.argv.slice(3);
@@ -30,39 +41,49 @@ function headers(extra = {}) {
 }
 
 async function request(method, path, body, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS) {
-  const controller = new AbortController();
-  const timeout =
-    Number.isFinite(timeoutMs) && timeoutMs > 0
-      ? setTimeout(() => controller.abort(), timeoutMs)
-      : null;
-  let res;
-  try {
-    res = await fetch(`${bridgeUrl}${path}`, {
-      method,
-      headers: headers(body ? { 'content-type': 'application/json' } : {}),
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
-  } finally {
-    if (timeout) clearTimeout(timeout);
+  let lastError = null;
+  for (const bridgeUrl of bridgeUrlCandidates) {
+    const controller = new AbortController();
+    const timeout =
+      Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? setTimeout(() => controller.abort(), timeoutMs)
+        : null;
+    let res;
+    try {
+      res = await fetch(`${bridgeUrl}${path}`, {
+        method,
+        headers: headers(body ? { 'content-type': 'application/json' } : {}),
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      lastError = error;
+      if (timeout) clearTimeout(timeout);
+      continue;
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+    const text = await res.text();
+    let payload;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = { ok: false, error: text };
+    }
+    if (!res.ok) {
+      throw new Error(payload.error || `Bridge returned HTTP ${res.status}`);
+    }
+    if (payload && payload.ok === false) {
+      throw new Error(payload.error || 'Bridge operation failed');
+    }
+    activeBridgeUrl = bridgeUrl;
+    return payload;
   }
-  const text = await res.text();
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    payload = { ok: false, error: text };
-  }
-  if (!res.ok) {
-    throw new Error(payload.error || `Bridge returned HTTP ${res.status}`);
-  }
-  if (payload && payload.ok === false) {
-    throw new Error(payload.error || 'Bridge operation failed');
-  }
-  return payload;
+  throw lastError || new Error('Unable to reach host iOS bridge');
 }
 
 async function uploadFile(pathname, filePath, timeoutMs = 600000) {
+  await request('GET', '/health', null, DEFAULT_REQUEST_TIMEOUT_MS);
   const controller = new AbortController();
   const timeout =
     Number.isFinite(timeoutMs) && timeoutMs > 0
@@ -70,7 +91,7 @@ async function uploadFile(pathname, filePath, timeoutMs = 600000) {
       : null;
   let res;
   try {
-    res = await fetch(`${bridgeUrl}${pathname}`, {
+    res = await fetch(`${activeBridgeUrl}${pathname}`, {
       method: 'POST',
       headers: headers({ 'content-type': 'application/gzip' }),
       body: fs.readFileSync(filePath),
@@ -143,7 +164,7 @@ async function installedAppStatus(udid, targetApp) {
 }
 
 async function captureScreenshot(udid, outputPath, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS) {
-  const payload = await request('POST', '/screenshot', { udid }, timeoutMs);
+  const payload = await request('POST', '/screenshot', { udid, timeoutMs }, timeoutMs);
   if (payload.ok && payload.pngBase64 && outputPath) {
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     fs.writeFileSync(outputPath, Buffer.from(payload.pngBase64, 'base64'));
@@ -215,11 +236,12 @@ async function main() {
     if (!udid) {
       throw new Error('Usage: stream <udid> [fps]');
     }
+    await request('GET', '/health', null, DEFAULT_REQUEST_TIMEOUT_MS);
     print({
       ok: true,
       streamType: 'mjpeg',
-      streamUrl: `${bridgeUrl}/stream.mjpeg?udid=${encodeURIComponent(udid)}&fps=${encodeURIComponent(fps)}`,
-      controlUrl: `${bridgeUrl}/control?udid=${encodeURIComponent(udid)}&fps=${encodeURIComponent(fps)}`,
+      streamUrl: `${activeBridgeUrl}/stream.mjpeg?udid=${encodeURIComponent(udid)}&fps=${encodeURIComponent(fps)}`,
+      controlUrl: `${activeBridgeUrl}/control?udid=${encodeURIComponent(udid)}&fps=${encodeURIComponent(fps)}`,
     });
     return;
   }

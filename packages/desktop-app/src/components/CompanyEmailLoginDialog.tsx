@@ -119,7 +119,20 @@ const getConfiguredPublicApiOriginOverride = (): string | null => {
     return null;
   }
   try {
-    return new URL(configured, window.location.origin).origin;
+    const configuredUrl = new URL(configured, window.location.origin);
+    const currentHost = window.location.hostname.trim().toLowerCase();
+    const loopbackHosts = new Set(['localhost', '127.0.0.1']);
+    if (loopbackHosts.has(configuredUrl.hostname) && !loopbackHosts.has(currentHost)) {
+      return null;
+    }
+    if (
+      loopbackHosts.has(configuredUrl.hostname) &&
+      loopbackHosts.has(currentHost) &&
+      configuredUrl.hostname !== currentHost
+    ) {
+      configuredUrl.hostname = currentHost;
+    }
+    return configuredUrl.origin;
   } catch {
     return null;
   }

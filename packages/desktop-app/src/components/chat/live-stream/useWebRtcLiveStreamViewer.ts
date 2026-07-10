@@ -396,14 +396,7 @@ const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer
   isMobileWebRtcClient() ? compactMobileWebRtcIceServersForClient(iceServers) : iceServers;
 
 const createViewerPeerConnectionConfiguration = (iceServers: RTCIceServer[]): RTCConfiguration => {
-  const config = createWebRtcPeerConnectionConfiguration(iceServers);
-  if (isMobileWebRtcClient() && hasWebRtcTurnIceServer(iceServers)) {
-    return {
-      ...config,
-      iceTransportPolicy: 'relay',
-    };
-  }
-  return config;
+  return createWebRtcPeerConnectionConfiguration(iceServers);
 };
 
 const mapHostCursorToVideoOverlay = (
@@ -1091,7 +1084,7 @@ export const useWebRtcLiveStreamViewer = ({
         streamId,
         webrtcSessionId,
         iceServers: summarizeWebRtcIceServers(iceServers),
-        mobileRelayOnly: isMobileWebRtcClient() && hasWebRtcTurnIceServer(iceServers),
+        mobileRelayOnly: false,
         compactedMobileIceServers:
           isMobileWebRtcClient() && hasWebRtcTurnIceServer(rawIceServers)
             ? summarizeWebRtcIceServers(rawIceServers).length !==

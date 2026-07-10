@@ -386,33 +386,25 @@ export function useMobileChatLandingSelection(props: any) {
     selectedChatLandingAglit,
     workspacePrimaryAssistantId,
   ]);
-  const [selectedWorkspaceAgentId, setSelectedWorkspaceAgentId] = useState(
-    workspacePrimaryAssistantId
-  );
+  const firstWorkspaceAgentId =
+    firstNonEmptyString(workspaceAgents[0]?.id, workspacePrimaryAssistantId) ?? rootAgentId;
+  const [selectedWorkspaceAgentId, setSelectedWorkspaceAgentId] = useState(firstWorkspaceAgentId);
 
   useEffect(() => {
-    setSelectedWorkspaceAgentId(workspacePrimaryAssistantId);
-  }, [selectedChatLandingAglit.id, workspacePrimaryAssistantId]);
+    setSelectedWorkspaceAgentId(firstWorkspaceAgentId);
+  }, [firstWorkspaceAgentId, selectedChatLandingAglit.id]);
 
   useEffect(() => {
     if (workspaceAgents.some((agent: any) => matchesAgentId(selectedWorkspaceAgentId, agent.id))) {
       return;
     }
-    setSelectedWorkspaceAgentId(
-      firstNonEmptyString(workspaceAgents[0]?.id, workspacePrimaryAssistantId) ?? rootAgentId
-    );
-  }, [
-    firstNonEmptyString,
-    matchesAgentId,
-    rootAgentId,
-    selectedWorkspaceAgentId,
-    workspaceAgents,
-    workspacePrimaryAssistantId,
-  ]);
+    setSelectedWorkspaceAgentId(firstWorkspaceAgentId);
+  }, [firstWorkspaceAgentId, matchesAgentId, selectedWorkspaceAgentId, workspaceAgents]);
 
   const selectedChatLandingAgentSummary = useMemo(
     () =>
       agents.find((agent: any) => matchesAgentId(selectedWorkspaceAgentId, agent.id)) ??
+      workspaceAgents[0] ??
       agents.find((agent: any) => matchesAgentId(workspacePrimaryAssistantId, agent.id)) ??
       rootChatLandingAssistant,
     [
@@ -420,6 +412,7 @@ export function useMobileChatLandingSelection(props: any) {
       matchesAgentId,
       rootChatLandingAssistant,
       selectedWorkspaceAgentId,
+      workspaceAgents,
       workspacePrimaryAssistantId,
     ]
   );

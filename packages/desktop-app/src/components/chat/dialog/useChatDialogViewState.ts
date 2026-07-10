@@ -43,6 +43,17 @@ const getApprovalNotificationCache = (): Set<string> => {
   return globalValue[approvalNotificationCacheGlobalKey];
 };
 
+const resolveNotificationAgentLabel = (
+  initialSession: SessionConversation | null | undefined,
+  agentId: string
+): string => {
+  const sessionAgentName = initialSession?.agentName?.trim();
+  if (sessionAgentName) {
+    return sessionAgentName;
+  }
+  return agentId;
+};
+
 export const useChatDialogViewState = ({
   autoLaunch,
   initialMessage,
@@ -351,8 +362,9 @@ export const useChatDialogViewState = ({
       }
       cache.add(notificationKey);
 
-      const notificationTitle = 'Aglit AI';
-      const notificationBody = 'An agent is asking for your approval';
+      const agentLabel = resolveNotificationAgentLabel(initialSession, agentId);
+      const notificationTitle = `${agentLabel} needs approval`;
+      const notificationBody = 'A tool is asking for your approval';
 
       if (window.electronAPI?.showNotification) {
         window.electronAPI
@@ -381,7 +393,7 @@ export const useChatDialogViewState = ({
         };
       }
     },
-    [agentId]
+    [agentId, initialSession]
   );
   const handleApproveToolRef = useRef<any>(undefined);
   const handleStreamRef = useRef<any>(null);

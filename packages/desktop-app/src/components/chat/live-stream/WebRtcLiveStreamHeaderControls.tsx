@@ -118,14 +118,14 @@ export function WebRtcLiveStreamHeaderControls({
     return coarsePointer || noHover || touchPoints > 0;
   }, []);
   const panelActionButtonClass = isTouchLayout
-    ? 'rounded-md border border-slate-400/45 bg-slate-700/95 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-slate-600/95'
+    ? 'min-w-0 rounded-md border border-white/25 bg-black px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-zinc-900'
     : 'stream-window-control-button rounded px-2 py-1 text-xs';
-  const typePanelInputClass = `aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-slate-100 outline-none ${
+  const typePanelInputClass = `aglit-accent-input min-w-0 flex-1 rounded border bg-black px-2 py-1 text-white outline-none ${
     isTouchLayout ? 'text-base leading-6' : 'text-xs'
   }`;
   const panelPositionClass =
     panelPlacement === 'dock-left' ? 'right-[calc(100%+0.5rem)] top-0' : 'right-0 top-11';
-  const dockLeftTouchPanelWidthClass = 'w-[min(20rem,calc(100vw-7.25rem))]';
+  const dockLeftTouchPanelWidthClass = 'w-[min(34rem,calc(100vw-4.75rem))]';
   const typePanelWidthClass =
     panelPlacement === 'dock-left' && isTouchLayout
       ? dockLeftTouchPanelWidthClass
@@ -477,7 +477,7 @@ export function WebRtcLiveStreamHeaderControls({
         <div
           className={`stream-window-panel absolute ${panelPositionClass} z-40 rounded-2xl p-2 shadow-2xl ${
             typePanelWidthClass
-          }`}
+          } ${isTouchLayout ? 'border-white/20 bg-black text-white' : ''}`}
           onPointerDownCapture={stopControlEvent}
           onPointerMoveCapture={stopControlEvent}
           onPointerUpCapture={stopControlEvent}
@@ -489,10 +489,10 @@ export function WebRtcLiveStreamHeaderControls({
           onTouchEndCapture={stopControlEvent}
           onWheelCapture={stopControlEvent}
         >
-          <div className="mb-2 grid grid-cols-[repeat(16,minmax(0,1fr))] gap-1">
+          <div className="mb-2 grid grid-cols-[repeat(16,minmax(1.375rem,1fr))] gap-1">
             <button
               onClick={() => handleFixedKey('escape')}
-              className="stream-window-control-button col-span-2 rounded px-2 py-1 text-[9px]"
+              className="stream-window-control-button col-span-2 min-w-0 rounded px-1 py-1 text-[9px] leading-none"
             >
               Esc
             </button>
@@ -500,19 +500,19 @@ export function WebRtcLiveStreamHeaderControls({
               <button
                 key={fnKey}
                 onClick={() => handleFixedKey(fnKey.toLowerCase())}
-                className="stream-window-control-button rounded px-1 py-1 text-[9px]"
+                className="stream-window-control-button min-w-0 rounded px-0.5 py-1 text-[9px] leading-none"
               >
                 {fnKey}
               </button>
             ))}
             <button
               onClick={() => handleFixedKey('delete')}
-              className="stream-window-control-button col-span-2 rounded px-2 py-1 text-[9px]"
+              className="stream-window-control-button col-span-2 min-w-0 rounded px-1 py-1 text-[9px] leading-none"
             >
               Del
             </button>
           </div>
-          <div className="flex gap-2">
+          <div className="flex min-w-0 flex-wrap gap-2">
             {pendingModifierLabel ? (
               <span className="stream-window-panel inline-flex items-center rounded px-2 py-1 text-[11px]">
                 {pendingModifierLabel}+
@@ -588,7 +588,7 @@ export function WebRtcLiveStreamHeaderControls({
               <button
                 key={item.key}
                 onClick={() => handleFixedKey(item.key)}
-                className={`rounded border px-2 py-1 text-[11px] ${
+                className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded border px-1.5 py-1 text-[11px] ${
                   pendingModifier === item.key
                     ? 'stream-window-panel'
                     : 'stream-window-control-button'
@@ -614,7 +614,7 @@ export function WebRtcLiveStreamHeaderControls({
               <button
                 key={key}
                 onClick={() => handleFixedKey(key)}
-                className="stream-window-control-button rounded px-2 py-1 text-[11px]"
+                className="stream-window-control-button min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded px-1.5 py-1 text-[11px]"
               >
                 {label}
               </button>
@@ -622,7 +622,7 @@ export function WebRtcLiveStreamHeaderControls({
             {isWindowsLike ? (
               <button
                 onClick={() => handlePlatformShortcut('secure-attention')}
-                className="stream-window-control-button col-span-2 rounded px-2 py-1 text-[11px]"
+                className="stream-window-control-button col-span-2 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded px-1.5 py-1 text-[11px]"
               >
                 Ctrl+Alt+Del
               </button>

@@ -361,6 +361,7 @@ if (command === 'resolve-windows') {
       return {
         deviceId: device.deviceId ?? '',
         deviceName: device.deviceName || device.deviceId || device.vmName,
+        dns: device.dns,
         vmName: device.vmName,
         remotePort: DEFAULT_REMOTE_PORT,
         emailTaskTriggersEnabled: device.emailTaskTriggers?.enabled === true,
@@ -398,6 +399,7 @@ if (command === 'resolve-windows') {
       return {
         deviceId: device.deviceId ?? '',
         deviceName: device.deviceName || device.deviceId || resolveRolloutHostDns(device),
+        dns: device.dns,
         runtimeTarget: 'host',
         vmName: device.vmName,
         remotePort: DEFAULT_REMOTE_PORT,

@@ -167,6 +167,7 @@ const InteractionHarness = ({
       onPointerDown: interactions.handlePointerDown,
       onPointerMove: interactions.handlePointerMove,
       onPointerUp: interactions.handlePointerUp,
+      onWheel: interactions.handleWheel,
       onKeyDown: interactions.handleKeyDown,
     },
     createElement('video', {
@@ -1016,6 +1017,48 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         }),
       ])
     );
+  });
+
+  it('forwards every desktop wheel event immediately with stream coordinates', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.wheel(stream, {
+      deltaX: 0,
+      deltaY: 18,
+      clientX: 40,
+      clientY: 45,
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent.wheel(stream, {
+      deltaX: 0,
+      deltaY: 22,
+      clientX: 41,
+      clientY: 46,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    expect(payloads.filter(payload => payload.type === 'scroll')).toEqual([
+      expect.objectContaining({
+        type: 'scroll',
+        deltaX: 0,
+        deltaY: 18,
+        x: 40,
+        y: 45,
+        coordinateSystem: 'display',
+      }),
+      expect.objectContaining({
+        type: 'scroll',
+        deltaX: 0,
+        deltaY: 22,
+        x: 41,
+        y: 46,
+        coordinateSystem: 'display',
+      }),
+    ]);
   });
 
   it('uses fn as a local passthrough indicator for browser-reserved modified arrow chords', () => {

@@ -173,7 +173,13 @@ export interface RegisteredPushDevice {
   status: PushNotificationStatus;
 }
 
-export type PushNotificationType = 'tool_approval_required' | 'session_completed' | 'session_error';
+export type PushNotificationType =
+  | 'tool_approval_required'
+  | 'task_created'
+  | 'session_completed'
+  | 'session_error'
+  | 'todo_completed'
+  | 'todo_cancelled';
 
 /**
  * Action button for actionable notifications
@@ -229,6 +235,10 @@ export interface PushNotificationPayload {
     agentId?: string;
     agentName?: string;
     sessionId?: string;
+    taskId?: string;
+    taskName?: string;
+    ticketId?: string;
+    workspaceId?: string;
     id?: string;
     displayName?: string;
     actionLabel?: string;
@@ -241,6 +251,8 @@ export interface PushNotificationPayload {
     finalMessage?: string;
     /** Original user message that started the session */
     userMessage?: string;
+    cancelledType?: string;
+    cancelledReason?: string;
     deepLink?: string;
     /** Follow-up suggestion 1 (only sent when actionable is true) */
     followUp1?: string;

@@ -91,7 +91,7 @@ const buildRemoteSurfaceSetupKey = (
   clientInstanceId: string | null
 ): string => `${workspaceId ?? ''}:${deviceId ?? ''}:${clientInstanceId ?? ''}`;
 
-const hasReadyMobileRuntimeBootstrap = (): boolean => {
+const hasReadyMobileRuntimeBootstrap = (expectedDeviceId?: string | null): boolean => {
   if (typeof window === 'undefined' || !detectMobileEmbed()) {
     return false;
   }
@@ -100,7 +100,7 @@ const hasReadyMobileRuntimeBootstrap = (): boolean => {
     runtime.authReady &&
     Boolean(readTrimmedString(getRemoteSessionId())) &&
     Boolean(readTrimmedString(getRemoteSessionToken())) &&
-    hasMobileRemoteAuthMaterial()
+    hasMobileRemoteAuthMaterial(expectedDeviceId)
   );
 };
 
@@ -123,6 +123,9 @@ export function useRemoteSurfaceAuthGate(
       forceValidateMobileBootstrap?: boolean;
     }): Promise<boolean> => {
       const forceValidateMobileBootstrap = runOptions?.forceValidateMobileBootstrap === true;
+      const expectedMobileRemoteDeviceId =
+        readTrimmedString(routeContext?.deviceId) ??
+        readTrimmedString(useRemoteScopeStore.getState().deviceId);
       if (authCheckInFlightRef.current && !forceValidateMobileBootstrap) {
         return authCheckInFlightRef.current;
       }
@@ -133,7 +136,10 @@ export function useRemoteSurfaceAuthGate(
       ) {
         return authCheckInFlightRef.current;
       }
-      if (authCheckInFlightRef.current && hasReadyMobileRuntimeBootstrap()) {
+      if (
+        authCheckInFlightRef.current &&
+        hasReadyMobileRuntimeBootstrap(expectedMobileRemoteDeviceId)
+      ) {
         setStatus('ready');
         setError(null);
         setRequiresEmail(false);
@@ -161,18 +167,19 @@ export function useRemoteSurfaceAuthGate(
         }
         setError(null);
         setRequiresEmail(false);
-
         console.log('[useRemoteSurfaceAuthGate] preflight', {
           enabled,
           mobileEmbed: detectMobileEmbed(),
-          hasMobileAuthMaterial: hasMobileRemoteAuthMaterial(),
+          hasMobileAuthMaterial: hasMobileRemoteAuthMaterial(expectedMobileRemoteDeviceId),
+          expectedMobileRemoteDeviceId,
           hasExistingMobileSessionToken: Boolean(readTrimmedString(getRemoteSessionToken())),
         });
         setDebugState({
           phase: 'preflight',
           enabled,
           mobileEmbed: detectMobileEmbed(),
-          hasMobileAuthMaterial: hasMobileRemoteAuthMaterial(),
+          hasMobileAuthMaterial: hasMobileRemoteAuthMaterial(expectedMobileRemoteDeviceId),
+          expectedMobileRemoteDeviceId,
           hasExistingMobileSessionToken: Boolean(readTrimmedString(getRemoteSessionToken())),
         });
 
@@ -182,10 +189,10 @@ export function useRemoteSurfaceAuthGate(
           const existingRuntimeSessionToken = readTrimmedString(getRemoteSessionToken());
           const mobileEmbed = detectMobileEmbed();
           const runtimeSigningReady = mobileEmbed
-            ? hasMobileRemoteAuthMaterial()
+            ? hasMobileRemoteAuthMaterial(expectedMobileRemoteDeviceId)
             : await runtimeAPI.hasSecuritySigningKey();
           const runtimeEncryptionReady = mobileEmbed
-            ? hasMobileRemoteAuthMaterial()
+            ? hasMobileRemoteAuthMaterial(expectedMobileRemoteDeviceId)
             : await runtimeAPI.hasSecurityEncryptionKey();
           const hasRuntimeBootstrap =
             runtime.authReady &&
@@ -324,7 +331,7 @@ export function useRemoteSurfaceAuthGate(
               existingRuntimeSessionToken &&
               runtimeSigningReady &&
               runtimeEncryptionReady &&
-              hasMobileRemoteAuthMaterial()
+              hasMobileRemoteAuthMaterial(expectedMobileRemoteDeviceId)
             ) {
               setDebugState({
                 phase: 'ready-from-mobile-runtime-bootstrap',
@@ -691,7 +698,10 @@ export function useRemoteSurfaceAuthGate(
     }
 
     const handleMobileRuntimeUpdated = () => {
-      if (hasReadyMobileRuntimeBootstrap()) {
+      const expectedMobileRemoteDeviceId =
+        readTrimmedString(routeContext?.deviceId) ??
+        readTrimmedString(useRemoteScopeStore.getState().deviceId);
+      if (hasReadyMobileRuntimeBootstrap(expectedMobileRemoteDeviceId)) {
         setStatus('ready');
         setError(null);
         setRequiresEmail(false);

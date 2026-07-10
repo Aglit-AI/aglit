@@ -266,6 +266,12 @@ const iceServerHasTurnUrl = (server: RemoteDesktopWebRtcIceServer): boolean => {
 const isRemoteDesktopTurnRequired = (): boolean =>
   process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_REQUIRE_TURN === '1';
 
+const hasCloudflareTurnProviderConfigured = (): boolean =>
+  Boolean(
+    process.env.AGLIT_CLOUDFLARE_TURN_KEY_ID?.trim() &&
+      process.env.AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN?.trim()
+  );
+
 const iceServerUrls = (server: RemoteDesktopWebRtcIceServer): string[] =>
   typeof server.urls === 'string' ? [server.urls] : server.urls;
 
@@ -519,7 +525,7 @@ export const resolveRemoteDesktopWebRtcIceServersAsync = async (
     return compactWorkerIceServers(cloudflareIceServers);
   }
 
-  if (isRemoteDesktopTurnRequired()) {
+  if (isRemoteDesktopTurnRequired() || hasCloudflareTurnProviderConfigured()) {
     throw new Error(
       'Remote desktop WebRTC requires TURN, but no TURN ICE servers could be resolved'
     );

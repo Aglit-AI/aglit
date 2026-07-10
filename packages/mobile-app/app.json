@@ -132,6 +132,8 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/notification-icon.png",
+          "color": "#0ea5e9",
           "sounds": [],
           "enableBackgroundRemoteNotifications": true
         }

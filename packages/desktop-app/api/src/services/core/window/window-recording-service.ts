@@ -341,23 +341,29 @@ export class WindowRecordingService {
     if (process.platform !== 'darwin') {
       return;
     }
+    const worker = this.getScreenCaptureKitWorker();
+    const sessionKey = `readiness:${process.pid}`;
     const probe = async (): Promise<void> => {
-      const buffer = await this.captureDisplayScreenshotBuffer(1, {
-        format: 'jpeg',
-        quality: 70,
+      const result = await worker.capture({
+        target: 'display',
+        displayId: 1,
         width: 320,
         height: 200,
+        timeoutMs: Math.min(15000, Math.max(4000, timeoutMs)),
+        sessionKey,
+        keepAlive: true,
       });
-      if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+      if (!Buffer.isBuffer(result.buffer) || result.buffer.length === 0) {
         throw new Error('Screen capture helper readiness probe returned an empty frame');
       }
     };
 
-    const runWithTimeout = (): Promise<void> =>
-      Promise.race([
+    const runWithTimeout = (): Promise<void> => {
+      let timer: NodeJS.Timeout | null = null;
+      return Promise.race([
         probe(),
-        new Promise<never>((_, reject) =>
-          setTimeout(
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
             () =>
               reject(
                 new Error(
@@ -365,19 +371,29 @@ export class WindowRecordingService {
                 )
               ),
             Math.max(1, timeoutMs)
-          )
-        ),
-      ]);
+          );
+          timer.unref?.();
+        }),
+      ]).finally(() => {
+        if (timer) {
+          clearTimeout(timer);
+        }
+      });
+    };
 
     try {
       await runWithTimeout();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (!/declined TCCs|Screen Recording permission/i.test(message)) {
-        throw error;
+      if (/declined TCCs|Screen Recording permission/i.test(message)) {
+        throw new Error(
+          `${message}. Screen capture permission is not recoverable by restarting the helper.`
+        );
       }
-      await this.restartScreenCaptureHelper();
+      await worker.restart();
       await runWithTimeout();
+    } finally {
+      await worker.release(sessionKey).catch(() => undefined);
     }
   }
 
@@ -1719,6 +1735,16 @@ export class WindowRecordingService {
       );
     }
 
+    if (process.platform === 'darwin') {
+      return await this.captureWindowScreenshotViaScreenCaptureKitToBuffer(
+        windowInfo,
+        format,
+        quality,
+        width,
+        height
+      );
+    }
+
     try {
       return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
         windowInfo,
@@ -1889,8 +1915,34 @@ export class WindowRecordingService {
       width,
       height,
       timeoutMs: 15000,
-      sessionKey: `display:${helperDisplayId}`,
-      keepAlive: true,
+      sessionKey: `display:${helperDisplayId}:${Date.now()}`,
+      keepAlive: false,
+    });
+    return this.encodeScreenCaptureKitPngBuffer(result.buffer, format, quality);
+  }
+
+  private async captureWindowScreenshotViaScreenCaptureKitToBuffer(
+    windowInfo: WindowCaptureRequest,
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number,
+    width: number,
+    height: number
+  ): Promise<Buffer> {
+    const windowNumber = this.resolveNumericWindowIdFromAny(
+      windowInfo.id,
+      windowInfo.numericId
+    );
+    if (!windowNumber) {
+      throw new Error(`ScreenCaptureKit window capture requires a numeric window id`);
+    }
+    const result = await this.getScreenCaptureKitWorker().capture({
+      target: 'window',
+      windowNumber,
+      width,
+      height,
+      timeoutMs: 15000,
+      sessionKey: `window:${windowNumber}:${Date.now()}`,
+      keepAlive: false,
     });
     return this.encodeScreenCaptureKitPngBuffer(result.buffer, format, quality);
   }

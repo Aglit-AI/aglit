@@ -64,6 +64,31 @@ const normalizeStoredEncryptionKeys = (
   };
 };
 
+const buildStoredPublicSessionHeaders = (
+  sessionId: string | null | undefined,
+  csrfToken: string | null | undefined
+): Record<string, string> => {
+  const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!normalizedSessionId) {
+    return {};
+  }
+
+  const normalizedCsrfToken = typeof csrfToken === 'string' ? csrfToken.trim() : '';
+  const cookieParts = [
+    `aglit_session_id=${encodeURIComponent(normalizedSessionId)}`,
+    `aglit_public_chat_session=${encodeURIComponent(normalizedSessionId)}`,
+  ];
+  if (normalizedCsrfToken) {
+    cookieParts.push(`aglit_csrf_token=${encodeURIComponent(normalizedCsrfToken)}`);
+  }
+
+  return {
+    Cookie: cookieParts.join('; '),
+    'x-aglit-public-chat-session': normalizedSessionId,
+    ...(normalizedCsrfToken ? { 'X-AGLIT-CSRF': normalizedCsrfToken } : {}),
+  };
+};
+
 export function useMobileBootstrapAndWebViewRuntime(props: any) {
   const {
     mountedChatTarget,
@@ -160,7 +185,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     (): boolean =>
       Boolean(
         refreshTokenRef.current ||
-          (publicSessionIdRef.current && publicSessionIdRef.current.trim().length > 0)
+        (publicSessionIdRef.current && publicSessionIdRef.current.trim().length > 0)
       ),
     [publicSessionIdRef, refreshTokenRef]
   );
@@ -812,17 +837,10 @@ true;
           await restoreWithStoredRefreshToken();
         } else if (canRestoreCookieBackedSession) {
           const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
-          const sessionId = publicSessionIdRef.current;
-          const csrfToken = csrfTokenRef.current;
-          const cookieHeaders: Record<string, string> = {};
-          if (sessionId) {
-            const cookieParts = [`aglit_session_id=${encodeURIComponent(sessionId)}`];
-            if (csrfToken) {
-              cookieParts.push(`aglit_csrf_token=${encodeURIComponent(csrfToken)}`);
-              cookieHeaders['X-AGLIT-CSRF'] = csrfToken;
-            }
-            cookieHeaders.Cookie = cookieParts.join('; ');
-          }
+          const cookieHeaders = buildStoredPublicSessionHeaders(
+            publicSessionIdRef.current,
+            csrfTokenRef.current
+          );
 
           try {
             const response = await publicApiClient.request(
@@ -910,8 +928,10 @@ true;
                 setUserEmail(recoveredEmail);
                 await SecureStore.setItemAsync(userEmailStorageKey, recoveredEmail);
               }
-              const recoveredSessionTransfer =
-                await recoverCookieBackedSessionTransfer(publicApiClient);
+              const recoveredSessionTransfer = await recoverCookieBackedSessionTransfer(
+                publicApiClient,
+                buildStoredPublicSessionHeaders(publicSessionIdRef.current, csrfTokenRef.current)
+              );
               setHasSession(true);
               setAuthError(null);
               setIsRestoringSession(false);
@@ -936,9 +956,12 @@ true;
               console.warn(
                 '[auth] Remote material is present after bootstrap probe failure, but public login is required'
               );
-              markBootstrapPublicAuthInactive('bootstrap_probe_failed_with_recoverable_remote_state', {
-                preserveChatSurface: true,
-              });
+              markBootstrapPublicAuthInactive(
+                'bootstrap_probe_failed_with_recoverable_remote_state',
+                {
+                  preserveChatSurface: true,
+                }
+              );
               return;
             }
             markBootstrapPublicAuthInactive('bootstrap_probe_failed');

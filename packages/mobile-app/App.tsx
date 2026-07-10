@@ -1,5 +1,13 @@
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, SafeAreaView, ScrollView, View } from 'react-native';
+import {
+  AppState,
+  Keyboard,
+  StatusBar as NativeStatusBar,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  View,
+} from 'react-native';
 import type WebView from 'react-native-webview';
 
 import {
@@ -36,13 +44,13 @@ import {
   DESKTOP_BODY_FONT_FAMILY,
   DESKTOP_TITLE_FONT_FAMILY,
   ENCRYPTION_KEYS_STORAGE_KEY,
+  OrientationLockModule,
   PUSH_TOKEN_STORAGE_KEY,
   REMOTE_SESSION_ID_STORAGE_KEY,
   REMOTE_SESSION_MAP_STORAGE_KEY,
   REMOTE_SESSION_TOKEN_STORAGE_KEY,
   ROOT_AGENT_ID,
   SIGNING_KEYS_STORAGE_KEY,
-  OrientationLockModule,
   SharedKeychainModule,
   inferSigningAlgorithm,
 } from './config/mobileAppConstants';
@@ -78,8 +86,7 @@ import type { ActiveChatTarget } from './types/mobileApp';
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
-const SHOW_WEBVIEW_DEBUG_OVERLAY =
-  __DEV__ || process.env.EXPO_PUBLIC_MOBILE_WEBVIEW_DEBUG_OVERLAY === '1';
+const SHOW_WEBVIEW_DEBUG_OVERLAY = process.env.EXPO_PUBLIC_MOBILE_WEBVIEW_DEBUG_OVERLAY === '1';
 const remoteRuntimeClient = createRuntimeApiClient({
   baseUrl: REMOTE_SURFACE_HOST_URL,
   context: 'remote',
@@ -345,7 +352,8 @@ function AppContent(): React.JSX.Element {
       const remoteSession = remoteSessionByDeviceRef.current[target.deviceId];
       const routeKey = [target.deviceId, target.workspaceId].join('|');
       const isAlreadySelected =
-        activeRemoteDeviceIdRef.current === target.deviceId && selectedWorkspaceId === target.workspaceId;
+        activeRemoteDeviceIdRef.current === target.deviceId &&
+        selectedWorkspaceId === target.workspaceId;
       if (isAlreadySelected && lastAppliedScopedChatRouteRef.current === routeKey) {
         return;
       }
@@ -480,6 +488,27 @@ function AppContent(): React.JSX.Element {
   const mobileWebChatWorkspaceId = selectedMobileWebChatWorkspaceId;
   const mobileWebRouteAgentId = selectedMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID;
   const shouldShowNativeLogin = !hasSession;
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      return;
+    }
+
+    const shouldHideStatusBar = !shouldShowNativeLogin;
+    const applyStatusBarState = () => {
+      NativeStatusBar.setHidden(shouldHideStatusBar, 'none');
+      NativeStatusBar.setBarStyle(shouldShowNativeLogin ? 'dark-content' : 'light-content', true);
+    };
+
+    applyStatusBarState();
+    const keyboardShowSubscription = Keyboard.addListener('keyboardDidShow', applyStatusBarState);
+    const keyboardHideSubscription = Keyboard.addListener('keyboardDidHide', applyStatusBarState);
+
+    return () => {
+      keyboardShowSubscription.remove();
+      keyboardHideSubscription.remove();
+    };
+  }, [shouldShowNativeLogin]);
+
   useEffect(() => {
     if (!shouldShowNativeLogin) {
       return;
@@ -717,7 +746,7 @@ function AppContent(): React.JSX.Element {
     ]
   );
 
-  const { remoteDevices } = useMobileRemoteDevices({
+  const { remoteDevices, remoteDevicesLoading } = useMobileRemoteDevices({
     hasSession,
     remoteAuthBootstrapReady,
     refreshKey: accessTokenVersion,
@@ -740,9 +769,15 @@ function AppContent(): React.JSX.Element {
   }, [mobileWebChatDeviceId, remoteDevices, selectedMobileWebChatWorkspaceId]);
   const effectiveMobileWebChatWorkspaceId =
     selectedMobileWebChatWorkspaceId ?? inferredManagedWorkspaceId;
+  const isWaitingForManagedWorkspaceSelection =
+    hasSession &&
+    Boolean(mobileWebChatDeviceId) &&
+    !selectedMobileWebChatWorkspaceId &&
+    !effectiveMobileWebChatWorkspaceId &&
+    remoteDevicesLoading;
   const effectiveMobileWebRouteAgentId = effectiveMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID;
   const effectiveMobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
-    if (!hasSession || !mobileWebChatDeviceId) {
+    if (!hasSession || !mobileWebChatDeviceId || isWaitingForManagedWorkspaceSelection) {
       return null;
     }
     return {
@@ -756,10 +791,11 @@ function AppContent(): React.JSX.Element {
     effectiveMobileWebChatWorkspaceId,
     effectiveMobileWebRouteAgentId,
     hasSession,
+    isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
   ]);
   const mobileWebChatSource = useMemo(() => {
-    if (!hasSession || !mobileWebChatDeviceId) {
+    if (!hasSession || !mobileWebChatDeviceId || isWaitingForManagedWorkspaceSelection) {
       return null;
     }
     const uri = buildMobileRemoteChatUrl(effectiveMobileWebRouteAgentId, {
@@ -791,10 +827,14 @@ function AppContent(): React.JSX.Element {
     effectiveMobileWebChatWorkspaceId,
     effectiveMobileWebRouteAgentId,
     hasSession,
+    isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
     webViewReloadKey,
   ]);
   useEffect(() => {
+    if (!SHOW_WEBVIEW_DEBUG_OVERLAY) {
+      return;
+    }
     if (mobileWebChatSource?.uri) {
       setWebViewDebugLabel(`Loading ${mobileWebChatSource.uri}`);
     } else {
@@ -802,7 +842,7 @@ function AppContent(): React.JSX.Element {
     }
   }, [mobileWebChatSource?.uri]);
   const mobileWebChatStableTargetKey = useMemo(() => {
-    if (!hasSession || !mobileWebChatDeviceId) {
+    if (!hasSession || !mobileWebChatDeviceId || isWaitingForManagedWorkspaceSelection) {
       return null;
     }
     return buildMobileRemoteChatUrl(effectiveMobileWebRouteAgentId, {
@@ -813,6 +853,7 @@ function AppContent(): React.JSX.Element {
     effectiveMobileWebChatWorkspaceId,
     effectiveMobileWebRouteAgentId,
     hasSession,
+    isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
   ]);
   const mobileWebRemoteSession = mobileWebChatDeviceId
@@ -1139,9 +1180,9 @@ function AppContent(): React.JSX.Element {
     repairRemoteSessionAuth: repairMobileWebRemoteSessionAuth,
     setWebViewReloadKey,
     isRemoteSurface: false,
-    mountedChatTarget: null,
+    mountedChatTarget: effectiveMobileWebChatTarget,
     setRemoteSurfaceChatOpen: noop,
-    setWebViewDebugLabel,
+    setWebViewDebugLabel: SHOW_WEBVIEW_DEBUG_OVERLAY ? setWebViewDebugLabel : undefined,
     onMobileDesktopStreamStateChange: (fullscreen: boolean) => {
       injectMobileWebViewBridgeRepair(
         chatWebViewRef,
@@ -1190,33 +1231,42 @@ function AppContent(): React.JSX.Element {
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
         onMessage={handleWebViewMessage}
         onLoadStart={event => {
+          if (!SHOW_WEBVIEW_DEBUG_OVERLAY) {
+            return;
+          }
           const url = event.nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
           setWebViewDebugLabel(`Loading ${url}`);
         }}
         onLoadEnd={event => {
           const nativeEvent = event?.nativeEvent;
-          const url = nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
-          setWebViewDebugLabel(`Loaded ${url}`);
+          if (SHOW_WEBVIEW_DEBUG_OVERLAY) {
+            const url = nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
+            setWebViewDebugLabel(`Loaded ${url}`);
+          }
           setIsRestoringSession(false);
         }}
         onError={event => {
           const nativeEvent = event?.nativeEvent;
           console.warn('[mobile-web-shell] WebView error', nativeEvent ?? event);
-          setWebViewDebugLabel(
-            `WebView error ${nativeEvent?.code ?? ''} ${nativeEvent?.description ?? 'unknown'} ${
-              nativeEvent?.url ?? mobileWebChatSource?.uri ?? ''
-            }`.trim()
-          );
+          if (SHOW_WEBVIEW_DEBUG_OVERLAY) {
+            setWebViewDebugLabel(
+              `WebView error ${nativeEvent?.code ?? ''} ${nativeEvent?.description ?? 'unknown'} ${
+                nativeEvent?.url ?? mobileWebChatSource?.uri ?? ''
+              }`.trim()
+            );
+          }
           setIsRestoringSession(false);
         }}
         onHttpError={event => {
           const nativeEvent = event?.nativeEvent;
           console.warn('[mobile-web-shell] WebView HTTP error', nativeEvent ?? event);
-          setWebViewDebugLabel(
-            `HTTP ${nativeEvent?.statusCode ?? 'error'} ${
-              nativeEvent?.description ?? nativeEvent?.url ?? mobileWebChatSource?.uri ?? ''
-            }`.trim()
-          );
+          if (SHOW_WEBVIEW_DEBUG_OVERLAY) {
+            setWebViewDebugLabel(
+              `HTTP ${nativeEvent?.statusCode ?? 'error'} ${
+                nativeEvent?.description ?? nativeEvent?.url ?? mobileWebChatSource?.uri ?? ''
+              }`.trim()
+            );
+          }
           setIsRestoringSession(false);
         }}
       />

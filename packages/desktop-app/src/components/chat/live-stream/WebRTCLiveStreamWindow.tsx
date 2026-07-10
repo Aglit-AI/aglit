@@ -16,7 +16,10 @@ import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
-import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../../../utils/mobileEmbed';
+import {
+  detectMobileEmbed,
+  hasMobileRemoteRequestAuthMaterial,
+} from '../../../utils/mobileEmbed';
 import {
   AppControlPickerDialog,
   type AppControlTarget,
@@ -298,11 +301,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     canAttachDedicatedWebRtcViewer &&
     shouldUseDedicatedWebRtc &&
     (!isDeadStreamStatus || shouldReconnectScopedRemoteDesktop);
+  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   useRemoteScopeStore(state => state.authReady);
+  const expectedMobileRemoteDeviceId = deviceId?.trim() || remoteScopeDeviceId?.trim() || null;
   const remoteRuntimeAuthReady =
     !remoteRuntimeState.enabled ||
     remoteRuntimeState.authReady ||
-    (detectMobileEmbed() && hasMobileRemoteAuthMaterial());
+    (detectMobileEmbed() && hasMobileRemoteRequestAuthMaterial(expectedMobileRemoteDeviceId));
   const { browserTabId, browserInteractionWindowId } = useMemo(
     () =>
       resolveBrowserStreamTarget({

@@ -1,5 +1,4 @@
 import { type ChatModeParam, isValidChatModeParam } from '@aglit-ai/types';
-import * as Linking from 'expo-linking';
 
 const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://'];
 const PRIMARY_DEEP_LINK_SCHEME = 'aglit-ai';
@@ -15,6 +14,31 @@ const readQueryParam = (value: unknown): string | undefined => {
     return typeof value[0] === 'string' ? value[0] : undefined;
   }
   return undefined;
+};
+
+const parseNativeAglitUrl = (
+  url: string
+): { host: string; pathParts: string[]; queryParams: Record<string, string> } | null => {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== `${PRIMARY_DEEP_LINK_SCHEME}:`) {
+      return null;
+    }
+    const queryParams: Record<string, string> = {};
+    parsed.searchParams.forEach((value, key) => {
+      queryParams[key] = value;
+    });
+    return {
+      host: parsed.hostname.toLowerCase(),
+      pathParts: parsed.pathname
+        .split('/')
+        .filter(Boolean)
+        .map(part => decodeURIComponent(part)),
+      queryParams,
+    };
+  } catch {
+    return null;
+  }
 };
 
 export type DeepLinkTarget =
@@ -57,10 +81,11 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       return null;
     }
 
-    const parsed = Linking.parse(url);
-    const host = (parsed.hostname || '').toLowerCase();
-    const pathParts = (parsed.path || '').split('/').filter(Boolean);
-    const queryParams = parsed.queryParams ?? {};
+    const parsed = parseNativeAglitUrl(url);
+    if (!parsed) {
+      return null;
+    }
+    const { host, pathParts, queryParams } = parsed;
     const modeParam = readQueryParam(queryParams.mode);
     const mode = isValidChatModeParam(modeParam) ? modeParam : null;
     const deviceId = readQueryParam(queryParams.deviceId) ?? null;
@@ -111,6 +136,20 @@ export function parseDeepLink(url: string): DeepLinkTarget {
         workspaceIdFromPath.trim().length > 0 &&
         chatsSegment === 'chats'
       ) {
+        const sessionIdFromPath = pathParts[4];
+        const agentIdFromQuery = readQueryParam(queryParams.agentId);
+        if (typeof sessionIdFromPath === 'string' && sessionIdFromPath.trim().length > 0) {
+          return {
+            type: 'session',
+            agentId: agentIdFromQuery || 'root-agent',
+            sessionId: sessionIdFromPath.trim(),
+            mode,
+            deviceId: deviceIdFromPath.trim(),
+            workspaceId: workspaceIdFromPath.trim(),
+            audit,
+            loginToken,
+          };
+        }
         return {
           type: 'start',
           deviceId: deviceIdFromPath.trim(),

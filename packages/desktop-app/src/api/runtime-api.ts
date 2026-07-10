@@ -160,6 +160,21 @@ function isMobileRemoteEmbedContext(): boolean {
   return detectMobileEmbed() || hasMobileRemoteAuthMaterial();
 }
 
+function getCurrentRemoteDeviceId(): string | null {
+  if (typeof window !== 'undefined') {
+    const runtimeDeviceId = (window as Window & { __REMOTE_RUNTIME__?: { deviceId?: unknown } })
+      .__REMOTE_RUNTIME__?.deviceId;
+    if (typeof runtimeDeviceId === 'string' && runtimeDeviceId.trim().length > 0) {
+      return runtimeDeviceId.trim();
+    }
+    const match = /^\/devices\/([^/]+)(?:\/|$)/.exec(window.location.pathname || '');
+    if (match?.[1]) {
+      return decodeURIComponent(match[1]);
+    }
+  }
+  return useRemoteScopeStore.getState().deviceId?.trim() || null;
+}
+
 function dispatchRemoteSessionAuthRequired(source: string, reason: string): void {
   if (typeof window === 'undefined') {
     return;
@@ -171,7 +186,7 @@ function dispatchRemoteSessionAuthRequired(source: string, reason: string): void
   );
 }
 
-function requestMobileRemoteSessionMaterial(): Promise<void> {
+function requestMobileRemoteSessionMaterial(expectedDeviceId = getCurrentRemoteDeviceId()): Promise<void> {
   if (!isMobileRemoteEmbedContext() || typeof window === 'undefined') {
     return Promise.resolve();
   }
@@ -194,7 +209,12 @@ function requestMobileRemoteSessionMaterial(): Promise<void> {
     const timeoutId = window.setTimeout(finish, 1200);
     window.addEventListener('aglitMobileBridgeRuntimeUpdated', finish, { once: true });
     try {
-      rn.postMessage?.(JSON.stringify({ type: 'requestRemoteSessionMaterial' }));
+      rn.postMessage?.(
+        JSON.stringify({
+          type: 'requestRemoteSessionMaterial',
+          deviceId: expectedDeviceId,
+        })
+      );
     } catch {
       finish();
     }
@@ -1549,8 +1569,9 @@ const ensureRemoteSigningKeyForSession = async (
 
   await requireRuntimePublicApiSecurity().waitForCredentialUpdate();
   if (isMobileRemoteEmbedContext()) {
-    await requestMobileRemoteSessionMaterial();
-    if (hasMobileRemoteAuthMaterial()) {
+    const expectedDeviceId = getCurrentRemoteDeviceId();
+    await requestMobileRemoteSessionMaterial(expectedDeviceId);
+    if (hasMobileRemoteAuthMaterial(expectedDeviceId)) {
       return;
     }
   }

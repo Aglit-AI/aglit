@@ -5,6 +5,7 @@ jest.mock('../../../config/remote-runtime', () => ({
 
 import {
   compactMobileWebRtcIceServers,
+  createWebRtcPeerConnectionConfiguration,
   isHardWebRtcPollingFailure,
   isStaleWebRtcSessionFailure,
   isTransientWebRtcFailure,
@@ -47,6 +48,27 @@ describe('compactMobileWebRtcIceServers', () => {
     const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
 
     expect(compactMobileWebRtcIceServers(iceServers)).toBe(iceServers);
+  });
+});
+
+describe('createWebRtcPeerConnectionConfiguration', () => {
+  it('uses relay-only candidate selection when TURN is available', () => {
+    expect(
+      createWebRtcPeerConnectionConfiguration([
+        { urls: 'stun:stun.l.google.com:19302' },
+        {
+          urls: 'turns:turn.cloudflare.com:443?transport=tcp',
+          username: 'managed-user',
+          credential: 'managed-secret',
+        },
+      ])
+    ).toMatchObject({ iceTransportPolicy: 'relay' });
+  });
+
+  it('keeps default ICE policy when only STUN is available', () => {
+    expect(
+      createWebRtcPeerConnectionConfiguration([{ urls: 'stun:stun.l.google.com:19302' }])
+    ).not.toHaveProperty('iceTransportPolicy');
   });
 });
 

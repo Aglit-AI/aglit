@@ -98,6 +98,7 @@ import { ChatToolApprovalDialog } from './ChatToolApprovalDialog';
 import { DesktopChatHeader } from './DesktopChatHeader';
 import { ProviderQuotaDialog } from './ProviderQuotaDialog';
 import { TerminalMirroringDialog } from './TerminalMirroringDialog';
+import { resolveDesktopStreamPanePercent } from './publicStreamLayout';
 import {
   LIVE_STREAM_HYDRATION_TAIL,
   OLDER_SESSION_HISTORY_PAGE_SIZE,
@@ -686,13 +687,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return desktopStreamPercent;
     }
     const { width } = getViewportDimensions();
-    const availableWidth = Math.max(width, 1);
-    const reservedChatWidth = PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX + PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX;
-    const maxByViewport = Math.max(
-      PUBLIC_CHAT_DESKTOP_STREAM_MIN_PERCENT,
-      ((availableWidth - reservedChatWidth) / availableWidth) * 100
-    );
-    return Math.min(desktopStreamPercent, PUBLIC_CHAT_DESKTOP_STREAM_MAX_PERCENT, maxByViewport);
+    return resolveDesktopStreamPanePercent({
+      requestedPercent: desktopStreamPercent,
+      viewportWidth: width,
+      minStreamPercent: PUBLIC_CHAT_DESKTOP_STREAM_MIN_PERCENT,
+      maxStreamPercent: PUBLIC_CHAT_DESKTOP_STREAM_MAX_PERCENT,
+      minChatWidth: PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX,
+      gutterWidth: PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX,
+    });
   }, [desktopStreamPercent, isMobileLandscapeSplitViewport]);
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
@@ -3443,7 +3445,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const previousPublicStreamSessionIdRef = useRef<string | null>(null);
   const voiceServiceActiveSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const shouldDecoupleScopedChatStreamSession =
-    isRemoteScopedPublicLayout && isRemoteScopedWorkspaceChatSurface && !routeHasExistingChatSession;
+    isRemoteScopedPublicLayout &&
+    isRemoteScopedWorkspaceChatSurface &&
+    !routeHasExistingChatSession;
   const sessionIdForStreams = useMemo(() => {
     const normalizedSessionId = normalizeChatSessionId(sessionId);
     const normalizedCurrent = normalizeChatSessionId(currentSession?.id);
@@ -5557,10 +5561,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       (livePublicPaneStream.appId !== 'desktop' ||
         (isStreamRunning(livePublicPaneStream) && isFreshPublicVisualStream(livePublicPaneStream)))
     : false;
-  const shouldHideRemoteSurfaceStreamPaneForChat = Boolean(
-    (isRemoteScopedWorkspaceComputerSurface || isRemoteScopedWorkspaceTerminalSurface) &&
-    isRemoteSurfaceChatOpen
-  );
   const allowPublicSidebarStreamPane = shouldAllowPublicSidebarStreamPane({
     isRemoteScopedWorkspaceStreamSurface,
     isRemoteScopedWorkspaceChatSurface,
@@ -5569,7 +5569,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
   const shouldRenderPublicSplitLayout = Boolean(
     !suppressPublicStreamPaneResolved &&
-    !shouldHideRemoteSurfaceStreamPaneForChat &&
     shouldUseDesktopSplitLayout &&
     (!isRemoteScopedWorkspaceStreamSurface || isRemoteSurfaceChatOpen) &&
     (isTerminalVisibleInPublicPane ||
@@ -5583,14 +5582,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     !isRemoteSurfaceChatOpen
   );
   const shouldRenderPublicStackedStreamLayout = Boolean(
-    allowPublicSidebarStreamPane &&
+    (allowPublicSidebarStreamPane ||
+      (isRemoteScopedWorkspaceStreamSurface && isRemoteSurfaceChatOpen)) &&
     !suppressPublicStreamPaneResolved &&
-    !shouldHideRemoteSurfaceStreamPaneForChat &&
     enableInlineRemoteStreamLayout &&
     !shouldRenderPublicSplitLayout &&
     !shouldRenderPublicStreamOnlyLayout &&
-    !isRemoteScopedWorkspaceStreamSurface &&
-    livePublicPaneStream
+    (isTerminalVisibleInPublicPane ||
+      isRemoteScopedWorkspaceFileEditorSurface ||
+      livePublicPaneStream)
   );
   const wasRenderingPublicSplitLayoutRef = useRef(shouldRenderPublicSplitLayout);
   useEffect(() => {
@@ -7056,7 +7056,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       shouldRenderPublicSplitLayout ||
       shouldRenderPublicStackedStreamLayout ? (
         <div
-          className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${
+          className={`aglit-public-stream-chat-layout flex min-h-0 min-w-0 flex-1 overflow-hidden ${
             shouldRenderPublicStackedStreamLayout
               ? 'flex-col'
               : isMobileLandscapeSplitViewport
@@ -7070,7 +7070,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
         >
           <section
-            className={`flex min-h-0 min-w-0 bg-transparent ${
+            className={`aglit-public-stream-pane flex min-h-0 min-w-0 bg-transparent ${
               shouldRenderPublicStackedStreamLayout
                 ? 'h-[min(46dvh,420px)] min-h-[220px] flex-none border-b border-slate-800/70'
                 : `flex-1 ${
@@ -7125,7 +7125,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           ) : null}
           {shouldRenderPublicSplitLayout ? (
             <aside
-              className={`flex min-h-0 flex-col overflow-hidden border-neutral-200 bg-white text-neutral-950 ${
+              className={`aglit-public-chat-pane flex min-h-0 flex-col overflow-hidden border-neutral-200 bg-white text-neutral-950 ${
                 isMobileLandscapeSplitViewport
                   ? 'w-auto flex-none rounded-none border-l'
                   : 'w-full rounded-[24px] border md:flex-none'
@@ -7154,7 +7154,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               {chatPaneContent}
             </aside>
           ) : shouldRenderPublicStackedStreamLayout ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white text-neutral-950">
+            <div className="aglit-public-chat-pane aglit-public-chat-pane-stacked flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white text-neutral-950">
               {chatHeader}
               {publicErrorBanner}
               {chatPaneContent}

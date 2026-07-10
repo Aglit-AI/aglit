@@ -546,6 +546,20 @@ describe('resolveRemoteDesktopWebRtcIceServersAsync', () => {
     );
   });
 
+  it('fails remote desktop WebRTC setup when configured Cloudflare TURN credentials are unusable', async () => {
+    process.env.AGLIT_CLOUDFLARE_TURN_KEY_ID = 'missing-key';
+    process.env.AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN = 'missing-token';
+    jest.spyOn(global, 'fetch' as any).mockResolvedValue({
+      ok: false,
+      status: 404,
+      text: async () => '{"error":"cannot find specified key"}',
+    } as Response);
+
+    await expect(resolveRemoteDesktopWebRtcIceServersAsync()).rejects.toThrow(
+      'Remote desktop WebRTC requires TURN'
+    );
+  });
+
   it('allows STUN-only ICE only when the remote desktop TURN requirement is explicitly disabled', async () => {
     process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_REQUIRE_TURN = '0';
 

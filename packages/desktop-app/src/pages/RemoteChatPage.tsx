@@ -2037,7 +2037,8 @@ export function RemoteChatPage({
   }, [resolvedChatMode]);
 
   const isPublicChat = resolvedChatMode === 'public';
-  const canShowEmailLoginDialog = isPublicChat;
+  const isScopedRemoteWorkspaceChat = isScopedRemoteChatRoute();
+  const canShowEmailLoginDialog = isPublicChat || isScopedRemoteWorkspaceChat;
   const cacheScope = useMemo<'user' | 'public'>(
     () => (isPublicChat ? 'public' : 'user'),
     [isPublicChat]
@@ -3704,7 +3705,7 @@ export function RemoteChatPage({
 
         setIsAuthenticated(false);
         setRequiresTwoFactor(false);
-        if (isPublicChat) {
+        if (canShowEmailLoginDialog) {
           setShowLoginDialog(true);
         } else {
           const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
@@ -3724,6 +3725,7 @@ export function RemoteChatPage({
     [
       remoteChatAuthPath,
       isPublicChat,
+      canShowEmailLoginDialog,
       syncRecoveredWorkspaceDeviceId,
       t,
       hasCompletedInitialAuthValidation,
@@ -3778,8 +3780,13 @@ export function RemoteChatPage({
       return;
     }
 
-    const hasUsableMobileBridgeState = () =>
-      (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true || hasMobileRemoteAuthMaterial();
+    const hasUsableMobileBridgeState = () => {
+      const routeDeviceId = matchRemoteRoute(window.location.pathname || '').deviceId;
+      return (
+        (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true ||
+        hasMobileRemoteAuthMaterial(routeDeviceId)
+      );
+    };
 
     if (hasUsableMobileBridgeState()) {
       setMobileBridgeReady(true);
@@ -5866,8 +5873,8 @@ export function RemoteChatPage({
             useCardChrome={false}
             containerClassName={
               embeddedPanel
-                ? 'aglit-new-chat-embedded-chat flex flex-1 min-h-0 max-h-full bg-transparent'
-                : 'flex flex-1 min-h-0 max-h-full bg-transparent'
+                ? 'aglit-new-chat-embedded-chat aglit-remote-chat-layout flex flex-1 min-h-0 max-h-full bg-transparent'
+                : 'aglit-remote-chat-layout flex flex-1 min-h-0 max-h-full bg-transparent'
             }
             hideHeader={embeddedPanel || Boolean(sessionIdParam)}
             layout="public"

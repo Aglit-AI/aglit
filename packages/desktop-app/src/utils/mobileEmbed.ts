@@ -34,7 +34,27 @@ export const hasMobileBridgeReady = (): boolean => {
   );
 };
 
-export const hasMobileRemoteAuthMaterial = (): boolean => {
+const normalizeExpectedRemoteDeviceId = (value?: string | null): string | null => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const getCurrentRemoteRouteDeviceId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const runtimeDeviceId = normalizeExpectedRemoteDeviceId(
+    (window as Window & { __REMOTE_RUNTIME__?: { deviceId?: unknown } }).__REMOTE_RUNTIME__
+      ?.deviceId as string | null | undefined
+  );
+  if (runtimeDeviceId) {
+    return runtimeDeviceId;
+  }
+  const match = /^\/devices\/([^/]+)(?:\/|$)/.exec(window.location.pathname || '');
+  return match ? normalizeExpectedRemoteDeviceId(decodeURIComponent(match[1])) : null;
+};
+
+export const hasMobileRemoteAuthMaterial = (expectedDeviceId?: string | null): boolean => {
   if (typeof window === 'undefined') {
     return true;
   }
@@ -44,6 +64,7 @@ export const hasMobileRemoteAuthMaterial = (): boolean => {
     __AGLIT_MOBILE_SIGN_REQUEST__?: unknown;
     __AGLIT_RESTORED_REMOTE_SESSION_ID__?: string;
     __AGLIT_REMOTE_SESSION_TOKEN__?: string;
+    __AGLIT_REMOTE_SESSION_DEVICE_ID__?: string;
     __AGLIT_RESTORED_ENCRYPTION_KEYS__?: {
       aesKeyBase64?: string;
       privateKeyBase64?: string;
@@ -70,8 +91,14 @@ export const hasMobileRemoteAuthMaterial = (): boolean => {
     typeof injectedEncryptionKeys.serverPublicKeyBase64 === 'string' &&
     injectedEncryptionKeys.serverPublicKeyBase64.trim().length > 0
   );
+  const normalizedExpectedDeviceId =
+    normalizeExpectedRemoteDeviceId(expectedDeviceId) ?? getCurrentRemoteRouteDeviceId();
+  const restoredDeviceId = normalizeExpectedRemoteDeviceId(win.__AGLIT_REMOTE_SESSION_DEVICE_ID__);
+  const hasExpectedDeviceMaterial =
+    !normalizedExpectedDeviceId || restoredDeviceId === normalizedExpectedDeviceId;
 
   return (
+    hasExpectedDeviceMaterial &&
     hasRestoredRemoteSessionPair &&
     typeof win.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function' &&
     (hasInjectedAesKey || hasInjectedEcdhMaterial) &&
@@ -79,7 +106,39 @@ export const hasMobileRemoteAuthMaterial = (): boolean => {
   );
 };
 
-export const requestMobileRemoteSessionMaterial = (timeoutMs = 1_500): Promise<boolean> => {
+export const hasMobileRemoteRequestAuthMaterial = (expectedDeviceId?: string | null): boolean => {
+  if (typeof window === 'undefined') {
+    return true;
+  }
+
+  const win = window as Window & {
+    __AGLIT_MOBILE_BRIDGE_READY__?: boolean;
+    __AGLIT_MOBILE_SIGN_REQUEST__?: unknown;
+    __AGLIT_RESTORED_REMOTE_SESSION_ID__?: string;
+    __AGLIT_REMOTE_SESSION_TOKEN__?: string;
+    __AGLIT_REMOTE_SESSION_DEVICE_ID__?: string;
+  };
+  const normalizedExpectedDeviceId =
+    normalizeExpectedRemoteDeviceId(expectedDeviceId) ?? getCurrentRemoteRouteDeviceId();
+  const restoredDeviceId = normalizeExpectedRemoteDeviceId(win.__AGLIT_REMOTE_SESSION_DEVICE_ID__);
+  const hasExpectedDeviceMaterial =
+    !normalizedExpectedDeviceId || restoredDeviceId === normalizedExpectedDeviceId;
+
+  return (
+    hasExpectedDeviceMaterial &&
+    typeof win.__AGLIT_RESTORED_REMOTE_SESSION_ID__ === 'string' &&
+    win.__AGLIT_RESTORED_REMOTE_SESSION_ID__.trim().length > 0 &&
+    typeof win.__AGLIT_REMOTE_SESSION_TOKEN__ === 'string' &&
+    win.__AGLIT_REMOTE_SESSION_TOKEN__.trim().length > 0 &&
+    typeof win.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function' &&
+    hasMobileBridgeReady()
+  );
+};
+
+export const requestMobileRemoteSessionMaterial = (
+  expectedDeviceId?: string | null,
+  timeoutMs = 1_500
+): Promise<boolean> => {
   if (typeof window === 'undefined' || !detectMobileEmbed()) {
     return Promise.resolve(false);
   }
@@ -91,6 +150,8 @@ export const requestMobileRemoteSessionMaterial = (timeoutMs = 1_500): Promise<b
     return Promise.resolve(false);
   }
   const postToNative: (value: string) => void = postMessage;
+  const normalizedExpectedDeviceId =
+    normalizeExpectedRemoteDeviceId(expectedDeviceId) ?? getCurrentRemoteRouteDeviceId();
 
   return new Promise(resolve => {
     let settled = false;
@@ -101,12 +162,17 @@ export const requestMobileRemoteSessionMaterial = (timeoutMs = 1_500): Promise<b
       settled = true;
       window.removeEventListener('aglitMobileBridgeRuntimeUpdated', finish);
       window.clearTimeout(timeoutId);
-      resolve(hasMobileRemoteAuthMaterial());
+      resolve(hasMobileRemoteAuthMaterial(normalizedExpectedDeviceId));
     };
     const timeoutId = window.setTimeout(finish, Math.max(250, timeoutMs));
     window.addEventListener('aglitMobileBridgeRuntimeUpdated', finish, { once: true });
     try {
-      postToNative(JSON.stringify({ type: 'requestRemoteSessionMaterial' }));
+      postToNative(
+        JSON.stringify({
+          type: 'requestRemoteSessionMaterial',
+          deviceId: normalizedExpectedDeviceId,
+        })
+      );
     } catch {
       finish();
     }

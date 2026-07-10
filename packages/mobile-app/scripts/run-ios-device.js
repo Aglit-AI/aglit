@@ -740,7 +740,8 @@ async function startHostBridgeMetroProxy() {
           return '';
         }
       })();
-      const defaultIphoneReachableHost = hostBridgeHost === '192.168.64.1' ? hostBridgeHost : '';
+      const defaultIphoneReachableHost =
+        hostBridgeHost && hostBridgeHost !== '192.168.64.1' ? hostBridgeHost : '';
       const payload = {
         targetHost,
         targetPort,
