@@ -163,7 +163,14 @@ function shouldRelaunchNow() {
 }
 
 function spawnElectron() {
+  console.log(
+    `[launch-electron] Spawning ${electronBin} NODE_ENV=${env.NODE_ENV || ''} ` +
+      `SERVER_PORT=${env.SERVER_PORT || ''} REMOTE_ACCESS_SERVER_PORT=${env.REMOTE_ACCESS_SERVER_PORT || ''} ` +
+      `AGLIT_SUPERVISED_GENERATION=${env.AGLIT_SUPERVISED_GENERATION || ''} ` +
+      `AGLIT_DEPLOY_GENERATION_ID=${env.AGLIT_DEPLOY_GENERATION_ID || ''}`
+  );
   currentChild = spawn(electronBin, args, { stdio: 'inherit', env });
+  console.log(`[launch-electron] Spawned Electron pid=${currentChild.pid ?? 'unknown'}`);
   currentChild.on('exit', (code, signal) => {
     console.log(`[launch-electron] Electron exited code=${code ?? 'null'} signal=${signal ?? 'null'}`);
     const exitedCleanly = code === 0 && !signal;

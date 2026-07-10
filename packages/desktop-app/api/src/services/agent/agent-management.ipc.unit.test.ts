@@ -290,4 +290,77 @@ describe('Desktop IPC Harness - Agent Management', () => {
       snapshotSpy.mockRestore();
     }
   });
+
+  it('prefers managed workspace metadata over persisted unscoped agents with the same original id', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const toolId = harness.manifest.toolIds[0] as ToolId;
+    const agentId = 'persisted-meridian-agent';
+
+    (harness.agentManagementService as any).userCreatedAgents.set(agentId, {
+      id: agentId,
+      name: 'Persisted Meridian',
+      shortDescription: 'Persisted unscoped agent',
+      systemPrompt: 'Persisted prompt',
+      toolIds: [toolId],
+      categories: ['Persisted'],
+      importSource: {
+        agentId,
+        externalAgentId: agentId,
+        importedAt: new Date().toISOString(),
+        sourceUrl: 'package:meridian-ai-aglit',
+      },
+    });
+
+    const snapshotSpy = jest
+      .spyOn(workspaceService, 'getManagedResourcesSnapshot')
+      .mockResolvedValue({
+        generatedAt: new Date().toISOString(),
+        references: [],
+        agents: [
+          {
+            id: '1234567890abcdef-persisted-meridian-agent',
+            agent: {
+              id: '123abcdef-persisted-meridian-agent',
+              name: 'Managed Meridian',
+              shortDescription: 'Managed workspace agent',
+              systemPrompt: 'Managed prompt',
+              toolIds: [toolId],
+              categories: ['Managed'],
+              importSource: {
+                agentId,
+                externalAgentId: agentId,
+                importedAt: new Date().toISOString(),
+                sourceUrl: 'package:meridian-ai-aglit',
+              },
+              managedSource: {
+                slug: 'meridian-ai-aglit',
+                resourceId: '123abcdef-persisted-meridian-agent',
+                workspaceId: '1234567890abcdef',
+              },
+            } as any,
+            source: {
+              workspaceId: '1234567890abcdef',
+              slug: 'meridian-ai-aglit',
+              sourcePath: '/tmp/meridian-ai-aglit',
+              deepLink: 'aglit-ai://aglits/1234567890abcdef',
+            },
+          },
+        ],
+        tasks: [],
+        customTools: [],
+        skills: [],
+        widgets: [],
+        conflicts: [],
+      });
+
+    try {
+      const resolved = await harness.agentManagementService.getAgent(agentId);
+      expect(resolved).toBeDefined();
+      expect(resolved?.id).toBe('123abcdef-persisted-meridian-agent');
+      expect(resolved?.name).toBe('Managed Meridian');
+      expect((resolved as any)?.managedSource?.workspaceId).toBe('1234567890abcdef');
+    } finally {
+      snapshotSpy.mockRestore();
+    }
+  });
 });

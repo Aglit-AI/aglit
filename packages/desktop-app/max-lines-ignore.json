@@ -67,8 +67,6 @@
   "api/src/services/tool/first-party-providers/system/tools/chat-tool.test.ts",
   "api/src/services/tool/first-party-providers/system/tools/chat-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/execute-app-js-tool.e2e.test.ts",
-  "api/src/services/tool/first-party-providers/system/tools/kokoro-bridge.ts",
-  "api/src/services/tool/first-party-providers/system/tools/kokoro-mlx-bridge.ts",
   "api/src/services/tool/first-party-providers/system/tools/mcp-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/music-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/model-spi.e2e.test.ts",

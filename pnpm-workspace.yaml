@@ -51,3 +51,5 @@ publicHoistPattern:
   - jsc-*
 patchedDependencies:
   expo-modules-core: patches/expo-modules-core.patch
+minimumReleaseAgeExclude:
+  - '@openai/codex'

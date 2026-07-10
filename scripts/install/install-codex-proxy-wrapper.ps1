@@ -180,7 +180,7 @@ function Resolve-CodexCliVersion {
       }
     } catch {}
   }
-  return '0.134.0'
+  return '0.144.0'
 }
 
 function Install-RealCodexCli {

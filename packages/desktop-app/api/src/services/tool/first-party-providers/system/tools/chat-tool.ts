@@ -42,6 +42,8 @@ type AwaitFinalizedMessageResult = {
 };
 type ChatCompletionMode = 'queued' | 'response' | 'finalized';
 const AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT = 'Timed out waiting for final response.';
+const DEFAULT_FOLLOW_UP_HISTORY_LIMIT = 8;
+const MAX_FOLLOW_UP_HISTORY_BLOCK_CHARS = 16_000;
 
 const normalizeEmailRelayFallbackText = (value: string): string =>
   value
@@ -360,10 +362,11 @@ export class ChatTool extends ChatInvocationTool {
             await import('../../../../chat/chat-orchestrator-service');
           const hasRunningInvocation = hasLiveInvocationForSession(sessionId);
           const manuallyStopped = wasSessionUserCancelled(sessionId);
-          const allowInactiveResume =
+          const explicitInactiveResume =
             (args as { resume_inactive_session?: boolean; resumeInactiveSession?: boolean })
               .resume_inactive_session === true ||
             (args as { resumeInactiveSession?: boolean }).resumeInactiveSession === true;
+          const allowInactiveResume = explicitInactiveResume || Boolean(resolvedSession);
 
           if (allowInactiveResume && !hasRunningInvocation && !manuallyStopped) {
             const agentConfig = await this.agentService.getAgent(agentId);
@@ -1228,7 +1231,7 @@ export class ChatTool extends ChatInvocationTool {
     const historyLimit =
       typeof args.history_limit === 'number' && Number.isFinite(args.history_limit)
         ? Math.min(Math.max(Math.trunc(args.history_limit), 1), 200)
-        : 20;
+        : DEFAULT_FOLLOW_UP_HISTORY_LIMIT;
 
     const history = loadConversationHistory({ agentId, sessionId, limit: historyLimit });
     const filteredHistory = history.filter(entry => {
@@ -1246,7 +1249,7 @@ export class ChatTool extends ChatInvocationTool {
       if (!toolName) return true;
       return !['p1_system_chat', 'p1_system_wait'].includes(toolName);
     });
-    const historyBlock = formatConversationHistory(filteredHistory);
+    const historyBlock = this.boundFollowUpHistoryBlock(formatConversationHistory(filteredHistory));
     const prompt = this.buildFollowUpPrompt(historyBlock, message, attachments);
 
     // Process image attachment if provided explicitly, otherwise use the first image attachment.
@@ -3444,6 +3447,16 @@ export class ChatTool extends ChatInvocationTool {
       'Respond to the follow-up, referencing attachments and prior context where helpful.'
     );
     return sections.join('\n\n');
+  }
+
+  private boundFollowUpHistoryBlock(historyBlock: string): string {
+    if (historyBlock.length <= MAX_FOLLOW_UP_HISTORY_BLOCK_CHARS) {
+      return historyBlock;
+    }
+    const retained = historyBlock.slice(-MAX_FOLLOW_UP_HISTORY_BLOCK_CHARS);
+    const firstNewline = retained.indexOf('\n');
+    const aligned = firstNewline >= 0 ? retained.slice(firstNewline + 1) : retained;
+    return `[Earlier history omitted from prompt; inspect the session task/chat files if needed.]\n${aligned}`;
   }
 
   private buildAsyncSummary(

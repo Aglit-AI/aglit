@@ -366,9 +366,24 @@ const resolveEvaluationPublisher = (): { start: () => void; stop: () => void } |
 let proactiveIdleLastValue: number | null = null;
 let proactiveIdleLastSentAt = 0;
 
-const forwardRemoteDesktopWebRtcRequestToRendererWindows = (payload: Record<string, unknown>) => {
+const getLocalAppOriginForRendererHost = (): string => {
+  const serverPort = process.env.SERVER_PORT || '49117';
+  return `http://localhost:${serverPort}`;
+};
+
+const forwardRemoteDesktopWebRtcRequestToRendererWindows = async (
+  payload: Record<string, unknown>
+) => {
   if (!BrowserWindow?.getAllWindows) {
     return;
+  }
+  try {
+    await ensureRemoteDesktopHostWindow(getLocalAppOriginForRendererHost());
+  } catch (error) {
+    console.warn('[RemoteDesktopWebRtc] Failed to ensure isolated host window before forward:', {
+      error: error instanceof Error ? error.message : String(error),
+      payload,
+    });
   }
   const windows = BrowserWindow.getAllWindows();
   const hostWindows = windows.filter((window: any) => {
@@ -470,20 +485,6 @@ function getDefaultRuntimeToolsRootEarly(): string {
   return path.join(
     getUserDataPathEarly(),
     'runtime-tools',
-    getRuntimeChannelEarly(),
-    `${process.platform}-${process.arch}`
-  );
-}
-
-function getDefaultRuntimeModelsRootEarly(): string {
-  const override = (process.env.AGLIT_RUNTIME_MODELS_ROOT || '').trim();
-  if (override) {
-    return path.resolve(override);
-  }
-  return path.join(
-    getUserDataPathEarly(),
-    'models',
-    'bundled-runtime',
     getRuntimeChannelEarly(),
     `${process.platform}-${process.arch}`
   );
@@ -1751,7 +1752,7 @@ try {
   powerMonitor = electron.powerMonitor;
   globalShortcut = electron.globalShortcut;
   subscribeRemoteDesktopWebRtcRequest(payload => {
-    forwardRemoteDesktopWebRtcRequestToRendererWindows(payload as Record<string, unknown>);
+    void forwardRemoteDesktopWebRtcRequestToRendererWindows(payload as Record<string, unknown>);
   });
   if (protocol?.registerSchemesAsPrivileged) {
     try {
@@ -2077,33 +2078,6 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     const displayId = hintedDisplayId ?? streamId.slice('display-'.length).trim();
     if (!displayId) {
       return null;
-    }
-    if (process.platform === 'darwin') {
-      const parsedDisplayId = Number.parseInt(displayId, 10);
-      const displayMetrics = getDisplayMetricsForDesktopCapture(
-        Number.isFinite(parsedDisplayId) ? parsedDisplayId : null
-      );
-      const syntheticSource = createSyntheticDesktopCaptureSource({
-        streamId,
-        streamType: 'desktop',
-        displayId: Number.isFinite(parsedDisplayId) ? parsedDisplayId : null,
-        requestedAt: Date.now(),
-      });
-      if (syntheticSource) {
-        console.log('[DesktopCapture] Using synthetic macOS desktop capture source', {
-          streamId,
-          displayId,
-          sourceId: syntheticSource.id,
-          sourceName: syntheticSource.name,
-          ...(displayMetrics ?? {}),
-        });
-        return {
-          sourceId: syntheticSource.id,
-          sourceName: syntheticSource.name,
-          targetType: 'screen',
-          ...(displayMetrics ?? {}),
-        };
-      }
     }
     const sources = await getSourcesWithTimeout(
       {
@@ -2615,17 +2589,46 @@ const createSyntheticDesktopCaptureSource = (
   };
 };
 
-const createDefaultSyntheticDesktopCaptureSource = (): {
-  id: string;
-  name: string;
-  display_id?: string;
-} => {
-  const display = getDesktopDisplaysForCapture()[0] ?? null;
-  return {
-    id: 'screen:0:0',
-    name: 'Screen 1',
-    ...(display ? { display_id: display.id } : {}),
-  };
+const resolveDesktopDisplayMediaSource = async (
+  pendingTarget: PendingDisplayMediaTarget | null
+): Promise<any | null> => {
+  if (
+    !pendingTarget ||
+    pendingTarget.streamType !== 'desktop' ||
+    !electronDesktopCapturer?.getSources
+  ) {
+    return null;
+  }
+
+  const sources = await getDesktopCaptureSourcesForDisplayMediaHandler({
+    types: ['screen'],
+    thumbnailSize: { width: 0, height: 0 },
+    fetchWindowIcons: false,
+  });
+  if (!Array.isArray(sources) || sources.length === 0) {
+    return null;
+  }
+
+  const requestedDisplayId =
+    typeof pendingTarget.displayId === 'number' && Number.isFinite(pendingTarget.displayId)
+      ? String(pendingTarget.displayId)
+      : typeof pendingTarget.streamId === 'string' &&
+          pendingTarget.streamId.toLowerCase().startsWith('display-')
+        ? pendingTarget.streamId.slice('display-'.length).trim()
+        : '';
+  const requestedIndex = /^\d+$/.test(requestedDisplayId)
+    ? Math.max(0, Number.parseInt(requestedDisplayId, 10) - 1)
+    : 0;
+
+  return (
+    sources.find((candidate: any) => String(candidate?.display_id ?? '') === requestedDisplayId) ??
+    sources.find((candidate: any) =>
+      String(candidate?.id ?? '').startsWith(`screen:${requestedIndex}:`)
+    ) ??
+    sources[requestedIndex] ??
+    sources[0] ??
+    null
+  );
 };
 
 const getDesktopCaptureSourcesForDisplayMediaHandler = async (
@@ -2664,6 +2667,20 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
     return;
   }
 
+  const rejectDisplayMediaRequest = (
+    callback: (selection: any) => void,
+    context: Record<string, unknown>
+  ): void => {
+    try {
+      callback({ video: false, audio: false });
+    } catch (error) {
+      console.warn('[DesktopCapture] Failed to reject getDisplayMedia request', {
+        ...context,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
   try {
     setHandler.call(
       electronSession.defaultSession,
@@ -2674,7 +2691,7 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
         const pendingTarget = pendingTargetMatch.target;
 
         try {
-          let selectedSource: any = createSyntheticDesktopCaptureSource(pendingTarget);
+          let selectedSource: any = await resolveDesktopDisplayMediaSource(pendingTarget);
           const source =
             !selectedSource && pendingTarget
               ? await resolveDesktopCaptureSourceForStream({
@@ -2702,12 +2719,6 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
               resolvedSources.find((candidate: any) => String(candidate?.id) === source.sourceId) ??
               null;
           }
-          if (!selectedSource && source) {
-            selectedSource = {
-              id: source.sourceId,
-              name: source.sourceName,
-            };
-          }
           if (!selectedSource && electronDesktopCapturer?.getSources) {
             try {
               const fallbackSources = await getDesktopCaptureSourcesForDisplayMediaHandler({
@@ -2717,13 +2728,11 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
               });
               selectedSource = fallbackSources[0] ?? null;
             } catch (error) {
-              selectedSource = createDefaultSyntheticDesktopCaptureSource();
               console.warn(
-                '[DesktopCapture] Falling back to synthetic screen source after source enumeration failed',
+                '[DesktopCapture] Source enumeration failed for getDisplayMedia request',
                 {
                   webContentsId,
                   error: error instanceof Error ? error.message : String(error),
-                  sourceId: selectedSource.id,
                 }
               );
             }
@@ -2733,7 +2742,7 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
               webContentsId,
               hasPendingTarget: Boolean(pendingTarget),
             });
-            callback({});
+            rejectDisplayMediaRequest(callback, { webContentsId });
             return;
           }
 
@@ -2749,16 +2758,24 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
             sourceName: selectedSource.name ?? null,
             audio: wantsAudio ? 'loopback' : false,
           });
-          callback({
-            video: selectedSource,
-            ...(wantsAudio ? { audio: 'loopback' } : {}),
-          });
+          try {
+            callback({
+              video: selectedSource,
+              ...(wantsAudio ? { audio: 'loopback' } : {}),
+            });
+          } catch (error) {
+            console.warn('[DesktopCapture] Failed to grant getDisplayMedia request', {
+              webContentsId,
+              sourceId: selectedSource.id ?? null,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
         } catch (error) {
           console.warn('[DesktopCapture] getDisplayMedia request handler failed', {
             webContentsId,
             error: error instanceof Error ? error.message : String(error),
           });
-          callback({});
+          rejectDisplayMediaRequest(callback, { webContentsId });
         } finally {
           if (pendingTargetMatch.key != null) {
             pendingDisplayMediaTargetsByWebContentsId.delete(pendingTargetMatch.key);
@@ -4307,6 +4324,17 @@ if (runtimeMode === 'bundled') {
 let mainWindow: any = null;
 let remoteDesktopHostWindow: any = null;
 let servicesInitialized = false;
+let supervisedGenerationKeepAliveInterval: NodeJS.Timeout | null = null;
+
+const ensureSupervisedGenerationKeepAlive = (): void => {
+  if (!isSupervisedRuntimeGeneration || supervisedGenerationKeepAliveInterval) {
+    return;
+  }
+  supervisedGenerationKeepAliveInterval = setInterval(() => {
+    // Supervised managed generations must remain alive while the runtime supervisor probes
+    // desktop capture readiness and routes remote sessions, even when their local window is hidden.
+  }, 60_000);
+};
 const pendingDeepLinks: string[] = [];
 let processingPendingDeepLinks = false;
 const browserViews = new Map<string, any>();
@@ -7049,28 +7077,6 @@ async function ensureRuntime(stage: 'electron' | 'node') {
 
     const installers: InstallerEntry[] = [];
 
-    // Runtime tools are bundled in the primary desktop artifact by default.
-    // Keep startup runtime installer focused on model assets only.
-
-    try {
-      const { ensureRuntimeModels } = require('../scripts/ensure-runtime-models.js') as {
-        ensureRuntimeModels?: (options?: Record<string, unknown>) => Promise<boolean>;
-      };
-      if (typeof ensureRuntimeModels === 'function') {
-        installers.push({
-          name: 'Runtime models',
-          installer: () => ensureRuntimeModels({ logPrefix: `[RuntimeModels:${stage}]` }),
-        });
-      } else {
-        console.warn(`⚠️  Runtime models installer export missing during ${stage} startup`);
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️  Failed to load runtime models installer during ${stage} startup:`,
-        error instanceof Error ? error.message : error
-      );
-    }
-
     // Node runtime is now shipped in the packaged runtime bundle
     // (dist-electron/runtime/node), so there is no separate installer step here.
 
@@ -8782,37 +8788,6 @@ async function initializeServices() {
           },
         })
       );
-
-      // Serve avatar models from userData/runtime assets first.
-      // This keeps dist/models out of notarized payload while preserving /models/* URLs.
-      const userModelsRoot = path.join(getUserDataPathEarly(), 'models');
-      const runtimeModelsRoot = (() => {
-        const override = (process.env.AGLIT_RUNTIME_MODELS_ROOT || '').trim();
-        return override ? path.resolve(override) : getDefaultRuntimeModelsRootEarly();
-      })();
-      const modelServeRoots = Array.from(new Set([userModelsRoot, runtimeModelsRoot]));
-      for (const modelRoot of modelServeRoots) {
-        if (!modelRoot) {
-          continue;
-        }
-        const existsAtStartup = fs.existsSync(modelRoot);
-        console.log(
-          `📁 [MODELS] Serving /models from: ${modelRoot}${
-            existsAtStartup ? '' : ' (will activate when assets are ready)'
-          }`
-        );
-        expressApp.use(
-          '/models',
-          express.static(modelRoot, {
-            maxAge: '1h',
-            setHeaders: (res: any) => {
-              res.set('Access-Control-Allow-Origin', '*');
-              res.set('Access-Control-Allow-Methods', 'GET');
-              res.set('Access-Control-Allow-Headers', 'Content-Type');
-            },
-          })
-        );
-      }
 
       // Serve built frontend assets statically (images, CSS, JS)
       // Always serve static files - needed for published chat pages even in dev mode.
@@ -11077,6 +11052,7 @@ if (shouldRunRuntimeSupervisor) {
         logStartupMilestone('initializeServices_end', { durationMs: Date.now() - start });
       }
       servicesInitialized = true;
+      ensureSupervisedGenerationKeepAlive();
       startStaleRestartResourceReaper();
       void recoverStaleCodexProviderInvocations()
         .then(result => {
@@ -11164,7 +11140,15 @@ if (shouldRunRuntimeSupervisor) {
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }
 
-      await initializeStatusTray();
+      if (isSupervisedRuntimeGeneration) {
+        logStartupMilestone('initializeStatusTray_skipped', {
+          reason: 'supervised-runtime-generation',
+        });
+      } else {
+        logStartupMilestone('initializeStatusTray_start');
+        await initializeStatusTray();
+        logStartupMilestone('initializeStatusTray_end');
+      }
 
       const serverPort = parseInt(process.env.SERVER_PORT || '49117');
       console.log(`🔐 OAuth configured for localhost callback on port ${serverPort}`);
@@ -11879,6 +11863,20 @@ if (shouldStartElectronApp) {
   process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
 
   app.on('before-quit', (event: Event) => {
+    if (
+      isSupervisedRuntimeGeneration &&
+      !gracefulQuitRequestedFromSignal &&
+      !quitForUpdateInProgress &&
+      !(app as any).isInstallingUpdate
+    ) {
+      event.preventDefault();
+      (app as any).isQuitting = false;
+      ensureSupervisedGenerationKeepAlive();
+      console.warn(
+        '[Startup] Prevented unsignaled quit in supervised runtime generation; keeping candidate alive for deploy/readiness probes.'
+      );
+      return;
+    }
     // Mark app as quitting so window close handler doesn't prevent quit
     (app as any).isQuitting = true;
     if (beforeQuitCleanupCompleted) {
@@ -11893,6 +11891,10 @@ if (shouldStartElectronApp) {
       const isUpdaterQuit = quitForUpdateInProgress;
       const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
       try {
+        if (supervisedGenerationKeepAliveInterval) {
+          clearInterval(supervisedGenerationKeepAliveInterval);
+          supervisedGenerationKeepAliveInterval = null;
+        }
         destroyStatusTray();
         // Unregister all global shortcuts
         if (globalShortcut) {

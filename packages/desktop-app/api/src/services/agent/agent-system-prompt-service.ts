@@ -885,8 +885,6 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
     'AVATAR MOTION: For p1_avatar action=speak, prefer dedicated args speak_action and speak_emotion (instead of embedding markers in text). Use ONLY actions/emotions listed in the system prompt (Emotions: ... | Actions: ...).',
     'DIP MOTION: When you want motion-diffusion-style speaking motion, set motion_engine=dip and provide dip_action + dip_emotion on p1_avatar speak (optionally dip_path/dip_payload).',
     'ACTION OPTIONS: Marker syntax is still supported when needed for timing/loop control: ${action:name:loop} loops until animation changes; ${action:name:2.5} plays for ~2.5s. Prefer dedicated args unless precise timing is required.',
-    'MOVE AVATAR: To walk the avatar somewhere in the scene, call p1_avatar action=walk_to with target {x,y,z}. (In voice UI you can also double-click to walk.)',
-    'LOOK AT + CAPTURE: p1_avatar action=look_at can optionally capture a screenshot of the 3D scene by passing capture=true (and optional captureMode=avatar_pov|current_camera, captureWidth/captureHeight). The result includes capturePath (png) as a /session-assets/... URL.',
     'LONG MOTIONS: For multi-second motion sequences during speech, call p1_avatar action=speak with motion_engine=dip plus dip_action and dip_emotion (optionally dip_path/dip_payload for explicit motion tracks).',
   ].join('\n');
 }

@@ -2455,6 +2455,52 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
+    it('resumes an existing inactive session without requiring the hidden resume flag', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      (invokeSession as jest.Mock).mockResolvedValueOnce(true);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('aglit-agle-agent') && target.includes('chat-mrasc5yr')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('aglit-agle-agent') && sessionPath.includes('chat-mrasc5yr')
+      );
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          agent_id: 'aglit-agle-agent',
+          session_id: 'chat-mrasc5yr-4cy8nbuy',
+          message: 'Continue the existing QA task.',
+        } as any,
+        { agentId: 'root-agent', sessionId: 'chat-mrasc5yr-4cy8nbuy' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(invokeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'aglit-agle-agent',
+          sessionId: 'chat-mrasc5yr-4cy8nbuy',
+          query: 'Continue the existing QA task.',
+          suppressUserMessageLog: true,
+          recordUserMessage: false,
+        })
+      );
+      expect(mockPendingUserMessageService.queue).not.toHaveBeenCalledWith(
+        'chat-mrasc5yr-4cy8nbuy',
+        'Continue the existing QA task.'
+      );
+      expect(result._meta?.resumedInactiveSession).toBe(true);
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
     it('should handle queue service errors gracefully', async () => {
       mockPendingUserMessageService.queue.mockImplementationOnce(() => {
         throw new Error('Queue service unavailable');

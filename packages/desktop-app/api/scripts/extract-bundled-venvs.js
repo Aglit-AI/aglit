@@ -22,12 +22,10 @@ const { spawn, spawnSync } = require('child_process');
 const MAX_REDIRECTS = 5;
 const EXTRACT_VISION_VENV_ON_STARTUP = process.env.AGLIT_EXTRACT_VISION_VENV_ON_STARTUP === '1';
 const DEFAULT_RUNTIME_ASSET_TAG = 'models';
-const DISABLED_STARTUP_VENV_NAMES = new Set(['whisper', 'kokoro-tts', 'home-assistant']);
+const DISABLED_STARTUP_VENV_NAMES = new Set(['whisper', 'home-assistant']);
 const DISABLED_STARTUP_VENV_ARCHIVES = new Set([
   'whisper.tar.gz',
   'stt.tar.gz',
-  'kokoro-tts.tar.gz',
-  'tts.tar.gz',
   'home-assistant.tar.gz',
 ]);
 let cachedAppPackageMetadata = null;
@@ -899,9 +897,6 @@ function isUsingBundledPython(pythonPath, destDir) {
 function getRequiredModuleForVenv(venvName) {
   if (venvName === 'whisper') {
     return process.platform === 'darwin' ? 'mlx_whisper' : 'whisper';
-  }
-  if (venvName === 'kokoro-tts' && process.platform !== 'darwin') {
-    return 'kokoro_onnx';
   }
   return null;
 }

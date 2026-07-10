@@ -11,6 +11,7 @@ function parseArgs(argv) {
   const args = {
     appPath: '',
     skipExport: false,
+    skipExportIfCurrent: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -24,6 +25,10 @@ function parseArgs(argv) {
     }
     if (arg === '--skip-export') {
       args.skipExport = true;
+      continue;
+    }
+    if (arg === '--skip-export-if-current') {
+      args.skipExportIfCurrent = true;
       continue;
     }
     throw new Error(`Unknown argument: ${arg}`);
@@ -44,18 +49,6 @@ function runPnpmScript(filter, scriptName) {
   }
 }
 
-function runNodeScript(...args) {
-  const result = spawnSync(process.execPath, args, {
-    cwd: repoRoot,
-    stdio: 'inherit',
-    shell: false,
-  });
-  if (result.status !== 0) {
-    const reason = result.error?.message || `status ${result.status}`;
-    throw new Error(`${args.join(' ')} failed with ${reason}`);
-  }
-}
-
 function fixWorkspaceEsmImports(packageName) {
   const packageRoot = path.join(repoRoot, 'packages', packageName);
   const scriptPath = path.join(repoRoot, 'scripts', 'build', 'fix-esm-imports.js');
@@ -71,6 +64,67 @@ function fixWorkspaceEsmImports(packageName) {
   }
 }
 
+function safeStatMtimeMs(targetPath) {
+  try {
+    return fs.statSync(targetPath).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+function newestMtimeMs(targetPath, options = {}) {
+  const { ignoredDirectoryNames = new Set() } = options;
+  let newest = 0;
+  let entries;
+  try {
+    entries = fs.readdirSync(targetPath, { withFileTypes: true });
+  } catch {
+    return safeStatMtimeMs(targetPath);
+  }
+
+  newest = Math.max(newest, safeStatMtimeMs(targetPath));
+  for (const entry of entries) {
+    if (entry.name === 'node_modules' || entry.name === '.git' || ignoredDirectoryNames.has(entry.name)) {
+      continue;
+    }
+    const entryPath = path.join(targetPath, entry.name);
+    if (entry.isDirectory()) {
+      newest = Math.max(newest, newestMtimeMs(entryPath, options));
+      continue;
+    }
+    newest = Math.max(newest, safeStatMtimeMs(entryPath));
+  }
+  return newest;
+}
+
+function isExportCurrent(packageName) {
+  const packageRoot = path.join(repoRoot, 'packages', packageName);
+  const defaultsRoot = path.join(packageRoot, 'dist', 'defaults');
+  const metadataPath = path.join(defaultsRoot, 'metadata.json');
+  if (!fs.existsSync(metadataPath)) {
+    return false;
+  }
+
+  const newestInput = Math.max(
+    safeStatMtimeMs(path.join(packageRoot, 'package.json')),
+    newestMtimeMs(path.join(packageRoot, 'src')),
+    newestMtimeMs(path.join(packageRoot, 'scripts'), {
+      ignoredDirectoryNames: new Set(['node_modules']),
+    })
+  );
+  const newestOutput = newestMtimeMs(defaultsRoot);
+  return newestOutput >= newestInput;
+}
+
+function exportWorkspaceDefaults(packageName, options = {}) {
+  if (options.skipIfCurrent && isExportCurrent(packageName)) {
+    console.log(`[sync-bundled-workspaces] ${packageName} defaults are current; skipping export`);
+    return;
+  }
+  fixWorkspaceEsmImports(packageName);
+  runPnpmScript(`@aglit-ai/${packageName}`, 'export:defaults');
+}
+
 function resetDirectory(targetDir) {
   fs.rmSync(targetDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   fs.mkdirSync(targetDir, { recursive: true });
@@ -83,21 +137,6 @@ function copyDirectory(sourceDir, targetDir) {
   fs.rmSync(targetDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   fs.mkdirSync(path.dirname(targetDir), { recursive: true });
   fs.cpSync(sourceDir, targetDir, { recursive: true });
-}
-
-function ensureDefaultWorkspaceDistEntrypoint() {
-  const entrypoint = path.join(
-    repoRoot,
-    'packages',
-    'default-workspace',
-    'dist',
-    'src',
-    'index.js'
-  );
-  if (fs.existsSync(entrypoint)) {
-    return;
-  }
-  runNodeScript('--experimental-strip-types', 'scripts/sync/sync-action-tools.ts');
 }
 
 function syncWorkspacesIntoApp(appPath) {
@@ -132,12 +171,8 @@ function syncWorkspacesIntoApp(appPath) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.skipExport) {
-    fixWorkspaceEsmImports('default-workspace');
-    ensureDefaultWorkspaceDistEntrypoint();
-    fixWorkspaceEsmImports('aglit-workspace');
-    fixWorkspaceEsmImports('enterprise-workspace');
-    runPnpmScript('@aglit-ai/aglit-workspace', 'export:defaults');
-    runPnpmScript('@aglit-ai/enterprise-workspace', 'export:defaults');
+    exportWorkspaceDefaults('aglit-workspace', { skipIfCurrent: args.skipExportIfCurrent });
+    exportWorkspaceDefaults('enterprise-workspace', { skipIfCurrent: args.skipExportIfCurrent });
   }
 
   if (args.appPath) {

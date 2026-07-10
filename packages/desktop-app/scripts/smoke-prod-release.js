@@ -4,7 +4,7 @@
  * Release smoke test runner for a packaged desktop build.
  *
  * Runs:
- * 1) scripts/smoke-prod-deps.js (Gemini CLI + cloudflared quick tunnel startup + Whisper/Kokoro)
+ * 1) scripts/smoke-prod-deps.js (Gemini CLI + cloudflared quick tunnel startup)
  * 2) scripts/smoke-prod-canary.js (launch packaged app + SDK IPC + TTS/STT + JS custom tool)
  *    - Runs full provider OAuth + provider chat E2E by default.
  *    - Create-chat smoke canaries are disabled by default.

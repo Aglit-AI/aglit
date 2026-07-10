@@ -5365,16 +5365,21 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 if (!event || typeof event !== 'object') {
                   return;
                 }
-                if (
+                const codexNativeSessionId =
                   effectiveProviderForAgent === 'codex' &&
                   event.type === 'session.created' &&
-                  typeof event.session_id === 'string' &&
-                  event.session_id.trim().length > 0
-                ) {
+                  typeof event.session_id === 'string'
+                    ? event.session_id.trim()
+                    : effectiveProviderForAgent === 'codex' &&
+                        event.type === 'thread.started' &&
+                        typeof event.thread_id === 'string'
+                      ? event.thread_id.trim()
+                      : '';
+                if (codexNativeSessionId.length > 0) {
                   const stored = setProviderNativeSessionId({
                     sessionId: actualSessionId,
                     provider: 'codex',
-                    nativeSessionId: event.session_id.trim(),
+                    nativeSessionId: codexNativeSessionId,
                   });
                   if (!stored) {
                     console.warn(

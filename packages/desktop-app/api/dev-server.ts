@@ -17,8 +17,6 @@ import http from 'http';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { exec } from 'child_process';
-import { promisify } from 'util';
 import { WebSocketServer } from 'ws';
 import express, { type Express } from 'express';
 import chokidar from 'chokidar';
@@ -32,11 +30,8 @@ import { PathManager } from './src/utils/path-manager';
 import {
   clearApiCache,
   clearApiCacheForPaths,
-  clearDefaultWorkspaceCache,
   clearApiCacheForProviderDirs,
 } from './hmr-cache';
-
-const execAsync = promisify(exec);
 
 const SERVER_PORT = Number(process.env.SERVER_PORT || 49117);
 // Default to 0.0.0.0 in dev to avoid IPv4/IPv6 issues.
@@ -46,7 +41,6 @@ const SERVER_HOST = process.env.SERVER_HOST || '0.0.0.0';
 // Disable container prewarming in HMR mode (no Podman required for API dev)
 process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 const API_SRC_DIR = path.resolve(__dirname, 'src');
-const DEFAULT_WORKSPACE_SRC_DIR = path.resolve(__dirname, '../../default-workspace/src');
 // Use PathManager for consistent path resolution
 const userDataPath = PathManager.getUserDataPath();
 console.log('[HMR Dev] userDataPath:', userDataPath);
@@ -238,11 +232,8 @@ async function startDevServer() {
     return;
   }
 
-  // Watch for changes in API src and optionally default-workspace.
-  const watchDefaultWorkspace = process.env.AGLIT_API_WATCH_DEFAULT_WORKSPACE !== '0';
   const isWindows = process.platform === 'win32';
-  const watchRoots = watchDefaultWorkspace ? [API_SRC_DIR, DEFAULT_WORKSPACE_SRC_DIR] : [API_SRC_DIR];
-  const watcher = chokidar.watch(watchRoots, {
+  const watcher = chokidar.watch([API_SRC_DIR], {
     ignored: [/node_modules/, /\.test\.ts$/, /\.e2e\.test\.ts$/, /dist\//, /generated\//],
     persistent: true,
     // Native file watching is unreliable on Windows; fall back to polling
@@ -256,10 +247,7 @@ async function startDevServer() {
   const pendingChanges = new Set<string>();
 
   watcher.on('change', file => {
-    const isDefaultWorkspace = file.includes('default-workspace/src');
-    const baseDir = isDefaultWorkspace ? DEFAULT_WORKSPACE_SRC_DIR : API_SRC_DIR;
-    const prefix = isDefaultWorkspace ? 'default-workspace/' : '';
-    const relative = prefix + path.relative(baseDir, file);
+    const relative = path.relative(API_SRC_DIR, file);
     console.log(`[HMR] 🔄 ${relative}`);
     pendingChanges.add(file.replace(/\\/g, '/'));
 
@@ -272,11 +260,7 @@ async function startDevServer() {
     }, 100);
   });
 
-  console.log(
-    watchDefaultWorkspace
-      ? '[HMR Dev] ✅ Ready - edit api/src/* or default-workspace/src/* for fast reload'
-      : '[HMR Dev] ✅ Ready - edit api/src/* for fast reload'
-  );
+  console.log('[HMR Dev] ✅ Ready - edit api/src/* for fast reload');
 }
 
 async function loadApp(isInitial: boolean = false) {
@@ -317,7 +301,6 @@ async function loadApp(isInitial: boolean = false) {
     // Initialize voice WebSocket
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
-    await reloadRemoteChatServerIfRunning('default-workspace reload');
     await reloadRemoteChatServerIfRunning('services reload');
 
     if (isInitial) {
@@ -569,80 +552,8 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
   }
 }
 
-async function reloadDefaultWorkspace(changedFiles: string[]): Promise<boolean> {
-  const agentFiles = changedFiles.filter(file => file.includes('default-workspace/src'));
-  if (!agentFiles.length) {
-    return false;
-  }
-
-  const startTime = Date.now();
-  const skipWarmup = process.env.AGLIT_API_HMR_SKIP_WARMUP !== 'false';
-  const relativeFiles = agentFiles.map(file =>
-    path.relative(DEFAULT_WORKSPACE_SRC_DIR, file.replace(/\\/g, '/'))
-  );
-  console.log(
-    `[HMR] 🔄 default-workspace changed (${agentFiles.length}) - rebuilding: ${relativeFiles.join(', ')}`
-  );
-
-  // Rebuild default-workspace package first (TypeScript -> dist)
-  const defaultWorkspaceDir = path.resolve(__dirname, '../../default-workspace');
-  try {
-    console.log('[HMR] Building @aglit-ai/default-workspace...');
-    await execAsync('pnpm run build', { cwd: defaultWorkspaceDir });
-    console.log('[HMR] ✅ Build complete');
-  } catch (buildError: any) {
-    console.error('[HMR] ❌ Build failed:', buildError.stderr || buildError.message);
-    return false;
-  }
-
-  if (cachedServices?.taskScheduler) {
-    cachedServices.taskScheduler.stop();
-  }
-
-  // Clear both default-workspace cache AND api/src cache
-  const agentCleared = clearDefaultWorkspaceCache();
-  const apiCleared = clearApiCache();
-  console.log(`[HMR] Cleared ${agentCleared} default-workspace + ${apiCleared} api modules`);
-
-  // Clear the resolved agent config cache to ensure fresh configs are loaded
-  try {
-    const { clearResolvedAgentCache } = require('./src/services/agent/agent-management-service');
-    clearResolvedAgentCache();
-  } catch (e) {
-    console.warn('[HMR] Could not clear agent cache:', e);
-  }
-
-  try {
-    resetHmrBootstrapState('default-workspace reload');
-    const { bootstrapServices } = require('./src/bootstrap');
-    cachedServices = await bootstrapServices({ skipWarmup });
-
-    const { createApp } = require('./src/server');
-    innerApp = await createApp(cachedServices, { hotSwap: routerHotSwap });
-
-    const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
-    voiceWebSocketService.initialize(wss);
-
-    // Skip prewarm on HMR reloads - only run on initial server startup
-    // (prewarm creates new Gemini sessions which burns API quota)
-
-    const duration = Date.now() - startTime;
-    console.log(`[HMR] ✅ default-workspace reloaded in ${duration}ms`);
-    return true;
-  } catch (error) {
-    console.error('[HMR] ❌ default-workspace reload failed:', error);
-    return false;
-  }
-}
-
 async function reloadFromChanges(changedFiles: string[]) {
   const startTime = Date.now();
-
-  // Check for default-workspace changes first
-  const defaultWorkspaceHandled = await reloadDefaultWorkspace(changedFiles);
-  if (defaultWorkspaceHandled) {
-    return;
-  }
 
   const serviceHandled = await reloadServices(changedFiles);
   if (serviceHandled) {

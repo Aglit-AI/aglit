@@ -485,13 +485,38 @@ export class SystemToolsProvider {
       this.chatHistoryTool
     );
     this.codeTool = new CodeTool();
-    this.todoTool = new TodoTool(this.sessionTodoService, this.chatHistoryService);
+    this.todoTool = new TodoTool(
+      this.sessionTodoService,
+      this.chatHistoryService,
+      async ({ agentId, sessionId, todoContent, proofLabel, imageUrl }) => {
+        const agent = await this.agentService.getAgent(agentId).catch(() => null);
+        await this.agentService.sendTodoCompletedPushNotification(
+          agentId,
+          agent?.name || agentId,
+          sessionId,
+          todoContent,
+          proofLabel,
+          imageUrl
+        );
+      },
+      async ({ agentId, sessionId, todoContent, cancelledReason, cancelledType }) => {
+        const agent = await this.agentService.getAgent(agentId).catch(() => null);
+        await this.agentService.sendTodoCancelledPushNotification(
+          agentId,
+          agent?.name || agentId,
+          sessionId,
+          todoContent,
+          cancelledReason,
+          cancelledType
+        );
+      }
+    );
     this.approvalsTool = new ApprovalsTool(
       this.agentService,
       this.toolApprovalService,
       this.systemSettingsService
     );
-    this.taskTool = new TaskTool(this.taskService, this.taskWebhookService);
+    this.taskTool = new TaskTool(this.taskService, this.taskWebhookService, this.agentService);
     this.aglitTool = new AglitTool();
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);

@@ -6,7 +6,6 @@
     "../types/dist/**/*",
     "../public-api-client/dist/**/*",
     "../sdk/dist/**/*",
-    "../default-workspace/dist/**/*",
     "public/models/**/*",
     "scripts/build-electron-main.js",
     "scripts/build-mcp-stdio-server.js",
@@ -16,7 +15,7 @@
     "scripts/sync-runtime-scripts.js",
     "scripts/utils/**/*"
   ],
-  "ext": "ts,tsx,js,jsx,json,css,html,vrm,gltf,glb,png,jpg,jpeg,svg",
+  "ext": "ts,tsx,js,jsx,json,css,html,gltf,glb,png,jpg,jpeg,svg",
   "ignore": [
     "node_modules/**/*",
     "dist-electron/**/*",

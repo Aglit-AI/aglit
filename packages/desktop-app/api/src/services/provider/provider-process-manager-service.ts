@@ -196,6 +196,7 @@ export class ProviderProcessManagerService {
       options.closeStdinImmediately || args.includes('--print') || hasStdinPayload || isCodexExec;
     if (isCodexExec) {
       try {
+        const lastArg = args.length > 0 ? args[args.length - 1] : '';
         fs.appendFileSync(
           '/tmp/aglit-codex-stdin-debug.log',
           `${JSON.stringify({
@@ -204,7 +205,12 @@ export class ProviderProcessManagerService {
             pid,
             closeStdinImmediately: options.closeStdinImmediately ?? null,
             hasStdinPayload,
+            stdinContentLength:
+              typeof options.stdinContent === 'string' ? options.stdinContent.length : 0,
             isNonInteractive,
+            argCount: args.length,
+            lastArgLength: typeof lastArg === 'string' ? lastArg.length : 0,
+            lastArgIsStdinMarker: lastArg === '-',
             args: args.slice(0, 8),
           })}\n`
         );
@@ -400,6 +406,21 @@ export class ProviderProcessManagerService {
       console.log(
         `🛑 [ProviderProcessManagerService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
       );
+      if (isCodexExec) {
+        try {
+          fs.appendFileSync(
+            '/tmp/aglit-codex-stdin-debug.log',
+            `${JSON.stringify({
+              timestamp: new Date().toISOString(),
+              provider,
+              pid,
+              event: 'process_closed',
+              code,
+              signal,
+            })}\n`
+          );
+        } catch {}
+      }
       verboseLog(
         `🛑 [ProviderProcessManagerService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
       );

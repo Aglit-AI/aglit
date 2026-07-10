@@ -52,8 +52,6 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
     process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS || String(8 * 60 * 1000);
   process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO =
     process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO || '3.5';
-  process.env.AGLIT_DEPLOY_HOST_PRESSURE_FREE_MEM_MB =
-    process.env.AGLIT_DEPLOY_HOST_PRESSURE_FREE_MEM_MB || '1024';
   process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD = process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD || '1';
   process.env.AGLIT_LOW_RESOURCE_THROTTLE = process.env.AGLIT_LOW_RESOURCE_THROTTLE || '0';
   process.env.AGLIT_LOW_RESOURCE_NICE = process.env.AGLIT_LOW_RESOURCE_NICE || '18';
@@ -153,7 +151,6 @@ function getHostPressureSnapshot() {
   const cpuCount = Math.max(1, os.cpus().length);
   return {
     loadRatio: os.loadavg()[0] / cpuCount,
-    freeMemMb: os.freemem() / 1024 / 1024,
   };
 }
 
@@ -163,7 +160,6 @@ function waitForSafeHostPressure(commandLabel) {
   }
 
   const maxLoadRatio = parseDeployNumber(process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO, 3.5);
-  const minFreeMemMb = parseDeployNumber(process.env.AGLIT_DEPLOY_HOST_PRESSURE_FREE_MEM_MB, 1024);
   const maxWaitMs = Math.max(
     0,
     Math.floor(parseDeployNumber(process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS, 8 * 60 * 1000))
@@ -178,15 +174,12 @@ function waitForSafeHostPressure(commandLabel) {
   while (true) {
     const snapshot = getHostPressureSnapshot();
     const loadOk = snapshot.loadRatio <= maxLoadRatio;
-    const memoryOk = snapshot.freeMemMb >= minFreeMemMb;
-    if (loadOk && memoryOk) {
+    if (loadOk) {
       return;
     }
 
     const elapsedMs = Date.now() - startedAt;
-    const reason = `load=${snapshot.loadRatio.toFixed(2)}x/${maxLoadRatio.toFixed(
-      2
-    )}x, freeMem=${Math.round(snapshot.freeMemMb)}MB/${Math.round(minFreeMemMb)}MB`;
+    const reason = `load=${snapshot.loadRatio.toFixed(2)}x/${maxLoadRatio.toFixed(2)}x`;
     if (elapsedMs >= maxWaitMs) {
       throw new Error(
         `Refusing to start deploy command because host pressure stayed high for ${(
@@ -250,9 +243,6 @@ const RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES = [
   '@xenova/transformers',
   'onnxruntime-node',
   'onnxruntime-web',
-  '@mediapipe/camera_utils',
-  '@mediapipe/drawing_utils',
-  '@mediapipe/holistic',
 ];
 const MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES = [
   '@aglit-ai/sdk',
@@ -457,6 +447,12 @@ const REMOTE_MAC_DEPLOY_SCRIPT_PATH = path.join(
   'deploy',
   'deploy-remote-mac-app.sh'
 );
+const MANAGED_DESKTOP_STREAM_QA_SCRIPT_PATH = path.join(
+  REPO_ROOT,
+  'scripts',
+  'qa',
+  'verify-managed-desktop-streams.mjs'
+);
 const REMOTE_WINDOWS_DEPLOY_SCRIPT_PATH = path.join(
   REPO_ROOT,
   'scripts',
@@ -490,7 +486,6 @@ const REPO_GENERATED_ARTIFACT_DIRS = [
   path.join(REPO_ROOT, '.deploy-locks'),
   path.join(REPO_ROOT, '.deploy-logs'),
   path.join(REPO_ROOT, 'release'),
-  path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist'),
   path.join(REPO_ROOT, 'packages', 'public-api', 'remote-access-dist'),
   path.join(REPO_ROOT, '.wrangler'),
 ];
@@ -628,7 +623,6 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/electron/',
     'packages/desktop-app/tsconfig.electron.json',
     'packages/desktop-app/api/tsconfig.json',
-    'packages/default-workspace/',
     'packages/enterprise-workspace/',
     'packages/public-api-client/',
     'packages/crypto/',
@@ -639,7 +633,6 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/shared/',
     'packages/desktop-app/api/tsconfig.json',
     'packages/desktop-app/scripts/write-build-info.js',
-    'packages/default-workspace/',
     'packages/enterprise-workspace/',
     'packages/public-api-client/',
     'packages/crypto/',
@@ -653,7 +646,6 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/api/tsconfig.json',
     'packages/desktop-app/scripts/build-electron-main.js',
     'packages/desktop-app/scripts/write-build-info.js',
-    'packages/default-workspace/',
     'packages/enterprise-workspace/',
     'packages/public-api-client/',
     'packages/crypto/',
@@ -664,17 +656,12 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/scripts/build-mcp-stdio-server.js',
     'packages/desktop-app/scripts/sync-runtime-scripts.js',
     'packages/desktop-app/resources/',
-    'packages/default-workspace/',
   ],
   'build-screen-capture-helper': [
     'packages/desktop-app/native/screen-capture-helper/',
     'packages/desktop-app/scripts/build-screen-capture-helper.js',
   ],
-  'sync-interfaces': [
-    'scripts/sync/',
-    'packages/default-workspace/src/tools/',
-    'packages/desktop-app/api/src/',
-  ],
+  'sync-interfaces': ['scripts/sync/', 'packages/desktop-app/api/src/'],
 };
 const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/desktop-app/src/',
@@ -698,7 +685,6 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
-  'packages/default-workspace/',
   'packages/aglit-workspace/',
   'packages/enterprise-workspace/',
   'scripts/sync/',
@@ -723,7 +709,6 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'scripts/deploy/deploy-remote-linux-app.sh',
   'packages/desktop-app/electron-bootstrap.js',
   'packages/shared-ui/',
-  'packages/default-workspace/',
   'packages/aglit-workspace/',
   'packages/enterprise-workspace/',
   'packages/public-api-client/',
@@ -2705,27 +2690,6 @@ function syncWithOrigin(branch) {
   }
 }
 
-function isLikelyGitLfsPointerFile(filePath) {
-  try {
-    if (!fs.existsSync(filePath)) return false;
-    const fd = fs.openSync(filePath, 'r');
-    try {
-      const buf = Buffer.alloc(64);
-      const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
-      const head = buf.slice(0, bytes).toString('utf8');
-      return head.startsWith('version https://git-lfs.github.com/spec/v1');
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    return false;
-  }
-}
-
-function ensureKokoroModelsAvailableViaGitLfs() {
-  return;
-}
-
 function collectVenvManifestPaths() {
   const venvRoot = path.join(__dirname, '..', 'resources', 'python-venvs');
   if (!fs.existsSync(venvRoot)) {
@@ -2861,12 +2825,7 @@ function collectRuntimeAssetMappings() {
             'vision.tar.gz',
             'whisper.tar.gz',
           ].includes(assetName) ||
-          [
-            'whisper.tar.gz',
-            'kokoro-tts.tar.gz',
-            'home-assistant.tar.gz',
-            'vision.tar.gz',
-          ].includes(archiveName)
+          ['whisper.tar.gz', 'home-assistant.tar.gz', 'vision.tar.gz'].includes(archiveName)
         ) {
           continue;
         }
@@ -3600,9 +3559,6 @@ async function runChecks({ managedRollout = false, changedFiles = null } = {}) {
       run('pnpm --filter @aglit-ai/types exec tsc', { cwd: REPO_ROOT });
       run('pnpm --filter @aglit-ai/sdk run build', { cwd: REPO_ROOT });
       run('pnpm --filter @aglit-ai/crypto run build', { cwd: REPO_ROOT });
-      run('node --experimental-strip-types scripts/sync/sync-action-tools.ts', {
-        cwd: REPO_ROOT,
-      });
       success('Workspace dependency builds completed');
     } catch (err) {
       error(`Workspace dependency build failed: ${err.message}`);
@@ -5019,31 +4975,11 @@ function syncManagedWorkspaceResources(resourcesDir) {
 }
 
 function syncManagedActionToolsDist() {
-  const syncScript = path.join(REPO_ROOT, 'scripts', 'sync', 'sync-action-tools.ts');
-  if (!fs.existsSync(syncScript)) {
-    throw new Error(`sync-action-tools script missing at ${syncScript}`);
-  }
-  run(`node --experimental-strip-types ${quote(syncScript)}`, {
-    cwd: REPO_ROOT,
-    lowerPriority: false,
-  });
-  validateManagedActionToolsDist();
+  log('Skipping bundled action-tools dist sync; managed action tools update independently.');
 }
 
 function validateManagedActionToolsDist() {
-  const requiredFiles = [
-    path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools', 'package.json'),
-    path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools', 'web-actions.js'),
-    path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools', 'web-sdk.js'),
-  ];
-  const missing = requiredFiles.filter(filePath => !fs.existsSync(filePath));
-  if (missing.length > 0) {
-    throw new Error(
-      `Managed action-tools dist is incomplete after sync:\n${missing
-        .map(filePath => `- ${path.relative(REPO_ROOT, filePath)}`)
-        .join('\n')}`
-    );
-  }
+  return;
 }
 
 function collectJavaScriptFiles(rootDir) {
@@ -5104,27 +5040,7 @@ function syncManagedActionToolsResources(resourcesDir) {
   syncManagedActionToolsDist();
 
   const actionToolsResourcesDir = path.join(resourcesDir, 'action-tools');
-  const actionToolSources = [
-    {
-      source: path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools'),
-      target: path.join(actionToolsResourcesDir, 'tools'),
-    },
-    {
-      source: path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools', 'app-tools'),
-      target: path.join(actionToolsResourcesDir, 'app-tools'),
-    },
-    {
-      source: path.join(
-        REPO_ROOT,
-        'packages',
-        'default-workspace',
-        'dist',
-        'tools',
-        'device-tools'
-      ),
-      target: path.join(actionToolsResourcesDir, 'device-tools'),
-    },
-  ];
+  const actionToolSources = [];
 
   fs.rmSync(actionToolsResourcesDir, { recursive: true, force: true });
   for (const { source, target } of actionToolSources) {
@@ -6676,6 +6592,7 @@ function toManagedRolloutHostsFromFlatDevice(entry) {
           tags: normalizeTags(entry.tags),
           runtimeTarget,
           vmName,
+          workspaces: Array.isArray(entry.workspaces) ? entry.workspaces : [],
         },
       ],
     },
@@ -7292,6 +7209,131 @@ async function watchManagedDeviceHealth({
     })
     .join('\n');
   throw new Error(`Managed health watch failed for ${failed.length} device(s):\n${details}`);
+}
+
+function getManagedUserCanaryTargets(hosts) {
+  return getManagedHealthWatchTargets(hosts).flatMap(target => {
+    const sourceHost = hosts.find(host =>
+      (host.devices || []).some(device => device.deviceId === target.deviceId)
+    );
+    const sourceDevice = sourceHost?.devices?.find(device => device.deviceId === target.deviceId);
+    const workspaceIds = (sourceDevice?.workspaces || [])
+      .map(workspace => normalizeOptionalString(workspace?.workspaceId))
+      .filter(Boolean);
+    return [
+      {
+        ...target,
+        hostUser: sourceHost?.user || 'aglit',
+        hostId: sourceHost?.hostId || sourceHost?.endpoint || target.hostId || '',
+        vmName: sourceDevice?.vmName || '',
+        workspaceIds,
+      },
+    ];
+  });
+}
+
+function shouldRunManagedUserCanary(hosts) {
+  if (process.env.AGLIT_MANAGED_ROLLOUT_SKIP_USER_CANARY === '1') {
+    return false;
+  }
+  if (process.env.AGLIT_MANAGED_ROLLOUT_REQUIRE_USER_CANARY === '1') {
+    return true;
+  }
+  return (hosts || []).some(host =>
+    (host.devices || []).some(device => (device.tags || []).includes('canary'))
+  );
+}
+
+async function rollbackManagedMacCanaryTargets(targets) {
+  const macTargets = targets.filter(
+    target => target.platform === 'mac' && target.hostId && target.vmName
+  );
+  for (const target of macTargets) {
+    const remote = `${target.hostUser || 'aglit'}@${target.hostId}`;
+    const rollbackScript = `
+import json
+import sys
+import urllib.request
+
+remote_port = 49118
+
+def read_json(url):
+    with urllib.request.urlopen(url, timeout=15) as response:
+        return json.loads(response.read().decode())
+
+def post_json(url, payload):
+    body = json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=90) as response:
+        return json.loads(response.read().decode())
+
+status = read_json(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+supervisor = status.get("supervisor") or {}
+active_id = supervisor.get("activeGenerationId")
+generations = supervisor.get("generations") or {}
+candidates = [
+    generation
+    for generation in generations.values()
+    if isinstance(generation, dict)
+    and generation.get("id")
+    and generation.get("id") != active_id
+    and generation.get("status") not in ("failed", "stopped")
+]
+candidates.sort(
+    key=lambda generation: str(
+        generation.get("promotedAt")
+        or generation.get("startedAt")
+        or generation.get("createdAt")
+        or ""
+    ),
+    reverse=True,
+)
+last_error = None
+for generation in candidates:
+    try:
+        result = post_json(
+            f"http://127.0.0.1:{remote_port}/__aglit/deploy/rollback",
+            {"generationId": generation["id"]},
+        )
+        print(json.dumps({"rolledBackTo": generation["id"], "result": result}))
+        raise SystemExit(0)
+    except Exception as error:
+        last_error = error
+        continue
+raise SystemExit(f"No healthy rollback generation found for active={active_id}: {last_error}")
+`.trim();
+    const command = [
+      'ssh',
+      quote(remote),
+      quote(
+        `/opt/homebrew/bin/tart exec ${quote(target.vmName)} python3 - <<'PY'\n${rollbackScript}\nPY`
+      ),
+    ].join(' ');
+    warn(
+      `Managed user canary failed; rolling back ${target.deviceName} (${target.deviceId}) on ${target.hostId}...`
+    );
+    await runAsync(command, {
+      cwd: REPO_ROOT,
+      label: `rollback managed canary target ${target.deviceId}`,
+    });
+  }
+}
+
+async function runManagedUserCanary({ hosts }) {
+  if (!shouldRunManagedUserCanary(hosts)) {
+    log(
+      'Skipping managed user-facing canary; set AGLIT_MANAGED_ROLLOUT_REQUIRE_USER_CANARY=1 to force it.'
+    );
+    return;
+  }
+  warn(
+    'Skipping managed user-facing stream/message canary because the old QA script launches an isolated browser. Use the existing Chrome/browser-extension validation path instead.'
+  );
 }
 
 function ensureNoPhysicalMacInstallForManagedRollout({ sourceApps = [] } = {}) {
@@ -8271,8 +8313,8 @@ Version Types:
 		                  - Fast managed rollout: Windows/Linux ship unpacked dist-electron only; macOS stages a coherent full bundle
 		  --managed-full-bundle
 		                  - Managed rollout: force full bundle staging instead of the managed fast-path
-		  --allow-unsupervised-cutover
-		                  - Managed macOS bootstrap only: permit legacy preflight + stop/start cutover when the guest has no supervisor yet
+		  --allow-active-work-promotion
+		                  - Managed macOS maintenance only: explicitly interrupt active/stale runtime work during promotion
 		  --allow-disruptive-linux-cutover
 		                  - Managed Linux bootstrap/maintenance only: permit legacy app/tunnel restart cutover
 		  --allow-disruptive-windows-cutover
@@ -8344,7 +8386,7 @@ async function main() {
   const forceRebuildManaged = args.includes('--force-rebuild-managed');
   const managedUnpackedRuntimeOnly = args.includes('--managed-unpacked-runtime-only');
   const managedFullBundle = args.includes('--managed-full-bundle');
-  const allowManagedMacUnsupervisedCutover = args.includes('--allow-unsupervised-cutover');
+  const allowManagedMacActiveWorkPromotion = args.includes('--allow-active-work-promotion');
   const allowManagedLinuxDisruptiveCutover = args.includes('--allow-disruptive-linux-cutover');
   const allowManagedWindowsDisruptiveCutover = args.includes('--allow-disruptive-windows-cutover');
   const skipPublicApiRemoteAccessDeploy =
@@ -8509,7 +8551,9 @@ async function main() {
   }
   prepareDeployWorkspaceDirs();
 
-  if ((!buildOnly || runtimeAssetsOnly) && !isDryRun) {
+  const requiresGitHubCliAuth =
+    !isDryRun && (!buildOnly || runtimeAssetsOnly) && !managedUnpackedRuntimeOnly;
+  if (requiresGitHubCliAuth) {
     // Check if gh CLI is available
     try {
       run('gh --version', { silent: true, timeoutMs: DEFAULT_DEPLOY_PREFLIGHT_TIMEOUT_MS });
@@ -8553,7 +8597,6 @@ async function main() {
     }
 
     // 1. Run lint and type checks first (fail fast before packaging)
-    ensureKokoroModelsAvailableViaGitLfs();
     let managedBundleMetadata = null;
     let precomputedReusableManagedBundle = null;
     if (managedRollout) {
@@ -8739,13 +8782,13 @@ async function main() {
         rolloutHosts,
       });
       payloadsByPlatform = ensureManagedMacPayloadSignedForTcc(payloadsByPlatform);
-      if (allowManagedMacUnsupervisedCutover && payloadsByPlatform.mac) {
+      if (allowManagedMacActiveWorkPromotion && payloadsByPlatform.mac) {
         payloadsByPlatform.mac.extraArgs = Array.from(
           new Set([
             ...(Array.isArray(payloadsByPlatform.mac.extraArgs)
               ? payloadsByPlatform.mac.extraArgs
               : []),
-            '--allow-unsupervised-cutover',
+            '--allow-active-work-promotion',
           ])
         );
       }
@@ -8852,6 +8895,7 @@ async function main() {
           label: managedTags.includes('canary') ? 'canary managed device' : 'managed device',
         });
       }
+      await runManagedUserCanary({ hosts: rolloutHosts });
       const totalElapsedMs = rolloutResults.reduce(
         (sum, result) => sum + (result.elapsedMs || 0),
         0

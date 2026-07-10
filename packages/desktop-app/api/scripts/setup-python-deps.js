@@ -158,12 +158,8 @@ function getVenvPythonPath(venvDir) {
   return path.join(venvDir, binDir, pythonBin);
 }
 
-const ENV_ALIASES = {
-  kokoro: 'kokoro-tts',
-};
-
 function resolveEnvName(name) {
-  return ENV_ALIASES[name] || name;
+  return name;
 }
 
 function maybeMigrateLegacyEnv(name) {
@@ -241,23 +237,6 @@ const ENVIRONMENTS = [
     packages: ['pyobjc-framework-EventKit', 'pyobjc-framework-Contacts'],
     testImport: 'from EventKit import EKEventStore',
     description: 'Apple Calendar/Contacts integration',
-  },
-  {
-    name: 'kokoro-tts',
-    platforms: ['win32', 'linux'],
-    packages: ['kokoro-onnx', 'soundfile', 'espeakng-loader', 'misaki[en]', 'num2words', 'spacy'],
-    testImport: 'import kokoro_onnx',
-    description: 'Kokoro TTS (ONNX runtime)',
-    postInstall: async venvPython => {
-      console.log('📥 Installing spacy English model...');
-      const spacyResult = spawnSync(venvPython, ['-m', 'spacy', 'download', 'en_core_web_sm'], {
-        stdio: 'inherit',
-        timeout: 180000,
-      });
-      if (spacyResult.status !== 0) {
-        console.warn('⚠️  Failed to install spacy model, pronunciation control may not work');
-      }
-    },
   },
   {
     name: 'home-assistant',

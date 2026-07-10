@@ -432,7 +432,6 @@ export const useChatHeaderActions = ({
     handleAgentClick,
   };
 };
-
 export const useChatAudioControls = () => {
   const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState<string | undefined>(
     () => getStoredAudioDevice() ?? undefined

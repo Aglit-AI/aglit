@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { CARTESIA_VOICE_AGENT_VOICE_IDS, getDefaultAvatarScene } from '@aglit-ai/types';
+import { CARTESIA_VOICE_AGENT_VOICE_IDS } from '@aglit-ai/types';
 import type { Provider, STTProvider, TTSProvider, RegisteredEndpoint } from '@aglit-ai/types';
 import type { ToolApprovalMode } from '@aglit-ai/types';
 import { fetchProviderSettings as fetchSettings } from '../utils/providerSettings';
@@ -30,11 +30,6 @@ interface ProviderSettingsState {
   sttProvider: STTProvider | null;
   sttModel: string | null;
   sttEndpointId: string | null;
-
-  // Avatar settings
-  avatarModel: string | null;
-  customAvatarPath: string | null;
-  avatarScene: string | null;
 
   // Custom endpoints registry
   customEndpoints: RegisteredEndpoint[];
@@ -206,11 +201,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     sttModel: 'ink-whisper',
     sttEndpointId: null,
 
-    // Avatar settings - defaults
-    avatarModel: 'aglit',
-    customAvatarPath: null,
-    avatarScene: getDefaultAvatarScene().id,
-
     // Custom endpoints registry
     customEndpoints: [],
 
@@ -281,10 +271,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           sttProvider: (settings as any).sttProvider ?? 'cartesia',
           sttModel: (settings as any).sttModel ?? 'ink-whisper',
           sttEndpointId: (settings as any).sttEndpointId ?? null,
-          // Avatar settings
-          avatarModel: (settings as any).avatarModel ?? 'aglit',
-          customAvatarPath: (settings as any).customAvatarPath ?? null,
-          avatarScene: (settings as any).avatarScene ?? getDefaultAvatarScene().id,
           // Custom endpoints
           customEndpoints: (settings as any).customEndpoints ?? [],
           // Tool approval mode

@@ -14,6 +14,7 @@ import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-clou
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { SystemSettingsService } from '../system-settings-service';
+import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-server';
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 
@@ -101,6 +102,13 @@ type PreparedGenerationApp = {
   rollback: () => Promise<void>;
 };
 
+type PromotionOutcome = {
+  requestedGenerationId: string;
+  activeGenerationId: string | null;
+  activeGeneration?: RuntimeGeneration;
+  requestedGeneration?: RuntimeGeneration;
+};
+
 type PrepareGenerationAppPathOptions = {
   preserveCanonicalApp?: boolean;
 };
@@ -139,7 +147,6 @@ const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PUBLIC_CANARY_VERIFY_TIMEOUT_MS +
   ROUTED_VERIFY_TIMEOUT_MS +
   30_000;
-const ALLOW_ACTIVE_WEBRTC_PROMOTION_ENV = 'AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION';
 const SKIP_DESKTOP_CAPTURE_READY_GATE_ENV = 'AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE';
 const DESKTOP_CAPTURE_READY_GATE_TIMEOUT_ENV = 'AGLIT_DEPLOY_DESKTOP_CAPTURE_READY_TIMEOUT_MS';
 
@@ -707,6 +714,45 @@ const fetchJson = async <T>(url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise
     return (await response.json()) as T;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const fetchJsonResult = async <T>(
+  url: string,
+  timeoutMs = HEALTH_TIMEOUT_MS
+): Promise<{ ok: boolean; status: number | null; data: T | null; error?: string }> => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  timeout.unref?.();
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    const text = await response.text().catch(() => '');
+    let data: T | null = null;
+    if (text.trim()) {
+      try {
+        data = JSON.parse(text) as T;
+      } catch {
+        data = null;
+      }
+    }
+    return {
+      ok: response.ok,
+      status: response.status,
+      data,
+      ...(response.ok ? {} : { error: text.slice(0, 1000) }),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      status: null,
+      data: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
   } finally {
     clearTimeout(timeout);
   }
@@ -1630,8 +1676,20 @@ export class RuntimeGenerationSupervisor {
 
     // Persist via the unified FileStorageManager (db: 'deploy', key: 'runtime-generations').
     // Legacy direct plaintext runtime-generations.json is fallback-only.
-    const stateSnapshot = { ...this.state };
-    void this.storageManager.put('deploy', 'runtime-generations', stateSnapshot).catch(err => {
+    const stateSnapshot = clonePublicState(this.state);
+    void this.writeStateSnapshot(stateSnapshot);
+  }
+
+  private async persistStateDurably(): Promise<void> {
+    this.pruneTerminalGenerations();
+    this.state.updatedAt = now();
+    await this.writeStateSnapshot(clonePublicState(this.state));
+  }
+
+  private async writeStateSnapshot(stateSnapshot: SupervisorState): Promise<void> {
+    try {
+      await this.storageManager.put('deploy', 'runtime-generations', stateSnapshot);
+    } catch (err) {
       console.warn(
         '[DeploySupervisor] Unified storage put failed for runtime state; using legacy plaintext fallback only for this write:',
         err
@@ -1645,7 +1703,7 @@ export class RuntimeGenerationSupervisor {
       } catch (fsErr) {
         console.error('[DeploySupervisor] Even legacy fallback write failed:', fsErr);
       }
-    });
+    }
   }
 
   private pruneTerminalGenerations(): void {
@@ -2277,7 +2335,6 @@ export class RuntimeGenerationSupervisor {
         }
         try {
           await copyPathRecursive(immutableGenerationPath, this.appPath);
-          await removePathRecursive(backupPath);
         } catch (error) {
           await removePathRecursive(this.appPath);
           try {
@@ -2294,11 +2351,81 @@ export class RuntimeGenerationSupervisor {
       },
       rollback: async () => {
         if (committed) {
-          return;
+          try {
+            await fs.promises.access(backupPath);
+            await removePathRecursive(this.appPath);
+            await this.movePathReplacing(backupPath, this.appPath);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException)?.code;
+            if (code !== 'ENOENT') {
+              throw error;
+            }
+          }
         }
         await removePathRecursive(immutableGenerationPath);
         await removePathRecursive(path.dirname(immutableGenerationPath));
         await removePathRecursive(incomingPath);
+      },
+    };
+  }
+
+  private async prepareCanonicalAppReplacement(
+    requestedAppPath: string,
+    generationId: string
+  ): Promise<PreparedGenerationApp> {
+    const deployRoot = resolveDeployRootForAppPath(this.appPath);
+    const backupRoot = path.join(deployRoot, 'backups');
+    const safeGenerationId = generationId.replace(/[^A-Za-z0-9._-]+/g, '-');
+    const backupPath = path.join(backupRoot, `Aglit AI-${safeGenerationId}.pre-promote.app`);
+    await fs.promises.mkdir(backupRoot, { recursive: true });
+    await removePathRecursive(backupPath);
+
+    let committed = false;
+    return {
+      appPath: this.appPath,
+      commit: async () => {
+        committed = true;
+        await removePathRecursive(backupPath);
+        try {
+          await fs.promises.access(this.appPath);
+          await this.movePathReplacing(this.appPath, backupPath);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code;
+          if (code !== 'ENOENT') {
+            throw error;
+          }
+        }
+        try {
+          await copyPathRecursive(requestedAppPath, this.appPath);
+        } catch (error) {
+          await removePathRecursive(this.appPath);
+          try {
+            await fs.promises.access(backupPath);
+            await this.movePathReplacing(backupPath, this.appPath);
+          } catch (restoreError) {
+            const code = (restoreError as NodeJS.ErrnoException)?.code;
+            if (code !== 'ENOENT') {
+              throw restoreError;
+            }
+          }
+          throw error;
+        }
+      },
+      rollback: async () => {
+        if (committed) {
+          try {
+            await fs.promises.access(backupPath);
+            await removePathRecursive(this.appPath);
+            await this.movePathReplacing(backupPath, this.appPath);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException)?.code;
+            if (code !== 'ENOENT') {
+              throw error;
+            }
+          }
+        } else {
+          await removePathRecursive(backupPath);
+        }
       },
     };
   }
@@ -2594,7 +2721,15 @@ export class RuntimeGenerationSupervisor {
       this.previousActiveGenerationId = previousIdForTracking;
       this.lastPromoteTimestamp = now();
     }
-    this.persistState();
+    await this.persistStateDurably();
+    try {
+      publishLocalSdkConfigForGeneration(next.id, next.appPath);
+    } catch (error) {
+      console.warn(
+        `[DeploySupervisor] Failed to publish SDK IPC config for active generation ${next.id}:`,
+        error
+      );
+    }
 
     if (previous && previous.id !== id && carriedRemoteSessionIds.length > 0) {
       console.log(
@@ -2623,10 +2758,21 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  private clearDesktopCaptureReady(generation: RuntimeGeneration, reason: string): void {
+    if (generation.desktopCaptureReady !== true) {
+      return;
+    }
+    generation.desktopCaptureReady = false;
+    this.persistState();
+    console.warn(
+      `[DeploySupervisor] Cleared stale desktop capture readiness for gen ${generation.id}: ${reason}`
+    );
+  }
+
   private async promoteGenerationWithRollback(
     id: string,
     options: { skipDesktopCaptureReadyGate?: boolean } = {}
-  ): Promise<void> {
+  ): Promise<PromotionOutcome> {
     const previousId = this.state.activeGenerationId;
     await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
     await this.verifyPublicCandidateCanary(id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
@@ -2634,6 +2780,14 @@ export class RuntimeGenerationSupervisor {
     await this.promoteGeneration(id);
     try {
       await this.verifyActiveGenerationRouting(id, ROUTED_VERIFY_TIMEOUT_MS);
+      return {
+        requestedGenerationId: id,
+        activeGenerationId: this.state.activeGenerationId,
+        activeGeneration: this.state.activeGenerationId
+          ? this.state.generations[this.state.activeGenerationId]
+          : undefined,
+        requestedGeneration: this.state.generations[id],
+      };
     } catch (error) {
       const previous = previousId ? this.state.generations[previousId] : null;
       if (previous && previous.status !== 'stopped' && previous.status !== 'failed') {
@@ -2714,6 +2868,7 @@ export class RuntimeGenerationSupervisor {
         this.markDesktopCaptureReady(id);
         return;
       }
+      this.clearDesktopCaptureReady(generation, 'readiness probe failed before promotion');
       if (generation.pid && !isPidAlive(generation.pid)) {
         throw new Error(`Generation ${id} exited before desktop capture became ready`);
       }
@@ -2736,7 +2891,26 @@ export class RuntimeGenerationSupervisor {
       1,
       Math.floor(timeoutMs)
     )}`;
-    const payload = await fetchJson<{ success?: unknown; status?: unknown }>(probeUrl, timeoutMs);
+    const result = await fetchJsonResult<{ success?: unknown; status?: unknown; error?: unknown }>(
+      probeUrl,
+      timeoutMs
+    );
+    const payload = result.data;
+    if (payload?.success !== true && payload?.status !== 'ready') {
+      const errorText =
+        typeof payload?.error === 'string' && payload.error.trim()
+          ? payload.error.trim()
+          : result.error;
+      console.warn(
+        '[DeploySupervisor] Desktop capture readiness probe did not pass',
+        JSON.stringify({
+          generationId: generation.id,
+          status: result.status,
+          payloadStatus: payload?.status ?? null,
+          error: errorText ?? null,
+        })
+      );
+    }
     return payload?.success === true || payload?.status === 'ready';
   }
 
@@ -2744,13 +2918,7 @@ export class RuntimeGenerationSupervisor {
     previous: RuntimeGeneration | null,
     options: { allowActiveWebRtcPromotion?: boolean } = {}
   ): Promise<void> {
-    if (
-      !previous ||
-      previous.status === 'stopped' ||
-      previous.status === 'failed' ||
-      options.allowActiveWebRtcPromotion ||
-      readBoolEnv(ALLOW_ACTIVE_WEBRTC_PROMOTION_ENV, false)
-    ) {
+    if (!previous || previous.status === 'stopped' || previous.status === 'failed') {
       return;
     }
     const drainStatus = await withTimeout(
@@ -2771,8 +2939,8 @@ export class RuntimeGenerationSupervisor {
       new Set([...(drainStatus.activeWebRtcSessionIds ?? []), ...drainStatus.activeSessionIds])
     ).filter(sessionId => typeof sessionId === 'string' && sessionId.trim().length > 0);
     const detail = activeSessionIds.length > 0 ? ` (${activeSessionIds.join(', ')})` : '';
-    throw new Error(
-      `Refusing to promote while ${drainStatus.activeWebRtcSessions} WebRTC desktop stream session(s) are active on ${previous.id}${detail}. Close the stream or set ${ALLOW_ACTIVE_WEBRTC_PROMOTION_ENV}=1 for an explicit interrupting rollout.`
+    console.warn(
+      `[DeploySupervisor] Promoting with ${drainStatus.activeWebRtcSessions} active WebRTC desktop stream session(s) on ${previous.id}${detail}; existing stream sessions remain pinned to the previous generation during rollout overlap.`
     );
   }
 
@@ -3323,6 +3491,7 @@ export class RuntimeGenerationSupervisor {
         generation =>
           generation.id !== excludeId &&
           generation.desktopCaptureReady === true &&
+          (generation.status === 'draining' || generation.id === this.previousActiveGenerationId) &&
           generation.status !== 'failed' &&
           generation.status !== 'stopped' &&
           this.isGenerationRoutable(generation)
@@ -3362,13 +3531,22 @@ export class RuntimeGenerationSupervisor {
 
     const active = this.getActiveGeneration();
     if (active && this.isGenerationRoutable(active)) {
-      if (isDesktopCaptureRequest(req) && active.desktopCaptureReady !== true) {
-        const captureReadyGeneration = await this.selectCaptureReadyGeneration(active.id);
-        if (captureReadyGeneration) {
-          console.warn(
-            `[DeploySupervisor] Routing desktop capture request to capture-ready generation ${captureReadyGeneration.id}; active ${active.id} has not reported desktop capture ready.`
-          );
-          return captureReadyGeneration;
+      if (isDesktopCaptureRequest(req)) {
+        let activeCaptureReady = active.desktopCaptureReady === true;
+        if (activeCaptureReady) {
+          activeCaptureReady = await this.probeGenerationDesktopCaptureReady(active, 5_000);
+          if (!activeCaptureReady) {
+            this.clearDesktopCaptureReady(active, 'live desktop capture routing probe failed');
+          }
+        }
+        if (!activeCaptureReady && !isLongLivedRemoteProxyRequest(req.url || '')) {
+          const captureReadyGeneration = await this.selectCaptureReadyGeneration(active.id);
+          if (captureReadyGeneration) {
+            console.warn(
+              `[DeploySupervisor] Routing desktop capture request to capture-ready generation ${captureReadyGeneration.id}; active ${active.id} has not reported desktop capture ready.`
+            );
+            return captureReadyGeneration;
+          }
         }
       }
       if (!(await this.isActiveGenerationHealthyForRouting(active))) {
@@ -3428,6 +3606,10 @@ export class RuntimeGenerationSupervisor {
         success: true,
         supervisor: {
           ...clonePublicState(this.state),
+          capabilities: {
+            preservesUnpromotedCandidates: true,
+            durablePromotionState: true,
+          },
           cloudflareTunnel: this.getCloudflareTunnelState(),
         },
       });
@@ -3466,6 +3648,7 @@ export class RuntimeGenerationSupervisor {
           typeof body.generationId === 'string' && body.generationId.trim()
             ? body.generationId.trim()
             : `gen-${Date.now().toString(36)}`;
+        let promotionOutcome: PromotionOutcome | null = null;
         const previousActive = this.getActiveGeneration();
         await this.assertPromotionWillNotInterruptActiveWebRtc(previousActive, {
           allowActiveWebRtcPromotion: body.allowActiveWebRtcPromotion === true,
@@ -3477,51 +3660,61 @@ export class RuntimeGenerationSupervisor {
         );
         if (preserveCanonicalApp && previousActive) {
           console.warn(
-            `[DeploySupervisor] Preserving canonical app bundle for active generation ${previousActive.id}; starting ${generationId} from an immutable candidate app path`
+            `[DeploySupervisor] Preserving active generation ${previousActive.id}; validating ${generationId} through immutable staged app path`
           );
         }
-        preparedApp = await this.prepareGenerationAppPath(appPath, generationId, {
-          preserveCanonicalApp,
-        });
-        generation = await this.spawnGeneration({
-          id: generationId,
-          appPath: preparedApp.appPath,
-        });
-        await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
+        const useCanonicalReplacement =
+          !preserveCanonicalApp && shouldInstallManagedAppViaCanonicalPath(appPath, this.appPath);
+        preparedApp = useCanonicalReplacement
+          ? await this.prepareCanonicalAppReplacement(appPath, generationId)
+          : await this.prepareGenerationAppPath(appPath, generationId, {
+              preserveCanonicalApp,
+            });
+        const preparedGenerationApp = preparedApp;
         const shouldActivateCanonicalAfterCommit =
-          path.resolve(preparedApp.appPath) !== path.resolve(this.appPath) &&
+          !preserveCanonicalApp &&
+          (useCanonicalReplacement ||
+            path.resolve(preparedGenerationApp.appPath) !== path.resolve(this.appPath)) &&
           shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath);
         const promotionOptions = {
           skipDesktopCaptureReadyGate: body.skipDesktopCaptureReadyGate === true,
         };
-        if (shouldActivateCanonicalAfterCommit && preserveCanonicalApp) {
-          await this.promoteGenerationWithRollback(generation.id, promotionOptions);
-          const committedApp = preparedApp;
+        if (preserveCanonicalApp) {
+          console.warn(
+            `[DeploySupervisor] Preserving active generation ${previousActive?.id ?? 'unknown'}; validating ${generationId} from immutable staged app path.`
+          );
+          generation = await this.spawnGeneration({
+            id: generationId,
+            appPath: preparedGenerationApp.appPath,
+          });
+          await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
+          promotionOutcome = await this.promoteGenerationWithRollback(
+            generation.id,
+            promotionOptions
+          );
           preparedApp = null;
-          void committedApp
-            .commit()
-            .then(() => {
-              console.log(
-                `[DeploySupervisor] Refreshed canonical app bundle for ${generationId} after supervised promotion.`
-              );
-            })
-            .catch(error => {
-              console.warn(
-                `[DeploySupervisor] Failed to refresh canonical app bundle for ${generationId} after supervised promotion; active immutable generation remains live:`,
-                error
-              );
-            });
-        } else if (shouldActivateCanonicalAfterCommit) {
+        } else {
+          generation = await this.spawnGeneration({
+            id: generationId,
+            appPath: preparedGenerationApp.appPath,
+          });
+          await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
+        }
+        if (shouldActivateCanonicalAfterCommit && !preserveCanonicalApp) {
           await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
           await this.verifyPublicCandidateCanary(generation.id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
-          await preparedApp.commit();
+          await preparedGenerationApp.commit();
           const canonicalGenerationId = `${generationId}-canonical`;
           const canonicalGeneration = await this.spawnGeneration({
             id: canonicalGenerationId,
             appPath: this.appPath,
           });
           await this.waitForGenerationReady(canonicalGeneration.id, PROMOTE_TIMEOUT_MS);
-          await this.promoteGenerationWithRollback(canonicalGeneration.id, promotionOptions);
+          promotionOutcome = await this.promoteGenerationWithRollback(
+            canonicalGeneration.id,
+            promotionOptions
+          );
+          preparedApp = null;
           const candidateChild = this.children.get(generation.id);
           await terminateCloudflaredDescendants(candidateChild?.pid || generation.pid);
           await terminateProcessTree(candidateChild?.pid || generation.pid);
@@ -3531,13 +3724,27 @@ export class RuntimeGenerationSupervisor {
           generation.lastError = 'replaced by canonical app generation after validated deploy';
           this.persistState();
           generation = canonicalGeneration;
-        } else {
-          await this.promoteGenerationWithRollback(generation.id, promotionOptions);
-          await preparedApp.commit();
+        } else if (!preserveCanonicalApp && !shouldActivateCanonicalAfterCommit) {
+          promotionOutcome = await this.promoteGenerationWithRollback(
+            generation.id,
+            promotionOptions
+          );
+          await preparedGenerationApp.commit();
+        }
+        if (!promotionOutcome) {
+          throw new Error(`Generation ${generation.id} was prepared but not promoted`);
+        }
+        if (promotionOutcome.activeGenerationId !== promotionOutcome.requestedGenerationId) {
+          throw new Error(
+            `Generation promotion did not activate requested generation ${promotionOutcome.requestedGenerationId}; active generation is ${promotionOutcome.activeGenerationId ?? 'none'}`
+          );
         }
         jsonResponse(res, 200, {
           success: true,
-          generation: this.state.generations[generation.id],
+          requestedGenerationId: promotionOutcome.requestedGenerationId,
+          activeGenerationId: promotionOutcome.activeGenerationId,
+          activeGeneration: promotionOutcome.activeGeneration,
+          generation: promotionOutcome.requestedGeneration,
         });
       } catch (error) {
         const failedGeneration = generation ? this.failGeneration(generation.id, error) : null;
@@ -3608,6 +3815,7 @@ export class RuntimeGenerationSupervisor {
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/restart-supervisor`) {
       this.preserveGenerationsOnClose = true;
+      await this.persistStateDurably();
       jsonResponse(res, 200, { success: true, supervisor: clonePublicState(this.state) });
       setTimeout(() => {
         void this.close()
@@ -3933,11 +4141,20 @@ export class RuntimeGenerationSupervisor {
     return h.remoteOk === true && h.mainOk !== false && publicAliasReady && age <= 90_000;
   }
 
-  private isReapEligibleGeneration(generation: RuntimeGeneration): boolean {
+  private isReapEligibleGeneration(generation: RuntimeGeneration, force = false): boolean {
     // Candidates are spawned as `starting` and only become `ready` after the
     // health/canary path succeeds. Reaping them during that window kills the
     // candidate before promotion and creates false deploy failures.
-    return generation.status === 'ready' || generation.status === 'draining';
+    if (generation.status === 'draining') {
+      return true;
+    }
+    if (generation.status !== 'ready') {
+      return false;
+    }
+    if (!force && !generation.promotedAt) {
+      return false;
+    }
+    return true;
   }
 
   private getTrackedAppRootPids(): Set<number> {
@@ -4024,7 +4241,7 @@ export class RuntimeGenerationSupervisor {
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) continue;
       if (generation.status === 'stopped' || generation.status === 'failed') continue;
-      if (!this.isReapEligibleGeneration(generation)) continue;
+      if (!this.isReapEligibleGeneration(generation, force)) continue;
 
       try {
         const drainStatus = await this.getDrainStatus(generation).catch(() => null as any);

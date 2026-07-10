@@ -23,6 +23,8 @@ const parsePositiveInteger = (value: string | undefined): number | undefined => 
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 };
 
+const DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL = 'https://app.aglit.ai/api';
+
 const isDisabledFlag = (value: string | undefined): boolean => {
   return ['0', 'false', 'no', 'off'].includes(
     String(value || '')
@@ -103,7 +105,9 @@ const loadMonorepoEnv = (mode: string): Record<string, string> => {
 
   const parsed = dotenv.parse(fs.readFileSync(envFilePath));
   for (const [key, value] of Object.entries(parsed)) {
-    process.env[key] = value;
+    if (typeof process.env[key] === 'undefined') {
+      process.env[key] = value;
+    }
   }
   return parsed;
 };
@@ -123,9 +127,14 @@ export default defineConfig(async ({ mode, command }) => {
   const loopbackHost = env.VITE_LOOPBACK_HOST || '127.0.0.1';
   const apiBaseUrl = env.VITE_API_BASE_URL || `http://${loopbackHost}:${serverPort}`;
   const localPublicApiTarget =
-    env.PUBLIC_API_URL ||
     env.AGLIT_LOCAL_PUBLIC_API_ORIGIN ||
-    `http://${loopbackHost}:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}`;
+    (env.AGLIT_DEV_WITH_PUBLIC_API === '1'
+      ? env.PUBLIC_API_URL ||
+        `http://${loopbackHost}:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}`
+      : apiBaseUrl);
+  const publicApiTarget =
+    env.VITE_PUBLIC_API_BASE_URL ||
+    (isBundledBuild ? DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL : localPublicApiTarget);
   const desktopHost = env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
   const desktopPort = env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
   const remoteAccessServerPort =
@@ -142,7 +151,7 @@ export default defineConfig(async ({ mode, command }) => {
 
   console.log(`📦 Vite config (mode: ${mode}):`);
   console.log(`   API Base URL: ${apiBaseUrl}`);
-  console.log(`   Public API URL: ${localPublicApiTarget}`);
+  console.log(`   Public API URL: ${publicApiTarget}`);
   console.log(`   Server Port: ${serverPort}`);
   console.log(`   Desktop Host: ${desktopHost}`);
   console.log(`   Desktop Port: ${desktopPort}`);
@@ -192,6 +201,7 @@ export default defineConfig(async ({ mode, command }) => {
     define: {
       'import.meta.env.VITE_API_BASE_URL': JSON.stringify(apiBaseUrl),
       'import.meta.env.VITE_API_PORT': JSON.stringify(serverPort),
+      'import.meta.env.VITE_PUBLIC_API_BASE_URL': JSON.stringify(publicApiTarget),
       __AGLIT_SUBDOMAIN_PROXY_PORT__: JSON.stringify(process.env.VITE_SUBDOMAIN_PROXY_PORT || ''),
     },
     esbuild: {
@@ -315,18 +325,18 @@ export default defineConfig(async ({ mode, command }) => {
           ws: true, // Enable WebSocket proxying
         },
         '/chats': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/remote-access/api': withOriginalHostHeaders({
-          target: localPublicApiTarget,
+          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
           changeOrigin: true,
           secure: false,
           ws: true,
         }),
         '/remote-access/assets': withOriginalHostHeaders({
-          target: localPublicApiTarget,
+          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
           changeOrigin: true,
           secure: false,
         }),

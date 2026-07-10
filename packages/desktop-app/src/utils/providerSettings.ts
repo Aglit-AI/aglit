@@ -19,7 +19,6 @@ type ProviderSettings = ProviderModelSettings & {
   chatModel?: string;
   visionProvider: Provider;
   visionModel?: string;
-  avatarScene?: string;
   developerModeEnabled?: boolean;
   isDemoComputer?: boolean;
   demoModeEnabled?: boolean;
@@ -155,16 +154,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
               response.settings.chatModel.trim().length > 0
             ? response.settings.chatModel.trim()
             : null;
-      const avatarModel =
-        typeof providerSettings?.avatarModel === 'string' &&
-        providerSettings.avatarModel.trim().length > 0
-          ? providerSettings.avatarModel.trim()
-          : null;
-      const avatarScene =
-        typeof providerSettings?.avatarScene === 'string' &&
-        providerSettings.avatarScene.trim().length > 0
-          ? providerSettings.avatarScene.trim()
-          : null;
       const visionProviderCandidate =
         typeof providerSettings?.visionProvider === 'string'
           ? (providerSettings.visionProvider as string)
@@ -262,8 +251,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         visionProvider: resolvedVisionProvider ?? normalized,
         visionModel: resolvedVisionModel ?? undefined,
         aglitRouteTargets: getAglitRouteTargets(providerSettings ?? null),
-        avatarModel: avatarModel ?? undefined,
-        avatarScene: avatarScene ?? undefined,
         developerModeEnabled,
         isDemoComputer,
         demoModeEnabled,

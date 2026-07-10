@@ -355,7 +355,7 @@ describe('Codex native stale invocation recovery', () => {
     expect(body.isRecoverySession).toBe(true);
   });
 
-  it('fresh-dispatches recent inactive unfinished sessions when the Codex log id is unavailable', async () => {
+  it('skips recent inactive unfinished sessions when the Codex log id is unavailable', async () => {
     const sessionPath = path.join(tempHome, 'sessions', 'session-orphan-no-native-id');
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
@@ -398,32 +398,13 @@ describe('Codex native stale invocation recovery', () => {
       'utf8'
     );
 
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.close();
-      },
-    });
-    const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
-      ok: true,
-      status: 200,
-      body: stream,
-    } as unknown as Response);
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any);
 
     const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
     const result = await recoverStaleCodexProviderInvocations();
 
-    expect(result).toEqual({ attempted: 1, nativeStarted: 0, fallbackStarted: 1, failed: 0 });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/chats/root-agent/stream');
-
-    const body = JSON.parse(
-      String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body)
-    ) as Record<string, unknown>;
-    expect(body.sessionId).toBe('session-orphan-no-native-id');
-    expect(body.provider).toBe('codex');
-    expect(body.model).toBe('smart-auto');
-    expect(body.codexResumeSessionId).toBeNull();
-    expect(body.isRecoverySession).toBe(true);
+    expect(result).toEqual({ attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('does not let malformed stale active records block unresolved todo recovery', async () => {

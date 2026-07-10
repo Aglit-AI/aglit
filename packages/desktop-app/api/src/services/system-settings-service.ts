@@ -550,16 +550,6 @@ export class SystemSettingsService {
         ps.sttEndpointId = typeof val === 'string' ? val : undefined;
       }
 
-      // Avatar settings
-      if ('avatarModel' in updates.providerSettings) {
-        const val = updates.providerSettings.avatarModel;
-        ps.avatarModel = typeof val === 'string' ? val : undefined;
-      }
-      if ('avatarScene' in updates.providerSettings) {
-        const val = updates.providerSettings.avatarScene;
-        ps.avatarScene = typeof val === 'string' ? val : undefined;
-      }
-
       // Custom endpoints
       if ('customEndpoints' in updates.providerSettings) {
         const endpoints = updates.providerSettings.customEndpoints;

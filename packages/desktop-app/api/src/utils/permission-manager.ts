@@ -303,12 +303,12 @@ export class PermissionManager {
     } catch (error: any) {
       const errorMessage = error instanceof Error ? error.message : String(error);
 
-      // Handle known errors
       if (errorMessage.toLowerCase().includes('invalid media type')) {
         return {
           granted: false,
           attempted: false,
-          error: 'Screen recording not supported on this macOS version',
+          error:
+            'Screen Recording permission must be granted in macOS System Settings for Aglit AI.',
         };
       }
 

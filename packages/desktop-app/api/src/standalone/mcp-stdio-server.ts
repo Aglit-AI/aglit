@@ -52,10 +52,9 @@ const DEFAULT_AGENT_ID = 'executive-assistant';
 const SDK_TOOL_TIMEOUT_MS = 2147483647;
 const SDK_TRANSPORT_WATCHDOG_MS =
   Number.parseInt(process.env.AGLIT_MCP_SDK_TRANSPORT_WATCHDOG_MS || '', 10) || 15_000;
-
 process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
 process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '1';
-process.env.AGLIT_SDK_ALLOW_HTTP_FALLBACK = process.env.AGLIT_SDK_ALLOW_HTTP_FALLBACK || '1';
+process.env.AGLIT_SDK_TRANSPORT = process.env.AGLIT_SDK_TRANSPORT || 'http';
 
 // Port discovery: try common ports if SERVER_PORT is missing or stale.
 const CANDIDATE_PORTS = ['49117', '49217', '49218'];
@@ -105,7 +104,7 @@ const executeToolWithTransportWatchdog = async (
 };
 
 const shouldUseTransportWatchdogForTool = (toolId: string, args: Record<string, unknown>): boolean =>
-  toolId === 'p1_system' && args.action === 'set_chat_title';
+  toolId === 'p1_task' || (toolId === 'p1_system' && args.action === 'set_chat_title');
 
 const logVerbatimToolSchemas = (
   tools: Array<{
@@ -239,12 +238,22 @@ const resolveLogDirectory = (): string => {
 
 const originalStderrWrite = process.stderr.write.bind(process.stderr);
 const logDirectory = resolveLogDirectory();
-const enableFileLogging = false;
+const enableFileLogging = /^(1|true|yes)$/i.test(
+  `${process.env.AGLIT_ENABLE_MCP_FILE_LOG ?? ''}`.trim()
+);
 let logStream: fs.WriteStream | null = null;
 if (enableFileLogging) {
   try {
     fs.mkdirSync(logDirectory, { recursive: true });
     const logFilePath = path.join(logDirectory, 'mcp-stdio.log');
+    try {
+      const stat = fs.existsSync(logFilePath) ? fs.statSync(logFilePath) : null;
+      if (stat && stat.size >= 10 * 1024 * 1024) {
+        fs.renameSync(logFilePath, path.join(logDirectory, `mcp-stdio.${Date.now()}.log`));
+      }
+    } catch {
+      // Logging must never prevent MCP startup.
+    }
     logStream = fs.createWriteStream(logFilePath, {
       flags: 'a',
     });
@@ -320,6 +329,7 @@ redirectConsoleToStderr();
 process.stderr.write(`\n🔵 [MCP Stdio] Script loaded at ${new Date().toISOString()}\n`);
 process.stderr.write(`🔵 [MCP Stdio] Process ID: ${process.pid}\n`);
 process.stderr.write(`🔵 [MCP Stdio] Command line: ${process.argv.join(' ')}\n`);
+process.stderr.write(`🔵 [MCP Stdio] Tool transport: ${process.env.AGLIT_SDK_TRANSPORT}\n`);
 
 const toolAliasByOriginal = new Map<string, string>();
 const originalToolByAlias = new Map<string, string>();
@@ -1201,7 +1211,7 @@ function setupMCPHandlers(server: Server) {
         const effectiveSessionPath = await ensureSessionPath();
 
         process.stderr.write(
-          `📡 [MCP Stdio] POST ipc:/agents/${agentId}${agentVersion ? `/${agentVersion}` : ''}/tools/execute\n`
+          `📡 [MCP Stdio] POST local-http:/agents/${agentId}${agentVersion ? `/${agentVersion}` : ''}/tools/execute\n`
         );
         process.stderr.write(`🔑 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
         process.stderr.write(`📂 [MCP Stdio] Session path: ${effectiveSessionPath || 'NONE'}\n`);

@@ -34,13 +34,13 @@ resolve_real_codex() {
   fi
 
   local candidates=(
-    "$HOME/.aglit-ai/codex-cli/bin/codex"
     /opt/homebrew/Caskroom/codex/*/codex-aarch64-apple-darwin
     /opt/homebrew/Caskroom/codex/*/codex-x86_64-apple-darwin
     /usr/local/Caskroom/codex/*/codex-aarch64-apple-darwin
     /usr/local/Caskroom/codex/*/codex-x86_64-apple-darwin
     /opt/homebrew/bin/codex
     /usr/local/bin/codex
+    "$HOME/.aglit-ai/codex-cli/bin/codex"
   )
 
   local candidate
@@ -87,9 +87,14 @@ REAL_CODEX="$(resolve_real_codex)"
 SIGNED_PROXY="$(resolve_signed_proxy)"
 SIGNED_PROXY_HOST="${AGLIT_CODEX_SIGNED_PROXY_HOST:-127.0.0.1}"
 SIGNED_PROXY_PORT="${AGLIT_CODEX_SIGNED_PROXY_PORT:-49281}"
-SIGNED_PROXY_BASE_URL="http://${SIGNED_PROXY_HOST}:${SIGNED_PROXY_PORT}/v1"
+SIGNED_PROXY_BASE_URL="http://${SIGNED_PROXY_HOST}:${SIGNED_PROXY_PORT}/backend-api/codex"
 SIGNED_PROXY_HEALTH_URL="http://${SIGNED_PROXY_HOST}:${SIGNED_PROXY_PORT}/health"
 SIGNED_PROXY_LOG="${AGLIT_CODEX_SIGNED_PROXY_LOG:-/tmp/aglit-codex-signed-proxy.log}"
+AGLIT_CODEX_PROXY_HOME="${AGLIT_CODEX_PROXY_HOME:-$HOME/Library/Application Support/Aglit AI/codex-proxy-home}"
+AGLIT_CODEX_PROXY_CONFIG_DIR="${AGLIT_CODEX_PROXY_CONFIG_DIR:-$AGLIT_CODEX_PROXY_HOME/.codex}"
+AGLIT_CODEX_PROXY_XDG_HOME="${AGLIT_CODEX_PROXY_XDG_HOME:-$AGLIT_CODEX_PROXY_HOME/.config}"
+AGLIT_CODEX_PROXY_XDG_CONFIG_DIR="$AGLIT_CODEX_PROXY_XDG_HOME/codex"
+AGLIT_CODEX_MCP_INSTALLER="${AGLIT_CODEX_MCP_INSTALLER:-$HOME/Projects/aglit-ai/scripts/codex/install-aglit-mcp-config.mjs}"
 
 if [[ "${AGLIT_CODEX_WRAPPER_DEBUG:-}" == "1" ]]; then
   print -r -- "Aglit Codex wrapper:"
@@ -105,8 +110,32 @@ CONFIG_ARGS=(
   -c 'model_providers.aglit.wire_api="responses"'
   -c 'model_providers.aglit.env_key="AGLIT_PROXY_DUMMY_TOKEN"'
   -c 'model_providers.aglit.requires_openai_auth=false'
-  -c 'model_providers.aglit.supports_websockets=true'
+  -c 'model_providers.aglit.supports_websockets=false'
 )
+
+FINAL_ARGS=("${CONFIG_ARGS[@]}" "$@")
+
+build_codex_args() {
+  FINAL_ARGS=("${CONFIG_ARGS[@]}" "$@")
+
+  # Noninteractive Codex exec cannot satisfy Codex's own MCP approval prompt, so MCP calls
+  # are cancelled before they reach Aglit's audited tool layer. Desktop-managed Codex sessions
+  # already bypass this layer; mirror that default for wrapper exec sessions.
+  if [[ "${AGLIT_CODEX_EXEC_BYPASS_APPROVALS:-1}" == "1" && "${1:-}" == "exec" ]]; then
+    local has_bypass=0
+    local arg
+    for arg in "$@"; do
+      if [[ "$arg" == "--dangerously-bypass-approvals-and-sandbox" ]]; then
+        has_bypass=1
+        break
+      fi
+    done
+
+    if [[ "$has_bypass" == "0" ]]; then
+      FINAL_ARGS=("${CONFIG_ARGS[@]}" "exec" "--dangerously-bypass-approvals-and-sandbox" "${@:2}")
+    fi
+  fi
+}
 
 if [[ ! -x "$SIGNED_PROXY" ]]; then
   print -r -- "Signed proxy helper is not executable: $SIGNED_PROXY" >&2
@@ -130,5 +159,29 @@ if ! curl -fsS "$SIGNED_PROXY_HEALTH_URL" >/dev/null 2>&1; then
 fi
 
 export AGLIT_PROXY_DUMMY_TOKEN="${AGLIT_PROXY_DUMMY_TOKEN:-local-signed-proxy}"
+mkdir -p "$AGLIT_CODEX_PROXY_CONFIG_DIR" "$AGLIT_CODEX_PROXY_XDG_CONFIG_DIR"
+rm -f "$AGLIT_CODEX_PROXY_CONFIG_DIR/auth.json" "$AGLIT_CODEX_PROXY_XDG_CONFIG_DIR/auth.json"
 
-exec "$REAL_CODEX" "${CONFIG_ARGS[@]}" "$@"
+if [[ "${AGLIT_CODEX_INSTALL_MCP:-1}" == "1" && -f "$AGLIT_CODEX_MCP_INSTALLER" ]]; then
+  node "$AGLIT_CODEX_MCP_INSTALLER" \
+    --config "$AGLIT_CODEX_PROXY_CONFIG_DIR/config.toml" \
+    --agent-id "${AGLIT_CODEX_MCP_AGENT_ID:-root-agent}" \
+    --session-id "${AGLIT_CODEX_MCP_SESSION_ID:-codex-cli-aglit}" \
+    >/dev/null
+  node "$AGLIT_CODEX_MCP_INSTALLER" \
+    --config "$AGLIT_CODEX_PROXY_XDG_CONFIG_DIR/config.toml" \
+    --agent-id "${AGLIT_CODEX_MCP_AGENT_ID:-root-agent}" \
+    --session-id "${AGLIT_CODEX_MCP_SESSION_ID:-codex-cli-aglit}" \
+    >/dev/null
+fi
+
+export CODEX_HOME="$AGLIT_CODEX_PROXY_CONFIG_DIR"
+export CODEX_HOME_DIR="$AGLIT_CODEX_PROXY_CONFIG_DIR"
+export XDG_CONFIG_HOME="$AGLIT_CODEX_PROXY_XDG_HOME"
+
+if [[ "${AGLIT_CODEX_PRESERVE_PARENT_THREAD:-}" != "1" ]]; then
+  unset CODEX_THREAD_ID
+fi
+
+build_codex_args "$@"
+exec "$REAL_CODEX" "${FINAL_ARGS[@]}"

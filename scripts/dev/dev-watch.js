@@ -147,6 +147,10 @@ const DESKTOP_ONLY_MODE = String(process.env.AGLIT_DEV_DESKTOP_ONLY || '0') === 
 const WITH_PUBLIC_API = String(process.env.AGLIT_DEV_WITH_PUBLIC_API || '0') === '1';
 const WITH_MOBILE = String(process.env.AGLIT_DEV_WITH_MOBILE || '0') === '1';
 const BOOT_MOBILE_SIMULATOR = String(process.env.AGLIT_DEV_BOOT_MOBILE_SIMULATOR || '0') === '1';
+const VERIFY_NATIVE_DEPS =
+  String(
+    process.env.AGLIT_DEV_VERIFY_NATIVE_DEPS ?? (DESKTOP_ONLY_MODE ? '0' : '1')
+  ) !== '0';
 
 // Ports used by dev servers that should be cleaned up before starting.
 // Defaults are dev-safe and avoid touching production's 49117-series ports.
@@ -176,8 +180,18 @@ const binDirs = [
 ];
 const existingPath = process.env.PATH || process.env.Path || '';
 const devEnvPath = [...binDirs, existingPath].join(path.delimiter);
-// Include all loaded env vars (from loadEnvFiles above) plus PATH and NODE_ENV
-const devEnv = { ...process.env, PATH: devEnvPath, Path: devEnvPath, NODE_ENV: process.env.NODE_ENV || 'development' };
+// Include all loaded env vars (from loadEnvFiles above) plus PATH and a dev-safe NODE_ENV.
+const devEnv = { ...process.env, PATH: devEnvPath, Path: devEnvPath, NODE_ENV: 'development' };
+delete devEnv.AGLIT_SUPERVISED_GENERATION;
+delete devEnv.AGLIT_DEPLOY_GENERATION_ID;
+delete devEnv.AGLIT_MANAGED_GENERATION_NICE;
+devEnv.SERVER_PORT = String(DEV_SERVER_PORT);
+devEnv.PORT = String(DEV_SERVER_PORT);
+devEnv.REMOTE_ACCESS_SERVER_PORT = String(DEV_REMOTE_ACCESS_PORT);
+devEnv.REMOTE_CHAT_PORT = String(DEV_REMOTE_CHAT_PORT);
+devEnv.VITE_API_BASE_URL = `http://127.0.0.1:${DEV_SERVER_PORT}`;
+devEnv.VITE_REMOTE_ACCESS_SERVER_PORT = String(DEV_REMOTE_ACCESS_PORT);
+devEnv.VITE_DESKTOP_APP_PORT = String(DEV_DESKTOP_UI_PORT);
 
 if (typeof devEnv.AGLIT_DISABLE_GOOGLE_ANALYTICS === 'undefined') {
   devEnv.AGLIT_DISABLE_GOOGLE_ANALYTICS = '1';
@@ -969,12 +983,6 @@ async function main() {
     await runCommand('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'build'], ROOT_DIR, 'CRYPTO-BUILD');
     await runCommand(
       'pnpm',
-      ['--filter', '@aglit-ai/template-workspace', 'run', 'build'],
-      ROOT_DIR,
-      'TEMPLATE-AGLIT-BUILD'
-    );
-    await runCommand(
-      'pnpm',
       ['--filter', '@aglit-ai/aglit-workspace', 'run', 'build'],
       ROOT_DIR,
       'AGLIT-AGLIT-BUILD'
@@ -985,13 +993,20 @@ async function main() {
       ROOT_DIR,
       'ENTERPRISE-WORKSPACE-BUILD'
     );
-    log('Verifying native dependencies...', colors.yellow);
-    await runCommand(
-      'pnpm',
-      ['--filter', '@aglit-ai/desktop-app', 'run', 'rebuild'],
-      ROOT_DIR,
-      'ELECTRON-REBUILD'
-    );
+    if (VERIFY_NATIVE_DEPS) {
+      log('Verifying native dependencies...', colors.yellow);
+      await runCommand(
+        'pnpm',
+        ['--filter', '@aglit-ai/desktop-app', 'run', 'rebuild'],
+        ROOT_DIR,
+        'ELECTRON-REBUILD'
+      );
+    } else {
+      log(
+        'Skipping native dependency rebuild in desktop-only mode. Set AGLIT_DEV_VERIFY_NATIVE_DEPS=1 after native dependency changes.',
+        colors.dim
+      );
+    }
 
     // Start watchers with dependency order
     log('Starting development watchers...', colors.yellow);
@@ -1007,16 +1022,6 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 2000));
 
       watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'watch'], ROOT_DIR, 'CRYPTO-WATCH'));
-      await new Promise(resolve => setTimeout(resolve, 2000));
-
-      watchers.push(
-        runCommandBackground(
-          'pnpm',
-          ['--filter', '@aglit-ai/template-workspace', 'run', 'watch'],
-          ROOT_DIR,
-          'TEMPLATE-AGLIT-WATCH'
-        )
-      );
       await new Promise(resolve => setTimeout(resolve, 2000));
 
       watchers.push(

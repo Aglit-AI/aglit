@@ -60,6 +60,19 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs[sanitized.cliArgs.length - 1]).toBe('continue');
   });
 
+  it('uses stdin marker while retaining prompt text when requested', () => {
+    const adapter = new CodexAdapter();
+
+    const sanitized = adapter.sanitizeArgs([], 'continue existing AGLE task', {
+      useStdinForPrompt: true,
+    });
+
+    expect(sanitized.isInteractive).toBe(false);
+    expect(sanitized.promptText).toBe('continue existing AGLE task');
+    expect(sanitized.cliArgs[sanitized.cliArgs.length - 1]).toBe('-');
+    expect(sanitized.cliArgs).not.toContain('continue existing AGLE task');
+  });
+
   it('seeds session auth from app-managed Codex config before legacy home paths', () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
@@ -457,7 +470,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('"--use-desktop-approvals"');
   });
 
-  it('keeps native Codex provider by default when a public API token is present', () => {
+  it('configures Codex to use the Aglit model provider when a public API token is present', () => {
     const adapter = new CodexAdapter();
 
     const config = adapter.buildConfig({
@@ -471,9 +484,11 @@ describe('CodexAdapter prepareSession', () => {
       },
     });
 
-    expect(config).not.toContain('model_provider = "aglit"');
-    expect(config).not.toContain('[model_providers.aglit]');
-    expect(config).not.toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
+    expect(config).toContain('model_provider = "aglit"');
+    expect(config).toContain('[model_providers.aglit]');
+    expect(config).toContain('base_url = "https://app.aglit.ai/api/models/v1"');
+    expect(config).toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
+    expect(config).toContain('requires_openai_auth = false');
   });
 
   it('configures Codex to use the Aglit model provider when explicitly forced', () => {
@@ -501,7 +516,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).not.toContain('Bearer ');
   });
 
-  it('keeps native Codex provider by default when a proxy dummy token is present', () => {
+  it('configures Codex to use the local Aglit model provider when a proxy dummy token is present', () => {
     const adapter = new CodexAdapter();
 
     const config = adapter.buildConfig({
@@ -514,9 +529,11 @@ describe('CodexAdapter prepareSession', () => {
       },
     });
 
-    expect(config).not.toContain('model_provider = "aglit"');
-    expect(config).not.toContain('[model_providers.aglit]');
-    expect(config).not.toContain('env_key = "AGLIT_PROXY_DUMMY_TOKEN"');
+    expect(config).toContain('model_provider = "aglit"');
+    expect(config).toContain('[model_providers.aglit]');
+    expect(config).toContain('base_url = "http://127.0.0.1:49281/backend-api/codex"');
+    expect(config).toContain('env_key = "AGLIT_PROXY_DUMMY_TOKEN"');
+    expect(config).toContain('requires_openai_auth = false');
   });
 
   it('configures Codex to use the local Aglit model provider from process env when explicitly forced', () => {
@@ -625,8 +642,28 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain(
       'source = "/tmp/codex-session/.codex-home/.codex/.tmp/bundled-marketplaces/openai-bundled"'
     );
+    expect(config).toContain('[plugins."browser@openai-bundled"]');
+    expect(config).toContain('[plugins."browser@openai-bundled"]\nenabled = false');
     expect(config).toContain('[plugins."computer-use@openai-bundled"]');
     expect(config).toContain('enabled = true');
+  });
+
+  it('disables bundled Codex Browser plugin in generated config', () => {
+    const adapter = new CodexAdapter();
+
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {
+        CODEX_HOME_DIR: '/tmp/codex-session/.codex-home/.codex',
+      },
+    });
+
+    expect(config).toContain('[plugins."browser@openai-bundled"]');
+    expect(config).toContain('[plugins."browser@openai-bundled"]\nenabled = false');
+    expect(config).not.toContain('[plugins."chrome@openai-bundled"]');
   });
 
   it('seeds bundled Codex Computer Use plugin when CUA is enabled', () => {
@@ -807,7 +844,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(env.CODEX_SESSION_PATH).toBe(sessionPath);
     expect(env.AGLIT_SDK_BYPASS_XPC).toBe('1');
     expect(env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK).toBe('1');
-    expect(env.AGLIT_SDK_ALLOW_HTTP_FALLBACK).toBe('1');
+    expect(env.AGLIT_SDK_TRANSPORT).toBe('http');
     expect(env.CODEX_HOME).toContain(path.join('session', '.codex-home', '.codex'));
     expect(env.CODEX_XDG_CONFIG_DIR).toContain(
       path.join('session', '.codex-home', '.config', 'codex')

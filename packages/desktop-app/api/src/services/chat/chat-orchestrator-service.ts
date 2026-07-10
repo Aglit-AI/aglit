@@ -1489,7 +1489,7 @@ const resolveSessionConfigModel = (config: Record<string, unknown> | null): stri
 const normalizeCodexRecoveryModel = (model: string | null): string => {
   const normalized = typeof model === 'string' ? model.trim() : '';
   if (!normalized || normalized.toLowerCase() === 'smart-auto' || normalized.toLowerCase() === 'aglit') {
-    return 'gpt-5.5';
+    return 'gpt-5.6';
   }
   return normalized;
 };
@@ -1947,38 +1947,18 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
-    attempted += 1;
-    console.log(
-      `🔄 [ProviderInvocationRegistry] Recovering inactive unfinished Codex session session=${session.sessionId} codexSession=${session.codexSessionId ?? 'none'}`
-    );
-    persistCodexRecoveryProviderSettings(session.sessionPath, session.model);
-
     if (!session.codexSessionId) {
       console.warn(
-        `⚠️ [ProviderInvocationRegistry] No native Codex session id for ${session.sessionId}; starting a fresh recovery invocation in the same Aglit session`
+        `⚠️ [ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; no native thread id is available and fresh fallback would replay the expanded prompt`
       );
-      if (!beginRecoveryDispatch(session.sessionId, 'inactive-codex-fallback')) {
-        continue;
-      }
-      const fallbackStartedOk = await invokeSession({
-        agentId: session.agentId,
-        sessionId: session.sessionId,
-        query: session.resumeMessage,
-        model: session.model,
-        provider: 'codex',
-        suppressUserMessageLog: true,
-        recordUserMessage: false,
-        isRecoverySession: true,
-      }).finally(() => endRecoveryDispatch(session.sessionId));
-
-      if (fallbackStartedOk) {
-        fallbackStarted += 1;
-        continue;
-      }
-
-      failed += 1;
       continue;
     }
+
+    attempted += 1;
+    console.log(
+      `🔄 [ProviderInvocationRegistry] Recovering inactive unfinished Codex session session=${session.sessionId} codexSession=${session.codexSessionId}`
+    );
+    persistCodexRecoveryProviderSettings(session.sessionPath, session.model);
 
     if (!beginRecoveryDispatch(session.sessionId, 'inactive-codex-native')) {
       continue;
@@ -4961,9 +4941,12 @@ export class ChatOrchestratorService {
     }
 
     const endSanitizeArgs = timeStart(`adapter.sanitizeArgs (${provider})`);
-    // On Windows, prefer stdin for prompt delivery to avoid the ~32KB CreateProcess limit.
+    // Prefer stdin for Codex prompts so `codex exec -` receives the prompt body and
+    // large task continuations do not travel through argv.
     const useStdinForPrompt =
-      process.platform === 'win32' && typeof prompt === 'string' && prompt.length > 0;
+      typeof prompt === 'string' &&
+      prompt.length > 0 &&
+      (provider === 'codex' || process.platform === 'win32');
     let sanitized = adapter.sanitizeArgs(finalProviderArgs, prompt, {
       useStdinForPrompt,
       codexResumeSessionId: provider === 'codex' ? request.codexResumeSessionId : null,
@@ -5564,6 +5547,13 @@ export class ChatOrchestratorService {
                   `⚠️ [ChatOrchestratorService] Codex native resume failed for ${sessionId} (dispatch attempt ${dispatchAttempt}/${recoveryDispatchAttempts}); retrying native resume only because a native thread id exists`
                 );
                 continue;
+              }
+
+              if (request.provider === 'codex') {
+                console.warn(
+                  `⚠️ [ChatOrchestratorService] Not restarting Codex session ${sessionId} without a native thread id; fresh fallback would replay the expanded prompt and burn quota`
+                );
+                return;
               }
 
               // Use invokeSession helper which goes through provider-request-handler.

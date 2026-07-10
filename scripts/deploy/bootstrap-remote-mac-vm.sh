@@ -609,38 +609,44 @@ from pathlib import Path
 
 tart_agent = Path("/opt/homebrew/bin/tart-guest-agent")
 tcc_db = Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"
-if tart_agent.exists() and tcc_db.exists():
+if tcc_db.exists():
     try:
         con = sqlite3.connect(str(tcc_db), timeout=5)
         try:
-            client = str(tart_agent)
             service = "kTCCServiceScreenCapture"
-            con.execute("delete from access where service=? and client=?", (service, client))
-            con.execute(
-                """
-                insert into access (
-                    service,
-                    client,
-                    client_type,
-                    auth_value,
-                    auth_reason,
-                    auth_version,
-                    csreq,
-                    policy_id,
-                    indirect_object_identifier_type,
-                    indirect_object_identifier,
-                    indirect_object_code_identity,
-                    flags,
-                    last_modified
-                ) values (?, ?, 1, 2, 3, 1, NULL, NULL, 0, 'UNUSED', NULL, 0, ?)
-                """,
-                (service, client, int(time.time())),
-            )
+            clients = []
+            if tart_agent.exists():
+                clients.append((str(tart_agent), 1))
+            # Grant the stable signed helper identity so immutable generation paths do
+            # not prompt again after each managed desktop promotion.
+            clients.append(("ai.aglit.desktop.screen-capture-helper", 0))
+            for client, client_type in clients:
+                con.execute("delete from access where service=? and client=?", (service, client))
+                con.execute(
+                    """
+                    insert into access (
+                        service,
+                        client,
+                        client_type,
+                        auth_value,
+                        auth_reason,
+                        auth_version,
+                        csreq,
+                        policy_id,
+                        indirect_object_identifier_type,
+                        indirect_object_identifier,
+                        indirect_object_code_identity,
+                        flags,
+                        last_modified
+                    ) values (?, ?, ?, 2, 3, 1, NULL, NULL, 0, 'UNUSED', NULL, 0, ?)
+                    """,
+                    (service, client, client_type, int(time.time())),
+                )
             con.commit()
         finally:
             con.close()
     except Exception as exc:
-        print(f"warning: unable to seed Tart guest agent Screen Recording permission: {exc}")
+        print(f"warning: unable to seed managed Screen Recording permissions: {exc}")
 TART_TCC_PY
 audio_guard="$HOME/Library/Application Support/Aglit AI/managed-audio-output-guard.sh"
 mkdir -p "$(dirname "$audio_guard")"

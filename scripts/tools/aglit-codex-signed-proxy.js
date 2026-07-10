@@ -215,8 +215,8 @@ function stripUpgradeHeaders(headers) {
   return forwardedHeaders;
 }
 
-function buildSignedHeaders({ req, config, body, upgrade = false }) {
-  const requestPath = req.url || '/';
+function buildSignedHeaders({ req, config, body, upgrade = false, requestPath: requestPathOverride }) {
+  const requestPath = requestPathOverride || req.url || '/';
   const timestamp = new Date().toISOString();
   const nonce = randomUUID();
   const dispatchId = randomUUID();
@@ -266,6 +266,42 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
+function forceResponsesStoreFalse(body, requestPath, method) {
+  if (method !== 'POST' || !(requestPath === '/v1/responses' || requestPath.startsWith('/v1/responses?'))) {
+    return body;
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(body.toString('utf8'));
+  } catch {
+    return body;
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return body;
+  }
+
+  if (parsed.store === false) {
+    return body;
+  }
+
+  return Buffer.from(JSON.stringify({ ...parsed, store: false }));
+}
+
+function rewriteResponsesRequestPathForUpstream(requestPath, method) {
+  if (method !== 'POST') {
+    return requestPath;
+  }
+  if (requestPath === '/v1/responses') {
+    return '/backend-api/codex/responses';
+  }
+  if (requestPath.startsWith('/v1/responses?')) {
+    return `/backend-api/codex/responses${requestPath.slice('/v1/responses'.length)}`;
+  }
+  return requestPath;
+}
+
 async function pipeResponseBody(upstream, res) {
   if (!upstream.body) {
     res.end();
@@ -293,9 +329,12 @@ async function handleRequest(req, res, config) {
   }
 
   const requestPath = req.url || '/';
-  const body = await readBody(req);
-  const upstreamUrl = new URL(requestPath, config.targetBaseUrl);
-  const headers = buildSignedHeaders({ req, config, body });
+  const method = req.method || 'GET';
+  const originalBody = await readBody(req);
+  const body = forceResponsesStoreFalse(originalBody, requestPath, method);
+  const upstreamRequestPath = rewriteResponsesRequestPathForUpstream(requestPath, method);
+  const upstreamUrl = new URL(upstreamRequestPath, config.targetBaseUrl);
+  const headers = buildSignedHeaders({ req, config, body, requestPath: upstreamRequestPath });
 
   const upstream = await fetch(upstreamUrl, {
     body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,

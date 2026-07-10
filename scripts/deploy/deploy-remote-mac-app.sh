@@ -29,8 +29,8 @@ Options:
                                   Default: ad-hoc (-)
   --no-sign                       Skip guest signing entirely
   --unpacked-runtime-only        Delta mode: update unpacked dist-electron only
-  --allow-unsupervised-cutover    Permit legacy stop/start fallback when the
-                                  guest does not yet have the runtime supervisor
+  --allow-active-work-promotion   Permit explicit interrupting promotion when
+                                  stale/active runtime work blocks cutover
   --help                          Show this help
 
 Examples:
@@ -67,13 +67,12 @@ HOST_LOCAL_MODE=0
 GUEST_SIGN_TIMEOUT_SECONDS=900
 REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
 GUEST_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_GUEST_DEPLOY_LOCK_TTL_SECONDS:-1800}"
-PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-360}"
+PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-1500}"
 ALLOW_ACTIVE_WEBRTC_PROMOTION="${AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION:-0}"
 SKIP_DESKTOP_CAPTURE_READY_GATE="${AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE:-0}"
 GUEST_METADATA_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_GUEST_METADATA_TIMEOUT_SECONDS:-60}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
-ALLOW_UNSUPERVISED_CUTOVER=0
 CAPTURE_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1440x900px}"
 
 while [[ $# -gt 0 ]]; do
@@ -123,8 +122,8 @@ while [[ $# -gt 0 ]]; do
       DELTA_UNPACKED_RUNTIME_ONLY=1
       shift
       ;;
-    --allow-unsupervised-cutover)
-      ALLOW_UNSUPERVISED_CUTOVER=1
+    --allow-active-work-promotion)
+      ALLOW_ACTIVE_WEBRTC_PROMOTION=1
       shift
       ;;
     --help|-h)
@@ -1621,7 +1620,7 @@ elif [[ ! -x "$host_fanout_python" ]]; then
   host_fanout_python="$(command -v python3)"
 fi
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -1637,8 +1636,6 @@ remote_env_cmd="$(
     "$DELTA_JS_ONLY" \
     "$DELTA_UNPACKED_RUNTIME_ONLY" \
     "${AGLIT_MANAGED_MAC_ALLOW_UNPACKED_RUNTIME_DELTA:-0}" \
-    "$ALLOW_UNSUPERVISED_CUTOVER" \
-    "${AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER:-0}" \
     "$ALLOW_ACTIVE_WEBRTC_PROMOTION" \
     "$SKIP_DESKTOP_CAPTURE_READY_GATE" \
     "$CAPTURE_DISPLAY" \
@@ -1672,8 +1669,8 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_DELTA_JS_ONLY="$DELTA_JS_ONLY" \
     HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY="$DELTA_UNPACKED_RUNTIME_ONLY" \
     HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA="${AGLIT_MANAGED_MAC_ALLOW_UNPACKED_RUNTIME_DELTA:-0}" \
-    HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER="$ALLOW_UNSUPERVISED_CUTOVER" \
-    HOST_FANOUT_FORCE_LEGACY_CUTOVER="${AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER:-0}" \
+    HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION="$ALLOW_ACTIVE_WEBRTC_PROMOTION" \
+    HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE="$SKIP_DESKTOP_CAPTURE_READY_GATE" \
     HOST_FANOUT_CAPTURE_DISPLAY="$CAPTURE_DISPLAY" \
     HOST_FANOUT_TART_RUN_EXTRA_ARGS="${AGLIT_TART_RUN_EXTRA_ARGS:-}" \
     HOST_FANOUT_GUEST_LOCK_TTL_SECONDS="$GUEST_LOCK_TTL_SECONDS" \
@@ -1716,18 +1713,10 @@ sign_staged_app = os.environ['HOST_FANOUT_SIGN_STAGED_APP'] == '1'
 sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
-allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
-force_legacy_cutover_requested = os.environ.get('HOST_FANOUT_FORCE_LEGACY_CUTOVER') == '1'
 allow_active_webrtc_promotion = os.environ.get('HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION') == '1'
 skip_desktop_capture_ready_gate = (
     os.environ.get('HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE') == '1'
 )
-if force_legacy_cutover_requested and not allow_unsupervised_cutover:
-    raise RuntimeError(
-        'AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER requires --allow-unsupervised-cutover; '
-        'normal managed mac deploys must promote through the runtime supervisor'
-    )
-force_legacy_cutover = force_legacy_cutover_requested and allow_unsupervised_cutover
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
@@ -2613,6 +2602,59 @@ def tart_python(vm_name, argv, script_bytes, *, timeout=None):
         timeout=timeout,
     )
 
+guest_supervisor_ssh_targets = {
+    str(target.get('vmName') or ''): str(target.get('dns') or '').strip()
+    for target in guest_targets
+    if target.get('vmName') and target.get('dns')
+}
+prefer_direct_supervisor_ssh = os.environ.get('HOST_FANOUT_DIRECT_SUPERVISOR_SSH', '1') != '0'
+
+def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_fallback=True):
+    if prefer_direct_supervisor_ssh:
+        ssh_target = guest_supervisor_ssh_targets.get(vm_name)
+        if ssh_target:
+            if '@' not in ssh_target:
+                ssh_target = f'admin@{ssh_target}'
+            encoded_script = base64.b64encode(script_bytes).decode('ascii')
+            runner = (
+                'import base64, sys; '
+                'encoded = sys.argv[1]; '
+                'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
+                'exec(compile(base64.b64decode(encoded), "<supervisor-python>", "exec"))'
+            )
+            try:
+                remote_command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
+                return run(
+                    [
+                        'ssh',
+                        '-o',
+                        'BatchMode=yes',
+                        '-o',
+                        'StrictHostKeyChecking=no',
+                        '-o',
+                        'UserKnownHostsFile=/dev/null',
+                        '-o',
+                        'LogLevel=ERROR',
+                        '-o',
+                        'ConnectTimeout=10',
+                        '-o',
+                        'ServerAliveInterval=15',
+                        '-o',
+                        'ServerAliveCountMax=4',
+                        ssh_target,
+                        remote_command,
+                    ],
+                    timeout=timeout,
+                )
+            except Exception as exc:
+                if not allow_tart_fallback:
+                    raise
+                print(
+                    f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
+                    file=sys.stderr,
+                )
+    return tart_python(vm_name, argv, script_bytes, timeout=timeout)
+
 def guest_deploy_lock_dir(slug):
     return os.path.join(deploy_root, f'.guest-deploy-lock-{slug}')
 
@@ -3099,7 +3141,13 @@ with urllib.request.urlopen(req, timeout=5) as response:
     print(body)
 '''.encode('utf-8')
     try:
-        result = tart_python(vm_name, [str(remote_port)], script, timeout=10)
+        result = supervisor_python(
+            vm_name,
+            [str(remote_port)],
+            script,
+            timeout=10,
+            allow_tart_fallback=False,
+        )
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
         print(f'supervisor status probe failed for {vm_name} on port {remote_port}: {exc}', file=sys.stderr)
@@ -3204,27 +3252,10 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             managed_workspace_ids,
         )
         return
-    if not allow_unsupervised_cutover:
-        raise RuntimeError(
-            f'managed supervisor is unavailable on {vm_name}; refusing LaunchAgent repair during '
-            'normal deploy because it would stop the active runtime. Use --allow-unsupervised-cutover '
-            'only for an explicit one-time supervisor bootstrap.'
-        )
-    print(f'managed supervisor unavailable on {vm_name}; repairing LaunchAgent without touching Tart or TCC')
-    install_guest_managed_launch_agent(
-        vm_name,
-        app_path,
-        device_id,
-        device_name,
-        require_two_factor,
-        email_task_triggers_enabled,
-        managed_workspace_ids,
+    raise RuntimeError(
+        f'managed supervisor is unavailable on {vm_name}; refusing deploy because managed mac '
+        'rollouts require supervised generation promotion.'
     )
-    if not supervisor_available(vm_name, remote_port, wait_seconds=60):
-        raise RuntimeError(
-            f'managed supervisor did not become available on {vm_name} after LaunchAgent repair; '
-            'refusing deploy before any app cutover'
-        )
 
 def repair_guest_managed_launch_agent_plist_if_needed(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
     managed_workspace_ids_csv = ','.join(
@@ -3361,6 +3392,32 @@ payload = json.loads(sys.argv[2])
 promote_timeout = int(sys.argv[3])
 last_err = None
 success = False
+def read_status_snapshot():
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+        with urllib.request.urlopen(req, timeout=10) as response:
+            status = json.loads(response.read().decode())
+        supervisor = status.get("supervisor") or {}
+        generations = supervisor.get("generations") or {}
+        compact_generations = {
+            gen_id: {
+                "status": generation.get("status"),
+                "pid": generation.get("pid"),
+                "mainPort": generation.get("mainPort"),
+                "remotePort": generation.get("remotePort"),
+                "desktopCaptureReady": generation.get("desktopCaptureReady"),
+                "lastError": generation.get("lastError"),
+                "lastHealth": generation.get("lastHealth"),
+            }
+            for gen_id, generation in generations.items()
+        }
+        return {
+            "activeGenerationId": supervisor.get("activeGenerationId"),
+            "generations": compact_generations,
+        }
+    except Exception as status_error:
+        return {"statusSnapshotError": f"{type(status_error).__name__}: {status_error}"}
+
 for attempt in range(1, 3):
     try:
         body = json.dumps(payload).encode("utf-8")
@@ -3374,6 +3431,14 @@ for attempt in range(1, 3):
             text = response.read().decode()
             if response.status != 200:
                 raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+            parsed = json.loads(text)
+            active_generation_id = parsed.get("activeGenerationId")
+            if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
+                raise RuntimeError(
+                    "supervisor returned promotion success without activating requested generation "
+                    f"{payload.get('generationId')!r}; activeGenerationId={active_generation_id!r}; "
+                    f"body={text[:4000]!r}"
+                )
             print(text)
             success = True
             break
@@ -3384,7 +3449,23 @@ for attempt in range(1, 3):
             continue
         if isinstance(error, urllib.error.HTTPError):
             text = error.read().decode()
-            raise RuntimeError(f"status={error.code} body={text[:400]!r}")
+            print(json.dumps({
+                "promotionClientError": {
+                    "type": type(error).__name__,
+                    "message": str(error),
+                    "status": error.code,
+                    "body": text[:4000],
+                    "statusSnapshot": read_status_snapshot(),
+                }
+            }))
+            raise RuntimeError(f"status={error.code} body={text[:4000]!r}")
+        print(json.dumps({
+            "promotionClientError": {
+                "type": type(error).__name__,
+                "message": str(error),
+                "statusSnapshot": read_status_snapshot(),
+            }
+        }))
         raise
 if not success and last_err:
     raise last_err
@@ -3397,8 +3478,111 @@ if not success and last_err:
         'skipDesktopCaptureReadyGate': skip_desktop_capture_ready_gate,
     })
     promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
-    result = tart_python(vm_name, [str(remote_port), payload, str(promote_timeout)], script, timeout=promote_timeout + 90)
+    result = supervisor_python(
+        vm_name,
+        [str(remote_port), payload, str(promote_timeout)],
+        script,
+        timeout=promote_timeout + 90,
+        allow_tart_fallback=False,
+    )
     return json.loads(result.stdout.decode('utf-8'))
+
+def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, wait_seconds=60):
+    deadline = time.time() + max(1, wait_seconds)
+    target_norm = os.path.normpath(target_app)
+    while time.time() < deadline:
+        try:
+            status = supervisor_status(vm_name, remote_port)
+            supervisor = (status or {}).get('supervisor') or {}
+            generations = supervisor.get('generations') or {}
+            active_id = supervisor.get('activeGenerationId')
+            active = generations.get(active_id) or {}
+            active_path = os.path.normpath(active.get('appPath') or '')
+            health = active.get('lastHealth') or {}
+            active_main_port = int(active.get('mainPort') or 0)
+            active_remote_port = int(active.get('remotePort') or 0)
+            if (
+                active_id
+                and active_path == target_norm
+                and health.get('ok') is True
+                and health.get('mainOk') is True
+                and health.get('remoteOk') is True
+                and active_main_port > 0
+                and active_remote_port > 0
+            ):
+                script = r'''
+import hashlib
+import json
+import os
+import sys
+import urllib.request
+
+target_app = sys.argv[1]
+staged_app = sys.argv[2]
+active_remote_port = int(sys.argv[3])
+active_main_port = int(sys.argv[4])
+
+def read_build(path):
+    build_info = os.path.join(path, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json")
+    with open(build_info, "rb") as handle:
+        raw = handle.read()
+    parsed = json.loads(raw.decode("utf-8"))
+    return {
+        "buildId": parsed.get("buildId"),
+        "fingerprint": parsed.get("fingerprint"),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+req = urllib.request.Request(
+    f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/desktop-capture-ready?timeoutMs=30000"
+)
+with urllib.request.urlopen(req, timeout=35) as response:
+    readiness = json.loads(response.read().decode())
+if not (readiness.get("success") is True and readiness.get("status") == "ready"):
+    raise RuntimeError(f"desktop capture not ready: {json.dumps(readiness)[:400]}")
+
+with urllib.request.urlopen(f"http://127.0.0.1:{active_main_port}/health", timeout=10) as response:
+    live_health = json.loads(response.read().decode())
+live_build_info = live_health.get("buildInfo") if isinstance(live_health, dict) else None
+if not isinstance(live_build_info, dict):
+    raise RuntimeError(f"live main health missing buildInfo: {json.dumps(live_health)[:400]}")
+live_build = {
+    "buildId": live_build_info.get("buildId"),
+    "fingerprint": live_build_info.get("fingerprint"),
+}
+
+print(json.dumps({
+    "target": read_build(target_app),
+    "staged": read_build(staged_app),
+    "live": live_build,
+    "readiness": readiness,
+}))
+'''.encode('utf-8')
+                result = supervisor_python(
+                    vm_name,
+                    [target_app, staged_app, str(active_remote_port), str(active_main_port)],
+                    script,
+                    timeout=45,
+                )
+                build = json.loads(result.stdout.decode('utf-8'))
+                target_build = build.get('target') or {}
+                staged_build = build.get('staged') or {}
+                live_build = build.get('live') or {}
+                if (
+                    target_build.get('fingerprint')
+                    and target_build.get('fingerprint') == staged_build.get('fingerprint')
+                    and target_build.get('fingerprint') == live_build.get('fingerprint')
+                ):
+                    print(
+                        'supervised promotion recovered to a capture-ready canonical generation '
+                        f'{active_id} with matching live build '
+                        f'{target_build.get("buildId") or target_build.get("fingerprint")}'
+                    )
+                    return True
+        except Exception as recovery_check_exc:
+            print(f'waiting for canonical recovery after uncertain promotion: {recovery_check_exc}')
+        time.sleep(2)
+    return False
 
 def report_desktop_ready(vm_name, remote_port, generation_id):
     script = r'''
@@ -3421,16 +3605,24 @@ with urllib.request.urlopen(req, timeout=5) as response:
         raise RuntimeError(f"status={response.status} body={text[:400]!r}")
     print(text)
 '''.encode('utf-8')
-    tart_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
+    supervisor_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 def restart_supervisor(vm_name, remote_port):
     script = r'''
 import json
+import os
+import subprocess
 import sys
 import time
 import urllib.request
 
 remote_port = int(sys.argv[1])
+uid = str(os.getuid())
+label = 'ai.aglit.desktop.managed'
+domain = f'gui/{uid}'
+service = f'{domain}/{label}'
+plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
+subprocess.run(['launchctl', 'disable', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 req = urllib.request.Request(
     f"http://127.0.0.1:{remote_port}/__aglit/deploy/restart-supervisor",
     data=b"{}",
@@ -3442,13 +3634,96 @@ with urllib.request.urlopen(req, timeout=10) as response:
     if response.status != 200:
         raise RuntimeError(f"status={response.status} body={text[:400]!r}")
     print(text)
+time.sleep(0.5)
+subprocess.run(['launchctl', 'bootout', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+subprocess.run(['launchctl', 'enable', service], check=True)
+bootstrap = subprocess.run(
+    ['launchctl', 'bootstrap', domain, plist_path],
+    check=False,
+    capture_output=True,
+    text=True,
+)
+if bootstrap.returncode != 0:
+    fallback = subprocess.run(
+        ['launchctl', 'load', '-w', plist_path],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if fallback.returncode != 0:
+        raise RuntimeError(
+            f'launchctl bootstrap failed: {bootstrap.stderr.strip()}; '
+            f'load fallback failed: {fallback.stderr.strip()}'
+        )
+subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(2)
 '''.encode('utf-8')
-    result = tart_python(vm_name, [str(remote_port)], script, timeout=20)
+    result = supervisor_python(vm_name, [str(remote_port)], script, timeout=20)
     parsed = json.loads(result.stdout.decode('utf-8'))
     if not supervisor_available(vm_name, remote_port, wait_seconds=45):
         raise RuntimeError(f'supervisor did not restart on port {remote_port}')
     return parsed
+
+def set_managed_supervisor_app_path(vm_name, app_path):
+    script = r'''
+import os
+import plistlib
+import sys
+
+app_path = os.path.normpath(sys.argv[1])
+label = 'ai.aglit.desktop.managed'
+plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
+if not os.path.exists(plist_path):
+    raise RuntimeError(f'managed LaunchAgent plist is missing: {plist_path}')
+with open(plist_path, 'rb') as handle:
+    payload = plistlib.load(handle)
+program_args = list(payload.get('ProgramArguments') or [])
+if not program_args:
+    raise RuntimeError('managed LaunchAgent has no ProgramArguments')
+executable = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
+if not os.path.isfile(executable):
+    raise RuntimeError(f'managed supervisor executable is missing: {executable}')
+program_args[0] = executable
+payload['ProgramArguments'] = program_args
+payload['WorkingDirectory'] = os.path.expanduser('~')
+environment = dict(payload.get('EnvironmentVariables') or {})
+environment['AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT'] = os.path.join(
+    app_path, 'Contents', 'Resources', 'workspaces'
+)
+payload['EnvironmentVariables'] = environment
+temporary_path = f'{plist_path}.{os.getpid()}.tmp'
+with open(temporary_path, 'wb') as handle:
+    plistlib.dump(payload, handle)
+os.replace(temporary_path, plist_path)
+print(executable)
+'''.encode('utf-8')
+    supervisor_python(vm_name, [app_path], script, timeout=15)
+
+def supervisor_supports_safe_promotion(vm_name, remote_port):
+    status = supervisor_status(vm_name, remote_port)
+    capabilities = ((status or {}).get('supervisor') or {}).get('capabilities') or {}
+    if (
+        capabilities.get('preservesUnpromotedCandidates') is True
+        and capabilities.get('durablePromotionState') is True
+    ):
+        return True
+    script = r'''
+import os
+import subprocess
+
+service = f'gui/{os.getuid()}/ai.aglit.desktop.managed'
+result = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True)
+if result.returncode != 0:
+    raise RuntimeError(result.stderr.strip() or 'managed supervisor LaunchAgent is not loaded')
+for line in result.stdout.splitlines():
+    stripped = line.strip()
+    if stripped.startswith('program = '):
+        print(stripped[len('program = '):])
+        break
+'''.encode('utf-8')
+    result = supervisor_python(vm_name, [], script, timeout=10)
+    loaded_program = result.stdout.decode('utf-8').strip()
+    return '/.aglit-deploys/generations/' in loaded_program
 
 def reap_supervisor(vm_name, remote_port, force=False):
     script = r'''
@@ -3471,7 +3746,7 @@ with urllib.request.urlopen(req, timeout=60) as response:
         raise RuntimeError(f"status={response.status} body={text[:400]!r}")
     print(text)
 '''.encode('utf-8')
-    result = tart_python(vm_name, [str(remote_port), '1' if force else '0'], script, timeout=75)
+    result = supervisor_python(vm_name, [str(remote_port), '1' if force else '0'], script, timeout=75)
     return json.loads(result.stdout.decode('utf-8'))
 
 def supervisor_safe_for_managed_cutover(vm_name, remote_port):
@@ -3480,6 +3755,8 @@ import json
 import os
 import glob
 import sys
+import time
+import urllib.error
 import urllib.request
 
 def session_config_paths(session_id):
@@ -3506,9 +3783,22 @@ def is_awaiting_user_session(session_id):
     return False
 
 remote_port = int(sys.argv[1])
-status_req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
-with urllib.request.urlopen(status_req, timeout=5) as response:
-    status = json.loads(response.read().decode())
+
+def read_json_with_retry(url, timeout=5, wait_seconds=45):
+    deadline = time.time() + wait_seconds
+    last_error = None
+    while True:
+        try:
+            req = urllib.request.Request(url)
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                return json.loads(response.read().decode())
+        except (OSError, urllib.error.URLError, TimeoutError) as error:
+            last_error = error
+            if time.time() >= deadline:
+                raise RuntimeError(f"timed out waiting for {url}: {last_error}") from error
+            time.sleep(2)
+
+status = read_json_with_retry(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
 supervisor = status.get("supervisor") or {}
 active_id = supervisor.get("activeGenerationId")
 generation = (supervisor.get("generations") or {}).get(active_id) or {}
@@ -3516,9 +3806,10 @@ active_remote_port = int(generation.get("remotePort") or 0)
 if not active_remote_port:
     print(json.dumps({"safe": True, "reason": "no-active-generation"}))
     raise SystemExit(0)
-drain_req = urllib.request.Request(f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/drain-status")
-with urllib.request.urlopen(drain_req, timeout=5) as response:
-    drain = json.loads(response.read().decode())
+drain = read_json_with_retry(
+    f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/drain-status",
+    wait_seconds=15,
+)
 active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
 active_webrtc_sessions = int(drain.get("activeWebRtcSessions") or 0)
 active_provider_session_ids = [
@@ -3531,20 +3822,18 @@ awaiting_provider_session_ids = sorted(
 )
 provider_sessions_are_nonblocking = (
     active_provider_invocations > 0
-    and active_webrtc_sessions == 0
     and len(active_provider_session_ids) > 0
     and set(active_provider_session_ids).issubset(set(awaiting_provider_session_ids))
 )
 print(json.dumps({
-    "safe": (active_provider_invocations == 0 and active_webrtc_sessions == 0)
-        or provider_sessions_are_nonblocking,
+    "safe": active_provider_invocations == 0 or provider_sessions_are_nonblocking,
     "activeGenerationId": active_id,
     "activeRemotePort": active_remote_port,
     "drain": drain,
     "nonBlockingAwaitingSessionIds": awaiting_provider_session_ids,
 }))
 '''.encode('utf-8')
-    result = tart_python(vm_name, [str(remote_port)], script, timeout=15)
+    result = supervisor_python(vm_name, [str(remote_port)], script, timeout=15)
     data = json.loads(result.stdout.decode('utf-8'))
     return bool(data.get('safe')), data
 
@@ -3642,9 +3931,9 @@ rm -rf {q(backup_app)}
 if [ -d {q(target_app)} ]; then
   mv {q(target_app)} {q(backup_app)}
 fi
-mv {q(stage_app)} {q(target_app)}
+/usr/bin/ditto {q(stage_app)} {q(target_app)}
 ''',
-        timeout=60,
+        timeout=600,
     )
 
 def restore_supervised_canonical_app(vm_name, target_app, backup_app):
@@ -3657,7 +3946,7 @@ if [ -d {q(backup_app)} ]; then
   mv {q(backup_app)} {q(target_app)}
 fi
 ''',
-        timeout=60,
+        timeout=600,
     )
 
 def finalize_supervised_canonical_app(vm_name, stage_dir, backup_app):
@@ -4421,7 +4710,6 @@ try:
         frameworks_backup = None
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
-        legacy_cutover_started = False
         guest_lock_acquired = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
@@ -4484,29 +4772,10 @@ try:
                     )
                     use_asar_patch = False
             if use_asar_patch:
-                if not allow_unsupervised_cutover:
-                    raise RuntimeError(
-                        'refusing unsafe in-place mac delta deploy; stage a full bundle through '
-                        'the runtime supervisor or pass --allow-unsupervised-cutover for a one-time bootstrap'
-                    )
-                if delta_unpacked_runtime_only:
-                    reason = 'requested unpacked runtime delta mode'
-                    print(f'{reason}; using in-place unpacked runtime patch path')
-                else:
-                    reason = 'requested JS delta mode' if delta_js_only else f'guest free space is low ({free_kib} KiB)'
-                    print(f'{reason}; using in-place app.asar/runtime patch path')
-                asar_backup, unpack_backup, frameworks_backup = patch_guest_asar_in_place(vm_name, http_port, deploy_id)
-                install_guest_managed_launch_agent(
-                    vm_name,
-                    target_app,
-                    device_id,
-                    device_name,
-                    require_two_factor,
-                    email_task_triggers_enabled,
-                    guest.get('managedWorkspaceIds') or [],
+                raise RuntimeError(
+                    'refusing unsafe in-place mac delta deploy; mac managed rollouts require '
+                    'a staged full bundle promoted by the runtime supervisor'
                 )
-                smoke_check(vm_name, target_app, remote_port)
-                finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
             else:
                 tart_shell(
                     vm_name,
@@ -4535,148 +4804,98 @@ mkdir -p {q(stage_dir)}
                     )
                 verify_staged_app_bundle(vm_name, stage_app)
 
-                if supervisor_available(vm_name, supervisor_port) and not force_legacy_cutover:
-                    if not allow_active_webrtc_promotion:
-                        safe_for_cutover, safe_details = supervisor_safe_for_managed_cutover(
-                            vm_name,
-                            supervisor_port,
-                        )
-                        if not safe_for_cutover:
-                            drain = safe_details.get('drain') or {}
-                            active_webrtc = int(drain.get('activeWebRtcSessions') or 0)
-                            active_providers = int(drain.get('activeProviderInvocations') or 0)
-                            active_ids = drain.get('activeWebRtcSessionIds') or drain.get('activeSessionIds') or []
-                            detail = f" active session ids: {', '.join(active_ids)}" if active_ids else ''
-                            raise RuntimeError(
-                                'refusing managed mac promotion while active work is attached '
-                                f'(activeWebRtcSessions={active_webrtc}, '
-                                f'activeProviderInvocations={active_providers}).'
-                                f'{detail} Set AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION=1 '
-                                'for an explicit interrupting rollout.'
-                            )
-                    generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
-                    print(
-                        f'promoting staged app through managed runtime supervisor for {generation_id}; '
-                        'active runtime stays online until candidate canary passes'
+                if not supervisor_available(vm_name, supervisor_port):
+                    raise RuntimeError(
+                        'runtime supervisor is unavailable; refusing managed mac deploy because '
+                        'rollouts require supervised generation promotion'
                     )
-                    supervised_promote_attempted = True
-                    result = promote_supervised_generation(
+                if not allow_active_webrtc_promotion:
+                    safe_for_cutover, safe_details = supervisor_safe_for_managed_cutover(
                         vm_name,
-                        stage_app,
                         supervisor_port,
-                        generation_id,
                     )
-                    wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
-                    finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
-                    supervised_promote_attempted = False
-                    generation_app_path = ((result or {}).get('generation') or {}).get('appPath') or target_app
-                    print(
-                        'supervised promotion is live from an immutable generation; '
-                        'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
+                    if not safe_for_cutover:
+                        drain = safe_details.get('drain') or {}
+                        active_webrtc = int(drain.get('activeWebRtcSessions') or 0)
+                        active_providers = int(drain.get('activeProviderInvocations') or 0)
+                        active_ids = drain.get('activeProviderSessionIds') or []
+                        detail = f" active session ids: {', '.join(active_ids)}" if active_ids else ''
+                        raise RuntimeError(
+                            'refusing managed mac promotion while active provider work is attached '
+                            f'(activeWebRtcSessions={active_webrtc}, '
+                            f'activeProviderInvocations={active_providers}).'
+                            f'{detail} Set AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION=1 '
+                            'only for an explicit provider-interrupting rollout.'
+                        )
+                generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
+                print(
+                    f'promoting canonical app through managed runtime supervisor for {generation_id}; '
+                    'active runtime stays online until candidate canary passes'
+                )
+                # The running supervisor can be older than the staged candidate. Upgrade only the
+                # supervisor first; /restart-supervisor preserves the active generation and tunnel.
+                # This prevents an old reap loop from killing a healthy candidate before promotion.
+                if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                    install_staged_app_for_supervised_promotion(
+                        vm_name, stage_app, target_app, backup_app
                     )
-                    tart_shell(
-                        vm_name,
-                        f'''
+                    supervised_canonical_replaced = True
+                    set_managed_supervisor_app_path(vm_name, target_app)
+                    restart_supervisor(vm_name, supervisor_port)
+                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                        raise RuntimeError('upgraded supervisor did not report safe-promotion capabilities')
+                supervised_promote_attempted = True
+                result = promote_supervised_generation(
+                    vm_name,
+                    stage_app,
+                    supervisor_port,
+                    generation_id,
+                )
+                wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
+                generation_app_path = ((result or {}).get('generation') or {}).get('appPath')
+                if not generation_app_path or os.path.normpath(generation_app_path) == os.path.normpath(target_app):
+                    raise RuntimeError(
+                        f'supervised promotion {generation_id} did not return an immutable generation app path'
+                    )
+                # Move launchd onto the immutable promoted generation before replacing the
+                # canonical bundle. Otherwise macOS can restart the supervisor from the bundle
+                # being replaced and lose the promoted generation during the deploy.
+                set_managed_supervisor_app_path(vm_name, generation_app_path)
+                restart_supervisor(vm_name, supervisor_port)
+                promoted_status = supervisor_status(vm_name, supervisor_port)
+                promoted_active_id = ((promoted_status or {}).get('supervisor') or {}).get('activeGenerationId')
+                if promoted_active_id != generation_id:
+                    raise RuntimeError(
+                        f'supervisor restart lost promoted generation {generation_id}; '
+                        f'active generation is {promoted_active_id or "none"}'
+                    )
+                if not supervised_canonical_replaced:
+                    install_staged_app_for_supervised_promotion(
+                        vm_name, stage_app, target_app, backup_app
+                    )
+                    supervised_canonical_replaced = True
+                finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
+                supervised_promote_attempted = False
+                promoted_status = supervisor_status(vm_name, supervisor_port)
+                promoted_active_id = ((promoted_status or {}).get('supervisor') or {}).get('activeGenerationId')
+                if promoted_active_id != generation_id:
+                    raise RuntimeError(
+                        f'supervisor restart lost promoted generation {generation_id}; '
+                        f'active generation is {promoted_active_id or "none"}'
+                    )
+                print(
+                    'supervised promotion is live from an immutable generation; '
+                    'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
+                )
+                tart_shell(
+                    vm_name,
+                    f'''
 set -e
 mkdir -p {q(deploy_root)}/current
 printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-                        ''',
-                        timeout=20,
-                    )
-                else:
-                    if not allow_unsupervised_cutover:
-                        raise RuntimeError(
-                            'runtime supervisor is unavailable; refusing legacy mac stop/start cutover. '
-                            'Deploy once with --allow-unsupervised-cutover to bootstrap the supervisor, '
-                            'then future deploys will promote through the app-level supervisor.'
-                        )
-                    candidate_remote_port = remote_port + 200
-                    candidate_main_port = candidate_remote_port - 1
-                    print(
-                        f'preflighting staged app on isolated ports '
-                        f'{candidate_main_port}/{candidate_remote_port} before stopping active app'
-                    )
-                    try:
-                        managed_runtime_env = {
-                            'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
-                            'AGLIT_MANAGED_DEVICE_ID': device_id,
-                            'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
-                            'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': '1' if require_two_factor else '0',
-                            'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': '1' if email_task_triggers_enabled else '0',
-                            'AGLIT_MANAGED_WORKSPACE_IDS': ','.join(guest.get('managedWorkspaceIds') or []),
-                            'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': os.path.join(stage_app, 'Contents', 'Resources', 'workspaces'),
-                            'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
-                        }
-                        preflight_env = {
-                            **managed_runtime_env,
-                            'AGLIT_ELECTRON_USER_DATA_PATH': os.path.join(stage_dir, 'preflight-user-data'),
-                        }
-                        open_guest_app(
-                            vm_name,
-                            stage_app,
-                            {
-                                **preflight_env,
-                                'AGLIT_ALLOW_MULTIPLE_INSTANCES': '1',
-                                'SERVER_PORT': candidate_main_port,
-                                'REMOTE_ACCESS_SERVER_PORT': candidate_remote_port,
-                                'REMOTE_CHAT_PORT': candidate_remote_port + 1,
-                                'REMOTE_WEBHOOK_PORT': candidate_remote_port + 2,
-                                'ELECTRON_BRIDGE_PORT': candidate_remote_port + 3,
-                            },
-                        )
-                        try:
-                            smoke_check(vm_name, stage_app, candidate_remote_port)
-                        except Exception as preflight_exc:
-                            raise RuntimeError(
-                                'isolated staged preflight failed before legacy bootstrap cutover; '
-                                'refusing to stop the active managed runtime: '
-                                f'{preflight_exc}'
-                            )
-                    finally:
-                        stop_guest_app_path_processes(vm_name, stage_app)
-                        clear_guest_launch_env_overrides(vm_name)
-                        tart_shell(
-                            vm_name,
-                            f'rm -rf {q(os.path.join(stage_dir, "preflight-user-data"))}',
-                            timeout=20,
-                            check=False,
-                        )
-
-                    legacy_cutover_started = True
-                    stop_guest_processes(vm_name)
-                    open_guest_app(vm_name, stage_app, managed_runtime_env)
-                    smoke_check(vm_name, stage_app, remote_port)
-                    stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
-                    clear_guest_launch_env_overrides(vm_name)
-
-                    tart_shell(
-                        vm_name,
-                        f'''
-set -e
-rm -rf {q(backup_app)}
-if [ -d {q(target_app)} ]; then
-  mv {q(target_app)} {q(backup_app)}
-fi
-mv {q(stage_app)} {q(target_app)}
-rmdir {q(stage_dir)} || true
-''',
-                        timeout=30,
-                    )
-                    install_guest_managed_launch_agent(
-                        vm_name,
-                        target_app,
-                        device_id,
-                        device_name,
-                        require_two_factor,
-                        email_task_triggers_enabled,
-                        guest.get('managedWorkspaceIds') or [],
-                    )
-                    smoke_check(vm_name, target_app, remote_port)
-                    tart_shell(
-                        vm_name,
-                        f'rm -rf {q(backup_app)}',
-                        timeout=20,
-                    )
+                    ''',
+                    timeout=20,
+                )
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
             if guest_lock_acquired:
@@ -4712,6 +4931,24 @@ rmdir {q(stage_dir)} || true
                     print('supervised promotion reported success in stdout (client script had a post-success exception); treating as successful for desktop-remote handoff')
                 else:
                     print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
+                    if recovered_canonical_generation_is_ready(
+                        vm_name,
+                        supervisor_port,
+                        target_app,
+                        stage_app,
+                    ):
+                        elapsed_ms = int((time.time() - started_at) * 1000)
+                        print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
+                        if guest_lock_acquired:
+                            release_guest_deploy_lock(vm_name, slug)
+                            guest_lock_acquired = False
+                        results.append({
+                            'deviceId': device_id,
+                            'deviceName': device_name,
+                            'vmName': vm_name,
+                            'elapsedMs': elapsed_ms,
+                        })
+                        continue
                     try:
                         status_after_failure = supervisor_status(vm_name, supervisor_port)
                         supervisor = (status_after_failure or {}).get('supervisor') or {}
@@ -4719,14 +4956,8 @@ rmdir {q(stage_dir)} || true
                         if not active_generation_id:
                             print(
                                 'managed supervisor has no active generation after failed promotion; '
-                                'preserving LaunchAgent state during normal deploy'
+                                'restarting managed LaunchAgent to restore previous runtime'
                             )
-                            if not allow_unsupervised_cutover:
-                                raise RuntimeError(
-                                    'supervised promotion failed and no active generation was reported; '
-                                    'refusing LaunchAgent restart without --allow-unsupervised-cutover'
-                                )
-                            print('restarting managed LaunchAgent under explicit --allow-unsupervised-cutover')
                             install_guest_managed_launch_agent(
                                 vm_name,
                                 target_app,
@@ -4747,50 +4978,43 @@ rmdir {q(stage_dir)} || true
                             f'managed LaunchAgent recovery after failed promotion also failed: {recovery_exc}',
                             file=sys.stderr,
                         )
-                        if allow_unsupervised_cutover:
-                            print(
-                                'managed supervisor status is unavailable after failed promotion; '
-                                'restarting managed LaunchAgent under explicit --allow-unsupervised-cutover'
+                        print(
+                            'managed supervisor status is unavailable after failed promotion; '
+                            'restarting managed LaunchAgent to restore previous runtime'
+                        )
+                        install_guest_managed_launch_agent(
+                            vm_name,
+                            target_app,
+                            device_id,
+                            device_name,
+                            require_two_factor,
+                            email_task_triggers_enabled,
+                            guest.get('managedWorkspaceIds') or [],
+                        )
+                        if not supervisor_available(vm_name, supervisor_port, wait_seconds=60):
+                            raise RuntimeError(
+                                'managed supervisor did not become available after failed-promote LaunchAgent restart'
                             )
-                            install_guest_managed_launch_agent(
-                                vm_name,
-                                target_app,
-                                device_id,
-                                device_name,
-                                require_two_factor,
-                                email_task_triggers_enabled,
-                                guest.get('managedWorkspaceIds') or [],
-                            )
-                            if not supervisor_available(vm_name, supervisor_port, wait_seconds=60):
-                                raise RuntimeError(
-                                    'managed supervisor did not become available after failed-promote LaunchAgent restart'
-                                )
-                            wait_for_public_alias_health(
-                                device_id,
-                                device_name,
-                                vm_name,
-                                'recover-supervisor-unavailable-after-failed-promote',
-                            )
-                    if legacy_cutover_started:
-                        rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
-                    else:
-                        try:
-                            tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
-                        except Exception:
-                            pass
+                        wait_for_public_alias_health(
+                            device_id,
+                            device_name,
+                            vm_name,
+                            'recover-supervisor-unavailable-after-failed-promote',
+                        )
+                    try:
+                        tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
+                    except Exception:
+                        pass
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
                         guest_lock_acquired = False
                     raise SystemExit(
                         f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
                     ) from exc
-            elif legacy_cutover_started:
-                rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
-            else:
-                try:
-                    tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
-                except Exception:
-                    pass
+            try:
+                tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
+            except Exception:
+                pass
             recover_guest_managed_launch_agent(
                 vm_name,
                 device_id,
@@ -4846,18 +5070,10 @@ sign_staged_app = os.environ['HOST_FANOUT_SIGN_STAGED_APP'] == '1'
 sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
-allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
-force_legacy_cutover_requested = os.environ.get('HOST_FANOUT_FORCE_LEGACY_CUTOVER') == '1'
 allow_active_webrtc_promotion = os.environ.get('HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION') == '1'
 skip_desktop_capture_ready_gate = (
     os.environ.get('HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE') == '1'
 )
-if force_legacy_cutover_requested and not allow_unsupervised_cutover:
-    raise RuntimeError(
-        'AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER requires --allow-unsupervised-cutover; '
-        'normal managed mac deploys must promote through the runtime supervisor'
-    )
-force_legacy_cutover = force_legacy_cutover_requested and allow_unsupervised_cutover
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
@@ -5740,6 +5956,59 @@ def tart_python(vm_name, argv, script_bytes, *, timeout=None):
         timeout=timeout,
     )
 
+guest_supervisor_ssh_targets = {
+    str(target.get('vmName') or ''): str(target.get('dns') or '').strip()
+    for target in guest_targets
+    if target.get('vmName') and target.get('dns')
+}
+prefer_direct_supervisor_ssh = os.environ.get('HOST_FANOUT_DIRECT_SUPERVISOR_SSH', '1') != '0'
+
+def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_fallback=True):
+    if prefer_direct_supervisor_ssh:
+        ssh_target = guest_supervisor_ssh_targets.get(vm_name)
+        if ssh_target:
+            if '@' not in ssh_target:
+                ssh_target = f'admin@{ssh_target}'
+            encoded_script = base64.b64encode(script_bytes).decode('ascii')
+            runner = (
+                'import base64, sys; '
+                'encoded = sys.argv[1]; '
+                'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
+                'exec(compile(base64.b64decode(encoded), "<supervisor-python>", "exec"))'
+            )
+            try:
+                remote_command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
+                return run(
+                    [
+                        'ssh',
+                        '-o',
+                        'BatchMode=yes',
+                        '-o',
+                        'StrictHostKeyChecking=no',
+                        '-o',
+                        'UserKnownHostsFile=/dev/null',
+                        '-o',
+                        'LogLevel=ERROR',
+                        '-o',
+                        'ConnectTimeout=10',
+                        '-o',
+                        'ServerAliveInterval=15',
+                        '-o',
+                        'ServerAliveCountMax=4',
+                        ssh_target,
+                        remote_command,
+                    ],
+                    timeout=timeout,
+                )
+            except Exception as exc:
+                if not allow_tart_fallback:
+                    raise
+                print(
+                    f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
+                    file=sys.stderr,
+                )
+    return tart_python(vm_name, argv, script_bytes, timeout=timeout)
+
 def guest_deploy_lock_dir(slug):
     return os.path.join(deploy_root, f'.guest-deploy-lock-{slug}')
 
@@ -6223,7 +6492,13 @@ with urllib.request.urlopen(req, timeout=5) as response:
     print(body)
 '''.encode('utf-8')
     try:
-        result = tart_python(vm_name, [str(remote_port)], script, timeout=10)
+        result = supervisor_python(
+            vm_name,
+            [str(remote_port)],
+            script,
+            timeout=10,
+            allow_tart_fallback=False,
+        )
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
         print(f'supervisor status probe failed for {vm_name} on port {remote_port}: {exc}', file=sys.stderr)
@@ -6328,27 +6603,10 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             managed_workspace_ids,
         )
         return
-    if not allow_unsupervised_cutover:
-        raise RuntimeError(
-            f'managed supervisor is unavailable on {vm_name}; refusing LaunchAgent repair during '
-            'normal deploy because it would stop the active runtime. Use --allow-unsupervised-cutover '
-            'only for an explicit one-time supervisor bootstrap.'
-        )
-    print(f'managed supervisor unavailable on {vm_name}; repairing LaunchAgent without touching Tart or TCC')
-    install_guest_managed_launch_agent(
-        vm_name,
-        app_path,
-        device_id,
-        device_name,
-        require_two_factor,
-        email_task_triggers_enabled,
-        managed_workspace_ids,
+    raise RuntimeError(
+        f'managed supervisor is unavailable on {vm_name}; refusing deploy because managed mac '
+        'rollouts require supervised generation promotion.'
     )
-    if not supervisor_available(vm_name, remote_port, wait_seconds=60):
-        raise RuntimeError(
-            f'managed supervisor did not become available on {vm_name} after LaunchAgent repair; '
-            'refusing deploy before any app cutover'
-        )
 
 def repair_guest_managed_launch_agent_plist_if_needed(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
     managed_workspace_ids_csv = ','.join(
@@ -6485,6 +6743,32 @@ payload = json.loads(sys.argv[2])
 promote_timeout = int(sys.argv[3])
 last_err = None
 success = False
+def read_status_snapshot():
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+        with urllib.request.urlopen(req, timeout=10) as response:
+            status = json.loads(response.read().decode())
+        supervisor = status.get("supervisor") or {}
+        generations = supervisor.get("generations") or {}
+        compact_generations = {
+            gen_id: {
+                "status": generation.get("status"),
+                "pid": generation.get("pid"),
+                "mainPort": generation.get("mainPort"),
+                "remotePort": generation.get("remotePort"),
+                "desktopCaptureReady": generation.get("desktopCaptureReady"),
+                "lastError": generation.get("lastError"),
+                "lastHealth": generation.get("lastHealth"),
+            }
+            for gen_id, generation in generations.items()
+        }
+        return {
+            "activeGenerationId": supervisor.get("activeGenerationId"),
+            "generations": compact_generations,
+        }
+    except Exception as status_error:
+        return {"statusSnapshotError": f"{type(status_error).__name__}: {status_error}"}
+
 for attempt in range(1, 3):
     try:
         body = json.dumps(payload).encode("utf-8")
@@ -6498,6 +6782,14 @@ for attempt in range(1, 3):
             text = response.read().decode()
             if response.status != 200:
                 raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+            parsed = json.loads(text)
+            active_generation_id = parsed.get("activeGenerationId")
+            if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
+                raise RuntimeError(
+                    "supervisor returned promotion success without activating requested generation "
+                    f"{payload.get('generationId')!r}; activeGenerationId={active_generation_id!r}; "
+                    f"body={text[:4000]!r}"
+                )
             print(text)
             success = True
             break
@@ -6508,7 +6800,23 @@ for attempt in range(1, 3):
             continue
         if isinstance(error, urllib.error.HTTPError):
             text = error.read().decode()
-            raise RuntimeError(f"status={error.code} body={text[:400]!r}")
+            print(json.dumps({
+                "promotionClientError": {
+                    "type": type(error).__name__,
+                    "message": str(error),
+                    "status": error.code,
+                    "body": text[:4000],
+                    "statusSnapshot": read_status_snapshot(),
+                }
+            }))
+            raise RuntimeError(f"status={error.code} body={text[:4000]!r}")
+        print(json.dumps({
+            "promotionClientError": {
+                "type": type(error).__name__,
+                "message": str(error),
+                "statusSnapshot": read_status_snapshot(),
+            }
+        }))
         raise
 if not success and last_err:
     raise last_err
@@ -6521,8 +6829,111 @@ if not success and last_err:
         'skipDesktopCaptureReadyGate': skip_desktop_capture_ready_gate,
     })
     promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
-    result = tart_python(vm_name, [str(remote_port), payload, str(promote_timeout)], script, timeout=promote_timeout + 90)
+    result = supervisor_python(
+        vm_name,
+        [str(remote_port), payload, str(promote_timeout)],
+        script,
+        timeout=promote_timeout + 90,
+        allow_tart_fallback=False,
+    )
     return json.loads(result.stdout.decode('utf-8'))
+
+def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, wait_seconds=60):
+    deadline = time.time() + max(1, wait_seconds)
+    target_norm = os.path.normpath(target_app)
+    while time.time() < deadline:
+        try:
+            status = supervisor_status(vm_name, remote_port)
+            supervisor = (status or {}).get('supervisor') or {}
+            generations = supervisor.get('generations') or {}
+            active_id = supervisor.get('activeGenerationId')
+            active = generations.get(active_id) or {}
+            active_path = os.path.normpath(active.get('appPath') or '')
+            health = active.get('lastHealth') or {}
+            active_main_port = int(active.get('mainPort') or 0)
+            active_remote_port = int(active.get('remotePort') or 0)
+            if (
+                active_id
+                and active_path == target_norm
+                and health.get('ok') is True
+                and health.get('mainOk') is True
+                and health.get('remoteOk') is True
+                and active_main_port > 0
+                and active_remote_port > 0
+            ):
+                script = r'''
+import hashlib
+import json
+import os
+import sys
+import urllib.request
+
+target_app = sys.argv[1]
+staged_app = sys.argv[2]
+active_remote_port = int(sys.argv[3])
+active_main_port = int(sys.argv[4])
+
+def read_build(path):
+    build_info = os.path.join(path, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json")
+    with open(build_info, "rb") as handle:
+        raw = handle.read()
+    parsed = json.loads(raw.decode("utf-8"))
+    return {
+        "buildId": parsed.get("buildId"),
+        "fingerprint": parsed.get("fingerprint"),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+req = urllib.request.Request(
+    f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/desktop-capture-ready?timeoutMs=30000"
+)
+with urllib.request.urlopen(req, timeout=35) as response:
+    readiness = json.loads(response.read().decode())
+if not (readiness.get("success") is True and readiness.get("status") == "ready"):
+    raise RuntimeError(f"desktop capture not ready: {json.dumps(readiness)[:400]}")
+
+with urllib.request.urlopen(f"http://127.0.0.1:{active_main_port}/health", timeout=10) as response:
+    live_health = json.loads(response.read().decode())
+live_build_info = live_health.get("buildInfo") if isinstance(live_health, dict) else None
+if not isinstance(live_build_info, dict):
+    raise RuntimeError(f"live main health missing buildInfo: {json.dumps(live_health)[:400]}")
+live_build = {
+    "buildId": live_build_info.get("buildId"),
+    "fingerprint": live_build_info.get("fingerprint"),
+}
+
+print(json.dumps({
+    "target": read_build(target_app),
+    "staged": read_build(staged_app),
+    "live": live_build,
+    "readiness": readiness,
+}))
+'''.encode('utf-8')
+                result = supervisor_python(
+                    vm_name,
+                    [target_app, staged_app, str(active_remote_port), str(active_main_port)],
+                    script,
+                    timeout=45,
+                )
+                build = json.loads(result.stdout.decode('utf-8'))
+                target_build = build.get('target') or {}
+                staged_build = build.get('staged') or {}
+                live_build = build.get('live') or {}
+                if (
+                    target_build.get('fingerprint')
+                    and target_build.get('fingerprint') == staged_build.get('fingerprint')
+                    and target_build.get('fingerprint') == live_build.get('fingerprint')
+                ):
+                    print(
+                        'supervised promotion recovered to a capture-ready canonical generation '
+                        f'{active_id} with matching live build '
+                        f'{target_build.get("buildId") or target_build.get("fingerprint")}'
+                    )
+                    return True
+        except Exception as recovery_check_exc:
+            print(f'waiting for canonical recovery after uncertain promotion: {recovery_check_exc}')
+        time.sleep(2)
+    return False
 
 def report_desktop_ready(vm_name, remote_port, generation_id):
     script = r'''
@@ -6545,16 +6956,24 @@ with urllib.request.urlopen(req, timeout=5) as response:
         raise RuntimeError(f"status={response.status} body={text[:400]!r}")
     print(text)
 '''.encode('utf-8')
-    tart_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
+    supervisor_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 def restart_supervisor(vm_name, remote_port):
     script = r'''
 import json
+import os
+import subprocess
 import sys
 import time
 import urllib.request
 
 remote_port = int(sys.argv[1])
+uid = str(os.getuid())
+label = 'ai.aglit.desktop.managed'
+domain = f'gui/{uid}'
+service = f'{domain}/{label}'
+plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
+subprocess.run(['launchctl', 'disable', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 req = urllib.request.Request(
     f"http://127.0.0.1:{remote_port}/__aglit/deploy/restart-supervisor",
     data=b"{}",
@@ -6566,13 +6985,96 @@ with urllib.request.urlopen(req, timeout=10) as response:
     if response.status != 200:
         raise RuntimeError(f"status={response.status} body={text[:400]!r}")
     print(text)
+time.sleep(0.5)
+subprocess.run(['launchctl', 'bootout', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+subprocess.run(['launchctl', 'enable', service], check=True)
+bootstrap = subprocess.run(
+    ['launchctl', 'bootstrap', domain, plist_path],
+    check=False,
+    capture_output=True,
+    text=True,
+)
+if bootstrap.returncode != 0:
+    fallback = subprocess.run(
+        ['launchctl', 'load', '-w', plist_path],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if fallback.returncode != 0:
+        raise RuntimeError(
+            f'launchctl bootstrap failed: {bootstrap.stderr.strip()}; '
+            f'load fallback failed: {fallback.stderr.strip()}'
+        )
+subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(2)
 '''.encode('utf-8')
-    result = tart_python(vm_name, [str(remote_port)], script, timeout=20)
+    result = supervisor_python(vm_name, [str(remote_port)], script, timeout=20)
     parsed = json.loads(result.stdout.decode('utf-8'))
     if not supervisor_available(vm_name, remote_port, wait_seconds=45):
         raise RuntimeError(f'supervisor did not restart on port {remote_port}')
     return parsed
+
+def set_managed_supervisor_app_path(vm_name, app_path):
+    script = r'''
+import os
+import plistlib
+import sys
+
+app_path = os.path.normpath(sys.argv[1])
+label = 'ai.aglit.desktop.managed'
+plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
+if not os.path.exists(plist_path):
+    raise RuntimeError(f'managed LaunchAgent plist is missing: {plist_path}')
+with open(plist_path, 'rb') as handle:
+    payload = plistlib.load(handle)
+program_args = list(payload.get('ProgramArguments') or [])
+if not program_args:
+    raise RuntimeError('managed LaunchAgent has no ProgramArguments')
+executable = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
+if not os.path.isfile(executable):
+    raise RuntimeError(f'managed supervisor executable is missing: {executable}')
+program_args[0] = executable
+payload['ProgramArguments'] = program_args
+payload['WorkingDirectory'] = os.path.expanduser('~')
+environment = dict(payload.get('EnvironmentVariables') or {})
+environment['AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT'] = os.path.join(
+    app_path, 'Contents', 'Resources', 'workspaces'
+)
+payload['EnvironmentVariables'] = environment
+temporary_path = f'{plist_path}.{os.getpid()}.tmp'
+with open(temporary_path, 'wb') as handle:
+    plistlib.dump(payload, handle)
+os.replace(temporary_path, plist_path)
+print(executable)
+'''.encode('utf-8')
+    supervisor_python(vm_name, [app_path], script, timeout=15)
+
+def supervisor_supports_safe_promotion(vm_name, remote_port):
+    status = supervisor_status(vm_name, remote_port)
+    capabilities = ((status or {}).get('supervisor') or {}).get('capabilities') or {}
+    if (
+        capabilities.get('preservesUnpromotedCandidates') is True
+        and capabilities.get('durablePromotionState') is True
+    ):
+        return True
+    script = r'''
+import os
+import subprocess
+
+service = f'gui/{os.getuid()}/ai.aglit.desktop.managed'
+result = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True)
+if result.returncode != 0:
+    raise RuntimeError(result.stderr.strip() or 'managed supervisor LaunchAgent is not loaded')
+for line in result.stdout.splitlines():
+    stripped = line.strip()
+    if stripped.startswith('program = '):
+        print(stripped[len('program = '):])
+        break
+'''.encode('utf-8')
+    result = supervisor_python(vm_name, [], script, timeout=10)
+    loaded_program = result.stdout.decode('utf-8').strip()
+    return '/.aglit-deploys/generations/' in loaded_program
 
 def reap_supervisor(vm_name, remote_port, force=False):
     script = r'''
@@ -6595,7 +7097,7 @@ with urllib.request.urlopen(req, timeout=60) as response:
         raise RuntimeError(f"status={response.status} body={text[:400]!r}")
     print(text)
 '''.encode('utf-8')
-    result = tart_python(vm_name, [str(remote_port), '1' if force else '0'], script, timeout=75)
+    result = supervisor_python(vm_name, [str(remote_port), '1' if force else '0'], script, timeout=75)
     return json.loads(result.stdout.decode('utf-8'))
 
 def supervisor_safe_for_managed_cutover(vm_name, remote_port):
@@ -6604,6 +7106,8 @@ import json
 import os
 import glob
 import sys
+import time
+import urllib.error
 import urllib.request
 
 def session_config_paths(session_id):
@@ -6630,9 +7134,22 @@ def is_awaiting_user_session(session_id):
     return False
 
 remote_port = int(sys.argv[1])
-status_req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
-with urllib.request.urlopen(status_req, timeout=5) as response:
-    status = json.loads(response.read().decode())
+
+def read_json_with_retry(url, timeout=5, wait_seconds=45):
+    deadline = time.time() + wait_seconds
+    last_error = None
+    while True:
+        try:
+            req = urllib.request.Request(url)
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                return json.loads(response.read().decode())
+        except (OSError, urllib.error.URLError, TimeoutError) as error:
+            last_error = error
+            if time.time() >= deadline:
+                raise RuntimeError(f"timed out waiting for {url}: {last_error}") from error
+            time.sleep(2)
+
+status = read_json_with_retry(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
 supervisor = status.get("supervisor") or {}
 active_id = supervisor.get("activeGenerationId")
 generation = (supervisor.get("generations") or {}).get(active_id) or {}
@@ -6640,9 +7157,10 @@ active_remote_port = int(generation.get("remotePort") or 0)
 if not active_remote_port:
     print(json.dumps({"safe": True, "reason": "no-active-generation"}))
     raise SystemExit(0)
-drain_req = urllib.request.Request(f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/drain-status")
-with urllib.request.urlopen(drain_req, timeout=5) as response:
-    drain = json.loads(response.read().decode())
+drain = read_json_with_retry(
+    f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/drain-status",
+    wait_seconds=15,
+)
 active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
 active_webrtc_sessions = int(drain.get("activeWebRtcSessions") or 0)
 active_provider_session_ids = [
@@ -6655,20 +7173,18 @@ awaiting_provider_session_ids = sorted(
 )
 provider_sessions_are_nonblocking = (
     active_provider_invocations > 0
-    and active_webrtc_sessions == 0
     and len(active_provider_session_ids) > 0
     and set(active_provider_session_ids).issubset(set(awaiting_provider_session_ids))
 )
 print(json.dumps({
-    "safe": (active_provider_invocations == 0 and active_webrtc_sessions == 0)
-        or provider_sessions_are_nonblocking,
+    "safe": active_provider_invocations == 0 or provider_sessions_are_nonblocking,
     "activeGenerationId": active_id,
     "activeRemotePort": active_remote_port,
     "drain": drain,
     "nonBlockingAwaitingSessionIds": awaiting_provider_session_ids,
 }))
 '''.encode('utf-8')
-    result = tart_python(vm_name, [str(remote_port)], script, timeout=15)
+    result = supervisor_python(vm_name, [str(remote_port)], script, timeout=15)
     data = json.loads(result.stdout.decode('utf-8'))
     return bool(data.get('safe')), data
 
@@ -6765,9 +7281,9 @@ rm -rf {q(backup_app)}
 if [ -d {q(target_app)} ]; then
   mv {q(target_app)} {q(backup_app)}
 fi
-mv {q(stage_app)} {q(target_app)}
+/usr/bin/ditto {q(stage_app)} {q(target_app)}
 ''',
-        timeout=60,
+        timeout=600,
     )
 
 def restore_supervised_canonical_app(vm_name, target_app, backup_app):
@@ -6780,7 +7296,7 @@ if [ -d {q(backup_app)} ]; then
   mv {q(backup_app)} {q(target_app)}
 fi
 ''',
-        timeout=60,
+        timeout=600,
     )
 
 def finalize_supervised_canonical_app(vm_name, stage_dir, backup_app):
@@ -7534,7 +8050,6 @@ try:
         frameworks_backup = None
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
-        legacy_cutover_started = False
         guest_lock_acquired = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
@@ -7597,29 +8112,10 @@ try:
                     )
                     use_asar_patch = False
             if use_asar_patch:
-                if not allow_unsupervised_cutover:
-                    raise RuntimeError(
-                        'refusing unsafe in-place mac delta deploy; stage a full bundle through '
-                        'the runtime supervisor or pass --allow-unsupervised-cutover for a one-time bootstrap'
-                    )
-                if delta_unpacked_runtime_only:
-                    reason = 'requested unpacked runtime delta mode'
-                    print(f'{reason}; using in-place unpacked runtime patch path')
-                else:
-                    reason = 'requested JS delta mode' if delta_js_only else f'guest free space is low ({free_kib} KiB)'
-                    print(f'{reason}; using in-place app.asar/runtime patch path')
-                asar_backup, unpack_backup, frameworks_backup = patch_guest_asar_in_place(vm_name, http_port, deploy_id)
-                install_guest_managed_launch_agent(
-                    vm_name,
-                    target_app,
-                    device_id,
-                    device_name,
-                    require_two_factor,
-                    email_task_triggers_enabled,
-                    guest.get('managedWorkspaceIds') or [],
+                raise RuntimeError(
+                    'refusing unsafe in-place mac delta deploy; mac managed rollouts require '
+                    'a staged full bundle promoted by the runtime supervisor'
                 )
-                smoke_check(vm_name, target_app, remote_port)
-                finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
             else:
                 tart_shell(
                     vm_name,
@@ -7648,144 +8144,98 @@ mkdir -p {q(stage_dir)}
                     )
                 verify_staged_app_bundle(vm_name, stage_app)
 
-                if supervisor_available(vm_name, supervisor_port) and not force_legacy_cutover:
-                    if not allow_active_webrtc_promotion:
-                        safe_for_cutover, safe_details = supervisor_safe_for_managed_cutover(
-                            vm_name,
-                            supervisor_port,
-                        )
-                        if not safe_for_cutover:
-                            drain = safe_details.get('drain') or {}
-                            active_webrtc = int(drain.get('activeWebRtcSessions') or 0)
-                            active_providers = int(drain.get('activeProviderInvocations') or 0)
-                            active_ids = drain.get('activeWebRtcSessionIds') or drain.get('activeSessionIds') or []
-                            detail = f" active session ids: {', '.join(active_ids)}" if active_ids else ''
-                            raise RuntimeError(
-                                'refusing managed mac promotion while active work is attached '
-                                f'(activeWebRtcSessions={active_webrtc}, '
-                                f'activeProviderInvocations={active_providers}).'
-                                f'{detail} Set AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION=1 '
-                                'for an explicit interrupting rollout.'
-                            )
-                    generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
-                    print(
-                        f'promoting staged app through managed runtime supervisor for {generation_id}; '
-                        'active runtime stays online until candidate canary passes'
+                if not supervisor_available(vm_name, supervisor_port):
+                    raise RuntimeError(
+                        'runtime supervisor is unavailable; refusing managed mac deploy because '
+                        'rollouts require supervised generation promotion'
                     )
-                    supervised_promote_attempted = True
-                    result = promote_supervised_generation(
+                if not allow_active_webrtc_promotion:
+                    safe_for_cutover, safe_details = supervisor_safe_for_managed_cutover(
                         vm_name,
-                        stage_app,
                         supervisor_port,
-                        generation_id,
                     )
-                    wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
-                    finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
-                    supervised_promote_attempted = False
-                    generation_app_path = ((result or {}).get('generation') or {}).get('appPath') or target_app
-                    print(
-                        'supervised promotion is live from an immutable generation; '
-                        'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
+                    if not safe_for_cutover:
+                        drain = safe_details.get('drain') or {}
+                        active_webrtc = int(drain.get('activeWebRtcSessions') or 0)
+                        active_providers = int(drain.get('activeProviderInvocations') or 0)
+                        active_ids = drain.get('activeProviderSessionIds') or []
+                        detail = f" active session ids: {', '.join(active_ids)}" if active_ids else ''
+                        raise RuntimeError(
+                            'refusing managed mac promotion while active provider work is attached '
+                            f'(activeWebRtcSessions={active_webrtc}, '
+                            f'activeProviderInvocations={active_providers}).'
+                            f'{detail} Set AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION=1 '
+                            'only for an explicit provider-interrupting rollout.'
+                        )
+                generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
+                print(
+                    f'promoting canonical app through managed runtime supervisor for {generation_id}; '
+                    'active runtime stays online until candidate canary passes'
+                )
+                # The running supervisor can be older than the staged candidate. Upgrade only the
+                # supervisor first; /restart-supervisor preserves the active generation and tunnel.
+                # This prevents an old reap loop from killing a healthy candidate before promotion.
+                if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                    install_staged_app_for_supervised_promotion(
+                        vm_name, stage_app, target_app, backup_app
                     )
-                    tart_shell(
-                        vm_name,
-                        f'''
+                    supervised_canonical_replaced = True
+                    set_managed_supervisor_app_path(vm_name, target_app)
+                    restart_supervisor(vm_name, supervisor_port)
+                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                        raise RuntimeError('upgraded supervisor did not report safe-promotion capabilities')
+                supervised_promote_attempted = True
+                result = promote_supervised_generation(
+                    vm_name,
+                    stage_app,
+                    supervisor_port,
+                    generation_id,
+                )
+                wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
+                generation_app_path = ((result or {}).get('generation') or {}).get('appPath')
+                if not generation_app_path or os.path.normpath(generation_app_path) == os.path.normpath(target_app):
+                    raise RuntimeError(
+                        f'supervised promotion {generation_id} did not return an immutable generation app path'
+                    )
+                # Move launchd onto the immutable promoted generation before replacing the
+                # canonical bundle. Otherwise macOS can restart the supervisor from the bundle
+                # being replaced and lose the promoted generation during the deploy.
+                set_managed_supervisor_app_path(vm_name, generation_app_path)
+                restart_supervisor(vm_name, supervisor_port)
+                promoted_status = supervisor_status(vm_name, supervisor_port)
+                promoted_active_id = ((promoted_status or {}).get('supervisor') or {}).get('activeGenerationId')
+                if promoted_active_id != generation_id:
+                    raise RuntimeError(
+                        f'supervisor restart lost promoted generation {generation_id}; '
+                        f'active generation is {promoted_active_id or "none"}'
+                    )
+                if not supervised_canonical_replaced:
+                    install_staged_app_for_supervised_promotion(
+                        vm_name, stage_app, target_app, backup_app
+                    )
+                    supervised_canonical_replaced = True
+                finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
+                supervised_promote_attempted = False
+                promoted_status = supervisor_status(vm_name, supervisor_port)
+                promoted_active_id = ((promoted_status or {}).get('supervisor') or {}).get('activeGenerationId')
+                if promoted_active_id != generation_id:
+                    raise RuntimeError(
+                        f'supervisor restart lost promoted generation {generation_id}; '
+                        f'active generation is {promoted_active_id or "none"}'
+                    )
+                print(
+                    'supervised promotion is live from an immutable generation; '
+                    'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
+                )
+                tart_shell(
+                    vm_name,
+                    f'''
 set -e
 mkdir -p {q(deploy_root)}/current
 printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-                        ''',
-                        timeout=20,
-                    )
-                else:
-                    if not allow_unsupervised_cutover:
-                        raise RuntimeError(
-                            'runtime supervisor is unavailable; refusing legacy mac stop/start cutover. '
-                            'Deploy once with --allow-unsupervised-cutover to bootstrap the supervisor, '
-                            'then future deploys will promote through the app-level supervisor.'
-                        )
-                    candidate_remote_port = remote_port + 200
-                    candidate_main_port = candidate_remote_port - 1
-                    print(
-                        f'preflighting staged app on isolated ports '
-                        f'{candidate_main_port}/{candidate_remote_port} before stopping active app'
-                    )
-                    try:
-                        managed_stage_env = {
-                            'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
-                            'AGLIT_MANAGED_DEVICE_ID': device_id,
-                            'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
-                            'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': '1' if require_two_factor else '0',
-                            'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': '1' if email_task_triggers_enabled else '0',
-                            'AGLIT_MANAGED_WORKSPACE_IDS': ','.join(guest.get('managedWorkspaceIds') or []),
-                            'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': os.path.join(stage_app, 'Contents', 'Resources', 'workspaces'),
-                            'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
-                        }
-                        open_guest_app(
-                            vm_name,
-                            stage_app,
-                            {
-                                **managed_stage_env,
-                                'AGLIT_ELECTRON_USER_DATA_PATH': os.path.join(stage_dir, 'preflight-user-data'),
-                                'AGLIT_ALLOW_MULTIPLE_INSTANCES': '1',
-                                'SERVER_PORT': candidate_main_port,
-                                'REMOTE_ACCESS_SERVER_PORT': candidate_remote_port,
-                                'REMOTE_CHAT_PORT': candidate_remote_port + 1,
-                                'REMOTE_WEBHOOK_PORT': candidate_remote_port + 2,
-                                'ELECTRON_BRIDGE_PORT': candidate_remote_port + 3,
-                            },
-                        )
-                        try:
-                            smoke_check(vm_name, stage_app, candidate_remote_port)
-                        except Exception as preflight_exc:
-                            print(
-                                'isolated staged preflight failed before legacy bootstrap cutover; '
-                                f'continuing under --allow-unsupervised-cutover with post-cutover rollback safety: {preflight_exc}'
-                            )
-                    finally:
-                        stop_guest_app_path_processes(vm_name, stage_app)
-                        clear_guest_launch_env_overrides(vm_name)
-                        tart_shell(
-                            vm_name,
-                            f'rm -rf {q(os.path.join(stage_dir, "preflight-user-data"))}',
-                            timeout=20,
-                            check=False,
-                        )
-
-                    legacy_cutover_started = True
-                    stop_guest_processes(vm_name)
-                    open_guest_app(vm_name, stage_app, managed_stage_env)
-                    smoke_check(vm_name, stage_app, remote_port)
-                    stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
-                    clear_guest_launch_env_overrides(vm_name)
-
-                    tart_shell(
-                        vm_name,
-                        f'''
-set -e
-rm -rf {q(backup_app)}
-if [ -d {q(target_app)} ]; then
-  mv {q(target_app)} {q(backup_app)}
-fi
-mv {q(stage_app)} {q(target_app)}
-rmdir {q(stage_dir)} || true
-''',
-                        timeout=30,
-                    )
-                    install_guest_managed_launch_agent(
-                        vm_name,
-                        target_app,
-                        device_id,
-                        device_name,
-                        require_two_factor,
-                        email_task_triggers_enabled,
-                        guest.get('managedWorkspaceIds') or [],
-                    )
-                    smoke_check(vm_name, target_app, remote_port)
-                    tart_shell(
-                        vm_name,
-                        f'rm -rf {q(backup_app)}',
-                        timeout=20,
-                    )
+                    ''',
+                    timeout=20,
+                )
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
             if guest_lock_acquired:
@@ -7821,6 +8271,24 @@ rmdir {q(stage_dir)} || true
                     print('supervised promotion reported success in stdout (client script had a post-success exception); treating as successful for desktop-remote handoff')
                 else:
                     print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
+                    if recovered_canonical_generation_is_ready(
+                        vm_name,
+                        supervisor_port,
+                        target_app,
+                        stage_app,
+                    ):
+                        elapsed_ms = int((time.time() - started_at) * 1000)
+                        print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
+                        if guest_lock_acquired:
+                            release_guest_deploy_lock(vm_name, slug)
+                            guest_lock_acquired = False
+                        results.append({
+                            'deviceId': device_id,
+                            'deviceName': device_name,
+                            'vmName': vm_name,
+                            'elapsedMs': elapsed_ms,
+                        })
+                        continue
                     try:
                         status_after_failure = supervisor_status(vm_name, supervisor_port)
                         supervisor = (status_after_failure or {}).get('supervisor') or {}
@@ -7828,14 +8296,8 @@ rmdir {q(stage_dir)} || true
                         if not active_generation_id:
                             print(
                                 'managed supervisor has no active generation after failed promotion; '
-                                'preserving LaunchAgent state during normal deploy'
+                                'restarting managed LaunchAgent to restore previous runtime'
                             )
-                            if not allow_unsupervised_cutover:
-                                raise RuntimeError(
-                                    'supervised promotion failed and no active generation was reported; '
-                                    'refusing LaunchAgent restart without --allow-unsupervised-cutover'
-                                )
-                            print('restarting managed LaunchAgent under explicit --allow-unsupervised-cutover')
                             install_guest_managed_launch_agent(
                                 vm_name,
                                 target_app,
@@ -7856,50 +8318,43 @@ rmdir {q(stage_dir)} || true
                             f'managed LaunchAgent recovery after failed promotion also failed: {recovery_exc}',
                             file=sys.stderr,
                         )
-                        if allow_unsupervised_cutover:
-                            print(
-                                'managed supervisor status is unavailable after failed promotion; '
-                                'restarting managed LaunchAgent under explicit --allow-unsupervised-cutover'
+                        print(
+                            'managed supervisor status is unavailable after failed promotion; '
+                            'restarting managed LaunchAgent to restore previous runtime'
+                        )
+                        install_guest_managed_launch_agent(
+                            vm_name,
+                            target_app,
+                            device_id,
+                            device_name,
+                            require_two_factor,
+                            email_task_triggers_enabled,
+                            guest.get('managedWorkspaceIds') or [],
+                        )
+                        if not supervisor_available(vm_name, supervisor_port, wait_seconds=60):
+                            raise RuntimeError(
+                                'managed supervisor did not become available after failed-promote LaunchAgent restart'
                             )
-                            install_guest_managed_launch_agent(
-                                vm_name,
-                                target_app,
-                                device_id,
-                                device_name,
-                                require_two_factor,
-                                email_task_triggers_enabled,
-                                guest.get('managedWorkspaceIds') or [],
-                            )
-                            if not supervisor_available(vm_name, supervisor_port, wait_seconds=60):
-                                raise RuntimeError(
-                                    'managed supervisor did not become available after failed-promote LaunchAgent restart'
-                                )
-                            wait_for_public_alias_health(
-                                device_id,
-                                device_name,
-                                vm_name,
-                                'recover-supervisor-unavailable-after-failed-promote',
-                            )
-                    if legacy_cutover_started:
-                        rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
-                    else:
-                        try:
-                            tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
-                        except Exception:
-                            pass
+                        wait_for_public_alias_health(
+                            device_id,
+                            device_name,
+                            vm_name,
+                            'recover-supervisor-unavailable-after-failed-promote',
+                        )
+                    try:
+                        tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
+                    except Exception:
+                        pass
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
                         guest_lock_acquired = False
                     raise SystemExit(
                         f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
                     ) from exc
-            elif legacy_cutover_started:
-                rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
-            else:
-                try:
-                    tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
-                except Exception:
-                    pass
+            try:
+                tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
+            except Exception:
+                pass
             recover_guest_managed_launch_agent(
                 vm_name,
                 device_id,

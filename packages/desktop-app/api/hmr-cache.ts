@@ -10,8 +10,6 @@ const normalizePath = (p: string): string => p.replace(/\\/g, '/');
 
 const HMR_PERSISTENT_MODULE_MATCHES = [
   '/api/src/services/stt-bridge',
-  '/api/src/services/tool/first-party-providers/system/tools/kokoro-bridge',
-  '/api/src/services/tool/first-party-providers/system/tools/kokoro-mlx-bridge',
 ];
 
 const shouldPersistModule = (modulePath: string): boolean =>
@@ -62,44 +60,6 @@ export function clearApiCacheForPaths(paths: string[]): number {
 
   for (const key of toDelete) {
     delete require.cache[key];
-  }
-
-  return toDelete.length;
-}
-
-/**
- * Clear require cache for default-workspace modules.
- * This includes both the default-workspace dist modules and
- * desktop-app modules that re-export from default-workspace.
- */
-export function clearDefaultWorkspaceCache(): number {
-  const toDelete: string[] = [];
-
-  for (const key of Object.keys(require.cache)) {
-    const nk = normalizePath(key);
-    if (
-      nk.includes('@aglit-ai/default-workspace') ||
-      nk.includes('default-workspace/dist') ||
-      nk.includes('default-workspace/src') ||
-      nk.includes('/packages/default-workspace/')
-    ) {
-      toDelete.push(key);
-    }
-    if (nk.includes('/api/src/services/agent/')) {
-      toDelete.push(key);
-    }
-    if (nk.includes('default-agent') || nk.includes('root-agent')) {
-      toDelete.push(key);
-    }
-  }
-
-  for (const key of toDelete) {
-    delete require.cache[key];
-  }
-
-  if (toDelete.length > 0) {
-    const samples = toDelete.slice(0, 5).map(k => k.split('/').slice(-3).join('/'));
-    console.log(`[HMR] Cache sample: ${samples.join(', ')}${toDelete.length > 5 ? '...' : ''}`);
   }
 
   return toDelete.length;

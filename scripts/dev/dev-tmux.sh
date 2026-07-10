@@ -116,15 +116,6 @@ else
   LOG_DIR="$HOME/.config/Aglit AI (Dev)/logs"
 fi
 
-# Ensure default-workspace is built before starting panes (desktop depends on the package)
-cd "$PROJECT_ROOT"
-echo "🔨 Building @aglit-ai/default-workspace defaults..."
-run_low_resource pnpm --filter @aglit-ai/default-workspace run build:dev >/tmp/aglit-default-workspace-build.log 2>&1 || {
-  echo "❌ Failed to build default-workspace. See /tmp/aglit-default-workspace-build.log"
-  cat /tmp/aglit-default-workspace-build.log
-  exit 1
-}
-
 mkdir -p "$LOG_DIR"
 
 # Build native helpers only when needed so stale build cache issues do not block all panes.
@@ -188,8 +179,6 @@ pkill -9 -f "aglit-ai.*nodemon" 2>/dev/null || true
 pkill -9 -f "Electron" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/model-proxy-service" 2>/dev/null || true
 pkill -9 -f "packages/model-proxy-service" 2>/dev/null || true
-pkill -9 -f "default-workspace.*watch" 2>/dev/null || true
-pkill -9 -f "@aglit-ai/default-workspace" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/sdk.*watch" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/sdk run dev" 2>/dev/null || true
 

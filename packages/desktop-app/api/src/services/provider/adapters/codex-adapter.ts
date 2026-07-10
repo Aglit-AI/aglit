@@ -315,7 +315,12 @@ const shouldForceAglitCodexModelProvider = (
     env?.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER ??
     process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
   if (!raw) {
-    return false;
+    return Boolean(
+      env?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() ||
+        env?.AGLIT_PROXY_DUMMY_TOKEN?.trim() ||
+        process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() ||
+        process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim()
+    );
   }
   const normalized = raw.trim().toLowerCase();
   return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
@@ -742,7 +747,7 @@ export class CodexAdapter implements ProviderAdapter {
             ...sanitizedProviderArgs,
             codexResumeSessionId,
           ]
-        : ['exec', '--skip-git-repo-check', '--experimental-json', ...sanitizedProviderArgs];
+        : ['exec', '--skip-git-repo-check', '--json', ...sanitizedProviderArgs];
 
     if (!isInteractive && normalizedPrompt !== undefined) {
       const promptArg = options?.useStdinForPrompt ? '-' : normalizedPrompt;
@@ -832,7 +837,7 @@ export class CodexAdapter implements ProviderAdapter {
     const aglitModelProviderBaseUrl = (
       publicModelProxyToken
         ? env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1'
-        : env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL || 'http://127.0.0.1:49281/v1'
+        : env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL || 'http://127.0.0.1:49281/backend-api/codex'
     )
       .trim()
       .replace(/\/+$/, '');
@@ -845,6 +850,7 @@ base_url = "${escapeTomlString(aglitModelProviderBaseUrl)}"
 wire_api = "responses"
 env_key = "${escapeTomlString(aglitModelProviderEnvKey)}"
 requires_openai_auth = false
+supports_websockets = false
 
 `
       : '';
@@ -859,17 +865,19 @@ requires_openai_auth = false
           'bundled-marketplaces',
           'openai-bundled'
         );
-    const computerUsePluginConfig = computerUseEnabled
-      ? `
+    const bundledPluginConfig = `
 [marketplaces.openai-bundled]
 source_type = "local"
 source = "${escapeTomlString(bundledMarketplaceSource)}"
 
-[plugins."computer-use@openai-bundled"]
-enabled = true
+[plugins."browser@openai-bundled"]
+enabled = false
 
-`
-      : '';
+${computerUseEnabled ? `[plugins."computer-use@openai-bundled"]
+enabled = true
+` : ''}
+`;
+    const computerUsePluginConfig = bundledPluginConfig;
     const mcpArgs = [
       `"${escapedCommandPath}"`,
       '"--agent-id"',
@@ -1054,7 +1062,7 @@ trust_level = "trusted"
       // can otherwise hang behind local IPC and never stream an assistant response.
       AGLIT_SDK_BYPASS_XPC: '1',
       AGLIT_SDK_ALLOW_SOCKET_FALLBACK: '1',
-      AGLIT_SDK_ALLOW_HTTP_FALLBACK: '1',
+      AGLIT_SDK_TRANSPORT: 'http',
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
       // Set MCP timeouts to effectively infinite to allow long-running operations

@@ -1535,30 +1535,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   private inferActionToolSessionIdFromDirectory(toolDirectory: string): string {
     const normalized = path.normalize(toolDirectory);
-    if (
-      normalized.includes(
-        `${path.sep}packages${path.sep}default-workspace${path.sep}src${path.sep}tools${path.sep}app-tools${path.sep}`
-      ) ||
-      normalized.includes(
-        `${path.sep}packages${path.sep}default-workspace${path.sep}dist${path.sep}src${path.sep}tools${path.sep}app-tools${path.sep}`
-      ) ||
-      normalized.includes(
-        `${path.sep}packages${path.sep}default-workspace${path.sep}dist${path.sep}tools${path.sep}app-tools${path.sep}`
-      )
-    ) {
+    if (normalized.includes(`${path.sep}action-tools${path.sep}app-tools${path.sep}`)) {
       return 'app-tools';
     }
-    if (
-      normalized.includes(
-        `${path.sep}packages${path.sep}default-workspace${path.sep}src${path.sep}tools${path.sep}device-tools${path.sep}`
-      ) ||
-      normalized.includes(
-        `${path.sep}packages${path.sep}default-workspace${path.sep}dist${path.sep}src${path.sep}tools${path.sep}device-tools${path.sep}`
-      ) ||
-      normalized.includes(
-        `${path.sep}packages${path.sep}default-workspace${path.sep}dist${path.sep}tools${path.sep}device-tools${path.sep}`
-      )
-    ) {
+    if (normalized.includes(`${path.sep}action-tools${path.sep}device-tools${path.sep}`)) {
       return 'device-tools';
     }
     return 'tools';
@@ -2050,52 +2030,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const projectRoot = findProjectRoot();
     const preferEditableRoots = this.shouldPreferEditableActionToolsRoots();
     const editableDistPaths = this.prepareEditableActionToolsDistRoots();
-    const sourcePaths = [
-      // From discovered project root
-      projectRoot ? path.join(projectRoot, 'packages', 'default-workspace', 'src', 'tools') : null,
-      projectRoot
-        ? path.join(
-            projectRoot,
-            'packages',
-            'default-workspace',
-            'src',
-            'tools',
-            'app-tools',
-            'tools'
-          )
-        : null,
-      projectRoot
-        ? path.join(
-            projectRoot,
-            'packages',
-            'default-workspace',
-            'src',
-            'tools',
-            'device-tools',
-            'tools'
-          )
-        : null,
-      // Development: from process.cwd() (might be project root)
-      path.resolve(process.cwd(), 'packages', 'default-workspace', 'src', 'tools'),
-      path.resolve(
-        process.cwd(),
-        'packages',
-        'default-workspace',
-        'src',
-        'tools',
-        'app-tools',
-        'tools'
-      ),
-      path.resolve(
-        process.cwd(),
-        'packages',
-        'default-workspace',
-        'src',
-        'tools',
-        'device-tools',
-        'tools'
-      ),
-    ].filter(Boolean) as string[];
+    const sourcePaths: string[] = [];
 
     const distPaths = [
       // Packaged app: action tools are bundled into Resources/action-tools/**.
@@ -2118,18 +2053,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           return [];
         }
       })(),
-      // From discovered project root
-      projectRoot ? path.join(projectRoot, 'packages', 'default-workspace', 'dist', 'tools') : null,
-      projectRoot
-        ? path.join(projectRoot, 'packages', 'default-workspace', 'dist', 'tools', 'app-tools')
-        : null,
-      projectRoot
-        ? path.join(projectRoot, 'packages', 'default-workspace', 'dist', 'tools', 'device-tools')
-        : null,
-      // Development: from process.cwd() (might be project root)
-      path.resolve(process.cwd(), 'packages', 'default-workspace', 'dist', 'tools'),
-      path.resolve(process.cwd(), 'packages', 'default-workspace', 'dist', 'tools', 'app-tools'),
-      path.resolve(process.cwd(), 'packages', 'default-workspace', 'dist', 'tools', 'device-tools'),
     ].filter(Boolean) as string[];
 
     const candidateSourceRoots = sourcePaths.filter(

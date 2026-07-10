@@ -15,8 +15,7 @@ import {
   AgentVersionHistory,
   ALWAYS_ENABLED_TOOL_IDS,
   CallToolResult,
-  DEFAULT_NEW_AGENT_AVATAR_ID,
-  DEFAULT_NEW_AGENT_VOICE_ID,
+  CARTESIA_VOICE_AGENT_VOICE_IDS,
   getToolSchema,
   isFinalizationTool,
   JSONRPCResponse,
@@ -851,6 +850,20 @@ const getManagedOriginKeyFromAgent = (agent: AgentConfig | null | undefined): st
   return buildManagedOriginKey(importSlug, importAgentId);
 };
 
+const getManagedOriginKeyFromManagedEntry = (entry: {
+  id: string;
+  agent: AgentConfig;
+  source?: { slug?: string | null };
+}): string | null => {
+  const importSource = (entry.agent as any)?.importSource as Record<string, unknown> | undefined;
+  const originalAgentId = typeof importSource?.agentId === 'string' ? importSource.agentId : '';
+  return (
+    buildManagedOriginKey(entry.source?.slug, originalAgentId) ||
+    buildManagedOriginKey(entry.source?.slug, entry.id) ||
+    getManagedOriginKeyFromAgent(entry.agent)
+  );
+};
+
 const canonicalizeManagedAgentLookupId = (value: unknown): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -1179,10 +1192,9 @@ class ToolExecutionCancelledError extends Error {
  * Add new packaged-only fields here to ensure they're preserved during agent updates.
  */
 const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = [
-  'avatarModel',
   'ttsVoice',
   'ttsSpeed',
-  'ttsProvider', // Root agent should use Kokoro by default, not system custom TTS
+  'ttsProvider',
 ] as const;
 
 /**
@@ -2914,7 +2926,7 @@ try {
       if (persistedAgent.deletedAt) {
         return null;
       }
-      if (isPersistedManagedPackageAgent(persistedAgent)) {
+      if (agentId !== ROOT_AGENT_ID) {
         const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${agentId}`);
         const managedAgent = managedSnapshot.agents.find(entry =>
           managedAgentMatchesLookupId(entry, agentId)
@@ -2928,17 +2940,19 @@ try {
       return this.normalizeAgentToolContext(persistedAgent);
     }
 
+    if (agentId !== ROOT_AGENT_ID) {
+      const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${agentId}`);
+      const managedAgent = managedSnapshot.agents.find(entry =>
+        managedAgentMatchesLookupId(entry, agentId)
+      );
+      if (managedAgent) {
+        return this.normalizeAgentToolContext(managedAgent.agent);
+      }
+    }
+
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
       return this.normalizeAgentToolContext(defaultAgent);
-    }
-
-    const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${agentId}`);
-    const managedAgent = managedSnapshot.agents.find(entry =>
-      managedAgentMatchesLookupId(entry, agentId)
-    );
-    if (managedAgent) {
-      return this.normalizeAgentToolContext(managedAgent.agent);
     }
 
     if (!options?.skipReload) {
@@ -3051,7 +3065,7 @@ try {
         continue;
       }
 
-      const originKey = buildManagedOriginKey(managedAgent.source.slug, managedAgent.id);
+      const originKey = getManagedOriginKeyFromManagedEntry(managedAgent);
       if (originKey) {
         const existingAgentId = managedOriginToAgentId.get(originKey);
         if (existingAgentId) {
@@ -3764,11 +3778,10 @@ try {
       Array.isArray(agentConfig.toolIds) ? (agentConfig.toolIds as ToolId[]) : []
     );
 
-    // Apply default avatar and voice settings for new agents
+    // Apply default voice settings for new agents
     // These can be overridden by explicit providerSettings in agentConfig
     const defaultProviderSettings = {
-      avatarModel: DEFAULT_NEW_AGENT_AVATAR_ID,
-      ttsVoice: DEFAULT_NEW_AGENT_VOICE_ID,
+      ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.feminine,
     };
     const mergedProviderSettings = {
       ...defaultProviderSettings,
@@ -9824,6 +9837,157 @@ try {
       }
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to send push notification:', error);
+    }
+  }
+
+  public async sendTodoCompletedPushNotification(
+    agentId: string,
+    agentName: string,
+    sessionId: string,
+    todoContent: string,
+    proofLabel?: string,
+    imageUrl?: string
+  ): Promise<void> {
+    console.log(
+      `🔔 [AgentManagementService] sendTodoCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasProof=${!!proofLabel}, hasImageUrl=${!!imageUrl}`
+    );
+
+    if (!this.pushNotificationService) {
+      console.log('🔔 [AgentManagementService] Push notification service not available');
+      return;
+    }
+
+    const accessToken = await this.getCurrentUserAccessToken();
+    if (!accessToken) {
+      console.log('🔔 [AgentManagementService] No access token available for todo push notification');
+      return;
+    }
+
+    try {
+      const results = await this.pushNotificationService.sendTodoCompletedNotification(
+        accessToken,
+        agentId,
+        sessionId,
+        {
+          agentName,
+          todoContent,
+          proofLabel,
+          imageUrl,
+        }
+      );
+
+      const successCount = results.filter(r => r.success).length;
+      if (successCount > 0) {
+        console.log(
+          `🔔 [AgentManagementService] Sent todo completed push notification to ${successCount} device(s)`
+        );
+      } else if (results.length === 0) {
+        console.log('🔔 [AgentManagementService] No devices registered for todo push notifications');
+      }
+    } catch (error) {
+      console.warn('⚠️ [AgentManagementService] Failed to send todo push notification:', error);
+    }
+  }
+
+  public async sendTaskCreatedPushNotification(
+    agentId: string,
+    agentName: string,
+    taskId: string,
+    taskName: string,
+    options?: {
+      ticketId?: string;
+      workspaceId?: string;
+      sessionId?: string;
+    }
+  ): Promise<void> {
+    console.log(
+      `🔔 [AgentManagementService] sendTaskCreatedPushNotification called: agent=${agentId}, task=${taskId}`
+    );
+
+    if (!this.pushNotificationService) {
+      console.log('🔔 [AgentManagementService] Push notification service not available');
+      return;
+    }
+
+    const accessToken = await this.getCurrentUserAccessToken();
+    if (!accessToken) {
+      console.log('🔔 [AgentManagementService] No access token available for task push notification');
+      return;
+    }
+
+    try {
+      const results = await this.pushNotificationService.sendTaskCreatedNotification(
+        accessToken,
+        agentId,
+        taskId,
+        {
+          agentName,
+          taskName,
+          ticketId: options?.ticketId,
+          workspaceId: options?.workspaceId,
+          sessionId: options?.sessionId,
+        }
+      );
+
+      const successCount = results.filter(r => r.success).length;
+      if (successCount > 0) {
+        console.log(
+          `🔔 [AgentManagementService] Sent task created push notification to ${successCount} device(s)`
+        );
+      } else if (results.length === 0) {
+        console.log('🔔 [AgentManagementService] No devices registered for task push notifications');
+      }
+    } catch (error) {
+      console.warn('⚠️ [AgentManagementService] Failed to send task push notification:', error);
+    }
+  }
+
+  public async sendTodoCancelledPushNotification(
+    agentId: string,
+    agentName: string,
+    sessionId: string,
+    todoContent: string,
+    cancelledReason: string,
+    cancelledType?: string
+  ): Promise<void> {
+    console.log(
+      `🔔 [AgentManagementService] sendTodoCancelledPushNotification called: agent=${agentId}, session=${sessionId}, cancelledType=${cancelledType ?? 'none'}`
+    );
+
+    if (!this.pushNotificationService) {
+      console.log('🔔 [AgentManagementService] Push notification service not available');
+      return;
+    }
+
+    const accessToken = await this.getCurrentUserAccessToken();
+    if (!accessToken) {
+      console.log('🔔 [AgentManagementService] No access token available for todo push notification');
+      return;
+    }
+
+    try {
+      const results = await this.pushNotificationService.sendTodoCancelledNotification(
+        accessToken,
+        agentId,
+        sessionId,
+        {
+          agentName,
+          todoContent,
+          cancelledReason,
+          cancelledType,
+        }
+      );
+
+      const successCount = results.filter(r => r.success).length;
+      if (successCount > 0) {
+        console.log(
+          `🔔 [AgentManagementService] Sent todo cancelled push notification to ${successCount} device(s)`
+        );
+      } else if (results.length === 0) {
+        console.log('🔔 [AgentManagementService] No devices registered for todo push notifications');
+      }
+    } catch (error) {
+      console.warn('⚠️ [AgentManagementService] Failed to send todo push notification:', error);
     }
   }
 

@@ -88,11 +88,11 @@ configure_codex_toml() {
     printf '\nmodel_provider = "aglit"\n\n'
     printf '[model_providers.aglit]\n'
     printf 'name = "Aglit"\n'
-    printf 'base_url = "http://%s:%s/v1"\n' "${AGLIT_CODEX_SIGNED_PROXY_HOST:-127.0.0.1}" "${AGLIT_CODEX_SIGNED_PROXY_PORT:-49281}"
+    printf 'base_url = "http://%s:%s/backend-api/codex"\n' "${AGLIT_CODEX_SIGNED_PROXY_HOST:-127.0.0.1}" "${AGLIT_CODEX_SIGNED_PROXY_PORT:-49281}"
     printf 'wire_api = "responses"\n'
     printf 'env_key = "AGLIT_PROXY_DUMMY_TOKEN"\n'
     printf 'requires_openai_auth = false\n'
-    printf 'supports_websockets = true\n'
+    printf 'supports_websockets = false\n'
   } >"$codex_config_file"
 
   rm -f "$tmp_file"
@@ -115,7 +115,7 @@ resolve_codex_cli_version() {
   if [[ -n "$raw" ]]; then
     printf '%s\n' "$raw"
   else
-    printf '0.134.0\n'
+    printf '0.144.0\n'
   fi
 }
 

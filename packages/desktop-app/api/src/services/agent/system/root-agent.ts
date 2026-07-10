@@ -119,7 +119,6 @@ export const ROOT_AGENT: AgentConfig = {
   fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
   queuedMessagePhrases: ROOT_AGENT_QUEUED_MESSAGE_PHRASES,
   providerSettings: {
-    avatarModel: 'avatar-sample-c',
   },
 };
 

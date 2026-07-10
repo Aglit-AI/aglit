@@ -447,7 +447,7 @@ export const SettingsDialog = memo(function SettingsDialog({
     resolveSettingsTab(defaultTab)
   );
   const [activeSettingsSectionId, setActiveSettingsSectionId] = useState<string>('');
-  const [voiceSettingsMode, setVoiceSettingsMode] = useState<'tts' | 'stt' | 'avatar' | null>(null);
+  const [voiceSettingsMode, setVoiceSettingsMode] = useState<'tts' | 'stt' | null>(null);
   const settingsTabs = useMemo(() => {
     const tabs: Array<{
       id: SettingsSidebarTab;

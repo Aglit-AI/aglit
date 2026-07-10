@@ -213,7 +213,16 @@ loadEnvFile(path.join(repoRoot, '.env.shared'), '.env.shared');
 loadEnvFile(path.join(repoRoot, '.env.development'), '.env.development');
 loadEnvFile(path.join(localRoot, '.env.development'), 'packages/desktop-app/.env.development');
 
-const env = { ...process.env };
+const env = { ...process.env, NODE_ENV: 'development' };
+delete env.AGLIT_SUPERVISED_GENERATION;
+delete env.AGLIT_DEPLOY_GENERATION_ID;
+delete env.AGLIT_MANAGED_GENERATION_NICE;
+if (env.REMOTE_ACCESS_SERVER_PORT) {
+  env.VITE_REMOTE_ACCESS_SERVER_PORT = env.REMOTE_ACCESS_SERVER_PORT;
+}
+if (env.SERVER_PORT) {
+  env.VITE_API_BASE_URL = `http://127.0.0.1:${env.SERVER_PORT}`;
+}
 const appendNodeOldSpaceLimit = (targetEnv, limitMb) => {
   const normalizedLimit = Number.parseInt(String(limitMb || ''), 10);
   if (!Number.isFinite(normalizedLimit) || normalizedLimit <= 0) {
