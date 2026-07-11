@@ -205,7 +205,7 @@ async function main() {
   await ensureBuilt();
   const mod = (await import(
     `../${distDirName}/src/index.js`
-  )) as typeof import('../dist/src/index.js');
+  )) as typeof import('../src/index.ts');
   const { DEFAULT_WORKSPACE_AGENTS, buildAgentArchive, extractPublishableInfo } = mod;
 
   ensureDir(archivesRoot);

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { AGLIT_AGLIT_PACKAGE } from '../dist/src/manifest.js';
+import { AGLIT_AGLIT_PACKAGE } from '@aglit-ai/aglit-workspace';
 
 type JsonRecord = Record<string, unknown>;
 

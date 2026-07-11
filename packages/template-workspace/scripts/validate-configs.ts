@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { PACKAGE_MANIFEST } from '../dist/src/manifest.js';
-import { TEMPLATE_PROFILE_IDS } from '../dist/src/profiles/index.js';
+import { PACKAGE_MANIFEST, TEMPLATE_PROFILE_IDS } from '@aglit-ai/template-workspace';
 
 function run(): void {
   const manifest = PACKAGE_MANIFEST;

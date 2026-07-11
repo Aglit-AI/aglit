@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { callLocalSdkIpc } from '@aglit-ai/sdk';
 
 type RequestOptions = {
   method: string;
@@ -94,12 +94,6 @@ type ReferencesResponse = {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..', '..');
-const require = createRequire(import.meta.url);
-
-const { callLocalSdkIpc } = require('../../packages/sdk/dist/index.js') as {
-  callLocalSdkIpc: (request: RequestOptions) => Promise<unknown>;
-};
-
 const toNonEmptyString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 

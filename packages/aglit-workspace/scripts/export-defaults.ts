@@ -1,12 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGLIT_AGLIT_PACKAGE } from '../dist/src/manifest.js';
-import { AGLIT_SKILLS } from '../dist/src/skills/index.js';
 import {
+  AGLIT_AGLIT_PACKAGE,
+  AGLIT_SKILLS,
   AGLIT_MANAGED_DEVICE_CANARY_PRD_PLACEHOLDER,
   AGLIT_MANAGED_DEVICE_CANARY_PRD_TASK_ID,
-} from '../dist/src/tasks/aglit-tasks.js';
+} from '@aglit-ai/aglit-workspace';
 import { assertExportSanity } from '../../../scripts/workspaces/export-sanity-checks.mjs';
 
 const __filename = fileURLToPath(import.meta.url);

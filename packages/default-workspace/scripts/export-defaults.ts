@@ -70,7 +70,7 @@ async function run(): Promise<void> {
   const manifestModulePath = await resolveManifestModulePath(distDirName);
   const { DEFAULT_WORKSPACE_PACKAGE } = (await import(
     pathToFileURL(manifestModulePath).href
-  )) as typeof import('../dist/src/manifest.js');
+  )) as typeof import('../src/manifest.ts');
 
   const { resources } = DEFAULT_WORKSPACE_PACKAGE;
   const primaryAssistant = resources.agents.find(

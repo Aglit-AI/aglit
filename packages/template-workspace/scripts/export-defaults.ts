@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PACKAGE_MANIFEST } from '../dist/src/manifest.js';
+import { PACKAGE_MANIFEST } from '@aglit-ai/template-workspace';
 import { assertExportSanity } from './export-sanity-checks.ts';
 
 const __filename = fileURLToPath(import.meta.url);
