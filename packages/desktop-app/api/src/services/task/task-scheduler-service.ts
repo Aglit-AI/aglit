@@ -4119,7 +4119,9 @@ export class TaskSchedulerService {
         );
       } else if (inboundPrompt) {
         toolArgs.message = [
-          'BACKGROUND TASK EXECUTION: This is a scheduled/delegated task run, not a live voice turn. Do not call p1_avatar just to acknowledge the task. Start the requested work directly, keep todos current when useful, and finish with p1_system respond_to_user or request_clarification only if truly blocked.',
+          'BACKGROUND TASK EXECUTION: This is a scheduled/delegated task run, not a live voice turn. Do not call p1_avatar just to acknowledge the task. Start the requested work directly and keep todos current.',
+          'PROOF RECOVERY: Validate the requested outcome in the real product surface. Try the production proof path first when production is the target. If proof tooling, auth restore, transport, deployment, or the production runtime fails, do not cancel todos, mark the task complete, or stop with a proof-blocker report. Diagnose the repo-owned failure, start or repair the shared local development runtime, validate the same behavior through the real local product UI (never a fixture, static reproduction, or component harness), deploy the validated fix, and retry production proof. Keep implementation, deployment, and proof todos unresolved until those checks actually pass.',
+          'CLARIFICATION POLICY: Use p1_system request_clarification only when progress requires a genuinely unavailable new credential, MFA, CAPTCHA, or physical/external approval. Missing proof, a broken browser/desktop tool, local-dev failure, deployment failure, authentication refresh using already available credentials, or other repairable runtime failures are not clarification conditions. Repair and retry them. Finish with p1_system respond_to_user only after semantic success and resolved todos.',
           '',
           inboundPrompt,
         ].join('\n');

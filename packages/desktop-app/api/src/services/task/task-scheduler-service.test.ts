@@ -1334,6 +1334,14 @@ describe('TaskSchedulerService chat task session routing', () => {
         sessionId: 'hidden',
       })
     );
+    const scheduledPrompt = service.toolsProviderService.executeTool.mock.calls[0]?.[1]?.message;
+    expect(scheduledPrompt).toContain('PROOF RECOVERY:');
+    expect(scheduledPrompt).toContain('shared local development runtime');
+    expect(scheduledPrompt).toContain('real local product UI');
+    expect(scheduledPrompt).toContain('deploy the validated fix');
+    expect(scheduledPrompt).toContain('retry production proof');
+    expect(scheduledPrompt).toContain('genuinely unavailable new credential, MFA, CAPTCHA');
+    expect(scheduledPrompt).toContain('do not cancel todos, mark the task complete');
     expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
       2,
       'p1_chat',

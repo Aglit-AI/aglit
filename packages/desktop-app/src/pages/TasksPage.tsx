@@ -2371,7 +2371,6 @@ export const TasksPage = React.memo(function TasksPage() {
       if (transportStatusReason) {
         applyLocalProgressSnapshot(transportStatusReason);
         await handleTasksChanged();
-        showSuccess('Task progress updated');
         return;
       }
       const nextUpdatedAt = Date.now();
@@ -2385,7 +2384,6 @@ export const TasksPage = React.memo(function TasksPage() {
         updatedAt: nextUpdatedAt,
       });
       await handleTasksChanged();
-      showSuccess('Task update refreshed');
     } catch (error) {
       console.error('[TasksPage] Failed to refresh task update:', error);
       applyLocalProgressSnapshot(error instanceof Error ? error.message : 'Live audit unavailable');

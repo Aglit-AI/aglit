@@ -316,6 +316,42 @@ describe('TaskService email trigger runtime state', () => {
     expect((task as any).ticketNumber).toBe(42);
   });
 
+  it('does not reuse a legacy ticket id when the numeric field was never persisted', async () => {
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-legacy-ticket-prefixes-'));
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'aglit-workspace',
+      workspaceId: 'ws_aglit',
+      taskId: 'managed-smoke-task',
+      taskIdPrefix: 'AGLE',
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+    invalidateManagedResourcesSnapshotCache(storageManager);
+
+    await storageManager.put('tasks', 'task:legacy-counter-task', {
+      id: 'legacy-counter-task',
+      name: 'Legacy task missing numeric ticket field',
+      description: '',
+      status: 'active',
+      workspaceId: 'ws_other',
+      ticketId: 'AGLE-41',
+      trigger: [],
+      sequence: { tool: {} },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    const task = await taskService.createTask({
+      name: 'Next Agle task after legacy record',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+
+    expect((task as any).ticketId).toBe('AGLE-42');
+    expect((task as any).ticketNumber).toBe(42);
+  });
+
   it('preserves requested active status when creating a task with the default sequence', async () => {
     const task = await taskService.createTask({
       name: 'Fix mobile employee switch remote-session decrypt state',

@@ -77,6 +77,12 @@ test('Root agent prompt keeps repairable blockers unresolved', () => {
   assert.match(systemPrompt, /permission, deployment, authentication, transport, tool, runtime/i);
   assert.match(systemPrompt, /Rewording a transient or repairable blocker does not make it permanent/i);
   assert.match(systemPrompt, /reject completion if required implementation, deployment, or proof todos were cancelled/i);
+  assert.match(systemPrompt, /deterministic proof ladder/i);
+  assert.match(systemPrompt, /shared local development runtime/i);
+  assert.match(systemPrompt, /validate the same behavior in the real local product UI/i);
+  assert.match(systemPrompt, /deploy the validated change/i);
+  assert.match(systemPrompt, /retry production proof/i);
+  assert.match(systemPrompt, /new credential, MFA, CAPTCHA, or physical\/external approval/i);
 });
 
 test('Root agent delegation prompt inherits provider settings by default', () => {

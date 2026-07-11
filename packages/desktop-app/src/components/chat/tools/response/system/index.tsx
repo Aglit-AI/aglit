@@ -328,6 +328,9 @@ const TaskCard = ({
   const triggerJson = formatJsonBlock(task.trigger, 900);
   const sequenceJson = formatJsonBlock(task.sequence, 900);
   const preview = extractTaskPreview(task);
+  const hasPreviewContent = Boolean(
+    preview.imageUrl || preview.previewUrl || preview.title || preview.subtitle
+  );
 
   const accentClasses = {
     slate: 'border-black/10 bg-white/55 text-black',
@@ -348,7 +351,7 @@ const TaskCard = ({
         )}
       </div>
       {description && <div className="text-xs text-black/70">{description}</div>}
-      {(preview.imageUrl || preview.previewUrl) && (
+      {hasPreviewContent && (
         <div className="rounded-lg border border-black/10 bg-white/70 p-2">
           {preview.imageUrl && (
             <img

@@ -61,7 +61,7 @@ describe('Task response previews', () => {
     expect(markup).not.toContain('>807a5191-ac2e-401f-b813-274cc98c298b</span>');
   });
 
-  it('renders execute-tools children as horizontally scrollable preview cards', () => {
+  it('renders execute-tools children as preview cards', () => {
     mockBuildExecuteToolsChildren.mockReturnValue([
       {
         id: 'child-1',
@@ -88,8 +88,43 @@ describe('Task response previews', () => {
       />
     );
 
-    expect(markup).toContain('overflow-x-auto');
     expect(markup).toContain('Viewed AGENTS.md');
     expect(markup).toContain('Captured workspace screenshot');
+    expect(markup).toContain('File');
+    expect(markup).toContain('Browser');
+  });
+
+  it('renders task preview text when only title and subtitle are available', () => {
+    const markup = renderResponse(
+      <CreateOrUpdateTaskResponse
+        args={{ action: 'create', name: 'Create RL Environment PRD' }}
+        result={{
+          success: true,
+          action: 'create',
+          operation: 'created',
+          taskId: '807a5191-ac2e-401f-b813-274cc98c298b',
+          task: {
+            id: '807a5191-ac2e-401f-b813-274cc98c298b',
+            name: 'Create RL Environment PRD',
+            status: 'active',
+            sequence: {
+              tool: {
+                config: {
+                  metadata: {
+                    uiPreview: {
+                      title: 'PRD Draft Ready',
+                      subtitle: 'Open the draft and review the outlined milestones.',
+                    },
+                  },
+                },
+              },
+            },
+          },
+        }}
+      />
+    );
+
+    expect(markup).toContain('PRD Draft Ready');
+    expect(markup).toContain('Open the draft and review the outlined milestones.');
   });
 });

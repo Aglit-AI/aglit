@@ -583,8 +583,23 @@ function getTaskTicketId(task: Task): string | null {
   return toTrimmedString((task as Record<string, unknown>).ticketId);
 }
 
+function getTaskTicketNumberFromId(ticketId: string | null | undefined): number | null {
+  const normalized = toTrimmedString(ticketId);
+  if (!normalized) {
+    return null;
+  }
+  const match = /^[A-Z0-9]+-(\d+)$/i.exec(normalized);
+  if (!match) {
+    return null;
+  }
+  return toPositiveInteger(Number.parseInt(match[1], 10));
+}
+
 function getTaskTicketNumber(task: Task): number | null {
-  return toPositiveInteger((task as Record<string, unknown>).ticketNumber);
+  return (
+    toPositiveInteger((task as Record<string, unknown>).ticketNumber) ??
+    getTaskTicketNumberFromId(getTaskTicketId(task))
+  );
 }
 
 function getTaskWorkspaceId(task: Task): string | null {
@@ -1097,10 +1112,12 @@ export class TaskService {
     const record = task as Record<string, unknown>;
     const existingTicketId = toTrimmedString(record.ticketId);
     const existingTicketNumber = toPositiveInteger(record.ticketNumber);
+    const derivedExistingTicketNumber = getTaskTicketNumberFromId(existingTicketId);
+    const resolvedExistingTicketNumber = existingTicketNumber ?? derivedExistingTicketNumber;
     const workspaceId =
       toTrimmedString(options?.workspaceId) ?? getTaskWorkspaceId(task) ?? undefined;
 
-    if (existingTicketId && existingTicketNumber) {
+    if (existingTicketId && resolvedExistingTicketNumber) {
       if (workspaceId) {
         const expectedPrefix = await this.resolveWorkspaceTicketPrefix(workspaceId);
         const existingPrefix = getTaskTicketPrefix(existingTicketId);
@@ -1124,12 +1141,15 @@ export class TaskService {
       return {
         ...task,
         ...(workspaceId ? { workspaceId } : {}),
+        ticketNumber: resolvedExistingTicketNumber,
       } as Task;
     }
 
-    const ticketNumber = existingTicketNumber ?? (await this.getNextTicketNumber(workspaceId));
+    const ticketNumber =
+      resolvedExistingTicketNumber ?? (await this.getNextTicketNumber(workspaceId));
     const prefix = await this.resolveWorkspaceTicketPrefix(workspaceId);
-    const ticketId = existingTicketId ?? `${prefix}-${ticketNumber}`;
+    const ticketId =
+      existingTicketId && resolvedExistingTicketNumber ? existingTicketId : `${prefix}-${ticketNumber}`;
     return {
       ...task,
       ...(workspaceId ? { workspaceId } : {}),
