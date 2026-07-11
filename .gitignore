@@ -293,6 +293,7 @@ packages/mobile-app/android/debug-repro-artifacts/*
 
 # Local build cache
 .gradle-local/
+.pnpm-store/
 
 # Android OAuth/local emulator repro captures (repo root scratch files)
 /repro*.xml
