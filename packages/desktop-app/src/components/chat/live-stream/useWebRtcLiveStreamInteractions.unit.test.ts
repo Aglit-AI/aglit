@@ -244,7 +244,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
-  it('routes Windows desktop clicks through the runtime fallback while keeping moves direct', async () => {
+  it('routes Windows desktop clicks and moves through the direct transport', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads, remotePlatform: 'windows' }));
     const stream = screen.getByTestId('stream');
@@ -277,28 +277,14 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         y: 35,
         coordinateSystem: 'display',
       }),
+      expect.objectContaining({
+        type: 'click',
+        x: 50,
+        y: 60,
+        clickType: 'left',
+        coordinateSystem: 'display',
+      }),
     ]);
-    await waitFor(() => {
-      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({
-          input: expect.objectContaining({
-            sessionId: 'session-1',
-            body: expect.objectContaining({
-              type: 'click',
-              x: 50,
-              y: 60,
-              clickType: 'left',
-              coordinateSystem: 'display',
-              agentId: 'agent-1',
-            }),
-          }),
-          query: expect.objectContaining({
-            agentId: 'agent-1',
-          }),
-        })
-      );
-    });
   });
 
   it('maps desktop clicks through the visible video content rect when the stream is letterboxed', () => {
@@ -567,9 +553,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 52, clientY: 61 });
 
     expect(
-      payloads
-        .filter(payload => payload.type === 'click')
-        .map(payload => payload.clickType)
+      payloads.filter(payload => payload.type === 'click').map(payload => payload.clickType)
     ).toEqual(['left', 'double']);
     expect(payloads).toEqual(
       expect.arrayContaining([
@@ -643,41 +627,28 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     });
 
     await waitFor(() => {
-      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({
-          input: expect.objectContaining({
-            body: expect.objectContaining({
-              type: 'clipboard',
-              text: 'local clipboard text',
-              sensitive: true,
-            }),
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'clipboard',
+            text: 'local clipboard text',
+            sensitive: true,
           }),
-        })
-      );
-      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({
-          input: expect.objectContaining({
-            body: expect.objectContaining({
+          expect.objectContaining({
             type: 'key',
             key: 'v',
             modifiers: expect.objectContaining({ control: true }),
           }),
-          }),
-        })
+        ])
       );
     });
-    expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        input: expect.objectContaining({
-          body: expect.objectContaining({
-            type: 'key',
-            modifiers: expect.objectContaining({ command: true }),
-          }),
+    expect(payloads).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'key',
+          modifiers: expect.objectContaining({ command: true }),
         }),
-      })
+      ])
     );
   });
 
@@ -859,28 +830,22 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       cancelable: true,
     });
 
-    expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        input: expect.objectContaining({
-          body: expect.objectContaining({
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
           type: 'key',
           key: 'c',
           modifiers: expect.objectContaining({ control: true }),
         }),
-        }),
-      })
+      ])
     );
-    expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        input: expect.objectContaining({
-          body: expect.objectContaining({
-            type: 'key',
-            modifiers: expect.objectContaining({ command: true }),
-          }),
+    expect(payloads).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'key',
+          modifiers: expect.objectContaining({ command: true }),
         }),
-      })
+      ])
     );
   });
 
@@ -925,17 +890,14 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       bubbles: true,
       cancelable: true,
     });
-    expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        input: expect.objectContaining({
-          body: expect.objectContaining({
-            type: 'key',
-            key: 'c',
-            modifiers: expect.objectContaining({ control: true }),
-          }),
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'key',
+          key: 'c',
+          modifiers: expect.objectContaining({ control: true }),
         }),
-      })
+      ])
     );
     payloads.length = 0;
     jest.mocked(runtimeAPI.requestEndpoint).mockClear();

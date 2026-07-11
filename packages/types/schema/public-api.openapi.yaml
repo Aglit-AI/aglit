@@ -19,6 +19,15 @@ x-aglit-public-api-client:
     - /api/subscriptions/
   includeExact:
     - /api/demo-requests
+    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions
+    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/tracks
+    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/renegotiate
+    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/tracks/close
+    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/establish
+    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels
+    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/close
+    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/agents/{agentId}/viewer-source
+    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/agents/{agentId}/orchestration
   exclude:
     - /api/companies/aglits/proposals
     - /api/companies/aglits/proposals/{proposalId}/approve
@@ -34,6 +43,460 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions:
+    post:
+      operationId: create_remote_desktop_realtime_session
+      summary: Create a scoped Cloudflare Realtime SFU session
+      description: Authenticates viewers with existing Aglit user auth and publishers with the managed-device request signature, verifies the exact device, workspace, chat session, and agent scope, and creates a Cloudflare Realtime SFU peer session without exposing Cloudflare credentials.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteDesktopRealtimeCreateSessionRequest'
+      responses:
+        '201':
+          description: Scoped SFU session created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimeCreateSessionResponse'
+        '400':
+          description: Invalid or incomplete scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '401':
+          description: Authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: The caller is not authorized for the complete remote desktop scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '404':
+          description: The device or chat session does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '503':
+          description: Cloudflare Realtime SFU is not configured or the target runtime cannot be verified.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/tracks:
+    post:
+      operationId: add_remote_desktop_realtime_tracks
+      summary: Publish or subscribe scoped Cloudflare Realtime SFU tracks
+      parameters:
+        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
+        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
+        - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteDesktopRealtimeTracksRequest'
+      responses:
+        '200':
+          description: Tracks added to the SFU session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimeTracksResponse'
+        '400':
+          description: Invalid track request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '401':
+          description: Authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: Session or track scope is not authorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '404':
+          description: Scoped SFU session not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '502':
+          description: Cloudflare Realtime SFU rejected the operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/renegotiate:
+    put:
+      operationId: renegotiate_remote_desktop_realtime_session
+      summary: Complete Cloudflare Realtime SFU renegotiation
+      parameters:
+        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
+        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
+        - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteDesktopRealtimeRenegotiateRequest'
+      responses:
+        '200':
+          description: Session renegotiated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimeRenegotiateResponse'
+        '400':
+          description: Invalid session description.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '401':
+          description: Authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: Session scope is not authorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '404':
+          description: Scoped SFU session not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '502':
+          description: Cloudflare Realtime SFU rejected the operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/tracks/close:
+    put:
+      operationId: close_remote_desktop_realtime_tracks
+      summary: Close tracks in a scoped Cloudflare Realtime SFU session
+      parameters:
+        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
+        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
+        - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteDesktopRealtimeCloseTracksRequest'
+      responses:
+        '200':
+          description: Tracks closed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimeTracksResponse'
+        '400':
+          description: Invalid track close request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '401':
+          description: Authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: Session scope is not authorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '404':
+          description: Scoped SFU session not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '502':
+          description: Cloudflare Realtime SFU rejected the operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/establish:
+    post:
+      operationId: establish_remote_desktop_realtime_datachannel_transport
+      summary: Establish the Cloudflare Realtime DataChannel transport
+      parameters:
+        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
+        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
+        - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteDesktopRealtimeEstablishDataChannelRequest'
+      responses:
+        '200':
+          description: DataChannel transport established.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimeEstablishDataChannelResponse'
+        '400':
+          description: Invalid DataChannel transport request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '401':
+          description: Authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: Session scope is not authorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '404':
+          description: Scoped SFU session not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '502':
+          description: Cloudflare Realtime SFU rejected the operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels:
+    post:
+      operationId: add_remote_desktop_realtime_datachannels
+      summary: Create local or same-scope remote Cloudflare Realtime DataChannels
+      description: Creates DataChannels for bidirectional remote desktop control. Remote channels can use waitForAck and can be recreated through this operation after reconnect or acknowledgment timeout.
+      parameters:
+        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
+        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
+        - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteDesktopRealtimeDataChannelsRequest'
+      responses:
+        '200':
+          description: DataChannels created or recreated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimeDataChannelsResponse'
+        '400':
+          description: Invalid DataChannel request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '401':
+          description: Authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: DataChannel source scope is not authorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '404':
+          description: Scoped SFU session not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '502':
+          description: Cloudflare Realtime SFU rejected the operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/close:
+    put:
+      operationId: close_remote_desktop_realtime_datachannels
+      summary: Close Cloudflare Realtime DataChannels
+      parameters:
+        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
+        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
+        - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteDesktopRealtimeCloseDataChannelsRequest'
+      responses:
+        '200':
+          description: DataChannels closed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimeDataChannelsResponse'
+        '400':
+          description: Invalid DataChannel close request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '401':
+          description: Authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: Session scope is not authorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '404':
+          description: Scoped SFU session not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '502':
+          description: Cloudflare Realtime SFU rejected the operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/agents/{agentId}/orchestration:
+    get:
+      operationId: get_remote_desktop_realtime_orchestration
+      summary: Discover scoped SFU participants for the persistent publisher
+      description: Uses the existing managed-device request signature to return publisher and viewer SFU session, track, and DataChannel references for one exact device, workspace, chat, and agent scope.
+      parameters:
+        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
+        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Scoped SFU orchestration state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimeOrchestrationResponse'
+        '401':
+          description: Managed-device authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: Managed device scope is not authorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/agents/{agentId}/viewer-source:
+    get:
+      operationId: get_remote_desktop_realtime_viewer_source
+      summary: Discover the ready publisher source for an authorized viewer
+      description: Uses existing Aglit user authentication and device authorization to return only the ready same-scope publisher session and video track reference. Full publisher orchestration remains managed-device only.
+      parameters:
+        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
+        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Ready same-scope publisher source.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimeViewerSourceResponse'
+        '401':
+          description: Existing Aglit user authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: The authenticated user cannot access the requested device.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '404':
+          description: No ready publisher exists for the exact scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
   /api/models/{proxyPath}:
     parameters:
       - name: proxyPath
@@ -778,15 +1241,21 @@ paths:
                 $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_api_users_me_push_devices
-      summary: POST /api/users/me/push/devices
-      description: Schema entry for POST /api/users/me/push/devices.
+      summary: Register a push notification device
+      description: Register or update a push notification installation for the authenticated user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiPushDeviceRegistrationRequest'
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiPushDeviceRegistrationResponse'
   /api/users/me/push/devices/{deviceId}:
     delete:
       operationId: delete_api_users_me_push_devices_deviceId
@@ -1361,15 +1830,21 @@ paths:
                 $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_me_push_devices
-      summary: POST /me/push/devices
-      description: Schema entry for POST /me/push/devices.
+      summary: Register a push notification device
+      description: Register or update a push notification installation for the authenticated user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiPushDeviceRegistrationRequest'
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiPushDeviceRegistrationResponse'
   /me/push/devices/{deviceId}:
     delete:
       operationId: delete_me_push_devices_deviceId
@@ -1543,10 +2018,456 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
 components:
+  parameters:
+    RemoteDesktopDeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    RemoteDesktopWorkspaceId:
+      name: workspaceId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    RemoteDesktopChatSessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    CloudflareRealtimeSessionId:
+      name: realtimeSessionId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
   schemas:
+    CloudflareRealtimeSessionDescription:
+      type: object
+      additionalProperties: false
+      required:
+        - sdp
+        - type
+      properties:
+        sdp:
+          type: string
+        type:
+          type: string
+          enum:
+            - answer
+            - offer
+    CloudflareRealtimeTrack:
+      type: object
+      additionalProperties: false
+      required:
+        - location
+      properties:
+        location:
+          type: string
+          enum:
+            - local
+            - remote
+        mid:
+          type: string
+        sessionId:
+          type: string
+          description: Same-scope publisher session ID required for remote tracks.
+        trackName:
+          type: string
+        bidirectionalMediaStream:
+          type: boolean
+        kind:
+          type: string
+        simulcast:
+          type: object
+          additionalProperties: false
+          properties:
+            preferredRid:
+              type: string
+            priorityOrdering:
+              type: string
+              enum:
+                - none
+                - asciibetical
+            ridNotAvailable:
+              type: string
+              enum:
+                - none
+                - asciibetical
+        errorCode:
+          type: string
+        errorDescription:
+          type: string
+    RemoteDesktopRealtimeCreateSessionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - agentId
+        - participantRole
+      properties:
+        agentId:
+          type: string
+          minLength: 1
+        participantRole:
+          type: string
+          enum:
+            - publisher
+            - viewer
+    RemoteDesktopRealtimeCreateSessionResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - sessionId
+        - participantId
+        - participantRole
+      properties:
+        sessionId:
+          type: string
+        participantId:
+          type: string
+        participantRole:
+          type: string
+          enum:
+            - publisher
+            - viewer
+        sessionDescription:
+          $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
+    RemoteDesktopRealtimeTracksRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - agentId
+        - tracks
+      properties:
+        agentId:
+          type: string
+          minLength: 1
+        sessionDescription:
+          $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
+        tracks:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/CloudflareRealtimeTrack'
+    RemoteDesktopRealtimeTracksResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        requiresImmediateRenegotiation:
+          type: boolean
+        sessionDescription:
+          $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/CloudflareRealtimeTrack'
+        errorCode:
+          type: string
+        errorDescription:
+          type: string
+    RemoteDesktopRealtimeRenegotiateRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - agentId
+        - sessionDescription
+      properties:
+        agentId:
+          type: string
+          minLength: 1
+        sessionDescription:
+          $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
+    RemoteDesktopRealtimeRenegotiateResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        sessionDescription:
+          $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
+        errorCode:
+          type: string
+        errorDescription:
+          type: string
+    RemoteDesktopRealtimeCloseTrack:
+      type: object
+      additionalProperties: false
+      required:
+        - mid
+      properties:
+        mid:
+          type: string
+    RemoteDesktopRealtimeCloseTracksRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - agentId
+        - tracks
+      properties:
+        agentId:
+          type: string
+          minLength: 1
+        sessionDescription:
+          $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
+        tracks:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/RemoteDesktopRealtimeCloseTrack'
+        force:
+          type: boolean
+    CloudflareRealtimeDataChannel:
+      type: object
+      additionalProperties: false
+      required:
+        - location
+        - dataChannelName
+      properties:
+        location:
+          type: string
+          enum:
+            - local
+            - remote
+        sessionId:
+          type: string
+          description: Same-scope source session ID required for remote channels.
+        dataChannelName:
+          type: string
+          minLength: 1
+        waitForAck:
+          type: boolean
+          description: For remote channels, hold delivery until the subscriber acknowledges within the Cloudflare timeout.
+        id:
+          type: number
+        errorCode:
+          type: string
+        errorDescription:
+          type: string
+    RemoteDesktopRealtimeEstablishDataChannelRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - agentId
+      properties:
+        agentId:
+          type: string
+          minLength: 1
+        sessionDescription:
+          $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
+    RemoteDesktopRealtimeEstablishDataChannelResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        sessionDescription:
+          $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
+        requiresImmediateRenegotiation:
+          type: boolean
+        dataChannel:
+          $ref: '#/components/schemas/CloudflareRealtimeDataChannel'
+        errorCode:
+          type: string
+        errorDescription:
+          type: string
+    RemoteDesktopRealtimeDataChannelsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - agentId
+        - dataChannels
+      properties:
+        agentId:
+          type: string
+          minLength: 1
+        dataChannels:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/CloudflareRealtimeDataChannel'
+    RemoteDesktopRealtimeDataChannelsResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        dataChannels:
+          type: array
+          items:
+            $ref: '#/components/schemas/CloudflareRealtimeDataChannel'
+        errorCode:
+          type: string
+        errorDescription:
+          type: string
+    RemoteDesktopRealtimeCloseDataChannel:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+      properties:
+        id:
+          type: number
+    RemoteDesktopRealtimeCloseDataChannelsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - agentId
+        - dataChannels
+      properties:
+        agentId:
+          type: string
+          minLength: 1
+        dataChannels:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/RemoteDesktopRealtimeCloseDataChannel'
+    RemoteDesktopRealtimeOrchestrationSession:
+      type: object
+      additionalProperties: false
+      required:
+        - sessionId
+        - participantId
+        - participantRole
+        - createdAt
+      properties:
+        sessionId:
+          type: string
+        participantId:
+          type: string
+        participantRole:
+          type: string
+          enum:
+            - publisher
+            - viewer
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/CloudflareRealtimeTrack'
+        dataChannels:
+          type: array
+          items:
+            $ref: '#/components/schemas/CloudflareRealtimeDataChannel'
+        createdAt:
+          type: string
+          format: date-time
+    RemoteDesktopRealtimeOrchestrationResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - deviceId
+        - workspaceId
+        - sessionId
+        - agentId
+        - sessions
+      properties:
+        deviceId:
+          type: string
+        workspaceId:
+          type: string
+        sessionId:
+          type: string
+        agentId:
+          type: string
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RemoteDesktopRealtimeOrchestrationSession'
+    RemoteDesktopRealtimeViewerSourceResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - publisherSessionId
+        - videoTrackName
+      properties:
+        publisherSessionId:
+          type: string
+        videoTrackName:
+          type: string
+        cursorDataChannelName:
+          type: string
+          description: Present when the ready publisher exposes a local cursor DataChannel.
+    PublicApiErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+      properties:
+        error:
+          type: string
+        message:
+          type: string
     GenericObject:
       type: object
       additionalProperties: true
+    PublicApiPushDeviceRegistrationRequest:
+      type: object
+      required:
+        - pushToken
+        - platform
+        - deviceLabel
+      properties:
+        pushToken:
+          type: string
+        platform:
+          type: string
+          enum:
+            - ios
+            - android
+            - web
+        service:
+          type: string
+          enum:
+            - apns
+            - fcm
+            - expo
+            - webpush
+        deviceLabel:
+          type: string
+        installationId:
+          type: string
+          description: Stable opaque identifier for one app installation, used to prevent duplicate delivery.
+        apnsEnvironment:
+          type: string
+          enum:
+            - development
+            - production
+          description: Value of the signed iOS aps-environment entitlement for this installation.
+        deviceFingerprint:
+          type: string
+        encryptionPublicKey:
+          type:
+            - string
+            - 'null'
+        webPushKeys:
+          type: object
+          required:
+            - p256dh
+            - auth
+          properties:
+            p256dh:
+              type: string
+            auth:
+              type: string
+        appVersion:
+          type: string
+        osVersion:
+          type: string
+    PublicApiPushDeviceRegistrationResponse:
+      type: object
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
+        deviceId:
+          type: string
+        error:
+          type: string
     PublicApiDeviceTunnelTokenResponse:
       type: object
       required:

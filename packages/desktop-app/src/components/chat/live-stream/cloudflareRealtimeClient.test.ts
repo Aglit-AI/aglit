@@ -1,0 +1,276 @@
+import { CloudflareRealtimePublisher } from './cloudflareRealtimePublisher';
+import {
+  CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
+  type CloudflareRealtimeSessionApi,
+} from './cloudflareRealtimeProtocol';
+import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
+
+type Listener = (event: any) => void;
+
+class FakeDataChannel {
+  bufferedAmount = 0;
+  readyState: RTCDataChannelState = 'open';
+  sent: string[] = [];
+  listeners = new Map<string, Listener[]>();
+
+  constructor(
+    readonly label: string,
+    readonly options?: RTCDataChannelInit
+  ) {}
+
+  addEventListener(type: string, listener: Listener): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+
+  emit(type: string, event: any = {}): void {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+
+  send(payload: string): void {
+    this.sent.push(payload);
+  }
+
+  close(): void {
+    this.readyState = 'closed';
+  }
+}
+
+class FakePeer {
+  connectionState: RTCPeerConnectionState = 'new';
+  iceGatheringState: RTCIceGatheringState = 'complete';
+  localDescription: RTCSessionDescription | null = null;
+  channels: FakeDataChannel[] = [];
+  listeners = new Map<string, Listener[]>();
+  senders = [{ track: { kind: 'video' }, replaceTrack: jest.fn().mockResolvedValue(undefined) }];
+
+  addEventListener(type: string, listener: Listener): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+
+  removeEventListener(): void {}
+
+  emit(type: string, event: any = {}): void {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+
+  addTransceiver(): RTCRtpTransceiver {
+    return { mid: '0' } as RTCRtpTransceiver;
+  }
+
+  createDataChannel(label: string, options?: RTCDataChannelInit): RTCDataChannel {
+    const channel = new FakeDataChannel(label, options);
+    this.channels.push(channel);
+    return channel as unknown as RTCDataChannel;
+  }
+
+  async createOffer(): Promise<RTCSessionDescriptionInit> {
+    return { type: 'offer', sdp: 'offer-sdp' };
+  }
+
+  async createAnswer(): Promise<RTCSessionDescriptionInit> {
+    return { type: 'answer', sdp: 'answer-sdp' };
+  }
+
+  async setLocalDescription(description: RTCLocalSessionDescriptionInit): Promise<void> {
+    this.localDescription = description as RTCSessionDescription;
+  }
+
+  async setRemoteDescription(): Promise<void> {}
+
+  getSenders(): RTCRtpSender[] {
+    return this.senders as unknown as RTCRtpSender[];
+  }
+
+  close(): void {
+    this.connectionState = 'closed';
+  }
+}
+
+const makeApi = (): jest.Mocked<CloudflareRealtimeSessionApi> => {
+  let sessionSequence = 0;
+  let dataChannelSequence = 1;
+  return {
+    createSession: jest.fn(async () => ({ sessionId: `session-${++sessionSequence}` })),
+    addTracks: jest.fn(async input => ({
+      requiresImmediateRenegotiation: input.tracks[0]?.location === 'remote',
+      sessionDescription: {
+        type: input.tracks[0]?.location === 'remote' ? 'offer' : 'answer',
+        sdp: 'cloudflare-sdp',
+      },
+      tracks: input.tracks.map(track => ({ ...track, mid: track.mid ?? '1' })),
+    })),
+    renegotiate: jest.fn(async () => undefined),
+    establishDataChannelTransport: jest.fn(async () => ({
+      requiresImmediateRenegotiation: false,
+      sessionDescription: { type: 'answer', sdp: 'data-answer' },
+    })),
+    addDataChannels: jest.fn(async input => ({
+      dataChannels: input.dataChannels.map(channel => ({
+        ...channel,
+        id: dataChannelSequence++,
+      })),
+    })),
+    closeSession: jest.fn(async () => undefined),
+  };
+};
+
+const makeMediaStream = (): MediaStream =>
+  ({ getVideoTracks: () => [{ kind: 'video' }] }) as unknown as MediaStream;
+
+describe('Cloudflare Realtime remote desktop client', () => {
+  it('publishes one simulcast track and attaches multiple viewer input channels', async () => {
+    const api = makeApi();
+    const peer = new FakePeer();
+    const onInput = jest.fn().mockResolvedValue(undefined);
+    const publisher = new CloudflareRealtimePublisher({
+      api,
+      correlationId: 'publisher-device-1',
+      createPeer: () => peer as unknown as RTCPeerConnection,
+      onInput,
+    });
+
+    await publisher.connect(makeMediaStream());
+    await publisher.attachViewerInput('viewer-1');
+    await publisher.attachViewerInput('viewer-2');
+
+    expect(api.addTracks).toHaveBeenCalledTimes(1);
+    expect(api.addDataChannels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dataChannels: [expect.objectContaining({ sessionId: 'viewer-1', waitForAck: true })],
+      })
+    );
+    expect(api.addDataChannels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dataChannels: [expect.objectContaining({ sessionId: 'viewer-2', waitForAck: true })],
+      })
+    );
+
+    const viewerOneChannel = peer.channels.find(channel => channel.label.endsWith('viewer-1'))!;
+    viewerOneChannel.emit('open');
+    viewerOneChannel.emit('message', { data: JSON.stringify({ type: 'click', x: 10, y: 20 }) });
+    expect(viewerOneChannel.sent).toEqual(['ack']);
+    expect(onInput).toHaveBeenCalledWith({ type: 'click', x: 10, y: 20 }, 'viewer-1');
+  });
+
+  it('uses an ordered reliable data channel for viewer input', async () => {
+    const api = makeApi();
+    const peer = new FakePeer();
+    const viewer = new CloudflareRealtimeViewer({
+      api,
+      correlationId: 'viewer-device-1',
+      createPeer: () => peer as unknown as RTCPeerConnection,
+      getSource: async () => ({
+        publisherSessionId: 'publisher-1',
+        videoTrackName: 'desktop-video',
+      }),
+    });
+
+    await viewer.connect();
+    viewer.inputTransport.send(JSON.stringify({ type: 'key', key: 'Enter' }));
+
+    const inputChannel = peer.channels.find(
+      channel => channel.label === CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL
+    )!;
+    expect(inputChannel.options).toEqual(
+      expect.objectContaining({ negotiated: true, ordered: true })
+    );
+    expect(inputChannel.sent).toEqual([JSON.stringify({ type: 'key', key: 'Enter' })]);
+  });
+
+  it('creates the viewer session before resolving the publisher source', async () => {
+    const api = makeApi();
+    const peer = new FakePeer();
+    const calls: string[] = [];
+    const createSession = api.createSession;
+    createSession.mockImplementation(async request => {
+      calls.push(`create:${request.role}`);
+      return { sessionId: 'viewer-session' };
+    });
+    const viewer = new CloudflareRealtimeViewer({
+      api,
+      correlationId: 'viewer-device-1',
+      createPeer: () => peer as unknown as RTCPeerConnection,
+      getSource: async () => {
+        calls.push('source');
+        return {
+          publisherSessionId: 'publisher-1',
+          videoTrackName: 'desktop-video',
+        };
+      },
+    });
+
+    await viewer.connect();
+
+    expect(calls.slice(0, 2)).toEqual(['create:viewer', 'source']);
+  });
+
+  it('creates a fresh viewer session after a failed peer connection', async () => {
+    jest.useFakeTimers();
+    try {
+      const api = makeApi();
+      const peers: FakePeer[] = [];
+      const states: string[] = [];
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer-device-1',
+        createPeer: () => {
+          const peer = new FakePeer();
+          peers.push(peer);
+          return peer as unknown as RTCPeerConnection;
+        },
+        getSource: async () => ({
+          publisherSessionId: 'publisher-1',
+          videoTrackName: 'desktop-video',
+        }),
+        onStateChange: state => states.push(state),
+      });
+      await viewer.connect();
+      peers[0].connectionState = 'failed';
+      peers[0].emit('connectionstatechange');
+      jest.runOnlyPendingTimers();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(states).toContain('reconnecting');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('republishes through a fresh SFU session after publisher failure', async () => {
+    jest.useFakeTimers();
+    try {
+      const api = makeApi();
+      const peers: FakePeer[] = [];
+      const onPublished = jest.fn();
+      const publisher = new CloudflareRealtimePublisher({
+        api,
+        correlationId: 'publisher-device-1',
+        createPeer: () => {
+          const peer = new FakePeer();
+          peers.push(peer);
+          return peer as unknown as RTCPeerConnection;
+        },
+        onInput: jest.fn().mockResolvedValue(undefined),
+        onPublished,
+      });
+      await publisher.connect(makeMediaStream());
+      peers[0].connectionState = 'failed';
+      peers[0].emit('connectionstatechange');
+      jest.runOnlyPendingTimers();
+      for (let index = 0; index < 20; index += 1) {
+        await Promise.resolve();
+      }
+
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(onPublished).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

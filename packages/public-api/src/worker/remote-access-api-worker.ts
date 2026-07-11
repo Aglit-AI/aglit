@@ -11,6 +11,8 @@ import {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
   REMOTE_ACCESS_ERRORS,
   REMOTE_BROWSER_ROUTE_DEFS,
+  RuntimeApiEndpoint,
+  createRuntimeApiClient,
   getLocalPublicApiOrigin,
   getLocalAppPublicOrigin,
   isBrowserHostedAppHostname,
@@ -43,6 +45,20 @@ import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes'
 import type { AgentEmailBox } from './remote-access-device-types';
 import { createModelProxyAuthToken } from './model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
+import {
+  CloudflareRealtimeApiError,
+  CloudflareRealtimeConfigurationError,
+  buildCloudflareRealtimeParticipantId,
+  callCloudflareRealtime,
+  getCloudflareRealtimeHealth,
+  listCloudflareRealtimeSessionsForScope,
+  loadCloudflareRealtimeSession,
+  mergeCloudflareRealtimeDataChannels,
+  storeCloudflareRealtimeSession,
+  type CloudflareRealtimeParticipantRole,
+  type CloudflareRealtimeSessionRecord,
+} from './cloudflare-realtime-sfu';
+import { verifyThirdPartyDeviceRequest } from './third-party-api/device-signature-auth';
 
 type HonoRequestContext = Context;
 
@@ -415,6 +431,7 @@ type AuthenticatedUser = {
   id?: string;
   email: string;
   source: 'oauth-token' | 'session' | 'remote-session' | 'public-email-session';
+  sessionId?: string;
   accessToken?: string;
   actorEmail?: string;
 };
@@ -429,6 +446,8 @@ interface RemoteChatEnv {
   AGLIT_CLOUDFLARE_TURN_KEY_ID?: string;
   AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN?: string;
   AGLIT_CLOUDFLARE_TURN_TTL_SECONDS?: string;
+  CLOUDFLARE_REALTIME_APP_ID?: string;
+  CLOUDFLARE_REALTIME_API_TOKEN?: string;
   DOMAIN_NAME?: string;
   ENVIRONMENT: string;
   DEBUG?: string;
@@ -5356,6 +5375,7 @@ const resolveAuthenticatedUser = async (
           email: session.email.toLowerCase(),
           id: session.userId || `session_${publicSessionId.substring(0, 8)}`,
           source: 'session',
+          sessionId: publicSessionId,
         };
       }
       console.warn('[RemoteChatProxy] Public session header auth failed', {
@@ -5409,6 +5429,7 @@ const resolveAuthenticatedUser = async (
           email: session.email,
           id: session.userId,
           source: 'session',
+          sessionId,
           ...(sessionAccessToken ? { accessToken: sessionAccessToken } : {}),
         };
       }
@@ -11384,6 +11405,957 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 };
 
+const REMOTE_DESKTOP_REALTIME_BASE_PATH =
+  '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime';
+const REMOTE_DESKTOP_REALTIME_SESSIONS_PATH = `${REMOTE_DESKTOP_REALTIME_BASE_PATH}/sessions`;
+const REMOTE_DESKTOP_REALTIME_SESSION_PATH = `${REMOTE_DESKTOP_REALTIME_SESSIONS_PATH}/:realtimeSessionId`;
+
+const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) => {
+  const nonce = generateNonce();
+  const env = getRemoteEnv(c);
+  const requestOrigin = c.req.header('Origin');
+  const respond = (payload: Record<string, unknown>, status: ContentfulStatusCode): Response => {
+    const response = c.json(payload, status);
+    const allowedOrigins = parseAllowedOrigins(env);
+    applySecurityHeaders(response.headers, nonce, allowedOrigins);
+    applyCorsHeaders(response.headers, requestOrigin, env);
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
+  };
+
+  const deviceId = trimOptionalString(c.req.param('deviceId'));
+  const workspaceId = trimOptionalString(c.req.param('workspaceId'));
+  const sessionId = trimOptionalString(c.req.param('sessionId'));
+  const rawBody = await c.req.text();
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = asRecord(rawBody ? JSON.parse(rawBody) : null);
+  } catch {
+    body = null;
+  }
+  const agentId = trimOptionalString(body?.agentId);
+  const participantRole = trimOptionalString(
+    body?.participantRole
+  ) as CloudflareRealtimeParticipantRole | null;
+  if (
+    !body ||
+    !deviceId ||
+    !workspaceId ||
+    !sessionId ||
+    !agentId ||
+    (participantRole !== 'publisher' && participantRole !== 'viewer')
+  ) {
+    return respond(
+      {
+        error: 'invalid_scope',
+        message: 'deviceId, workspaceId, sessionId, agentId, and participantRole are required.',
+      },
+      400
+    );
+  }
+  const signedDeviceAuth =
+    participantRole === 'publisher'
+      ? await verifyThirdPartyDeviceRequest({
+          request: c.req.raw,
+          bodySha256: createHash('sha256').update(rawBody).digest('hex'),
+          expectedPath: new URL(c.req.url).pathname,
+          env,
+        })
+      : null;
+  if (signedDeviceAuth && !signedDeviceAuth.ok) {
+    return respond(
+      { error: signedDeviceAuth.code, message: signedDeviceAuth.message },
+      signedDeviceAuth.status as ContentfulStatusCode
+    );
+  }
+  if (signedDeviceAuth?.ok && signedDeviceAuth.deviceId !== deviceId) {
+    return respond(
+      { error: 'device_signature_mismatch', message: 'Signed device scope mismatch.' },
+      403
+    );
+  }
+
+  const authenticatedUser = signedDeviceAuth?.ok ? null : await resolveAuthenticatedUser(c);
+  if (!signedDeviceAuth?.ok && !authenticatedUser) {
+    return respond({ error: 'authentication_required', message: 'Authentication is required.' }, 401);
+  }
+  if (authenticatedUser?.source === 'session') {
+    const authService = c.get('authService') as AuthorizationService;
+    const requestSessionId = authenticatedUser.sessionId;
+    const csrfToken = c.req.header('x-aglit-csrf') ?? c.req.header('X-AGLIT-CSRF') ?? '';
+    const session = requestSessionId ? await authService.validateSession(requestSessionId) : null;
+    if (!session || !authService.validateCsrfToken(session.csrfToken, csrfToken)) {
+      return respond({ error: 'csrf_invalid', message: 'A valid CSRF token is required.' }, 403);
+    }
+  }
+
+  const userService = c.get('userService') as UserInformationService;
+  type RealtimeRequestIdentity = { userId: string; email: string };
+  const resolveRequestIdentity = async (): Promise<RealtimeRequestIdentity | Response> => {
+    if (!signedDeviceAuth?.ok) {
+      if (!authenticatedUser) {
+        return respond(
+          { error: 'authentication_required', message: 'Authentication is required.' },
+          401
+        );
+      }
+      const user = await userService.getUserByEmail(authenticatedUser.email);
+      if (!user?.id) {
+        return respond(
+          { error: 'user_not_found', message: 'Authenticated user was not found.' },
+          403
+        );
+      }
+      const deviceAuthorization = await resolveTunnelRegistrationForRequestedDevice(
+        c,
+        user.id,
+        deviceId,
+        authenticatedUser.email
+      );
+      if (
+        !deviceAuthorization.tunnelInfo ||
+        !findDeviceById(deviceAuthorization.tunnelInfo, deviceId)
+      ) {
+        return respond(
+          {
+            error: 'device_forbidden',
+            message: 'The authenticated user cannot access this device.',
+          },
+          403
+        );
+      }
+      return { userId: user.id, email: authenticatedUser.email };
+    }
+
+    const managedDevice = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId);
+    const ownerUserId = trimOptionalString(managedDevice?.remoteAccess?.ownerUserId);
+    const ownerEmail = trimOptionalString(managedDevice?.remoteAccess?.ownerEmail);
+    const workspaceRegistered = managedDevice?.workspaces?.some(
+      workspace => trimOptionalString(workspace.workspaceId) === workspaceId
+    );
+    if (!ownerUserId || !ownerEmail || !workspaceRegistered) {
+      return respond(
+        {
+          error: 'managed_device_scope_forbidden',
+          message: 'The managed device is not registered for the requested workspace.',
+        },
+        403
+      );
+    }
+    return { userId: ownerUserId, email: ownerEmail };
+  };
+  const requestIdentity = await resolveRequestIdentity();
+  if (requestIdentity instanceof Response) {
+    return requestIdentity;
+  }
+
+  const targetOriginOrResponse = await resolveWorkspaceTunnelBaseUrl(
+    c,
+    workspaceId,
+    requestIdentity.userId,
+    deviceId,
+    'query',
+    nonce,
+    requestIdentity.email
+  );
+  if (typeof targetOriginOrResponse !== 'string') {
+    return targetOriginOrResponse;
+  }
+
+  const runtimeClient = createRuntimeApiClient({
+    baseUrl: targetOriginOrResponse,
+    context: 'remote',
+  });
+  const runtimeRequest = runtimeClient.prepare(RuntimeApiEndpoint.GET_CHAT, {
+    sessionId,
+    agentId,
+  });
+  const probeRequest = new Request(runtimeRequest.url, {
+    method: runtimeRequest.method,
+    headers: c.req.raw.headers,
+  });
+
+  let probeResponse: Response;
+  try {
+    const authenticatedProbe = await createProxiedRequest(
+      env,
+      probeRequest,
+      runtimeRequest.url,
+      authenticatedUser,
+      agentId,
+      null,
+      {
+        workerIdentity: {
+          email: requestIdentity.email,
+          userId: requestIdentity.userId,
+          deviceId,
+          authMode: 'email',
+        },
+      }
+    );
+    const abortController = new AbortController();
+    const timeoutId = setTimeout(() => abortController.abort(), 10_000);
+    try {
+      probeResponse = await fetch(authenticatedProbe, { signal: abortController.signal });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Realtime SFU scope verification failed', {
+      deviceId,
+      workspaceId,
+      sessionId,
+      agentId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return respond(
+      { error: 'scope_verification_unavailable', message: 'Unable to verify the desktop scope.' },
+      503
+    );
+  }
+
+  if (!probeResponse.ok) {
+    return respond(
+      {
+        error: probeResponse.status === 404 ? 'session_not_found' : 'scope_verification_failed',
+        message:
+          probeResponse.status === 404
+            ? 'The requested chat session was not found on this device.'
+            : 'The desktop runtime did not authorize this scope.',
+      },
+      probeResponse.status === 404 ? 404 : 403
+    );
+  }
+
+  const probePayload = asRecord(await probeResponse.json().catch(() => null));
+  const conversation = asRecord(probePayload?.conversation);
+  const sessionContext = asRecord(conversation?.sessionContext);
+  if (
+    trimOptionalString(conversation?.id) !== sessionId ||
+    trimOptionalString(conversation?.agentId) !== agentId ||
+    trimOptionalString(sessionContext?.workspaceId) !== workspaceId
+  ) {
+    return respond(
+      {
+        error: 'scope_mismatch',
+        message: 'The requested device, workspace, session, and agent scope did not match.',
+      },
+      403
+    );
+  }
+
+  const participantSubject = participantRole === 'publisher' ? deviceId : requestIdentity.userId;
+  const participantId = buildCloudflareRealtimeParticipantId({
+    deviceId,
+    workspaceId,
+    chatSessionId: sessionId,
+    agentId,
+    participantRole,
+    participantSubject,
+  });
+  try {
+    const providerPayload = await callCloudflareRealtime(env, {
+      action: 'create-session',
+      correlationId: participantId,
+    });
+    const realtimeSessionId = trimOptionalString(providerPayload.sessionId);
+    if (!realtimeSessionId) {
+      throw new CloudflareRealtimeApiError(502, 'missing_session_id');
+    }
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId,
+      participantId,
+      participantRole,
+      participantSubject,
+      deviceId,
+      workspaceId,
+      chatSessionId: sessionId,
+      agentId,
+      createdAt: new Date().toISOString(),
+    });
+    if (participantRole === 'viewer' && authenticatedUser) {
+      const orchestrationUrl = `${targetOriginOrResponse.replace(/\/+$/, '')}/system/remote-desktop/realtime/publisher/orchestrate`;
+      const orchestrationBody = JSON.stringify({
+        agentId,
+        deviceId,
+        workspaceId,
+        sessionId,
+        streamId: 'display-1',
+        streamType: 'desktop',
+      });
+      const orchestrationRequest = await createProxiedRequest(
+        env,
+        new Request(orchestrationUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: orchestrationBody,
+        }),
+        orchestrationUrl,
+        authenticatedUser,
+        agentId,
+        new TextEncoder().encode(orchestrationBody).buffer,
+        {
+          workerIdentity: {
+            email: authenticatedUser.email,
+            userId: authenticatedUser.id ?? requestIdentity.userId,
+            deviceId,
+            authMode: 'email',
+          },
+        }
+      );
+      const orchestrationResponse = await fetch(orchestrationRequest);
+      if (!orchestrationResponse.ok) {
+        throw new Error(`Persistent publisher orchestration failed (${orchestrationResponse.status})`);
+      }
+    }
+    return respond(
+      {
+        sessionId: realtimeSessionId,
+        participantId,
+        participantRole,
+        ...(asRecord(providerPayload.sessionDescription)
+          ? { sessionDescription: providerPayload.sessionDescription }
+          : {}),
+      },
+      201
+    );
+  } catch (error) {
+    if (error instanceof CloudflareRealtimeConfigurationError) {
+      return respond(
+        {
+          error: 'cloudflare_realtime_unconfigured',
+          message: 'Cloudflare Realtime SFU is not configured.',
+        },
+        503
+      );
+    }
+    console.error('[RemoteChatProxy] Cloudflare Realtime session creation failed', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return respond(
+      { error: 'realtime_session_failed', message: 'Unable to create the realtime session.' },
+      502
+    );
+  }
+};
+
+const createRealtimeResponse = (c: HonoRequestContext) => {
+  const env = getRemoteEnv(c);
+  const nonce = generateNonce();
+  const requestOrigin = c.req.header('Origin');
+  return (payload: Record<string, unknown>, status: ContentfulStatusCode): Response => {
+    const response = c.json(payload, status);
+    const allowedOrigins = parseAllowedOrigins(env);
+    applySecurityHeaders(response.headers, nonce, allowedOrigins);
+    applyCorsHeaders(response.headers, requestOrigin, env);
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
+  };
+};
+
+const isRealtimeSessionDescription = (
+  value: unknown
+): value is { sdp: string; type: 'answer' | 'offer' } => {
+  const record = asRecord(value);
+  return (
+    typeof record?.sdp === 'string' &&
+    record.sdp.length > 0 &&
+    (record.type === 'answer' || record.type === 'offer')
+  );
+};
+
+const realtimeSessionMatchesScope = (
+  record: CloudflareRealtimeSessionRecord,
+  input: {
+    realtimeSessionId: string;
+    deviceId: string;
+    workspaceId: string;
+    chatSessionId: string;
+    agentId: string;
+  }
+): boolean =>
+  record.realtimeSessionId === input.realtimeSessionId &&
+  record.deviceId === input.deviceId &&
+  record.workspaceId === input.workspaceId &&
+  record.chatSessionId === input.chatSessionId &&
+  record.agentId === input.agentId;
+
+type AuthorizedRealtimeSession = {
+  record: CloudflareRealtimeSessionRecord;
+  body: Record<string, unknown>;
+  rawBody: string;
+};
+
+const authorizeRealtimeSessionOperation = async (
+  c: HonoRequestContext
+): Promise<AuthorizedRealtimeSession | Response> => {
+  const respond = createRealtimeResponse(c);
+  const env = getRemoteEnv(c);
+  const deviceId = trimOptionalString(c.req.param('deviceId'));
+  const workspaceId = trimOptionalString(c.req.param('workspaceId'));
+  const chatSessionId = trimOptionalString(c.req.param('sessionId'));
+  const realtimeSessionId = trimOptionalString(c.req.param('realtimeSessionId'));
+  const rawBody = await c.req.text();
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = asRecord(rawBody ? JSON.parse(rawBody) : null);
+  } catch {
+    body = null;
+  }
+  const agentId = trimOptionalString(body?.agentId);
+  if (!deviceId || !workspaceId || !chatSessionId || !realtimeSessionId || !agentId || !body) {
+    return respond({ error: 'invalid_scope', message: 'The complete session scope is required.' }, 400);
+  }
+  const record = await loadCloudflareRealtimeSession(env, realtimeSessionId);
+  if (!record) {
+    return respond({ error: 'realtime_session_not_found', message: 'Realtime session not found.' }, 404);
+  }
+  if (
+    !realtimeSessionMatchesScope(record, {
+      realtimeSessionId,
+      deviceId,
+      workspaceId,
+      chatSessionId,
+      agentId,
+    })
+  ) {
+    return respond({ error: 'scope_mismatch', message: 'Realtime session scope mismatch.' }, 403);
+  }
+
+  if (record.participantRole === 'publisher') {
+    const deviceAuth = await verifyThirdPartyDeviceRequest({
+      request: c.req.raw,
+      bodySha256: createHash('sha256').update(rawBody).digest('hex'),
+      expectedPath: new URL(c.req.url).pathname,
+      env,
+    });
+    if (!deviceAuth.ok) {
+      return respond(
+        { error: deviceAuth.code, message: deviceAuth.message },
+        deviceAuth.status as ContentfulStatusCode
+      );
+    }
+    if (deviceAuth.deviceId !== deviceId || record.participantSubject !== deviceId) {
+      return respond(
+        { error: 'device_signature_mismatch', message: 'Signed device scope mismatch.' },
+        403
+      );
+    }
+    return { record, body, rawBody };
+  }
+
+  const authenticatedUser = await resolveAuthenticatedUser(c);
+  if (!authenticatedUser) {
+    return respond({ error: 'authentication_required', message: 'Authentication is required.' }, 401);
+  }
+  if (authenticatedUser.source === 'session') {
+    const authService = c.get('authService') as AuthorizationService;
+    const requestSessionId = authenticatedUser.sessionId;
+    const csrfToken = c.req.header('x-aglit-csrf') ?? c.req.header('X-AGLIT-CSRF') ?? '';
+    const session = requestSessionId ? await authService.validateSession(requestSessionId) : null;
+    if (!session || !authService.validateCsrfToken(session.csrfToken, csrfToken)) {
+      return respond({ error: 'csrf_invalid', message: 'A valid CSRF token is required.' }, 403);
+    }
+  }
+  const userService = c.get('userService') as UserInformationService;
+  const user = await userService.getUserByEmail(authenticatedUser.email);
+  if (!user?.id || user.id !== record.participantSubject) {
+    return respond({ error: 'participant_forbidden', message: 'Participant scope mismatch.' }, 403);
+  }
+  const deviceAuthorization = await resolveTunnelRegistrationForRequestedDevice(
+    c,
+    user.id,
+    deviceId,
+    authenticatedUser.email
+  );
+  if (!deviceAuthorization.tunnelInfo || !findDeviceById(deviceAuthorization.tunnelInfo, deviceId)) {
+    return respond(
+      { error: 'device_forbidden', message: 'The authenticated user cannot access this device.' },
+      403
+    );
+  }
+  return { record, body, rawBody };
+};
+
+const normalizeRealtimeTrack = (value: unknown): Record<string, unknown> | null => {
+  const track = asRecord(value);
+  if (!track || (track.location !== 'local' && track.location !== 'remote')) return null;
+  const normalized: Record<string, unknown> = { location: track.location };
+  for (const key of ['mid', 'sessionId', 'trackName', 'kind'] as const) {
+    const field = trimOptionalString(track[key]);
+    if (field) normalized[key] = field;
+  }
+  if (typeof track.bidirectionalMediaStream === 'boolean') {
+    normalized.bidirectionalMediaStream = track.bidirectionalMediaStream;
+  }
+  const simulcast = asRecord(track.simulcast);
+  if (simulcast) {
+    normalized.simulcast = {
+      ...(trimOptionalString(simulcast.preferredRid)
+        ? { preferredRid: trimOptionalString(simulcast.preferredRid) }
+        : {}),
+      ...(simulcast.priorityOrdering === 'none' || simulcast.priorityOrdering === 'asciibetical'
+        ? { priorityOrdering: simulcast.priorityOrdering }
+        : {}),
+      ...(simulcast.ridNotAvailable === 'none' || simulcast.ridNotAvailable === 'asciibetical'
+        ? { ridNotAvailable: simulcast.ridNotAvailable }
+        : {}),
+    };
+  }
+  return normalized;
+};
+
+const handleAddRemoteDesktopRealtimeTracks = async (c: HonoRequestContext) => {
+  const respond = createRealtimeResponse(c);
+  const authorized = await authorizeRealtimeSessionOperation(c);
+  if (authorized instanceof Response) return authorized;
+  const rawTracks = Array.isArray(authorized.body.tracks) ? authorized.body.tracks : [];
+  const tracks = rawTracks.map(normalizeRealtimeTrack);
+  if (tracks.length === 0 || tracks.length > 16 || tracks.some(track => !track)) {
+    return respond({ error: 'invalid_tracks', message: 'One to sixteen valid tracks are required.' }, 400);
+  }
+  const normalizedTracks = tracks as Record<string, unknown>[];
+  if (
+    authorized.record.participantRole === 'publisher' &&
+    normalizedTracks.some(track => track.location !== 'local' || !track.trackName || track.sessionId)
+  ) {
+    return respond(
+      { error: 'publisher_tracks_invalid', message: 'Publishers may add named local tracks only.' },
+      403
+    );
+  }
+  if (authorized.record.participantRole === 'viewer') {
+    for (const track of normalizedTracks) {
+      const sourceSessionId = trimOptionalString(track.sessionId);
+      if (track.location !== 'remote' || !sourceSessionId || !track.trackName) {
+        return respond(
+          { error: 'viewer_tracks_invalid', message: 'Viewers may subscribe to remote tracks only.' },
+          403
+        );
+      }
+      const source = await loadCloudflareRealtimeSession(getRemoteEnv(c), sourceSessionId);
+      if (
+        !source ||
+        source.participantRole !== 'publisher' ||
+        source.deviceId !== authorized.record.deviceId ||
+        source.workspaceId !== authorized.record.workspaceId ||
+        source.chatSessionId !== authorized.record.chatSessionId ||
+        source.agentId !== authorized.record.agentId
+      ) {
+        return respond(
+          { error: 'source_track_forbidden', message: 'Remote track source scope mismatch.' },
+          403
+        );
+      }
+    }
+  }
+
+  try {
+    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
+      action: 'add-tracks',
+      realtimeSessionId: authorized.record.realtimeSessionId,
+      body: {
+        tracks: normalizedTracks,
+        ...(isRealtimeSessionDescription(authorized.body.sessionDescription)
+          ? { sessionDescription: authorized.body.sessionDescription }
+          : {}),
+      },
+    });
+    if (Array.isArray(payload.tracks)) {
+      await storeCloudflareRealtimeSession(getRemoteEnv(c), {
+        ...authorized.record,
+        tracks: payload.tracks.filter(track => Boolean(asRecord(track))) as Array<
+          Record<string, unknown>
+        >,
+      });
+    }
+    return respond(payload, 200);
+  } catch (error) {
+    return handleCloudflareRealtimeError(error, respond);
+  }
+};
+
+const handleRenegotiateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) => {
+  const respond = createRealtimeResponse(c);
+  const authorized = await authorizeRealtimeSessionOperation(c);
+  if (authorized instanceof Response) return authorized;
+  if (!isRealtimeSessionDescription(authorized.body.sessionDescription)) {
+    return respond(
+      { error: 'invalid_session_description', message: 'A valid session description is required.' },
+      400
+    );
+  }
+  try {
+    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
+      action: 'renegotiate',
+      realtimeSessionId: authorized.record.realtimeSessionId,
+      body: { sessionDescription: authorized.body.sessionDescription },
+    });
+    return respond(payload, 200);
+  } catch (error) {
+    return handleCloudflareRealtimeError(error, respond);
+  }
+};
+
+const handleCloseRemoteDesktopRealtimeTracks = async (c: HonoRequestContext) => {
+  const respond = createRealtimeResponse(c);
+  const authorized = await authorizeRealtimeSessionOperation(c);
+  if (authorized instanceof Response) return authorized;
+  const tracks = Array.isArray(authorized.body.tracks)
+    ? authorized.body.tracks
+        .map(track => trimOptionalString(asRecord(track)?.mid))
+        .filter((mid): mid is string => Boolean(mid))
+        .map(mid => ({ mid }))
+    : [];
+  if (tracks.length === 0 || tracks.length > 16) {
+    return respond({ error: 'invalid_tracks', message: 'Track mids are required.' }, 400);
+  }
+  try {
+    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
+      action: 'close-tracks',
+      realtimeSessionId: authorized.record.realtimeSessionId,
+      body: {
+        tracks,
+        ...(isRealtimeSessionDescription(authorized.body.sessionDescription)
+          ? { sessionDescription: authorized.body.sessionDescription }
+          : {}),
+        ...(typeof authorized.body.force === 'boolean' ? { force: authorized.body.force } : {}),
+      },
+    });
+    return respond(payload, 200);
+  } catch (error) {
+    return handleCloudflareRealtimeError(error, respond);
+  }
+};
+
+const normalizeRealtimeDataChannel = (value: unknown): Record<string, unknown> | null => {
+  const channel = asRecord(value);
+  if (!channel || (channel.location !== 'local' && channel.location !== 'remote')) return null;
+  const dataChannelName = trimOptionalString(channel.dataChannelName);
+  if (!dataChannelName) return null;
+  return {
+    location: channel.location,
+    dataChannelName,
+    ...(trimOptionalString(channel.sessionId)
+      ? { sessionId: trimOptionalString(channel.sessionId) }
+      : {}),
+    ...(channel.location === 'remote' && typeof channel.waitForAck === 'boolean'
+      ? { waitForAck: channel.waitForAck }
+      : {}),
+  };
+};
+
+const sameRealtimeScope = (
+  left: CloudflareRealtimeSessionRecord,
+  right: CloudflareRealtimeSessionRecord
+): boolean =>
+  left.deviceId === right.deviceId &&
+  left.workspaceId === right.workspaceId &&
+  left.chatSessionId === right.chatSessionId &&
+  left.agentId === right.agentId;
+
+const handleEstablishRemoteDesktopRealtimeDataChannel = async (c: HonoRequestContext) => {
+  const respond = createRealtimeResponse(c);
+  const authorized = await authorizeRealtimeSessionOperation(c);
+  if (authorized instanceof Response) return authorized;
+  if (
+    authorized.body.sessionDescription !== undefined &&
+    !isRealtimeSessionDescription(authorized.body.sessionDescription)
+  ) {
+    return respond(
+      { error: 'invalid_session_description', message: 'Invalid session description.' },
+      400
+    );
+  }
+  try {
+    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
+      action: 'establish-datachannels',
+      realtimeSessionId: authorized.record.realtimeSessionId,
+      body: {
+        datachannel: { location: 'remote', dataChannelName: 'server-events' },
+        ...(isRealtimeSessionDescription(authorized.body.sessionDescription)
+          ? { sessionDescription: authorized.body.sessionDescription }
+          : {}),
+      },
+    });
+    return respond(payload, 200);
+  } catch (error) {
+    return handleCloudflareRealtimeError(error, respond);
+  }
+};
+
+const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext) => {
+  const respond = createRealtimeResponse(c);
+  const authorized = await authorizeRealtimeSessionOperation(c);
+  if (authorized instanceof Response) return authorized;
+  const rawChannels = Array.isArray(authorized.body.dataChannels)
+    ? authorized.body.dataChannels
+    : [];
+  const channels = rawChannels.map(normalizeRealtimeDataChannel);
+  if (channels.length === 0 || channels.length > 16 || channels.some(channel => !channel)) {
+    return respond(
+      { error: 'invalid_datachannels', message: 'One to sixteen valid DataChannels are required.' },
+      400
+    );
+  }
+  const normalizedChannels = channels as Record<string, unknown>[];
+  for (const channel of normalizedChannels) {
+    if (channel.location === 'local') {
+      if (channel.sessionId) {
+        return respond(
+          { error: 'local_datachannel_invalid', message: 'Local DataChannels cannot name a source session.' },
+          400
+        );
+      }
+      continue;
+    }
+    const sourceSessionId = trimOptionalString(channel.sessionId);
+    const source = sourceSessionId
+      ? await loadCloudflareRealtimeSession(getRemoteEnv(c), sourceSessionId)
+      : null;
+    if (
+      !source ||
+      source.realtimeSessionId === authorized.record.realtimeSessionId ||
+      !sameRealtimeScope(source, authorized.record)
+    ) {
+      return respond(
+        { error: 'source_datachannel_forbidden', message: 'DataChannel source scope mismatch.' },
+        403
+      );
+    }
+  }
+
+  try {
+    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
+      action: 'add-datachannels',
+      realtimeSessionId: authorized.record.realtimeSessionId,
+      body: { dataChannels: normalizedChannels },
+    });
+    const responseChannels = Array.isArray(payload.dataChannels)
+      ? (payload.dataChannels.filter(channel => Boolean(asRecord(channel))) as Array<
+          Record<string, unknown>
+        >)
+      : normalizedChannels;
+    await storeCloudflareRealtimeSession(getRemoteEnv(c), {
+      ...authorized.record,
+      dataChannels: mergeCloudflareRealtimeDataChannels(
+        authorized.record.dataChannels,
+        responseChannels
+      ),
+    });
+    return respond(payload, 200);
+  } catch (error) {
+    return handleCloudflareRealtimeError(error, respond);
+  }
+};
+
+const handleCloseRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext) => {
+  const respond = createRealtimeResponse(c);
+  const authorized = await authorizeRealtimeSessionOperation(c);
+  if (authorized instanceof Response) return authorized;
+  const dataChannels = Array.isArray(authorized.body.dataChannels)
+    ? authorized.body.dataChannels
+        .map(channel => asRecord(channel)?.id)
+        .filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id >= 0)
+        .map(id => ({ id }))
+    : [];
+  if (dataChannels.length === 0 || dataChannels.length > 16) {
+    return respond(
+      { error: 'invalid_datachannels', message: 'DataChannel IDs are required.' },
+      400
+    );
+  }
+  try {
+    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
+      action: 'close-datachannels',
+      realtimeSessionId: authorized.record.realtimeSessionId,
+      body: { dataChannels },
+    });
+    const closedIds = new Set(dataChannels.map(channel => channel.id));
+    await storeCloudflareRealtimeSession(getRemoteEnv(c), {
+      ...authorized.record,
+      dataChannels: authorized.record.dataChannels?.filter(
+        channel => typeof channel.id !== 'number' || !closedIds.has(channel.id)
+      ),
+    });
+    return respond(payload, 200);
+  } catch (error) {
+    return handleCloudflareRealtimeError(error, respond);
+  }
+};
+
+const handleGetRemoteDesktopRealtimeViewerSource = async (c: HonoRequestContext) => {
+  const respond = createRealtimeResponse(c);
+  const env = getRemoteEnv(c);
+  const deviceId = trimOptionalString(c.req.param('deviceId'));
+  const workspaceId = trimOptionalString(c.req.param('workspaceId'));
+  const chatSessionId = trimOptionalString(c.req.param('sessionId'));
+  const agentId = trimOptionalString(c.req.param('agentId'));
+  if (!deviceId || !workspaceId || !chatSessionId || !agentId) {
+    return respond({ error: 'invalid_scope', message: 'The complete scope is required.' }, 400);
+  }
+
+  const authenticatedUser = await resolveAuthenticatedUser(c);
+  if (!authenticatedUser) {
+    return respond({ error: 'authentication_required', message: 'Authentication is required.' }, 401);
+  }
+  const userService = c.get('userService') as UserInformationService;
+  const user = await userService.getUserByEmail(authenticatedUser.email);
+  if (!user?.id) {
+    return respond({ error: 'user_not_found', message: 'Authenticated user was not found.' }, 403);
+  }
+  const deviceAuthorization = await resolveTunnelRegistrationForRequestedDevice(
+    c,
+    user.id,
+    deviceId,
+    authenticatedUser.email
+  );
+  if (!deviceAuthorization.tunnelInfo || !findDeviceById(deviceAuthorization.tunnelInfo, deviceId)) {
+    return respond(
+      { error: 'device_forbidden', message: 'The authenticated user cannot access this device.' },
+      403
+    );
+  }
+
+  const publishers = (
+    await listCloudflareRealtimeSessionsForScope(env, {
+      deviceId,
+      workspaceId,
+      chatSessionId,
+      agentId,
+    })
+  )
+    .filter(
+      session =>
+        session.participantRole === 'publisher' &&
+        session.deviceId === deviceId &&
+        session.workspaceId === workspaceId &&
+        session.chatSessionId === chatSessionId &&
+        session.agentId === agentId
+    )
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  for (const publisher of publishers) {
+    const localTracks = (publisher.tracks ?? []).filter(
+      track => track.location === 'local' && Boolean(trimOptionalString(track.trackName))
+    );
+    const videoTrack =
+      localTracks.find(track => trimOptionalString(track.kind) === 'video') ?? localTracks[0];
+    const videoTrackName = trimOptionalString(videoTrack?.trackName);
+    if (!videoTrackName) continue;
+    const cursorDataChannelName = trimOptionalString(
+      (publisher.dataChannels ?? []).find(channel => channel.location === 'local')?.dataChannelName
+    );
+    return respond(
+      {
+        publisherSessionId: publisher.realtimeSessionId,
+        videoTrackName,
+        ...(cursorDataChannelName ? { cursorDataChannelName } : {}),
+      },
+      200
+    );
+  }
+  return respond(
+    { error: 'publisher_not_ready', message: 'No ready publisher exists for this scope.' },
+    404
+  );
+};
+
+const handleGetRemoteDesktopRealtimeOrchestration = async (c: HonoRequestContext) => {
+  const respond = createRealtimeResponse(c);
+  const env = getRemoteEnv(c);
+  const deviceId = trimOptionalString(c.req.param('deviceId'));
+  const workspaceId = trimOptionalString(c.req.param('workspaceId'));
+  const chatSessionId = trimOptionalString(c.req.param('sessionId'));
+  const agentId = trimOptionalString(c.req.param('agentId'));
+  if (!deviceId || !workspaceId || !chatSessionId || !agentId) {
+    return respond({ error: 'invalid_scope', message: 'The complete scope is required.' }, 400);
+  }
+  const deviceAuth = await verifyThirdPartyDeviceRequest({
+    request: c.req.raw,
+    bodySha256: createHash('sha256').update('').digest('hex'),
+    expectedPath: new URL(c.req.url).pathname,
+    env,
+  });
+  if (!deviceAuth.ok) {
+    return respond(
+      { error: deviceAuth.code, message: deviceAuth.message },
+      deviceAuth.status as ContentfulStatusCode
+    );
+  }
+  if (deviceAuth.deviceId !== deviceId) {
+    return respond(
+      { error: 'device_signature_mismatch', message: 'Signed device scope mismatch.' },
+      403
+    );
+  }
+  const managedDevice = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId);
+  if (
+    !managedDevice?.workspaces?.some(
+      workspace => trimOptionalString(workspace.workspaceId) === workspaceId
+    )
+  ) {
+    return respond(
+      { error: 'managed_device_scope_forbidden', message: 'Workspace scope is not registered.' },
+      403
+    );
+  }
+  const sessions = (
+    await listCloudflareRealtimeSessionsForScope(env, {
+      deviceId,
+      workspaceId,
+      chatSessionId,
+      agentId,
+    })
+  )
+    .filter(
+      session =>
+        session.deviceId === deviceId &&
+        session.workspaceId === workspaceId &&
+        session.chatSessionId === chatSessionId &&
+        session.agentId === agentId
+    )
+    .map(session => ({
+      sessionId: session.realtimeSessionId,
+      participantId: session.participantId,
+      participantRole: session.participantRole,
+      tracks: session.tracks ?? [],
+      dataChannels: session.dataChannels ?? [],
+      createdAt: session.createdAt,
+    }));
+  return respond({ deviceId, workspaceId, sessionId: chatSessionId, agentId, sessions }, 200);
+};
+
+const handleCloudflareRealtimeError = (
+  error: unknown,
+  respond: (payload: Record<string, unknown>, status: ContentfulStatusCode) => Response
+): Response => {
+  if (error instanceof CloudflareRealtimeConfigurationError) {
+    return respond(
+      {
+        error: 'cloudflare_realtime_unconfigured',
+        message: 'Cloudflare Realtime SFU is not configured.',
+      },
+      503
+    );
+  }
+  if (error instanceof CloudflareRealtimeApiError) {
+    return respond(
+      {
+        error: 'cloudflare_realtime_rejected',
+        message: 'Cloudflare Realtime SFU rejected the operation.',
+      },
+      502
+    );
+  }
+  console.error('[RemoteChatProxy] Cloudflare Realtime operation failed', {
+    message: error instanceof Error ? error.message : String(error),
+  });
+  return respond(
+    { error: 'cloudflare_realtime_failed', message: 'Cloudflare Realtime SFU is unavailable.' },
+    502
+  );
+};
+
 export function applyRemoteAccessApiRoutes(
   targetApp: Hono<any>,
   options: { standalone?: boolean } = {}
@@ -11431,6 +12403,39 @@ export function applyRemoteAccessApiRoutes(
   targetApp.get(
     '/remote-access/api/workspace-branding/logo',
     handleWorkspaceBrandingLogoRequest as any
+  );
+  targetApp.post(REMOTE_DESKTOP_REALTIME_SESSIONS_PATH, handleCreateRemoteDesktopRealtimeSession);
+  targetApp.post(
+    `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/tracks`,
+    handleAddRemoteDesktopRealtimeTracks
+  );
+  targetApp.put(
+    `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/renegotiate`,
+    handleRenegotiateRemoteDesktopRealtimeSession
+  );
+  targetApp.put(
+    `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/tracks/close`,
+    handleCloseRemoteDesktopRealtimeTracks
+  );
+  targetApp.post(
+    `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels/establish`,
+    handleEstablishRemoteDesktopRealtimeDataChannel
+  );
+  targetApp.post(
+    `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels`,
+    handleAddRemoteDesktopRealtimeDataChannels
+  );
+  targetApp.put(
+    `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels/close`,
+    handleCloseRemoteDesktopRealtimeDataChannels
+  );
+  targetApp.get(
+    `${REMOTE_DESKTOP_REALTIME_BASE_PATH}/agents/:agentId/viewer-source`,
+    handleGetRemoteDesktopRealtimeViewerSource
+  );
+  targetApp.get(
+    `${REMOTE_DESKTOP_REALTIME_BASE_PATH}/agents/:agentId/orchestration`,
+    handleGetRemoteDesktopRealtimeOrchestration
   );
   targetApp.all('/remote-access', handleChatRequest as any);
   targetApp.all('/remote-access/*', handleChatRequest as any);
@@ -11483,6 +12488,9 @@ export function applyRemoteAccessApiRoutes(
         status: 'ok',
         service: 'remote-access-api',
         environment: env.ENVIRONMENT,
+        services: {
+          cloudflareRealtimeSfu: getCloudflareRealtimeHealth(env),
+        },
         timestamp: new Date().toISOString(),
       });
     });

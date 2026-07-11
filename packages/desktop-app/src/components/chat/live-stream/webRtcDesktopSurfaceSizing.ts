@@ -72,3 +72,34 @@ export const resolveContainedDesktopSurfaceSize = (
     height: Math.max(1, Math.round(availableSize.width / ratio)),
   };
 };
+
+export type DesktopVideoQuarterTurn = 0 | 90 | 180 | 270;
+
+export const resolveContainedDesktopVideoGeometry = (
+  intrinsicSize: { width: number; height: number },
+  availableSize: { width: number; height: number } | null | undefined,
+  rotation: DesktopVideoQuarterTurn = 0
+): {
+  intrinsicSize: { width: number; height: number };
+  renderedBox: { left: number; top: number; width: number; height: number };
+} | null => {
+  const swapsAxes = rotation === 90 || rotation === 270;
+  const orientedIntrinsicSize = swapsAxes
+    ? { width: intrinsicSize.height, height: intrinsicSize.width }
+    : intrinsicSize;
+  const containedSize = resolveContainedDesktopSurfaceSize(
+    `${orientedIntrinsicSize.width} / ${orientedIntrinsicSize.height}`,
+    availableSize
+  );
+  if (!containedSize || !availableSize) {
+    return null;
+  }
+  return {
+    intrinsicSize: orientedIntrinsicSize,
+    renderedBox: {
+      left: (availableSize.width - containedSize.width) / 2,
+      top: (availableSize.height - containedSize.height) / 2,
+      ...containedSize,
+    },
+  };
+};

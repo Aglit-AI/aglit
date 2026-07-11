@@ -7,9 +7,6 @@ const ICE_GATHERING_TIMEOUT_MS = 1_500;
 export const FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
 export const WEBRTC_SOFT_RETRY_DELAY_MS = 450;
 export const WEBRTC_SOFT_RETRY_LIMIT = 3;
-export const WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL = 'aglit-input-reliable';
-export const WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL = 'aglit-input-volatile';
-export const WEBRTC_HOST_CURSOR_CHANNEL_LABEL = 'aglit-host-cursor';
 
 export type WebRtcHostCursorShape =
   | 'default'

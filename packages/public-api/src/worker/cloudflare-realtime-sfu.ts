@@ -1,0 +1,281 @@
+import { createHash } from 'node:crypto';
+
+const CLOUDFLARE_REALTIME_API_ORIGIN = 'https://rtc.live.cloudflare.com/v1';
+const REALTIME_SESSION_KEY_PREFIX = 'remote-desktop-realtime-session:';
+const REALTIME_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-scope:';
+const REALTIME_SESSION_TTL_SECONDS = 86_400;
+
+export type CloudflareRealtimeParticipantRole = 'publisher' | 'viewer';
+
+export type CloudflareRealtimeConfigEnv = {
+  CLOUDFLARE_REALTIME_APP_ID?: string;
+  CLOUDFLARE_REALTIME_API_TOKEN?: string;
+};
+
+export type CloudflareRealtimeEnv = CloudflareRealtimeConfigEnv & {
+  USER_SESSIONS: {
+    get(key: string, type: 'text'): Promise<string | null>;
+    put(key: string, value: string, options?: any): Promise<void>;
+    delete(key: string): Promise<void>;
+    list(options?: {
+      prefix?: string;
+      limit?: number;
+      cursor?: string;
+    }): Promise<{
+      keys: Array<{ name: string }>;
+      list_complete?: boolean;
+      cursor?: string;
+    }>;
+  };
+};
+
+export type CloudflareRealtimeSessionRecord = {
+  realtimeSessionId: string;
+  participantId: string;
+  participantRole: CloudflareRealtimeParticipantRole;
+  participantSubject: string;
+  deviceId: string;
+  workspaceId: string;
+  chatSessionId: string;
+  agentId: string;
+  createdAt: string;
+  tracks?: Array<Record<string, unknown>>;
+  dataChannels?: Array<Record<string, unknown>>;
+};
+
+export type CloudflareRealtimeScope = Pick<
+  CloudflareRealtimeSessionRecord,
+  'deviceId' | 'workspaceId' | 'chatSessionId' | 'agentId'
+>;
+
+export class CloudflareRealtimeConfigurationError extends Error {
+  constructor() {
+    super('Cloudflare Realtime SFU is not configured');
+    this.name = 'CloudflareRealtimeConfigurationError';
+  }
+}
+
+export class CloudflareRealtimeApiError extends Error {
+  constructor(
+    readonly providerStatus: number,
+    readonly providerCode: string | null
+  ) {
+    super('Cloudflare Realtime SFU rejected the operation');
+    this.name = 'CloudflareRealtimeApiError';
+  }
+}
+
+const configuredValue = (value: string | undefined): string => value?.trim() ?? '';
+
+export const getCloudflareRealtimeHealth = (env: CloudflareRealtimeConfigEnv) => {
+  const appIdConfigured = Boolean(configuredValue(env.CLOUDFLARE_REALTIME_APP_ID));
+  const apiTokenConfigured = Boolean(configuredValue(env.CLOUDFLARE_REALTIME_API_TOKEN));
+  const configured = appIdConfigured && apiTokenConfigured;
+  return {
+    status: configured ? ('configured' as const) : ('unconfigured' as const),
+    configured,
+    appIdConfigured,
+    apiTokenConfigured,
+  };
+};
+
+export const buildCloudflareRealtimeParticipantId = (input: {
+  deviceId: string;
+  workspaceId: string;
+  chatSessionId: string;
+  agentId: string;
+  participantRole: CloudflareRealtimeParticipantRole;
+  participantSubject: string;
+}): string => {
+  const digest = createHash('sha256')
+    .update(
+      [
+        input.deviceId,
+        input.workspaceId,
+        input.chatSessionId,
+        input.agentId,
+        input.participantRole,
+        input.participantSubject,
+      ].join('\u001f')
+    )
+    .digest('hex')
+    .slice(0, 40);
+  return `rd-${input.participantRole}-${digest}`;
+};
+
+const sessionKey = (realtimeSessionId: string): string =>
+  `${REALTIME_SESSION_KEY_PREFIX}${realtimeSessionId}`;
+
+const scopeMatches = (
+  record: CloudflareRealtimeSessionRecord,
+  scope: CloudflareRealtimeScope
+): boolean =>
+  record.deviceId === scope.deviceId &&
+  record.workspaceId === scope.workspaceId &&
+  record.chatSessionId === scope.chatSessionId &&
+  record.agentId === scope.agentId;
+
+export const buildCloudflareRealtimeScopePrefix = (scope: CloudflareRealtimeScope): string => {
+  const digest = createHash('sha256')
+    .update([scope.deviceId, scope.workspaceId, scope.chatSessionId, scope.agentId].join('\u001f'))
+    .digest('hex');
+  return `${REALTIME_SCOPE_KEY_PREFIX}${digest}:`;
+};
+
+const scopeMembershipKey = (
+  scope: CloudflareRealtimeScope,
+  realtimeSessionId: string
+): string => `${buildCloudflareRealtimeScopePrefix(scope)}${realtimeSessionId}`;
+
+export const storeCloudflareRealtimeSession = async (
+  env: CloudflareRealtimeEnv,
+  record: CloudflareRealtimeSessionRecord
+): Promise<void> => {
+  await Promise.all([
+    env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), JSON.stringify(record), {
+      expirationTtl: REALTIME_SESSION_TTL_SECONDS,
+    }),
+    env.USER_SESSIONS.put(scopeMembershipKey(record, record.realtimeSessionId), record.realtimeSessionId, {
+      expirationTtl: REALTIME_SESSION_TTL_SECONDS,
+    }),
+  ]);
+};
+
+export const loadCloudflareRealtimeSession = async (
+  env: CloudflareRealtimeEnv,
+  realtimeSessionId: string
+): Promise<CloudflareRealtimeSessionRecord | null> => {
+  const value = await env.USER_SESSIONS.get(sessionKey(realtimeSessionId), 'text');
+  if (!value) return null;
+  try {
+    return JSON.parse(value) as CloudflareRealtimeSessionRecord;
+  } catch {
+    return null;
+  }
+};
+
+export const listCloudflareRealtimeSessionsForScope = async (
+  env: CloudflareRealtimeEnv,
+  scope: CloudflareRealtimeScope
+): Promise<CloudflareRealtimeSessionRecord[]> => {
+  const prefix = buildCloudflareRealtimeScopePrefix(scope);
+  const records: CloudflareRealtimeSessionRecord[] = [];
+  let cursor: string | undefined;
+  do {
+    const listed = await env.USER_SESSIONS.list({ prefix, limit: 1000, ...(cursor ? { cursor } : {}) });
+    const page = await Promise.all(
+      listed.keys.map(async key => {
+        const realtimeSessionId = key.name.slice(prefix.length);
+        const record = realtimeSessionId
+          ? await loadCloudflareRealtimeSession(env, realtimeSessionId)
+          : null;
+        if (!record || !scopeMatches(record, scope)) {
+          await env.USER_SESSIONS.delete(key.name);
+          return null;
+        }
+        return record;
+      })
+    );
+    records.push(
+      ...page.filter((record): record is CloudflareRealtimeSessionRecord => Boolean(record))
+    );
+    cursor = listed.list_complete === false ? listed.cursor : undefined;
+  } while (cursor);
+  return records;
+};
+
+const dataChannelSourceKey = (channel: Record<string, unknown>): string | null => {
+  const location = typeof channel.location === 'string' ? channel.location : '';
+  const sessionId = typeof channel.sessionId === 'string' ? channel.sessionId : '';
+  const name = typeof channel.dataChannelName === 'string' ? channel.dataChannelName : '';
+  return location && name ? `${location}\u001f${sessionId}\u001f${name}` : null;
+};
+
+export const mergeCloudflareRealtimeDataChannels = (
+  existing: Array<Record<string, unknown>> | undefined,
+  incoming: Array<Record<string, unknown>>
+): Array<Record<string, unknown>> => {
+  const merged = [...(existing ?? [])];
+  for (const channel of incoming) {
+    const id = typeof channel.id === 'number' ? channel.id : null;
+    const sourceKey = dataChannelSourceKey(channel);
+    for (let index = merged.length - 1; index >= 0; index -= 1) {
+      const candidate = merged[index];
+      const sameId = id !== null && candidate?.id === id;
+      const sameSource = sourceKey !== null && dataChannelSourceKey(candidate) === sourceKey;
+      if (sameId || sameSource) merged.splice(index, 1);
+    }
+    merged.push(channel);
+  }
+  return merged;
+};
+
+type RealtimeOperation =
+  | { action: 'create-session'; body?: Record<string, unknown>; correlationId: string }
+  | { action: 'add-tracks'; realtimeSessionId: string; body: Record<string, unknown> }
+  | { action: 'renegotiate'; realtimeSessionId: string; body: Record<string, unknown> }
+  | { action: 'close-tracks'; realtimeSessionId: string; body: Record<string, unknown> }
+  | { action: 'establish-datachannels'; realtimeSessionId: string; body: Record<string, unknown> }
+  | { action: 'add-datachannels'; realtimeSessionId: string; body: Record<string, unknown> }
+  | { action: 'close-datachannels'; realtimeSessionId: string; body: Record<string, unknown> };
+
+export const callCloudflareRealtime = async (
+  env: CloudflareRealtimeEnv,
+  operation: RealtimeOperation,
+  fetchImpl: typeof fetch = fetch
+): Promise<Record<string, unknown>> => {
+  const appId = configuredValue(env.CLOUDFLARE_REALTIME_APP_ID);
+  const apiToken = configuredValue(env.CLOUDFLARE_REALTIME_API_TOKEN);
+  if (!appId || !apiToken) {
+    throw new CloudflareRealtimeConfigurationError();
+  }
+
+  const appPath = `/apps/${encodeURIComponent(appId)}`;
+  let method: 'POST' | 'PUT';
+  let path: string;
+  if (operation.action === 'create-session') {
+    method = 'POST';
+    path = `${appPath}/sessions/new?correlationId=${encodeURIComponent(operation.correlationId)}`;
+  } else if (operation.action === 'add-tracks') {
+    method = 'POST';
+    path = `${appPath}/sessions/${encodeURIComponent(operation.realtimeSessionId)}/tracks/new`;
+  } else if (operation.action === 'renegotiate') {
+    method = 'PUT';
+    path = `${appPath}/sessions/${encodeURIComponent(operation.realtimeSessionId)}/renegotiate`;
+  } else if (operation.action === 'close-tracks') {
+    method = 'PUT';
+    path = `${appPath}/sessions/${encodeURIComponent(operation.realtimeSessionId)}/tracks/close`;
+  } else if (operation.action === 'establish-datachannels') {
+    method = 'POST';
+    path = `${appPath}/sessions/${encodeURIComponent(operation.realtimeSessionId)}/datachannels/establish`;
+  } else if (operation.action === 'add-datachannels') {
+    method = 'POST';
+    path = `${appPath}/sessions/${encodeURIComponent(operation.realtimeSessionId)}/datachannels/new`;
+  } else {
+    method = 'PUT';
+    path = `${appPath}/sessions/${encodeURIComponent(operation.realtimeSessionId)}/datachannels/close`;
+  }
+
+  const requestInit: RequestInit = {
+    method,
+    headers: {
+      Authorization: `Bearer ${apiToken}`,
+    },
+  };
+  if (operation.action !== 'create-session') {
+    requestInit.headers = {
+      ...requestInit.headers,
+      'Content-Type': 'application/json',
+    };
+    requestInit.body = JSON.stringify(operation.body);
+  }
+  const response = await fetchImpl(`${CLOUDFLARE_REALTIME_API_ORIGIN}${path}`, requestInit);
+  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new CloudflareRealtimeApiError(
+      response.status,
+      typeof payload.errorCode === 'string' ? payload.errorCode : null
+    );
+  }
+  return payload;
+};

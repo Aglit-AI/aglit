@@ -1,0 +1,158 @@
+/** @jest-environment jsdom */
+/// <reference types="jest" />
+import { createElement } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot, type Root } from 'react-dom/client';
+
+import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
+
+jest.mock(
+  '@/i18n',
+  () => ({
+    useTypedTranslation: () => ({
+      t: (key: string) => key,
+    }),
+  }),
+  { virtual: true }
+);
+
+jest.mock('./webRtcLiveStreamShared', () => ({
+  FUNCTION_KEYS: ['F1', 'F2'],
+}));
+
+const renderControls = (
+  overrides: Partial<Parameters<typeof WebRtcLiveStreamHeaderControls>[0]> = {}
+) => {
+  const props: Parameters<typeof WebRtcLiveStreamHeaderControls>[0] = {
+    handleFixedKey: jest.fn(),
+    handlePlatformShortcut: jest.fn(),
+    handleRemoteControlCopyShortcut: jest.fn(),
+    handleRemoteCopyShortcut: jest.fn(),
+    handleRemotePasteShortcut: jest.fn(),
+    handleReturnKeySubmit: jest.fn(),
+    handleSearchShortcut: jest.fn(),
+    handleTypeSubmit: jest.fn(),
+    isInteractive: true,
+    isPreview: false,
+    modifierPanelRows: [],
+    pendingModifier: null,
+    pendingModifierLabel: null,
+    pointerMode: 'touch',
+    sendPreviewLabel: 'Send',
+    setPointerMode: jest.fn(),
+    setShowTypePanel: jest.fn(),
+    setTypeInput: jest.fn(),
+    showTypePanel: false,
+    typeInput: '',
+    typeInputRef: { current: null },
+    ...overrides,
+  };
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  roots.push({ container, root });
+  flushSync(() => {
+    root.render(createElement(WebRtcLiveStreamHeaderControls, props));
+  });
+  return { container, props };
+};
+
+const roots: Array<{ container: HTMLDivElement; root: Root }> = [];
+
+const getByTestId = (testId: string): HTMLElement => {
+  const element = document.querySelector(`[data-testid="${testId}"]`);
+  if (!(element instanceof HTMLElement)) {
+    throw new Error(`Unable to find element with data-testid="${testId}"`);
+  }
+  return element;
+};
+
+const getButtonByName = (name: string): HTMLButtonElement => {
+  const button = Array.from(document.querySelectorAll('button')).find(candidate => {
+    const label = candidate.getAttribute('aria-label') ?? candidate.getAttribute('title') ?? '';
+    return label === name || candidate.textContent?.trim() === name;
+  });
+  if (!(button instanceof HTMLButtonElement)) {
+    throw new Error(`Unable to find button named "${name}"`);
+  }
+  return button;
+};
+
+describe('WebRtcLiveStreamHeaderControls', () => {
+  afterEach(() => {
+    for (const { container, root } of roots.splice(0)) {
+      flushSync(() => root.unmount());
+      container.remove();
+    }
+  });
+
+  it('renders the fullscreen action even when the other desktop actions are hidden', () => {
+    const onToggleFullscreen = jest.fn();
+    renderControls({
+      isInteractive: false,
+      onToggleFullscreen,
+      showDesktopActionControls: false,
+    });
+
+    getButtonByName('Enter full screen').click();
+
+    expect(onToggleFullscreen).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps dock actions in a bounded vertical scroll rail', () => {
+    renderControls({
+      panelPlacement: 'dock-left',
+      onOpenChat: jest.fn(),
+      onOpenTerminal: jest.fn(),
+      onToggleFullscreen: jest.fn(),
+    });
+
+    const controls = getByTestId('webrtc-live-stream-header-controls');
+    const actionList = getByTestId('webrtc-live-stream-header-control-list');
+
+    expect(controls.className).toContain('w-full');
+    expect(actionList.className).toContain('flex-col');
+    expect(actionList.className).toContain('max-h-[calc(100vh-2rem)]');
+    expect(actionList.className).toContain('overflow-y-auto');
+  });
+
+  it('disables input controls until the WebRTC interaction channel is ready', () => {
+    const setShowTypePanel = jest.fn();
+    renderControls({
+      isInteractive: false,
+      onOpenAppPicker: jest.fn(),
+      setShowTypePanel,
+    });
+
+    const keyboardButton = getButtonByName('liveStream.visualWindow.typeAndKeysTitle');
+    const appButton = getButtonByName('Select app to control');
+
+    expect((keyboardButton as HTMLButtonElement).disabled).toBe(true);
+    expect((appButton as HTMLButtonElement).disabled).toBe(false);
+
+    keyboardButton.click();
+
+    expect(setShowTypePanel).not.toHaveBeenCalled();
+  });
+
+  it('runs remote clipboard actions from the keyboard panel', () => {
+    const handleRemoteCopyShortcut = jest.fn();
+    const handleRemotePasteShortcut = jest.fn();
+    const handleRemoteControlCopyShortcut = jest.fn();
+    renderControls({
+      handleRemoteControlCopyShortcut,
+      handleRemoteCopyShortcut,
+      handleRemotePasteShortcut,
+      showTypePanel: true,
+    });
+
+    getButtonByName('Copy from remote').click();
+    getButtonByName('Paste to remote').click();
+    getButtonByName('Ctrl+C').click();
+
+    expect(handleRemoteCopyShortcut).toHaveBeenCalledTimes(1);
+    expect(handleRemotePasteShortcut).toHaveBeenCalledTimes(1);
+    expect(handleRemoteControlCopyShortcut).toHaveBeenCalledTimes(1);
+  });
+});

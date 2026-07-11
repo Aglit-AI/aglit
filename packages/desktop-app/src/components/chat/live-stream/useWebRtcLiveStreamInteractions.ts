@@ -115,7 +115,8 @@ const getMediaIntrinsicSize = (
   if (media instanceof HTMLImageElement) {
     return {
       width: media.naturalWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
-      height: media.naturalHeight || frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
+      height:
+        media.naturalHeight || frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
     };
   }
   return {
@@ -440,10 +441,6 @@ export const useWebRtcLiveStreamInteractions = ({
     () => keyPanelRows.filter(item => item.key !== 'escape'),
     [keyPanelRows]
   );
-  const forceReliableInputFallback =
-    streamType === 'desktop' &&
-    (remoteDesktopPlatform === 'windows' || remoteDesktopPlatform === 'linux');
-
   const interaction = useVisualStreamInteraction({
     sessionId: sessionId ?? '',
     agentId: agentId ?? '',
@@ -505,24 +502,6 @@ export const useWebRtcLiveStreamInteractions = ({
         }
       },
     },
-    directInputFallback: async payload => {
-      if (!sessionId) {
-        throw new Error('Missing sessionId for WebRTC input fallback');
-      }
-      const targetAgentId =
-        typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
-      await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
-        input: {
-          sessionId,
-          body: targetAgentId ? { ...payload, agentId: targetAgentId } : payload,
-        },
-        query: {
-          ...(targetAgentId ? { agentId: targetAgentId } : {}),
-          ...(workspaceId ? { workspaceId } : {}),
-        },
-      });
-    },
-    forceReliableInputFallback,
   });
   const interactionRef = useRef(interaction);
   useEffect(() => {
@@ -1053,35 +1032,36 @@ export const useWebRtcLiveStreamInteractions = ({
           : streamType === 'desktop'
             ? resolveDimension(currentFrame.captureHeight, encodedSurfaceHeight || naturalHeight)
             : encodedSurfaceHeight || naturalHeight;
-      const encodedContentRect = isLiveWebRtcVideo && streamType !== 'desktop'
-        ? {
-            left: 0,
-            top: 0,
-            width: naturalWidth,
-            height: naturalHeight,
-          }
-        : streamType === 'desktop' &&
-            sourceEncodedWidth > 0 &&
-            sourceEncodedHeight > 0 &&
-            naturalWidth > 0 &&
-            naturalHeight > 0
-          ? getContainedMediaContentRect(
-              {
-                left: 0,
-                top: 0,
-                right: naturalWidth,
-                bottom: naturalHeight,
-                width: naturalWidth,
-                height: naturalHeight,
-              },
-              { width: sourceEncodedWidth, height: sourceEncodedHeight }
-            )
-          : {
+      const encodedContentRect =
+        isLiveWebRtcVideo && streamType !== 'desktop'
+          ? {
               left: 0,
               top: 0,
-              width: encodedSurfaceWidth || naturalWidth,
-              height: encodedSurfaceHeight || naturalHeight,
-            };
+              width: naturalWidth,
+              height: naturalHeight,
+            }
+          : streamType === 'desktop' &&
+              sourceEncodedWidth > 0 &&
+              sourceEncodedHeight > 0 &&
+              naturalWidth > 0 &&
+              naturalHeight > 0
+            ? getContainedMediaContentRect(
+                {
+                  left: 0,
+                  top: 0,
+                  right: naturalWidth,
+                  bottom: naturalHeight,
+                  width: naturalWidth,
+                  height: naturalHeight,
+                },
+                { width: sourceEncodedWidth, height: sourceEncodedHeight }
+              )
+            : {
+                left: 0,
+                top: 0,
+                width: encodedSurfaceWidth || naturalWidth,
+                height: encodedSurfaceHeight || naturalHeight,
+              };
       const activeCaptureX = Math.min(
         Math.max(captureX - encodedContentRect.left, 0),
         encodedContentRect.width || sourceEncodedWidth || naturalWidth
@@ -3672,7 +3652,11 @@ export const useWebRtcLiveStreamInteractions = ({
   }, []);
 
   const syncBrowserClipboardToRemote = useCallback(async (): Promise<void> => {
-    if (!interaction.isReady || typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+    if (
+      !interaction.isReady ||
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard?.readText
+    ) {
       return;
     }
     try {
@@ -3724,10 +3708,7 @@ export const useWebRtcLiveStreamInteractions = ({
       return new Blob([text], { type: 'text/plain' });
     };
     try {
-      if (
-        typeof ClipboardItem !== 'undefined' &&
-        typeof navigator.clipboard.write === 'function'
-      ) {
+      if (typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard.write === 'function') {
         await navigator.clipboard.write([
           new ClipboardItem({
             'text/plain': rejectEmptyText(),
@@ -3802,11 +3783,8 @@ export const useWebRtcLiveStreamInteractions = ({
       const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
       const lowerKey = event.key.toLowerCase();
       const isRemoteClipboardShortcut =
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        (lowerKey === 'c' || lowerKey === 'v');
-      const isPasteShortcut =
-        isRemoteClipboardShortcut && lowerKey === 'v';
+        (event.metaKey || event.ctrlKey) && !event.altKey && (lowerKey === 'c' || lowerKey === 'v');
+      const isPasteShortcut = isRemoteClipboardShortcut && lowerKey === 'v';
       const isCopyShortcut = isRemoteClipboardShortcut && lowerKey === 'c';
       const buildRemoteModifiers = () =>
         isRemoteClipboardShortcut

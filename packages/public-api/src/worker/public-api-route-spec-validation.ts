@@ -123,7 +123,20 @@ export const validatePublicApiRouteSpecCoverage = (options: {
 };
 
 export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
-  topLevelRouteKeys: ['POST /api/demo-requests', 'POST /auth/apple/callback', 'GET /health'],
+  topLevelRouteKeys: [
+    'POST /api/demo-requests',
+    'POST /auth/apple/callback',
+    'GET /health',
+    'POST /remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions',
+    'POST /remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks',
+    'PUT /remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate',
+    'PUT /remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks/close',
+    'POST /remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish',
+    'POST /remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels',
+    'PUT /remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/close',
+    'GET /remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/agents/:agentId/viewer-source',
+    'GET /remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/agents/:agentId/orchestration',
+  ],
   serviceConfigs: [
     {
       label: 'users-root',

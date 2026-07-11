@@ -454,6 +454,7 @@ export function WebRtcLiveStreamHeaderControls({
 
   return (
     <div
+      data-testid="webrtc-live-stream-header-controls"
       className={rootDockClass}
       onPointerDownCapture={stopControlEvent}
       onPointerMoveCapture={stopControlEvent}
@@ -467,6 +468,7 @@ export function WebRtcLiveStreamHeaderControls({
       onWheelCapture={stopControlEvent}
     >
       <div
+        data-testid="webrtc-live-stream-header-control-list"
         className={
           'flex w-full max-h-[calc(100vh-2rem)] min-w-0 flex-col items-center gap-2 overflow-y-auto py-0.5 scrollbar-none'
         }

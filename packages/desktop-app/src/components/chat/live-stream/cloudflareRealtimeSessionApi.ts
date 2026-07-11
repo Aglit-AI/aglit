@@ -1,0 +1,219 @@
+import type {
+  CloudflareRealtimeDataChannel,
+  CloudflareRealtimeRole,
+  CloudflareRealtimeScope,
+  CloudflareRealtimeSessionApi,
+  CloudflareRealtimeTrack,
+  CloudflareRealtimeTracksResponse,
+} from './cloudflareRealtimeProtocol';
+
+export type CloudflareRealtimeManagedDeviceIdentity = {
+  deviceId: string;
+  keyFingerprint: string;
+};
+
+export type CloudflareRealtimeManagedDeviceTransportRequest = {
+  body: Record<string, unknown>;
+  deviceId: string;
+  keyFingerprint: string;
+  method: 'POST' | 'PUT';
+  path: string;
+};
+
+export type CloudflareRealtimeManagedDeviceTransport = (
+  request: CloudflareRealtimeManagedDeviceTransportRequest
+) => Promise<CloudflareRealtimeOrchestrationResponse>;
+
+type ScopedRequestBase = {
+  agentId: string;
+  deviceId: string;
+  role: CloudflareRealtimeRole;
+  sessionId: string;
+  workspaceId: string;
+};
+
+export type CloudflareRealtimeOrchestrationRequest = ScopedRequestBase &
+  (
+    | { action: 'create-session' }
+    | {
+        action: 'add-tracks';
+        realtimeSessionId: string;
+        sessionDescription?: RTCSessionDescriptionInit;
+        tracks: CloudflareRealtimeTrack[];
+      }
+    | {
+        action: 'renegotiate';
+        realtimeSessionId: string;
+        sessionDescription: RTCSessionDescriptionInit;
+      }
+    | {
+        action: 'establish-data-transport';
+        realtimeSessionId: string;
+        sessionDescription: RTCSessionDescriptionInit;
+      }
+    | {
+        action: 'add-data-channels';
+        dataChannels: Array<{
+          dataChannelName: string;
+          location: 'local' | 'remote';
+          sessionId?: string;
+          waitForAck?: boolean;
+        }>;
+        realtimeSessionId: string;
+      }
+  );
+
+export type CloudflareRealtimeOrchestrationResponse = {
+  dataChannels?: CloudflareRealtimeDataChannel[];
+  requiresImmediateRenegotiation?: boolean;
+  sessionDescription?: RTCSessionDescriptionInit;
+  sessionId?: string;
+  tracks?: CloudflareRealtimeTracksResponse['tracks'];
+};
+
+/**
+ * Banach supplies this from the persistent process bridge. Publisher requests must be
+ * signed there with the managed-device private key; browser cookies are not valid.
+ */
+export type CloudflareRealtimeOrchestrationInvoker = (
+  request: CloudflareRealtimeOrchestrationRequest
+) => Promise<CloudflareRealtimeOrchestrationResponse>;
+
+const encodePathPart = (value: string): string => encodeURIComponent(value);
+
+export const buildCloudflareRealtimePublicApiRequest = (
+  request: CloudflareRealtimeOrchestrationRequest
+): Pick<CloudflareRealtimeManagedDeviceTransportRequest, 'body' | 'method' | 'path'> => {
+  const scopePath = `/remote-access/api/devices/${encodePathPart(request.deviceId)}/workspaces/${encodePathPart(request.workspaceId)}/chats/${encodePathPart(request.sessionId)}/remote-desktop/realtime`;
+  if (request.action === 'create-session') {
+    return {
+      method: 'POST',
+      path: `${scopePath}/sessions`,
+      body: { agentId: request.agentId, participantRole: request.role },
+    };
+  }
+  const sessionPath = `${scopePath}/sessions/${encodePathPart(request.realtimeSessionId)}`;
+  switch (request.action) {
+    case 'add-tracks':
+      return {
+        method: 'POST',
+        path: `${sessionPath}/tracks`,
+        body: {
+          agentId: request.agentId,
+          tracks: request.tracks,
+          ...(request.sessionDescription ? { sessionDescription: request.sessionDescription } : {}),
+        },
+      };
+    case 'renegotiate':
+      return {
+        method: 'PUT',
+        path: `${sessionPath}/renegotiate`,
+        body: {
+          agentId: request.agentId,
+          sessionDescription: request.sessionDescription,
+        },
+      };
+    case 'establish-data-transport':
+      return {
+        method: 'POST',
+        path: `${sessionPath}/datachannels/establish`,
+        body: {
+          agentId: request.agentId,
+          sessionDescription: request.sessionDescription,
+        },
+      };
+    case 'add-data-channels':
+      return {
+        method: 'POST',
+        path: `${sessionPath}/datachannels`,
+        body: { agentId: request.agentId, dataChannels: request.dataChannels },
+      };
+  }
+};
+
+export const createManagedDeviceCloudflareRealtimeInvoker =
+  (options: {
+    identity: CloudflareRealtimeManagedDeviceIdentity;
+    transport: CloudflareRealtimeManagedDeviceTransport;
+  }): CloudflareRealtimeOrchestrationInvoker =>
+  async request => {
+    if (request.deviceId !== options.identity.deviceId) {
+      throw new Error('Managed-device signer scope does not match the Realtime request');
+    }
+    return options.transport({
+      ...buildCloudflareRealtimePublicApiRequest(request),
+      deviceId: options.identity.deviceId,
+      keyFingerprint: options.identity.keyFingerprint,
+    });
+  };
+
+export type CloudflareRealtimeSessionApiOptions = {
+  iceServers?: RTCIceServer[];
+  invoke: CloudflareRealtimeOrchestrationInvoker;
+  role: CloudflareRealtimeRole;
+  scope: CloudflareRealtimeScope;
+};
+
+export const createCloudflareRealtimeSessionApi = (
+  options: CloudflareRealtimeSessionApiOptions
+): CloudflareRealtimeSessionApi => {
+  const base = {
+    agentId: options.scope.agentId,
+    deviceId: options.scope.deviceId,
+    role: options.role,
+    sessionId: options.scope.sessionId,
+    workspaceId: options.scope.workspaceId,
+  };
+  return {
+    async createSession() {
+      const response = await options.invoke({ ...base, action: 'create-session' });
+      if (!response.sessionId) {
+        throw new Error('Cloudflare Realtime session bootstrap returned no sessionId');
+      }
+      return { sessionId: response.sessionId, iceServers: options.iceServers };
+    },
+    async addTracks(input) {
+      const response = await options.invoke({
+        ...base,
+        action: 'add-tracks',
+        realtimeSessionId: input.sessionId,
+        sessionDescription: input.sessionDescription,
+        tracks: input.tracks,
+      });
+      return {
+        requiresImmediateRenegotiation: response.requiresImmediateRenegotiation === true,
+        sessionDescription: response.sessionDescription,
+        tracks: response.tracks ?? [],
+      };
+    },
+    async renegotiate(input) {
+      await options.invoke({
+        ...base,
+        action: 'renegotiate',
+        realtimeSessionId: input.sessionId,
+        sessionDescription: input.sessionDescription,
+      });
+    },
+    async establishDataChannelTransport(input) {
+      const response = await options.invoke({
+        ...base,
+        action: 'establish-data-transport',
+        realtimeSessionId: input.sessionId,
+        sessionDescription: input.sessionDescription,
+      });
+      return {
+        requiresImmediateRenegotiation: response.requiresImmediateRenegotiation === true,
+        sessionDescription: response.sessionDescription,
+      };
+    },
+    async addDataChannels(input) {
+      const response = await options.invoke({
+        ...base,
+        action: 'add-data-channels',
+        realtimeSessionId: input.sessionId,
+        dataChannels: input.dataChannels,
+      });
+      return { dataChannels: response.dataChannels ?? [] };
+    },
+  };
+};
