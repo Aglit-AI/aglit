@@ -1097,6 +1097,76 @@ describe('BrowserAutomationService browser profile session modes', () => {
     ]);
   });
 
+  it('rehydrates a stale extension session onto live tabs after Chrome restarts', async () => {
+    const service = createService();
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([
+        {
+          id: 9001,
+          index: 0,
+          url: 'https://app.aglit.ai/devices/device/workspaces/workspace/chats',
+          title: 'Aglit Workspace',
+          active: true,
+          windowId: 101,
+        },
+      ]),
+    };
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '694838843',
+      browserType: 'chrome',
+      tabId: 694838919,
+      browserWindowId: 694838843,
+    });
+    service.extensionSessionsByTabId.set('694838919', 'session-1');
+    jest.spyOn(service as any, 'resolveRuntime').mockReturnValue('extension');
+
+    const pages = await service.getAllPages('session-1');
+
+    expect(pages).toEqual([
+      {
+        index: 0,
+        tabId: 9001,
+        url: 'https://app.aglit.ai/devices/device/workspaces/workspace/chats',
+        title: 'Aglit Workspace',
+        isActive: true,
+      },
+    ]);
+    expect(service.extensionSessions.get('session-1')).toEqual(
+      expect.objectContaining({ tabId: 9001, browserWindowId: 101 })
+    );
+    expect(service.extensionSessionsByTabId.has('694838919')).toBe(false);
+    expect(service.extensionSessionsByTabId.get('9001')).toBe('session-1');
+  });
+
+  it('invalidates stale extension targets instead of returning a phantom empty tab', async () => {
+    const service = createService();
+    service.chromeExtensionService = { listTabs: jest.fn().mockResolvedValue([]) };
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '694838843',
+      browserType: 'chrome',
+      tabId: 694838919,
+      browserWindowId: 694838843,
+    });
+    service.extensionSessionsByTabId.set('694838919', 'session-1');
+    service.getPageInfo = jest.fn().mockResolvedValue({ url: '', title: '' });
+    jest.spyOn(service as any, 'resolveRuntime').mockReturnValue('extension');
+
+    await expect(service.getAllPages('session-1')).resolves.toEqual([]);
+    expect(service.getPageInfo).not.toHaveBeenCalled();
+    expect(service.extensionSessions.get('session-1')).toEqual(
+      expect.objectContaining({
+        windowId: 'ext-session-1',
+        tabId: undefined,
+        browserWindowId: undefined,
+      })
+    );
+    expect(service.extensionSessionsByTabId.has('694838919')).toBe(false);
+  });
+
   it('keeps the requested chat session for concrete window ids', () => {
     const service = createService();
     const baseResolveSpy = jest

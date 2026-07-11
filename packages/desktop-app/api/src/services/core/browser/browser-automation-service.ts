@@ -831,6 +831,52 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     this.extensionSessionsByTabId.set(String(nextTabId), sessionId);
   }
 
+  private rehydrateExtensionSessionFromTabs(
+    sessionId: string,
+    tabs: Array<{ id: number; url?: string; active: boolean; windowId?: number }>
+  ): ExtensionSessionRecord | null {
+    const record = this.getExtensionSession(sessionId);
+    if (!record || record.browserType === 'safari' || tabs.length === 0) {
+      return record;
+    }
+
+    const currentTab = tabs.find(tab => tab.id === record.tabId);
+    const currentWindowStillExists =
+      typeof record.browserWindowId !== 'number' ||
+      tabs.some(tab => tab.windowId === record.browserWindowId);
+    if (currentTab && currentWindowStillExists) {
+      return record;
+    }
+
+    const scriptableTabs = tabs.filter(tab => !this.isExtensionRestrictedUrl(tab.url));
+    const replacement =
+      scriptableTabs.find(tab => tab.active === true) ??
+      scriptableTabs[0] ??
+      tabs.find(tab => tab.active === true) ??
+      tabs[0];
+    if (!replacement) {
+      return record;
+    }
+
+    this.updateExtensionSessionTab(sessionId, replacement.id, replacement.windowId);
+    return this.getExtensionSession(sessionId);
+  }
+
+  private invalidateExtensionSessionTarget(sessionId: string): void {
+    const record = this.getExtensionSession(sessionId);
+    if (!record || record.browserType === 'safari') {
+      return;
+    }
+    if (typeof record.tabId === 'number') {
+      this.extensionSessionsByTabId.delete(String(record.tabId));
+    }
+    record.tabId = undefined;
+    record.browserWindowId = undefined;
+    if (this.isNumericWindowId(record.windowId)) {
+      record.windowId = `ext-${sessionId}`;
+    }
+  }
+
   private async executeSafariBridgeCommand(
     type:
       | 'ping'
@@ -3049,7 +3095,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             ? await this.listSafariTabs()
             : await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
         if (tabs.length > 0) {
-          const extensionSession = this.getExtensionSession(sessionId);
+          const extensionSession = this.rehydrateExtensionSessionFromTabs(sessionId, tabs);
           const trackedBrowserWindowId =
             typeof extensionSession?.browserWindowId === 'number'
               ? extensionSession.browserWindowId
@@ -3071,19 +3117,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               : {}),
           }));
         }
-        try {
-          const pageInfo = await this.getPageInfo(sessionId);
-          return [
-            {
-              index: 0,
-              url: pageInfo.url ?? '',
-              title: pageInfo.title ?? 'Browser Window',
-              isActive: true,
-            },
-          ];
-        } catch {
-          return [];
-        }
+        // The extension is authoritative for Chrome tabs. An empty result after a
+        // Chrome restart means cached tab/window ids are stale; do not synthesize a
+        // phantom blank tab from the old session target.
+        this.invalidateExtensionSessionTarget(sessionId);
+        return [];
       }
       case 'playwright':
         return super.getAllPages(sessionId);

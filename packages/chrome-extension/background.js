@@ -2977,6 +2977,8 @@ async function handleDetach(message) {
   await detachDebugger(tabId);
   state.attachedTabIds.delete(tabId);
   clearDebuggerDetachTimer(tabId);
+  debuggerOperationLocks.delete(tabId);
+  debuggerActionLocks.delete(tabId);
   debuggerActiveOperationCounts.delete(tabId);
   fileInputOperationLocks.delete(tabId);
   return { ok: true, tabId };
@@ -3996,6 +3998,7 @@ chrome.debugger.onDetach.addListener(source => {
   if (source?.tabId) {
     state.attachedTabIds.delete(source.tabId);
     clearDebuggerDetachTimer(source.tabId);
+    debuggerOperationLocks.delete(source.tabId);
     debuggerActionLocks.delete(source.tabId);
     debuggerActiveOperationCounts.delete(source.tabId);
     fileInputOperationLocks.delete(source.tabId);
@@ -4127,6 +4130,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   state.networkPolicies.delete(tabId);
   state.indicatorTabIds.delete(tabId);
   state.recordingIndicatorTabIds.delete(tabId);
+  debuggerOperationLocks.delete(tabId);
   debuggerActionLocks.delete(tabId);
   debuggerActiveOperationCounts.delete(tabId);
   fileInputOperationLocks.delete(tabId);
