@@ -1,10 +1,9 @@
-import { useAuth } from '@/hooks/useAuth';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 import React from 'react';
 
-import { Bot, ListTodo, MessageSquare, Plus, SquarePen } from 'lucide-react';
+import { Bot, ListTodo, MessageSquare, Plus, SquarePen, User } from 'lucide-react';
 
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
@@ -29,41 +28,6 @@ type RemoteWorkspaceHeaderProps = {
   chatMode: 'new' | 'existing';
 };
 
-const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
-
-const readRemoteUserEmail = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const explicit = (window as Window & { __AGLIT_REMOTE_USER_EMAIL__?: unknown })
-    .__AGLIT_REMOTE_USER_EMAIL__;
-  if (typeof explicit === 'string' && explicit.trim()) {
-    return explicit.trim().toLowerCase();
-  }
-  try {
-    const stored = window.localStorage.getItem(REMOTE_USER_EMAIL_STORAGE_KEY);
-    return stored?.trim() ? stored.trim().toLowerCase() : null;
-  } catch {
-    return null;
-  }
-};
-
-const getInitials = (input: string): string => {
-  const normalized = input.trim();
-  if (!normalized) {
-    return 'A';
-  }
-  const nameParts = normalized
-    .replace(/@.*/, '')
-    .split(/[^a-z0-9]+/i)
-    .filter(Boolean);
-  const initials = nameParts
-    .slice(0, 2)
-    .map(part => part[0]?.toUpperCase() ?? '')
-    .join('');
-  return initials || normalized[0]?.toUpperCase() || 'A';
-};
-
 export function RemoteWorkspaceHeader({
   selector,
   chatsOpen,
@@ -83,7 +47,6 @@ export function RemoteWorkspaceHeader({
   todoCount = 0,
   chatMode,
 }: RemoteWorkspaceHeaderProps) {
-  const { user } = useAuth();
   const agentConfigTarget = useAgentConfigStore(state => state.target);
   const agentConfigOpen = useAgentConfigStore(state => state.isOpen);
   const openAgentConfig = useAgentConfigStore(state => state.open);
@@ -91,12 +54,6 @@ export function RemoteWorkspaceHeader({
   const openSettings = useSettingsStore(state => state.openSettings);
   const closeSettings = useSettingsStore(state => state.closeSettings);
   const showSettingsDialog = useSettingsStore(state => state.isOpen && state.defaultTab !== 'menu');
-  const remoteUserEmail = readRemoteUserEmail();
-  const accountName =
-    user && (user.firstName || user.lastName)
-      ? [user.firstName, user.lastName].filter(Boolean).join(' ')
-      : user?.email || remoteUserEmail || 'Account';
-  const initials = getInitials(accountName);
   const newChatActive = chatMode === 'new' && !tasksOpen;
 
   return (
@@ -232,7 +189,9 @@ export function RemoteWorkspaceHeader({
             aria-label="Account"
             title="Account"
           >
-            <span className="aglit-new-chat-account-avatar">{initials}</span>
+            <span className="aglit-new-chat-account-avatar">
+              <User className="h-4 w-4" aria-hidden="true" />
+            </span>
           </button>
         </div>
       </header>

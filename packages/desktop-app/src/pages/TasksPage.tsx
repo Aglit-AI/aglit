@@ -43,8 +43,8 @@ import {
   type TaskStatusBucket,
   getTaskDependencyIds,
   getTaskStatusBucket,
-  isUnfinishedTaskSummary,
   isOnDemandTaskSummary,
+  isUnfinishedTaskSummary,
 } from '../components/tasks/taskStatus';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
@@ -1268,7 +1268,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
       >
         <div className="flex items-start justify-between gap-3 border-b border-neutral-100 px-4 py-3 sm:gap-4 sm:px-6 sm:py-5">
           <div className="min-w-0">
-            <h2 id="new-task-dialog-title" className="text-lg font-semibold leading-6 sm:text-xl sm:leading-7">
+            <h2
+              id="new-task-dialog-title"
+              className="text-lg font-semibold leading-6 sm:text-xl sm:leading-7"
+            >
               New task
             </h2>
             <p className="mt-1 text-xs leading-4 text-neutral-500 sm:text-sm sm:leading-5">
@@ -1727,6 +1730,7 @@ export const TasksPage = React.memo(function TasksPage() {
     isRemoteScopedPage,
   } = useRemoteWorkspaceSelection();
   const [taskSearch, setTaskSearch] = React.useState('');
+  const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
   const [selectedWeekStartMs, setSelectedWeekStartMs] = React.useState(currentWeekStartMs);
   const [userSelectedWeek, setUserSelectedWeek] = React.useState(false);
@@ -2728,7 +2732,8 @@ export const TasksPage = React.memo(function TasksPage() {
       const normalizedWorkspaceId =
         typeof workspaceId === 'string' && workspaceId.trim().length > 0
           ? workspaceId.trim()
-          : selectedHeaderWorkspaceId && selectedHeaderWorkspaceId.trim().toLowerCase() !== 'default'
+          : selectedHeaderWorkspaceId &&
+              selectedHeaderWorkspaceId.trim().toLowerCase() !== 'default'
             ? selectedHeaderWorkspaceId
             : null;
       const nextPrimaryAssistantId = getHeaderWorkspacePrimaryAssistantId(normalizedWorkspaceId);
@@ -2743,7 +2748,12 @@ export const TasksPage = React.memo(function TasksPage() {
       });
       setCurrentView('tasks');
     },
-    [getHeaderWorkspacePrimaryAssistantId, pushRemoteRoute, selectedHeaderWorkspaceId, setCurrentView]
+    [
+      getHeaderWorkspacePrimaryAssistantId,
+      pushRemoteRoute,
+      selectedHeaderWorkspaceId,
+      setCurrentView,
+    ]
   );
   const headerSelector = (
     <RemoteWorkspaceDeviceSelector
@@ -2843,8 +2853,10 @@ export const TasksPage = React.memo(function TasksPage() {
         />
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
-            <div className="min-w-0 flex-1">
-              <h1 className="text-[22px] font-semibold leading-7 text-neutral-950 sm:text-[28px] sm:leading-8">Tasks</h1>
+            <div className="hidden min-w-0 flex-1 sm:block">
+              <h1 className="text-[22px] font-semibold leading-7 text-neutral-950 sm:text-[28px] sm:leading-8">
+                Tasks
+              </h1>
               <p className="mt-1 line-clamp-2 text-[13px] font-medium leading-5 text-slate-700 sm:text-[15px] sm:leading-6">
                 Track work across {tasksAgentName}. Manage recurring work, scheduled work, and ad
                 hoc work.
@@ -2879,7 +2891,25 @@ export const TasksPage = React.memo(function TasksPage() {
               <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium text-slate-500 sm:flex-none sm:px-2 sm:text-sm">
                 {formatWeekRange(selectedWeekStartMs)}
               </span>
-              <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 sm:order-none sm:h-10 sm:w-auto sm:min-w-[220px]">
+              <button
+                type="button"
+                onClick={() => setMobileTaskSearchOpen(open => !open)}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition sm:hidden ${
+                  mobileTaskSearchOpen || taskSearch
+                    ? 'border-neutral-950 bg-neutral-950 text-white'
+                    : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
+                }`}
+                aria-label={mobileTaskSearchOpen ? 'Close task search' : 'Search tasks'}
+                aria-expanded={mobileTaskSearchOpen}
+                title={mobileTaskSearchOpen ? 'Close task search' : 'Search tasks'}
+              >
+                {mobileTaskSearchOpen ? (
+                  <X className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Search className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+              <label className="hidden h-10 min-w-[220px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 sm:inline-flex">
                 <Search className="h-4 w-4 text-neutral-500" aria-hidden="true" />
                 <input
                   value={taskSearch}
@@ -2889,6 +2919,19 @@ export const TasksPage = React.memo(function TasksPage() {
                   aria-label="Search tasks"
                 />
               </label>
+              {mobileTaskSearchOpen ? (
+                <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 sm:hidden">
+                  <Search className="h-4 w-4 shrink-0 text-neutral-500" aria-hidden="true" />
+                  <input
+                    value={taskSearch}
+                    onChange={event => setTaskSearch(event.target.value)}
+                    placeholder="Search tasks"
+                    className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-neutral-400"
+                    aria-label="Search tasks"
+                    autoFocus
+                  />
+                </label>
+              ) : null}
               <div className="relative">
                 <button
                   type="button"
@@ -2902,7 +2945,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   aria-label="Filter tasks"
                 >
                   <Filter className="h-4 w-4" />
-                  <span>Filter</span>
+                  <span className="hidden sm:inline">Filter</span>
                   {activeTaskFilterCount > 0 ? (
                     <span
                       className={`rounded-full px-1.5 py-0.5 text-[10px] ${

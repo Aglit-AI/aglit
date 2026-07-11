@@ -16,6 +16,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
+import {
+  resolveBrowserHostedStartupPath,
+  resolveInitialLocalView,
+} from './config/app-startup-paths';
 import { readMetaContent } from './config/api-auth-storage';
 import { isRemoteBrowserRoutePath, isRemoteDevHostLocation } from './config/remote-route-paths';
 import { clearRemoteRuntimeWindowState, isRemoteRuntimeScoped } from './config/remote-runtime';
@@ -23,7 +27,6 @@ import { clearRemoteRuntimeWindowState, isRemoteRuntimeScoped } from './config/r
 import i18n from './i18n';
 import './index.css';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
-import type { View } from './stores/pageStore';
 import { useThemeStore } from './stores/themeStore';
 
 if (typeof window !== 'undefined') {
@@ -105,32 +108,19 @@ if (!isRemotePageMode && !shouldTreatAsRemoteChat && !isTwoFactorMode) {
     }
   }
 }
-const resolveInitialLocalView = (pathname: string): View | undefined => {
-  switch (pathname) {
-    case '/home':
-      return 'home';
-    case '/aglits':
-      return 'aglits';
-    case '/tasks':
-      return 'tasks';
-    case '/skills':
-      return 'skills';
-    case '/devices':
-      return 'devices';
-    case '/apps':
-      return 'apps';
-    case '/browser':
-      return 'browser';
-    case '/containers':
-      return 'container';
-    case '/chat':
-      return 'chat';
-    case '/settings':
-      return 'settings';
-    default:
-      return undefined;
-  }
-};
+const effectiveStartupPathname =
+  typeof window === 'undefined'
+    ? startupPathname
+    : resolveBrowserHostedStartupPath({
+        hostname: window.location.hostname || '',
+        pathname: startupPathname,
+        isRemotePageMode,
+        isTwoFactorMode,
+      });
+
+if (typeof window !== 'undefined' && effectiveStartupPathname !== startupPathname) {
+  window.history.replaceState(window.history.state, '', effectiveStartupPathname);
+}
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
 const MIN_STARTUP_SCREEN_MS = isRemotePageMode ? 0 : 5000;
@@ -247,7 +237,7 @@ root.render(
     ) : (
       <>
         <WakeWordSummonListener />
-        <App initialView={resolveInitialLocalView(startupPathname)} />
+        <App initialView={resolveInitialLocalView(effectiveStartupPathname)} />
       </>
     )}
     {/* Temporarily disabled ReactQueryDevtools to prevent forced display */}

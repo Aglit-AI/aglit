@@ -592,6 +592,7 @@ export function ChatAttachmentControls({
             disabled={isSending || isStreaming}
             className={attachmentButtonClasses}
             type="button"
+            data-chat-attachment-trigger="true"
             aria-label={t('chat.attachContent')}
             title={t('chat.attachContent')}
           >

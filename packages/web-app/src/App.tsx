@@ -7,6 +7,7 @@ import { isLocalWebAppHost, isLocalWebDevHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
 import { useTypedTranslation } from './i18n';
 import { HomePage } from './pages/HomePage';
+import { resolveAppHostUnknownRouteRecoveryPath } from './utils/appRouteRecovery';
 import { initAnalytics, trackPageView } from './utils/analytics';
 import {
   buildAlternateLanguageLinks,
@@ -204,6 +205,20 @@ const isAppHost = (): boolean => {
   const { hostname } = window.location;
   return isLocalWebAppHost(hostname);
 };
+
+function UnknownRouteRecovery() {
+  if (typeof window !== 'undefined') {
+    const recoveryPath = resolveAppHostUnknownRouteRecoveryPath(
+      window.location.hostname,
+      window.location.pathname || '/'
+    );
+    if (recoveryPath) {
+      return <HardDocumentRedirect to={`${recoveryPath}${window.location.search}${window.location.hash}`} />;
+    }
+  }
+
+  return <HomePage />;
+}
 
 function AnalyticsListener() {
   const location = useLocation();
@@ -485,6 +500,7 @@ function App() {
             />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />
             <Route path="/terms" element={<TermsOfServicePage />} />
+            <Route path="*" element={<UnknownRouteRecovery />} />
           </Routes>
         </Suspense>
         <CookieConsentBanner />

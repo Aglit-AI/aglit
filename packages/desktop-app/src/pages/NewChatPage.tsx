@@ -45,10 +45,7 @@ import { type Task as UITask, useRunTask, useTasks, useUpdateTask } from '@/hook
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from '@/hooks/useWorkspaceBranding';
 import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
-import {
-  MYRA_PERSONALIZATION_AGENT_ID,
-  ensurePersonalizationRefreshTask,
-} from '@/personalization/personalization-tasks';
+import { MYRA_PERSONALIZATION_AGENT_ID } from '@/personalization/personalization-tasks';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import {
   createReferencesBySlug,
@@ -2338,8 +2335,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [isRemoteScopedRoute]);
   const hasCurrentMobileRemoteAuthMaterial = React.useMemo(
-    () =>
-      isRemoteScopedRoute && detectMobileEmbed() && hasMobileRemoteAuthMaterial(routeDeviceId),
+    () => isRemoteScopedRoute && detectMobileEmbed() && hasMobileRemoteAuthMaterial(routeDeviceId),
     [isRemoteScopedRoute, mobileBridgeRuntimeVersion, routeDeviceId]
   );
   const remoteScopedDesktopStreamAuthReady =
@@ -4546,15 +4542,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   React.useEffect(() => {
     refreshRandomSuggestionsRef.current = refreshRandomSuggestions;
   }, [refreshRandomSuggestions]);
-
-  React.useEffect(() => {
-    if (isRemoteScopedLocation() || !isDefaultSelectedWorkspace) {
-      return;
-    }
-    void ensurePersonalizationRefreshTask({ agentId: ROOT_AGENT_ID }).catch(error => {
-      console.error('[NewChatPage] Failed to ensure personalization refresh task:', error);
-    });
-  }, [isDefaultSelectedWorkspace]);
 
   React.useEffect(() => {
     let cancelled = false;

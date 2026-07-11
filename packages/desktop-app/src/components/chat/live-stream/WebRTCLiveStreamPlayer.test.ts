@@ -3,20 +3,23 @@ import { shouldUseEmbeddedDesktopFullscreenActivation } from './embeddedDesktopS
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 import { shouldShowWebRtcFallbackFrame } from './webRtcLiveStreamRenderState';
 import { shouldRenderLocalCursorOverlay } from './localCursorOverlay';
+import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
 import {
   resolveContainedDesktopSurfaceSize,
+  resolveContainedDesktopVideoGeometry,
   resolveStableDesktopSurfaceAspectRatio,
 } from './webRtcDesktopSurfaceSizing';
 
 describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
   const portraitPhone = { width: 390, height: 844 };
 
-  it.each(['desktop', 'app', 'browser'] as const)(
-    'uses the landscape layout for full-screen %s streams on narrow portrait viewports',
+  it.each(['app', 'browser'] as const)(
+    'uses the landscape layout for full-screen %s streams on narrow portrait web viewports',
     streamType => {
       expect(
         shouldUseTinyLandscapeVisualStreamLayout({
           suppressInternalLandscapeRotation: false,
+          mobileClient: false,
           isFullscreenLike: true,
           isPreview: false,
           streamType,
@@ -26,12 +29,26 @@ describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
     }
   );
 
+  it('preserves the decoded desktop orientation in a narrow portrait viewport', () => {
+    expect(
+      shouldUseTinyLandscapeVisualStreamLayout({
+        suppressInternalLandscapeRotation: false,
+        mobileClient: false,
+        isFullscreenLike: true,
+        isPreview: false,
+        streamType: 'desktop',
+        viewportSize: portraitPhone,
+      })
+    ).toBe(false);
+  });
+
   it.each(['desktop', 'app', 'browser'] as const)(
     'does not rotate non-expanded %s streams on narrow portrait viewports',
     streamType => {
       expect(
         shouldUseTinyLandscapeVisualStreamLayout({
           suppressInternalLandscapeRotation: false,
+          mobileClient: false,
           isFullscreenLike: false,
           isPreview: false,
           streamType,
@@ -45,12 +62,46 @@ describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
     expect(
       shouldUseTinyLandscapeVisualStreamLayout({
         suppressInternalLandscapeRotation: false,
+        mobileClient: false,
         isFullscreenLike: true,
         isPreview: true,
         streamType: 'app',
         viewportSize: portraitPhone,
       })
     ).toBe(false);
+  });
+
+  it('does not rotate expanded streams inside the mobile WebView', () => {
+    expect(
+      shouldUseTinyLandscapeVisualStreamLayout({
+        suppressInternalLandscapeRotation: false,
+        mobileClient: true,
+        isFullscreenLike: true,
+        isPreview: false,
+        streamType: 'desktop',
+        viewportSize: portraitPhone,
+      })
+    ).toBe(false);
+  });
+});
+
+describe('resolveTinyLandscapeContentGeometry', () => {
+  it('fills the portrait viewport after reserving only the fixed action rail', () => {
+    expect(resolveTinyLandscapeContentGeometry({ width: 393, height: 852 }, 92)).toEqual({
+      width: 852,
+      height: 301,
+      left: 150.5,
+      top: 426,
+    });
+  });
+
+  it('uses the full viewport when no action rail is present', () => {
+    expect(resolveTinyLandscapeContentGeometry({ width: 393, height: 852 }, 0)).toEqual({
+      width: 852,
+      height: 393,
+      left: 196.5,
+      top: 426,
+    });
   });
 });
 
@@ -124,6 +175,45 @@ describe('resolveContainedDesktopSurfaceSize', () => {
     expect(resolveContainedDesktopSurfaceSize('1440 / 900', { width: 800, height: 800 })).toEqual({
       width: 800,
       height: 500,
+    });
+  });
+});
+
+describe('resolveContainedDesktopVideoGeometry', () => {
+  it('maximizes a landscape desktop frame in a narrow inline viewport without cropping', () => {
+    expect(
+      resolveContainedDesktopVideoGeometry(
+        { width: 1600, height: 1000 },
+        { width: 390, height: 622 }
+      )
+    ).toEqual({
+      intrinsicSize: { width: 1600, height: 1000 },
+      renderedBox: { left: 0, top: 189, width: 390, height: 244 },
+    });
+  });
+
+  it('normalizes quarter-turned intrinsic video dimensions before containment', () => {
+    expect(
+      resolveContainedDesktopVideoGeometry(
+        { width: 1000, height: 1600 },
+        { width: 390, height: 622 },
+        90
+      )
+    ).toEqual({
+      intrinsicSize: { width: 1600, height: 1000 },
+      renderedBox: { left: 0, top: 189, width: 390, height: 244 },
+    });
+  });
+
+  it('reserves the fixed rail and maximizes fullscreen landscape video', () => {
+    expect(
+      resolveContainedDesktopVideoGeometry(
+        { width: 1600, height: 1000 },
+        { width: 760, height: 393 }
+      )
+    ).toEqual({
+      intrinsicSize: { width: 1600, height: 1000 },
+      renderedBox: { left: 65.5, top: 0, width: 629, height: 393 },
     });
   });
 });
@@ -207,23 +297,18 @@ describe('shouldRenderLocalCursorOverlay', () => {
   };
 
   it('does not render host cursors in the local overlay', () => {
-    expect(
-      shouldRenderLocalCursorOverlay({ ...baseCursor, source: 'host' }, true)
-    ).toBe(false);
+    expect(shouldRenderLocalCursorOverlay({ ...baseCursor, source: 'host' }, true)).toBe(false);
   });
 
   it('suppresses passive text cursors over desktop streams', () => {
-    expect(
-      shouldRenderLocalCursorOverlay({ ...baseCursor, cursorShape: 'text' }, true)
-    ).toBe(false);
+    expect(shouldRenderLocalCursorOverlay({ ...baseCursor, cursorShape: 'text' }, true)).toBe(
+      false
+    );
   });
 
   it('keeps an active pressed text cursor visible during direct interaction', () => {
     expect(
-      shouldRenderLocalCursorOverlay(
-        { ...baseCursor, cursorShape: 'text', pressed: true },
-        true
-      )
+      shouldRenderLocalCursorOverlay({ ...baseCursor, cursorShape: 'text', pressed: true }, true)
     ).toBe(true);
   });
 });

@@ -1,0 +1,25 @@
+const isLoopbackWebHostname = (hostname: string): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '0.0.0.0' ||
+    normalized === '::1' ||
+    normalized.endsWith('.localhost')
+  );
+};
+
+const isAppLikeWebHostname = (hostname: string): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  return normalized === 'app.aglit.ai' || normalized.startsWith('app.') || isLoopbackWebHostname(normalized);
+};
+
+export const resolveAppHostUnknownRouteRecoveryPath = (
+  hostname: string,
+  pathname: string
+): string | null => {
+  if (!isAppLikeWebHostname(hostname)) {
+    return null;
+  }
+  return pathname === '/' ? null : '/';
+};

@@ -1,8 +1,6 @@
-import { getRuntimeAPI } from '@/api/runtime-api';
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { getRemoteDeviceId, getRemoteWorkspaceIdFromLocation } from '@/config/api';
+import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
 import { useTypedTranslation } from '@/i18n';
-import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 
 import {
   type KeyboardEvent,
@@ -22,19 +20,19 @@ import {
 } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { Loader2, Maximize, Minimize } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { shouldUseEmbeddedDesktopFullscreenActivation } from './embeddedDesktopStreamActivation';
-import { shouldRenderLocalCursorOverlay } from './localCursorOverlay';
 import type { LiveStreamWindowVariant } from './live-stream-props';
+import { shouldRenderLocalCursorOverlay } from './localCursorOverlay';
+import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
 import {
-  resolveContainedDesktopSurfaceSize,
+  resolveContainedDesktopVideoGeometry,
   resolveStableDesktopSurfaceAspectRatio,
 } from './webRtcDesktopSurfaceSizing';
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
@@ -290,93 +288,6 @@ const isMediaReloadAbortError = (error: unknown): boolean => {
   );
 };
 
-const WEBRTC_HOST_STATUS_POLL_INTERVAL_MS = 15_000;
-const DESKTOP_STREAM_CONNECTION_RECENT_MS = 35_000;
-
-type WebRtcHostActiveSession = {
-  sessionId?: string;
-  chatSessionId?: string;
-  streamId?: string;
-  agentId?: string;
-  updatedAt?: number;
-  discoveryUpdatedAt?: number;
-  viewerLastSeenAt?: number;
-  hostLastSeenAt?: number;
-  hasAnswer?: boolean;
-  target?: {
-    streamType?: string;
-    windowId?: string;
-    displayId?: number;
-  };
-};
-
-const getDesktopStreamConnectionCount = (
-  activeSessions: unknown,
-  streamType: VisualStreamType,
-  streamIdentity: {
-    sessionId?: string;
-    streamId?: string;
-    agentId?: string | null;
-    displayId?: number;
-  }
-): number => {
-  if (streamType !== 'desktop' || !Array.isArray(activeSessions)) {
-    return 0;
-  }
-  const now = Date.now();
-  const chatSessionId = streamIdentity.sessionId ?? '';
-  const streamId = streamIdentity.streamId ?? '';
-  const agentId =
-    typeof streamIdentity.agentId === 'string' && streamIdentity.agentId.trim().length > 0
-      ? streamIdentity.agentId.trim()
-      : null;
-  const currentDisplayId = streamIdentity.displayId ?? null;
-
-  return activeSessions.filter((candidate): candidate is WebRtcHostActiveSession => {
-    if (!candidate || typeof candidate !== 'object') {
-      return false;
-    }
-    const session = candidate as WebRtcHostActiveSession;
-    if (!session.hasAnswer) {
-      return false;
-    }
-    const viewerLastSeenAt =
-      typeof session.viewerLastSeenAt === 'number' ? session.viewerLastSeenAt : null;
-    if (viewerLastSeenAt === null || now - viewerLastSeenAt > DESKTOP_STREAM_CONNECTION_RECENT_MS) {
-      return false;
-    }
-    const updatedAt =
-      typeof session.updatedAt === 'number'
-        ? session.updatedAt
-        : typeof session.discoveryUpdatedAt === 'number'
-          ? session.discoveryUpdatedAt
-          : null;
-    if (updatedAt !== null && now - updatedAt > DESKTOP_STREAM_CONNECTION_RECENT_MS) {
-      return false;
-    }
-    if (session.target?.streamType && session.target.streamType !== 'desktop') {
-      return false;
-    }
-    if (agentId && session.agentId && session.agentId !== agentId) {
-      return false;
-    }
-    if (chatSessionId && session.chatSessionId && session.chatSessionId !== chatSessionId) {
-      return false;
-    }
-    if (streamId && session.streamId && session.streamId !== streamId) {
-      return false;
-    }
-    if (
-      currentDisplayId !== null &&
-      typeof session.target?.displayId === 'number' &&
-      session.target.displayId !== currentDisplayId
-    ) {
-      return false;
-    }
-    return true;
-  }).length;
-};
-
 export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   variant = 'full',
   showControls = true,
@@ -450,12 +361,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     localCursorOverlay,
     isInteractive
   );
-  const streamSessionId = stream.sessionId;
-  const streamStreamId = stream.streamId;
-  const streamDisplayId =
-    typeof (stream as LiveStream & { displayId?: unknown }).displayId === 'number'
-      ? (stream as LiveStream & { displayId?: number }).displayId
-      : undefined;
   const [hasRenderableVideo, setHasRenderableVideo] = useState(false);
   const [renderSurfaceSize, setRenderSurfaceSize] = useState<{
     width: number;
@@ -468,7 +373,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number } | null>(() =>
     typeof window === 'undefined' ? null : { width: window.innerWidth, height: window.innerHeight }
   );
-  const [desktopStreamPeerCount, setDesktopStreamPeerCount] = useState(0);
+  const desktopStreamPeerCount = 0;
   const [webRtcVideoElement, setWebRtcVideoElement] = useState<HTMLVideoElement | null>(null);
   const playerRootRef = useRef<HTMLDivElement | null>(null);
   const surfaceViewportRef = useRef<HTMLDivElement | null>(null);
@@ -604,74 +509,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || streamType !== 'desktop' || isPreview) {
-      setDesktopStreamPeerCount(0);
-      return;
-    }
-
-    let disposed = false;
-    let timerId: number | null = null;
-
-    const pollHostStatus = async () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        setDesktopStreamPeerCount(0);
-        timerId = window.setTimeout(pollHostStatus, WEBRTC_HOST_STATUS_POLL_INTERVAL_MS);
-        return;
-      }
-      try {
-        const scopedAgentId = useRemoteScopeStore.getState().activeContext?.resolvedAgentId;
-        const targetAgentId =
-          typeof stream.agentId === 'string' && stream.agentId.trim().length > 0
-            ? stream.agentId.trim()
-            : typeof scopedAgentId === 'string' && scopedAgentId.trim().length > 0
-              ? scopedAgentId.trim()
-              : null;
-        const targetWorkspaceId = getRemoteWorkspaceIdFromLocation();
-        const targetDeviceId = getRemoteDeviceId();
-        const body = await getRuntimeAPI().requestEndpoint(
-          RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_HOST_STATUS,
-          {
-            input: {},
-            query: {
-              ...(targetAgentId ? { agentId: targetAgentId } : {}),
-              ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
-              ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
-            },
-          }
-        );
-        if (disposed) {
-          return;
-        }
-        const activeSessions = (body as { activeSessions?: unknown })?.activeSessions;
-        setDesktopStreamPeerCount(
-          getDesktopStreamConnectionCount(activeSessions, streamType, {
-            sessionId: streamSessionId,
-            streamId: streamStreamId,
-            agentId: targetAgentId,
-            displayId: streamDisplayId,
-          })
-        );
-      } catch {
-        if (!disposed) {
-          setDesktopStreamPeerCount(0);
-        }
-      } finally {
-        if (!disposed) {
-          timerId = window.setTimeout(pollHostStatus, WEBRTC_HOST_STATUS_POLL_INTERVAL_MS);
-        }
-      }
-    };
-
-    void pollHostStatus();
-    return () => {
-      disposed = true;
-      if (timerId !== null) {
-        window.clearTimeout(timerId);
-      }
-    };
-  }, [isPreview, stream.agentId, streamDisplayId, streamSessionId, streamStreamId, streamType]);
-
-  useEffect(() => {
     if (typeof ResizeObserver === 'undefined') {
       return;
     }
@@ -754,12 +591,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   }, [stream, stream.frames, streamType]);
 
   const shouldUseMetadataSurfaceBeforeVideo =
-    !mobileClient &&
-    streamType === 'desktop' &&
-    renderSurfaceSize == null &&
-    metadataSurfaceSize != null;
+    streamType === 'desktop' && renderSurfaceSize == null && metadataSurfaceSize != null;
   const shouldRenderInMetadataAspect =
-    !mobileClient &&
     streamType === 'desktop' &&
     !hasRenderableVideo &&
     aspectRatioMismatch(renderSurfaceSize, metadataSurfaceSize);
@@ -1088,7 +921,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   });
 
   const renderSurfaceAspectRatio =
-    !mobileClient &&
     effectiveRenderSurfaceSize &&
     effectiveRenderSurfaceSize.width > 0 &&
     effectiveRenderSurfaceSize.height > 0
@@ -1098,15 +930,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     useStableDesktopMediaSurface && renderSurfaceAspectRatio
       ? resolveStableDesktopSurfaceAspectRatio(renderSurfaceAspectRatio, effectiveRenderSurfaceSize)
       : undefined;
-  const stableDesktopSurfaceContainedSize =
-    useStableDesktopMediaSurface && stableDesktopSurfaceAspectRatio
-      ? resolveContainedDesktopSurfaceSize(stableDesktopSurfaceAspectRatio, surfaceViewportSize)
+  const stableDesktopSurfaceGeometry =
+    useStableDesktopMediaSurface && stableDesktopSurfaceAspectRatio && effectiveRenderSurfaceSize
+      ? resolveContainedDesktopVideoGeometry(effectiveRenderSurfaceSize, surfaceViewportSize)
       : null;
+  const stableDesktopSurfaceContainedSize = stableDesktopSurfaceGeometry?.renderedBox ?? null;
   const isFullscreenLike = isFullscreen || isFullscreenOverride;
   const isMobileDesktopStreamSurface = mobileClient && streamType === 'desktop' && !isPreview;
   const shouldUseFullBleedDesktopSurface = fullBleed && streamType === 'desktop' && !isPreview;
   const shouldUseTinyLandscapeStreamLayout = shouldUseTinyLandscapeVisualStreamLayout({
     suppressInternalLandscapeRotation,
+    mobileClient,
     isFullscreenLike,
     isPreview,
     streamType,
@@ -1121,14 +955,25 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     streamType,
     viewportSize,
   });
+  const fullscreenActionRailWidth = floatingRightContent ? 92 : 0;
+  const fullscreenMediaViewportStyle = isFullscreenLike
+    ? {
+        height: '100dvh',
+        minHeight: '100dvh',
+        width: `calc(100dvw - ${fullscreenActionRailWidth}px)`,
+      }
+    : null;
+  const tinyLandscapeContentGeometry = viewportSize
+    ? resolveTinyLandscapeContentGeometry(viewportSize, fullscreenActionRailWidth)
+    : null;
   const tinyLandscapeContentStyle =
-    shouldUseTinyLandscapeStreamLayout && viewportSize
+    shouldUseTinyLandscapeStreamLayout && tinyLandscapeContentGeometry
       ? {
           position: 'absolute' as const,
-          width: `${viewportSize.height}px`,
-          height: `${viewportSize.width}px`,
-          left: '50%',
-          top: '50%',
+          width: `${tinyLandscapeContentGeometry.width}px`,
+          height: `${tinyLandscapeContentGeometry.height}px`,
+          left: `${tinyLandscapeContentGeometry.left}px`,
+          top: `${tinyLandscapeContentGeometry.top}px`,
           transform: 'translate(-50%, -50%) rotate(90deg)',
           transformOrigin: 'center center',
         }
@@ -1137,11 +982,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     (suppressStatusOverlay && hasRenderableVideo) ||
     (mobileClient && hasRenderableVideo && Boolean(fallbackFramePath || webRtcRemoteStream));
   const showStatusOverlay =
-    !effectiveSuppressStatusOverlay &&
-    !isPreview &&
-    shouldShowStatusOverlay &&
-    (Boolean(webRtcUnavailableMessage) ||
-      (!prefersConnectedVideoSurface && !hasConnectedRemoteVideoTrack));
+    !effectiveSuppressStatusOverlay && !isPreview && shouldShowStatusOverlay;
   const connectingStatusText =
     streamType === 'desktop'
       ? 'Connecting to interactive desktop...'
@@ -1241,7 +1082,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           {controlsContent ? (
             <div
               data-dock-action="true"
-              className="pointer-events-none absolute right-3 top-[9rem] z-[80] w-[5.75rem] rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
+              data-testid="webrtc-live-stream-action-rail"
+              data-aglit-fixed-action-rail="true"
+              className="pointer-events-none fixed right-3 top-[9rem] z-[80] w-[5.75rem] rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
               onPointerDown={stopControlEvent}
               onPointerUp={stopControlEvent}
               onClick={stopControlEvent}
@@ -1282,7 +1125,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           <div
             data-dock-action="true"
             data-testid="webrtc-live-stream-action-rail"
-            className={`pointer-events-none absolute z-[70] touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`}
+            data-aglit-fixed-action-rail="true"
+            className={`pointer-events-none z-[70] touch-none max-h-[calc(100%-4.5rem)] ${
+              isFullscreenLike ? 'fixed' : 'absolute'
+            } ${dockPositionClassName}`}
             onPointerDown={stopControlEvent}
             onPointerUp={stopControlEvent}
             onClick={stopControlEvent}
@@ -1444,6 +1290,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       data-testid="webrtc-live-stream-player"
       data-aglit-stream-type={streamType}
       data-aglit-stream-fullscreen={isFullscreenLike ? 'true' : undefined}
+      data-aglit-fixed-action-rail={floatingRightContent ? 'true' : undefined}
       data-aglit-stream-full-bleed={
         shouldUseEmbeddedDesktopFullscreenMode ||
         shouldUseMobileDesktopFullBleed ||
@@ -1479,11 +1326,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       }}
     >
       {floatingDesktopControls}
-      {!mobileClient && !isPreview && !floatingDesktopControls && (
+      {!isPreview && !floatingDesktopControls && (
         <button
           type="button"
           onPointerUp={handleFullscreenButtonEvent}
           onClick={handleFullscreenButtonEvent}
+          data-testid="webrtc-live-stream-expand-button"
           className="absolute top-2 right-2 z-[60] flex h-7 w-7 items-center justify-center rounded bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-1 focus:ring-white/50"
           title={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
           aria-label={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
@@ -1508,7 +1356,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 : 'min-h-[420px] flex-1'
         } ${isInteractive ? 'cursor-none' : 'cursor-default'} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-transparent outline-none`}
         style={{
-          ...(isFullscreenLike ? { height: '100dvh', minHeight: '100dvh', width: '100dvw' } : {}),
+          ...(fullscreenMediaViewportStyle ?? {}),
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
           ...(isInteractive
             ? {
@@ -1523,7 +1371,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             : {}),
           ...(tinyLandscapeContentStyle ?? {}),
           ...(shouldUseTinyLandscapeStreamLayout ? { zIndex: 0 } : {}),
-          ...(!isInteractive ? { cursor: nativeCursor ?? 'default' } : {}),
+          cursor: shouldRenderSyntheticCursorOverlay ? 'none' : (nativeCursor ?? 'default'),
         }}
         onClick={onClick}
         onClickCapture={handleInteractiveClickCapture}
@@ -1638,7 +1486,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             } ${streamSurfaceRadiusClass}`}
             style={{
               ...(isInteractive ? { touchAction: 'none' as const } : null),
-              ...(!isInteractive ? { cursor: nativeCursor ?? 'default' } : {}),
+              cursor: shouldRenderSyntheticCursorOverlay ? 'none' : (nativeCursor ?? 'default'),
               ...(useStableDesktopMediaSurface
                 ? stableDesktopSurfaceStyle
                 : mobileClient
