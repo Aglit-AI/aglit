@@ -60,7 +60,7 @@ TARGET_APP="/Applications/Aglit AI.app"
 DEPLOY_ROOT="/Applications/.aglit-deploys"
 SMOKE_WAIT_SECONDS=90
 SIGN_STAGED_APP=1
-SIGN_IDENTITY="-"
+SIGN_IDENTITY="${AGLIT_MANAGED_MAC_SIGN_IDENTITY:-Developer ID Application: Aglit AI, Inc. (8DVJD3J343)}"
 REMOTE_PORT="49118"
 TAILSCALE_HOST=""
 HOST_LOCAL_MODE=0
@@ -74,6 +74,12 @@ GUEST_METADATA_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_GUEST_METADATA_TIMEOUT_SECON
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
 CAPTURE_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1440x900px}"
+MANAGED_MACOS_TCC_SCRIPT_PATH="$ROOT_DIR/scripts/deploy/managed-macos-tcc.py"
+if [[ ! -f "$MANAGED_MACOS_TCC_SCRIPT_PATH" ]]; then
+  echo "Managed macOS TCC repair script not found: $MANAGED_MACOS_TCC_SCRIPT_PATH" >&2
+  exit 1
+fi
+MANAGED_MACOS_TCC_SCRIPT_B64="$(base64 < "$MANAGED_MACOS_TCC_SCRIPT_PATH" | tr -d '\n')"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -137,6 +143,11 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" && "$SIGN_STAGED_APP" != "1" ]]; then
+  echo "Managed macOS runtime-only deploys must re-sign the staged bundle for stable TCC identity." >&2
+  exit 2
+fi
 
 if [[ -z "$HOST_ID" && -z "$TARGET_DEVICE_ID" ]]; then
   echo "Either --host-id or --device-id is required" >&2
@@ -428,7 +439,8 @@ install_host_ios_bridge_for_guest_targets() {
   local installer="$source_dir/install-host-ios-device-bridge.js"
   local bridge="$source_dir/host-ios-device-bridge.js"
   local watchdog="$source_dir/host-ios-device-watchdog.js"
-  if [[ ! -f "$installer" || ! -f "$bridge" || ! -f "$watchdog" ]]; then
+  local reliability="$source_dir/iphone-bridge-reliability.js"
+  if [[ ! -f "$installer" || ! -f "$bridge" || ! -f "$watchdog" || ! -f "$reliability" ]]; then
     echo "Host iOS bridge source files are missing under $source_dir" >&2
     exit 1
   fi
@@ -488,7 +500,7 @@ if (missing.length > 0) {
   remote_bridge_stage_q="$(shell_quote "$remote_bridge_stage")"
   guest_ios_devices_json_q="$(shell_quote "$GUEST_IOS_DEVICES_JSON")"
   run_host_shell "rm -rf $remote_bridge_stage_q && mkdir -p $remote_bridge_stage_q" >/dev/null
-  "${RSYNC_BASE_CMD[@]}" -a "$installer" "$bridge" "$watchdog" "${TAILSCALE_HOST}:$(printf '%q' "$remote_bridge_stage")/"
+  "${RSYNC_BASE_CMD[@]}" -a "$installer" "$bridge" "$watchdog" "$reliability" "${TAILSCALE_HOST}:$(printf '%q' "$remote_bridge_stage")/"
   run_host_shell "
 set -e
 cd $remote_bridge_stage_q
@@ -895,32 +907,17 @@ else
           rmdir \"\$incoming_dir/node_modules/@openai\" 2>/dev/null || true
           rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
         fi
-        workspace_delta_dir=\"\"
-        for candidate_dir in \"\$incoming_dir\"/__aglit_bundled_workspaces*; do
-          [ -d \"\$candidate_dir\" ] || continue
-          workspace_delta_dir=\"\$candidate_dir\"
-          break
-        done
+        workspace_delta_dir=\$(find \"\$incoming_dir\" -maxdepth 1 -type d -name '__aglit_bundled_workspaces*' -print -quit)
         if [ -n \"\$workspace_delta_dir\" ]; then
           rm -rf \"\$target_resources/workspaces\"
           mv \"\$workspace_delta_dir\" \"\$target_resources/workspaces\"
         fi
-        action_tools_delta_dir=\"\"
-        for candidate_dir in \"\$incoming_dir\"/__aglit_action_tools*; do
-          [ -d \"\$candidate_dir\" ] || continue
-          action_tools_delta_dir=\"\$candidate_dir\"
-          break
-        done
+        action_tools_delta_dir=\$(find \"\$incoming_dir\" -maxdepth 1 -type d -name '__aglit_action_tools*' -print -quit)
         if [ -n \"\$action_tools_delta_dir\" ]; then
           rm -rf \"\$target_resources/action-tools\"
           mv \"\$action_tools_delta_dir\" \"\$target_resources/action-tools\"
         fi
-        chrome_extension_delta_dir=\"\"
-        for candidate_dir in \"\$incoming_dir\"/__aglit_chrome_extension*; do
-          [ -d \"\$candidate_dir\" ] || continue
-          chrome_extension_delta_dir=\"\$candidate_dir\"
-          break
-        done
+        chrome_extension_delta_dir=\$(find \"\$incoming_dir\" -maxdepth 1 -type d -name '__aglit_chrome_extension*' -print -quit)
         if [ -n \"\$chrome_extension_delta_dir\" ]; then
           rm -rf \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n rm -rf \"\$target_resources/chrome-extension\"
           mv \"\$chrome_extension_delta_dir\" \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n mv \"\$chrome_extension_delta_dir\" \"\$target_resources/chrome-extension\"
@@ -1083,7 +1080,7 @@ def write_launch_agent(app_path, target):
             os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
         ),
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
-        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'),
+        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'),
         'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
     }
     payload = {
@@ -1383,7 +1380,7 @@ def write_launch_agent(app_path, target):
             os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
         ),
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
-        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'),
+        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'),
         'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
     }
     payload = {
@@ -1620,7 +1617,7 @@ elif [[ ! -x "$host_fanout_python" ]]; then
   host_fanout_python="$(command -v python3)"
 fi
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -1643,6 +1640,7 @@ remote_env_cmd="$(
     "$GUEST_LOCK_TTL_SECONDS" \
     "$PROMOTE_TIMEOUT_SECONDS" \
     "$GUEST_METADATA_TIMEOUT_SECONDS" \
+    "$MANAGED_MACOS_TCC_SCRIPT_B64" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
@@ -1675,6 +1673,8 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_TART_RUN_EXTRA_ARGS="${AGLIT_TART_RUN_EXTRA_ARGS:-}" \
     HOST_FANOUT_GUEST_LOCK_TTL_SECONDS="$GUEST_LOCK_TTL_SECONDS" \
     HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS="$PROMOTE_TIMEOUT_SECONDS" \
+    HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS="$GUEST_METADATA_TIMEOUT_SECONDS" \
+    HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64="$MANAGED_MACOS_TCC_SCRIPT_B64" \
     AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
@@ -1718,6 +1718,8 @@ skip_desktop_capture_ready_gate = (
     os.environ.get('HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE') == '1'
 )
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
+managed_macos_tcc_script_b64 = os.environ.get('HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64', '')
+managed_macos_tcc_script_bytes = base64.b64decode(managed_macos_tcc_script_b64) if managed_macos_tcc_script_b64 else b''
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
@@ -2776,6 +2778,21 @@ fi
     )
 
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
+    if delta_unpacked_runtime_only:
+        stage_app_path = os.path.join(guest_stage_dir, 'Aglit AI.app')
+        tart_shell(
+            vm_name,
+            f'''set -e
+rm -rf {q(stage_app_path)}
+mkdir -p {q(guest_stage_dir)}
+if ! /bin/cp -cR {q(target_app)} {q(stage_app_path)}; then
+  rm -rf {q(stage_app_path)}
+  /usr/bin/ditto {q(target_app)} {q(stage_app_path)}
+fi''',
+            timeout=60 * 30,
+        )
+        patch_guest_staged_app(vm_name, stage_app_path, http_port, deploy_id)
+        return
     guest_stage_app = os.path.join(guest_stage_dir, host_payload_name)
     host_candidates = ' '.join(http_gateway_candidates)
     tart_shell(
@@ -2877,20 +2894,20 @@ def guest_free_kib(vm_name):
     value = result.stdout.decode('utf-8').strip()
     return int(value or '0')
 
-def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
+def patch_guest_staged_app(vm_name, app_path, http_port, deploy_id):
     host_candidates = ' '.join(http_gateway_candidates)
     bundle_url_path = host_payload_name.replace(' ', '%20')
-    target_asar = os.path.join(target_app, 'Contents', 'Resources', 'app.asar')
+    target_asar = os.path.join(app_path, 'Contents', 'Resources', 'app.asar')
     temp_asar = f'{target_asar}.incoming-{deploy_id}'
     backup_asar = f'{target_asar}.bak-{deploy_id}'
-    target_unpacked_parent = os.path.join(target_app, 'Contents', 'Resources', 'app.asar.unpacked')
-    target_resources_dir = os.path.join(target_app, 'Contents', 'Resources')
-    plain_runtime_parent = os.path.join(target_app, 'Contents', 'Resources', 'app')
+    target_unpacked_parent = os.path.join(app_path, 'Contents', 'Resources', 'app.asar.unpacked')
+    target_resources_dir = os.path.join(app_path, 'Contents', 'Resources')
+    plain_runtime_parent = os.path.join(app_path, 'Contents', 'Resources', 'app')
     target_unpacked_subtree = os.path.join(target_unpacked_parent, 'dist-electron')
     temp_unpack_root = f'{target_unpacked_parent}.incoming-{deploy_id}'
     backup_unpack_dir = f'{target_unpacked_subtree}.bak-{deploy_id}'
     temp_unpack_tar = f'{target_unpacked_subtree}.incoming-{deploy_id}.tar'
-    target_frameworks_dir = os.path.join(target_app, 'Contents', 'Frameworks')
+    target_frameworks_dir = os.path.join(app_path, 'Contents', 'Frameworks')
     backup_frameworks_dir = f'{target_frameworks_dir}.libvips-bak-{deploy_id}'
     temp_frameworks_dir = f'{target_frameworks_dir}.incoming-{deploy_id}'
     temp_frameworks_tar = f'{target_frameworks_dir}.incoming-{deploy_id}.tar'
@@ -2899,7 +2916,7 @@ def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
         f'''
 set -e
 target_asar={q(target_asar)}
-target_app_path={q(target_app)}
+target_app_path={q(app_path)}
 temp_asar={q(temp_asar)}
 backup_asar={q(backup_asar)}
 target_unpacked_parent={q(target_unpacked_parent)}
@@ -2949,44 +2966,6 @@ if [ "$fetched" != "1" ]; then
 fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
-uid="$(id -u)"
-label="ai.aglit.desktop.managed"
-matching_process_exists() {{
-  pattern="$1"
-  while IFS= read -r pid; do
-    [ -n "$pid" ] || continue
-    [ "$pid" = "$$" ] && continue
-    [ "$pid" = "$PPID" ] && continue
-    return 0
-  done <<EOF
-$(pgrep -f "$pattern" 2>/dev/null || true)
-EOF
-  return 1
-}}
-terminate_matching_processes() {{
-  pattern="$1"
-  while IFS= read -r pid; do
-    [ -n "$pid" ] || continue
-    [ "$pid" = "$$" ] && continue
-    [ "$pid" = "$PPID" ] && continue
-    kill "$pid" >/dev/null 2>&1 || true
-  done <<EOF
-$(pgrep -f "$pattern" 2>/dev/null || true)
-EOF
-}}
-launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
-terminate_matching_processes "$target_app_path/Contents/MacOS/Aglit AI"
-terminate_matching_processes 'Aglit AI'
-terminate_matching_processes 'chrome-native-host'
-terminate_matching_processes 'screen-capture-helper'
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if ! matching_process_exists "$target_app_path/Contents/MacOS/Aglit AI" &&
-     ! matching_process_exists 'chrome-native-host' &&
-     ! matching_process_exists 'screen-capture-helper'; then
-    break
-  fi
-  sleep 0.5
-done
 if [ -d "$target_unpacked_subtree" ]; then
   mv "$target_unpacked_subtree" "$backup_unpack_dir"
 fi
@@ -3251,6 +3230,7 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             email_task_triggers_enabled,
             managed_workspace_ids,
         )
+        repair_guest_managed_capture_permissions(vm_name)
         return
     raise RuntimeError(
         f'managed supervisor is unavailable on {vm_name}; refusing deploy because managed mac '
@@ -3379,6 +3359,18 @@ print(message)
         timeout=10,
     )
 
+def repair_guest_managed_capture_permissions(vm_name):
+    if not managed_macos_tcc_script_bytes:
+        raise RuntimeError('managed macOS TCC repair script was not provided to fanout')
+    result = tart_python(
+        vm_name,
+        ['--app', target_app],
+        managed_macos_tcc_script_bytes,
+        timeout=90,
+    )
+    output = result.stdout.decode('utf-8', errors='replace').strip()
+    print(f'managed macOS TCC repair for {vm_name}: {output}')
+
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
 import json
@@ -3401,6 +3393,7 @@ def read_status_snapshot():
         generations = supervisor.get("generations") or {}
         compact_generations = {
             gen_id: {
+                "appPath": generation.get("appPath"),
                 "status": generation.get("status"),
                 "pid": generation.get("pid"),
                 "mainPort": generation.get("mainPort"),
@@ -3444,6 +3437,22 @@ for attempt in range(1, 3):
             break
     except Exception as error:
         last_err = error
+        snapshot = read_status_snapshot()
+        requested_id = payload.get("generationId")
+        active_generation = (snapshot.get("generations") or {}).get(requested_id) or {}
+        if (
+            snapshot.get("activeGenerationId") == requested_id
+            and active_generation.get("status") in ("ready", "draining")
+        ):
+            print(json.dumps({
+                "success": True,
+                "requestedGenerationId": requested_id,
+                "activeGenerationId": requested_id,
+                "generation": active_generation,
+                "promotionResponseRecovered": True,
+            }))
+            success = True
+            break
         if attempt < 2:
             time.sleep(5 * attempt)  # backoff for transient load after heavy copy
             continue
@@ -3455,7 +3464,7 @@ for attempt in range(1, 3):
                     "message": str(error),
                     "status": error.code,
                     "body": text[:4000],
-                    "statusSnapshot": read_status_snapshot(),
+                    "statusSnapshot": snapshot,
                 }
             }))
             raise RuntimeError(f"status={error.code} body={text[:4000]!r}")
@@ -3463,7 +3472,7 @@ for attempt in range(1, 3):
             "promotionClientError": {
                 "type": type(error).__name__,
                 "message": str(error),
-                "statusSnapshot": read_status_snapshot(),
+                "statusSnapshot": snapshot,
             }
         }))
         raise
@@ -3698,6 +3707,291 @@ os.replace(temporary_path, plist_path)
 print(executable)
 '''.encode('utf-8')
     supervisor_python(vm_name, [app_path], script, timeout=15)
+
+def preflight_managed_supervisor_handoff(vm_name, candidate_app_path, remote_port, expected_active_id):
+    script = r'''
+import hashlib
+import json
+import os
+import plistlib
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+candidate_app, remote_port, expected_active_id = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+uid = str(os.getuid())
+domain = f'gui/{uid}'
+main_label = 'ai.aglit.desktop.managed'
+candidate_label = 'ai.aglit.desktop.managed-supervisor-candidate'
+main_plist = os.path.expanduser(f'~/Library/LaunchAgents/{main_label}.plist')
+candidate_plist = os.path.expanduser(f'~/Library/LaunchAgents/{candidate_label}.plist')
+
+def find_free_loopback_port(start_port):
+    for port in range(start_port, start_port + 1000):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            try:
+                probe.bind(('127.0.0.1', port))
+            except OSError:
+                continue
+            return port
+    raise RuntimeError(f'no free standby supervisor port found from {start_port}')
+
+candidate_port = find_free_loopback_port(remote_port + 100)
+
+def read_status(port):
+    with urllib.request.urlopen(f'http://127.0.0.1:{port}/__aglit/deploy/status', timeout=5) as response:
+        return json.loads(response.read().decode('utf-8'))
+
+def app_from_executable(executable):
+    marker = f'{os.sep}Contents{os.sep}MacOS{os.sep}'
+    return executable.split(marker, 1)[0] if marker in executable else ''
+
+def build_identity(app_path):
+    candidates = [
+        os.path.join(app_path, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'build-info.json'),
+        os.path.join(app_path, 'Contents', 'Resources', 'app', 'dist-electron', 'desktop-app', 'build-info.json'),
+    ]
+    for build_path in candidates:
+        try:
+            with open(build_path, 'rb') as handle:
+                raw = handle.read()
+            parsed = json.loads(raw.decode('utf-8'))
+            main_bundle = next(
+                (entry for entry in (parsed.get('files') or []) if entry.get('path') == 'electron/main.js'),
+                {},
+            )
+            return {
+                'buildId': parsed.get('buildId'),
+                'fingerprint': parsed.get('fingerprint') or hashlib.sha256(raw).hexdigest(),
+                'supervisorFingerprint': parsed.get('supervisorFingerprint') or main_bundle.get('sha256') or parsed.get('fingerprint') or hashlib.sha256(raw).hexdigest(),
+                'path': build_path,
+            }
+        except (FileNotFoundError, json.JSONDecodeError):
+            continue
+    raise RuntimeError(f'build-info.json is missing or invalid under {app_path}')
+
+current_status = read_status(remote_port)
+current_supervisor = current_status.get('supervisor') or {}
+current_process = current_supervisor.get('process') or {}
+active = (current_supervisor.get('generations') or {}).get(expected_active_id) or {}
+if current_supervisor.get('activeGenerationId') != expected_active_id:
+    raise RuntimeError(
+        f'active generation changed before supervisor handoff: expected {expected_active_id}, '
+        f'found {current_supervisor.get("activeGenerationId")}'
+    )
+if active.get('desktopCaptureReady') is not True:
+    raise RuntimeError(f'active generation {expected_active_id} is not durably desktop-capture ready')
+
+loaded = subprocess.run(
+    ['launchctl', 'print', f'{domain}/{main_label}'], capture_output=True, text=True, check=True
+).stdout
+loaded_program = ''
+for line in loaded.splitlines():
+    stripped = line.strip()
+    if stripped.startswith('program = '):
+        loaded_program = stripped[len('program = '):]
+        break
+current_app = str(current_process.get('appPath') or '').strip() or app_from_executable(loaded_program)
+if not current_app:
+    raise RuntimeError('unable to resolve the currently loaded supervisor app path')
+current_build = build_identity(current_app)
+candidate_build = build_identity(candidate_app)
+if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerprint']:
+    print(json.dumps({
+        'updateRequired': False,
+        'currentAppPath': current_app,
+        'currentBuild': current_build,
+        'candidateBuild': candidate_build,
+        'activeGenerationId': expected_active_id,
+    }))
+    raise SystemExit(0)
+
+with open(main_plist, 'rb') as handle:
+    payload = plistlib.load(handle)
+program_args = list(payload.get('ProgramArguments') or [])
+if not program_args:
+    raise RuntimeError('managed supervisor LaunchAgent has no ProgramArguments')
+candidate_executable = os.path.join(candidate_app, 'Contents', 'MacOS', 'Aglit AI')
+if not os.path.isfile(candidate_executable):
+    raise RuntimeError(f'candidate supervisor executable is missing: {candidate_executable}')
+program_args[0] = candidate_executable
+program_args = [arg for arg in program_args if arg != '--aglit-runtime-supervisor-standby']
+program_args.append('--aglit-runtime-supervisor-standby')
+environment = dict(payload.get('EnvironmentVariables') or {})
+environment.update({
+    'AGLIT_RUNTIME_SUPERVISOR_STANDBY': '1',
+    'AGLIT_RUNTIME_SUPERVISOR_STANDBY_PORT': str(candidate_port),
+    'AGLIT_ALLOW_MULTIPLE_INSTANCES': '1',
+    'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': os.path.join(candidate_app, 'Contents', 'Resources', 'workspaces'),
+})
+payload.update({
+    'Label': candidate_label,
+    'ProgramArguments': program_args,
+    'KeepAlive': False,
+    'RunAtLoad': True,
+    'EnvironmentVariables': environment,
+})
+log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
+os.makedirs(log_dir, exist_ok=True)
+payload['StandardOutPath'] = os.path.join(log_dir, 'managed-supervisor-candidate.out.log')
+payload['StandardErrorPath'] = os.path.join(log_dir, 'managed-supervisor-candidate.err.log')
+with open(candidate_plist, 'wb') as handle:
+    plistlib.dump(payload, handle)
+
+candidate_service = f'{domain}/{candidate_label}'
+subprocess.run(['launchctl', 'bootout', candidate_service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    bootstrap = subprocess.run(
+        ['launchctl', 'bootstrap', domain, candidate_plist], capture_output=True, text=True
+    )
+    if bootstrap.returncode != 0:
+        raise RuntimeError(f'candidate supervisor bootstrap failed: {bootstrap.stderr.strip()}')
+    deadline = time.time() + 30
+    candidate_status = None
+    last_error = None
+    while time.time() < deadline:
+        try:
+            candidate_status = read_status(candidate_port)
+            break
+        except Exception as error:
+            last_error = error
+            time.sleep(0.5)
+    if candidate_status is None:
+        raise RuntimeError(f'candidate supervisor did not become ready: {last_error}')
+    candidate_supervisor = candidate_status.get('supervisor') or {}
+    candidate_process = candidate_supervisor.get('process') or {}
+    reported_build = candidate_process.get('buildInfo') or {}
+    candidate_active = (candidate_supervisor.get('generations') or {}).get(expected_active_id) or {}
+    if candidate_process.get('standby') is not True:
+        raise RuntimeError('candidate supervisor did not start in standby mode')
+    if reported_build.get('supervisorFingerprint') != candidate_build['supervisorFingerprint']:
+        raise RuntimeError(
+            f'candidate supervisor build mismatch: expected {candidate_build["supervisorFingerprint"]}, '
+            f'found {reported_build.get("supervisorFingerprint")}'
+        )
+    if candidate_supervisor.get('activeGenerationId') != expected_active_id:
+        raise RuntimeError('candidate supervisor did not load the promoted active generation')
+    if candidate_active.get('desktopCaptureReady') is not True:
+        raise RuntimeError('candidate supervisor loaded stale desktop capture readiness state')
+finally:
+    subprocess.run(['launchctl', 'bootout', candidate_service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        os.remove(candidate_plist)
+    except FileNotFoundError:
+        pass
+
+print(json.dumps({
+    'updateRequired': True,
+    'currentAppPath': current_app,
+    'currentBuild': current_build,
+    'candidateBuild': candidate_build,
+    'activeGenerationId': expected_active_id,
+}))
+'''.encode('utf-8')
+    result = supervisor_python(
+        vm_name,
+        [candidate_app_path, str(remote_port), expected_active_id],
+        script,
+        timeout=50,
+        allow_tart_fallback=False,
+    )
+    return json.loads(result.stdout.decode('utf-8'))
+
+def reload_managed_supervisor_launch_agent(vm_name):
+    script = r'''
+import os
+import subprocess
+
+uid = str(os.getuid())
+label = 'ai.aglit.desktop.managed'
+domain = f'gui/{uid}'
+service = f'{domain}/{label}'
+plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
+subprocess.run(['launchctl', 'bootout', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+subprocess.run(['launchctl', 'enable', service], check=True)
+result = subprocess.run(['launchctl', 'bootstrap', domain, plist_path], capture_output=True, text=True)
+if result.returncode != 0:
+    raise RuntimeError(f'launchctl bootstrap failed: {result.stderr.strip()}')
+subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+'''.encode('utf-8')
+    supervisor_python(vm_name, [], script, timeout=20)
+
+def read_loaded_managed_supervisor_identity(vm_name):
+    script = r'''
+import hashlib
+import json
+import os
+import subprocess
+
+service = f'gui/{os.getuid()}/ai.aglit.desktop.managed'
+loaded = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True, check=True).stdout
+program = ''
+for line in loaded.splitlines():
+    stripped = line.strip()
+    if stripped.startswith('program = '):
+        program = stripped[len('program = '):]
+        break
+marker = f'{os.sep}Contents{os.sep}MacOS{os.sep}'
+app_path = program.split(marker, 1)[0] if marker in program else ''
+if not app_path:
+    raise RuntimeError('unable to resolve loaded managed supervisor app path')
+for build_path in [
+    os.path.join(app_path, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'build-info.json'),
+    os.path.join(app_path, 'Contents', 'Resources', 'app', 'dist-electron', 'desktop-app', 'build-info.json'),
+]:
+    try:
+        with open(build_path, 'rb') as handle:
+            raw = handle.read()
+        parsed = json.loads(raw.decode('utf-8'))
+        main_bundle = next(
+            (entry for entry in (parsed.get('files') or []) if entry.get('path') == 'electron/main.js'),
+            {},
+        )
+        print(json.dumps({
+            'appPath': app_path,
+            'supervisorFingerprint': parsed.get('supervisorFingerprint') or main_bundle.get('sha256') or parsed.get('fingerprint') or hashlib.sha256(raw).hexdigest(),
+        }))
+        raise SystemExit(0)
+    except (FileNotFoundError, json.JSONDecodeError):
+        continue
+raise RuntimeError(f'build-info.json is missing or invalid under {app_path}')
+'''.encode('utf-8')
+    result = supervisor_python(vm_name, [], script, timeout=10)
+    return json.loads(result.stdout.decode('utf-8'))
+
+def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint):
+    deadline = time.time() + 45
+    last_error = None
+    while time.time() < deadline:
+        try:
+            status = supervisor_status(vm_name, remote_port)
+            supervisor = (status or {}).get('supervisor') or {}
+            process_status = supervisor.get('process') or {}
+            build_info = process_status.get('buildInfo') or {}
+            reported_fingerprint = build_info.get('supervisorFingerprint')
+            if not reported_fingerprint:
+                reported_fingerprint = read_loaded_managed_supervisor_identity(vm_name).get(
+                    'supervisorFingerprint'
+                )
+            active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
+            if (
+                supervisor.get('activeGenerationId') == expected_active_id
+                and reported_fingerprint == expected_fingerprint
+                and process_status.get('standby') is not True
+                and active.get('desktopCaptureReady') is True
+            ):
+                return status
+            last_error = RuntimeError(
+                f'identity/continuity mismatch: pid={process_status.get("pid")}, '
+                f'build={reported_fingerprint}, active={supervisor.get("activeGenerationId")}, '
+                f'desktopCaptureReady={active.get("desktopCaptureReady")}'
+            )
+        except Exception as error:
+            last_error = error
+        time.sleep(1)
+    raise RuntimeError(f'supervisor handoff verification failed: {last_error}')
 
 def supervisor_supports_safe_promotion(vm_name, remote_port):
     status = supervisor_status(vm_name, remote_port)
@@ -4035,6 +4329,7 @@ tmp_script="$(mktemp /tmp/aglit-chrome-file-policy.XXXXXX)"
 import json
 import os
 import plistlib
+import socket
 import subprocess
 
 known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf", "iofbnhmcehcinljmjnjgmneadmpjchag"]
@@ -4317,7 +4612,7 @@ launchctl bootout "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
 launchctl enable "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog_plist" || true
 launchctl kickstart -k "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -4550,7 +4845,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
             'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
-            'http://127.0.0.1:49281/v1',
+            'http://127.0.0.1:49281/backend-api/codex',
         ),
         **{str(key): str(value) for key, value in env_overrides.items()},
     }
@@ -4612,7 +4907,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
-  launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/v1
+  launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/backend-api/codex
   if [ -f "$plist" ]; then
     launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
@@ -4762,21 +5057,10 @@ try:
                         'full-bundle rollout; continuing with supervised staged promotion '
                         'instead of falling back to unsafe in-place delta deploy'
                     )
-                if (
-                    delta_unpacked_runtime_only
-                    and os.environ.get('HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA') != '1'
-                ):
-                    print(
-                        'managed unpacked-runtime delta flag is set, but this rollout staged a full app bundle; '
-                        'using supervised full-bundle promotion'
-                    )
-                    use_asar_patch = False
             if use_asar_patch:
-                raise RuntimeError(
-                    'refusing unsafe in-place mac delta deploy; mac managed rollouts require '
-                    'a staged full bundle promoted by the runtime supervisor'
-                )
-            else:
+                print('cloning the canonical guest app and applying the runtime delta to an isolated stage')
+            use_asar_patch = False
+            if not use_asar_patch:
                 tart_shell(
                     vm_name,
                     f'''
@@ -4790,6 +5074,8 @@ mkdir -p {q(stage_dir)}
                 try:
                     sync_host_app_to_guest(vm_name, stage_dir, http_port)
                 except Exception as sync_exc:
+                    if delta_unpacked_runtime_only:
+                        raise
                     print(
                         f'guest HTTP payload fetch failed for {device_name} [{vm_name}]; '
                         f'retrying with tart stdin tar stream: {sync_exc}',
@@ -4809,24 +5095,6 @@ mkdir -p {q(stage_dir)}
                         'runtime supervisor is unavailable; refusing managed mac deploy because '
                         'rollouts require supervised generation promotion'
                     )
-                if not allow_active_webrtc_promotion:
-                    safe_for_cutover, safe_details = supervisor_safe_for_managed_cutover(
-                        vm_name,
-                        supervisor_port,
-                    )
-                    if not safe_for_cutover:
-                        drain = safe_details.get('drain') or {}
-                        active_webrtc = int(drain.get('activeWebRtcSessions') or 0)
-                        active_providers = int(drain.get('activeProviderInvocations') or 0)
-                        active_ids = drain.get('activeProviderSessionIds') or []
-                        detail = f" active session ids: {', '.join(active_ids)}" if active_ids else ''
-                        raise RuntimeError(
-                            'refusing managed mac promotion while active provider work is attached '
-                            f'(activeWebRtcSessions={active_webrtc}, '
-                            f'activeProviderInvocations={active_providers}).'
-                            f'{detail} Set AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION=1 '
-                            'only for an explicit provider-interrupting rollout.'
-                        )
                 generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
                 print(
                     f'promoting canonical app through managed runtime supervisor for {generation_id}; '
@@ -4836,6 +5104,11 @@ mkdir -p {q(stage_dir)}
                 # supervisor first; /restart-supervisor preserves the active generation and tunnel.
                 # This prevents an old reap loop from killing a healthy candidate before promotion.
                 if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                    if delta_unpacked_runtime_only:
+                        raise RuntimeError(
+                            'runtime-only deploy requires a safe-promotion supervisor; '
+                            'run one managed full-bundle rollout to upgrade the supervisor first'
+                        )
                     install_staged_app_for_supervised_promotion(
                         vm_name, stage_app, target_app, backup_app
                     )
@@ -4857,32 +5130,43 @@ mkdir -p {q(stage_dir)}
                     raise RuntimeError(
                         f'supervised promotion {generation_id} did not return an immutable generation app path'
                     )
-                # Move launchd onto the immutable promoted generation before replacing the
-                # canonical bundle. Otherwise macOS can restart the supervisor from the bundle
-                # being replaced and lose the promoted generation during the deploy.
-                set_managed_supervisor_app_path(vm_name, generation_app_path)
-                restart_supervisor(vm_name, supervisor_port)
-                promoted_status = supervisor_status(vm_name, supervisor_port)
-                promoted_active_id = ((promoted_status or {}).get('supervisor') or {}).get('activeGenerationId')
-                if promoted_active_id != generation_id:
-                    raise RuntimeError(
-                        f'supervisor restart lost promoted generation {generation_id}; '
-                        f'active generation is {promoted_active_id or "none"}'
+                handoff = preflight_managed_supervisor_handoff(
+                    vm_name, generation_app_path, supervisor_port, generation_id
+                )
+                if handoff.get('updateRequired'):
+                    previous_supervisor_app = handoff['currentAppPath']
+                    previous_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                    candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                    print(
+                        'supervisor code changed; handing off launchd from '
+                        f'{previous_fingerprint} to {candidate_fingerprint}'
                     )
-                if not supervised_canonical_replaced:
-                    install_staged_app_for_supervised_promotion(
-                        vm_name, stage_app, target_app, backup_app
+                    set_managed_supervisor_app_path(vm_name, generation_app_path)
+                    try:
+                        restart_supervisor(vm_name, supervisor_port)
+                        verify_managed_supervisor_handoff(
+                            vm_name, supervisor_port, generation_id, candidate_fingerprint
+                        )
+                    except Exception as handoff_error:
+                        print(
+                            f'candidate supervisor handoff failed; restoring {previous_supervisor_app}: '
+                            f'{handoff_error}',
+                            file=sys.stderr,
+                        )
+                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
+                        reload_managed_supervisor_launch_agent(vm_name)
+                        verify_managed_supervisor_handoff(
+                            vm_name, supervisor_port, generation_id, previous_fingerprint
+                        )
+                        raise RuntimeError(
+                            f'supervisor update failed and was rolled back: {handoff_error}'
+                        ) from handoff_error
+                else:
+                    print(
+                        'supervisor build is unchanged; preserving the current supervisor process '
+                        f'{(handoff.get("currentBuild") or {}).get("supervisorFingerprint")}'
                     )
-                    supervised_canonical_replaced = True
-                finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                 supervised_promote_attempted = False
-                promoted_status = supervisor_status(vm_name, supervisor_port)
-                promoted_active_id = ((promoted_status or {}).get('supervisor') or {}).get('activeGenerationId')
-                if promoted_active_id != generation_id:
-                    raise RuntimeError(
-                        f'supervisor restart lost promoted generation {generation_id}; '
-                        f'active generation is {promoted_active_id or "none"}'
-                    )
                 print(
                     'supervised promotion is live from an immutable generation; '
                     'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
@@ -5075,6 +5359,8 @@ skip_desktop_capture_ready_gate = (
     os.environ.get('HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE') == '1'
 )
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
+managed_macos_tcc_script_b64 = os.environ.get('HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64', '')
+managed_macos_tcc_script_bytes = base64.b64decode(managed_macos_tcc_script_b64) if managed_macos_tcc_script_b64 else b''
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
@@ -6127,6 +6413,21 @@ fi
     )
 
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
+    if delta_unpacked_runtime_only:
+        stage_app_path = os.path.join(guest_stage_dir, 'Aglit AI.app')
+        tart_shell(
+            vm_name,
+            f'''set -e
+rm -rf {q(stage_app_path)}
+mkdir -p {q(guest_stage_dir)}
+if ! /bin/cp -cR {q(target_app)} {q(stage_app_path)}; then
+  rm -rf {q(stage_app_path)}
+  /usr/bin/ditto {q(target_app)} {q(stage_app_path)}
+fi''',
+            timeout=60 * 30,
+        )
+        patch_guest_staged_app(vm_name, stage_app_path, http_port, deploy_id)
+        return
     guest_stage_app = os.path.join(guest_stage_dir, host_payload_name)
     host_candidates = ' '.join(http_gateway_candidates)
     tart_shell(
@@ -6228,20 +6529,20 @@ def guest_free_kib(vm_name):
     value = result.stdout.decode('utf-8').strip()
     return int(value or '0')
 
-def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
+def patch_guest_staged_app(vm_name, app_path, http_port, deploy_id):
     host_candidates = ' '.join(http_gateway_candidates)
     bundle_url_path = host_payload_name.replace(' ', '%20')
-    target_asar = os.path.join(target_app, 'Contents', 'Resources', 'app.asar')
+    target_asar = os.path.join(app_path, 'Contents', 'Resources', 'app.asar')
     temp_asar = f'{target_asar}.incoming-{deploy_id}'
     backup_asar = f'{target_asar}.bak-{deploy_id}'
-    target_unpacked_parent = os.path.join(target_app, 'Contents', 'Resources', 'app.asar.unpacked')
-    target_resources_dir = os.path.join(target_app, 'Contents', 'Resources')
-    plain_runtime_parent = os.path.join(target_app, 'Contents', 'Resources', 'app')
+    target_unpacked_parent = os.path.join(app_path, 'Contents', 'Resources', 'app.asar.unpacked')
+    target_resources_dir = os.path.join(app_path, 'Contents', 'Resources')
+    plain_runtime_parent = os.path.join(app_path, 'Contents', 'Resources', 'app')
     target_unpacked_subtree = os.path.join(target_unpacked_parent, 'dist-electron')
     temp_unpack_root = f'{target_unpacked_parent}.incoming-{deploy_id}'
     backup_unpack_dir = f'{target_unpacked_subtree}.bak-{deploy_id}'
     temp_unpack_tar = f'{target_unpacked_subtree}.incoming-{deploy_id}.tar'
-    target_frameworks_dir = os.path.join(target_app, 'Contents', 'Frameworks')
+    target_frameworks_dir = os.path.join(app_path, 'Contents', 'Frameworks')
     backup_frameworks_dir = f'{target_frameworks_dir}.libvips-bak-{deploy_id}'
     temp_frameworks_dir = f'{target_frameworks_dir}.incoming-{deploy_id}'
     temp_frameworks_tar = f'{target_frameworks_dir}.incoming-{deploy_id}.tar'
@@ -6250,7 +6551,7 @@ def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
         f'''
 set -e
 target_asar={q(target_asar)}
-target_app_path={q(target_app)}
+target_app_path={q(app_path)}
 temp_asar={q(temp_asar)}
 backup_asar={q(backup_asar)}
 target_unpacked_parent={q(target_unpacked_parent)}
@@ -6300,44 +6601,6 @@ if [ "$fetched" != "1" ]; then
 fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
-uid="$(id -u)"
-label="ai.aglit.desktop.managed"
-matching_process_exists() {{
-  pattern="$1"
-  while IFS= read -r pid; do
-    [ -n "$pid" ] || continue
-    [ "$pid" = "$$" ] && continue
-    [ "$pid" = "$PPID" ] && continue
-    return 0
-  done <<EOF
-$(pgrep -f "$pattern" 2>/dev/null || true)
-EOF
-  return 1
-}}
-terminate_matching_processes() {{
-  pattern="$1"
-  while IFS= read -r pid; do
-    [ -n "$pid" ] || continue
-    [ "$pid" = "$$" ] && continue
-    [ "$pid" = "$PPID" ] && continue
-    kill "$pid" >/dev/null 2>&1 || true
-  done <<EOF
-$(pgrep -f "$pattern" 2>/dev/null || true)
-EOF
-}}
-launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
-terminate_matching_processes "$target_app_path/Contents/MacOS/Aglit AI"
-terminate_matching_processes 'Aglit AI'
-terminate_matching_processes 'chrome-native-host'
-terminate_matching_processes 'screen-capture-helper'
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if ! matching_process_exists "$target_app_path/Contents/MacOS/Aglit AI" &&
-     ! matching_process_exists 'chrome-native-host' &&
-     ! matching_process_exists 'screen-capture-helper'; then
-    break
-  fi
-  sleep 0.5
-done
 if [ -d "$target_unpacked_subtree" ]; then
   mv "$target_unpacked_subtree" "$backup_unpack_dir"
 fi
@@ -6602,6 +6865,7 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             email_task_triggers_enabled,
             managed_workspace_ids,
         )
+        repair_guest_managed_capture_permissions(vm_name)
         return
     raise RuntimeError(
         f'managed supervisor is unavailable on {vm_name}; refusing deploy because managed mac '
@@ -6729,6 +6993,18 @@ print(message)
         script,
         timeout=10,
     )
+
+def repair_guest_managed_capture_permissions(vm_name):
+    if not managed_macos_tcc_script_bytes:
+        raise RuntimeError('managed macOS TCC repair script was not provided to fanout')
+    result = tart_python(
+        vm_name,
+        ['--app', target_app],
+        managed_macos_tcc_script_bytes,
+        timeout=90,
+    )
+    output = result.stdout.decode('utf-8', errors='replace').strip()
+    print(f'managed macOS TCC repair for {vm_name}: {output}')
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
@@ -7049,6 +7325,291 @@ os.replace(temporary_path, plist_path)
 print(executable)
 '''.encode('utf-8')
     supervisor_python(vm_name, [app_path], script, timeout=15)
+
+def preflight_managed_supervisor_handoff(vm_name, candidate_app_path, remote_port, expected_active_id):
+    script = r'''
+import hashlib
+import json
+import os
+import plistlib
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+candidate_app, remote_port, expected_active_id = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+uid = str(os.getuid())
+domain = f'gui/{uid}'
+main_label = 'ai.aglit.desktop.managed'
+candidate_label = 'ai.aglit.desktop.managed-supervisor-candidate'
+main_plist = os.path.expanduser(f'~/Library/LaunchAgents/{main_label}.plist')
+candidate_plist = os.path.expanduser(f'~/Library/LaunchAgents/{candidate_label}.plist')
+
+def find_free_loopback_port(start_port):
+    for port in range(start_port, start_port + 1000):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            try:
+                probe.bind(('127.0.0.1', port))
+            except OSError:
+                continue
+            return port
+    raise RuntimeError(f'no free standby supervisor port found from {start_port}')
+
+candidate_port = find_free_loopback_port(remote_port + 100)
+
+def read_status(port):
+    with urllib.request.urlopen(f'http://127.0.0.1:{port}/__aglit/deploy/status', timeout=5) as response:
+        return json.loads(response.read().decode('utf-8'))
+
+def app_from_executable(executable):
+    marker = f'{os.sep}Contents{os.sep}MacOS{os.sep}'
+    return executable.split(marker, 1)[0] if marker in executable else ''
+
+def build_identity(app_path):
+    candidates = [
+        os.path.join(app_path, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'build-info.json'),
+        os.path.join(app_path, 'Contents', 'Resources', 'app', 'dist-electron', 'desktop-app', 'build-info.json'),
+    ]
+    for build_path in candidates:
+        try:
+            with open(build_path, 'rb') as handle:
+                raw = handle.read()
+            parsed = json.loads(raw.decode('utf-8'))
+            main_bundle = next(
+                (entry for entry in (parsed.get('files') or []) if entry.get('path') == 'electron/main.js'),
+                {},
+            )
+            return {
+                'buildId': parsed.get('buildId'),
+                'fingerprint': parsed.get('fingerprint') or hashlib.sha256(raw).hexdigest(),
+                'supervisorFingerprint': parsed.get('supervisorFingerprint') or main_bundle.get('sha256') or parsed.get('fingerprint') or hashlib.sha256(raw).hexdigest(),
+                'path': build_path,
+            }
+        except (FileNotFoundError, json.JSONDecodeError):
+            continue
+    raise RuntimeError(f'build-info.json is missing or invalid under {app_path}')
+
+current_status = read_status(remote_port)
+current_supervisor = current_status.get('supervisor') or {}
+current_process = current_supervisor.get('process') or {}
+active = (current_supervisor.get('generations') or {}).get(expected_active_id) or {}
+if current_supervisor.get('activeGenerationId') != expected_active_id:
+    raise RuntimeError(
+        f'active generation changed before supervisor handoff: expected {expected_active_id}, '
+        f'found {current_supervisor.get("activeGenerationId")}'
+    )
+if active.get('desktopCaptureReady') is not True:
+    raise RuntimeError(f'active generation {expected_active_id} is not durably desktop-capture ready')
+
+loaded = subprocess.run(
+    ['launchctl', 'print', f'{domain}/{main_label}'], capture_output=True, text=True, check=True
+).stdout
+loaded_program = ''
+for line in loaded.splitlines():
+    stripped = line.strip()
+    if stripped.startswith('program = '):
+        loaded_program = stripped[len('program = '):]
+        break
+current_app = str(current_process.get('appPath') or '').strip() or app_from_executable(loaded_program)
+if not current_app:
+    raise RuntimeError('unable to resolve the currently loaded supervisor app path')
+current_build = build_identity(current_app)
+candidate_build = build_identity(candidate_app)
+if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerprint']:
+    print(json.dumps({
+        'updateRequired': False,
+        'currentAppPath': current_app,
+        'currentBuild': current_build,
+        'candidateBuild': candidate_build,
+        'activeGenerationId': expected_active_id,
+    }))
+    raise SystemExit(0)
+
+with open(main_plist, 'rb') as handle:
+    payload = plistlib.load(handle)
+program_args = list(payload.get('ProgramArguments') or [])
+if not program_args:
+    raise RuntimeError('managed supervisor LaunchAgent has no ProgramArguments')
+candidate_executable = os.path.join(candidate_app, 'Contents', 'MacOS', 'Aglit AI')
+if not os.path.isfile(candidate_executable):
+    raise RuntimeError(f'candidate supervisor executable is missing: {candidate_executable}')
+program_args[0] = candidate_executable
+program_args = [arg for arg in program_args if arg != '--aglit-runtime-supervisor-standby']
+program_args.append('--aglit-runtime-supervisor-standby')
+environment = dict(payload.get('EnvironmentVariables') or {})
+environment.update({
+    'AGLIT_RUNTIME_SUPERVISOR_STANDBY': '1',
+    'AGLIT_RUNTIME_SUPERVISOR_STANDBY_PORT': str(candidate_port),
+    'AGLIT_ALLOW_MULTIPLE_INSTANCES': '1',
+    'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': os.path.join(candidate_app, 'Contents', 'Resources', 'workspaces'),
+})
+payload.update({
+    'Label': candidate_label,
+    'ProgramArguments': program_args,
+    'KeepAlive': False,
+    'RunAtLoad': True,
+    'EnvironmentVariables': environment,
+})
+log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
+os.makedirs(log_dir, exist_ok=True)
+payload['StandardOutPath'] = os.path.join(log_dir, 'managed-supervisor-candidate.out.log')
+payload['StandardErrorPath'] = os.path.join(log_dir, 'managed-supervisor-candidate.err.log')
+with open(candidate_plist, 'wb') as handle:
+    plistlib.dump(payload, handle)
+
+candidate_service = f'{domain}/{candidate_label}'
+subprocess.run(['launchctl', 'bootout', candidate_service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    bootstrap = subprocess.run(
+        ['launchctl', 'bootstrap', domain, candidate_plist], capture_output=True, text=True
+    )
+    if bootstrap.returncode != 0:
+        raise RuntimeError(f'candidate supervisor bootstrap failed: {bootstrap.stderr.strip()}')
+    deadline = time.time() + 30
+    candidate_status = None
+    last_error = None
+    while time.time() < deadline:
+        try:
+            candidate_status = read_status(candidate_port)
+            break
+        except Exception as error:
+            last_error = error
+            time.sleep(0.5)
+    if candidate_status is None:
+        raise RuntimeError(f'candidate supervisor did not become ready: {last_error}')
+    candidate_supervisor = candidate_status.get('supervisor') or {}
+    candidate_process = candidate_supervisor.get('process') or {}
+    reported_build = candidate_process.get('buildInfo') or {}
+    candidate_active = (candidate_supervisor.get('generations') or {}).get(expected_active_id) or {}
+    if candidate_process.get('standby') is not True:
+        raise RuntimeError('candidate supervisor did not start in standby mode')
+    if reported_build.get('supervisorFingerprint') != candidate_build['supervisorFingerprint']:
+        raise RuntimeError(
+            f'candidate supervisor build mismatch: expected {candidate_build["supervisorFingerprint"]}, '
+            f'found {reported_build.get("supervisorFingerprint")}'
+        )
+    if candidate_supervisor.get('activeGenerationId') != expected_active_id:
+        raise RuntimeError('candidate supervisor did not load the promoted active generation')
+    if candidate_active.get('desktopCaptureReady') is not True:
+        raise RuntimeError('candidate supervisor loaded stale desktop capture readiness state')
+finally:
+    subprocess.run(['launchctl', 'bootout', candidate_service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        os.remove(candidate_plist)
+    except FileNotFoundError:
+        pass
+
+print(json.dumps({
+    'updateRequired': True,
+    'currentAppPath': current_app,
+    'currentBuild': current_build,
+    'candidateBuild': candidate_build,
+    'activeGenerationId': expected_active_id,
+}))
+'''.encode('utf-8')
+    result = supervisor_python(
+        vm_name,
+        [candidate_app_path, str(remote_port), expected_active_id],
+        script,
+        timeout=50,
+        allow_tart_fallback=False,
+    )
+    return json.loads(result.stdout.decode('utf-8'))
+
+def reload_managed_supervisor_launch_agent(vm_name):
+    script = r'''
+import os
+import subprocess
+
+uid = str(os.getuid())
+label = 'ai.aglit.desktop.managed'
+domain = f'gui/{uid}'
+service = f'{domain}/{label}'
+plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
+subprocess.run(['launchctl', 'bootout', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+subprocess.run(['launchctl', 'enable', service], check=True)
+result = subprocess.run(['launchctl', 'bootstrap', domain, plist_path], capture_output=True, text=True)
+if result.returncode != 0:
+    raise RuntimeError(f'launchctl bootstrap failed: {result.stderr.strip()}')
+subprocess.run(['launchctl', 'kickstart', service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+'''.encode('utf-8')
+    supervisor_python(vm_name, [], script, timeout=20)
+
+def read_loaded_managed_supervisor_identity(vm_name):
+    script = r'''
+import hashlib
+import json
+import os
+import subprocess
+
+service = f'gui/{os.getuid()}/ai.aglit.desktop.managed'
+loaded = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True, check=True).stdout
+program = ''
+for line in loaded.splitlines():
+    stripped = line.strip()
+    if stripped.startswith('program = '):
+        program = stripped[len('program = '):]
+        break
+marker = f'{os.sep}Contents{os.sep}MacOS{os.sep}'
+app_path = program.split(marker, 1)[0] if marker in program else ''
+if not app_path:
+    raise RuntimeError('unable to resolve loaded managed supervisor app path')
+for build_path in [
+    os.path.join(app_path, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'build-info.json'),
+    os.path.join(app_path, 'Contents', 'Resources', 'app', 'dist-electron', 'desktop-app', 'build-info.json'),
+]:
+    try:
+        with open(build_path, 'rb') as handle:
+            raw = handle.read()
+        parsed = json.loads(raw.decode('utf-8'))
+        main_bundle = next(
+            (entry for entry in (parsed.get('files') or []) if entry.get('path') == 'electron/main.js'),
+            {},
+        )
+        print(json.dumps({
+            'appPath': app_path,
+            'supervisorFingerprint': parsed.get('supervisorFingerprint') or main_bundle.get('sha256') or parsed.get('fingerprint') or hashlib.sha256(raw).hexdigest(),
+        }))
+        raise SystemExit(0)
+    except (FileNotFoundError, json.JSONDecodeError):
+        continue
+raise RuntimeError(f'build-info.json is missing or invalid under {app_path}')
+'''.encode('utf-8')
+    result = supervisor_python(vm_name, [], script, timeout=10)
+    return json.loads(result.stdout.decode('utf-8'))
+
+def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint):
+    deadline = time.time() + 45
+    last_error = None
+    while time.time() < deadline:
+        try:
+            status = supervisor_status(vm_name, remote_port)
+            supervisor = (status or {}).get('supervisor') or {}
+            process_status = supervisor.get('process') or {}
+            build_info = process_status.get('buildInfo') or {}
+            reported_fingerprint = build_info.get('supervisorFingerprint')
+            if not reported_fingerprint:
+                reported_fingerprint = read_loaded_managed_supervisor_identity(vm_name).get(
+                    'supervisorFingerprint'
+                )
+            active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
+            if (
+                supervisor.get('activeGenerationId') == expected_active_id
+                and reported_fingerprint == expected_fingerprint
+                and process_status.get('standby') is not True
+                and active.get('desktopCaptureReady') is True
+            ):
+                return status
+            last_error = RuntimeError(
+                f'identity/continuity mismatch: pid={process_status.get("pid")}, '
+                f'build={reported_fingerprint}, active={supervisor.get("activeGenerationId")}, '
+                f'desktopCaptureReady={active.get("desktopCaptureReady")}'
+            )
+        except Exception as error:
+            last_error = error
+        time.sleep(1)
+    raise RuntimeError(f'supervisor handoff verification failed: {last_error}')
 
 def supervisor_supports_safe_promotion(vm_name, remote_port):
     status = supervisor_status(vm_name, remote_port)
@@ -7660,7 +8221,7 @@ launchctl bootout "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
 launchctl enable "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog_plist" || true
 launchctl kickstart -k "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -7893,7 +8454,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
             'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
-            'http://127.0.0.1:49281/v1',
+            'http://127.0.0.1:49281/backend-api/codex',
         ),
         **{str(key): str(value) for key, value in env_overrides.items()},
     }
@@ -7952,7 +8513,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
-  launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/v1
+  launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/backend-api/codex
   if [ -f "$plist" ]; then
     launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
@@ -8102,21 +8663,10 @@ try:
                         'full-bundle rollout; continuing with supervised staged promotion '
                         'instead of falling back to unsafe in-place delta deploy'
                     )
-                if (
-                    delta_unpacked_runtime_only
-                    and os.environ.get('HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA') != '1'
-                ):
-                    print(
-                        'managed unpacked-runtime delta flag is set, but this rollout staged a full app bundle; '
-                        'using supervised full-bundle promotion'
-                    )
-                    use_asar_patch = False
             if use_asar_patch:
-                raise RuntimeError(
-                    'refusing unsafe in-place mac delta deploy; mac managed rollouts require '
-                    'a staged full bundle promoted by the runtime supervisor'
-                )
-            else:
+                print('cloning the canonical guest app and applying the runtime delta to an isolated stage')
+            use_asar_patch = False
+            if not use_asar_patch:
                 tart_shell(
                     vm_name,
                     f'''
@@ -8130,6 +8680,8 @@ mkdir -p {q(stage_dir)}
                 try:
                     sync_host_app_to_guest(vm_name, stage_dir, http_port)
                 except Exception as sync_exc:
+                    if delta_unpacked_runtime_only:
+                        raise
                     print(
                         f'guest HTTP payload fetch failed for {device_name} [{vm_name}]; '
                         f'retrying with tart stdin tar stream: {sync_exc}',
@@ -8149,24 +8701,6 @@ mkdir -p {q(stage_dir)}
                         'runtime supervisor is unavailable; refusing managed mac deploy because '
                         'rollouts require supervised generation promotion'
                     )
-                if not allow_active_webrtc_promotion:
-                    safe_for_cutover, safe_details = supervisor_safe_for_managed_cutover(
-                        vm_name,
-                        supervisor_port,
-                    )
-                    if not safe_for_cutover:
-                        drain = safe_details.get('drain') or {}
-                        active_webrtc = int(drain.get('activeWebRtcSessions') or 0)
-                        active_providers = int(drain.get('activeProviderInvocations') or 0)
-                        active_ids = drain.get('activeProviderSessionIds') or []
-                        detail = f" active session ids: {', '.join(active_ids)}" if active_ids else ''
-                        raise RuntimeError(
-                            'refusing managed mac promotion while active provider work is attached '
-                            f'(activeWebRtcSessions={active_webrtc}, '
-                            f'activeProviderInvocations={active_providers}).'
-                            f'{detail} Set AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION=1 '
-                            'only for an explicit provider-interrupting rollout.'
-                        )
                 generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
                 print(
                     f'promoting canonical app through managed runtime supervisor for {generation_id}; '
@@ -8176,6 +8710,11 @@ mkdir -p {q(stage_dir)}
                 # supervisor first; /restart-supervisor preserves the active generation and tunnel.
                 # This prevents an old reap loop from killing a healthy candidate before promotion.
                 if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                    if delta_unpacked_runtime_only:
+                        raise RuntimeError(
+                            'runtime-only deploy requires a safe-promotion supervisor; '
+                            'run one managed full-bundle rollout to upgrade the supervisor first'
+                        )
                     install_staged_app_for_supervised_promotion(
                         vm_name, stage_app, target_app, backup_app
                     )
@@ -8197,32 +8736,43 @@ mkdir -p {q(stage_dir)}
                     raise RuntimeError(
                         f'supervised promotion {generation_id} did not return an immutable generation app path'
                     )
-                # Move launchd onto the immutable promoted generation before replacing the
-                # canonical bundle. Otherwise macOS can restart the supervisor from the bundle
-                # being replaced and lose the promoted generation during the deploy.
-                set_managed_supervisor_app_path(vm_name, generation_app_path)
-                restart_supervisor(vm_name, supervisor_port)
-                promoted_status = supervisor_status(vm_name, supervisor_port)
-                promoted_active_id = ((promoted_status or {}).get('supervisor') or {}).get('activeGenerationId')
-                if promoted_active_id != generation_id:
-                    raise RuntimeError(
-                        f'supervisor restart lost promoted generation {generation_id}; '
-                        f'active generation is {promoted_active_id or "none"}'
+                handoff = preflight_managed_supervisor_handoff(
+                    vm_name, generation_app_path, supervisor_port, generation_id
+                )
+                if handoff.get('updateRequired'):
+                    previous_supervisor_app = handoff['currentAppPath']
+                    previous_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                    candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                    print(
+                        'supervisor code changed; handing off launchd from '
+                        f'{previous_fingerprint} to {candidate_fingerprint}'
                     )
-                if not supervised_canonical_replaced:
-                    install_staged_app_for_supervised_promotion(
-                        vm_name, stage_app, target_app, backup_app
+                    set_managed_supervisor_app_path(vm_name, generation_app_path)
+                    try:
+                        restart_supervisor(vm_name, supervisor_port)
+                        verify_managed_supervisor_handoff(
+                            vm_name, supervisor_port, generation_id, candidate_fingerprint
+                        )
+                    except Exception as handoff_error:
+                        print(
+                            f'candidate supervisor handoff failed; restoring {previous_supervisor_app}: '
+                            f'{handoff_error}',
+                            file=sys.stderr,
+                        )
+                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
+                        reload_managed_supervisor_launch_agent(vm_name)
+                        verify_managed_supervisor_handoff(
+                            vm_name, supervisor_port, generation_id, previous_fingerprint
+                        )
+                        raise RuntimeError(
+                            f'supervisor update failed and was rolled back: {handoff_error}'
+                        ) from handoff_error
+                else:
+                    print(
+                        'supervisor build is unchanged; preserving the current supervisor process '
+                        f'{(handoff.get("currentBuild") or {}).get("supervisorFingerprint")}'
                     )
-                    supervised_canonical_replaced = True
-                finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                 supervised_promote_attempted = False
-                promoted_status = supervisor_status(vm_name, supervisor_port)
-                promoted_active_id = ((promoted_status or {}).get('supervisor') or {}).get('activeGenerationId')
-                if promoted_active_id != generation_id:
-                    raise RuntimeError(
-                        f'supervisor restart lost promoted generation {generation_id}; '
-                        f'active generation is {promoted_active_id or "none"}'
-                    )
                 print(
                     'supervised promotion is live from an immutable generation; '
                     'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'

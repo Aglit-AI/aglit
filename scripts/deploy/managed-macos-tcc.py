@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+
+import argparse
+import json
+import os
+import plistlib
+import sqlite3
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+
+APP_BUNDLE_ID = "ai.aglit.desktop"
+HELPER_BUNDLE_ID = "ai.aglit.desktop.screen-capture-helper"
+CAPTURE_SERVICES = (
+    "kTCCServiceScreenCapture",
+    "kTCCServiceAudioCapture",
+)
+
+
+def run(command, timeout=15):
+    return subprocess.run(command, capture_output=True, text=True, check=True, timeout=timeout)
+
+
+def bundle_identifier(bundle_path):
+    info_path = bundle_path / "Contents" / "Info.plist"
+    with info_path.open("rb") as handle:
+        value = plistlib.load(handle).get("CFBundleIdentifier")
+    return value.strip() if isinstance(value, str) else ""
+
+
+def signing_details(bundle_path, expected_bundle_id, expected_team_id=None):
+    actual_bundle_id = bundle_identifier(bundle_path)
+    if actual_bundle_id != expected_bundle_id:
+        raise RuntimeError(
+            f"unexpected bundle identifier for {bundle_path}: "
+            f"expected {expected_bundle_id}, got {actual_bundle_id or '<missing>'}"
+        )
+
+    details = run(["/usr/bin/codesign", "-dv", "--verbose=4", str(bundle_path)])
+    output = f"{details.stdout}\n{details.stderr}"
+    team_line = next((line for line in output.splitlines() if line.startswith("TeamIdentifier=")), "")
+    team_id = team_line.partition("=")[2].strip()
+    if not team_id or team_id == "not set":
+        raise RuntimeError(f"managed TCC identity must be team-signed: {bundle_path}")
+    if expected_team_id and team_id != expected_team_id:
+        raise RuntimeError(
+            f"signing team mismatch for {bundle_path}: expected {expected_team_id}, got {team_id}"
+        )
+
+    requirement_result = run(["/usr/bin/codesign", "-dr", "-", str(bundle_path)])
+    requirement_output = f"{requirement_result.stdout}\n{requirement_result.stderr}"
+    requirement_line = next(
+        (line for line in requirement_output.splitlines() if "designated => " in line),
+        None,
+    )
+    if requirement_line is None:
+        raise RuntimeError(f"no designated requirement for {bundle_path}")
+    requirement = requirement_line.split("designated => ", 1)[1]
+    with tempfile.NamedTemporaryFile() as blob_file:
+        run(["/usr/bin/csreq", f"-r={requirement}", "-b", blob_file.name])
+        requirement_blob = Path(blob_file.name).read_bytes()
+    if not requirement_blob:
+        raise RuntimeError(f"empty designated requirement blob for {bundle_path}")
+    return team_id, requirement_blob
+
+
+def find_capture_helpers(app_path):
+    relative_paths = (
+        "Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app",
+        "Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app",
+    )
+    helpers = [app_path / relative_path for relative_path in relative_paths]
+    existing = [helper for helper in helpers if helper.is_dir()]
+    if not existing:
+        raise RuntimeError(f"screen capture helper is missing from canonical app: {app_path}")
+    return existing
+
+
+def repair_supervisor_launch_identity(plist_path, app_path):
+    if not plist_path.is_file():
+        raise RuntimeError(f"managed supervisor LaunchAgent is missing: {plist_path}")
+    with plist_path.open("rb") as handle:
+        payload = plistlib.load(handle)
+    arguments = list(payload.get("ProgramArguments") or [])
+    if "--aglit-runtime-supervisor" not in arguments:
+        raise RuntimeError(f"managed LaunchAgent is not a runtime supervisor: {plist_path}")
+    expected_executable = str(app_path / "Contents" / "MacOS" / "Aglit AI")
+    if arguments and arguments[0] == expected_executable:
+        return False
+    if not arguments:
+        raise RuntimeError(f"managed supervisor LaunchAgent has no executable: {plist_path}")
+    arguments[0] = expected_executable
+    payload["ProgramArguments"] = arguments
+    mode = plist_path.stat().st_mode & 0o777
+    temporary_path = plist_path.with_suffix(plist_path.suffix + ".tmp")
+    with temporary_path.open("wb") as handle:
+        plistlib.dump(payload, handle, sort_keys=True)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chmod(temporary_path, mode)
+    os.replace(temporary_path, plist_path)
+    return True
+
+
+def access_columns(connection):
+    return {row[1] for row in connection.execute("pragma table_info(access)")}
+
+
+def grant_permissions(tcc_db, grants):
+    connection = sqlite3.connect(str(tcc_db), timeout=10)
+    try:
+        columns = access_columns(connection)
+        required = {
+            "service",
+            "client",
+            "client_type",
+            "auth_value",
+            "auth_reason",
+            "auth_version",
+            "csreq",
+            "indirect_object_identifier_type",
+            "indirect_object_identifier",
+            "flags",
+            "last_modified",
+        }
+        missing = sorted(required - columns)
+        if missing:
+            raise RuntimeError(f"unsupported TCC access schema; missing columns: {', '.join(missing)}")
+
+        now = int(time.time())
+        connection.execute("begin immediate")
+        for service, client, csreq in grants:
+            connection.execute(
+                "delete from access where service=? and client=? and client_type=0 "
+                "and indirect_object_identifier='UNUSED'",
+                (service, client),
+            )
+            connection.execute(
+                """
+                insert into access (
+                    service, client, client_type, auth_value, auth_reason, auth_version,
+                    csreq, policy_id, indirect_object_identifier_type,
+                    indirect_object_identifier, indirect_object_code_identity, flags,
+                    last_modified, boot_uuid, last_reminded
+                ) values (?, ?, 0, 2, 4, 1, ?, NULL, 0, 'UNUSED', NULL, 0, ?, 'UNUSED', ?)
+                """,
+                (service, client, csreq, now, now),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def reload_user_tccd():
+    uid = os.getuid()
+    result = subprocess.run(
+        ["/usr/bin/pkill", "-TERM", "-u", str(uid), "-x", "tccd"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"failed to reload user tccd: {result.stderr.strip() or result.returncode}")
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        probe = subprocess.run(
+            ["/usr/bin/pgrep", "-u", str(uid), "-x", "tccd"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.returncode == 0:
+            return
+        time.sleep(0.25)
+    raise RuntimeError("user tccd did not restart after managed permission reload")
+
+
+def permission_dialog_pids(uid):
+    result = subprocess.run(
+        ["/usr/bin/pgrep", "-u", str(uid), "-x", "universalAccessAuthWarn"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 1:
+        return set()
+    if result.returncode != 0:
+        raise RuntimeError(
+            "failed to inspect stale managed permission dialogs: "
+            + (result.stderr.strip() or str(result.returncode))
+        )
+    return {int(line) for line in result.stdout.splitlines() if line.strip().isdigit()}
+
+
+def wait_for_permission_dialog_exit(uid, pids, timeout):
+    deadline = time.monotonic() + timeout
+    remaining = set(pids) & permission_dialog_pids(uid)
+    while remaining and time.monotonic() < deadline:
+        time.sleep(0.1)
+        remaining &= permission_dialog_pids(uid)
+    return remaining
+
+
+def dismiss_stale_permission_dialogs(settle_seconds=2.0, term_timeout=2.0):
+    """Terminate only Apple's stale warning process after managed grants verify.
+
+    This never interacts with dialog controls, so it cannot select Deny. A short
+    settle window catches a warning launched asynchronously by the tccd reload.
+    """
+    uid = os.getuid()
+    settle_deadline = time.monotonic() + settle_seconds
+    terminated = set()
+    force_killed = set()
+
+    while True:
+        pids = permission_dialog_pids(uid)
+        new_pids = pids - terminated
+        for pid in sorted(new_pids):
+            try:
+                os.kill(pid, 15)
+            except ProcessLookupError:
+                continue
+        terminated.update(new_pids)
+
+        remaining = wait_for_permission_dialog_exit(uid, new_pids, term_timeout)
+        for pid in sorted(remaining):
+            # Re-check exact-name membership before escalation to avoid PID reuse.
+            if pid not in permission_dialog_pids(uid):
+                continue
+            try:
+                os.kill(pid, 9)
+                force_killed.add(pid)
+            except ProcessLookupError:
+                continue
+        if remaining:
+            stubborn = wait_for_permission_dialog_exit(uid, remaining, 1.0)
+            if stubborn:
+                raise RuntimeError(
+                    "stale managed permission dialog did not exit: "
+                    + ", ".join(str(pid) for pid in sorted(stubborn))
+                )
+
+        if time.monotonic() >= settle_deadline:
+            late_pids = permission_dialog_pids(uid) - terminated
+            if not late_pids:
+                break
+            continue
+        time.sleep(0.1)
+
+    return {
+        "dismissed": bool(terminated),
+        "terminatedPids": sorted(terminated),
+        "forceKilledPids": sorted(force_killed),
+    }
+
+
+def verify_permissions(tcc_db, grants):
+    connection = sqlite3.connect(str(tcc_db), timeout=10)
+    try:
+        failures = []
+        for service, client, csreq in grants:
+            row = connection.execute(
+                "select auth_value, auth_reason, csreq from access where service=? and client=? "
+                "and client_type=0 and indirect_object_identifier='UNUSED'",
+                (service, client),
+            ).fetchone()
+            if row is None or row[0] != 2 or row[1] != 4 or bytes(row[2] or b"") != csreq:
+                failures.append(f"{service}:{client}")
+        if failures:
+            raise RuntimeError("managed TCC grants failed verification: " + ", ".join(failures))
+    finally:
+        connection.close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--app", default="/Applications/Aglit AI.app")
+    parser.add_argument(
+        "--tcc-db",
+        default=str(Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"),
+    )
+    parser.add_argument(
+        "--launch-agent-plist",
+        default=str(Path.home() / "Library/LaunchAgents/ai.aglit.desktop.managed.plist"),
+    )
+    parser.add_argument("--no-reload-tccd", action="store_true")
+    args = parser.parse_args()
+
+    app_path = Path(args.app)
+    tcc_db = Path(args.tcc_db)
+    launch_agent_plist = Path(args.launch_agent_plist)
+    if app_path != Path("/Applications/Aglit AI.app"):
+        raise RuntimeError(f"managed TCC grants require the canonical app path: {app_path}")
+    if not app_path.is_dir():
+        raise RuntimeError(f"canonical managed app is missing: {app_path}")
+    if not tcc_db.is_file():
+        raise RuntimeError(f"user TCC database is missing: {tcc_db}")
+
+    team_id, app_csreq = signing_details(app_path, APP_BUNDLE_ID)
+    helper_requirements = set()
+    for helper_path in find_capture_helpers(app_path):
+        _, helper_csreq = signing_details(helper_path, HELPER_BUNDLE_ID, team_id)
+        helper_requirements.add(helper_csreq)
+    if len(helper_requirements) != 1:
+        raise RuntimeError("packaged screen capture helpers do not share one stable identity")
+    helper_csreq = next(iter(helper_requirements))
+    repaired_supervisor_identity = repair_supervisor_launch_identity(launch_agent_plist, app_path)
+
+    grants = []
+    for service in CAPTURE_SERVICES:
+        grants.append((service, APP_BUNDLE_ID, app_csreq))
+        grants.append((service, HELPER_BUNDLE_ID, helper_csreq))
+
+    grant_permissions(tcc_db, grants)
+    if not args.no_reload_tccd:
+        reload_user_tccd()
+    verify_permissions(tcc_db, grants)
+    stale_permission_dialog_cleanup = dismiss_stale_permission_dialogs()
+    print(
+        json.dumps(
+            {
+                "success": True,
+                "app": str(app_path),
+                "teamId": team_id,
+                "services": list(CAPTURE_SERVICES),
+                "clients": [APP_BUNDLE_ID, HELPER_BUNDLE_ID],
+                "reloadedUserTccd": not args.no_reload_tccd,
+                "dismissedStalePermissionDialog": stale_permission_dialog_cleanup["dismissed"],
+                "stalePermissionDialogCleanup": stale_permission_dialog_cleanup,
+                "repairedSupervisorIdentity": repaired_supervisor_identity,
+            },
+            sort_keys=True,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()
