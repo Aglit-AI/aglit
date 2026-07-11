@@ -18,6 +18,8 @@ const ToastNotification = memo(function ToastNotification({
 }: ToastNotificationProps) {
   const { t } = useTypedTranslation();
   const [isVisible, setIsVisible] = useState(true);
+  const chromeClassName =
+    'rounded-lg border border-white/30 bg-black text-white shadow-[0_20px_48px_rgba(0,0,0,0.45)]';
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -41,26 +43,18 @@ const ToastNotification = memo(function ToastNotification({
     }
   };
 
-  const getBgColor = () => {
-    return 'border border-white/15 bg-neutral-950 text-white shadow-[0_18px_45px_rgba(15,23,42,0.24)]';
-  };
-
-  const getTextColor = () => {
-    return 'text-white';
-  };
-
   return (
     <div
       data-aglit-toast="true"
-      className={`${getBgColor()} border rounded-lg shadow-lg p-4 min-w-[300px] max-w-md transition-opacity duration-300 ${
+      className={`${chromeClassName} min-w-[300px] max-w-md p-4 transition-opacity duration-300 ${
         isVisible ? 'opacity-100' : 'opacity-0'
       }`}
-      style={{ backgroundColor: '#0a0a0a', color: '#ffffff' }}
+      style={{ backgroundColor: '#000000', color: '#ffffff' }}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 flex-1">
           {getIcon()}
-          <p className={`text-sm font-medium ${getTextColor()}`}>{toast.message}</p>
+          <p className="text-sm font-medium text-white">{toast.message}</p>
         </div>
         <button
           onClick={() => {

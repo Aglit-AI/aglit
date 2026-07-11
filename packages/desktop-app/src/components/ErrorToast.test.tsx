@@ -1,23 +1,37 @@
-import { describe, expect, it, jest } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
+import type { ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+
+import { describe, expect, it, jest } from '@jest/globals';
 
 import { ErrorToastContainer } from './ErrorToast';
-import type { ReactElement } from 'react';
+
+jest.mock('@/i18n', () => ({
+  useTypedTranslation: () => ({
+    t: () => 'Console Error',
+  }),
+}));
+
+jest.mock('lucide-react', () => ({
+  AlertTriangle: ({ className }: { className?: string }) => (
+    <svg className={className} data-testid="alert-triangle" />
+  ),
+  X: ({ className }: { className?: string }) => <svg className={className} data-testid="close" />,
+}));
 
 const renderToast = async (element: ReactElement) => {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
 
-  await act(async () => {
+  flushSync(() => {
     root.render(element);
   });
 
   return {
     host,
     cleanup: async () => {
-      await act(async () => {
+      flushSync(() => {
         root.unmount();
       });
       host.remove();
@@ -47,9 +61,13 @@ describe('ErrorToastContainer', () => {
 
     expect(host.textContent).toContain('Console Error');
     expect(host.textContent).toContain('Something went wrong');
+    expect(host.querySelector('[data-aglit-toast="true"]')?.className).toContain('bg-black');
+    expect(host.querySelector('[data-aglit-toast="true"]')?.className).toContain(
+      'border-white/30'
+    );
 
     const button = host.querySelector('button');
-    await act(async () => {
+    flushSync(() => {
       button?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -69,9 +87,7 @@ describe('ErrorToastContainer', () => {
       />
     );
 
-    await act(async () => {
-      jest.advanceTimersByTime(5000);
-    });
+    jest.advanceTimersByTime(5000);
 
     expect(onRemoveError).toHaveBeenCalledWith('err-2');
 
