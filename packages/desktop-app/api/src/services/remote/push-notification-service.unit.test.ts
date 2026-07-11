@@ -202,12 +202,12 @@ describe('PushNotificationService notification image resolution', () => {
         .toString('base64'),
     } as any;
     const source = (service as any).resolveLocalImageSource(
-      `https://app.aglit.ai/remote-access/session-assets/${agentId}/${sessionId}/${relativePath}`
+      `https://app.aglit.ai/remote-access/api/session-assets/${agentId}/${sessionId}/${relativePath}?deviceId=desktop-1&workspaceId=workspace-1`
     );
     const encryptedUrl = (service as any).createEncryptedNotificationImageUrl(device, source);
 
     expect(encryptedUrl).toMatch(
-      /^https:\/\/app\.aglit\.ai\/remote-access\/notification-assets\/[^?]+\?token=/
+      /^https:\/\/app\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?deviceId=desktop-1&workspaceId=workspace-1&token=/
     );
   });
 });

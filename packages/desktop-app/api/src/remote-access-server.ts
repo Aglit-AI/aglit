@@ -3206,7 +3206,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Encrypted notification image blobs fetched by mobile notification extensions.
   // These blobs are already E2E encrypted per device and are unlocked client-side only.
-  app.get('/notification-assets/:assetId', async (req: any, res: any) => {
+  const encryptedNotificationAssetHandler = async (req: any, res: any) => {
     try {
       const assetIdRaw = typeof req.params?.assetId === 'string' ? req.params.assetId : '';
       const tokenRaw = req.query?.token;
@@ -3250,7 +3250,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           error instanceof Error ? error.message : 'Failed to serve encrypted notification asset',
       });
     }
-  });
+  };
+  app.get('/notification-assets/:assetId', encryptedNotificationAssetHandler);
+  app.get(
+    `${REMOTE_ACCESS_API_PREFIX}/notification-assets/:assetId`,
+    encryptedNotificationAssetHandler
+  );
 
   // Proxy root-level /session-assets requests (requires API key)
   app.use('/session-assets', requireApiKey, async (req: any, res: any) => {

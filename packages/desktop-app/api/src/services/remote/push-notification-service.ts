@@ -55,6 +55,7 @@ interface StoredEncryptedNotificationAsset {
 interface ResolvedLocalImageSource {
   localPath: string;
   notificationAssetBaseUrl: string;
+  notificationAssetRoutingQuery: string;
   fileName: string;
   mimeType: string;
 }
@@ -445,6 +446,14 @@ export class PushNotificationService {
           .slice(0, sessionAssetsIndex)
           .map(segment => encodeURIComponent(decodeURIComponent(segment)))
           .join('/')}`.replace(/\/$/, ''),
+        notificationAssetRoutingQuery: (() => {
+          const routing = new URLSearchParams();
+          for (const key of ['deviceId', 'workspaceId']) {
+            const value = parsed.searchParams.get(key)?.trim();
+            if (value) routing.set(key, value);
+          }
+          return routing.toString();
+        })(),
         fileName: path.basename(localPath) || 'proof-image',
         mimeType: this.resolveMimeType(localPath),
       };
@@ -506,7 +515,9 @@ export class PushNotificationService {
     });
     this.cleanupExpiredEncryptedNotificationAssets(createdAtMs);
 
-    return `${localSource.notificationAssetBaseUrl}/notification-assets/${encodeURIComponent(assetId)}?token=${encodeURIComponent(token)}`;
+    const query = new URLSearchParams(localSource.notificationAssetRoutingQuery);
+    query.set('token', token);
+    return `${localSource.notificationAssetBaseUrl}/notification-assets/${encodeURIComponent(assetId)}?${query.toString()}`;
   }
 
   public getEncryptedNotificationAsset(

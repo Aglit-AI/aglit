@@ -495,6 +495,48 @@ components:
         - success
         - sessions
 paths:
+  /notification-assets/{assetId}:
+    get:
+      operationId: getEncryptedNotificationAsset
+      summary: Fetch a short-lived, device-encrypted notification attachment
+      description: >-
+        Metadata-free capability endpoint used by the iOS notification service extension. The
+        opaque token authorizes only the named encrypted blob; plaintext user, workspace, task,
+        chat, and agent metadata is never returned.
+      tags:
+        - Streaming
+      security: []
+      parameters:
+        - name: assetId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/RemoteDeviceIdQuery'
+        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
+      responses:
+        '200':
+          description: Device-encrypted notification attachment envelope
+          headers:
+            X-Aglit-Encrypted-Blob:
+              schema:
+                type: string
+                const: '1'
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          description: Missing asset id or capability token
+        '404':
+          description: Invalid, expired, or unknown capability
+
   /system/remote-desktop/realtime/publisher/orchestrate:
     $ref: runtime-api.openapi.yaml#/paths/~1system~1remote-desktop~1realtime~1publisher~1orchestrate
 
