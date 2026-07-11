@@ -35,8 +35,12 @@ const readLastRule = (selector: string): string => readBlock(indexCss, selector,
 const narrowLayoutCss = readBlock(indexCss, '@media (max-width: 720px), (max-height: 560px)');
 
 describe('NewChatPage stream and composer layout', () => {
-  it('keeps equal left and right padding on both new-chat shells', () => {
-    expect(newChatPageSource.match(/aglit-new-chat-main-shell[^\n]+px-5[^\n]+sm:px-7/g)).toHaveLength(2);
+  it('keeps equal horizontal and bottom padding on both new-chat shells', () => {
+    const shellMatches =
+      newChatPageSource.match(
+        /aglit-new-chat-main-shell[^\n]+px-5 pb-5 pt-4 sm:px-7 sm:pb-7/g
+      ) ?? [];
+    expect(shellMatches).toHaveLength(2);
     expect(newChatPageSource).not.toMatch(/aglit-new-chat-main-shell[^\n]+(?:pl-|pr-)/);
   });
 
@@ -131,8 +135,8 @@ describe('NewChatPage stream and composer layout', () => {
     expect(composerDockRule).toContain('z-index: 20');
   });
 
-  it('uses the bottom edge instead of reserving a large empty band', () => {
-    expect(newChatPageSource).toContain('px-5 pb-3 pt-4 sm:px-7 sm:pb-4');
+  it('uses the horizontal spacing tokens for the bottom edge at each breakpoint', () => {
+    expect(newChatPageSource).toContain('px-5 pb-5 pt-4 sm:px-7 sm:pb-7');
     expect(newChatPageSource).not.toContain('sm:pb-12');
   });
 

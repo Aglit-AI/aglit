@@ -7604,7 +7604,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
         <div
-          className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-3 pt-4 sm:px-7 sm:pb-4 ${
+          className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7 ${
             isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
           }`}
         >
@@ -7661,7 +7661,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ) : null}
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div
-        className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-3 pt-4 sm:px-7 sm:pb-4 ${
+        className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7 ${
           isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
         }`}
       >
