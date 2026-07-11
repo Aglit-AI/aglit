@@ -2728,6 +2728,95 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(context.nodes[node.id]?.metadata?.toolNonzeroExitMessage).toBe('Exited with code: 1');
   });
 
+  it.each<[Record<string, unknown>, string]>([
+    [{ timedOut: true }, 'Tool execution timed out'],
+    [{ signal: 'SIGKILL' }, 'Tool process terminated by signal SIGKILL'],
+    [{ processStatus: 'killed' }, 'Tool process killed'],
+    [
+      { content: [{ type: 'text', text: 'Timed out waiting for final response.' }] },
+      'Timed out waiting for final response',
+    ],
+    [
+      { content: [{ type: 'text', text: 'Process was killed by SIGKILL' }] },
+      'Tool process terminated by signal SIGKILL',
+    ],
+  ])('fails a task node on explicit runtime termination evidence %#', async (payload, message) => {
+    const service = createService();
+    service.toolsProviderService.executeTool.mockResolvedValueOnce({
+      isError: false,
+      ...payload,
+    });
+    const task = {
+      id: 'task-runtime-failure',
+      name: 'Run delegated work',
+      trigger: [],
+    } as any;
+    const node = {
+      id: 'node-runtime-failure',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        arguments: { action: 'send_message', message: 'Run delegated work' },
+      },
+    } as any;
+    task.sequence = { tool: node };
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-runtime-failure',
+      sessionId: 'task-task-runtime-failure-run-runtime-failure',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('failed');
+    expect(result.error?.message).toBe(message);
+    expect(context.nodes[node.id]?.status).toBe('failed');
+  });
+
+  it('does not infer runtime failure from ordinary successful prose', async () => {
+    const service = createService();
+    service.toolsProviderService.executeTool.mockResolvedValueOnce({
+      isError: false,
+      content: [
+        {
+          type: 'text',
+          text: 'Documented how SIGKILL and timeout handling work; validation passed.',
+        },
+      ],
+    });
+    const task = { id: 'task-prose', name: 'Document runtime behavior', trigger: [] } as any;
+    const node = {
+      id: 'node-prose',
+      type: 'call-tool',
+      config: { toolId: 'p1_file', arguments: { action: 'read' } },
+    } as any;
+    task.sequence = { tool: node };
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-prose',
+      sessionId: 'task-task-prose-run-prose',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(context.nodes[node.id]?.status).toBe('succeeded');
+  });
+
   it('records the task run as failed when its sole node returns a nonzero exit', async () => {
     const service = createService();
     service.toolsProviderService.executeTool.mockResolvedValueOnce({

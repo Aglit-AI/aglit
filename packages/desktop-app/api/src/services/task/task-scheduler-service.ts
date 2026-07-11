@@ -976,6 +976,56 @@ function getProviderLimitMessage(result: unknown): string | null {
   return null;
 }
 
+/**
+ * Convert explicit process/runtime termination evidence into task failure. Keep
+ * this deliberately narrower than arbitrary result prose: a successful tool
+ * may legitimately discuss timeouts or signals in its business output.
+ */
+function getToolRuntimeFailureMessage(result: unknown): string | null {
+  const pending = [result];
+  const visited = new Set<object>();
+
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (!value || typeof value !== 'object' || visited.has(value)) continue;
+    visited.add(value);
+    if (Array.isArray(value)) {
+      pending.push(...value);
+      continue;
+    }
+
+    const record = value as Record<string, unknown>;
+    const timedOut = record.timedOut ?? record.timed_out;
+    if (timedOut === true) return 'Tool execution timed out';
+
+    const rawSignal = record.signal ?? record.signalCode ?? record.signal_code;
+    if (typeof rawSignal === 'string' && rawSignal.trim()) {
+      return `Tool process terminated by signal ${rawSignal.trim().toUpperCase()}`;
+    }
+
+    const processStatus = record.processStatus ?? record.process_status;
+    if (
+      typeof processStatus === 'string' &&
+      ['failed', 'error', 'killed', 'terminated', 'timed_out', 'timeout'].includes(
+        processStatus.trim().toLowerCase()
+      )
+    ) {
+      return `Tool process ${processStatus.trim().toLowerCase()}`;
+    }
+    pending.push(...Object.values(record));
+  }
+
+  for (const text of collectToolResultText(result)) {
+    if (/^\s*(?:process\s+)?(?:was\s+)?(?:killed|terminated)\s+(?:by|with)\s+SIGKILL\s*$/im.test(text)) {
+      return 'Tool process terminated by signal SIGKILL';
+    }
+    if (/^\s*timed out waiting for (?:a )?final response\.?\s*$/im.test(text)) {
+      return 'Timed out waiting for final response';
+    }
+  }
+  return null;
+}
+
 function getSessionIdFromToolResult(result: unknown): string | null {
   if (!isRecord(result)) {
     return null;
@@ -4546,10 +4596,12 @@ export class TaskSchedulerService {
       );
     }
 
+    const runtimeFailureMessage = getToolRuntimeFailureMessage(result);
     const nodeFailed =
       resultIsError ||
       Boolean(nonzeroExitMessage) ||
       Boolean(providerLimitMessage) ||
+      Boolean(runtimeFailureMessage) ||
       Boolean(autopilotEnforcementError) ||
       awaitFinalMessageFailed ||
       emailRelayFinalResponseMissing;
@@ -4602,6 +4654,11 @@ export class TaskSchedulerService {
     if (providerLimitMessage) {
       this.appendLog(context, 'error', providerLimitMessage, { result });
       return { status: 'failed', error: new Error(providerLimitMessage), result };
+    }
+
+    if (runtimeFailureMessage) {
+      this.appendLog(context, 'error', runtimeFailureMessage, { result });
+      return { status: 'failed', error: new Error(runtimeFailureMessage), result };
     }
 
     if (nonzeroExitMessage) {
