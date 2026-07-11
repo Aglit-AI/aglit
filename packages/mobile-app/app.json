@@ -3,7 +3,7 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "1.0.214",
+    "version": "1.0.216",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
@@ -23,6 +23,7 @@
       "googleServicesFile": "./ios/AglitAI/GoogleService-Info.plist",
       "usesAppleSignIn": true,
       "infoPlist": {
+        "AglitAPNsEnvironment": "$(APS_ENVIRONMENT)",
         "CFBundleURLTypes": [
           {
             "CFBundleURLSchemes": [
@@ -133,7 +134,7 @@
         "expo-notifications",
         {
           "icon": "./assets/notification-icon.png",
-          "color": "#0ea5e9",
+          "color": "#38bdf8",
           "sounds": [],
           "enableBackgroundRemoteNotifications": true
         }

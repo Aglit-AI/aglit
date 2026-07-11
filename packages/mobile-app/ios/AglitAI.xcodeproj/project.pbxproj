@@ -22,6 +22,8 @@
 		F11748572D0B56780044C1D9 /* OrientationLockModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F11748562D0B56780044C1D9 /* OrientationLockModule.m */; };
 		F11748592D0B89120044C1D9 /* MobileVoiceSessionModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748582D0B89120044C1D9 /* MobileVoiceSessionModule.swift */; };
 		F117485B2D0B89120044C1D9 /* MobileVoiceSessionModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F117485A2D0B89120044C1D9 /* MobileVoiceSessionModule.m */; };
+		F117485D2D0B99990044C1D9 /* PushNotificationEnvironmentModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = F117485C2D0B99990044C1D9 /* PushNotificationEnvironmentModule.swift */; };
+		F117485F2D0B99990044C1D9 /* PushNotificationEnvironmentModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F117485E2D0B99990044C1D9 /* PushNotificationEnvironmentModule.m */; };
 		F11A0A022E2A00010044C1D9 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = F11A0A012E2A00010044C1D9 /* GoogleService-Info.plist */; };
 		LIVE001000000000000001 /* VoiceLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = LIVE002000000000000001 /* VoiceLiveActivityAttributes.swift */; };
 		LIVE001000000000000002 /* VoiceLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = LIVE002000000000000001 /* VoiceLiveActivityAttributes.swift */; };
@@ -85,6 +87,8 @@
 		F11748562D0B56780044C1D9 /* OrientationLockModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = OrientationLockModule.m; path = AglitAI/OrientationLockModule.m; sourceTree = "<group>"; };
 		F11748582D0B89120044C1D9 /* MobileVoiceSessionModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MobileVoiceSessionModule.swift; path = AglitAI/MobileVoiceSessionModule.swift; sourceTree = "<group>"; };
 		F117485A2D0B89120044C1D9 /* MobileVoiceSessionModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileVoiceSessionModule.m; path = AglitAI/MobileVoiceSessionModule.m; sourceTree = "<group>"; };
+		F117485C2D0B99990044C1D9 /* PushNotificationEnvironmentModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PushNotificationEnvironmentModule.swift; path = AglitAI/PushNotificationEnvironmentModule.swift; sourceTree = "<group>"; };
+		F117485E2D0B99990044C1D9 /* PushNotificationEnvironmentModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PushNotificationEnvironmentModule.m; path = AglitAI/PushNotificationEnvironmentModule.m; sourceTree = "<group>"; };
 		F11A0A012E2A00010044C1D9 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "GoogleService-Info.plist"; path = "AglitAI/GoogleService-Info.plist"; sourceTree = "<group>"; };
 		LIVE002000000000000001 /* VoiceLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceLiveActivityAttributes.swift; path = AglitAI/VoiceLiveActivityAttributes.swift; sourceTree = "<group>"; };
 		LIVE002000000000000002 /* VoiceLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceLiveActivityWidget.swift; sourceTree = "<group>"; };
@@ -134,6 +138,8 @@
 				F11748542D0B56780044C1D9 /* OrientationLockModule.swift */,
 				F117485A2D0B89120044C1D9 /* MobileVoiceSessionModule.m */,
 				F11748582D0B89120044C1D9 /* MobileVoiceSessionModule.swift */,
+				F117485E2D0B99990044C1D9 /* PushNotificationEnvironmentModule.m */,
+				F117485C2D0B99990044C1D9 /* PushNotificationEnvironmentModule.swift */,
 				LIVE002000000000000001 /* VoiceLiveActivityAttributes.swift */,
 				F11748442D0722820044C1D9 /* AglitAI-Bridging-Header.h */,
 				BB2F792B24A3F905000567C9 /* Supporting */,
@@ -557,6 +563,8 @@
 				F11748552D0B56780044C1D9 /* OrientationLockModule.swift in Sources */,
 				F117485B2D0B89120044C1D9 /* MobileVoiceSessionModule.m in Sources */,
 				F11748592D0B89120044C1D9 /* MobileVoiceSessionModule.swift in Sources */,
+				F117485F2D0B99990044C1D9 /* PushNotificationEnvironmentModule.m in Sources */,
+				F117485D2D0B99990044C1D9 /* PushNotificationEnvironmentModule.swift in Sources */,
 				LIVE001000000000000001 /* VoiceLiveActivityAttributes.swift in Sources */,
 				6CD5520EB71BF759A1060B25 /* ExpoModulesProvider.swift in Sources */,
 			);
@@ -605,7 +613,7 @@
 				CODE_SIGN_ENTITLEMENTS = AglitAI/AglitAI.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 318;
+				CURRENT_PROJECT_VERSION = 320;
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				ENABLE_BITCODE = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -618,7 +626,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.214;
+				MARKETING_VERSION = 1.0.216;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -644,7 +652,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = AglitAI/AglitAI.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 318;
+				CURRENT_PROJECT_VERSION = 320;
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				INFOPLIST_FILE = AglitAI/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
@@ -652,7 +660,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.214;
+				MARKETING_VERSION = 1.0.216;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -800,7 +808,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 318;
+				CURRENT_PROJECT_VERSION = 320;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -814,7 +822,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.214;
+				MARKETING_VERSION = 1.0.216;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
@@ -843,7 +851,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 318;
+				CURRENT_PROJECT_VERSION = 320;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -857,7 +865,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.214;
+				MARKETING_VERSION = 1.0.216;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.VoiceLiveActivity;
@@ -883,7 +891,7 @@
 				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 318;
+				CURRENT_PROJECT_VERSION = 320;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -897,7 +905,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.214;
+				MARKETING_VERSION = 1.0.216;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
@@ -926,7 +934,7 @@
 				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 318;
+				CURRENT_PROJECT_VERSION = 320;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -940,7 +948,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.214;
+				MARKETING_VERSION = 1.0.216;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.NotificationService;

@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/mobile-app",
-  "version": "1.0.214",
+  "version": "1.0.216",
   "private": true,
   "main": "./index.js",
   "scripts": {
@@ -30,8 +30,8 @@
     "web": "expo start --web",
     "deploy": "node scripts/deploy.js",
     "deploy:review": "node scripts/deploy.js --all --submit-for-review --testflight --send-for-review --track production",
-    "deploy:ios": "node scripts/deploy-ios.js",
-    "deploy:ios:review": "node scripts/deploy-ios.js --submit-for-review --testflight",
+    "deploy:ios": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label ios-testflight -- node scripts/deploy-ios.js",
+    "deploy:ios:review": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label ios-review -- node scripts/deploy-ios.js --submit-for-review --testflight",
     "deploy:android": "node scripts/deploy-android.js --android-only",
     "deploy:android:review": "node scripts/deploy-android.js --android-only --send-for-review --track production",
     "status:play": "node scripts/play-status.js",
