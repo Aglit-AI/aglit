@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createDeadline } = require('./iphone-bridge-reliability');
 
 const configuredBridgeUrl = (
   process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL || 'http://192.168.64.1:51873'
@@ -42,44 +43,49 @@ function headers(extra = {}) {
 
 async function request(method, path, body, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS) {
   let lastError = null;
+  const deadline = createDeadline(timeoutMs);
   for (const bridgeUrl of bridgeUrlCandidates) {
+    if (deadline.expired()) break;
     const controller = new AbortController();
-    const timeout =
-      Number.isFinite(timeoutMs) && timeoutMs > 0
-        ? setTimeout(() => controller.abort(), timeoutMs)
-        : null;
-    let res;
+    const timeout = setTimeout(() => controller.abort(), deadline.remaining());
     try {
-      res = await fetch(`${bridgeUrl}${path}`, {
+      const res = await fetch(`${bridgeUrl}${path}`, {
         method,
         headers: headers(body ? { 'content-type': 'application/json' } : {}),
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
       });
+      const text = await res.text();
+      let payload;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = { ok: false, error: text };
+      }
+      if (!res.ok) {
+        const error = new Error(payload.error || `Bridge returned HTTP ${res.status}`);
+        error.bridgeResponse = true;
+        throw error;
+      }
+      if (payload && payload.ok === false) {
+        const error = new Error(payload.error || 'Bridge operation failed');
+        error.bridgeResponse = true;
+        throw error;
+      }
+      activeBridgeUrl = bridgeUrl;
+      return payload;
     } catch (error) {
+      if (error.bridgeResponse) throw error;
       lastError = error;
-      if (timeout) clearTimeout(timeout);
       continue;
     } finally {
       if (timeout) clearTimeout(timeout);
     }
-    const text = await res.text();
-    let payload;
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      payload = { ok: false, error: text };
-    }
-    if (!res.ok) {
-      throw new Error(payload.error || `Bridge returned HTTP ${res.status}`);
-    }
-    if (payload && payload.ok === false) {
-      throw new Error(payload.error || 'Bridge operation failed');
-    }
-    activeBridgeUrl = bridgeUrl;
-    return payload;
   }
-  throw lastError || new Error('Unable to reach host iOS bridge');
+  if (lastError?.name === 'AbortError') {
+    throw new Error(`Host iOS bridge request timed out after ${timeoutMs}ms`);
+  }
+  throw lastError || new Error(`Unable to reach host iOS bridge within ${timeoutMs}ms`);
 }
 
 async function uploadFile(pathname, filePath, timeoutMs = 600000) {
@@ -160,7 +166,12 @@ async function installedAppStatus(udid, targetApp) {
   if (targetApp?.bundleId) params.set('bundleId', targetApp.bundleId);
   if (targetApp?.version) params.set('expectedVersion', targetApp.version);
   if (targetApp?.build) params.set('expectedBuild', targetApp.build);
-  return await request('GET', `/installed-app?${params.toString()}`, null, DEFAULT_REQUEST_TIMEOUT_MS);
+  return await request(
+    'GET',
+    `/installed-app?${params.toString()}`,
+    null,
+    DEFAULT_REQUEST_TIMEOUT_MS
+  );
 }
 
 async function captureScreenshot(udid, outputPath, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS) {
@@ -334,6 +345,20 @@ async function main() {
       print(await request('POST', '/mobile-action', { udid, action, x, y }));
       return;
     }
+    if (action === 'tap-system' || action === 'tap_system') {
+      const [x, y] = rest;
+      print(
+        await request('POST', '/mobile-action', {
+          udid,
+          action: 'tap',
+          x,
+          y,
+          bundleId: 'com.apple.springboard',
+          systemUi: true,
+        })
+      );
+      return;
+    }
     if (action === 'tap-selector' || action === 'tap_selector') {
       const [selector, using = 'accessibility id'] = rest;
       if (!selector) {
@@ -393,15 +418,21 @@ async function main() {
       print(await request('POST', '/mobile-action', { udid, action, bundleId }));
       return;
     }
+    if (action === 'open-url' || action === 'openUrl') {
+      const [url, bundleId = 'ai.aglit.mobile'] = rest;
+      if (!url) {
+        throw new Error('Usage: mobile-action <udid> open-url <url> [bundle-id]');
+      }
+      print(await request('POST', '/mobile-action', { udid, action: 'open-url', url, bundleId }));
+      return;
+    }
     print(await request('POST', '/mobile-action', { udid, action }));
     return;
   }
   if (command === 'tap-and-watch') {
     const [udid, x, y, outputPrefix, countRaw = '6', intervalMsRaw = '10000'] = args;
     if (!udid || !x || !y || !outputPrefix) {
-      throw new Error(
-        'Usage: tap-and-watch <udid> <x> <y> <output-prefix> [count] [interval-ms]'
-      );
+      throw new Error('Usage: tap-and-watch <udid> <x> <y> <output-prefix> [count] [interval-ms]');
     }
     const count = Math.max(1, Math.min(Number.parseInt(countRaw, 10) || 6, 60));
     const intervalMs = Math.max(1000, Number.parseInt(intervalMsRaw, 10) || 10000);
@@ -442,7 +473,11 @@ async function main() {
   process.exit(1);
 }
 
-main().catch(error => {
-  console.error(`[host-ios-device-client] ${error.message || error}`);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(error => {
+    console.error(`[host-ios-device-client] ${error.message || error}`);
+    process.exit(1);
+  });
+}
+
+module.exports = { request };

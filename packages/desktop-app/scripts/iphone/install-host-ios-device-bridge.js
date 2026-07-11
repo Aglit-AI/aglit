@@ -38,8 +38,10 @@ const launchAgentsDir = path.join(homeDir, 'Library', 'LaunchAgents');
 const logsDir = path.join(homeDir, 'Library', 'Logs', 'Aglit AI');
 const bridgeSource = path.join(__dirname, 'host-ios-device-bridge.js');
 const watchdogSource = path.join(__dirname, 'host-ios-device-watchdog.js');
+const reliabilitySource = path.join(__dirname, 'iphone-bridge-reliability.js');
 const bridgeTarget = path.join(supportDir, 'host-ios-device-bridge.js');
 const watchdogTarget = path.join(supportDir, 'host-ios-device-watchdog.js');
+const reliabilityTarget = path.join(supportDir, 'iphone-bridge-reliability.js');
 const plistPath = path.join(launchAgentsDir, `${label}.plist`);
 const watchdogPlistPath = path.join(launchAgentsDir, `${watchdogLabel}.plist`);
 const nodeBin =
@@ -87,6 +89,9 @@ function main() {
   if (!fs.existsSync(watchdogSource)) {
     throw new Error(`Missing watchdog source: ${watchdogSource}`);
   }
+  if (!fs.existsSync(reliabilitySource)) {
+    throw new Error(`Missing reliability helper source: ${reliabilitySource}`);
+  }
 
   fs.mkdirSync(supportDir, { recursive: true });
   fs.mkdirSync(launchAgentsDir, { recursive: true });
@@ -95,6 +100,8 @@ function main() {
   fs.chmodSync(bridgeTarget, 0o755);
   fs.copyFileSync(watchdogSource, watchdogTarget);
   fs.chmodSync(watchdogTarget, 0o755);
+  fs.copyFileSync(reliabilitySource, reliabilityTarget);
+  fs.chmodSync(reliabilityTarget, 0o644);
 
   const tokenEntry = bridgeToken
     ? `

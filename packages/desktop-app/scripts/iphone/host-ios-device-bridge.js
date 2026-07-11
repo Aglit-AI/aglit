@@ -16,6 +16,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
 const { URL } = require('node:url');
+const {
+  createDeadline,
+  createKeyedOperationGate,
+  isDisconnectedOutput,
+} = require('./iphone-bridge-reliability');
 
 const DEFAULT_PORT = 51873;
 const configuredBindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || '127.0.0.1';
@@ -88,6 +93,7 @@ const LISTEN_RETRY_MS = Number.parseInt(
 
 const screenshotCacheByUdid = new Map();
 const screenshotRefreshByUdid = new Map();
+const runDeviceOperation = createKeyedOperationGate();
 let metroProxyState = null;
 
 const isLoopbackBind = host => ['127.0.0.1', '::1', 'localhost'].includes(host);
@@ -235,8 +241,10 @@ function run(command, args, options = {}) {
             timedOut = true;
             stderr += `\nTimed out after ${timeoutMs}ms`;
             signalChildTree(child, 'SIGTERM');
-            killTimer = setTimeout(() => signalChildTree(child, 'SIGKILL'), CHILD_KILL_GRACE_MS);
-            settle({ code: 124, signal: 'SIGTERM', stdout, stderr });
+            killTimer = setTimeout(() => {
+              signalChildTree(child, 'SIGKILL');
+              settle({ code: 124, signal: 'SIGKILL', stdout, stderr });
+            }, CHILD_KILL_GRACE_MS);
           }, timeoutMs)
         : null;
     child.stdout?.on('data', chunk => {
@@ -381,7 +389,9 @@ function installedAppMatchesTarget(installedApp, target) {
   }
   const expectedBuild = String(target.build || '').trim();
   const expectedVersion = String(target.version || '').trim();
-  const actualBuild = String(installedApp.CFBundleVersion || installedApp.bundleVersion || '').trim();
+  const actualBuild = String(
+    installedApp.CFBundleVersion || installedApp.bundleVersion || ''
+  ).trim();
   const actualVersion = String(
     installedApp.CFBundleShortVersionString || installedApp.bundleShortVersion || ''
   ).trim();
@@ -1265,6 +1275,11 @@ async def main():
             source = await client._request_json("GET", f"/session/{session_id}/source")
             print(json.dumps({"ok": True, "sessionId": session_id, "source": source.get("value", source)}))
             return True
+        elif action == "openUrl":
+            url = payload.get("url")
+            if not url:
+                raise ValueError("openUrl requires url")
+            await client._request_json("POST", f"/session/{session_id}/url", {"url": url})
         elif action == "unlockPasscode":
             await client.swipe(196, 820, 196, 220, session_id=session_id)
             await asyncio.sleep(0.6)
@@ -1275,7 +1290,20 @@ async def main():
 
     last_error = None
     for attempt in range(2):
-        session_id = await client.start_session(bundle_id=payload.get("bundleId") or None)
+        bundle_id = payload.get("bundleId") or None
+        if payload.get("systemUi") or bundle_id == "com.apple.springboard":
+            caps = {"defaultActiveApplication": "com.apple.springboard"}
+            session = await client._request_json("POST", "/session", {
+                "capabilities": {"alwaysMatch": caps},
+                "desiredCapabilities": caps,
+            })
+            session_id = session.get("sessionId")
+            if not session_id and isinstance(session.get("value"), dict):
+                session_id = session["value"].get("sessionId")
+            if not session_id:
+                raise RuntimeError("WDA did not return a SpringBoard session id")
+        else:
+            session_id = await client.start_session(bundle_id=bundle_id)
         try:
             returned = await run_action(session_id)
             if not returned:
@@ -1429,12 +1457,12 @@ async function getCapabilities() {
   };
 }
 
-async function mountDeveloperImage(udid) {
+async function mountDeveloperImage(udid, timeoutMs = 20000) {
   if (!hasPymobiledevice3()) {
     return { ok: false, error: 'pymobiledevice3 is not available' };
   }
   const result = await runPymobiledevice3(['mounter', 'auto-mount', '--udid', udid], {
-    timeoutMs: 20000,
+    timeoutMs: Math.min(20000, timeoutMs),
   });
   return {
     ok: result.code === 0,
@@ -1454,116 +1482,143 @@ async function screenshot(payload) {
     Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0
       ? requestedTimeoutMs
       : SCREENSHOT_TIMEOUT_MS;
-  const passwordProtected = await readDeviceKey(udid, 'PasswordProtected');
-  if (String(passwordProtected).toLowerCase() === 'true') {
-    return {
-      ok: false,
-      error: 'Device is password protected. Please unlock and retry',
-      passwordProtected: true,
-      attempts: [],
-    };
-  }
-  const outputPath =
-    payload.outputPath || path.join(os.tmpdir(), `aglit-iphone-${Date.now()}-screenshot.png`);
-  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-  const attempts = [];
-  const returnScreenshot = backend => ({
-    ok: true,
-    outputPath,
-    backend,
-    attempts,
-    pngBase64: fs.readFileSync(outputPath).toString('base64'),
-  });
-  const cacheAndReturnScreenshot = backend => {
-    const payload = returnScreenshot(backend);
-    const cacheEntry = {
-      at: Date.now(),
-      pngBase64: payload.pngBase64,
+  return await runDeviceOperation(udid, async () => {
+    const deadline = createDeadline(screenshotTimeoutMs);
+    const passwordProtected = await readDeviceKey(udid, 'PasswordProtected');
+    if (String(passwordProtected).toLowerCase() === 'true') {
+      return {
+        ok: false,
+        error: 'Device is password protected. Please unlock and retry',
+        passwordProtected: true,
+        attempts: [],
+      };
+    }
+    const outputPath =
+      payload.outputPath || path.join(os.tmpdir(), `aglit-iphone-${Date.now()}-screenshot.png`);
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    const attempts = [];
+    const returnScreenshot = backend => ({
+      ok: true,
+      outputPath,
       backend,
+      attempts,
+      pngBase64: fs.readFileSync(outputPath).toString('base64'),
+    });
+    const cacheAndReturnScreenshot = backend => {
+      const payload = returnScreenshot(backend);
+      const cacheEntry = {
+        at: Date.now(),
+        pngBase64: payload.pngBase64,
+        backend,
+      };
+      screenshotCacheByUdid.set(udid, cacheEntry);
+      persistScreenshotCache(udid, cacheEntry);
+      return payload;
     };
-    screenshotCacheByUdid.set(udid, cacheEntry);
-    persistScreenshotCache(udid, cacheEntry);
-    return payload;
-  };
 
-  const screenshotBin = fs.existsSync('/opt/homebrew/bin/idevicescreenshot')
-    ? '/opt/homebrew/bin/idevicescreenshot'
-    : 'idevicescreenshot';
-  if (commandExists(screenshotBin)) {
-    const result = await run(screenshotBin, ['-u', udid, outputPath], {
-      timeoutMs: Math.min(screenshotTimeoutMs, 30000),
-    });
-    attempts.push({
-      backend: 'idevicescreenshot',
-      code: result.code,
-      stderr: result.stderr.trim(),
-    });
-    if (result.code === 0 && fs.existsSync(outputPath)) {
-      return cacheAndReturnScreenshot('idevicescreenshot');
-    }
-  }
-
-  if (hasPymobiledevice3()) {
-    const coreDeviceResult = await runPymobiledevice3(
-      ['developer', 'core-device', 'screen-capture', 'screenshot', '--tunnel', udid, outputPath],
-      { timeoutMs: Math.min(screenshotTimeoutMs, 30000) }
-    );
-    attempts.push({
-      backend: 'pymobiledevice3-core-device-screen-capture',
-      code: coreDeviceResult.code,
-      stderr: coreDeviceResult.stderr.trim(),
-    });
-    if ((coreDeviceResult.code === 0 || fs.existsSync(outputPath)) && fs.existsSync(outputPath)) {
-      return cacheAndReturnScreenshot('pymobiledevice3-core-device-screen-capture');
-    }
-
-    await mountDeveloperImage(udid);
-    const pmdResult = await runPymobiledevice3(
-      ['developer', 'dvt', 'screenshot', outputPath, '--udid', udid],
-      {
-        timeoutMs: screenshotTimeoutMs,
-      }
-    );
-    attempts.push({
-      backend: 'pymobiledevice3-dvt-screenshot',
-      code: pmdResult.code,
-      stderr: pmdResult.stderr.trim(),
-    });
-    if (pmdResult.code === 0 && fs.existsSync(outputPath)) {
-      return cacheAndReturnScreenshot('pymobiledevice3-dvt-screenshot');
-    }
-
-    if (payload.allowWda === true) {
-      const wdaResult = await runWdaAction(udid, {
-        action: 'screenshot',
-        outputPath,
-        authorizeXCTest: false,
-        timeoutMs: screenshotTimeoutMs,
+    const screenshotBin = fs.existsSync('/opt/homebrew/bin/idevicescreenshot')
+      ? '/opt/homebrew/bin/idevicescreenshot'
+      : 'idevicescreenshot';
+    if (commandExists(screenshotBin)) {
+      const result = await run(screenshotBin, ['-u', udid, outputPath], {
+        timeoutMs: Math.min(deadline.remaining(), 30000),
       });
       attempts.push({
-        backend: 'pymobiledevice3-wda-python-screenshot',
-        code: wdaResult.code,
-        stderr: wdaResult.stderr?.trim?.() || '',
+        backend: 'idevicescreenshot',
+        code: result.code,
+        stderr: result.stderr.trim(),
       });
-      if (wdaResult.ok && fs.existsSync(outputPath)) {
-        return cacheAndReturnScreenshot('pymobiledevice3-wda-python-screenshot');
+      if (result.code === 0 && fs.existsSync(outputPath)) {
+        return cacheAndReturnScreenshot('idevicescreenshot');
       }
+    }
+
+    if (hasPymobiledevice3()) {
+      if (deadline.expired()) {
+        return {
+          ok: false,
+          error: `iPhone screenshot timed out after ${screenshotTimeoutMs}ms`,
+          outputPath,
+          attempts,
+        };
+      }
+      const coreDeviceResult = await runPymobiledevice3(
+        ['developer', 'core-device', 'screen-capture', 'screenshot', '--tunnel', udid, outputPath],
+        { timeoutMs: Math.min(deadline.remaining(), 30000) }
+      );
+      attempts.push({
+        backend: 'pymobiledevice3-core-device-screen-capture',
+        code: coreDeviceResult.code,
+        stderr: coreDeviceResult.stderr.trim(),
+      });
+      if ((coreDeviceResult.code === 0 || fs.existsSync(outputPath)) && fs.existsSync(outputPath)) {
+        return cacheAndReturnScreenshot('pymobiledevice3-core-device-screen-capture');
+      }
+
+      if (isDisconnectedOutput(`${coreDeviceResult.stdout}\n${coreDeviceResult.stderr}`)) {
+        return {
+          ok: false,
+          error: coreDeviceResult.stderr.trim() || 'iPhone disconnected',
+          outputPath,
+          attempts,
+        };
+      }
+      if (deadline.expired()) {
+        return {
+          ok: false,
+          error: `iPhone screenshot timed out after ${screenshotTimeoutMs}ms`,
+          outputPath,
+          attempts,
+        };
+      }
+      await mountDeveloperImage(udid, deadline.remaining());
+      const pmdResult = await runPymobiledevice3(
+        ['developer', 'dvt', 'screenshot', outputPath, '--udid', udid],
+        {
+          timeoutMs: deadline.remaining(),
+        }
+      );
+      attempts.push({
+        backend: 'pymobiledevice3-dvt-screenshot',
+        code: pmdResult.code,
+        stderr: pmdResult.stderr.trim(),
+      });
+      if (pmdResult.code === 0 && fs.existsSync(outputPath)) {
+        return cacheAndReturnScreenshot('pymobiledevice3-dvt-screenshot');
+      }
+
+      if (payload.allowWda === true) {
+        const wdaResult = await runWdaAction(udid, {
+          action: 'screenshot',
+          outputPath,
+          authorizeXCTest: false,
+          timeoutMs: screenshotTimeoutMs,
+        });
+        attempts.push({
+          backend: 'pymobiledevice3-wda-python-screenshot',
+          code: wdaResult.code,
+          stderr: wdaResult.stderr?.trim?.() || '',
+        });
+        if (wdaResult.ok && fs.existsSync(outputPath)) {
+          return cacheAndReturnScreenshot('pymobiledevice3-wda-python-screenshot');
+        }
+      }
+
+      return {
+        ok: false,
+        error: pmdResult.stderr.trim() || pmdResult.stdout.trim() || 'iPhone screenshot failed',
+        outputPath,
+        attempts,
+      };
     }
 
     return {
       ok: false,
-      error: pmdResult.stderr.trim() || pmdResult.stdout.trim() || 'iPhone screenshot failed',
       outputPath,
+      error: attempts.at(-1)?.stderr || 'No iPhone screenshot backend is available',
       attempts,
     };
-  }
-
-  return {
-    ok: false,
-    outputPath,
-    error: attempts.at(-1)?.stderr || 'No iPhone screenshot backend is available',
-    attempts,
-  };
+  });
 }
 
 async function streamMjpeg(req, res, url) {
@@ -1932,7 +1987,7 @@ async function installUploadedApp(req, url) {
   return await installApp({ udid, appPath });
 }
 
-async function launchApp(payload) {
+async function launchAppUnlocked(payload, deadline) {
   const { udid, bundleId } = payload;
   const payloadUrl =
     typeof payload.payloadUrl === 'string' && payload.payloadUrl.trim()
@@ -1978,7 +2033,7 @@ async function launchApp(payload) {
         bundleId,
         ...(launchArguments.length ? launchArguments : []),
       ],
-      { timeoutMs: LAUNCH_TIMEOUT_MS }
+      { timeoutMs: deadline.remaining() }
     );
     if (result.code === 0) {
       return {
@@ -1986,6 +2041,39 @@ async function launchApp(payload) {
         backend: 'devicectl-payload-url-launch',
       };
     }
+    if (hasPymobiledevice3()) {
+      const wdaResult = await runWdaAction(udid, {
+        action: 'openUrl',
+        url: payloadUrl,
+        bundleId,
+        authorizeXCTest: payload.authorizeXCTest,
+        passcode: payload.passcode,
+        timeoutMs: Math.min(deadline.remaining(), WDA_TIMEOUT_MS),
+      });
+      if (wdaResult.ok) {
+        return {
+          ...wdaResult,
+          backend: 'pymobiledevice3-wda-open-url',
+          devicectlAttempt: resultPayload(result),
+        };
+      }
+      return {
+        ok: false,
+        backend: 'payload-url-launch-failed',
+        error:
+          wdaResult.error ||
+          wdaResult.stderr?.trim() ||
+          result.stderr.trim() ||
+          'Unable to open the requested iPhone URL',
+        devicectlAttempt: resultPayload(result),
+        wdaAttempt: wdaResult,
+      };
+    }
+    return {
+      ...resultPayload(result),
+      ok: false,
+      backend: 'devicectl-payload-url-launch',
+    };
   }
   if (hasPymobiledevice3()) {
     const coreDeviceArgs = ['developer', 'core-device', 'launch-application'];
@@ -1999,7 +2087,7 @@ async function launchApp(payload) {
       ...(launchArguments.length ? launchArguments : [''])
     );
     const coreDeviceResult = await runPymobiledevice3(coreDeviceArgs, {
-      timeoutMs: LAUNCH_TIMEOUT_MS,
+      timeoutMs: deadline.remaining(),
     });
     const coreDevicePayload = resultPayload(coreDeviceResult);
     if (coreDevicePayload.ok) {
@@ -2009,7 +2097,10 @@ async function launchApp(payload) {
       };
     }
     const coreDeviceOutput = `${coreDeviceResult.stdout || ''}\n${coreDeviceResult.stderr || ''}`;
-    if (/Locked|could not be unlocked/i.test(coreDeviceOutput)) {
+    if (
+      /Locked|could not be unlocked/i.test(coreDeviceOutput) ||
+      isDisconnectedOutput(coreDeviceOutput)
+    ) {
       return {
         ...resultPayload(coreDeviceResult),
         backend: 'pymobiledevice3-core-device-launch-application',
@@ -2033,21 +2124,31 @@ async function launchApp(payload) {
       bundleId,
       ...(launchArguments.length ? launchArguments : []),
     ],
-    { timeoutMs: LAUNCH_TIMEOUT_MS }
+    { timeoutMs: deadline.remaining() }
   );
   if (result.code === 0 || !hasPymobiledevice3()) {
     return resultPayload(result);
   }
-  await mountDeveloperImage(udid);
+  if (deadline.expired()) {
+    return { ok: false, error: `iPhone launch timed out after ${LAUNCH_TIMEOUT_MS}ms` };
+  }
+  await mountDeveloperImage(udid, deadline.remaining());
   const dvtArgs = ['developer', 'dvt', 'launch'];
   for (const envValue of launchEnv) {
     dvtArgs.push('--env', envValue);
   }
   dvtArgs.push('--udid', udid, bundleId);
   const pmdResult = await runPymobiledevice3(dvtArgs, {
-    timeoutMs: LAUNCH_TIMEOUT_MS,
+    timeoutMs: deadline.remaining(),
   });
   return resultPayload(pmdResult);
+}
+
+async function launchApp(payload) {
+  if (!payload.udid) throw new Error('Missing udid');
+  return await runDeviceOperation(payload.udid, async () =>
+    launchAppUnlocked(payload, createDeadline(LAUNCH_TIMEOUT_MS))
+  );
 }
 
 async function mobileAction(payload) {
@@ -2082,6 +2183,7 @@ async function mobileAction(payload) {
         selector: selector.trim(),
         using: payload.using || 'accessibility id',
         bundleId: payload.bundleId,
+        systemUi: payload.systemUi,
         passcode: payload.passcode,
       });
     }
@@ -2091,6 +2193,7 @@ async function mobileAction(payload) {
       x: point.x,
       y: point.y,
       bundleId: payload.bundleId,
+      systemUi: payload.systemUi,
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,
       coordinateConversion: point,
@@ -2102,6 +2205,7 @@ async function mobileAction(payload) {
       action: 'type',
       text: String(payload.text || ''),
       bundleId: payload.bundleId,
+      systemUi: payload.systemUi,
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,
     });
@@ -2139,6 +2243,7 @@ async function mobileAction(payload) {
           : Number.parseInt(String(payload.targetIndex), 10),
       clearBeforeSet: payload.clearBeforeSet !== false,
       bundleId: payload.bundleId,
+      systemUi: payload.systemUi,
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,
     });
@@ -2199,6 +2304,17 @@ async function mobileAction(payload) {
   if (action === 'source') {
     return await runWdaAction(udid, {
       action: 'source',
+      bundleId: payload.bundleId,
+      authorizeXCTest: payload.authorizeXCTest,
+      passcode: payload.passcode,
+      timeoutMs: payload.timeoutMs,
+    });
+  }
+
+  if (action === 'open-url' || action === 'openUrl') {
+    return await runWdaAction(udid, {
+      action: 'openUrl',
+      url: String(payload.url || ''),
       bundleId: payload.bundleId,
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,

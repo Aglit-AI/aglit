@@ -25,12 +25,15 @@ const unlockCooldownMs = Number.parseInt(
   process.env.AGLIT_HOST_IOS_WATCHDOG_UNLOCK_COOLDOWN_MS || '300000',
   10
 );
+const token = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
 
 function parseConfiguredDevices() {
   const raw = process.env.AGLIT_HOST_IOS_WATCHDOG_IOS_DEVICES_JSON || '[]';
   try {
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter(device => device && typeof device === 'object') : [];
+    return Array.isArray(parsed)
+      ? parsed.filter(device => device && typeof device === 'object')
+      : [];
   } catch {
     return [];
   }
@@ -45,12 +48,15 @@ function request(method, pathname, body, timeoutMs = 20000) {
       {
         method,
         timeout: timeoutMs,
-        headers: payload
-          ? {
-              'content-type': 'application/json',
-              'content-length': String(payload.length),
-            }
-          : {},
+        headers: {
+          ...(payload
+            ? {
+                'content-type': 'application/json',
+                'content-length': String(payload.length),
+              }
+            : {}),
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
       },
       res => {
         let text = '';
@@ -191,6 +197,23 @@ async function tick() {
   }
 }
 
-console.log(`[host-ios-watchdog] Watching ${bridgeUrl} every ${intervalMs}ms.`);
-tick();
-setInterval(tick, Math.max(intervalMs, 5000));
+function startWatchdog() {
+  let stopped = false;
+  let timer = null;
+  const schedule = async () => {
+    await tick();
+    if (!stopped) timer = setTimeout(schedule, Math.max(intervalMs, 5000));
+  };
+  schedule();
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  };
+}
+
+if (require.main === module) {
+  console.log(`[host-ios-watchdog] Watching ${bridgeUrl} every ${intervalMs}ms.`);
+  startWatchdog();
+}
+
+module.exports = { request, startWatchdog, tick };
