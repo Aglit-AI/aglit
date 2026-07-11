@@ -35,6 +35,20 @@ const keyValue = (row, key) => {
   if (key === 'model') return row.requestedModel || 'missing';
   if (key === 'reasoning') return row.requestedReasoningEffort || 'missing';
   if (key === 'serviceTier') return row.requestedServiceTier || 'missing';
+  if (key === 'account') return row.codexAccountId || row.codexHome || 'missing';
+  if (key === 'pool') return row.modelAccountPoolId || 'missing';
+  if (key === 'status') return String(row.statusCode || 'missing');
+  if (key === 'retry') {
+    return row.upstreamAttempts > 1 || row.retriedAfter401 || row.rotatedAfterQuota ? 'true' : 'false';
+  }
+  if (key === 'failed') return row.statusCode >= 400 ? 'true' : 'false';
+  if (key === 'serviceTierRewrite') {
+    return row.serviceTierRewrite?.applied === true
+      ? 'applied'
+      : row.serviceTierRewrite?.enabled === true
+        ? 'enabled_not_applied'
+        : 'disabled';
+  }
   if (key === 'inputKind') return row.requestShape?.inputKind || 'missing';
   if (key === 'hasPreviousResponse') {
     return row.requestShape?.previousResponseIdPresent === true
@@ -72,6 +86,10 @@ const emptyGroup = key => ({
   maxInputItems: 0,
   maxInputItemBytes: 0,
   totalInputItemBytes: 0,
+  failedRows: 0,
+  retriedRows: 0,
+  rotatedAfterQuotaRows: 0,
+  serviceTierRewriteRows: 0,
 });
 
 const groups = new Map();
@@ -100,6 +118,18 @@ rl.on('line', line => {
   group.statuses[row.statusCode || 'missing'] = (group.statuses[row.statusCode || 'missing'] || 0) + 1;
   group.requestBytes += row.bodyByteLength || 0;
   group.responseBytes += row.responseByteLength || 0;
+  if (row.statusCode >= 400) {
+    group.failedRows += 1;
+  }
+  if (row.upstreamAttempts > 1 || row.retriedAfter401 || row.rotatedAfterQuota) {
+    group.retriedRows += 1;
+  }
+  if (row.rotatedAfterQuota) {
+    group.rotatedAfterQuotaRows += 1;
+  }
+  if (row.serviceTierRewrite?.applied) {
+    group.serviceTierRewriteRows += 1;
+  }
   if (row.requestShape) {
     if (row.requestShape.previousResponseIdPresent) {
       group.previousResponseRows += 1;

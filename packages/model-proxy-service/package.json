@@ -15,7 +15,7 @@
     "deploy:mike": "pnpm run build && node scripts/deploy-mike.mjs"
   },
   "dependencies": {
-    "@openai/codex": "0.144.0"
+    "@openai/codex": "0.144.1"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

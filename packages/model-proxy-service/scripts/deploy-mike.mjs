@@ -66,6 +66,10 @@ const retryAfterQuotaRotation =
   flagValue('--retry-after-quota-rotation') ||
   process.env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION ||
   null;
+const disableFastPriorityServiceTier =
+  flagValue('--disable-fast-priority-service-tier') ||
+  process.env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER ||
+  null;
 
 const remote = `${user}@${host}`;
 const sshBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'ssh'] : ['ssh'];
@@ -282,6 +286,17 @@ configured_retry_after_quota_rotation=${JSON.stringify(retryAfterQuotaRotation |
 if [ -z "$configured_retry_after_quota_rotation" ] && [ -f "$plist" ]; then
   configured_retry_after_quota_rotation="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION' "$plist" 2>/dev/null || true)"
 fi
+# Fast-priority disable is a temporary mitigation. Clear stale launchd values on
+# normal redeploys unless the operator explicitly passes a new override.
+configured_disable_fast_priority_service_tier=${JSON.stringify(
+  disableFastPriorityServiceTier === null ? '0' : disableFastPriorityServiceTier
+)}
+configured_trusted_worker_public_key=""
+if [ -f "$release_dir/trusted-worker-public-key.b64" ]; then
+  configured_trusted_worker_public_key="$(cat "$release_dir/trusted-worker-public-key.b64")"
+elif [ -f "$plist" ]; then
+  configured_trusted_worker_public_key="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY' "$plist" 2>/dev/null || true)"
+fi
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -327,6 +342,10 @@ if [ -n "$configured_retry_after_quota_rotation" ]; then
   printf '    <key>MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION</key>\n' >> "$plist"
   printf '    <string>%s</string>\n' "$configured_retry_after_quota_rotation" >> "$plist"
 fi
+if [ -n "$configured_disable_fast_priority_service_tier" ]; then
+  printf '    <key>MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_disable_fast_priority_service_tier" >> "$plist"
+fi
 cat >> "$plist" <<PLIST
     <key>MODEL_PROXY_HOST</key>
     <string>0.0.0.0</string>
@@ -339,9 +358,9 @@ cat >> "$plist" <<PLIST
     <key>MODEL_PROXY_REQUEST_LOG_MAX_FILES</key>
     <string>5</string>
 PLIST
-if [ -f "$release_dir/trusted-worker-public-key.b64" ]; then
+if [ -n "$configured_trusted_worker_public_key" ]; then
   printf '    <key>MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY</key>\n' >> "$plist"
-  printf '    <string>%s</string>\n' "$(cat "$release_dir/trusted-worker-public-key.b64")" >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_trusted_worker_public_key" >> "$plist"
 fi
 cat >> "$plist" <<PLIST
     <key>PATH</key>

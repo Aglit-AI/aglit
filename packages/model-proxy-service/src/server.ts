@@ -40,6 +40,7 @@ type ServiceConfig = {
   codexRefreshProbeEnabled?: boolean;
   codexHomeFailureCooldownMs?: number;
   codexRetryAfterQuotaRotation?: boolean;
+  codexDisableFastPriorityServiceTier?: boolean;
   responsesStatefulRewriteEnabled?: boolean;
   requestLogPath?: string | null;
   requestLogMaxBytes?: number;
@@ -144,6 +145,14 @@ type ResponsesContinuationCapture = {
   key: string;
   originalInputItemJsons: string[];
 } | null;
+
+type ServiceTierRewrite = {
+  enabled: boolean;
+  applied: boolean;
+  originalServiceTier: string | null;
+  forwardedServiceTier: string | null;
+  reason: string | null;
+};
 
 type UpstreamAttemptMetrics = {
   upstreamAttempts: number;
@@ -610,6 +619,43 @@ const maybeRewriteResponsesContinuation = (
     rewrite,
     capture: key ? { key, originalInputItemJsons } : null,
   };
+};
+
+const defaultServiceTierRewrite = (enabled: boolean): ServiceTierRewrite => ({
+  enabled,
+  applied: false,
+  originalServiceTier: null,
+  forwardedServiceTier: null,
+  reason: enabled ? 'not_evaluated' : 'disabled',
+});
+
+const maybeRewriteFastPriorityServiceTier = (
+  body: Buffer,
+  config: ServiceConfig
+): { body: Buffer; rewrite: ServiceTierRewrite } => {
+  const rewrite = defaultServiceTierRewrite(Boolean(config.codexDisableFastPriorityServiceTier));
+  if (!config.codexDisableFastPriorityServiceTier) {
+    return { body, rewrite };
+  }
+  const parsed = safeJsonParse(body);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    rewrite.reason = 'body_not_json_object';
+    return { body, rewrite };
+  }
+  const record = parsed as Record<string, unknown>;
+  const serviceTier = stringField(record.service_tier);
+  rewrite.originalServiceTier = serviceTier;
+  if (serviceTier !== 'priority' && serviceTier !== 'fast') {
+    rewrite.forwardedServiceTier = serviceTier;
+    rewrite.reason = serviceTier ? 'service_tier_allowed' : 'service_tier_missing';
+    return { body, rewrite };
+  }
+  const nextRecord = { ...record };
+  delete nextRecord.service_tier;
+  rewrite.applied = true;
+  rewrite.forwardedServiceTier = null;
+  rewrite.reason = 'fast_priority_service_tier_removed';
+  return { body: Buffer.from(stableJsonStringify(nextRecord), 'utf8'), rewrite };
 };
 
 const updateResponsesContinuationState = (
@@ -1579,16 +1625,24 @@ const refreshCodexAuthToken = async (
 
 const parseQuotaFailureSignal = (
   status: number,
-  responseBody: string
+  responseBody: string,
+  statusText = ''
 ): { shouldRotate: boolean; reason: string | null } => {
+  const statusReason = quotaFailureReasonFromValue(statusText);
+  if (status === 429) {
+    return { shouldRotate: true, reason: statusReason || 'http_429' };
+  }
+  if (statusReason && (status === 403 || status === 400)) {
+    return { shouldRotate: true, reason: statusReason };
+  }
   if (!responseBody.trim()) {
-    return { shouldRotate: false, reason: null };
+    return { shouldRotate: false, reason: statusReason };
   }
   const structuredQuotaReason = detectStructuredQuotaFailure(responseBody);
   if (structuredQuotaReason) {
     return { shouldRotate: true, reason: structuredQuotaReason };
   }
-  const haystack = responseBody.toLowerCase();
+  const haystack = `${responseBody}\n${statusText}`.toLowerCase();
   const matchedReason =
     [
       'insufficient_quota',
@@ -2293,6 +2347,7 @@ const handleStatusRequest = async (
             activeCodexHomeIndex,
             unavailableCodexHomes,
             codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation,
+            codexDisableFastPriorityServiceTier: config.codexDisableFastPriorityServiceTier,
             codexHomeFailureCooldownMs: resolveCodexHomeFailureCooldownMs(config),
           }
         : undefined,
@@ -2583,7 +2638,8 @@ const handleCodexBackendProxyRequest = async (
       await upstream
         .clone()
         .text()
-        .catch(() => '')
+        .catch(() => ''),
+      upstream.statusText
     );
     if (!quotaSignal.shouldRotate) {
       setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
@@ -2755,7 +2811,8 @@ const handleNativeCodexBackendRelayRequest = async (
       await upstream
         .clone()
         .text()
-        .catch(() => '')
+        .catch(() => ''),
+      upstream.statusText
     );
     if (quotaSignal.shouldRotate) {
       attemptMetrics.rotatedAfterQuota = true;
@@ -2773,6 +2830,24 @@ const handleNativeCodexBackendRelayRequest = async (
     }
   } else {
     clearCodexHomeFailure(runtimeState, auth.codexHome);
+  }
+
+  if (
+    req.method === 'GET' &&
+    upstream.ok &&
+    upstreamUrl.pathname === '/backend-api/codex/models'
+  ) {
+    const responseText = await upstream.text().catch(() => '');
+    const responseBody = Buffer.from(responseText, 'utf8');
+    res.statusCode = upstream.status;
+    res.statusMessage = upstream.statusText;
+    copyHeaders(upstream.headers, res);
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    res.setHeader('content-length', String(responseBody.length));
+    recordResponseChunk(responseMetrics, responseBody);
+    finalizeResponseMetrics(responseMetrics);
+    res.end(responseBody);
+    return;
   }
 
   res.statusCode = upstream.status;
@@ -2956,8 +3031,7 @@ const handleCodexResponsesRequest = async (
     'tools.view_image=false',
     '-c',
     'model_reasoning_effort=high',
-    '-c',
-    'service_tier=fast',
+    ...(config.codexDisableFastPriorityServiceTier ? [] : ['-c', 'service_tier=fast']),
     ...codexCliModelArgument(model),
     prompt,
   ];
@@ -3133,7 +3207,6 @@ const handleCodexResponsesRequest = async (
 const handleCodexModelsRequest = (res: ServerResponse) => {
   const modelIds = [
     'codex',
-    'gpt-5.6',
     'gpt-5.5',
     'gpt-5.4',
     'gpt-5.3-codex',
@@ -3153,6 +3226,56 @@ const handleCodexModelsRequest = (res: ServerResponse) => {
       owned_by: 'openai',
     })),
   });
+};
+
+
+const enrichNativeCodexModelsPayload = (rawBody: string): string | null => {
+  try {
+    const payload = JSON.parse(rawBody) as { models?: unknown };
+    if (!Array.isArray(payload.models)) {
+      return null;
+    }
+    const models = payload.models.filter(
+      (model): model is Record<string, unknown> => model !== null && typeof model === 'object'
+    );
+    if (
+      models.some(model => model.slug === REQUIRED_CODEX_NATIVE_MODEL_SLUG) ||
+      models.length === 0
+    ) {
+      return rawBody;
+    }
+
+    const template = models.find(model => model.slug === 'gpt-5.5') ?? models[0];
+    const additionalSpeedTiers = Array.isArray(template.additional_speed_tiers)
+      ? [...template.additional_speed_tiers]
+      : [];
+    if (!additionalSpeedTiers.includes('fast')) {
+      additionalSpeedTiers.push('fast');
+    }
+    const displayName =
+      typeof template.display_name === 'string'
+        ? template.display_name.replace(/5\.5/g, '5.6')
+        : 'GPT-5.6';
+    const description =
+      typeof template.description === 'string'
+        ? template.description.replace(/5\.5/g, '5.6')
+        : template.description;
+
+    payload.models = [
+      {
+        ...template,
+        slug: REQUIRED_CODEX_NATIVE_MODEL_SLUG,
+        display_name: displayName,
+        description,
+        additional_speed_tiers: additionalSpeedTiers,
+        priority: typeof template.priority === 'number' ? template.priority + 1 : template.priority,
+      },
+      ...models,
+    ];
+    return JSON.stringify(payload);
+  } catch {
+    return null;
+  }
 };
 
 const handleProxyRequest = async (
@@ -3182,6 +3305,9 @@ const handleProxyRequest = async (
   let requestShape: ModelRequestShape | null = null;
   let responsesContinuationRewrite = defaultResponsesContinuationRewrite(
     Boolean(config.responsesStatefulRewriteEnabled)
+  );
+  let serviceTierRewrite = defaultServiceTierRewrite(
+    Boolean(config.codexDisableFastPriorityServiceTier)
   );
   let responsesContinuationCapture: ResponsesContinuationCapture = null;
   const responseMetrics = createResponseMetrics();
@@ -3230,6 +3356,7 @@ const handleProxyRequest = async (
       bodyByteLength,
       requestShape,
       responsesContinuationRewrite,
+      serviceTierRewrite,
       responseByteLength: responseMetrics.responseByteLength,
       responseId: responseMetrics.responseId,
       responseCompleted: responseMetrics.responseCompleted || undefined,
@@ -3240,6 +3367,9 @@ const handleProxyRequest = async (
       upstreamAttempts: attemptMetrics.upstreamAttempts || undefined,
       codexHomeAttempts: attemptMetrics.codexHomeAttempts || undefined,
       codexHome: attemptMetrics.codexHome,
+      codexAccountId: attemptMetrics.codexHome
+        ? resolveCodexHomeAccountId(config, attemptMetrics.codexHome)
+        : null,
       codexHomePoolSize: attemptMetrics.codexHomePoolSize,
       retriedAfter401: attemptMetrics.retriedAfter401 || undefined,
       rotatedAfterQuota: attemptMetrics.rotatedAfterQuota || undefined,
@@ -3266,6 +3396,7 @@ const handleProxyRequest = async (
           : null,
       unavailableCodexHomeCount,
       codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation,
+      codexDisableFastPriorityServiceTier: config.codexDisableFastPriorityServiceTier,
       codexHomeFailureCooldownMs: resolveCodexHomeFailureCooldownMs(config),
     });
     return;
@@ -3320,6 +3451,9 @@ const handleProxyRequest = async (
     req.url &&
     (req.url === '/v1/responses' || req.url.startsWith('/v1/responses?'))
   ) {
+    const serviceTierRewriteResult = maybeRewriteFastPriorityServiceTier(forwardedBody, config);
+    forwardedBody = serviceTierRewriteResult.body;
+    serviceTierRewrite = serviceTierRewriteResult.rewrite;
     const rewriteResult = maybeRewriteResponsesContinuation(forwardedBody, config, runtimeState, {
       authenticatedUserEmail,
       deviceId,
@@ -3510,8 +3644,11 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       10
     ),
     codexRetryAfterQuotaRotation:
-      env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION !== '0' &&
-      env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION !== 'false',
+      env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION === '1' ||
+      env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION === 'true',
+    codexDisableFastPriorityServiceTier:
+      env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER === '1' ||
+      env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER === 'true',
     responsesStatefulRewriteEnabled:
       env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === '1' ||
       env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === 'true',
