@@ -5056,6 +5056,55 @@ const handleRemoteAccessOptions = (c: HonoRequestContext) => {
   return response;
 };
 
+const handleEncryptedNotificationAsset = async (c: HonoRequestContext) => {
+  const assetId = c.req.param('assetId')?.trim() ?? '';
+  const token = c.req.query('token')?.trim() ?? '';
+  const deviceId = c.req.query('deviceId')?.trim() ?? '';
+  const workspaceId = c.req.query('workspaceId')?.trim() ?? '';
+
+  // This is a deliberately narrow capability endpoint. Do not resolve auth,
+  // workspace bootstrap, cached metadata, or UI fallbacks here.
+  if (!assetId || !token || !deviceId) {
+    return c.json(
+      { error: 'bad_request', message: 'assetId, token, and deviceId are required' },
+      400
+    );
+  }
+  if (!/^[A-Za-z0-9_-]+$/.test(assetId) || token.length < 20 || token.length > 256) {
+    return c.json({ error: 'not_found', message: 'Encrypted notification asset not found' }, 404);
+  }
+
+  const targetOrigin = resolveDeviceTunnelUrl(deviceId, getRemoteEnv(c));
+  if (!targetOrigin) {
+    return c.json({ error: 'not_found', message: 'Encrypted notification asset not found' }, 404);
+  }
+
+  const target = new URL(
+    `${targetOrigin}${REMOTE_API_PREFIX}/notification-assets/${encodeURIComponent(assetId)}`
+  );
+  target.searchParams.set('token', token);
+  target.searchParams.set('deviceId', deviceId);
+  if (workspaceId) target.searchParams.set('workspaceId', workspaceId);
+
+  try {
+    const upstream = await fetch(
+      new Request(target, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      })
+    );
+    const headers = new Headers({
+      'Cache-Control': 'no-store',
+      'Content-Type': upstream.headers.get('content-type') || 'application/json',
+    });
+    const encryptedBlob = upstream.headers.get('x-aglit-encrypted-blob');
+    if (encryptedBlob === '1') headers.set('X-Aglit-Encrypted-Blob', '1');
+    return new Response(upstream.body, { status: upstream.status, headers });
+  } catch {
+    return c.json({ error: 'not_found', message: 'Encrypted notification asset not found' }, 404);
+  }
+};
+
 const handleSessionSync = async (c: HonoRequestContext) => {
   const nonce = generateNonce();
   const env = getRemoteEnv(c);
@@ -12525,6 +12574,10 @@ export function applyRemoteAccessApiRoutes(
   targetApp.get(
     '/remote-access/api/workspace-branding/logo',
     handleWorkspaceBrandingLogoRequest as any
+  );
+  targetApp.get(
+    `${REMOTE_API_PREFIX}/notification-assets/:assetId`,
+    handleEncryptedNotificationAsset as any
   );
   targetApp.post(REMOTE_DESKTOP_REALTIME_SESSIONS_PATH, handleCreateRemoteDesktopRealtimeSession);
   targetApp.post(
