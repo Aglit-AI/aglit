@@ -117,6 +117,9 @@ describe('WebRTC polling failure classification', () => {
   it('treats WebRTC 404 responses as stale session failures', () => {
     expect(isStaleWebRtcSessionFailure(new Error('HTTP 404 Not Found'))).toBe(true);
     expect(isStaleWebRtcSessionFailure({ status: 404, message: 'Not Found' })).toBe(true);
+    expect(isStaleWebRtcSessionFailure(new Error('WebRTC session not found after rollout'))).toBe(
+      true
+    );
     expect(isTransientWebRtcFailure(new Error('HTTP 404 Not Found'))).toBe(true);
   });
 

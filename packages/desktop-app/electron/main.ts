@@ -23,6 +23,10 @@ import {
   type WebRtcInputMessage,
 } from '../api/src/services/core/desktop/remote-desktop-webrtc-input-dispatch';
 import {
+  RemoteDesktopWebRtcService,
+  filterWebRtcSessionsForCurrentRuntimeGeneration,
+} from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
+import {
   startLocalSdkServer,
   stopLocalSdkServer,
   type LocalSdkServerHandle,
@@ -4260,6 +4264,7 @@ if (runtimeMode === 'bundled') {
 
 // Global variables
 let mainWindow: any = null;
+let remoteDesktopHostWindow: any = null;
 let servicesInitialized = false;
 let supervisedGenerationKeepAliveInterval: NodeJS.Timeout | null = null;
 
@@ -4283,6 +4288,50 @@ let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
 let trayDesktopActionRecordingEnabled = false;
 let emergencyKillSwitchInFlight = false;
 let quitForUpdateInProgress = false;
+
+const buildRemoteDesktopHostUrl = (baseUrl: string): string => {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+  return `${normalizedBase}/remote-desktop-host`;
+};
+
+/**
+ * Direct WebRTC signaling needs a renderer with capture privileges to consume
+ * the persisted offer and publish the host answer. Managed generations can run
+ * with the main window hidden or absent, so the normal App provider is not a
+ * reliable host boundary. Keep one isolated, unthrottled host renderer alive.
+ */
+const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => {
+  if (!BrowserWindow) return;
+  if (remoteDesktopHostWindow && !remoteDesktopHostWindow.isDestroyed?.()) return;
+
+  remoteDesktopHostWindow = new BrowserWindow({
+    show: false,
+    width: 320,
+    height: 240,
+    title: 'Aglit Remote Desktop Host',
+    backgroundColor: '#000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      backgroundThrottling: false,
+    },
+  });
+  remoteDesktopHostWindow.on('closed', () => {
+    remoteDesktopHostWindow = null;
+  });
+  try {
+    attachWebContentsConsoleLogging(remoteDesktopHostWindow.webContents, 'remote-desktop-host');
+    remoteDesktopHostWindow.webContents.setBackgroundThrottling?.(false);
+  } catch (error) {
+    console.warn('[RemoteDesktopWebRtc] Failed to configure isolated host renderer:', error);
+  }
+  const hostUrl = buildRemoteDesktopHostUrl(baseUrl);
+  console.log('[RemoteDesktopWebRtc] Loading isolated host renderer', { hostUrl });
+  await remoteDesktopHostWindow.loadURL(hostUrl);
+};
 
 let gracefulQuitRequestedFromSignal = false;
 let beforeQuitCleanupPromise: Promise<void> | null = null;
@@ -6071,6 +6120,276 @@ const registerAppLevelIpcHandlers = () => {
       }
     }
   );
+
++  ipcMain.removeHandler('remote-desktop:webrtc-list-pending-sessions');
+  ipcMain.handle(
+    'remote-desktop:webrtc-list-pending-sessions',
+    async (_event: IpcMainInvokeEvent, payload?: { since?: number }) => {
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const since =
+          typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
+        const sessions = await filterWebRtcSessionsForCurrentRuntimeGeneration(
+          webrtc.listSessionsSince(since)
+        );
+        return {
+          success: true,
+          sessions,
+        };
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] list-pending-sessions failed', error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-get-host-events');
+  ipcMain.handle(
+    'remote-desktop:webrtc-get-host-events',
+    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; since?: number }) => {
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      if (!sessionId) {
+        return { success: false, error: 'sessionId is required' };
+      }
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const since =
+          typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
+        const result = webrtc.getEventsSince(sessionId, since, 'host');
+        if (!result) {
+          return { success: false, error: 'Session not found' };
+        }
+        return {
+          success: true,
+          events: result.events,
+          session: {
+            viewerLastSeenAt: result.session.viewerLastSeenAt,
+            hostLastSeenAt: result.session.hostLastSeenAt,
+            updatedAt: result.session.updatedAt,
+            hasAnswer: Boolean(result.session.answerSdp),
+          },
+        };
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] get-host-events failed', {
+          sessionId,
+          since: payload?.since,
+          error,
+        });
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-set-host-answer');
+  ipcMain.handle(
+    'remote-desktop:webrtc-set-host-answer',
+    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; sdp?: string }) => {
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      const sdp = typeof payload?.sdp === 'string' ? payload.sdp : '';
+      if (!sessionId || !sdp) {
+        return { success: false, error: 'sessionId and sdp are required' };
+      }
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const result = webrtc.setAnswer(sessionId, 'host', sdp);
+        if (!result) {
+          console.warn('[RemoteDesktopWebRtc][IPC] set-host-answer miss', {
+            sessionId,
+          });
+          return { success: false, error: 'Session not found' };
+        }
+        console.log('[RemoteDesktopWebRtc][IPC] set-host-answer', {
+          sessionId,
+          sdpLength: sdp.length,
+        });
+        return { success: true };
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] set-host-answer failed', {
+          sessionId,
+          error,
+        });
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-add-host-ice-candidate');
+  ipcMain.handle(
+    'remote-desktop:webrtc-add-host-ice-candidate',
+    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; candidate?: unknown }) => {
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      if (!sessionId || !payload?.candidate) {
+        return { success: false, error: 'sessionId and candidate are required' };
+      }
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const result = webrtc.addIceCandidate(sessionId, 'host', payload.candidate);
+        if (!result) {
+          console.warn('[RemoteDesktopWebRtc][IPC] add-host-ice-candidate miss', {
+            sessionId,
+          });
+          return { success: false, error: 'Session not found' };
+        }
+        console.log('[RemoteDesktopWebRtc][IPC] add-host-ice-candidate', {
+          sessionId,
+        });
+        return { success: true };
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] add-host-ice-candidate failed', {
+          sessionId,
+          error,
+        });
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-report-host-error');
+  ipcMain.handle(
+    'remote-desktop:webrtc-report-host-error',
+    async (
+      _event: IpcMainInvokeEvent,
+      payload?: {
+        sessionId?: string;
+        message?: string;
+        code?: string;
+        recoverable?: boolean;
+        permission?: string;
+        openedSettings?: boolean;
+      }
+    ) => {
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      const message = typeof payload?.message === 'string' ? payload.message.trim() : '';
+      if (!sessionId || !message) {
+        return { success: false, error: 'sessionId and message are required' };
+      }
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const result = webrtc.reportError(sessionId, 'host', {
+          message,
+          ...(typeof payload?.code === 'string' && payload.code.trim().length > 0
+            ? { code: payload.code.trim() }
+            : {}),
+          ...(typeof payload?.recoverable === 'boolean'
+            ? { recoverable: payload.recoverable }
+            : {}),
+          ...(typeof payload?.permission === 'string' && payload.permission.trim().length > 0
+            ? { permission: payload.permission.trim() }
+            : {}),
+          ...(typeof payload?.openedSettings === 'boolean'
+            ? { openedSettings: payload.openedSettings }
+            : {}),
+        });
+        if (!result) {
+          console.warn('[RemoteDesktopWebRtc][IPC] report-host-error miss', {
+            sessionId,
+            message,
+          });
+          return { success: false, error: 'Session not found' };
+        }
+        console.warn('[RemoteDesktopWebRtc][IPC] report-host-error', {
+          sessionId,
+          message,
+          code: payload?.code ?? null,
+          permission: payload?.permission ?? null,
+        });
+        return { success: true };
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] report-host-error failed', {
+          sessionId,
+          message,
+          error,
+        });
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  // Handler for renderer host to signal it has started for a webrtcSessionId (used by connect handler to await and avoid race).
+  if (!(globalThis as any).pendingWebrtcHostReady) {
+    (globalThis as any).pendingWebrtcHostReady = new Map<
+      string,
+      { resolve: (success: boolean) => void; timer: NodeJS.Timeout }
+    >();
+  }
+  ipcMain.removeHandler('remote-desktop:webrtc-host-ready');
+  ipcMain.handle(
+    'remote-desktop:webrtc-host-ready',
+    async (
+      _event: IpcMainInvokeEvent,
+      payload?: { webrtcSessionId?: string; success?: boolean }
+    ) => {
+      const webrtcSessionId =
+        typeof payload?.webrtcSessionId === 'string' ? payload.webrtcSessionId.trim() : '';
+      const success = payload?.success !== false;
+      if (webrtcSessionId) {
+        const pendingMap = (globalThis as any).pendingWebrtcHostReady;
+        const p = pendingMap?.get(webrtcSessionId);
+        if (p) {
+          clearTimeout(p.timer);
+          pendingMap.delete(webrtcSessionId);
+          p.resolve(success);
+        }
+      }
+      // For supervised generations (managed deploys), mark desktopCaptureReady on the supervisor
+      // as soon as the first desktop/app webrtc host succeeds without error. This implements the
+      // "or when a desktop webrtc host succeeds" path so that live rdw-* pins can migrate to the
+      // new gen and old gens can be reaped safely only after the new one has proven capture works.
+      // Complements explicit /report-desktop-ready calls and makes graceful deploys robust.
+      if (
+        success &&
+        webrtcSessionId &&
+        process.env.AGLIT_DEPLOY_GENERATION_ID &&
+        process.env.AGLIT_RUNTIME_SUPERVISOR_PORT
+      ) {
+        const already = (globalThis as any).__aglitDesktopCaptureReadyReported;
+        if (!already) {
+          (globalThis as any).__aglitDesktopCaptureReadyReported = true;
+          const genId = process.env.AGLIT_DEPLOY_GENERATION_ID;
+          const supHost = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
+          const supPort = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
+          const url = `http://${supHost}:${supPort}/__aglit/deploy/report-desktop-ready`;
+          const body = JSON.stringify({ generationId: genId });
+          try {
+            if (typeof fetch === 'function') {
+              void fetch(url, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body,
+              }).catch(() => {});
+            } else {
+              const httpMod = require('http');
+              const req = httpMod.request(
+                url,
+                { method: 'POST', headers: { 'content-type': 'application/json' } },
+                () => {}
+              );
+              req.on('error', () => {});
+              req.write(body);
+              req.end();
+            }
+          } catch {}
+        }
+      }
+      return { success: true };
+    }
+  );
+
 
   ipcMain.removeHandler('remote-desktop:webrtc-capture-frame');
   ipcMain.handle(
@@ -10363,6 +10682,15 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     autoUpdaterService.setMainWindow(mainWindow);
     autoUpdaterService.enableAutoUpdater();
     console.log('✅ Auto-updater enabled for main window');
+  }
+
+  if (mode !== 'remote') {
+    try {
+      const loadedOrigin = new URL(mainWindow.webContents.getURL()).origin;
+      await ensureRemoteDesktopHostWindow(loadedOrigin);
+    } catch (error) {
+      console.warn('[RemoteDesktopWebRtc] Failed to start isolated host renderer:', error);
+    }
   }
 }
 

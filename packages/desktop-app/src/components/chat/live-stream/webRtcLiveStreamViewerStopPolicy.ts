@@ -32,3 +32,11 @@ export const shouldTerminateWebRtcSessionOnStop = (
   // sessions while the host is still answering the previous offer.
   return false;
 };
+
+export const shouldPreserveWebRtcMediaDuringStop = (
+  requestedPreservation: boolean | undefined,
+  reason: string
+): boolean =>
+  requestedPreservation === true ||
+  reason === 'poll-failure-stale-desktop-session' ||
+  reason.startsWith('generation-session-loss:');

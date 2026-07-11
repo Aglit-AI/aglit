@@ -11,6 +11,7 @@ import { createSessionAssetsRouter } from './session-assets-router';
 import { createSessionLiveStreamRouter } from './session-live-stream-router';
 import { createWorkspaceRouter } from './workspaces-router';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter';
+import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter';
 import { addVoiceRoutes } from './voice-subrouter';
 import { addMimicRoutes } from './mimic-subrouter';
 import { DesktopService } from '../services/core/desktop-automation-service';
@@ -1234,6 +1235,13 @@ const createSurfaceApiRouter = (): Router => {
   );
   router.post('/chats/:sessionId/live-streams/desktop/start', handleStartDesktopLiveStream);
   router.post('/chats/:sessionId/live-streams/desktop/stop', handleStopDesktopLiveStream);
+  // The surface router is mounted only after the consolidated remote auth/authz
+  // boundary. Keep the route-level marker so the signaling handlers cannot be
+  // mounted independently without an authenticated request context.
+  addRemoteDesktopWebRtcRoutes(router, {
+    securityMiddleware: alreadyAuthenticated,
+    logPrefix: 'RemoteAccess',
+  });
   router.use(
     '/chats',
     lazyMount(() => createChatsRouter())
