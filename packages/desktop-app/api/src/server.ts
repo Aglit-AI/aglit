@@ -589,6 +589,7 @@ export async function createApp(
   app.get('/health', (req: Request, res: Response) => {
     res.json({
       status: 'ok',
+      generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
       timestamp: new Date().toISOString(),
       mode: 'standalone',
       buildInfo: getDesktopBuildInfo(),

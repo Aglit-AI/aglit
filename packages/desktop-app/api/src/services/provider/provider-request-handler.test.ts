@@ -10,12 +10,15 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 (globalThis as any).MessagePort = (globalThis as any).MessagePort || MessagePort;
 (globalThis as any).MessageChannel = (globalThis as any).MessageChannel || MessageChannel;
 
+jest.mock('../chat/chat-orchestrator-service', () => ({}));
+
 import {
   buildAglitExhaustedMessage,
   buildAglitFailoverThought,
   buildAglitFailoverThoughtMetadata,
   containsRecoveryScaffold,
   createLocalDevModelProxyAccessToken,
+  isAglitNonRetriableProviderError,
   resolveAglitPublicModelProxyAccessToken,
   resolveVisiblePendingFollowUp,
   shouldUseAglitModelProviderForAttempt,
@@ -130,7 +133,7 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
     }
   });
 
-  it('does not use proxy env by default for the active public-model-proxy candidate', () => {
+  it('uses proxy env by default for the active public-model-proxy candidate', () => {
     expect(
       shouldUseAglitModelProviderForAttempt({
         invocationProvider: 'codex',
@@ -142,7 +145,7 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
           transport: 'public-model-proxy',
         },
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it('uses proxy env for the active public-model-proxy candidate when explicitly forced', () => {
@@ -208,6 +211,32 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
   });
 });
 
+describe('isAglitNonRetriableProviderError', () => {
+  it('stops failover for Codex public-model-proxy model support errors', () => {
+    expect(
+      isAglitNonRetriableProviderError({
+        detail: `{"detail":"The 'gpt-5.6' model is not supported when using Codex with a ChatGPT account."}`,
+        currentRouteCandidate: {
+          provider: 'codex',
+          transport: 'public-model-proxy',
+        },
+      })
+    ).toBe(true);
+  });
+
+  it('ignores the same message for non-proxy candidates', () => {
+    expect(
+      isAglitNonRetriableProviderError({
+        detail: `{"detail":"The 'gpt-5.6' model is not supported when using Codex with a ChatGPT account."}`,
+        currentRouteCandidate: {
+          provider: 'codex',
+          transport: 'local',
+        },
+      })
+    ).toBe(false);
+  });
+});
+
 describe('resolveAglitPublicModelProxyAccessToken', () => {
   const originalEnv = { ...process.env };
 
@@ -220,6 +249,7 @@ describe('resolveAglitPublicModelProxyAccessToken', () => {
     process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY = 'x'.repeat(64);
     delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
     delete process.env.AGLIT_DEV_MODEL_PROXY_EMAIL;
+    delete process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
 
     const storageManager = {
       get: jest.fn().mockResolvedValue({

@@ -73,7 +73,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).not.toContain('continue existing AGLE task');
   });
 
-  it('seeds session auth from app-managed Codex config before legacy home paths', () => {
+  it('seeds session auth from the current app-managed Codex config', () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -92,7 +92,7 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
-    const sessionAuthPath = path.join(workingDirectory, '.codex-home', '.codex', 'auth.json');
+    const sessionAuthPath = path.join(sessionPath, '.codex-home', '.codex', 'auth.json');
     expect(fs.existsSync(sessionAuthPath)).toBe(true);
     expect(JSON.parse(fs.readFileSync(sessionAuthPath, 'utf8'))).toEqual({ source: 'app' });
   });
@@ -102,7 +102,7 @@ describe('CodexAdapter prepareSession', () => {
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
     const sessionPath = path.join(tempRoot, 'session');
-    const sessionCodexDir = path.join(workingDirectory, '.codex-home', '.codex');
+    const sessionCodexDir = path.join(sessionPath, '.codex-home', '.codex');
 
     fs.mkdirSync(appCodexDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
@@ -132,7 +132,7 @@ describe('CodexAdapter prepareSession', () => {
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
     const sessionPath = path.join(tempRoot, 'session');
-    const sessionCodexDir = path.join(workingDirectory, '.codex-home', '.codex');
+    const sessionCodexDir = path.join(sessionPath, '.codex-home', '.codex');
     const previousToken = process.env.AGLIT_PROXY_DUMMY_TOKEN;
     const previousForce = process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
 
@@ -196,11 +196,11 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
-    expect(fs.existsSync(path.join(workingDirectory, '.codex-home', '.codex', 'config.toml'))).toBe(
+    expect(fs.existsSync(path.join(sessionPath, '.codex-home', '.codex', 'config.toml'))).toBe(
       false
     );
     expect(
-      fs.existsSync(path.join(workingDirectory, '.codex-home', '.config', 'codex', 'config.toml'))
+      fs.existsSync(path.join(sessionPath, '.codex-home', '.config', 'codex', 'config.toml'))
     ).toBe(false);
   });
 
@@ -241,7 +241,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(
       fs.readFileSync(
         path.join(
-          workingDirectory,
+          sessionPath,
           '.codex-home',
           '.codex',
           'skills',
@@ -255,7 +255,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(
       fs.existsSync(
         path.join(
-          workingDirectory,
+          sessionPath,
           '.codex-home',
           '.codex',
           'vendor_imports',
@@ -272,7 +272,7 @@ describe('CodexAdapter prepareSession', () => {
     const workingDirectory = path.join(tempRoot, 'workspace');
     const sessionPath = path.join(tempRoot, 'session');
     const staleSkillDir = path.join(
-      workingDirectory,
+      sessionPath,
       '.codex-home',
       '.codex',
       'skills',
@@ -341,10 +341,32 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5\u0000.5'], 'hello\u0000world');
 
-    expect(sanitized.cliArgs).toContain('gpt-5.5');
+    expect(sanitized.cliArgs).toContain('gpt-5.6');
     expect(sanitized.cliArgs).toContain('helloworld');
     expect(sanitized.promptText).toBe('helloworld');
     expect(sanitized.cliArgs.some(arg => arg.includes('\u0000'))).toBe(false);
+  });
+
+  it('preserves supported gpt-5.6 Codex model args before spawn', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5.6'], 'hello');
+
+    expect(sanitized.cliArgs).toContain('gpt-5.6');
+  });
+
+  it('preserves supported gpt-5.4 Codex model args before spawn', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5.4'], 'hello');
+
+    expect(sanitized.cliArgs).toContain('gpt-5.4');
+  });
+
+  it('normalizes unsupported Codex model args before spawn', () => {
+    const adapter = new CodexAdapter();
+    const unsupported = adapter.sanitizeArgs(['--model', 'gpt-unknown'], 'hello');
+
+    expect(unsupported.cliArgs).toContain('gpt-5.6');
+    expect(unsupported.cliArgs).not.toContain('gpt-unknown');
   });
 
   it('bypasses Codex internal approvals for desktop MCP sessions by default', () => {
@@ -354,12 +376,38 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('--dangerously-bypass-approvals-and-sandbox');
   });
 
-  it('uses the configured default Codex service tier', () => {
+  it('does not set a Codex service tier by default', () => {
     delete process.env.AGLIT_CODEX_SERVICE_TIER;
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
 
-    expect(sanitized.cliArgs).toContain('service_tier="fast"');
+    expect(sanitized.cliArgs.some(arg => arg.includes('service_tier'))).toBe(false);
+  });
+
+  it('uses an explicitly configured default Codex service tier', () => {
+    process.env.AGLIT_CODEX_SERVICE_TIER = 'flex';
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs([], 'hello');
+
+    expect(sanitized.cliArgs).toContain('service_tier="flex"');
+    delete process.env.AGLIT_CODEX_SERVICE_TIER;
+  });
+
+  it('enforces context-free bounded subagent handoffs in launch overrides', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs([], 'hello');
+
+    expect(sanitized.cliArgs).toContain('agents.max_threads=3');
+    expect(sanitized.cliArgs).toContain('agents.max_depth=1');
+    expect(sanitized.cliArgs).toContain('agents.interrupt_message=false');
+    expect(
+      sanitized.cliArgs.some(
+        arg =>
+          arg.startsWith('developer_instructions=') &&
+          arg.includes('fork_turns=\\"none\\"') &&
+          arg.includes('fork_context=false')
+      )
+    ).toBe(true);
   });
 
   it('keeps Codex native computer use off unless explicitly enabled', () => {
@@ -406,10 +454,12 @@ describe('CodexAdapter prepareSession', () => {
     expect(withFileTool).toContain('`p1_file` action="view"');
     expect(withFileTool).toContain('`p1_file` action="search_paths" with `file_pattern`');
     expect(withFileTool).toContain('`p1_file` action="search_content" with `pattern`');
+    expect(withFileTool).toContain('`p1_file` action="image_to_text"');
     expect(withFileTool).toContain('Provider-native patch tools');
     expect(withFileTool).toContain('never pass a partial snippet to write as an edit');
     expect(withFileTool).toContain('Codex may expose `imagegen` as a native skill');
     expect(withFileTool).toContain('not a `p1_custom` target');
+    expect(withFileTool).not.toContain('image_analyze');
     expect(withFileTool).not.toContain('action="list"');
 
     const withoutFileTool = adapter.getProviderToolGuardrail({
@@ -610,7 +660,7 @@ describe('CodexAdapter prepareSession', () => {
     });
 
     expect(config).toContain('web_search = "disabled"');
-    expect(config).toContain('service_tier = "fast"');
+    expect(config).not.toContain('service_tier =');
     expect(config).toContain('tools_view_image = true');
     expect(config).toContain('computer_use = false');
     expect(config).toContain('memories = true');
@@ -666,7 +716,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).not.toContain('[plugins."chrome@openai-bundled"]');
   });
 
-  it('seeds bundled Codex Computer Use plugin when CUA is enabled', () => {
+  it('links the shared bundled Codex Computer Use plugin without copying it per session', () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -687,13 +737,16 @@ describe('CodexAdapter prepareSession', () => {
       'plugins',
       'computer-use'
     );
+    const sharedExpandedPluginsDir = path.join(appCodexDir, '.tmp', 'plugins');
 
     fs.mkdirSync(pluginSourceDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(marketplaceSourceDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(sharedExpandedPluginsDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(pluginSourceDir, '.mcp.json'), '{"mcpServers":{}}', 'utf8');
     fs.writeFileSync(path.join(marketplaceSourceDir, '.mcp.json'), '{"mcpServers":{}}', 'utf8');
+    fs.writeFileSync(path.join(sharedExpandedPluginsDir, 'shared-marker'), 'shared', 'utf8');
 
     jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
     jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
@@ -705,8 +758,8 @@ describe('CodexAdapter prepareSession', () => {
       },
     });
 
-    const workingDirectoryPluginPath = path.join(
-      workingDirectory,
+    const sessionPluginPath = path.join(
+      sessionPath,
       '.codex-home',
       '.codex',
       'plugins',
@@ -738,9 +791,58 @@ describe('CodexAdapter prepareSession', () => {
       'computer-use',
       '.mcp.json'
     );
-    expect(fs.existsSync(workingDirectoryPluginPath)).toBe(true);
+    expect(fs.existsSync(sessionPluginPath)).toBe(true);
     expect(fs.existsSync(sessionPathPluginPath)).toBe(true);
     expect(fs.existsSync(sessionMarketplacePath)).toBe(true);
+    expect(
+      fs
+        .lstatSync(
+          path.join(
+            sessionPath,
+            '.codex-home',
+            '.codex',
+            'plugins',
+            'cache',
+            'openai-bundled',
+            'computer-use'
+          )
+        )
+        .isSymbolicLink()
+    ).toBe(true);
+    expect(
+      fs
+        .lstatSync(
+          path.join(sessionPath, '.codex-home', '.codex', '.tmp', 'plugins')
+        )
+        .isSymbolicLink()
+    ).toBe(true);
+    expect(
+      fs.readFileSync(
+        path.join(
+          sessionPath,
+          '.codex-home',
+          '.codex',
+          '.tmp',
+          'plugins',
+          'shared-marker'
+        ),
+        'utf8'
+      )
+    ).toBe('shared');
+    expect(
+      fs
+        .lstatSync(
+          path.join(
+            sessionPath,
+            '.codex-home',
+            '.codex',
+            '.tmp',
+            'bundled-marketplaces',
+            'openai-bundled'
+          )
+        )
+        .isSymbolicLink()
+    ).toBe(true);
   });
 
   it('emits exactly one deterministic Aglit MCP server in generated config', () => {
@@ -766,6 +868,8 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain(
       'args = ["/tmp/mcp-stdio-server.js", "--agent-id", "aglit-lucas-agent", "--session-id", "chat-test-session", "--use-desktop-approvals"]'
     );
+    expect(config).toContain('startup_timeout_sec = 60');
+    expect(config).toContain('tool_timeout_sec = 2147483');
   });
 
   it('uses the short MCP server script path when building Codex config', () => {
@@ -824,6 +928,12 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(configToml).toBe(xdgConfigToml);
     expect(configToml).toContain('[mcp_servers."aglit-aglit-lucas-agent"]');
+    expect(configToml).toContain('[agents]');
+    expect(configToml).toContain('max_threads = 3');
+    expect(configToml).toContain('max_depth = 1');
+    expect(configToml).toContain('interrupt_message = false');
+    expect(configToml).toContain('fork_turns=\\"none\\"');
+    expect(configToml).toContain('fork_context=false');
     expect(configToml).not.toContain('[mcp_servers."default"]');
     expect(configToml).not.toContain('[mcp_servers."filesystem"]');
     expect(configToml.match(/\[mcp_servers\."[^"]+"\]\s*$/gm)?.length ?? 0).toBe(1);
@@ -845,6 +955,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(env.AGLIT_SDK_BYPASS_XPC).toBe('1');
     expect(env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK).toBe('1');
     expect(env.AGLIT_SDK_TRANSPORT).toBe('http');
+    expect(env.AGLIT_SDK_HTTP_BASE_URL).toBe('http://127.0.0.1:49118');
     expect(env.CODEX_HOME).toContain(path.join('session', '.codex-home', '.codex'));
     expect(env.CODEX_XDG_CONFIG_DIR).toContain(
       path.join('session', '.codex-home', '.config', 'codex')

@@ -4,16 +4,13 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import {
-  publishLocalSdkConfigForGeneration,
-  startLocalSdkServer,
-  stopLocalSdkServer,
-} from './local-sdk-server';
+type LocalSdkServerModule = typeof import('./local-sdk-server');
 
 const ORIGINAL_ENV = {
   AGLIT_SUPERVISED_GENERATION: process.env.AGLIT_SUPERVISED_GENERATION,
   AGLIT_SDK_IPC_DIR: process.env.AGLIT_SDK_IPC_DIR,
   AGLIT_SDK_IPC_CONFIG_PATH: process.env.AGLIT_SDK_IPC_CONFIG_PATH,
+  AGLIT_USER_DATA_PATH: process.env.AGLIT_USER_DATA_PATH,
   AGLIT_SDK_ROTATE_TOKEN_ON_START: process.env.AGLIT_SDK_ROTATE_TOKEN_ON_START,
   AGLIT_DEPLOY_GENERATION_ID: process.env.AGLIT_DEPLOY_GENERATION_ID,
 };
@@ -30,15 +27,27 @@ const restoreEnv = () => {
 
 describe('local SDK server config publication', () => {
   let tempDir: string;
+  let publishLocalSdkConfigForGeneration: LocalSdkServerModule['publishLocalSdkConfigForGeneration'];
+  let startLocalSdkServer: LocalSdkServerModule['startLocalSdkServer'];
+  let stopLocalSdkServer: LocalSdkServerModule['stopLocalSdkServer'];
 
-  beforeEach(() => {
+  beforeEach(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-ipc-test-'));
+    process.env.AGLIT_USER_DATA_PATH = path.join(tempDir, 'user-data');
     process.env.AGLIT_SDK_IPC_DIR = path.join(tempDir, 'ipc');
     process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(tempDir, 'ipc', 'sdk-ipc.json');
     process.env.AGLIT_SDK_ROTATE_TOKEN_ON_START = '0';
+
+    jest.resetModules();
+    ({
+      publishLocalSdkConfigForGeneration,
+      startLocalSdkServer,
+      stopLocalSdkServer,
+    } = await import('./local-sdk-server'));
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     restoreEnv();
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
@@ -98,5 +107,18 @@ describe('local SDK server config publication', () => {
         )
       );
     }
+  });
+
+  it('keeps test publication scoped to the explicit sdk-ipc path instead of a production-like user-data root', () => {
+    const ipcDir = process.env.AGLIT_SDK_IPC_DIR!;
+    const configPath = process.env.AGLIT_SDK_IPC_CONFIG_PATH!;
+    const prodLikeConfigPath = path.join(process.env.AGLIT_USER_DATA_PATH!, 'ipc', 'sdk-ipc.json');
+    fs.mkdirSync(ipcDir, { recursive: true });
+    fs.writeFileSync(path.join(ipcDir, 'sdk-token.json'), JSON.stringify({ token: 'token-1' }));
+
+    publishLocalSdkConfigForGeneration('deploy-safe', '/Applications/Aglit AI.app');
+
+    expect(fs.existsSync(configPath)).toBe(true);
+    expect(fs.existsSync(prodLikeConfigPath)).toBe(false);
   });
 });

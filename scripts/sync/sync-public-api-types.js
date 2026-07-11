@@ -201,9 +201,21 @@ function schemaToTs(schema) {
   return 'unknown';
 }
 
-function parametersToTs(parameters, location) {
+function resolveLocalRef(spec, value) {
+  if (!value?.$ref || typeof value.$ref !== 'string' || !value.$ref.startsWith('#/')) {
+    return value;
+  }
+  return value.$ref
+    .slice(2)
+    .split('/')
+    .reduce((current, part) => current?.[part.replace(/~1/g, '/').replace(/~0/g, '~')], spec);
+}
+
+function parametersToTs(parameters, location, spec) {
   const filtered = Array.isArray(parameters)
-    ? parameters.filter(parameter => parameter && parameter.in === location)
+    ? parameters
+        .map(parameter => resolveLocalRef(spec, parameter))
+        .filter(parameter => parameter && parameter.in === location)
     : [];
   if (!filtered.length) {
     return null;
@@ -216,6 +228,22 @@ function parametersToTs(parameters, location) {
     })
     .join('\n');
   return `{\n${body}\n}`;
+}
+
+function getJsonRequestBodyMetadata(operation, spec) {
+  const mediaType = operation.requestBody?.content?.['application/json'];
+  if (!mediaType?.schema) {
+    return { requestBodyKeys: null, requestBodyType: null };
+  }
+  const resolvedSchema = resolveLocalRef(spec, mediaType.schema);
+  const requestBodyKeys =
+    resolvedSchema?.properties && typeof resolvedSchema.properties === 'object'
+      ? Object.keys(resolvedSchema.properties)
+      : [];
+  return {
+    requestBodyKeys,
+    requestBodyType: schemaToTs(mediaType.schema),
+  };
 }
 
 function buildRouteDefinitions(spec) {
@@ -298,14 +326,14 @@ function generateTypes() {
         const successResponseSchema =
           operation.responses?.['200']?.content?.['application/json']?.schema ??
           operation.responses?.['201']?.content?.['application/json']?.schema;
+        const requestBody = getJsonRequestBodyMetadata(operation, spec);
         return {
           method: lowerMethod,
           operationId: operation.operationId,
-          pathType: parametersToTs(allParameters, 'path'),
-          queryType: parametersToTs(allParameters, 'query'),
-          requestBodyType: operation.requestBody?.content?.['application/json']
-            ? schemaToTs(operation.requestBody.content['application/json'].schema)
-            : null,
+          pathType: parametersToTs(allParameters, 'path', spec),
+          queryType: parametersToTs(allParameters, 'query', spec),
+          requestBodyKeys: requestBody.requestBodyKeys,
+          requestBodyType: requestBody.requestBodyType,
           responseType: successResponseSchema ? schemaToTs(successResponseSchema) : 'unknown',
         };
       }),
@@ -416,6 +444,7 @@ export type GeneratedPublicApiRouteSpec = {
   methods: Array<${PUBLIC_API_HTTP_METHOD_TYPE}>;
   target: 'api' | 'root';
   responseKind: 'json' | 'arrayBuffer' | 'text' | 'void';
+  requestBodyKeys: readonly string[] | null;
 };
 
 export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
@@ -428,7 +457,7 @@ ${clientRouteTypeMetadata
     const responseKind = getResponseKind(
       (spec.paths?.[route.openApiPath] || {})[primaryMethod.toLowerCase()] || {}
     );
-    return `  '${route.clientPath}': {\n    pathTemplate: '${route.clientPath}',\n    method: '${primaryMethod}',\n    methods: ${JSON.stringify(route.methods)},\n    target: '${route.target}',\n    responseKind: '${responseKind}',\n  },`;
+    return `  '${route.clientPath}': {\n    pathTemplate: '${route.clientPath}',\n    method: '${primaryMethod}',\n    methods: ${JSON.stringify(route.methods)},\n    target: '${route.target}',\n    responseKind: '${responseKind}',\n    requestBodyKeys: ${JSON.stringify(primaryOperation.requestBodyKeys)},\n  },`;
   })
   .join('\n')}
 } as const satisfies Record<keyof GeneratedPublicApiRoutes, GeneratedPublicApiRouteSpec>;

@@ -11,6 +11,8 @@ import {
   runTool,
 } from './runtime';
 
+const ORIGINAL_FETCH = global.fetch;
+
 describe('web tool runtime wrapper', () => {
   const testUserDataPath = path.join(
     os.tmpdir(),
@@ -26,12 +28,51 @@ describe('web tool runtime wrapper', () => {
 
   afterEach(() => {
     delete process.env.AGLIT_SDK_IPC_CONFIG_PATH;
+    delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+    delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
+    delete process.env.AGLIT_SDK_TRANSPORT;
     delete process.env.AGLIT_USER_DATA_PATH;
     delete process.env.AGLIT_AGENT_ID;
     delete process.env.AGLIT_SESSION_ID;
     delete process.env.CUSTOM_TOOL_ID;
     delete process.env.CONTEXT;
+    global.fetch = ORIGINAL_FETCH;
     resetWebToolRuntimeState();
+  });
+
+  it('uses the stable supervisor HTTP transport by default for tool execution', async () => {
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ success: true, transport: 'http' }),
+    }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+    process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(testUserDataPath, 'ipc', 'sdk-ipc.json');
+    fs.mkdirSync(path.dirname(process.env.AGLIT_SDK_IPC_CONFIG_PATH), { recursive: true });
+    fs.writeFileSync(
+      process.env.AGLIT_SDK_IPC_CONFIG_PATH,
+      JSON.stringify({ endpoint: '/tmp/unused.sock', token: 'token-http', transport: 'unix' })
+    );
+
+    await expect(
+      runTool({
+        toolName: 'p1_system',
+        args: { action: 'set_chat_title', title: 'runtime test' },
+        reason: 'Test default local SDK HTTP transport',
+      })
+    ).resolves.toEqual({ success: true, transport: 'http' });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:49118/agents/root-agent/tools/execute',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'content-type': 'application/json',
+          'x-aglit-sdk-authorization': 'token-http',
+        }),
+      })
+    );
   });
 
   it('drops explicit windowId without fabricating tabId', () => {

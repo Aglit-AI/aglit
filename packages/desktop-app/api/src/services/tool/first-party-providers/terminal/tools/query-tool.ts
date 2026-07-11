@@ -400,10 +400,34 @@ function trimBacklogForFallback(
   commandContext?: string,
   tracking?: QueryTrackingMarkers
 ): { output: string; truncated: boolean } {
+  const normalizedValue = normalizeNewlines(value);
   const scopedOutput =
     typeof commandContext === 'string' && commandContext.trim().length > 0
       ? extractTrackedQueryOutput(value, commandContext, tracking)
       : '';
+  const hasAnyTrackedQueryMarker = /__AGLIT_QUERY_[A-Za-z0-9_]+_(?:START|END)__(?::\d+)?/.test(
+    normalizedValue
+  );
+  if (tracking && (normalizedValue.includes(tracking.startMarker) || hasAnyTrackedQueryMarker)) {
+    const scopedOnly = scopedOutput.trimEnd();
+    if (!scopedOnly) {
+      return { output: '', truncated: false };
+    }
+    const lines = scopedOnly.split('\n');
+    const usedLineTrim = lines.length > BACKLOG_FALLBACK_MAX_LINES;
+    let tail = (usedLineTrim ? lines.slice(-BACKLOG_FALLBACK_MAX_LINES) : lines).join('\n');
+    let truncated = usedLineTrim;
+
+    if (tail.length > BACKLOG_FALLBACK_MAX_CHARS) {
+      tail = tail.slice(-BACKLOG_FALLBACK_MAX_CHARS);
+      truncated = true;
+    }
+
+    return {
+      output: tail,
+      truncated,
+    };
+  }
   const genericOutput = stripTrailingPromptLikeLines(
     stripPagerNoiseLines(sanitizeTerminalPreview(value).replace(/\r\n/g, '\n').trimEnd())
   );

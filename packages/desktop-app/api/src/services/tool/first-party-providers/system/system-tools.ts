@@ -7746,6 +7746,13 @@ export class SystemToolsProvider {
       { agentId: resolvedAgentId, auditLinkLabel: 'Assist' }
     );
     await this.maybeSpeakEmailRelayMessage(sessionId, summary, context);
+    const clarificationAgent = await this.agentService.getAgent(resolvedAgentId).catch(() => null);
+    void this.agentService.sendTaskClarificationRequiredPushNotification(
+      resolvedAgentId,
+      clarificationAgent?.name || resolvedAgentId,
+      sessionId,
+      summary
+    );
 
     const cutoffSignal = detectCutoff
       ? this.detectRecentSpeechCutoff()

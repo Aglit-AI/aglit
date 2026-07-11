@@ -87,6 +87,14 @@ export const isBridgeResourceProcessCommand = (command: string): boolean => {
   return BRIDGE_RESOURCE_PROCESS_PATTERNS.some(pattern => normalized.includes(pattern));
 };
 
+export const isMcpStdioProcessCommand = (command: string): boolean => {
+  const normalized = normalizeProcessCommand(command);
+  return (
+    normalized.includes('mcp-stdio-server') ||
+    normalized.includes('standalone/mcp-stdio-server.js')
+  );
+};
+
 export const isPreservedProviderProcessCommand = (command: string): boolean =>
   shouldPreserveRestartResourcesOnAppRestart() && isProviderProcessCommand(command);
 
@@ -109,5 +117,8 @@ export const selectStaleBridgeResourcePids = (entries: RestartResourceProcessEnt
   return entries
     .filter(entry => isLiveProcessStat(entry.stat))
     .filter(entry => isBridgeResourceProcessCommand(entry.command))
+    // MCP stdio lifetime belongs to its CLI parent. It exits when stdin closes and must
+    // remain alive across desktop generation changes even when no provider CLI is visible.
+    .filter(entry => !isMcpStdioProcessCommand(entry.command))
     .map(entry => entry.pid);
 };

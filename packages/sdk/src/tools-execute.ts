@@ -6,7 +6,7 @@ import type {
 import crypto from 'crypto';
 
 import type { FetchLike } from './http';
-import { callLocalSdkIpc } from './ipc-client';
+import { callLocalSdk } from './local-client';
 
 export type ToolRunWaitOptions = {
   /**
@@ -104,7 +104,7 @@ export async function executeTool(params: ExecuteToolInput): Promise<{
   }
 
   const versionPath = params.agentVersion ? `/${encodeURIComponent(params.agentVersion)}` : '';
-  const result = await callLocalSdkIpc(
+  const result = await callLocalSdk(
     {
       method: 'POST',
       path: `/agents/${encodeURIComponent(params.agentId)}${versionPath}/tools/execute`,

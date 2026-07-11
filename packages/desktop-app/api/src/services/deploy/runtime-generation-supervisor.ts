@@ -15,6 +15,7 @@ import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { SystemSettingsService } from '../system-settings-service';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-server';
+import { getDesktopBuildInfo } from '../../build-info';
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 
@@ -36,17 +37,24 @@ type RuntimeGeneration = {
    * succeeds without error. This is informational readiness state for deploy validation.
    */
   desktopCaptureReady?: boolean;
+  /** WebRTC peers reported connected by this generation's renderer host. */
+  connectedWebRtcPeerSessionIds?: string[];
+  /** Preserve this generation until a viewer has actually connected to its replacement. */
+  requiresReplacementWebRtcPeer?: boolean;
 };
 
 type RuntimeHealth = {
   ok: boolean;
   mainOk: boolean;
   remoteOk: boolean;
+  mainGenerationId?: string | null;
+  remoteGenerationId?: string | null;
   publicAliasOk?: boolean;
   publicAliasUrl?: string;
   publicAliasStatus?: number | null;
   checkedAt: number;
   error?: string;
+  desktopCaptureReady?: boolean;
 };
 
 const isRemoteAccessHealthAvailable = (
@@ -70,6 +78,39 @@ const isDesktopCaptureRequest = (req: http.IncomingMessage): boolean => {
   );
 };
 
+const requiresLocalSdkAuthorization = (pathname: string): boolean =>
+  pathname.startsWith('/agents/') || pathname.startsWith('/tools/') || pathname.startsWith('/system/');
+
+const readLocalSdkAuthorizationToken = (): string | null => {
+  try {
+    const raw = fs.readFileSync(path.join(PathManager.getUserDataPath(), 'ipc', 'sdk-token.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { token?: string };
+    const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
+    return token || null;
+  } catch {
+    return null;
+  }
+};
+
+const hasValidLocalSdkAuthorization = (req: http.IncomingMessage): boolean => {
+  const providedHeader = req.headers[SDK_HTTP_AUTH_HEADER];
+  const provided = Array.isArray(providedHeader)
+    ? (providedHeader[0] || '').trim()
+    : typeof providedHeader === 'string'
+      ? providedHeader.trim()
+      : '';
+  const expected = readLocalSdkAuthorizationToken();
+  if (!provided || !expected) {
+    return false;
+  }
+  const providedBuffer = Buffer.from(provided, 'utf8');
+  const expectedBuffer = Buffer.from(expected, 'utf8');
+  return (
+    providedBuffer.length === expectedBuffer.length &&
+    crypto.timingSafeEqual(providedBuffer, expectedBuffer)
+  );
+};
+
 type RuntimeDrainStatus = {
   activeProviderInvocations: number;
   activeTerminalSessions: number;
@@ -86,7 +127,7 @@ type SupervisorState = {
   updatedAt: number;
 };
 
-type SupervisorOptions = {
+export type SupervisorOptions = {
   host?: string;
   stableRemotePort?: number;
   firstGenerationMainPort?: number;
@@ -94,6 +135,25 @@ type SupervisorOptions = {
   appPath?: string;
   autostartGeneration?: boolean;
   startTunnel?: boolean;
+  standby?: boolean;
+  persistentPublisherLifecycle?: {
+    reconcile(release: { appPath: string; fingerprint: string }): Promise<unknown>;
+    orchestrate?(request: {
+      agentId: string;
+      deviceId: string;
+      displayId?: number | null;
+      streamId: string;
+      streamType: 'desktop' | 'app' | 'browser';
+      sessionId: string;
+      workspaceId: string;
+      appId?: string;
+      appName?: string;
+      windowId?: string;
+      windowTitle?: string;
+    }): Promise<void>;
+    close(): Promise<void>;
+    getStatus(): { fingerprint: string; pid?: number; alive: boolean } | null;
+  };
 };
 
 type PreparedGenerationApp = {
@@ -114,6 +174,7 @@ type PrepareGenerationAppPathOptions = {
 };
 
 const CONTROL_PREFIX = '/__aglit/deploy';
+const SDK_HTTP_AUTH_HEADER = 'x-aglit-sdk-authorization';
 const DEFAULT_MAIN_PORT = 49217;
 const DEFAULT_REMOTE_PORT = 49218;
 const GENERATION_PORT_STRIDE = 20;
@@ -141,13 +202,17 @@ const MANAGED_GENERATION_PRIORITY_REFRESH_MS = 15_000;
 const ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD = 3;
 const ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_RECOVERY_THRESHOLD = 6;
 const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
+// A burst of timed-out localhost probes can be caused by temporary CPU pressure. Counting
+// calls alone lets concurrent web requests exhaust the threshold in milliseconds and spawn a
+// replacement that makes the pressure worse. Require the failures to persist across time too.
+const ACTIVE_GENERATION_HEALTH_FAILURE_MIN_SPAN_MS = 15_000;
+const ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_MIN_SPAN_MS = 30_000;
 const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PROMOTE_TIMEOUT_MS +
   CANDIDATE_VERIFY_TIMEOUT_MS +
   PUBLIC_CANARY_VERIFY_TIMEOUT_MS +
   ROUTED_VERIFY_TIMEOUT_MS +
   30_000;
-const SKIP_DESKTOP_CAPTURE_READY_GATE_ENV = 'AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE';
 const DESKTOP_CAPTURE_READY_GATE_TIMEOUT_ENV = 'AGLIT_DEPLOY_DESKTOP_CAPTURE_READY_TIMEOUT_MS';
 
 export const isLongLivedRemoteProxyRequest = (requestUrl: string): boolean => {
@@ -156,15 +221,9 @@ export const isLongLivedRemoteProxyRequest = (requestUrl: string): boolean => {
   }
   try {
     const url = new URL(requestUrl, 'http://127.0.0.1');
-    return (
-      url.pathname.endsWith('/events/stream') ||
-      /\/remote-desktop\/webrtc\/sessions\/[^/]+\/events$/.test(url.pathname)
-    );
+    return url.pathname.endsWith('/events/stream');
   } catch {
-    return (
-      requestUrl.includes('/events/stream') ||
-      /\/remote-desktop\/webrtc\/sessions\/[^/?#]+\/events(?:[?#]|$)/.test(requestUrl)
-    );
+    return requestUrl.includes('/events/stream');
   }
 };
 const TERMINAL_GENERATION_RETENTION = 0;
@@ -413,6 +472,12 @@ const isGenerationProcessAlive = (generation: RuntimeGeneration | undefined): bo
     return false;
   }
   return !generation.pid || isPidAlive(generation.pid);
+};
+
+const isGenerationEligibleForFallback = (generation: RuntimeGeneration): boolean => {
+  const wasPromoted = generation.status === 'draining' || Boolean(generation.promotedAt);
+  const captureReady = process.platform !== 'darwin' || generation.desktopCaptureReady === true;
+  return wasPromoted && captureReady;
 };
 
 const listChildPids = (pid: number): number[] => {
@@ -671,34 +736,6 @@ const fetchOk = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<bool
   }
 };
 
-const fetchAnyOk = async (urls: string[], timeoutMs = HEALTH_TIMEOUT_MS): Promise<boolean> => {
-  if (urls.length === 0) {
-    return false;
-  }
-  let pending = urls.length;
-  return new Promise(resolve => {
-    for (const url of urls) {
-      void fetchOk(url, timeoutMs)
-        .then(ok => {
-          if (ok) {
-            resolve(true);
-            return;
-          }
-          pending -= 1;
-          if (pending === 0) {
-            resolve(false);
-          }
-        })
-        .catch(() => {
-          pending -= 1;
-          if (pending === 0) {
-            resolve(false);
-          }
-        });
-    }
-  });
-};
-
 const fetchJson = async <T>(url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<T | null> => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -756,6 +793,38 @@ const fetchJsonResult = async <T>(
   } finally {
     clearTimeout(timeout);
   }
+};
+
+type GenerationHealthPayload = {
+  generationId?: unknown;
+};
+
+type GenerationIdentityProbe = {
+  ok: boolean;
+  generationId: string | null;
+  error?: string;
+};
+
+const fetchGenerationIdentity = async (
+  urls: string[],
+  expectedGenerationId: string,
+  timeoutMs: number
+): Promise<GenerationIdentityProbe> => {
+  let lastError = 'health endpoint did not respond';
+  for (const url of urls) {
+    const result = await fetchJsonResult<GenerationHealthPayload>(url, timeoutMs);
+    const generationId =
+      typeof result.data?.generationId === 'string' && result.data.generationId.trim()
+        ? result.data.generationId.trim()
+        : null;
+    if (result.ok && generationId === expectedGenerationId) {
+      return { ok: true, generationId };
+    }
+    lastError = result.ok
+      ? `generation identity mismatch at ${url}: expected ${expectedGenerationId}, received ${generationId ?? 'missing'}`
+      : `health probe failed at ${url}: ${result.error ?? result.status ?? 'no response'}`;
+  }
+  return { ok: false, generationId: null, error: lastError };
 };
 
 const fetchStatus = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<number | null> => {
@@ -891,7 +960,20 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
   await removePathRecursive(tempPath);
   const cpPath = fs.existsSync('/bin/cp') ? '/bin/cp' : 'cp';
   try {
-    await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
+    if (process.platform === 'darwin') {
+      try {
+        await runProcess(cpPath, ['-cR', sourcePath, tempPath], { timeoutMs: 300_000 });
+      } catch (error) {
+        console.warn(
+          `[DeploySupervisor] APFS clone failed for ${sourcePath}; falling back to a regular copy:`,
+          error
+        );
+        await removePathRecursive(tempPath);
+        await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
+      }
+    } else {
+      await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
+    }
     await fs.promises.rename(tempPath, destinationPath);
   } catch (error) {
     await removePathRecursive(tempPath).catch(() => undefined);
@@ -1214,6 +1296,51 @@ const clonePublicState = (state: SupervisorState): SupervisorState => ({
   ),
 });
 
+const getSupervisorBuildIdentity = (): {
+  buildId?: string;
+  fingerprint?: string;
+  supervisorFingerprint?: string;
+} | null => {
+  const buildInfo = getDesktopBuildInfo();
+  if (!buildInfo) {
+    return null;
+  }
+  const mainBundle = buildInfo.files?.find(file => file.path === 'electron/main.js');
+  return {
+    buildId: buildInfo.buildId,
+    fingerprint: buildInfo.fingerprint,
+    supervisorFingerprint:
+      buildInfo.supervisorFingerprint ?? mainBundle?.sha256 ?? buildInfo.fingerprint,
+  };
+};
+
+const readBuildInfoForAppPath = (appPath: string): ReturnType<typeof getDesktopBuildInfo> => {
+  const runtimeRoot = resolveRuntimeRootForAppPath(appPath);
+  const candidates = [
+    path.join(runtimeRoot, 'build-info.json'),
+    path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'build-info.json'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+    } catch {
+      // Try the next packaged/dev layout.
+    }
+  }
+  return null;
+};
+
+export const resolvePersistentPublisherRelease = (
+  appPath: string
+): { appPath: string; fingerprint: string } | null => {
+  const buildInfo = readBuildInfoForAppPath(appPath);
+  const fingerprint = buildInfo?.publisherFingerprint?.trim();
+  return fingerprint ? { appPath, fingerprint } : null;
+};
+
 type CloudflareTunnelSupervisorState = {
   pid: number | null;
   processAlive: boolean;
@@ -1229,12 +1356,14 @@ export class RuntimeGenerationSupervisor {
   private readonly storageManager: FileStorageManager;
   private readonly children = new Map<string, ChildProcess>();
   private readonly server: http.Server;
+  private readonly isStandby: boolean;
   private tunnelProcess: ChildProcess | null = null;
   private tunnelStartupPromise: Promise<void> | null = null;
   private tunnelMonitorTimer: NodeJS.Timeout | null = null;
   private cloudflarePublicAliasFailures: { count: number; firstAt: number; lastAt: number } | null =
     null;
   private reapTimer: NodeJS.Timeout | null = null;
+  private reapPromise: Promise<void> | null = null;
   private managedGenerationPriorityTimer: NodeJS.Timeout | null = null;
   private activeRecoveryPromise: Promise<void> | null = null;
   private readonly generationHealthChecks = new Map<string, Promise<RuntimeHealth>>();
@@ -1260,12 +1389,14 @@ export class RuntimeGenerationSupervisor {
     updatedAt: now(),
   };
   private stateLoadPromise: Promise<void> = Promise.resolve();
+  private stateWriteTail: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: SupervisorOptions = {}) {
     this.host = options.host || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
     this.stableRemotePort =
       options.stableRemotePort ?? readIntEnv('REMOTE_ACCESS_SERVER_PORT', 49118);
     this.appPath = normalizeManagedAppPath(options.appPath || defaultAppPath());
+    this.isStandby = options.standby === true;
     this.statePath = path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-generations.json');
     this.storageManager = this.resolveStorageManagerSafe();
     this.stateLoadPromise = this.loadState();
@@ -1293,6 +1424,14 @@ export class RuntimeGenerationSupervisor {
     // serving traffic. Supervisor state lives in unified storage; legacy route pins are cleared
     // on load because sessions are portable across generations.
     await this.stateLoadPromise;
+
+    if (this.isStandby) {
+      await this.listenOnStablePort();
+      console.log(
+        `[DeploySupervisor] Standby preflight is ready on ${this.host}:${this.stableRemotePort}`
+      );
+      return;
+    }
 
     // For managed devices, ensure a sane default (2FA not required) is in persisted
     // settings *only if the user has not explicitly configured it*.
@@ -1331,14 +1470,17 @@ export class RuntimeGenerationSupervisor {
       }
     }
 
+    // Claim the singleton listener before performing any destructive cleanup. A duplicate
+    // launchd/recovery generation must fail here without reaping app roots owned by the
+    // canonical supervisor; doing cleanup first can kill the healthy runtime and trigger a
+    // self-amplifying orphan/recovery loop.
+    await this.listenOnStablePort();
+
     // Do not kill existing Cloudflare connectors during supervisor startup. They may be
     // the only live origin for the named tunnel while this replacement supervisor is
-    // binding 49118 and recovering state. ensureCloudflareTunnel() will preserve a
-    // healthy orphaned connector, or replace it and reap stale connectors only after
-    // the new connector has verified public health.
+    // recovering state. ensureCloudflareTunnel() will preserve a healthy orphaned
+    // connector, or replace it after the new connector has verified public health.
     await this.reapUntrackedAglitAppRoots('startup');
-
-    await this.listenOnStablePort();
 
     if (this.options.autostartGeneration !== false && !this.getActiveGeneration()) {
       await this.ensureActiveGeneration('startup');
@@ -1352,6 +1494,12 @@ export class RuntimeGenerationSupervisor {
     // to a fresh generation using 'immediate' mode. This prevents the "app unresponsive" state
     // (remoteOk false while publicAlias may pass) after supervisor cycles or restarts.
     const activeOnStart = this.getActiveGeneration();
+    const initialPublisherRelease = resolvePersistentPublisherRelease(
+      activeOnStart?.appPath ?? this.appPath
+    );
+    if (initialPublisherRelease && this.options.persistentPublisherLifecycle) {
+      await this.options.persistentPublisherLifecycle.reconcile(initialPublisherRelease);
+    }
     if (activeOnStart) {
       setTimeout(() => {
         this.checkGenerationHealth(activeOnStart, {
@@ -1499,11 +1647,30 @@ export class RuntimeGenerationSupervisor {
       clearInterval(this.tunnelMonitorTimer);
       this.tunnelMonitorTimer = null;
     }
+    if (this.isStandby) {
+      await new Promise<void>(resolve => this.server.close(() => resolve()));
+      return;
+    }
+    if (!this.preserveGenerationsOnClose) {
+      await this.options.persistentPublisherLifecycle?.close();
+    }
     if (this.preserveGenerationsOnClose) {
       // A restart-supervisor deploy is supposed to preserve the public origin while
       // the replacement supervisor comes up. Leaving the connector alive here avoids
       // the Cloudflare 530 "origin has been unregistered from Argo Tunnel" window.
-      await new Promise<void>(resolve => this.server.close(() => resolve()));
+      let closed = false;
+      const closePromise = new Promise<void>(resolve =>
+        this.server.close(() => {
+          closed = true;
+          resolve();
+        })
+      );
+      await Promise.race([closePromise, sleep(2_000)]);
+      if (!closed) {
+        // Long-lived signaling/event proxy requests otherwise prevent the supervisor
+        // handoff forever after the listener has already stopped accepting traffic.
+        this.server.closeAllConnections?.();
+      }
       return;
     }
     await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
@@ -1543,6 +1710,9 @@ export class RuntimeGenerationSupervisor {
           if (typeof (g as any).desktopCaptureReady !== 'boolean')
             (g as any).desktopCaptureReady = false;
         }
+        if (this.isStandby) {
+          return;
+        }
         const normalized = this.normalizeLoadedGenerationState();
         this.clearLegacyRoutingPinsOnLoad();
         if (normalized) {
@@ -1580,6 +1750,14 @@ export class RuntimeGenerationSupervisor {
           parsed.sessionPins && typeof parsed.sessionPins === 'object' ? parsed.sessionPins : {},
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now(),
       };
+      for (const generation of Object.values(this.state.generations)) {
+        if (typeof generation.desktopCaptureReady !== 'boolean') {
+          generation.desktopCaptureReady = false;
+        }
+      }
+      if (this.isStandby) {
+        return;
+      }
       this.normalizeLoadedGenerationState();
       this.clearLegacyRoutingPinsOnLoad();
 
@@ -1677,13 +1855,19 @@ export class RuntimeGenerationSupervisor {
     // Persist via the unified FileStorageManager (db: 'deploy', key: 'runtime-generations').
     // Legacy direct plaintext runtime-generations.json is fallback-only.
     const stateSnapshot = clonePublicState(this.state);
-    void this.writeStateSnapshot(stateSnapshot);
+    void this.enqueueStateSnapshot(stateSnapshot);
   }
 
   private async persistStateDurably(): Promise<void> {
     this.pruneTerminalGenerations();
     this.state.updatedAt = now();
-    await this.writeStateSnapshot(clonePublicState(this.state));
+    await this.enqueueStateSnapshot(clonePublicState(this.state));
+  }
+
+  private enqueueStateSnapshot(stateSnapshot: SupervisorState): Promise<void> {
+    const write = this.stateWriteTail.then(() => this.writeStateSnapshot(stateSnapshot));
+    this.stateWriteTail = write.catch(() => undefined);
+    return write;
   }
 
   private async writeStateSnapshot(stateSnapshot: SupervisorState): Promise<void> {
@@ -1764,6 +1948,7 @@ export class RuntimeGenerationSupervisor {
           generation.id !== excludeId &&
           generation.status !== 'failed' &&
           generation.status !== 'stopped' &&
+          isGenerationEligibleForFallback(generation) &&
           isGenerationProcessAlive(generation)
       )
       .sort((a, b) => {
@@ -1918,6 +2103,8 @@ export class RuntimeGenerationSupervisor {
         AGLIT_RUNTIME_ROOT: runtimeRoot,
         AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
         AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
+        AGLIT_SDK_TRANSPORT: 'http',
+        AGLIT_SDK_HTTP_BASE_URL: `http://127.0.0.1:${this.stableRemotePort}`,
         PYTHONDONTWRITEBYTECODE: process.env.PYTHONDONTWRITEBYTECODE || '1',
         // Force all supervised generations to use the *exact same* userData root as the supervisor.
         // This makes FileStorageManager (and thus 'security/remoteAccess' for RemoteSessionService)
@@ -2080,6 +2267,7 @@ export class RuntimeGenerationSupervisor {
       this.activeRestartAttempts = [];
     }
     this.lastMissingActiveRecoveryAt = now();
+    let recoveryGenerationId: string | null = null;
     this.activeRecoveryPromise = (async () => {
       const seed = this.selectRecoverySeedGeneration();
       const generation = await this.spawnGeneration({
@@ -2094,13 +2282,21 @@ export class RuntimeGenerationSupervisor {
           this.options.firstGenerationRemotePort ??
           readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_REMOTE_PORT', DEFAULT_REMOTE_PORT),
       });
+      recoveryGenerationId = generation.id;
       await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
+      await this.verifyDesktopCaptureReadyBeforePromotion(
+        generation.id,
+        this.state.activeGenerationId
+      );
       await this.promoteGeneration(generation.id);
       console.warn(
         `[DeploySupervisor] Recovered missing active generation for ${reason}: ${generation.id}`
       );
     })()
       .catch(error => {
+        if (recoveryGenerationId && this.state.activeGenerationId !== recoveryGenerationId) {
+          this.failGeneration(recoveryGenerationId, error);
+        }
         console.warn(
           `[DeploySupervisor] Failed to recover missing active generation for ${reason}:`,
           error
@@ -2171,10 +2367,14 @@ export class RuntimeGenerationSupervisor {
     const effectiveThreshold = isRemoteOnlyFailure
       ? ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_RECOVERY_THRESHOLD
       : ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD;
+    const minimumFailureSpanMs = isRemoteOnlyFailure
+      ? ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_MIN_SPAN_MS
+      : ACTIVE_GENERATION_HEALTH_FAILURE_MIN_SPAN_MS;
+    const observedFailureSpanMs = next.lastAt - next.firstAt;
 
-    if (next.count < effectiveThreshold) {
+    if (next.count < effectiveThreshold || observedFailureSpanMs < minimumFailureSpanMs) {
       console.warn(
-        `[DeploySupervisor] Delaying active generation recovery for ${failedGeneration.id}; health failure ${next.count}/${effectiveThreshold}: ${health.error || 'health check failed'} (remoteFailure=${isRemoteFailure})`
+        `[DeploySupervisor] Delaying active generation recovery for ${failedGeneration.id}; health failure ${next.count}/${effectiveThreshold} over ${observedFailureSpanMs}/${minimumFailureSpanMs}ms: ${health.error || 'health check failed'} (remoteFailure=${isRemoteFailure})`
       );
       return false;
     }
@@ -2219,6 +2419,7 @@ export class RuntimeGenerationSupervisor {
       return this.activeRecoveryPromise;
     }
 
+    let replacementGenerationId: string | null = null;
     this.activeRecoveryPromise = (async () => {
       if (!this.recordActiveRestartAttempt()) {
         console.warn(
@@ -2233,30 +2434,39 @@ export class RuntimeGenerationSupervisor {
 
       const current = this.getActiveGeneration();
       if (current && current.id !== failedGeneration.id) {
-        return;
+        console.warn(
+          `[DeploySupervisor] Keeping fallback ${current.id} online while restarting ${failedGeneration.id}`
+        );
       }
 
       const replacement = await this.spawnGeneration({
         id: `gen-${Date.now().toString(36)}-recovery`,
         appPath: failedGeneration.appPath || this.appPath,
       });
+      replacementGenerationId = replacement.id;
       await this.waitForGenerationReady(replacement.id, PROMOTE_TIMEOUT_MS);
+      await this.verifyDesktopCaptureReadyBeforePromotion(
+        replacement.id,
+        this.state.activeGenerationId
+      );
       await this.promoteGeneration(replacement.id);
       failedGeneration.lastError = `replaced after ${reason}`;
-      if (this.state.activeGenerationId !== failedGeneration.id) {
-        const failedChild = this.children.get(failedGeneration.id);
-        await terminateCloudflaredDescendants(failedChild?.pid || failedGeneration.pid);
-        await terminateProcessTree(failedChild?.pid || failedGeneration.pid);
-        this.children.delete(failedGeneration.id);
-        failedGeneration.status = 'stopped';
-        failedGeneration.stoppedAt = now();
-      }
+      // Promotion demotes a still-running generation to `draining`. Do not terminate it
+      // here: that process may own WebRTC peer connections which cannot be transferred
+      // with restored session state. The drain-aware reaper performs bounded cleanup.
       this.persistState();
+      // The reaper independently requires fresh local/public/capture health for the new active,
+      // so this prompt pass stops an idle drain now when readiness is fully established and
+      // otherwise safely preserves it for the periodic retry.
+      void this.reapDrainedGenerations();
       console.warn(
         `[DeploySupervisor] Restarted active generation ${failedGeneration.id} as ${replacement.id}`
       );
     })()
       .catch(error => {
+        if (replacementGenerationId && this.state.activeGenerationId !== replacementGenerationId) {
+          this.failGeneration(replacementGenerationId, error);
+        }
         console.warn('[DeploySupervisor] Failed to restart active generation:', error);
       })
       .finally(() => {
@@ -2460,16 +2670,23 @@ export class RuntimeGenerationSupervisor {
 
     const probe = (async (): Promise<RuntimeHealth> => {
       const publicAliasUrl = includePublicAlias ? getPublicAliasHealthUrl() : null;
-      const [mainOk, remoteOk] = await Promise.all([
-        fetchOk(`http://127.0.0.1:${generation.mainPort}/health`, timeoutMs),
-        fetchAnyOk(
+      const [mainProbe, remoteProbe] = await Promise.all([
+        fetchGenerationIdentity(
+          [`http://127.0.0.1:${generation.mainPort}/health`],
+          generation.id,
+          timeoutMs
+        ),
+        fetchGenerationIdentity(
           [
             `http://127.0.0.1:${generation.remotePort}/remote-access/api/health?minimal=1`,
             `http://127.0.0.1:${generation.remotePort}/health`,
           ],
+          generation.id,
           timeoutMs
         ),
       ]);
+      const mainOk = mainProbe.ok;
+      const remoteOk = remoteProbe.ok;
       const publicAliasStatus = publicAliasUrl ? await fetchStatus(publicAliasUrl) : null;
       const publicAliasOk = publicAliasUrl ? publicAliasStatus === 200 : undefined;
       const previousPublicAliasHealth = generation.lastHealth?.publicAliasUrl
@@ -2486,6 +2703,8 @@ export class RuntimeGenerationSupervisor {
         ok: routedOk,
         mainOk,
         remoteOk,
+        mainGenerationId: mainProbe.generationId,
+        remoteGenerationId: remoteProbe.generationId,
         ...(publicAliasUrl
           ? {
               publicAliasOk,
@@ -2499,7 +2718,7 @@ export class RuntimeGenerationSupervisor {
           : {
               error: localOk
                 ? `public alias health check failed with ${publicAliasStatus ?? 'no response'}`
-                : 'main or remote health check failed',
+                : [mainProbe.error, remoteProbe.error].filter(Boolean).join('; '),
             }),
       };
       generation.lastHealth = health;
@@ -2663,7 +2882,12 @@ export class RuntimeGenerationSupervisor {
         );
         return null;
       });
-      activeDrainSessionIds = getDrainRoutingSessionIds(drainStatus);
+      activeDrainSessionIds = Array.from(
+        new Set([
+          ...getDrainRoutingSessionIds(drainStatus),
+          ...(previous.connectedWebRtcPeerSessionIds ?? []),
+        ])
+      );
       if (activeDrainSessionIds.length > 0) {
         const pinned = this.pinActiveSessionIdsToGeneration(previous.id, activeDrainSessionIds);
         console.log(
@@ -2712,6 +2936,10 @@ export class RuntimeGenerationSupervisor {
       }
       previous.status = 'draining';
       previous.drainingSince = now();
+      const connectedPeerSessionIds = previous.connectedWebRtcPeerSessionIds ?? [];
+      if (connectedPeerSessionIds.length > 0 || (drainStatus?.activeWebRtcSessions ?? 0) > 0) {
+        previous.requiresReplacementWebRtcPeer = true;
+      }
     }
     next.status = 'ready';
     next.promotedAt = now();
@@ -2758,6 +2986,29 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  markWebRtcPeerState(
+    generationId: string,
+    sessionId: string,
+    connectionState: 'connected' | 'disconnected' | 'failed' | 'closed'
+  ): void {
+    const generation = this.state.generations[generationId];
+    if (!generation || !sessionId) {
+      return;
+    }
+    const connected = new Set(generation.connectedWebRtcPeerSessionIds ?? []);
+    if (connectionState === 'connected') {
+      connected.add(sessionId);
+      generation.desktopCaptureReady = true;
+    } else {
+      connected.delete(sessionId);
+    }
+    generation.connectedWebRtcPeerSessionIds = [...connected];
+    this.persistState();
+    console.log(
+      `[DeploySupervisor] WebRTC peer ${sessionId} reported ${connectionState} for gen ${generationId}`
+    );
+  }
+
   private clearDesktopCaptureReady(generation: RuntimeGeneration, reason: string): void {
     if (generation.desktopCaptureReady !== true) {
       return;
@@ -2769,14 +3020,11 @@ export class RuntimeGenerationSupervisor {
     );
   }
 
-  private async promoteGenerationWithRollback(
-    id: string,
-    options: { skipDesktopCaptureReadyGate?: boolean } = {}
-  ): Promise<PromotionOutcome> {
+  private async promoteGenerationWithRollback(id: string): Promise<PromotionOutcome> {
     const previousId = this.state.activeGenerationId;
     await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
     await this.verifyPublicCandidateCanary(id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
-    await this.verifyDesktopCaptureReadyBeforePromotion(id, previousId, options);
+    await this.verifyDesktopCaptureReadyBeforePromotion(id, previousId);
     await this.promoteGeneration(id);
     try {
       await this.verifyActiveGenerationRouting(id, ROUTED_VERIFY_TIMEOUT_MS);
@@ -2829,21 +3077,9 @@ export class RuntimeGenerationSupervisor {
 
   private async verifyDesktopCaptureReadyBeforePromotion(
     id: string,
-    previousId: string | null,
-    options: { skipDesktopCaptureReadyGate?: boolean } = {}
+    previousId: string | null
   ): Promise<void> {
-    if (
-      process.platform !== 'darwin' ||
-      !previousId ||
-      previousId === id ||
-      options.skipDesktopCaptureReadyGate ||
-      readBoolEnv(SKIP_DESKTOP_CAPTURE_READY_GATE_ENV, false)
-    ) {
-      return;
-    }
-
-    const previous = this.state.generations[previousId];
-    if (!previous || previous.status === 'stopped' || previous.status === 'failed') {
+    if (process.platform !== 'darwin' || previousId === id) {
       return;
     }
 
@@ -2858,9 +3094,6 @@ export class RuntimeGenerationSupervisor {
     );
     const deadline = now() + timeoutMs;
     while (now() < deadline) {
-      if (generation.desktopCaptureReady === true) {
-        return;
-      }
       const remainingMs = Math.max(1, deadline - now());
       const probeTimeoutMs = Math.min(30_000, remainingMs);
       const probeReady = await this.probeGenerationDesktopCaptureReady(generation, probeTimeoutMs);
@@ -2876,7 +3109,7 @@ export class RuntimeGenerationSupervisor {
     }
 
     throw new Error(
-      `Generation ${id} did not report desktop capture ready before promotion; preserving active generation ${previousId}`
+      `Generation ${id} did not report desktop capture ready before promotion; preserving active generation ${previousId ?? 'none'}`
     );
   }
 
@@ -2891,12 +3124,23 @@ export class RuntimeGenerationSupervisor {
       1,
       Math.floor(timeoutMs)
     )}`;
-    const result = await fetchJsonResult<{ success?: unknown; status?: unknown; error?: unknown }>(
-      probeUrl,
-      timeoutMs
-    );
+    const result = await fetchJsonResult<{
+      success?: unknown;
+      status?: unknown;
+      generationId?: unknown;
+      error?: unknown;
+    }>(probeUrl, timeoutMs);
     const payload = result.data;
-    if (payload?.success !== true && payload?.status !== 'ready') {
+    const responderGenerationId =
+      typeof payload?.generationId === 'string' && payload.generationId.trim()
+        ? payload.generationId.trim()
+        : null;
+    const identityMatches = responderGenerationId === generation.id;
+    const helperReady =
+      result.ok === true &&
+      identityMatches &&
+      (payload?.success === true || payload?.status === 'ready');
+    if (!helperReady) {
       const errorText =
         typeof payload?.error === 'string' && payload.error.trim()
           ? payload.error.trim()
@@ -2905,13 +3149,17 @@ export class RuntimeGenerationSupervisor {
         '[DeploySupervisor] Desktop capture readiness probe did not pass',
         JSON.stringify({
           generationId: generation.id,
+          responderGenerationId,
           status: result.status,
           payloadStatus: payload?.status ?? null,
           error: errorText ?? null,
         })
       );
     }
-    return payload?.success === true || payload?.status === 'ready';
+    // The persistent publisher is supervisor-owned and starts after promotion. Requiring its
+    // renderer report here creates a circular gate, so the generation-scoped helper probe is the
+    // pre-promotion proof of ScreenCaptureKit and TCC readiness.
+    return helperReady;
   }
 
   private async assertPromotionWillNotInterruptActiveWebRtc(
@@ -3568,6 +3816,13 @@ export class RuntimeGenerationSupervisor {
   ): Promise<void> {
     const method = req.method || 'GET';
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    if (this.isStandby && !(method === 'GET' && url.pathname === `${CONTROL_PREFIX}/status`)) {
+      jsonResponse(res, 409, {
+        success: false,
+        error: 'standby_supervisor_is_read_only',
+      });
+      return;
+    }
     const canaryMatch = url.pathname.match(
       new RegExp(`^${CONTROL_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/canary/([^/]+)/health$`)
     );
@@ -3599,7 +3854,7 @@ export class RuntimeGenerationSupervisor {
       return;
     }
     if (method === 'GET' && url.pathname === `${CONTROL_PREFIX}/status`) {
-      if (!this.getActiveGeneration()) {
+      if (!this.isStandby && !this.getActiveGeneration()) {
         this.maybeRecoverMissingActiveGeneration('status probe');
       }
       jsonResponse(res, 200, {
@@ -3609,8 +3864,16 @@ export class RuntimeGenerationSupervisor {
           capabilities: {
             preservesUnpromotedCandidates: true,
             durablePromotionState: true,
+            standbyPreflight: true,
+          },
+          process: {
+            pid: process.pid,
+            appPath: defaultAppPath(),
+            buildInfo: getSupervisorBuildIdentity(),
+            standby: this.isStandby,
           },
           cloudflareTunnel: this.getCloudflareTunnelState(),
+          persistentPublisher: this.options.persistentPublisherLifecycle?.getStatus() ?? null,
         },
       });
       return;
@@ -3627,6 +3890,47 @@ export class RuntimeGenerationSupervisor {
           ...clonePublicState(this.state),
           cloudflareTunnel: this.getCloudflareTunnelState(),
         },
+      });
+      return;
+    }
+    if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/publisher/orchestrate`) {
+      const body = await readRequestBody(req);
+      const required = ['agentId', 'deviceId', 'streamId', 'sessionId', 'workspaceId'] as const;
+      if (
+        !this.options.persistentPublisherLifecycle?.orchestrate ||
+        required.some(key => typeof body[key] !== 'string' || !body[key].trim()) ||
+        !['desktop', 'app', 'browser'].includes(String(body.streamType))
+      ) {
+        jsonResponse(res, 400, { success: false, error: 'Invalid publisher orchestration' });
+        return;
+      }
+      const orchestration = {
+        agentId: String(body.agentId).trim(),
+        deviceId: String(body.deviceId).trim(),
+        streamId: String(body.streamId).trim(),
+        streamType: body.streamType as 'desktop' | 'app' | 'browser',
+        sessionId: String(body.sessionId).trim(),
+        workspaceId: String(body.workspaceId).trim(),
+        ...(typeof body.displayId === 'number' && Number.isFinite(body.displayId)
+          ? { displayId: body.displayId }
+          : {}),
+        ...(typeof body.appId === 'string' && body.appId.trim()
+          ? { appId: body.appId.trim() }
+          : {}),
+        ...(typeof body.appName === 'string' && body.appName.trim()
+          ? { appName: body.appName.trim() }
+          : {}),
+        ...(typeof body.windowId === 'string' && body.windowId.trim()
+          ? { windowId: body.windowId.trim() }
+          : {}),
+        ...(typeof body.windowTitle === 'string' && body.windowTitle.trim()
+          ? { windowTitle: body.windowTitle.trim() }
+          : {}),
+      };
+      await this.options.persistentPublisherLifecycle.orchestrate(orchestration);
+      jsonResponse(res, 202, {
+        success: true,
+        persistentPublisher: this.options.persistentPublisherLifecycle.getStatus(),
       });
       return;
     }
@@ -3676,9 +3980,6 @@ export class RuntimeGenerationSupervisor {
           (useCanonicalReplacement ||
             path.resolve(preparedGenerationApp.appPath) !== path.resolve(this.appPath)) &&
           shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath);
-        const promotionOptions = {
-          skipDesktopCaptureReadyGate: body.skipDesktopCaptureReadyGate === true,
-        };
         if (preserveCanonicalApp) {
           console.warn(
             `[DeploySupervisor] Preserving active generation ${previousActive?.id ?? 'unknown'}; validating ${generationId} from immutable staged app path.`
@@ -3688,10 +3989,7 @@ export class RuntimeGenerationSupervisor {
             appPath: preparedGenerationApp.appPath,
           });
           await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
-          promotionOutcome = await this.promoteGenerationWithRollback(
-            generation.id,
-            promotionOptions
-          );
+          promotionOutcome = await this.promoteGenerationWithRollback(generation.id);
           preparedApp = null;
         } else {
           generation = await this.spawnGeneration({
@@ -3710,10 +4008,7 @@ export class RuntimeGenerationSupervisor {
             appPath: this.appPath,
           });
           await this.waitForGenerationReady(canonicalGeneration.id, PROMOTE_TIMEOUT_MS);
-          promotionOutcome = await this.promoteGenerationWithRollback(
-            canonicalGeneration.id,
-            promotionOptions
-          );
+          promotionOutcome = await this.promoteGenerationWithRollback(canonicalGeneration.id);
           preparedApp = null;
           const candidateChild = this.children.get(generation.id);
           await terminateCloudflaredDescendants(candidateChild?.pid || generation.pid);
@@ -3725,10 +4020,7 @@ export class RuntimeGenerationSupervisor {
           this.persistState();
           generation = canonicalGeneration;
         } else if (!preserveCanonicalApp && !shouldActivateCanonicalAfterCommit) {
-          promotionOutcome = await this.promoteGenerationWithRollback(
-            generation.id,
-            promotionOptions
-          );
+          promotionOutcome = await this.promoteGenerationWithRollback(generation.id);
           await preparedGenerationApp.commit();
         }
         if (!promotionOutcome) {
@@ -3738,6 +4030,10 @@ export class RuntimeGenerationSupervisor {
           throw new Error(
             `Generation promotion did not activate requested generation ${promotionOutcome.requestedGenerationId}; active generation is ${promotionOutcome.activeGenerationId ?? 'none'}`
           );
+        }
+        const publisherRelease = resolvePersistentPublisherRelease(generation.appPath);
+        if (publisherRelease && this.options.persistentPublisherLifecycle) {
+          await this.options.persistentPublisherLifecycle.reconcile(publisherRelease);
         }
         jsonResponse(res, 200, {
           success: true,
@@ -3780,6 +4076,27 @@ export class RuntimeGenerationSupervisor {
       }
       return;
     }
+    if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/report-webrtc-peer-state`) {
+      const body = await readRequestBody(req);
+      const generationId = typeof body.generationId === 'string' ? body.generationId.trim() : '';
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+      const connectionState = body.connectionState;
+      if (
+        generationId &&
+        sessionId &&
+        (connectionState === 'connected' ||
+          connectionState === 'disconnected' ||
+          connectionState === 'failed' ||
+          connectionState === 'closed') &&
+        this.state.generations[generationId]
+      ) {
+        this.markWebRtcPeerState(generationId, sessionId, connectionState);
+        jsonResponse(res, 200, { success: true });
+      } else {
+        jsonResponse(res, 400, { success: false, error: 'Invalid WebRTC peer state report' });
+      }
+      return;
+    }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/rollback`) {
       const body = await readRequestBody(req);
       const generationId =
@@ -3803,6 +4120,10 @@ export class RuntimeGenerationSupervisor {
         });
         return;
       }
+      await this.verifyDesktopCaptureReadyBeforePromotion(
+        generation.id,
+        this.state.activeGenerationId
+      );
       await this.promoteGeneration(generation.id);
       jsonResponse(res, 200, { success: true, generation: this.state.generations[generation.id] });
       return;
@@ -3831,6 +4152,13 @@ export class RuntimeGenerationSupervisor {
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    if (this.isStandby && url.pathname !== `${CONTROL_PREFIX}/status`) {
+      jsonResponse(res, 409, {
+        success: false,
+        error: 'standby_supervisor_is_read_only',
+      });
+      return;
+    }
     if (url.pathname === '/health' || url.pathname === '/remote-access/api/health') {
       const isPublicAliasProbe = url.searchParams.get('__aglit_public_alias_probe') === '1';
       if (!this.getActiveGeneration()) {
@@ -3864,6 +4192,17 @@ export class RuntimeGenerationSupervisor {
         active.lastHealth = generationHealth;
         this.persistState();
       }
+      const desktopCaptureReady = active?.desktopCaptureReady === true;
+      if (generationHealth) {
+        generationHealth = { ...generationHealth, desktopCaptureReady };
+      }
+      // This endpoint is the Cloudflare/device-alias origin health check for every
+      // remote API request, including the chat-scope probe that must succeed before
+      // a WebRTC publisher can be created. Requiring desktop capture readiness here
+      // creates a deadlock on macOS: the alias rejects the scope probe until capture
+      // is ready, while capture cannot become ready until that probe creates a session.
+      // Keep capture readiness in the payload for deploy/promotion and stream-routing
+      // decisions, but report origin availability from the runtime health itself.
       const healthy = isRemoteAccessHealthAvailable(generationHealth);
       jsonResponse(res, healthy ? 200 : 503, {
         status: healthy ? 'ok' : 'unavailable',
@@ -3877,6 +4216,14 @@ export class RuntimeGenerationSupervisor {
     }
     if (url.pathname.startsWith(CONTROL_PREFIX)) {
       await this.handleControlRequest(req, res);
+      return;
+    }
+
+    if (requiresLocalSdkAuthorization(url.pathname) && !hasValidLocalSdkAuthorization(req)) {
+      jsonResponse(res, 401, {
+        error: 'local_sdk_unauthorized',
+        message: 'Missing or invalid local SDK authorization header',
+      });
       return;
     }
 
@@ -3900,7 +4247,11 @@ export class RuntimeGenerationSupervisor {
     const targetPort = url.pathname.startsWith('/system/')
       ? generation.mainPort
       : generation.remotePort;
-    const headers = { ...req.headers, host: `127.0.0.1:${targetPort}` };
+    const headers: http.OutgoingHttpHeaders = {
+      ...req.headers,
+      host: `127.0.0.1:${targetPort}`,
+    };
+    delete headers[SDK_HTTP_AUTH_HEADER];
     const upstream = http.request(
       {
         host: '127.0.0.1',
@@ -4138,7 +4489,14 @@ export class RuntimeGenerationSupervisor {
     // is not enough to prove that app.aglit.ai traffic has a live transport after deploy.
     const publicAliasRequired = Boolean(h.publicAliasUrl || getPublicAliasHealthUrl());
     const publicAliasReady = !publicAliasRequired || h.publicAliasOk === true;
-    return h.remoteOk === true && h.mainOk !== false && publicAliasReady && age <= 90_000;
+    const desktopCaptureReady = process.platform !== 'darwin' || gen.desktopCaptureReady === true;
+    return (
+      h.remoteOk === true &&
+      h.mainOk !== false &&
+      publicAliasReady &&
+      desktopCaptureReady &&
+      age <= 90_000
+    );
   }
 
   private isReapEligibleGeneration(generation: RuntimeGeneration, force = false): boolean {
@@ -4208,7 +4566,17 @@ export class RuntimeGenerationSupervisor {
     return stalePids.length;
   }
 
-  private async reapDrainedGenerations(force = false): Promise<void> {
+  private reapDrainedGenerations(force = false): Promise<void> {
+    if (this.reapPromise) {
+      return this.reapPromise;
+    }
+    this.reapPromise = this.reapDrainedGenerationsOnce(force).finally(() => {
+      this.reapPromise = null;
+    });
+    return this.reapPromise;
+  }
+
+  private async reapDrainedGenerationsOnce(force = false): Promise<void> {
     const activeId = this.state.activeGenerationId;
     await this.reapUntrackedAglitAppRoots('generation-reap');
 
@@ -4227,25 +4595,30 @@ export class RuntimeGenerationSupervisor {
       }
     }
 
-    // Broad pass over non-active generations. Only active provider work blocks shutdown.
+    // Broad pass over non-active generations. A WebRTC session always blocks shutdown:
+    // importing the same remote session into the new generation transfers auth/state,
+    // but it does not transfer the peer connection owned by the draining process.
     const liveDrainWorkGenerationIds = new Set<string>();
-    const activeGeneration = activeId ? this.state.generations[activeId] : null;
-    const activeDrainStatus = activeGeneration
-      ? await this.getDrainStatus(activeGeneration).catch(() => null as any)
-      : null;
-    const activeWebRtcSessionIds = new Set(
-      Array.isArray(activeDrainStatus?.activeWebRtcSessionIds)
-        ? activeDrainStatus.activeWebRtcSessionIds
-        : []
-    );
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) continue;
       if (generation.status === 'stopped' || generation.status === 'failed') continue;
       if (!this.isReapEligibleGeneration(generation, force)) continue;
+      if (
+        !force &&
+        this.isRecentlyDemotedGeneration(generation.id) &&
+        !this.isNewActiveStableForReap()
+      ) {
+        continue;
+      }
 
       try {
         const drainStatus = await this.getDrainStatus(generation).catch(() => null as any);
-        const liveDrainSessionIds = getDrainRoutingSessionIds(drainStatus);
+        const liveDrainSessionIds = Array.from(
+          new Set([
+            ...getDrainRoutingSessionIds(drainStatus),
+            ...(generation.connectedWebRtcPeerSessionIds ?? []),
+          ])
+        );
         if (drainStatus) {
           const cleared = this.clearStaleRoutingPinsForGeneration(
             generation.id,
@@ -4257,28 +4630,26 @@ export class RuntimeGenerationSupervisor {
             );
           }
         }
-        const drainWebRtcSessionIds: string[] = Array.isArray(drainStatus?.activeWebRtcSessionIds)
-          ? drainStatus.activeWebRtcSessionIds
-          : [];
-        const unmirroredWebRtcSessionIds = drainWebRtcSessionIds.filter(
-          sessionId => !activeWebRtcSessionIds.has(sessionId)
-        );
+        if (!drainStatus) {
+          // Unknown is not idle. The draining-specific pass below preserves this
+          // generation until its bounded timeout instead of killing a live peer owner.
+          continue;
+        }
         const hasLiveWorkFromDrain =
           (drainStatus?.activeProviderInvocations || 0) > 0 ||
-          unmirroredWebRtcSessionIds.length > 0;
+          (drainStatus?.activeWebRtcSessions || 0) > 0;
 
         if (hasLiveWorkFromDrain) {
           liveDrainWorkGenerationIds.add(generation.id);
         }
 
         if (!hasLiveWorkFromDrain) {
-          if (
-            !force &&
-            !drainStatus &&
-            this.isRecentlyDemotedGeneration(generation.id) &&
-            !this.isNewActiveStableForReap()
-          ) {
-            continue;
+          if (!force && generation.requiresReplacementWebRtcPeer) {
+            const active = this.getActiveGeneration();
+            if ((active?.connectedWebRtcPeerSessionIds?.length ?? 0) === 0) {
+              continue;
+            }
+            generation.requiresReplacementWebRtcPeer = false;
           }
           // No unsafe provider/tool work remains in this old generation -> stop it now.
           const child = this.children.get(generation.id);
@@ -4313,11 +4684,23 @@ export class RuntimeGenerationSupervisor {
       if (liveDrainWorkGenerationIds.has(generation.id)) {
         continue;
       }
+      if (
+        !force &&
+        this.isRecentlyDemotedGeneration(generation.id) &&
+        !this.isNewActiveStableForReap()
+      ) {
+        continue;
+      }
       const drainStatus = await this.getDrainStatus(generation);
       if (drainStatus) {
         const cleared = this.clearStaleRoutingPinsForGeneration(
           generation.id,
-          getDrainRoutingSessionIds(drainStatus)
+          Array.from(
+            new Set([
+              ...getDrainRoutingSessionIds(drainStatus),
+              ...(generation.connectedWebRtcPeerSessionIds ?? []),
+            ])
+          )
         );
         if (cleared > 0) {
           console.log(
@@ -4327,14 +4710,6 @@ export class RuntimeGenerationSupervisor {
       }
       const drainingFor =
         now() - (generation.drainingSince ?? generation.promotedAt ?? generation.startedAt);
-      if (
-        !force &&
-        !drainStatus &&
-        this.isRecentlyDemotedGeneration(generation.id) &&
-        !this.isNewActiveStableForReap()
-      ) {
-        continue;
-      }
       if (!force && !drainStatus && drainingFor < DRAIN_MAX_TTL_MS) {
         continue;
       }
@@ -4343,6 +4718,13 @@ export class RuntimeGenerationSupervisor {
         (drainStatus?.activeWebRtcSessions || 0) > 0
       ) {
         continue;
+      }
+      if (!force && generation.requiresReplacementWebRtcPeer) {
+        const active = this.getActiveGeneration();
+        if ((active?.connectedWebRtcPeerSessionIds?.length ?? 0) === 0) {
+          continue;
+        }
+        generation.requiresReplacementWebRtcPeer = false;
       }
       if (!force && !drainStatus && drainingFor < DRAIN_IDLE_TTL_MS) {
         continue;

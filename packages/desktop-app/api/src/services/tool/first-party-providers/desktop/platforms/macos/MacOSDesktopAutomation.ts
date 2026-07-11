@@ -23,13 +23,31 @@ import {
 import { ERROR_MESSAGES } from '../../constants';
 import { enumerateWindows, EnumeratedWindow } from '../../../../../core/window';
 import { PermissionManager } from '../../../../../../utils/permission-manager';
-import { dispatchMacWebRtcInput } from '../../../../../core/desktop/macos-webrtc-input-worker';
+import {
+  dispatchMacWebRtcInput,
+  getMacWebRtcCursorSnapshot,
+} from '../../../../../core/desktop/macos-webrtc-input-worker';
 
 const execAsync = promisify(exec);
 
 type ScrollDirection = 'up' | 'down' | 'left' | 'right';
 type SwiftStatement = string;
 const MACOS_SWIFT_INPUT_TIMEOUT_MS = 30_000;
+
+export const terminateSwiftProcessGroup = (pid: number | undefined): void => {
+  if (!pid) {
+    return;
+  }
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // The compiler process group may already have exited.
+    }
+  }
+};
 
 /**
  * macOS desktop automation implemented purely with AppleScript/CoreGraphics.
@@ -816,13 +834,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
   async getCursorPosition(): Promise<{ x: number; y: number }> {
     this.ensureMacPlatform();
-    await this.prewarm();
-    const result = await this.runSwift(buildCursorPositionStatements(), 2500);
-    const [xRaw, yRaw] = result.split(',').map(value => parseInt(value.trim(), 10));
-    return {
-      x: Number.isFinite(xRaw) ? xRaw : 0,
-      y: Number.isFinite(yRaw) ? yRaw : 0,
-    };
+    const snapshot = await getMacWebRtcCursorSnapshot();
+    return { x: snapshot.x, y: snapshot.y };
   }
 
   async getCursorShape(): Promise<
@@ -840,9 +853,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     | 'nwse-resize'
   > {
     this.ensureMacPlatform();
-    await this.prewarm();
-    const result = (await this.runSwift(buildCursorShapeStatements(), 1500)).trim();
-    switch (result) {
+    const snapshot = await getMacWebRtcCursorSnapshot();
+    switch (snapshot.cursorShape) {
       case 'pointer':
       case 'text':
       case 'crosshair':
@@ -853,7 +865,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       case 'ns-resize':
       case 'nesw-resize':
       case 'nwse-resize':
-        return result;
+        return snapshot.cursorShape;
       default:
         return 'default';
     }
@@ -1664,13 +1676,21 @@ JSON.stringify(result);
     }
 
     return await new Promise<string>((resolve, reject) => {
-      const child = spawn('swift', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn('swift', args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: true,
+      });
       let stdout = '';
       let stderr = '';
+      let settled = false;
       const timer =
         timeoutMs > 0
           ? setTimeout(() => {
-              child.kill('SIGKILL');
+              if (settled) {
+                return;
+              }
+              settled = true;
+              terminateSwiftProcessGroup(child.pid);
               reject(new Error(`Swift helper timed out after ${timeoutMs}ms`));
             }, timeoutMs)
           : null;
@@ -1682,12 +1702,21 @@ JSON.stringify(result);
         stderr += chunk.toString();
       });
       child.on('error', error => {
+        if (settled) {
+          return;
+        }
+        settled = true;
         if (timer) {
           clearTimeout(timer);
         }
+        terminateSwiftProcessGroup(child.pid);
         reject(error);
       });
       child.on('close', code => {
+        if (settled) {
+          return;
+        }
+        settled = true;
         if (timer) {
           clearTimeout(timer);
         }
@@ -2494,71 +2523,6 @@ function buildScrollStatements(amount: number, direction: ScrollDirection): Swif
     '  if let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: vertical, wheel2: 0, wheel3: 0) {',
     '    event.post(tap: CGEventTapLocation.cghidEventTap)',
     '  }',
-    '}',
-  ];
-}
-
-function buildCursorPositionStatements(): SwiftStatement[] {
-  return [
-    'if let event = CGEvent(source: nil) {',
-    '  let location = event.location',
-    '  print("\\(Int(location.x)),\\(Int(location.y))")',
-    '} else {',
-    '  print("0,0")',
-    '}',
-  ];
-}
-
-function buildCursorShapeStatements(): SwiftStatement[] {
-  return [
-    'func inferAXCursorShapeAtCurrentPoint() -> String? {',
-    '  guard AXIsProcessTrusted(), let event = CGEvent(source: nil) else { return nil }',
-    '  let location = event.location',
-    '  let systemWide = AXUIElementCreateSystemWide()',
-    '  var rawElement: AXUIElement?',
-    '  let hitResult = AXUIElementCopyElementAtPosition(systemWide, Float(location.x), Float(location.y), &rawElement)',
-    '  guard hitResult == .success, let element = rawElement else { return nil }',
-    '  func copyString(_ attribute: String) -> String? {',
-    '    var value: CFTypeRef?',
-    '    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }',
-    '    return value as? String',
-    '  }',
-    '  let role = copyString(kAXRoleAttribute) ?? ""',
-    '  let subrole = copyString(kAXSubroleAttribute) ?? ""',
-    '  let roleDescription = copyString(kAXRoleDescriptionAttribute) ?? ""',
-    '  let searchable = "\\(role) \\(subrole) \\(roleDescription)".lowercased()',
-    '  if searchable.contains("textfield") || searchable.contains("textarea") || searchable.contains("searchfield") || searchable.contains("combo box") || searchable.contains("editable text") {',
-    '    return "text"',
-    '  }',
-    '  var actionNames: CFArray?',
-    '  let actionResult = AXUIElementCopyActionNames(element, &actionNames)',
-    '  let actions = actionResult == .success ? (actionNames as? [String] ?? []) : []',
-    '  if role == "AXButton" || role == "AXLink" || role == "AXMenuItem" || role == "AXPopUpButton" || role == "AXCheckBox" || role == "AXRadioButton" || actions.contains("AXPress") {',
-    '    return "pointer"',
-    '  }',
-    '  return nil',
-    '}',
-    'let cursor = NSCursor.current',
-    'if cursor === NSCursor.iBeam || cursor === NSCursor.iBeamCursorForVerticalLayout {',
-    '  print("text")',
-    '} else if cursor === NSCursor.pointingHand {',
-    '  print("pointer")',
-    '} else if cursor === NSCursor.crosshair {',
-    '  print("crosshair")',
-    '} else if cursor === NSCursor.openHand {',
-    '  print("grab")',
-    '} else if cursor === NSCursor.closedHand {',
-    '  print("grabbing")',
-    '} else if cursor === NSCursor.operationNotAllowed {',
-    '  print("not-allowed")',
-    '} else if cursor === NSCursor.resizeLeft || cursor === NSCursor.resizeRight || cursor === NSCursor.resizeLeftRight {',
-    '  print("ew-resize")',
-    '} else if cursor === NSCursor.resizeUp || cursor === NSCursor.resizeDown || cursor === NSCursor.resizeUpDown {',
-    '  print("ns-resize")',
-    '} else if let inferredShape = inferAXCursorShapeAtCurrentPoint() {',
-    '  print(inferredShape)',
-    '} else {',
-    '  print("default")',
     '}',
   ];
 }

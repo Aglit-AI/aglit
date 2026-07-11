@@ -5,11 +5,6 @@ import os from 'os';
 import path from 'path';
 import { spawn, type SpawnOptions } from 'child_process';
 
-import type { paths as DesktopPaths } from '@aglit-ai/types/generated/desktop-api-types';
-
-import { type FetchLike } from './http';
-import { createDesktopClient, type ClientResult } from './desktop-client';
-
 const withWindowsHide = (options: SpawnOptions): SpawnOptions => {
   if (process.platform !== 'win32') {
     return options;
@@ -51,46 +46,6 @@ type IpcResponse = {
   type?: string;
 };
 
-type LowercaseHttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
-
-type OperationFor<
-  Paths extends Record<string, any>,
-  P extends keyof Paths & string,
-  M extends LowercaseHttpMethod,
-> = M extends keyof Paths[P] ? Paths[P][M] : never;
-
-type PathParamsFor<Op> = Op extends { parameters: { path: infer Params } } ? Params : never;
-type QueryParamsFor<Op> = Op extends { parameters: { query?: infer Params } } ? Params : never;
-type RequestBodyFor<Op> = Op extends {
-  requestBody: { content: { 'application/json': infer Body } };
-}
-  ? Body
-  : never;
-
-type JsonOkResponseFor<Op> = Op extends {
-  responses: { 200: { content: { 'application/json': infer R } } };
-}
-  ? R
-  : Op extends { responses: { 201: { content: { 'application/json': infer R } } } }
-    ? R
-    : Op extends { responses: { 202: { content: { 'application/json': infer R } } } }
-      ? R
-      : Op extends { responses: { 204: any } }
-        ? null
-        : unknown;
-
-export type LocalClientRequestOptions<Op> = {
-  params?: {
-    path?: PathParamsFor<Op>;
-    query?: QueryParamsFor<Op>;
-  };
-  body?: RequestBodyFor<Op>;
-  headers?: Record<string, string>;
-  signal?: AbortSignal;
-};
-
-export type LocalSdkClient = ReturnType<typeof createLocalClient>;
-
 type IpcClientOptions = {
   configPath?: string;
   timeoutMs?: number;
@@ -128,6 +83,10 @@ const resolveConfigPath = (override?: string): string => {
   if (override && override.trim()) {
     return path.resolve(override.trim());
   }
+  const configuredPath = process.env.AGLIT_SDK_IPC_CONFIG_PATH?.trim();
+  if (configuredPath) {
+    return path.resolve(configuredPath);
+  }
   const ipcDir = process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(resolveUserDataPath(), 'ipc');
   return path.join(ipcDir, 'sdk-ipc.json');
 };
@@ -148,57 +107,6 @@ const loadConfig = (configPath?: string): LocalSdkIpcConfig => {
     throw new Error('Local SDK IPC config is missing endpoint or token.');
   }
   return parsed;
-};
-
-const buildResponse = (payload: unknown, status = 200): Response => {
-  const body = payload === undefined ? '' : JSON.stringify(payload);
-  return new Response(body, {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-};
-
-const normalizeHeaders = (value?: HeadersInit): Record<string, string> => {
-  if (!value) {
-    return {};
-  }
-  if (Array.isArray(value)) {
-    return value.reduce<Record<string, string>>((acc, [key, val]) => {
-      acc[key.toLowerCase()] = String(val);
-      return acc;
-    }, {});
-  }
-  if (value instanceof Headers) {
-    const record: Record<string, string> = {};
-    value.forEach((val, key) => {
-      record[key.toLowerCase()] = val;
-    });
-    return record;
-  }
-  return Object.keys(value).reduce<Record<string, string>>((acc, key) => {
-    acc[key.toLowerCase()] = String((value as Record<string, string>)[key]);
-    return acc;
-  }, {});
-};
-
-const parseRequestBody = async (
-  body: BodyInit | null | undefined,
-  headers: Record<string, string>
-): Promise<unknown> => {
-  if (body === undefined || body === null) {
-    return undefined;
-  }
-  if (typeof body === 'string') {
-    const contentType = headers['content-type'] ?? '';
-    if (contentType.includes('application/json')) {
-      return JSON.parse(body);
-    }
-    return body;
-  }
-  if (body instanceof Uint8Array) {
-    return Buffer.from(body).toString('base64');
-  }
-  return body;
 };
 
 const isMacOs = process.platform === 'darwin';
@@ -610,16 +518,6 @@ const allowSocketFallback = (): boolean => {
   return true;
 };
 
-const useHttpTransport = (): boolean => {
-  const raw = `${process.env.AGLIT_SDK_TRANSPORT ?? 'http'}`.trim().toLowerCase();
-  return raw === 'http' || raw === 'localhost-http' || raw === 'local-http';
-};
-
-const useIpcTransport = (): boolean => {
-  const raw = `${process.env.AGLIT_SDK_TRANSPORT ?? ''}`.trim().toLowerCase();
-  return raw === 'ipc' || raw === 'unix' || raw === 'xpc' || raw === 'socket';
-};
-
 const SOCKET_RETRYABLE_PATTERNS = [
   /Local SDK IPC connection closed/i,
   /Local SDK IPC timeout/i,
@@ -630,114 +528,10 @@ const SOCKET_RETRYABLE_PATTERNS = [
   /EPIPE/i,
   /ENOENT/i,
 ];
-const SOCKET_RETRY_DELAYS_MS = [150, 350, 700];
+const SOCKET_RETRY_DELAYS_MS = [150, 350, 700, 1_200, 2_000, 3_000, 4_000];
 
 const shouldRetrySocket = (message: string): boolean =>
   SOCKET_RETRYABLE_PATTERNS.some(pattern => pattern.test(message));
-
-const normalizeHttpBaseUrl = (raw: string): string | null => {
-  try {
-    const url = new URL(raw);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      return null;
-    }
-    const hostname = url.hostname.toLowerCase();
-    const isLocal =
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1' ||
-      hostname === '::1' ||
-      hostname === '[::1]';
-    if (!isLocal && process.env.AGLIT_SDK_ALLOW_NONLOCAL_HTTP_FALLBACK !== '1') {
-      return null;
-    }
-    return url.toString().replace(/\/+$/, '');
-  } catch {
-    return null;
-  }
-};
-
-const resolveConfiguredHttpBaseUrls = (): string[] => {
-  const urls: string[] = [];
-  const add = (raw: string | undefined) => {
-    if (!raw) {
-      return;
-    }
-    const normalized = normalizeHttpBaseUrl(raw);
-    if (normalized && !urls.includes(normalized)) {
-      urls.push(normalized);
-    }
-  };
-
-  add(process.env.AGLIT_SDK_HTTP_BASE_URL);
-  const explicitPort = process.env.SERVER_PORT || process.env.PORT;
-  if (explicitPort && /^\d+$/.test(explicitPort.trim())) {
-    add(`http://localhost:${explicitPort.trim()}`);
-  }
-  return urls;
-};
-
-const resolveHttpFallbackBaseUrls = (): string[] => {
-  const urls = resolveConfiguredHttpBaseUrls();
-  const add = (raw: string | undefined) => {
-    if (!raw) {
-      return;
-    }
-    const normalized = normalizeHttpBaseUrl(raw);
-    if (normalized && !urls.includes(normalized)) {
-      urls.push(normalized);
-    }
-  };
-
-  for (const port of ['49117', '49217', '49218']) {
-    add(`http://localhost:${port}`);
-  }
-  return urls;
-};
-
-const callLocalHttp = async (
-  request: IpcEnvelope['request'],
-  timeoutMs: number,
-  baseUrls: string[]
-): Promise<unknown> => {
-  if (baseUrls.length === 0) {
-    throw new Error('Local SDK HTTP transport has no candidate base URLs.');
-  }
-
-  let lastError: unknown;
-  for (const baseUrl of baseUrls) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetch(`${baseUrl}${request.path}`, {
-        method: request.method,
-        headers: {
-          'content-type': 'application/json',
-          ...(request.headers ?? {}),
-        },
-        body: request.body === undefined ? undefined : JSON.stringify(request.body),
-        signal: controller.signal,
-      });
-      const text = await response.text();
-      const parsed = text ? JSON.parse(text) : null;
-      if (!response.ok) {
-        throw new Error(
-          `Local SDK HTTP transport failed with HTTP ${response.status}: ${
-            typeof parsed?.message === 'string' ? parsed.message : text
-          }`
-        );
-      }
-      return parsed;
-    } catch (error) {
-      lastError = error;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  throw lastError instanceof Error
-    ? lastError
-    : new Error(`Local SDK HTTP transport failed: ${String(lastError)}`);
-};
 
 const isSocketPermissionError = (error: unknown): boolean => {
   const message =
@@ -767,27 +561,6 @@ const isHelperMissingError = (error: unknown): boolean => {
   );
 };
 
-export const createIpcFetch = (options?: IpcClientOptions): FetchLike => {
-  return async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? new URL(input) : new URL(input.toString());
-    const method = (init?.method ?? 'GET').toUpperCase();
-    const headers = normalizeHeaders(init?.headers);
-    const requestBody = await parseRequestBody(init?.body ?? undefined, headers);
-
-    const result = await callLocalSdkIpc(
-      {
-        method,
-        path: `${url.pathname}${url.search}`,
-        body: requestBody,
-        headers,
-      },
-      options
-    );
-
-    return buildResponse(result, 200);
-  };
-};
-
 class PersistentIpcConnection {
   private socket: net.Socket | null = null;
   private pendingResponses = new Map<
@@ -805,54 +578,50 @@ class PersistentIpcConnection {
     this.config = loadConfig(configPath);
   }
 
-  private ensureConfig() {
+  private refreshConfig() {
     const latest = loadConfig(this.configPath);
     if (
       !this.config ||
       latest.endpoint !== this.config.endpoint ||
       latest.token !== this.config.token
     ) {
+      // Keep accepted work on the draining generation alive. If that generation exits, the
+      // socket close rejects the request and the retry path reloads this config. A subsequent
+      // request may continue over the old socket until the active work has settled.
+      if (this.pendingResponses.size > 0) {
+        return;
+      }
+      this.restart(new Error('Local SDK IPC connection reset after config rotation'));
       this.config = latest;
-      this.restart();
     }
   }
 
-  private restart() {
-    if (this.socket) {
-      this.socket.destroy();
-      this.socket = null;
-    }
-    if (this.readyReject) {
-      this.readyReject(new Error('Local SDK IPC connection reset'));
-    }
-    if (this.handshakeTimer) {
-      clearTimeout(this.handshakeTimer);
-      this.handshakeTimer = null;
-    }
-    this.readyPromise = null;
-    this.readyResolve = undefined;
-    this.readyReject = undefined;
+  private restart(error = new Error('Local SDK IPC connection reset')) {
+    this.cleanup(error);
   }
 
-  private ensureConnected() {
+  private ensureConnected(): Promise<void> {
+    // A promoted runtime atomically republishes sdk-ipc.json. Refresh before consulting the
+    // pooled connection so a closed generation reconnects to the new endpoint.
+    this.refreshConfig();
     if (this.readyPromise) {
       return this.readyPromise;
     }
+    if (!this.config.endpoint) {
+      return Promise.reject(new Error('Local SDK IPC endpoint missing.'));
+    }
+
     this.readyPromise = new Promise((resolve, reject) => {
       this.readyResolve = resolve;
       this.readyReject = reject;
-      this.ensureConfig();
       if (!this.socket) {
-        if (!this.config.endpoint) {
-          reject(new Error('Local SDK IPC endpoint missing.'));
-          return;
-        }
-        this.socket = net.createConnection(this.config.endpoint);
-        this.socket.setEncoding('utf8');
-        this.socket.on('connect', () => this.sendHandshake());
-        this.socket.on('data', chunk => this.handleData(chunk));
-        this.socket.on('error', error => this.handleError(error));
-        this.socket.on('close', () => this.handleClose());
+        const socket = net.createConnection(this.config.endpoint!);
+        this.socket = socket;
+        socket.setEncoding('utf8');
+        socket.on('connect', () => this.sendHandshake(socket));
+        socket.on('data', chunk => this.handleData(socket, chunk));
+        socket.on('error', error => this.handleError(socket, error));
+        socket.on('close', () => this.handleClose(socket));
       }
     });
 
@@ -860,23 +629,22 @@ class PersistentIpcConnection {
     // callers can hang indefinitely. Bound it and force a reconnect.
     this.handshakeTimer = setTimeout(() => {
       const err = new Error(`Local SDK IPC handshake timeout after ${HANDSHAKE_TIMEOUT_MS}ms`);
-      // cleanup() will reject pending and reset connection state.
       this.cleanup(err);
-      this.readyReject?.(err);
     }, HANDSHAKE_TIMEOUT_MS);
     return this.readyPromise;
   }
 
-  private sendHandshake() {
-    if (!this.socket) return;
+  private sendHandshake(socket: net.Socket) {
+    if (socket !== this.socket) return;
     if (!this.config.token) {
-      this.handleError(new Error('Local SDK IPC token missing.'));
+      this.handleError(socket, new Error('Local SDK IPC token missing.'));
       return;
     }
-    this.socket.write(`${JSON.stringify({ type: HANDSHAKE_TYPE, token: this.config.token })}\n`);
+    socket.write(`${JSON.stringify({ type: HANDSHAKE_TYPE, token: this.config.token })}\n`);
   }
 
-  private handleData(chunk: string | Buffer) {
+  private handleData(socket: net.Socket, chunk: string | Buffer) {
+    if (socket !== this.socket) return;
     const data = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
     this.buffer += data;
     const lines = this.buffer.split('\n');
@@ -887,8 +655,8 @@ class PersistentIpcConnection {
       try {
         parsed = JSON.parse(line);
       } catch (error) {
-        this.handleError(error as Error);
-        continue;
+        this.handleError(socket, error as Error);
+        return;
       }
       if (parsed.type === HANDSHAKE_TYPE) {
         if (parsed.ok === true) {
@@ -898,12 +666,7 @@ class PersistentIpcConnection {
           }
           this.readyResolve?.();
         } else {
-          if (this.handshakeTimer) {
-            clearTimeout(this.handshakeTimer);
-            this.handshakeTimer = null;
-          }
-          this.readyReject?.(new Error(parsed.error || 'Local SDK IPC handshake rejected'));
-          this.restart();
+          this.restart(new Error(parsed.error || 'Local SDK IPC handshake rejected'));
         }
         continue;
       }
@@ -930,26 +693,36 @@ class PersistentIpcConnection {
     }
   }
 
-  private handleError(error: Error) {
-    this.cleanup(error);
+  private handleError(socket: net.Socket, error: Error) {
+    this.cleanup(error, socket);
   }
 
-  private handleClose() {
-    this.cleanup(new Error('Local SDK IPC connection closed'));
+  private handleClose(socket: net.Socket) {
+    this.cleanup(new Error('Local SDK IPC connection closed'), socket);
   }
 
-  private cleanup(error: Error) {
-    if (this.socket) {
-      this.socket.destroy();
-      this.socket = null;
+  private cleanup(error: Error, sourceSocket: net.Socket | null = this.socket) {
+    if (sourceSocket && sourceSocket !== this.socket) {
+      return;
+    }
+
+    const socket = this.socket;
+    this.socket = null;
+    if (socket) {
+      // Detach callbacks before destroy so its delayed close event cannot affect a replacement.
+      socket.removeAllListeners();
+      socket.destroy();
     }
     if (this.handshakeTimer) {
       clearTimeout(this.handshakeTimer);
       this.handshakeTimer = null;
     }
+    const rejectReady = this.readyReject;
     this.readyPromise = null;
     this.readyResolve = undefined;
     this.readyReject = undefined;
+    this.buffer = '';
+    rejectReady?.(error);
     for (const pending of this.pendingResponses.values()) {
       clearTimeout(pending.timer);
       pending.reject(error);
@@ -1023,10 +796,6 @@ export async function callLocalSdkIpc(
   }
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  if (useHttpTransport() || !useIpcTransport()) {
-    return await callLocalHttp(request, timeoutMs, resolveHttpFallbackBaseUrls());
-  }
-
   const configPath = resolveConfigPath(options?.configPath);
   const config = loadConfig(configPath);
   const helperPath = resolveHelperPath(config);
@@ -1073,40 +842,6 @@ export async function callLocalSdkIpc(
   }
 
   throw new Error('Local SDK IPC retry attempts exhausted.');
-}
-
-export function createLocalClient(options?: IpcClientOptions) {
-  const fetchImpl = createIpcFetch(options);
-  const baseUrl = 'http://localhost';
-  const desktop = createDesktopClient({ baseUrl, fetch: fetchImpl });
-
-  return {
-    GET: <P extends keyof DesktopPaths & string>(
-      path: P,
-      options?: LocalClientRequestOptions<OperationFor<DesktopPaths, P, 'get'>>
-    ): Promise<ClientResult<JsonOkResponseFor<OperationFor<DesktopPaths, P, 'get'>>>> =>
-      desktop.GET(path, options as any),
-    POST: <P extends keyof DesktopPaths & string>(
-      path: P,
-      options?: LocalClientRequestOptions<OperationFor<DesktopPaths, P, 'post'>>
-    ): Promise<ClientResult<JsonOkResponseFor<OperationFor<DesktopPaths, P, 'post'>>>> =>
-      desktop.POST(path, options as any),
-    PUT: <P extends keyof DesktopPaths & string>(
-      path: P,
-      options?: LocalClientRequestOptions<OperationFor<DesktopPaths, P, 'put'>>
-    ): Promise<ClientResult<JsonOkResponseFor<OperationFor<DesktopPaths, P, 'put'>>>> =>
-      desktop.PUT(path, options as any),
-    PATCH: <P extends keyof DesktopPaths & string>(
-      path: P,
-      options?: LocalClientRequestOptions<OperationFor<DesktopPaths, P, 'patch'>>
-    ): Promise<ClientResult<JsonOkResponseFor<OperationFor<DesktopPaths, P, 'patch'>>>> =>
-      desktop.PATCH(path, options as any),
-    DELETE: <P extends keyof DesktopPaths & string>(
-      path: P,
-      options?: LocalClientRequestOptions<OperationFor<DesktopPaths, P, 'delete'>>
-    ): Promise<ClientResult<JsonOkResponseFor<OperationFor<DesktopPaths, P, 'delete'>>>> =>
-      desktop.DELETE(path, options as any),
-  };
 }
 
 export const resolveLocalSdkConfigPath = resolveConfigPath;

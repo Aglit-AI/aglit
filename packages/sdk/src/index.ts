@@ -1,10 +1,14 @@
 export { createDesktopClient, type DesktopClient, type FetchLike } from './desktop-client';
 export {
   createLocalClient,
+  callLocalSdk,
+  type LocalSdkClient,
+} from './local-client';
+export { createLocalHttpClient, callLocalSdkHttp } from './local-http-client';
+export {
   callLocalSdkIpc,
   closeLocalSdkIpcConnections,
   resolveLocalSdkConfigPath,
-  type LocalSdkClient,
 } from './ipc-client';
 export { executeTool, type ExecuteToolInput, type ToolResultWithMeta } from './tools-execute';
 export { executeToolRun, ToolRun, type ToolRunWaitOptions } from './tools-execute';

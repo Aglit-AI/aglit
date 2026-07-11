@@ -8,7 +8,7 @@
  * to access your tools while keeping your existing frontend/backend architecture.
  */
 
-import { executeTool } from '@aglit-ai/sdk';
+import { closeLocalSdkIpcConnections, executeTool } from '@aglit-ai/sdk';
 import {
   AgentToolContext,
   ALWAYS_ENABLED_TOOL_IDS,
@@ -52,6 +52,8 @@ const DEFAULT_AGENT_ID = 'executive-assistant';
 const SDK_TOOL_TIMEOUT_MS = 2147483647;
 const SDK_TRANSPORT_WATCHDOG_MS =
   Number.parseInt(process.env.AGLIT_MCP_SDK_TRANSPORT_WATCHDOG_MS || '', 10) || 15_000;
+const SDK_HANDOFF_GRACE_MS =
+  Number.parseInt(process.env.AGLIT_MCP_SDK_HANDOFF_GRACE_MS || '', 10) || 2_000;
 process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
 process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '1';
 process.env.AGLIT_SDK_TRANSPORT = process.env.AGLIT_SDK_TRANSPORT || 'http';
@@ -60,17 +62,22 @@ process.env.AGLIT_SDK_TRANSPORT = process.env.AGLIT_SDK_TRANSPORT || 'http';
 const CANDIDATE_PORTS = ['49117', '49217', '49218'];
 let SERVER_PORT = process.env.SERVER_PORT || '49117';
 const portDiscoveryCompleted = false;
+let portRefreshPromise: Promise<void> | null = null;
 
 const asMcpRequestSchema = (schema: unknown): AnyObjectSchema => {
   return schema as AnyObjectSchema;
 };
 
 const SHOULD_LOG_VERBATIM_TOOL_SCHEMAS = process.env.AGLIT_LOG_MCP_TOOL_SCHEMAS === '1';
+const runtimeHandoffListeners = new Set<() => void>();
+const RUNTIME_HANDOFF = Symbol('runtime-handoff');
+let runtimeHandoffEpoch = 0;
 
 const executeToolWithTransportWatchdog = async (
   params: Parameters<typeof executeTool>[0],
   label: string
 ): ReturnType<typeof executeTool> => {
+  await refreshActiveServerPort();
   const timeoutMs = Math.max(1_000, SDK_TRANSPORT_WATCHDOG_MS);
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const controller = new AbortController();
@@ -103,8 +110,80 @@ const executeToolWithTransportWatchdog = async (
   throw new Error(`${label} SDK transport attempts exhausted`);
 };
 
-const shouldUseTransportWatchdogForTool = (toolId: string, args: Record<string, unknown>): boolean =>
-  toolId === 'p1_task' || (toolId === 'p1_system' && args.action === 'set_chat_title');
+const shouldUseTransportWatchdogForTool = (
+  toolId: string,
+  args: Record<string, unknown>
+): boolean =>
+  (toolId === 'p1_system' && args.action === 'set_chat_title') ||
+  (toolId === 'p1_task' && args.action === 'run');
+
+const isReadOnlyTaskToolAction = (toolId: string, args: Record<string, unknown>): boolean =>
+  toolId === 'p1_task' &&
+  (args.action === 'list' ||
+    args.action === 'get' ||
+    args.action === 'list_runs' ||
+    args.action === 'get_run');
+
+const executeReadOnlyToolAcrossRuntimeHandoff = async (
+  params: Parameters<typeof executeTool>[0],
+  label: string
+): ReturnType<typeof executeTool> => {
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const attemptHandoffEpoch = runtimeHandoffEpoch;
+    let resolveHandoff!: (value: typeof RUNTIME_HANDOFF) => void;
+    const handoff = new Promise<typeof RUNTIME_HANDOFF>(resolve => {
+      resolveHandoff = resolve;
+    });
+    const notifyHandoff = () => resolveHandoff(RUNTIME_HANDOFF);
+    runtimeHandoffListeners.add(notifyHandoff);
+    const invocation = executeTool(params);
+    if (runtimeHandoffEpoch !== attemptHandoffEpoch) {
+      notifyHandoff();
+    }
+
+    try {
+      const outcome = await Promise.race([invocation, handoff]);
+      if (outcome !== RUNTIME_HANDOFF) {
+        return outcome;
+      }
+
+      process.stderr.write(
+        `🔄 [MCP Stdio] ${label} observed a runtime handoff; allowing ${SDK_HANDOFF_GRACE_MS}ms for the draining generation to finish\n`
+      );
+      const afterGrace = await Promise.race([
+        invocation.then(
+          value => ({ kind: 'result' as const, value }),
+          error => ({ kind: 'error' as const, error })
+        ),
+        new Promise<{ kind: 'grace' }>(resolve => {
+          setTimeout(() => resolve({ kind: 'grace' }), Math.max(1, SDK_HANDOFF_GRACE_MS));
+        }),
+      ]);
+      if (afterGrace.kind === 'result') {
+        return afterGrace.value;
+      }
+      if (afterGrace.kind === 'error') {
+        throw afterGrace.error;
+      }
+
+      // This path is restricted to a read-only list operation. Recycling an unresolved socket
+      // is safe here and lets the retry load the generation-promoted sdk-ipc.json.
+      process.stderr.write(
+        `⚠️ [MCP Stdio] ${label} did not settle after handoff; recycling IPC before retry ${attempt + 1}\n`
+      );
+      closeLocalSdkIpcConnections();
+      await invocation.catch(() => undefined);
+      if (attempt >= 2) {
+        throw new Error(`${label} did not settle across runtime handoff`);
+      }
+      await new Promise(resolve => setTimeout(resolve, 150));
+    } finally {
+      runtimeHandoffListeners.delete(notifyHandoff);
+    }
+  }
+
+  throw new Error(`${label} runtime handoff attempts exhausted`);
+};
 
 const logVerbatimToolSchemas = (
   tools: Array<{
@@ -219,6 +298,37 @@ async function discoverServerPort(): Promise<string> {
   process.env.AGLIT_SDK_HTTP_BASE_URL =
     process.env.AGLIT_SDK_HTTP_BASE_URL || `http://${SERVER_HOST}:${SERVER_PORT}`;
   return SERVER_PORT;
+}
+
+async function refreshActiveServerPort(): Promise<void> {
+  if (portRefreshPromise) {
+    return portRefreshPromise;
+  }
+
+  portRefreshPromise = (async () => {
+    const activeRuntimePort = readActiveRuntimeGenerationPort();
+    if (!activeRuntimePort || activeRuntimePort === SERVER_PORT) {
+      return;
+    }
+    if (!(await probeServerPort(activeRuntimePort))) {
+      process.stderr.write(
+        `⚠️ [MCP Stdio] Active runtime port ${activeRuntimePort} is not healthy; retaining ${SERVER_PORT}\n`
+      );
+      return;
+    }
+
+    SERVER_PORT = activeRuntimePort;
+    process.env.SERVER_PORT = activeRuntimePort;
+    process.env.AGLIT_SDK_HTTP_BASE_URL = `http://${SERVER_HOST}:${activeRuntimePort}`;
+    updateApiBaseAfterDiscovery();
+    process.stderr.write(
+      `🔄 [MCP Stdio] Switched SDK HTTP target to active runtime port ${SERVER_PORT}\n`
+    );
+  })().finally(() => {
+    portRefreshPromise = null;
+  });
+
+  return portRefreshPromise;
 }
 
 // Providers now run on the host, so disable container prewarming for the standalone MCP server.
@@ -769,26 +879,29 @@ async function getAgentConfig() {
     // Always use root-agent for SDK calls - custom agents may not have permission to execute p1_agent tool
     const sdkAgentId = 'root-agent';
     process.stderr.write(`📡 [MCP Stdio] Calling executeTool with agentId: ${sdkAgentId}...\n`);
-    const { data: toolResponse } = await executeToolWithTransportWatchdog({
-      agentId: sdkAgentId,
-      timeoutMs: SDK_TOOL_TIMEOUT_MS,
-      request: {
-        method: 'tools/call',
-        params: {
-          name: 'p1_agent',
-          arguments: {
-            action: 'get',
-            agentId, // Still fetch the config for the target agent
-            x_aglit_ai_tool_reason: 'MCP: Fetching agent name for server initialization',
+    const { data: toolResponse } = await executeToolWithTransportWatchdog(
+      {
+        agentId: sdkAgentId,
+        timeoutMs: SDK_TOOL_TIMEOUT_MS,
+        request: {
+          method: 'tools/call',
+          params: {
+            name: 'p1_agent',
+            arguments: {
+              action: 'get',
+              agentId, // Still fetch the config for the target agent
+              x_aglit_ai_tool_reason: 'MCP: Fetching agent name for server initialization',
+            },
+          },
+          _meta: {
+            sessionId: mcpSessionId,
+            sessionPath: effectiveSessionPath,
+            hiddenFromConversation: true, // Don't log internal MCP initialization calls
           },
         },
-        _meta: {
-          sessionId: mcpSessionId,
-          sessionPath: effectiveSessionPath,
-          hiddenFromConversation: true, // Don't log internal MCP initialization calls
-        },
       },
-    }, 'agent config');
+      'agent config'
+    );
 
     const reqDuration = Date.now() - reqStart;
     process.stderr.write(`📡 [MCP Stdio] Agent config request completed (${reqDuration}ms)\n`);
@@ -1247,9 +1360,17 @@ function setupMCPHandlers(server: Server) {
             },
           },
         };
-        const { data: response } = await (shouldUseTransportWatchdogForTool(toolId, args)
-          ? executeToolWithTransportWatchdog(executeToolRequest, `tool ${toolId}`)
-          : executeTool(executeToolRequest));
+        await refreshActiveServerPort();
+        const toolExecution =
+          isReadOnlyTaskToolAction(toolId, args)
+            ? executeReadOnlyToolAcrossRuntimeHandoff(
+                executeToolRequest,
+                `tool p1_task ${String(args.action)}`
+              )
+            : shouldUseTransportWatchdogForTool(toolId, args)
+              ? executeToolWithTransportWatchdog(executeToolRequest, `tool ${toolId}`)
+              : executeTool(executeToolRequest);
+        const { data: response } = await toolExecution;
 
         process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
 
@@ -1504,19 +1625,48 @@ process.on('SIGINT', async () => {
   process.exit(0);
 });
 
-process.on('SIGTERM', async () => {
-  process.stderr.write(`\n🛑 [MCP Stdio] Shutting down MCP server...\n`);
+let transportRecoveryPromise: Promise<void> | null = null;
 
-  // Cleanup background processes and browser sessions via HTTP API
-  try {
-    const cleanupUrl = resolveTargetUrl('/cleanup').toString();
-    await makeHttpRequest(cleanupUrl, { method: 'POST' });
-    process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
-  } catch (error) {
-    process.stderr.write(`⚠️ [MCP Stdio] Cleanup failed: ${error}\n`);
+const recoverLongLivedTransport = (signal: 'SIGHUP' | 'SIGTERM'): Promise<void> => {
+  runtimeHandoffEpoch += 1;
+  for (const notifyHandoff of runtimeHandoffListeners) {
+    notifyHandoff();
+  }
+  if (transportRecoveryPromise) {
+    return transportRecoveryPromise;
   }
 
-  process.exit(0);
+  transportRecoveryPromise = (async () => {
+    process.stderr.write(
+      `\n🔄 [MCP Stdio] Received ${signal}; preserving stdio and rehydrating runtime transport...\n`
+    );
+    // Do not close the SDK socket here. It may own a tool request already accepted by the
+    // draining generation. The IPC client keeps that request alive and reloads sdk-ipc.json if
+    // the generation actually closes its socket; proactively closing it can duplicate or abort
+    // real tool execution.
+    await refreshActiveServerPort().catch(error => {
+      process.stderr.write(
+        `⚠️ [MCP Stdio] Runtime target refresh after ${signal} failed: ${
+          error instanceof Error ? error.message : String(error)
+        }\n`
+      );
+    });
+    process.stderr.write(
+      `✅ [MCP Stdio] Runtime transport rehydrated after ${signal}; stdio remains connected\n`
+    );
+  })().finally(() => {
+    transportRecoveryPromise = null;
+  });
+
+  return transportRecoveryPromise;
+};
+
+process.on('SIGHUP', () => {
+  void recoverLongLivedTransport('SIGHUP');
+});
+
+process.on('SIGTERM', () => {
+  void recoverLongLivedTransport('SIGTERM');
 });
 
 // Start the server

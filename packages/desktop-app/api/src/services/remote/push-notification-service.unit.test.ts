@@ -174,6 +174,42 @@ describe('PushNotificationService notification image resolution', () => {
       userDataPathSpy.mockRestore();
     }
   });
+
+  it('preserves the remote-access proxy prefix in encrypted attachment URLs', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-rich-prefix-'));
+    const storageManager = createMockStorageManager(userDataRoot);
+    const service = new PushNotificationService(storageManager as any);
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'session-prefixed';
+    const relativePath = 'iphone/proof.png';
+    const localPath = path.join(
+      userDataRoot,
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+      'iphone',
+      'proof.png'
+    );
+    fs.mkdirSync(path.dirname(localPath), { recursive: true });
+    fs.writeFileSync(localPath, Buffer.from('image-data'));
+
+    const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const device = {
+      deviceId: 'ios-device-prefix',
+      encryptionPublicKey: publicKey
+        .export({ type: 'spki', format: 'der' })
+        .toString('base64'),
+    } as any;
+    const source = (service as any).resolveLocalImageSource(
+      `https://app.aglit.ai/remote-access/session-assets/${agentId}/${sessionId}/${relativePath}`
+    );
+    const encryptedUrl = (service as any).createEncryptedNotificationImageUrl(device, source);
+
+    expect(encryptedUrl).toMatch(
+      /^https:\/\/app\.aglit\.ai\/remote-access\/notification-assets\/[^?]+\?token=/
+    );
+  });
 });
 
 describe('PushNotificationService tool approval notifications', () => {

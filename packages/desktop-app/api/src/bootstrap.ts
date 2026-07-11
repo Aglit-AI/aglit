@@ -52,7 +52,6 @@ import { isManagedAgentId } from './services/workspace/workspace-service';
 import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';
 import { LiveStreamControllerService } from './services/live-stream/live-stream-controller-service';
-import { RemoteDesktopWebRtcService } from './services/core/desktop/remote-desktop-webrtc-service';
 
 import { PausedToolService } from './services/agent/paused-tool-service';
 import { ToolsProviderService } from './services/tool/tools-provider-service';
@@ -173,9 +172,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   );
   container.registerInstance('LiveStreamControllerService', liveStreamControllerService);
   container.registerInstance(LiveStreamControllerService, liveStreamControllerService);
-
-  const remoteDesktopWebRtcService = new RemoteDesktopWebRtcService();
-  container.registerInstance(RemoteDesktopWebRtcService, remoteDesktopWebRtcService);
 
   // Initialize container and warm session managers
   const containerBackendManager = container.resolve(ContainerBackendManager);

@@ -1132,6 +1132,7 @@ function startHttpServer() {
       // Write port to file so desktop app can find it
       portFilePath = path.join(logDir, 'chrome-native-host.port');
       fs.writeFileSync(portFilePath, port.toString());
+      sendMessage({ type: 'nativeHostReady', port });
     });
   };
 

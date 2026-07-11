@@ -4,6 +4,8 @@ import * as path from 'path';
 export type DesktopBuildInfo = {
   buildId?: string;
   fingerprint?: string;
+  supervisorFingerprint?: string;
+  publisherFingerprint?: string | null;
   createdAt?: string;
   gitCommit?: string | null;
   dirty?: boolean;

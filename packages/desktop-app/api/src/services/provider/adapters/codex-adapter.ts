@@ -27,7 +27,13 @@ import type {
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
-import { resolveCodexDefaultSettings } from './codex-config';
+import {
+  CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS,
+  CODEX_SUBAGENT_MAX_DEPTH,
+  CODEX_SUBAGENT_MAX_THREADS,
+  resolveCodexDefaultSettings,
+} from './codex-config';
+import { normalizeCodexCompatibleModel } from '../codex-model-compat';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 
 function ensureFileWithContent(target: string, content: string) {
@@ -216,13 +222,13 @@ function seedDirectoryFromSources(name: string, sources: string[], targetParent:
   }
 }
 
-function seedRelativeDirectoryFromSources(
+function linkRelativeDirectoryFromSources(
   relativePath: string,
   sources: string[],
   targetParent: string
 ): void {
   const target = path.join(targetParent, relativePath);
-  let copied = false;
+  let linked = false;
   try {
     fs.rmSync(target, { recursive: true, force: true });
   } catch (error) {
@@ -237,19 +243,19 @@ function seedRelativeDirectoryFromSources(
     try {
       if (fs.existsSync(source) && fs.lstatSync(source).isDirectory()) {
         fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-        fs.cpSync(source, target, { recursive: true, force: true });
-        copied = true;
+        fs.symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir');
+        linked = true;
         break;
       }
     } catch (error) {
       console.warn(
-        `⚠️ [CodexAdapter] Failed to seed ${relativePath}/ from ${sourceDir} into session HOME:`,
+        `⚠️ [CodexAdapter] Failed to link shared ${relativePath}/ from ${sourceDir} into session HOME:`,
         error
       );
     }
   }
 
-  if (!copied) {
+  if (!linked) {
     try {
       fs.rmSync(target, { recursive: true, force: true });
     } catch (error) {
@@ -539,10 +545,10 @@ export class CodexAdapter implements ProviderAdapter {
       'VISION:',
       ...(hasP1FileTool
         ? [
-            '- Codex supports the built-in `view_image` tool. Prefer it over `p1_file` action="image_analyze".',
+            '- Codex supports the built-in `view_image` tool. Prefer it for image inspection when available.',
             '- If you need to inspect a local image, first call `p1_file` action="view" on the path so the UI can mirror the read and you can obtain a session read path if provided.',
             '- Then call `view_image` with the (session read) path and answer directly from what you see.',
-            '- Use `p1_file` action="image_analyze" only as a fallback when `view_image` is unavailable or fails.',
+            '- Use `p1_file` action="image_to_text" only as a schema-valid fallback when `view_image` is unavailable or fails.',
           ]
         : [
             '- Codex supports the built-in `view_image` tool. Use it for local image inspection when available.',
@@ -612,6 +618,28 @@ export class CodexAdapter implements ProviderAdapter {
       }
       if (current === bypassFlag) {
         bypassApprovals = true;
+        continue;
+      }
+
+      if (current === '--model') {
+        const rawNext = providerArgs[i + 1];
+        const next =
+          typeof rawNext === 'string' && rawNext.includes('\u0000')
+            ? stripNullBytes(rawNext)
+            : rawNext;
+        const normalizedModel = normalizeCodexCompatibleModel('codex', next);
+        if (normalizedModel) {
+          sanitizedProviderArgs.push('--model', normalizedModel);
+        }
+        i += 1;
+        continue;
+      }
+      if (current.startsWith('--model=')) {
+        const model = current.slice('--model='.length);
+        const normalizedModel = normalizeCodexCompatibleModel('codex', model);
+        if (normalizedModel) {
+          sanitizedProviderArgs.push(`--model=${normalizedModel}`);
+        }
         continue;
       }
 
@@ -708,6 +736,13 @@ export class CodexAdapter implements ProviderAdapter {
     sanitizedProviderArgs.push('-c', 'exec_command.enabled=false');
     sanitizedProviderArgs.push('-c', 'shell.enabled=false');
     sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');
+    sanitizedProviderArgs.push(
+      '-c',
+      `developer_instructions=${JSON.stringify(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS)}`
+    );
+    sanitizedProviderArgs.push('-c', `agents.max_threads=${CODEX_SUBAGENT_MAX_THREADS}`);
+    sanitizedProviderArgs.push('-c', `agents.max_depth=${CODEX_SUBAGENT_MAX_DEPTH}`);
+    sanitizedProviderArgs.push('-c', 'agents.interrupt_message=false');
     const hasReasoningEffortOverride = sanitizedProviderArgs.some(arg =>
       /model_reasoning_effort\s*=/i.test(arg)
     );
@@ -887,10 +922,10 @@ enabled = true
       ...(useDesktopApprovals ? ['"--use-desktop-approvals"'] : []),
     ].join(', ');
 
-    // Give Codex effectively infinite tool runtime by setting a huge timeout (≈100 years)
-    // Codex CLI reads tool_timeout_sec from the MCP server entry in config.toml.
-    // See codex docs: docs/config.md and mcp_cmd.rs: tool_timeout_sec is only read from config.
-    const toolTimeoutSec = 100 * 365 * 24 * 60 * 60; // ~100 years in seconds
+    // Keep both values inside Node's signed 32-bit timer range. The stdio server may need
+    // longer than Codex's default startup window while it discovers the active desktop port.
+    const startupTimeoutSec = 60;
+    const toolTimeoutSec = Math.floor(2147483647 / 1000);
 
     const serviceTierConfigLine = defaultSettings.serviceTier
       ? `service_tier = "${defaultSettings.serviceTier}"\n`
@@ -908,6 +943,7 @@ ${serviceTierConfigLine}experimental_use_exec_command_tool = false
 include_apply_patch_tool = false
 web_search = "disabled"
 tools_view_image = true
+developer_instructions = ${JSON.stringify(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS)}
 
 [features]
 apply_patch_freeform = false
@@ -918,9 +954,15 @@ shell_tool = false
 unified_exec = true
 view_image_tool = true
 
+[agents]
+max_threads = ${CODEX_SUBAGENT_MAX_THREADS}
+max_depth = ${CODEX_SUBAGENT_MAX_DEPTH}
+interrupt_message = false
+
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
 args = [${mcpArgs}]
+startup_timeout_sec = ${startupTimeoutSec}
 tool_timeout_sec = ${toolTimeoutSec}
 
 [mcp_servers."${serverName}".env]
@@ -954,6 +996,7 @@ ${serviceTierConfigLine}experimental_use_exec_command_tool = false
 include_apply_patch_tool = false
 web_search = "disabled"
 tools_view_image = true
+developer_instructions = ${JSON.stringify(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS)}
 
 [features]
 apply_patch_freeform = false
@@ -964,9 +1007,15 @@ shell_tool = false
 unified_exec = true
 view_image_tool = true
 
+[agents]
+max_threads = ${CODEX_SUBAGENT_MAX_THREADS}
+max_depth = ${CODEX_SUBAGENT_MAX_DEPTH}
+interrupt_message = false
+
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
 args = [${mcpArgs}]
+startup_timeout_sec = ${startupTimeoutSec}
 tool_timeout_sec = ${toolTimeoutSec}
 
 [tools]
@@ -1022,6 +1071,11 @@ trust_level = "trusted"
         process.env.REMOTE_ACCESS_SERVER_PORT ||
         ''
       ).trim() || '49117';
+    const stableSupervisorPort =
+      (process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || process.env.REMOTE_ACCESS_SERVER_PORT || '').trim() ||
+      '49118';
+    const localSdkHttpBaseUrl =
+      process.env.AGLIT_SDK_HTTP_BASE_URL?.trim() || `http://127.0.0.1:${stableSupervisorPort}`;
 
     // Set MCP timeouts to ~24 days (max safe value for 32-bit signed int setTimeout)
     // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
@@ -1058,11 +1112,12 @@ trust_level = "trusted"
       // Also suppress any stdout logging from shared utilities so Codex always
       // receives clean JSON on stdout.
       AGLIT_SUPPRESS_STDIO_LOGS: '1',
-      // Bypass macOS XPC for SDK tool calls from the MCP process. Codex/Agle sessions
-      // can otherwise hang behind local IPC and never stream an assistant response.
+      // Default SDK traffic to the stable supervisor HTTP endpoint so generation promotion
+      // does not invalidate long-running task tool transports. IPC remains explicit-only.
       AGLIT_SDK_BYPASS_XPC: '1',
       AGLIT_SDK_ALLOW_SOCKET_FALLBACK: '1',
       AGLIT_SDK_TRANSPORT: 'http',
+      AGLIT_SDK_HTTP_BASE_URL: localSdkHttpBaseUrl,
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
       // Set MCP timeouts to effectively infinite to allow long-running operations
@@ -1115,9 +1170,7 @@ trust_level = "trusted"
 
     // Seed a minimal Codex home in the session workspace so the sandboxed process can authenticate
     // and load cached model metadata (without copying large history/session files).
-    const sessionHomes = Array.from(
-      new Set([path.join(_sessionPath, '.codex-home'), path.join(workingDirectory, '.codex-home')])
-    );
+    const sessionHomes = [path.join(_sessionPath, '.codex-home')];
 
     for (const sessionHome of sessionHomes) {
       const sessionCodexDir = path.join(sessionHome, '.codex');
@@ -1130,8 +1183,7 @@ trust_level = "trusted"
 
         const appCodexDir = PathManager.getCodexConfigDir();
         const legacyCodexDir = path.join(os.homedir(), '.codex');
-        const legacyHomeScopedCodexDir = path.join(os.homedir(), '.codex-home', '.codex');
-        const seedSourceDirs = [appCodexDir, legacyCodexDir, legacyHomeScopedCodexDir];
+        const seedSourceDirs = [appCodexDir, legacyCodexDir];
         const useAglitModelProvider =
           shouldForceAglitCodexModelProvider(context?.env) &&
           ((typeof context?.env?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string' &&
@@ -1194,13 +1246,32 @@ trust_level = "trusted"
         for (const dirName of seedDirectories) {
           seedDirectoryFromSources(dirName, seedSourceDirs, sessionCodexDir);
         }
+        // Codex expands the bundled marketplace into .tmp/plugins. That checkout is immutable
+        // runtime content (and includes its own Git object database), not session trace data.
+        // Reuse the host checkout so thousands of durable sessions do not each retain ~50 MB.
+        try {
+          fs.mkdirSync(path.join(appCodexDir, '.tmp', 'plugins'), {
+            recursive: true,
+            mode: 0o700,
+          });
+        } catch (error) {
+          console.warn(
+            '⚠️ [CodexAdapter] Failed to ensure shared Codex plugin runtime cache:',
+            error
+          );
+        }
+        linkRelativeDirectoryFromSources(
+          path.join('.tmp', 'plugins'),
+          seedSourceDirs,
+          sessionCodexDir
+        );
         if (codexComputerUseEnabled) {
-          seedRelativeDirectoryFromSources(
+          linkRelativeDirectoryFromSources(
             path.join('.tmp', 'bundled-marketplaces', 'openai-bundled'),
             seedSourceDirs,
             sessionCodexDir
           );
-          seedRelativeDirectoryFromSources(
+          linkRelativeDirectoryFromSources(
             path.join('plugins', 'cache', 'openai-bundled', 'computer-use'),
             seedSourceDirs,
             sessionCodexDir

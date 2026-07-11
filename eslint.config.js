@@ -2,6 +2,7 @@ const js = require('@eslint/js');
 const tseslint = require('@typescript-eslint/eslint-plugin');
 const tsparser = require('@typescript-eslint/parser');
 const aglitEslint = require('./tools/eslint');
+const { restrictedImportRules } = require('./tools/eslint/restricted-imports');
 
 module.exports = [
   js.configs.recommended,
@@ -80,6 +81,7 @@ module.exports = [
       'no-useless-escape': 'off', // Allow escapes in bash script templates
       'no-control-regex': 'off', // Allow ANSI escape sequences in regex for terminal output parsing
       'no-case-declarations': 'off',
+      ...restrictedImportRules,
 
       // Custom rules for AGLIT AI path management
       'no-restricted-syntax': [
@@ -101,6 +103,26 @@ module.exports = [
             'Use PathManager.getAppInstallationPath() instead of hardcoded dist-electron paths for Electron compatibility',
         },
       ],
+    },
+  },
+  {
+    files: ['scripts/**/*.{ts,tsx,js,mjs,cjs}'],
+    languageOptions: {
+      parser: tsparser,
+      parserOptions: {
+        ecmaVersion: 2022,
+        sourceType: 'module',
+      },
+      globals: {
+        __dirname: 'readonly',
+        Buffer: 'readonly',
+        console: 'readonly',
+        process: 'readonly',
+        setTimeout: 'readonly',
+      },
+    },
+    rules: {
+      ...restrictedImportRules,
     },
   },
   {

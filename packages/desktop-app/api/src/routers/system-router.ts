@@ -912,11 +912,6 @@ export function createSystemRouter(
         path.join(codexHomeDir, '.codex', 'auth'),
         path.join(codexHomeDir, '.codex', 'config.toml'),
         path.join(codexHomeDir, '.config', 'codex'),
-        path.join(homeDir, '.codex-home'),
-        path.join(homeDir, '.codex-home', '.codex'),
-        path.join(homeDir, '.codex-home', '.codex', 'auth'),
-        path.join(homeDir, '.codex-home', '.codex', 'config.toml'),
-        path.join(homeDir, '.codex-home', '.config', 'codex'),
         codexConfigDir,
         codexXdgConfigDir,
         path.join(homeDir, '.codex'),
@@ -936,8 +931,6 @@ export function createSystemRouter(
         path.join(codexXdgConfigDir, 'auth.json'),
         path.join(homeDir, '.codex', 'auth.json'),
         path.join(homeDir, '.config', 'codex', 'auth.json'),
-        path.join(homeDir, '.codex-home', '.codex', 'auth.json'),
-        path.join(homeDir, '.codex-home', '.config', 'codex', 'auth.json'),
         ...platformCodexStateDirs.map(dir => path.join(dir, 'auth.json')),
       ])
     );
@@ -5250,6 +5243,35 @@ export function createSystemRouter(
     path: '/voice/stt/corrections',
     method: 'GET',
     handler: sttCorrectionsGetHandler,
+  });
+
+  baseRouter.registerRoute({
+    path: '/remote-desktop/realtime/publisher/orchestrate',
+    method: 'POST',
+    handler: async (req: Request, res: Response) => {
+      const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '', 10);
+      if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
+        res.status(503).json({ success: false, error: 'Persistent publisher supervisor unavailable' });
+        return;
+      }
+      try {
+        const response = await fetch(
+          `http://${process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1'}:${supervisorPort}/__aglit/deploy/publisher/orchestrate`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(req.body),
+          }
+        );
+        const payload = await response.json().catch(() => ({}));
+        res.status(response.status).json(payload);
+      } catch (error) {
+        res.status(503).json({
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
   });
 
   // STT Corrections - update corrections for an agent

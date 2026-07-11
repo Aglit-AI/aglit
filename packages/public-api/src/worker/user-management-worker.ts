@@ -6,6 +6,7 @@
  */
 
 import {
+  type APNsEnvironment,
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
   EnterpriseSeatRecord,
@@ -1084,6 +1085,7 @@ interface APNsPayload {
     sound?: string;
     badge?: number;
     'mutable-content'?: number;
+    'interruption-level'?: 'active' | 'time-sensitive';
     /** Category identifier for actionable notifications - must match categories registered in the mobile app */
     category?: string;
   };
@@ -1124,6 +1126,9 @@ function buildAPNsPayload(payload: PushNotificationPayload): APNsPayload {
       },
       sound: 'default',
       'mutable-content': 1,
+      ...(payload.type === 'task_clarification_required'
+        ? { 'interruption-level': 'time-sensitive' as const }
+        : {}),
       // Category MUST be set for iOS to show action buttons
       // This maps to notification categories registered in the mobile app
       ...(payload.category ? { category: payload.category } : {}),
@@ -1144,9 +1149,13 @@ function buildAPNsPayload(payload: PushNotificationPayload): APNsPayload {
 async function sendAPNsNotification(
   env: Env,
   deviceToken: string,
-  apnsPayload: APNsPayload
+  apnsPayload: APNsPayload,
+  apnsEnvironment?: APNsEnvironment | null
 ): Promise<{ success: boolean; apnsId?: string; error?: string; statusCode?: number }> {
-  if (requiresSandboxInDevelopment(env)) {
+  const useSandbox = apnsEnvironment
+    ? apnsEnvironment === 'development'
+    : env.APNS_USE_SANDBOX === 'true';
+  if (requiresSandboxInDevelopment(env) && !useSandbox) {
     return {
       success: false,
       error: 'APNS sandbox must be enabled in development',
@@ -1154,7 +1163,6 @@ async function sendAPNsNotification(
     };
   }
 
-  const useSandbox = env.APNS_USE_SANDBOX === 'true';
   const host = useSandbox ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
   const url = `https://${host}/3/device/${deviceToken}`;
 
@@ -7033,8 +7041,8 @@ export function createPushNotificationManagementWorkerDependencies(): PushNotifi
     resolveFcmServiceAccount: env => resolveFcmServiceAccount(env as Env),
     resolveWebPushPublicKey: env => resolveWebPushPublicKey(env as Env),
     buildAPNsPayload: payload => buildAPNsPayload(payload),
-    sendAPNsNotification: (env, deviceToken, apnsPayload) =>
-      sendAPNsNotification(env as Env, deviceToken, apnsPayload as APNsPayload),
+    sendAPNsNotification: (env, deviceToken, apnsPayload, apnsEnvironment) =>
+      sendAPNsNotification(env as Env, deviceToken, apnsPayload as APNsPayload, apnsEnvironment),
     sendFcmNotification: (env, deviceToken, payload) =>
       sendFcmNotification(env as Env, deviceToken, payload),
     sendWebPushNotification: (env, endpoint, payload, webPushKeys) =>

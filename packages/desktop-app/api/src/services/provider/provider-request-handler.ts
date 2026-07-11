@@ -180,6 +180,8 @@ const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 const GENERIC_PROVIDER_ERROR_MESSAGE = 'Sorry, something went wrong. Please try again later.';
 const MAX_PROVIDER_ERROR_DETAIL_CHARS = 320;
 const MAX_PROVIDER_ERROR_STACK_DETAIL_CHARS = 4000;
+const CODEX_CHATGPT_ACCOUNT_MODEL_UNSUPPORTED_RE =
+  /not supported when using codex with a chatgpt account/i;
 // Temporary debugging override: disable provider error detail redaction.
 const PROVIDER_ERROR_REDACTION_ENABLED = false;
 
@@ -294,15 +296,42 @@ export const shouldUseAglitModelProviderForAttempt = (options: {
   aglitModelProxyEnv: Record<string, string> | null;
   aglitRoutedAttempt: boolean;
   currentRouteCandidate?: AglitResolvedCandidate;
-}): boolean =>
-  options.invocationProvider === 'codex' &&
-  ['1', 'true', 'yes', 'on'].includes(
-    (process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER || '').trim().toLowerCase()
-  ) &&
-  Boolean(options.aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()) &&
-  ((options.aglitRoutedAttempt &&
-    options.currentRouteCandidate?.transport === 'public-model-proxy') ||
-    (!options.aglitRoutedAttempt && !options.currentRouteCandidate));
+}): boolean => {
+  if (
+    options.invocationProvider !== 'codex' ||
+    !options.aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
+  ) {
+    return false;
+  }
+
+  if (options.aglitRoutedAttempt) {
+    return options.currentRouteCandidate?.transport === 'public-model-proxy';
+  }
+
+  return (
+    !options.currentRouteCandidate &&
+    ['1', 'true', 'yes', 'on'].includes(
+      (process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER || '').trim().toLowerCase()
+    )
+  );
+};
+
+export const isAglitNonRetriableProviderError = (options: {
+  detail?: string | null;
+  currentRouteCandidate?: Pick<AglitResolvedCandidate, 'provider' | 'transport'> | null;
+}): boolean => {
+  if (
+    options.currentRouteCandidate?.provider !== 'codex' ||
+    options.currentRouteCandidate?.transport !== 'public-model-proxy'
+  ) {
+    return false;
+  }
+  const detail = sanitizeProviderErrorDetail(options.detail ?? '', MAX_PROVIDER_ERROR_DETAIL_CHARS, true);
+  if (!detail) {
+    return false;
+  }
+  return CODEX_CHATGPT_ACCOUNT_MODEL_UNSUPPORTED_RE.test(detail);
+};
 
 export const buildAglitExhaustedMessage = (providerEventType?: string | null): string => {
   if (providerEventType === 'provider_quota_exceeded') {
@@ -4863,6 +4892,16 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             !options.idleTimeoutTriggered &&
             (options.code === 143 || options.signal === 'SIGTERM' || options.signal === 'SIGINT');
           if (userInitiatedStop) {
+            return false;
+          }
+          if (
+            isAglitNonRetriableProviderError({
+              detail: providerErrorDetailHint,
+              currentRouteCandidate: aglitRoutedAttempt
+                ? aglitRouteCandidates[aglitRouteCandidateIndex]
+                : undefined,
+            })
+          ) {
             return false;
           }
           return (

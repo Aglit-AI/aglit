@@ -132,7 +132,7 @@ describe('restart resource preservation', () => {
     expect(staleCandidates).toEqual([]);
   });
 
-  it('selects only bridge resources for cleanup after provider sessions are complete', () => {
+  it('never reaps MCP stdio and selects only orphanable bridge resources', () => {
     const staleCandidates = selectStaleBridgeResourcePids([
       {
         pid: 201,
@@ -157,6 +157,6 @@ describe('restart resource preservation', () => {
       },
     ]);
 
-    expect(staleCandidates).toEqual([201, 202]);
+    expect(staleCandidates).toEqual([202]);
   });
 });

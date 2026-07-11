@@ -119,11 +119,6 @@ const determineCodexLoginStatus = (): LoggedInStatus => {
       path.join(codexHomeDir, '.codex', 'auth'),
       path.join(codexHomeDir, '.codex', 'config.toml'),
       path.join(codexHomeDir, '.config', 'codex'),
-      path.join(homeDir, '.codex-home'),
-      path.join(homeDir, '.codex-home', '.codex'),
-      path.join(homeDir, '.codex-home', '.codex', 'auth'),
-      path.join(homeDir, '.codex-home', '.codex', 'config.toml'),
-      path.join(homeDir, '.codex-home', '.config', 'codex'),
       codexConfigDir,
       codexXdgConfigDir,
       path.join(homeDir, '.codex'),
@@ -142,8 +137,6 @@ const determineCodexLoginStatus = (): LoggedInStatus => {
       path.join(codexXdgConfigDir, 'auth.json'),
       path.join(homeDir, '.codex', 'auth.json'),
       path.join(homeDir, '.config', 'codex', 'auth.json'),
-      path.join(homeDir, '.codex-home', '.codex', 'auth.json'),
-      path.join(homeDir, '.codex-home', '.config', 'codex', 'auth.json'),
       ...platformCodexStateDirs.map(dir => path.join(dir, 'auth.json')),
     ])
   );

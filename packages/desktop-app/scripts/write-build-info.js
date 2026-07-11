@@ -10,6 +10,32 @@ const distDesktopDir = path.join(packageDir, 'dist-electron', 'desktop-app');
 const distUiDir = path.join(packageDir, 'dist');
 const outputPath = path.join(distDesktopDir, 'build-info.json');
 
+const trackedSupervisorSourceFiles = [
+  'api/src/services/deploy/runtime-generation-supervisor.ts',
+  'electron/runtime-supervisor-launch.ts',
+];
+
+const publisherSourceRoots = [
+  path.join(packageDir, 'electron'),
+  path.join(packageDir, 'src', 'components', 'chat', 'live-stream'),
+];
+
+const trackedPublisherSourceFiles = publisherSourceRoots
+  .flatMap(root =>
+    fs.existsSync(root)
+      ? fs
+          .readdirSync(root)
+          .filter(filename =>
+            /(?:persistent-desktop-publisher|persistentCloudflareRealtimePublisher|cloudflareRealtime(?:Peer|Protocol|Publisher))/i.test(
+              filename
+            )
+          )
+          .map(filename => path.relative(packageDir, path.join(root, filename)))
+      : []
+  )
+  .filter(relativePath => !/\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(relativePath))
+  .sort();
+
 const trackedRuntimeFiles = [
   'api/src/server.js',
   'api/src/remote-access-server.js',
@@ -29,6 +55,27 @@ const trackedUiRootFiles = [
 ];
 
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
+
+const supervisorFingerprint = sha256(
+  JSON.stringify(
+    trackedSupervisorSourceFiles.map(relativePath => {
+      const bytes = fs.readFileSync(path.join(packageDir, relativePath));
+      return [relativePath, sha256(bytes), bytes.length];
+    })
+  )
+);
+
+const publisherFingerprint =
+  trackedPublisherSourceFiles.length > 0
+    ? sha256(
+        JSON.stringify(
+          trackedPublisherSourceFiles.map(relativePath => {
+            const bytes = fs.readFileSync(path.join(packageDir, relativePath));
+            return [relativePath, sha256(bytes), bytes.length];
+          })
+        )
+      )
+    : null;
 
 const tryExec = command => {
   try {
@@ -134,6 +181,8 @@ const buildId = fingerprint.slice(0, 12);
 const info = {
   buildId,
   fingerprint,
+  supervisorFingerprint,
+  publisherFingerprint,
   createdAt: new Date().toISOString(),
   gitCommit,
   dirty,

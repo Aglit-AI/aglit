@@ -2,10 +2,21 @@
 
 jest.mock('../../../../../core/desktop/macos-webrtc-input-worker', () => ({
   dispatchMacWebRtcInput: jest.fn(async () => undefined),
+  getMacWebRtcCursorSnapshot: jest.fn(async () => ({
+    x: 123,
+    y: 456,
+    cursorShape: 'text',
+  })),
 }));
 
-import { dispatchMacWebRtcInput } from '../../../../../core/desktop/macos-webrtc-input-worker';
-import { MacOSDesktopAutomation } from './MacOSDesktopAutomation';
+import {
+  dispatchMacWebRtcInput,
+  getMacWebRtcCursorSnapshot,
+} from '../../../../../core/desktop/macos-webrtc-input-worker';
+import {
+  MacOSDesktopAutomation,
+  terminateSwiftProcessGroup,
+} from './MacOSDesktopAutomation';
 
 const originalPlatform = process.platform;
 
@@ -66,13 +77,32 @@ describe('MacOSDesktopAutomation native input helper routing', () => {
   it('falls back to the existing Swift drag path if the native input helper fails', async () => {
     (dispatchMacWebRtcInput as jest.Mock).mockRejectedValueOnce(new Error('helper unavailable'));
     const automation = new MacOSDesktopAutomation();
-    const runSwift = jest
-      .spyOn(automation as any, 'runSwift')
-      .mockResolvedValue('OK');
+    const runSwift = jest.spyOn(automation as any, 'runSwift').mockResolvedValue('OK');
 
     await automation.drag(10, 20, 80, 120);
 
     expect(runSwift).toHaveBeenCalled();
     expect(automation.getAutomationMethod()).toBe('applescript');
+  });
+
+  it('reads cursor metadata from the persistent helper without compiling Swift', async () => {
+    const automation = new MacOSDesktopAutomation();
+    const runSwift = jest.spyOn(automation as any, 'runSwift');
+
+    await expect(automation.getCursorPosition()).resolves.toEqual({ x: 123, y: 456 });
+    await expect(automation.getCursorShape()).resolves.toBe('text');
+
+    expect(getMacWebRtcCursorSnapshot).toHaveBeenCalledTimes(2);
+    expect(runSwift).not.toHaveBeenCalled();
+  });
+
+  it('kills the full Swift compiler process group during fallback cleanup', () => {
+    const kill = jest.spyOn(process, 'kill').mockImplementation(() => true);
+    try {
+      terminateSwiftProcessGroup(4242);
+      expect(kill).toHaveBeenCalledWith(-4242, 'SIGKILL');
+    } finally {
+      kill.mockRestore();
+    }
   });
 });

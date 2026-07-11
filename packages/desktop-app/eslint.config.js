@@ -3,6 +3,7 @@ const tseslint = require('@typescript-eslint/eslint-plugin');
 const tsparser = require('@typescript-eslint/parser');
 const react = require('eslint-plugin-react');
 const reactHooks = require('eslint-plugin-react-hooks');
+const { restrictedImportRules } = require('../../tools/eslint/restricted-imports');
 
 module.exports = [
   js.configs.recommended,
@@ -88,6 +89,7 @@ module.exports = [
       'no-var': 'error',
       'no-undef': 'off', // Disable no-undef since we're in a browser environment
       'no-empty': 'off', // Allow empty catch blocks for cleanup code
+      ...restrictedImportRules,
 
       // File size limits
       'max-lines': [
@@ -148,8 +150,6 @@ module.exports = [
       'src/components/chat/tools/response/browser/index.tsx',
       'src/components/chat/tools/response/desktop/index.tsx',
       'src/components/chat/tools/response/system/index.tsx',
-      'src/components/chat/voice/VRMAvatar.tsx',
-      'src/components/chat/voice/VoiceChatContainer.tsx',
       'src/components/chat/new-chat/newChatSuggestions.ts',
       'src/components/chat/shared/TodoListDialog.tsx',
       'src/components/aglit/AglitCardRail.tsx',

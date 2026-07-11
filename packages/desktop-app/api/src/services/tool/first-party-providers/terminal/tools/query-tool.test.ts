@@ -278,6 +278,50 @@ describe('QueryTool backlog fallback', () => {
     expect(result._meta?.outputFromBacklogFallback).toBe(true);
   });
 
+  it('isolates tracked query fallback from stale pager and previous query output', async () => {
+    if (process.platform === 'win32') {
+      return;
+    }
+    const tool = new QueryTool();
+    const command = 'printf "current-result\\n"';
+    const terminalService = makeTerminalService({ output: '', backlog: '' });
+    terminalService.getTerminalBacklogSnapshot = jest.fn().mockImplementation(async () => {
+      const input = terminalService.sendInput.mock.calls[0]?.[1] as string;
+      const startMarker = input.match(/'(__AGLIT_QUERY_[^']+_START__)'/)?.[1];
+      const endMarker = input.match(/'(__AGLIT_QUERY_[^']+_END__)'/)?.[1];
+      expect(startMarker).toBeTruthy();
+      expect(endMarker).toBeTruthy();
+      return [
+        'stale pager output',
+        '__AGLIT_QUERY_old_START__',
+        'old-result',
+        '__AGLIT_QUERY_old_END__:0',
+        startMarker,
+        'current-result',
+        `${endMarker}:0`,
+        'admin@Dev-Box repo %',
+      ].join('\r\n');
+    });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command,
+        windowId: 'terminal-tracked-isolation',
+      },
+      {
+        sessionId: 'session-tracked-isolation',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('current-result');
+    expect(text).not.toContain('old-result');
+    expect(text).not.toContain('stale pager output');
+    expect(result._meta?.outputFromBacklogFallback).toBe(true);
+  });
+
   it('retries backlog fallback briefly when the first snapshot only contains the echoed command', async () => {
     const tool = new QueryTool();
     const command = 'rg -n "LinkedIn|linkedin|oauth" packages';

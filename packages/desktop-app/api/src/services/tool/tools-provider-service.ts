@@ -24,6 +24,7 @@ import { PendingUserMessageService } from '../chat/pending-user-message-service'
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { SemanticMatchingService } from './semantic-matching-service';
 import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
+import { appendTodoProgressHint } from './todo-progress-hint';
 const RECOMMENDED_TOOL_STOPWORDS = new Set([
   'about',
   'after',
@@ -659,25 +660,40 @@ export class ToolsProviderService {
             },
           };
         }
+
+        const todoProgressHint = appendTodoProgressHint(finalResult._meta?.x_aglit_ai_hint);
+        if (todoProgressHint !== finalResult._meta?.x_aglit_ai_hint) {
+          finalResult = {
+            ...finalResult,
+            _meta: {
+              ...finalResult._meta,
+              x_aglit_ai_hint: todoProgressHint,
+            },
+          };
+        }
       }
 
+      const durationMs = performance.now() - executionStart;
       this.recordToolExecutionMetric(
         entry.descriptor,
         toolId,
         toolNameForMetrics,
         resolvedDisplayName,
-        performance.now() - executionStart,
-        false
+        durationMs,
+        false,
+        this.resolveExplicitWaitDurationMs(toolId, args, durationMs)
       );
       return finalResult;
     } catch (error) {
+      const durationMs = performance.now() - executionStart;
       this.recordToolExecutionMetric(
         entry.descriptor,
         toolId,
         toolNameForMetrics,
         resolvedDisplayName,
-        performance.now() - executionStart,
-        true
+        durationMs,
+        true,
+        this.resolveExplicitWaitDurationMs(toolId, args, durationMs)
       );
       throw error;
     }
@@ -1054,7 +1070,8 @@ export class ToolsProviderService {
     toolName: string | undefined,
     displayName: string | undefined,
     durationMs: number,
-    isError: boolean
+    isError: boolean,
+    explicitWaitDurationMs?: number
   ): void {
     if (!this.toolMetricsService) {
       return;
@@ -1068,8 +1085,29 @@ export class ToolsProviderService {
       providerName: descriptor.displayName || descriptor.id,
       providerType: descriptor.type || 'unknown',
       durationMs,
+      explicitWaitDurationMs,
       isError,
     });
+  }
+
+  private resolveExplicitWaitDurationMs(
+    toolId: string,
+    args: Record<string, any>,
+    measuredDurationMs: number
+  ): number | undefined {
+    if (toolId !== 'p1_system' || args?.action !== 'wait') {
+      return undefined;
+    }
+    const requestedSeconds =
+      typeof args.seconds === 'number'
+        ? args.seconds
+        : typeof args.duration === 'number'
+          ? args.duration
+          : null;
+    if (requestedSeconds === null || !Number.isFinite(requestedSeconds) || requestedSeconds <= 0) {
+      return undefined;
+    }
+    return Math.min(Math.max(0, requestedSeconds * 1000), Math.max(0, measuredDurationMs));
   }
 
   private safeNormalizeToolName(value: string): string | undefined {

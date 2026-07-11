@@ -54,7 +54,7 @@ interface StoredEncryptedNotificationAsset {
 
 interface ResolvedLocalImageSource {
   localPath: string;
-  baseOrigin: string;
+  notificationAssetBaseUrl: string;
   fileName: string;
   mimeType: string;
 }
@@ -436,7 +436,15 @@ export class PushNotificationService {
 
       return {
         localPath,
-        baseOrigin: parsed.origin,
+        // Preserve any public proxy prefix before /session-assets. The stable
+        // Anywhere Access route exposes desktop endpoints below that same
+        // prefix (for example /remote-access/notification-assets). Dropping it
+        // produces a valid-looking URL that returns the web application shell
+        // instead of the encrypted attachment blob on physical devices.
+        notificationAssetBaseUrl: `${parsed.origin}/${segments
+          .slice(0, sessionAssetsIndex)
+          .map(segment => encodeURIComponent(decodeURIComponent(segment)))
+          .join('/')}`.replace(/\/$/, ''),
         fileName: path.basename(localPath) || 'proof-image',
         mimeType: this.resolveMimeType(localPath),
       };
@@ -498,7 +506,7 @@ export class PushNotificationService {
     });
     this.cleanupExpiredEncryptedNotificationAssets(createdAtMs);
 
-    return `${localSource.baseOrigin}/notification-assets/${encodeURIComponent(assetId)}?token=${encodeURIComponent(token)}`;
+    return `${localSource.notificationAssetBaseUrl}/notification-assets/${encodeURIComponent(assetId)}?token=${encodeURIComponent(token)}`;
   }
 
   public getEncryptedNotificationAsset(

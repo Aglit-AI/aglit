@@ -747,8 +747,17 @@ export class ChatTool extends ChatInvocationTool {
       const providerForSession = (explicitProvider ??
         resolvedAgentProviderSettings.chatProvider ??
         provider) as Provider;
+      const explicitModel =
+        typeof args.chatModel === 'string' && args.chatModel.trim().length > 0
+          ? args.chatModel.trim()
+          : typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
+            ? args.chat_model.trim()
+            : null;
       const modelForSession =
-        resolvedAgentProviderSettings.chatModel ?? agentConfig.providerSettings?.chatModel ?? null;
+        explicitModel ??
+        resolvedAgentProviderSettings.chatModel ??
+        agentConfig.providerSettings?.chatModel ??
+        null;
       const visionProviderForSession = ((resolvedAgentProviderSettings.visionProvider as
         | Provider
         | null
@@ -917,8 +926,17 @@ export class ChatTool extends ChatInvocationTool {
     const providerForSession = (explicitProvider ??
       resolvedAgentProviderSettings.chatProvider ??
       provider) as Provider;
+    const explicitModel =
+      typeof args.chatModel === 'string' && args.chatModel.trim().length > 0
+        ? args.chatModel.trim()
+        : typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
+          ? args.chat_model.trim()
+          : null;
     const modelForSession =
-      resolvedAgentProviderSettings.chatModel ?? agentConfig.providerSettings?.chatModel ?? null;
+      explicitModel ??
+      resolvedAgentProviderSettings.chatModel ??
+      agentConfig.providerSettings?.chatModel ??
+      null;
     const visionProviderForSession = ((resolvedAgentProviderSettings.visionProvider as
       | Provider
       | null

@@ -3,9 +3,11 @@ import tseslint from '@typescript-eslint/eslint-plugin';
 import tsparser from '@typescript-eslint/parser';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import restrictedImports from '../../../tools/eslint/restricted-imports.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const { restrictedImportRules } = restrictedImports;
 
 export default [
   js.configs.recommended,
@@ -102,6 +104,7 @@ export default [
       'no-control-regex': 'off', // Allow ANSI escape sequences in regex for terminal output parsing
       'no-empty': 'off', // Allow empty blocks for try/catch patterns
       'no-case-declarations': 'off', // Allow lexical declarations in case blocks
+      ...restrictedImportRules,
       '@typescript-eslint/ban-ts-comment': 'off', // Allow @ts-ignore
       '@typescript-eslint/no-unsafe-function-type': 'off', // Allow Function type
       '@typescript-eslint/no-this-alias': 'off', // Allow aliasing this

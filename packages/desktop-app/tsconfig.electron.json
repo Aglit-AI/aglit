@@ -16,18 +16,18 @@
       "@aglit-ai/types": ["../types/src/index"],
       "@aglit-ai/types/*": ["../types/src/*"],
       "@aglit-ai/crypto": ["../crypto/src/index"],
-      "@aglit-ai/crypto/*": ["../crypto/src/*"],
-      "@modelcontextprotocol/sdk/server": [
-        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/index"
-      ],
-      "@modelcontextprotocol/sdk/server/stdio": [
-        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/stdio"
-      ],
-      "@modelcontextprotocol/sdk/types": [
-        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/types"
-      ]
+      "@aglit-ai/crypto/*": ["../crypto/src/*"]
     }
   },
-  "include": ["electron", "shared/**/*.ts", "api/src/types/**/*.d.ts"],
+  "include": [
+    "electron",
+    "shared/**/*.ts",
+    "api/src/types/**/*.d.ts",
+    "src/components/chat/live-stream/cloudflareRealtimePeer.ts",
+    "src/components/chat/live-stream/cloudflareRealtimeProtocol.ts",
+    "src/components/chat/live-stream/cloudflareRealtimePublisher.ts",
+    "src/components/chat/live-stream/cloudflareRealtimeSessionApi.ts",
+    "src/components/chat/live-stream/persistentCloudflareRealtimePublisher.ts"
+  ],
   "exclude": ["dist-electron", "**/*.test.ts", "**/*.spec.ts"]
 }

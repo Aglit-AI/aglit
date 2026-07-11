@@ -14,6 +14,7 @@ export interface ToolExecutionMetricEvent {
   providerName?: string;
   providerType?: string;
   durationMs: number;
+  explicitWaitDurationMs?: number;
   isError: boolean;
 }
 
@@ -29,11 +30,14 @@ export interface ToolMetricsSummary {
   p99LatencyMs: number;
   avgLatencyMs: number;
   lastInvocation: number | null;
+  explicitWaitCount?: number;
+  explicitWaitDurationMs?: number;
 }
 
 interface ToolMetricsRecord extends ToolMetricsSummary {
   recentDurations: number[];
   totalDurationMs: number;
+  totalExplicitWaitDurationMs: number;
 }
 
 interface ToolMetricsStoragePayload {
@@ -70,10 +74,18 @@ export class ToolMetricsService {
       record.errorCount += 1;
     }
 
-    record.totalDurationMs += event.durationMs;
+    const explicitWaitDurationMs = Math.max(0, event.explicitWaitDurationMs ?? 0);
+    const actualDurationMs = Math.max(0, event.durationMs - explicitWaitDurationMs);
+    if (explicitWaitDurationMs > 0) {
+      record.explicitWaitCount = (record.explicitWaitCount ?? 0) + 1;
+      record.totalExplicitWaitDurationMs += explicitWaitDurationMs;
+      record.explicitWaitDurationMs = record.totalExplicitWaitDurationMs;
+    }
+
+    record.totalDurationMs += actualDurationMs;
     record.avgLatencyMs = record.totalDurationMs / record.volume;
 
-    record.recentDurations.push(event.durationMs);
+    record.recentDurations.push(actualDurationMs);
     if (record.recentDurations.length > MAX_RECENT_SAMPLES) {
       record.recentDurations.shift();
     }
@@ -97,6 +109,8 @@ export class ToolMetricsService {
       p99LatencyMs: record.p99LatencyMs,
       avgLatencyMs: record.avgLatencyMs,
       lastInvocation: record.lastInvocation,
+      explicitWaitCount: record.explicitWaitCount,
+      explicitWaitDurationMs: record.explicitWaitDurationMs,
     }));
   }
 
@@ -114,6 +128,7 @@ export class ToolMetricsService {
       avgLatencyMs: 0,
       lastInvocation: null,
       totalDurationMs: 0,
+      totalExplicitWaitDurationMs: 0,
       recentDurations: [],
     };
   }
@@ -156,6 +171,9 @@ export class ToolMetricsService {
           record.recentDurations = Array.isArray(record.recentDurations)
             ? record.recentDurations.slice(-MAX_RECENT_SAMPLES)
             : [];
+          record.totalExplicitWaitDurationMs = record.totalExplicitWaitDurationMs ?? 0;
+          record.explicitWaitDurationMs = record.explicitWaitDurationMs ?? 0;
+          record.explicitWaitCount = record.explicitWaitCount ?? 0;
           this.records.set(toolId, record);
         }
       }

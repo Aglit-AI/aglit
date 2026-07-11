@@ -40,9 +40,11 @@ import type { DatadogLogsEnv } from '../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import { createRequestObservabilityMiddleware } from './middleware/request-observability';
 import { getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
+import { getCloudflareRealtimeHealth } from './cloudflare-realtime-sfu';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
+  USER_SESSIONS: KVNamespace;
   ASSETS?: Fetcher;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   AGLIT_ARTIFACTS?: R2Bucket;
@@ -76,6 +78,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   DOMAIN_NAME: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
   REMOTE_ACCESS_SERVER_PORT?: string;
+  CLOUDFLARE_REALTIME_APP_ID?: string;
+  CLOUDFLARE_REALTIME_API_TOKEN?: string;
   // APNs Push Notification secrets (APPLE_BUNDLE_ID is shared with Sign In)
   APNS_KEY?: string;
   APNS_KEY_ID?: string;
@@ -341,6 +345,9 @@ app.get('/health', c => {
   return c.json({
     status: 'healthy',
     environment: c.env.ENVIRONMENT,
+    services: {
+      cloudflareRealtimeSfu: getCloudflareRealtimeHealth(c.env),
+    },
     timestamp: new Date().toISOString(),
   });
 });
