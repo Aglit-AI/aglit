@@ -9,7 +9,10 @@ import { LOCAL_APP_HOSTNAME, LOCAL_APP_VITE_PORT } from '@aglit-ai/types';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const micromarkUtilSymbolShim = resolve(__dirname, './src/shims/micromark-util-symbol.js');
+const micromarkUtilSymbolEntry = resolve(
+  __dirname,
+  '../../node_modules/micromark-util-symbol/lib/default.js'
+);
 
 const resolvePublicApiProxyTarget = (): string => {
   const explicitTarget = process.env.PUBLIC_API_URL || process.env.AGLIT_LOCAL_PUBLIC_API_ORIGIN;
@@ -64,7 +67,7 @@ function micromarkUtilSymbolAlias(): Plugin {
       const specifier = source.split('?')[0];
 
       if (specifier === 'micromark-util-symbol' || specifier.startsWith('micromark-util-symbol/')) {
-        return micromarkUtilSymbolShim;
+        return micromarkUtilSymbolEntry;
       }
 
       return null;

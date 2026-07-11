@@ -29,6 +29,7 @@ type ScopedRequestBase = {
   deviceId: string;
   role: CloudflareRealtimeRole;
   sessionId: string;
+  streamId: string;
   workspaceId: string;
 };
 
@@ -89,7 +90,7 @@ export const buildCloudflareRealtimePublicApiRequest = (
     return {
       method: 'POST',
       path: `${scopePath}/sessions`,
-      body: { agentId: request.agentId, participantRole: request.role },
+      body: { agentId: request.agentId, participantRole: request.role, streamId: request.streamId },
     };
   }
   const sessionPath = `${scopePath}/sessions/${encodePathPart(request.realtimeSessionId)}`;
@@ -162,6 +163,7 @@ export const createCloudflareRealtimeSessionApi = (
     deviceId: options.scope.deviceId,
     role: options.role,
     sessionId: options.scope.sessionId,
+    streamId: options.scope.streamId,
     workspaceId: options.scope.workspaceId,
   };
   return {

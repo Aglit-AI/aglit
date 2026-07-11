@@ -165,9 +165,6 @@ jest.mock('./remote-access-assets-server', () => ({
 }));
 
 jest.mock('./remote-camera-subrouter.js', () => ({ addRemoteCameraRoutes: jest.fn() }));
-jest.mock('./remote-desktop-webrtc-subrouter.js', () => ({
-  addRemoteDesktopWebRtcRoutes: jest.fn(),
-}));
 jest.mock('./voice-subrouter.js', () => ({ addVoiceRoutes: jest.fn() }));
 jest.mock('./mimic-subrouter.js', () => ({ addMimicRoutes: jest.fn() }));
 

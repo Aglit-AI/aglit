@@ -40,6 +40,7 @@ import {
   useWebRtcLiveStreamInteractions,
 } from './useWebRtcLiveStreamInteractions';
 import { useWebRtcLiveStreamViewer } from './useWebRtcLiveStreamViewer';
+import { resolveWebRtcSignalingSessionId } from './webRtcLiveStreamSessionScope';
 import { useWebRtcViewerState } from './useWebRtcViewerState';
 import {
   hasVisualStreamInteractionContext,
@@ -217,14 +218,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
-  const webRtcSignalingSessionId =
-    typeof signalingSessionId === 'string' && signalingSessionId.trim().length > 0
-      ? signalingSessionId.trim()
-      : typeof attachmentSessionId === 'string' && attachmentSessionId.trim().length > 0
-        ? attachmentSessionId.trim()
-        : typeof sessionId === 'string' && sessionId.trim().length > 0
-          ? sessionId.trim()
-          : null;
+  const webRtcSignalingSessionId = resolveWebRtcSignalingSessionId(
+    signalingSessionId,
+    sessionId
+  );
   const containerHeight = previewHeight - 10;
   const previewBodyHeight = borderless ? containerHeight : containerHeight - PREVIEW_FOOTER_HEIGHT;
 

@@ -16,7 +16,13 @@ const entryPoints = {
   preload: path.join(electronDir, 'preload.ts'),
   'preload-session-overlay': path.join(electronDir, 'preload-session-overlay.ts'),
   'preload-screen-overlay': path.join(electronDir, 'preload-screen-overlay.ts'),
+  'persistent-desktop-publisher-preload': path.join(
+    electronDir,
+    'persistent-desktop-publisher-preload.ts'
+  ),
 };
+const publisherRendererEntry = path.join(electronDir, 'persistent-desktop-publisher-renderer.ts');
+const publisherHtmlEntry = path.join(electronDir, 'persistent-desktop-publisher.html');
 
 for (const [name, entry] of Object.entries(entryPoints)) {
   if (!fs.existsSync(entry)) {
@@ -51,7 +57,6 @@ const externalModules = [
   'onnxruntime-node',
   '@xenova/transformers',
   '@aglit-ai/sdk',
-  '@aglit-ai/sdk/dist/ipc-client',
   '@hurdlegroup/robotjs',
 ];
 
@@ -96,6 +101,22 @@ async function build() {
       logLevel: 'info',
       external: externalModules,
     });
+    await esbuild.build({
+      entryPoints: { 'persistent-desktop-publisher-renderer': publisherRendererEntry },
+      bundle: true,
+      platform: 'browser',
+      target: 'chrome124',
+      format: 'iife',
+      outdir: tempOutDir,
+      minify: isProd,
+      treeShaking: true,
+      sourcemap: enableSourceMaps,
+      logLevel: 'info',
+    });
+    fs.copyFileSync(
+      publisherHtmlEntry,
+      path.join(tempOutDir, 'persistent-desktop-publisher.html')
+    );
 
     // Replace old output atomically
     if (fs.existsSync(outDir)) {

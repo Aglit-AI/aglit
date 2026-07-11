@@ -209,6 +209,10 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init);
       if (request.url.includes('/remote-access/api/chats/chat-1')) {
+        const probeUrl = new URL(request.url);
+        expect(probeUrl.searchParams.get('includeMessages')).toBe('false');
+        expect(probeUrl.searchParams.get('includeToolExecutions')).toBe('false');
+        expect(probeUrl.searchParams.get('includeFullToolData')).toBe('false');
         return new Response(
           JSON.stringify({
             success: true,
@@ -263,9 +267,9 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     } finally {
       fetchSpy.mockRestore();
     }
-  });
+  }, 15_000);
 
-  it('allows viewers to subscribe only to same-scope publisher tracks', async () => {
+  it('allows viewers to subscribe to same device workspace agent publisher tracks across chats', async () => {
     const env = await createEnv();
     const now = new Date().toISOString();
     await storeCloudflareRealtimeSession(env, {
@@ -275,7 +279,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       participantSubject: 'device-1',
       deviceId: 'device-1',
       workspaceId: 'workspace-1',
-      chatSessionId: 'chat-1',
+      chatSessionId: 'publisher-chat',
       agentId: 'agent-1',
       createdAt: now,
     });
@@ -473,10 +477,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
 
       const close = await createApp().request(
         `https://app.aglit.ai${basePath}/viewer-session/datachannels/close`,
-        viewerRequest(
-          { agentId: 'agent-1', dataChannels: [{ id: 1 }, { id: 2 }] },
-          'PUT'
-        ),
+        viewerRequest({ agentId: 'agent-1', dataChannels: [{ id: 1 }, { id: 2 }] }, 'PUT'),
         env
       );
       expect(close.status).toBe(200);
@@ -550,6 +551,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       workspaceId: 'workspace-1',
       chatSessionId: 'chat-1',
       agentId: 'agent-1',
+      streamId: 'stream-1',
       createdAt: new Date().toISOString(),
       tracks: [{ location: 'local', kind: 'video', trackName: 'desktop-video', mid: '0' }],
       dataChannels: [
@@ -566,11 +568,12 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       workspaceId: 'workspace-1',
       chatSessionId: 'chat-1',
       agentId: 'agent-1',
+      streamId: 'stream-1',
       createdAt: new Date().toISOString(),
       dataChannels: [{ location: 'local', dataChannelName: 'private-input', id: 9 }],
     });
     const viewerSourcePath =
-      '/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/agents/agent-1/viewer-source';
+      '/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/agents/agent-1/viewer-source?streamId=stream-1';
     const response = await createApp().request(
       `https://app.aglit.ai${viewerSourcePath}`,
       viewerGetRequest(),
@@ -581,6 +584,35 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       publisherSessionId: 'ready-publisher',
       videoTrackName: 'desktop-video',
       cursorDataChannelName: 'desktop-cursor',
+    });
+  });
+
+  it('returns a ready publisher source from another chat in the same device workspace agent scope', async () => {
+    const env = await createEnv();
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'persistent-publisher',
+      participantId: 'publisher-id',
+      participantRole: 'publisher',
+      participantSubject: 'device-1',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      chatSessionId: 'publisher-chat',
+      agentId: 'agent-1',
+      streamId: 'stream-1',
+      createdAt: new Date().toISOString(),
+      tracks: [{ location: 'local', kind: 'video', trackName: 'desktop-video', mid: '0' }],
+    });
+
+    const response = await createApp().request(
+      'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/viewer-chat/remote-desktop/realtime/agents/agent-1/viewer-source?streamId=stream-1',
+      viewerGetRequest(),
+      env
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      publisherSessionId: 'persistent-publisher',
+      videoTrackName: 'desktop-video',
     });
   });
 

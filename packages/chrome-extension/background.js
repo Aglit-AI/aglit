@@ -4219,6 +4219,7 @@ const NATIVE_HOSTS = {
 const NATIVE_HOST_KEEPALIVE_ALARM = 'aglit-native-host-keepalive';
 const NATIVE_HOST_KEEPALIVE_MINUTES = 1;
 const nativePortsByHostName = new Map();
+const readyNativeHostNames = new Set();
 const nativeHostReconnectTimers = new Map();
 const nativeHostReconnectAttempts = new Map();
 const NATIVE_HOST_RECONNECT_BASE_MS = 500;
@@ -4264,7 +4265,9 @@ function getNativeHostCandidates() {
 }
 
 function getConnectedNativeHostNames() {
-  return getNativeHostCandidates().filter(hostName => nativePortsByHostName.has(hostName));
+  return getNativeHostCandidates().filter(
+    hostName => nativePortsByHostName.has(hostName) && readyNativeHostNames.has(hostName)
+  );
 }
 
 function getConnectedNativePorts() {
@@ -4336,6 +4339,20 @@ function scheduleNativeHostReconnect(hostName) {
   nativeHostReconnectTimers.set(hostName, timer);
 }
 
+function markNativeHostReady(nativeHostName) {
+  if (readyNativeHostNames.has(nativeHostName)) {
+    return;
+  }
+  readyNativeHostNames.add(nativeHostName);
+  nativeHostReconnectAttempts.set(nativeHostName, 0);
+  const reconnectTimer = nativeHostReconnectTimers.get(nativeHostName);
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    nativeHostReconnectTimers.delete(nativeHostName);
+  }
+  fireAndForget(hydrateScriptsFromSharedStore(state.userScripts), 'hydrateScriptsFromSharedStore');
+}
+
 function connectToNativeHostName(nativeHostName) {
   if (nativePortsByHostName.has(nativeHostName)) {
     return;
@@ -4347,6 +4364,12 @@ function connectToNativeHostName(nativeHostName) {
 
     nativePort.onMessage.addListener(async message => {
       const responsePort = nativePort;
+      // Older packaged hosts do not emit nativeHostReady. Any framed message proves
+      // the native transport is alive, so promote it before processing that message.
+      markNativeHostReady(nativeHostName);
+      if (message?.type === 'nativeHostReady') {
+        return;
+      }
       if (message?.requestId && sharedScriptRequests.has(message.requestId)) {
         const resolver = sharedScriptRequests.get(message.requestId);
         sharedScriptRequests.delete(message.requestId);
@@ -4402,6 +4425,7 @@ function connectToNativeHostName(nativeHostName) {
       if (nativePortsByHostName.get(nativeHostName) === nativePort) {
         nativePortsByHostName.delete(nativeHostName);
       }
+      readyNativeHostNames.delete(nativeHostName);
       if (!hasNativeHostConnection()) {
         sharedScriptRequests.clear();
         nativeHostDirectRequests.clear();
@@ -4412,16 +4436,6 @@ function connectToNativeHostName(nativeHostName) {
     });
 
     console.log('[Aglit] Connected to native messaging host:', nativeHostName);
-    nativeHostReconnectAttempts.set(nativeHostName, 0);
-    const reconnectTimer = nativeHostReconnectTimers.get(nativeHostName);
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer);
-      nativeHostReconnectTimers.delete(nativeHostName);
-    }
-    fireAndForget(
-      hydrateScriptsFromSharedStore(state.userScripts),
-      'hydrateScriptsFromSharedStore'
-    );
   } catch (error) {
     console.warn('[Aglit] Failed to connect to native host:', nativeHostName, error.message);
     nativePortsByHostName.delete(nativeHostName);

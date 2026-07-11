@@ -148,6 +148,8 @@ export type PushNotificationPlatform = 'ios' | 'android' | 'web';
 
 export type PushNotificationService = 'apns' | 'fcm' | 'expo' | 'webpush';
 
+export type APNsEnvironment = 'development' | 'production';
+
 export type PushNotificationStatus = 'active' | 'revoked' | 'expired';
 
 export interface RegisteredPushDevice {
@@ -157,6 +159,10 @@ export interface RegisteredPushDevice {
   platform: PushNotificationPlatform;
   service: PushNotificationService;
   deviceLabel: string;
+  /** Stable opaque identity for one app installation. */
+  installationId?: string | null;
+  /** Signed aps-environment entitlement for an iOS APNs installation. */
+  apnsEnvironment?: APNsEnvironment | null;
   deviceFingerprint?: string | null;
   /** Base64 SPKI DER public key for notification payload encryption */
   encryptionPublicKey?: string | null;
@@ -175,6 +181,7 @@ export interface RegisteredPushDevice {
 
 export type PushNotificationType =
   | 'tool_approval_required'
+  | 'task_clarification_required'
   | 'task_created'
   | 'session_completed'
   | 'session_error'
@@ -238,6 +245,7 @@ export interface PushNotificationPayload {
     taskId?: string;
     taskName?: string;
     ticketId?: string;
+    deviceId?: string;
     workspaceId?: string;
     id?: string;
     displayName?: string;
@@ -254,6 +262,8 @@ export interface PushNotificationPayload {
     cancelledType?: string;
     cancelledReason?: string;
     deepLink?: string;
+    /** Marks a notification as requiring prompt user attention. */
+    urgent?: boolean;
     /** Follow-up suggestion 1 (only sent when actionable is true) */
     followUp1?: string;
     /** Follow-up suggestion 2 (only sent when actionable is true) */
@@ -289,6 +299,10 @@ export interface DeviceRegistrationRequest {
   platform: PushNotificationPlatform;
   service?: PushNotificationService;
   deviceLabel: string;
+  /** Stable opaque identity for one app installation. */
+  installationId?: string;
+  /** Signed aps-environment entitlement for an iOS APNs installation. */
+  apnsEnvironment?: APNsEnvironment;
   deviceFingerprint?: string;
   /** Base64 SPKI DER public key for notification payload encryption */
   encryptionPublicKey?: string | null;

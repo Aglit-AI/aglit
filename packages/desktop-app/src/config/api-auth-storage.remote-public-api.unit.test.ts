@@ -35,6 +35,7 @@ describe('remote public API auth headers', () => {
     document.cookie = 'aglit_public_chat_session=; Max-Age=0; path=/';
     document.cookie = 'aglit_csrf_token=; Max-Age=0; path=/';
     localStorage.clear();
+    delete (window as Window & { ReactNativeWebView?: unknown }).ReactNativeWebView;
   });
 
   it('attaches remote public session and CSRF headers for generated public API calls', () => {
@@ -46,6 +47,19 @@ describe('remote public API auth headers', () => {
         'x-aglit-public-chat-session': 'remote-session-test',
         'X-AGLIT-CSRF': 'csrf-test',
       })
+    );
+  });
+
+  it('hands the public auth session to the native mobile bridge', () => {
+    const postMessage = jest.fn();
+    (
+      window as Window & { ReactNativeWebView?: { postMessage: (value: string) => void } }
+    ).ReactNativeWebView = { postMessage };
+
+    setPublicChatAuthSessionId('remote-session-test');
+
+    expect(postMessage).toHaveBeenCalledWith(
+      JSON.stringify({ type: 'publicAuthSessionId', sessionId: 'remote-session-test' })
     );
   });
 });

@@ -5877,6 +5877,7 @@ export function RemoteChatPage({
                 : 'aglit-remote-chat-layout flex flex-1 min-h-0 max-h-full bg-transparent'
             }
             hideHeader={embeddedPanel || Boolean(sessionIdParam)}
+            showInlineSessionTitle={Boolean(sessionIdParam)}
             layout="public"
             initialRemoteSurface={
               embeddedPanel

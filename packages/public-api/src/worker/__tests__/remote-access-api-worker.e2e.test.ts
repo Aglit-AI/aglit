@@ -1819,6 +1819,38 @@ describe('Remote chat proxy session sync security', () => {
     expect(response.status).toBe(401);
   });
 
+  it('does not expose scoped agent metadata to an unauthenticated workspace request', async () => {
+    authState.session = null;
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+    const app = createApp();
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      throw new Error(`Unauthenticated scoped request must not reach the device tunnel: ${url}`);
+    });
+
+    try {
+      const response = await app.request(
+        'https://app.aglit.ai/remote-access/api/agents?workspaceId=workspace123&deviceId=device-shared',
+        { method: 'GET', headers: { Accept: 'application/json' } },
+        env
+      );
+
+      expect(response.status).toBe(401);
+      await expect(response.json()).resolves.toEqual(
+        expect.objectContaining({ error: 'auth_required' })
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('serves builtin vanity workspace logos without routing through the workspace icon proxy', async () => {
     const env = createProdEnv();
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -4320,6 +4352,34 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     });
 
     try {
+      authState.session = {
+        ...authState.session!,
+        email: 'allen@aglit.ai',
+      };
+      const preflightResponse = await app.request(
+        'https://app.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&deviceId=device-linux',
+        {
+          method: 'GET',
+          headers: {
+            Cookie: 'aglit_session_id=session-workspace-auth-fallback',
+          },
+        },
+        env as any
+      );
+      expect(preflightResponse.status).toBe(200);
+      await expect(preflightResponse.json()).resolves.toEqual(
+        expect.objectContaining({
+          authenticated: true,
+          authenticatedEmail: 'allen@aglit.ai',
+          selectedDeviceId: 'device-linux',
+        })
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
+      authState.session = {
+        ...authState.session!,
+        email: 'developers@aglit.ai',
+      };
+
       const response = await app.request(
         'https://app.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&deviceId=device-linux',
         {

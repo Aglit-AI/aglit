@@ -42,6 +42,54 @@ private func ensureInputTrusted() throws {
     throw HelperError.inputFailed("macOS Accessibility permission is required for remote desktop input")
 }
 
+private func currentCursorShape() -> String {
+    let cursor = NSCursor.current
+    if cursor === NSCursor.iBeam || cursor === NSCursor.iBeamCursorForVerticalLayout { return "text" }
+    if cursor === NSCursor.pointingHand { return "pointer" }
+    if cursor === NSCursor.crosshair { return "crosshair" }
+    if cursor === NSCursor.openHand { return "grab" }
+    if cursor === NSCursor.closedHand { return "grabbing" }
+    if cursor === NSCursor.operationNotAllowed { return "not-allowed" }
+    if cursor === NSCursor.resizeLeft || cursor === NSCursor.resizeRight || cursor === NSCursor.resizeLeftRight {
+        return "ew-resize"
+    }
+    if cursor === NSCursor.resizeUp || cursor === NSCursor.resizeDown || cursor === NSCursor.resizeUpDown {
+        return "ns-resize"
+    }
+
+    guard AXIsProcessTrusted(), let event = CGEvent(source: nil) else { return "default" }
+    let location = event.location
+    let systemWide = AXUIElementCreateSystemWide()
+    var rawElement: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(systemWide, Float(location.x), Float(location.y), &rawElement) == .success,
+          let element = rawElement else { return "default" }
+    func copyString(_ attribute: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
+            return nil
+        }
+        return value as? String
+    }
+    let searchable = [
+        copyString(kAXRoleAttribute),
+        copyString(kAXSubroleAttribute),
+        copyString(kAXRoleDescriptionAttribute),
+    ].compactMap { $0 }.joined(separator: " ").lowercased()
+    if ["textfield", "textarea", "searchfield", "combo box", "editable text"].contains(where: searchable.contains) {
+        return "text"
+    }
+    var actionNames: CFArray?
+    let actions = AXUIElementCopyActionNames(element, &actionNames) == .success
+        ? (actionNames as? [String] ?? [])
+        : []
+    let role = copyString(kAXRoleAttribute) ?? ""
+    if ["AXButton", "AXLink", "AXMenuItem", "AXPopUpButton", "AXCheckBox", "AXRadioButton"].contains(role)
+        || actions.contains("AXPress") {
+        return "pointer"
+    }
+    return "default"
+}
+
 struct CaptureCommand: Decodable {
     enum Target: String, Decodable {
         case window
@@ -121,6 +169,14 @@ struct CaptureResult: Encodable {
 struct AckResponse: Encodable {
     let type: String = "ack"
     let requestId: String
+}
+
+struct CursorResponse: Encodable {
+    let type: String = "cursor"
+    let requestId: String
+    let x: Double
+    let y: Double
+    let cursorShape: String
 }
 
 struct ReadyResponse: Encodable {
@@ -1261,6 +1317,14 @@ final class ScreenCaptureHelper {
                 let inputCommand = try decoder.decode(InputCommand.self, from: data)
                 try dispatchInput(inputCommand)
                 try writeAck(requestId: requestId)
+            case "cursor":
+                let location = CGEvent(source: nil)?.location ?? .zero
+                try write(CursorResponse(
+                    requestId: requestId,
+                    x: location.x,
+                    y: location.y,
+                    cursorShape: currentCursorShape()
+                ))
             default:
                 throw HelperError.invalidCommand("Unsupported command type: \(raw.type)")
             }

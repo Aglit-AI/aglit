@@ -389,6 +389,40 @@ const selectRemoteDeviceCandidates = (
     .map(entry => entry.device);
 };
 
+type AppRootWorkspaceRedirectTarget = {
+  deviceId: string;
+  workspaceId: string;
+};
+
+const selectFirstBackendOrderedDeviceWorkspace = (
+  devices: RemoteDesktopDevice[] | null | undefined
+): AppRootWorkspaceRedirectTarget | null => {
+  if (!Array.isArray(devices) || devices.length === 0) {
+    return null;
+  }
+
+  for (const device of devices) {
+    if (device.enabled === false) {
+      continue;
+    }
+
+    const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
+    if (!deviceId || !Array.isArray(device.managedWorkspaces)) {
+      continue;
+    }
+
+    const workspace = device.managedWorkspaces.find(
+      item => typeof item.workspaceId === 'string' && item.workspaceId.trim().length > 0
+    );
+    const workspaceId = workspace?.workspaceId?.trim() ?? '';
+    if (workspaceId) {
+      return { deviceId, workspaceId };
+    }
+  }
+
+  return null;
+};
+
 const getDemoDeviceOrder = (
   device: Pick<RemoteDesktopDevice, 'deviceName' | 'platform'>
 ): number => {
@@ -1707,8 +1741,22 @@ function MarketingHomePage() {
       } catch (error) {
         console.warn('Failed to load remote devices after login; opening chat home.', error);
       }
-      const pinnedDeviceId = getPinnedRemoteDeviceId();
-      const remoteDeviceCandidates = selectRemoteDeviceCandidates(devicesPayload?.devices);
+      const appRootRedirectTarget = vanityWorkspaceId
+        ? null
+        : selectFirstBackendOrderedDeviceWorkspace(devicesPayload?.devices);
+      const pinnedDeviceId = appRootRedirectTarget ? null : getPinnedRemoteDeviceId();
+      const remoteDeviceCandidates = appRootRedirectTarget
+        ? [
+            ...((devicesPayload?.devices ?? []).filter(device => {
+              const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
+              return deviceId === appRootRedirectTarget.deviceId;
+            }) as RemoteDesktopDevice[]),
+            ...selectRemoteDeviceCandidates(devicesPayload?.devices).filter(device => {
+              const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
+              return deviceId !== appRootRedirectTarget.deviceId;
+            }),
+          ]
+        : selectRemoteDeviceCandidates(devicesPayload?.devices);
       const orderedRemoteDeviceCandidates =
         pinnedDeviceId && remoteDeviceCandidates.some(device => device.deviceId === pinnedDeviceId)
           ? [
@@ -1726,11 +1774,19 @@ function MarketingHomePage() {
         }
         const managedWorkspaceReferences = buildManagedWorkspaceReferences(candidate, {
           companyId: requestedCompanyId,
-          workspaceId: vanityWorkspaceId || null,
+          workspaceId:
+            vanityWorkspaceId ||
+            (appRootRedirectTarget?.deviceId === candidateDeviceId
+              ? appRootRedirectTarget.workspaceId
+              : null),
         });
         const candidateReferences = await loadRemoteWorkspaceReferences(candidateDeviceId, {
           companyId: requestedCompanyId,
-          workspaceId: vanityWorkspaceId || null,
+          workspaceId:
+            vanityWorkspaceId ||
+            (appRootRedirectTarget?.deviceId === candidateDeviceId
+              ? appRootRedirectTarget.workspaceId
+              : null),
         });
         const resolvedCandidateReferences = mergeRemoteWorkspaceReferences(
           candidateReferences,
@@ -1742,7 +1798,11 @@ function MarketingHomePage() {
         }
         if (
           selectPreferredWorkspaceReference(resolvedCandidateReferences, {
-            preferredWorkspaceId: vanityWorkspaceId || null,
+            preferredWorkspaceId:
+              vanityWorkspaceId ||
+              (appRootRedirectTarget?.deviceId === candidateDeviceId
+                ? appRootRedirectTarget.workspaceId
+                : null),
           })
         ) {
           demoDeviceId = candidateDeviceId;
@@ -1764,7 +1824,7 @@ function MarketingHomePage() {
           ? effectivePayload.effectiveReferences
           : fallbackRemoteReferences,
         {
-          preferredWorkspaceId: vanityWorkspaceId || null,
+          preferredWorkspaceId: vanityWorkspaceId || appRootRedirectTarget?.workspaceId || null,
         }
       );
       const workspaceRoutingTarget =

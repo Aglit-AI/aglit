@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const { spawnSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { needsRebuild, forceRebuild } = require('./swift-build-cache');
@@ -11,7 +12,6 @@ const helperEntitlementsPath = path.join(packageDir, 'entitlements.mac.inherit.p
 const outputDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'bin');
 const outputBinaryPath = path.join(outputDir, 'screen-capture-helper');
 const outputAppPath = path.join(outputDir, 'screen-capture-helper.app');
-const outputAppBinaryPath = path.join(outputAppPath, 'Contents', 'MacOS', 'screen-capture-helper');
 const devElectronOutputDir = path.join(packageDir, 'dist-dev-electron', 'desktop-app', 'bin');
 const devElectronOutputBinaryPath = path.join(devElectronOutputDir, 'screen-capture-helper');
 const devElectronOutputAppPath = path.join(devElectronOutputDir, 'screen-capture-helper.app');
@@ -28,6 +28,12 @@ const isDevBuild = process.argv.includes('--dev') || process.env.AGLIT_DEV_BUILD
 const buildConfig = isDevBuild ? 'debug' : 'release';
 
 const binaryPath = path.join(helperSourceDir, '.build', buildConfig, 'screen-capture-helper');
+const cachedSignedAppPath = path.join(
+  helperSourceDir,
+  '.build',
+  buildConfig,
+  'screen-capture-helper.app'
+);
 
 function log(message) {
   console.log(`[screen-capture-helper] ${message}`);
@@ -50,6 +56,37 @@ function resolveCodesignKeychain() {
   return home ? path.join(home, 'Library', 'Keychains', 'login.keychain-db') : null;
 }
 
+function hasExpectedSignature(targetPath, identity) {
+  if (!fs.existsSync(targetPath)) {
+    return false;
+  }
+  const verify = spawnSync('codesign', ['--verify', '--strict', '--verbose=2', targetPath], {
+    encoding: 'utf8',
+  });
+  if (verify.error) {
+    return false;
+  }
+  const details = spawnSync('codesign', ['-dv', '--verbose=4', targetPath], {
+    encoding: 'utf8',
+  });
+  if (details.error || details.status !== 0) {
+    return false;
+  }
+  const output = `${details.stdout || ''}${details.stderr || ''}`;
+  const normalizedIdentity = identity.replace(/^Developer ID Application:\s*/, '');
+  const expectedTeamId = normalizedIdentity.match(/\(([A-Z0-9]{10})\)\s*$/)?.[1] || null;
+  const identityMatches =
+    output.includes(`Authority=Developer ID Application: ${normalizedIdentity}`) ||
+    (expectedTeamId && output.includes(`TeamIdentifier=${expectedTeamId}`));
+  const verifyOutput = `${verify.stdout || ''}${verify.stderr || ''}`.trim();
+  const integrityAcceptable =
+    verify.status === 0 ||
+    (verify.status !== 0 &&
+      verifyOutput.includes('CSSMERR_TP_NOT_TRUSTED') &&
+      !/modified|invalid|not signed|resource envelope/i.test(verifyOutput));
+  return identityMatches && integrityAcceptable && !/Signature=adhoc/i.test(output);
+}
+
 function signIfConfigured(targetPath, label = 'helper') {
   if (process.platform !== 'darwin') {
     return;
@@ -63,6 +100,11 @@ function signIfConfigured(targetPath, label = 'helper') {
     return;
   }
 
+  if (hasExpectedSignature(targetPath, identity)) {
+    log(`${label} already has the expected valid signature; skipping codesign.`);
+    return;
+  }
+
   log(`Signing ${label} with "${identity}"...`);
   const keychain = resolveCodesignKeychain();
   const codesignArgs = [
@@ -70,9 +112,7 @@ function signIfConfigured(targetPath, label = 'helper') {
     '--options',
     'runtime',
     '--timestamp=none',
-    ...(fs.existsSync(helperEntitlementsPath)
-      ? ['--entitlements', helperEntitlementsPath]
-      : []),
+    ...(fs.existsSync(helperEntitlementsPath) ? ['--entitlements', helperEntitlementsPath] : []),
     ...(targetPath.endsWith('.app') ? ['--identifier', helperBundleIdentifier] : []),
     ...(keychain && fs.existsSync(keychain) ? ['--keychain', keychain] : []),
     '--sign',
@@ -87,15 +127,33 @@ function signIfConfigured(targetPath, label = 'helper') {
     throw new Error(`Failed to sign ${label} (codesign exited with error).`);
   }
 
-  const verify = spawnSync('codesign', ['--verify', '--strict', '--verbose=2', targetPath], {
-    stdio: 'inherit',
-  });
-  if (verify.error) {
-    throw new Error(`Failed to launch codesign verify: ${verify.error.message}`);
-  }
-  if (verify.status !== 0) {
+  if (!hasExpectedSignature(targetPath, identity)) {
     throw new Error(`Signed ${label} failed codesign verification.`);
   }
+}
+
+function filesMatch(leftPath, rightPath) {
+  if (!fs.existsSync(leftPath) || !fs.existsSync(rightPath)) {
+    return false;
+  }
+  const leftStat = fs.statSync(leftPath);
+  const rightStat = fs.statSync(rightPath);
+  if (!leftStat.isFile() || !rightStat.isFile() || leftStat.size !== rightStat.size) {
+    return false;
+  }
+  const digest = filePath =>
+    crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+  return digest(leftPath) === digest(rightPath);
+}
+
+function cachedAppInputsAreFresh(appPath) {
+  if (!fs.existsSync(appPath)) {
+    return false;
+  }
+  const cacheMtime = fs.statSync(appPath).mtimeMs;
+  return [binaryPath, __filename, helperEntitlementsPath]
+    .filter(inputPath => fs.existsSync(inputPath))
+    .every(inputPath => fs.statSync(inputPath).mtimeMs <= cacheMtime);
 }
 
 function ensureSwiftBinary() {
@@ -142,6 +200,17 @@ function ensureSwiftBinary() {
 }
 
 function writeHelperAppBundle(appPath, appBinaryPath) {
+  const identity = resolveSigningIdentity();
+  if (
+    !isDevBuild &&
+    identity &&
+    cachedAppInputsAreFresh(appPath) &&
+    filesMatch(binaryPath, appBinaryPath) &&
+    hasExpectedSignature(appPath, identity)
+  ) {
+    log('Cached screen-capture-helper.app is unchanged and valid; reusing it.');
+    return;
+  }
   const contentsDir = path.join(appPath, 'Contents');
   const macosDir = path.join(contentsDir, 'MacOS');
   fs.rmSync(appPath, { recursive: true, force: true });
@@ -181,6 +250,11 @@ function writeHelperAppBundle(appPath, appBinaryPath) {
   }
 }
 
+function copyAppBundle(sourceAppPath, targetAppPath) {
+  fs.rmSync(targetAppPath, { recursive: true, force: true });
+  fs.cpSync(sourceAppPath, targetAppPath, { recursive: true, preserveTimestamps: true });
+}
+
 function copyBinaryToDist() {
   if (isDevBuild) {
     fs.mkdirSync(devElectronOutputDir, { recursive: true });
@@ -193,15 +267,19 @@ function copyBinaryToDist() {
 
   fs.mkdirSync(outputDir, { recursive: true });
   signIfConfigured(binaryPath, 'screen-capture-helper binary');
+  writeHelperAppBundle(
+    cachedSignedAppPath,
+    path.join(cachedSignedAppPath, 'Contents', 'MacOS', 'screen-capture-helper')
+  );
   fs.copyFileSync(binaryPath, outputBinaryPath);
   fs.chmodSync(outputBinaryPath, 0o755);
-  writeHelperAppBundle(outputAppPath, outputAppBinaryPath);
+  copyAppBundle(cachedSignedAppPath, outputAppPath);
   log(`Helper copied to ${outputBinaryPath}`);
 
   fs.mkdirSync(devElectronOutputDir, { recursive: true });
   fs.copyFileSync(binaryPath, devElectronOutputBinaryPath);
   fs.chmodSync(devElectronOutputBinaryPath, 0o755);
-  writeHelperAppBundle(devElectronOutputAppPath, devElectronOutputAppBinaryPath);
+  copyAppBundle(cachedSignedAppPath, devElectronOutputAppPath);
   log(`Helper copied to ${devElectronOutputBinaryPath}`);
 }
 

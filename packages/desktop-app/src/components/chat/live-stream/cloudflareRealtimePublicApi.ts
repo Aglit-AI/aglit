@@ -4,7 +4,7 @@ import {
   type PublicApiRouteInput,
 } from '@aglit-ai/public-api-client';
 
-import { getRemotePublicApiAuthHeaders } from '../../../config/api';
+import { getApiBaseUrl, getRemotePublicApiAuthHeaders } from '../../../config/api';
 import type {
   CloudflareRealtimeClientBindings,
   CloudflareRealtimeDataChannel,
@@ -30,6 +30,21 @@ const ROUTES = {
   viewerSource:
     '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/agents/:agentId/viewer-source',
 } as const;
+
+export const normalizeCloudflareRealtimePublicApiBaseUrl = (baseUrl: string): string => {
+  try {
+    const parsed = new URL(
+      baseUrl,
+      typeof window !== 'undefined' ? window.location.origin : 'https://app.aglit.ai'
+    );
+    if (parsed.pathname.startsWith('/remote-access/')) {
+      return parsed.origin;
+    }
+  } catch {
+    // Preserve the configured base when it is not URL-shaped.
+  }
+  return baseUrl;
+};
 
 const normalizeDescription = (
   value: { sdp: string; type: 'answer' | 'offer' } | undefined
@@ -92,6 +107,26 @@ const normalizeDataChannels = (
       : []
   );
 
+const buildViewerSourceUrl = (
+  scope: CloudflareRealtimeScope,
+  apiBaseUrl?: string
+): string => {
+  const baseUrl =
+    typeof apiBaseUrl === 'string' && /^https?:\/\//i.test(apiBaseUrl.trim())
+      ? apiBaseUrl.trim()
+      : typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://app.aglit.ai';
+  const path = ROUTES.viewerSource
+    .replace(':deviceId', encodeURIComponent(scope.deviceId))
+    .replace(':workspaceId', encodeURIComponent(scope.workspaceId))
+    .replace(':sessionId', encodeURIComponent(scope.sessionId))
+    .replace(':agentId', encodeURIComponent(scope.agentId));
+  const url = new URL(path, baseUrl);
+  url.searchParams.set('streamId', scope.streamId);
+  return url.toString();
+};
+
 export const createCloudflareRealtimeViewerInvoker =
   (client: PublicApiClient): CloudflareRealtimeOrchestrationInvoker =>
   async request => {
@@ -106,7 +141,8 @@ export const createCloudflareRealtimeViewerInvoker =
         const input = {
           ...scopedSession,
           participantRole: request.role,
-        } satisfies PublicApiRouteInput<typeof ROUTES.create>;
+          streamId: request.streamId,
+        } as PublicApiRouteInput<typeof ROUTES.create>;
         const response = await client.invoke(ROUTES.create, input);
         return {
           sessionDescription: normalizeDescription(response.sessionDescription),
@@ -165,7 +201,8 @@ export const createCloudflareRealtimeViewerInvoker =
 export const createCloudflareRealtimeViewerBindings = (
   client: PublicApiClient,
   scope: CloudflareRealtimeScope,
-  iceServers?: RTCIceServer[]
+  iceServers?: RTCIceServer[],
+  apiBaseUrl?: string
 ): CloudflareRealtimeClientBindings => ({
   api: createCloudflareRealtimeSessionApi({
     iceServers,
@@ -174,16 +211,21 @@ export const createCloudflareRealtimeViewerBindings = (
     scope,
   }),
   async getViewerSource(requestScope) {
-    const input = {
-      agentId: requestScope.agentId,
-      deviceId: requestScope.deviceId,
-      sessionId: requestScope.sessionId,
-      workspaceId: requestScope.workspaceId,
-    } satisfies PublicApiRouteInput<typeof ROUTES.viewerSource>;
-    const response = await client.invoke(ROUTES.viewerSource, input);
+    const response = await fetch(buildViewerSourceUrl(requestScope, apiBaseUrl), {
+      credentials: 'include',
+      headers: getRemotePublicApiAuthHeaders(),
+    });
+    const payload = (await response.json().catch(() => ({}))) as {
+      message?: string;
+      publisherSessionId?: string;
+      videoTrackName?: string;
+    };
+    if (!response.ok || !payload.publisherSessionId || !payload.videoTrackName) {
+      throw new Error(payload.message || 'No ready publisher exists for this stream.');
+    }
     return {
-      publisherSessionId: response.publisherSessionId,
-      videoTrackName: response.videoTrackName,
+      publisherSessionId: payload.publisherSessionId,
+      videoTrackName: payload.videoTrackName,
     };
   },
 });
@@ -191,16 +233,16 @@ export const createCloudflareRealtimeViewerBindings = (
 export const createDefaultCloudflareRealtimeViewerBindings = (
   scope: CloudflareRealtimeScope,
   iceServers?: RTCIceServer[]
-): CloudflareRealtimeClientBindings =>
-  createCloudflareRealtimeViewerBindings(
+): CloudflareRealtimeClientBindings => {
+  const apiBaseUrl = getApiBaseUrl();
+  return createCloudflareRealtimeViewerBindings(
     createPublicApiClient({
-      baseUrl:
-        typeof window !== 'undefined' && window.location?.origin
-          ? window.location.origin
-          : 'https://app.aglit.ai',
+      baseUrl: normalizeCloudflareRealtimePublicApiBaseUrl(apiBaseUrl),
       credentials: 'include',
       resolveHeaders: () => getRemotePublicApiAuthHeaders(),
     }),
     scope,
-    iceServers
+    iceServers,
+    apiBaseUrl
   );
+};

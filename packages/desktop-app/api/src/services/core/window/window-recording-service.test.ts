@@ -58,6 +58,43 @@ describe('WindowRecordingService constructor environment detection', () => {
     expect(typeof (service as any).desktopCapturer.getSources).toBe('function');
   });
 
+  it('does not open interactive Screen Recording permission UI on managed macOS', async () => {
+    jest.resetModules();
+    setPlatform('darwin');
+    const previousManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    const askForMediaAccess = jest.fn(async () => false);
+    const openExternal = jest.fn(async () => undefined);
+    jest.doMock('electron', () => ({
+      desktopCapturer: { getSources: jest.fn() },
+      systemPreferences: {
+        getMediaAccessStatus: jest.fn(() => 'denied'),
+        askForMediaAccess,
+      },
+      shell: { openExternal },
+      screen: null,
+    }));
+
+    try {
+      const { WindowRecordingService } = await import('./window-recording-service');
+      jest
+        .spyOn(WindowRecordingService.prototype as any, 'requestAccessibilityPermissions')
+        .mockImplementation(() => undefined);
+      const service = new WindowRecordingService();
+
+      await (service as any).requestScreenRecordingPermission({ forceOpenSettings: true });
+
+      expect(askForMediaAccess).not.toHaveBeenCalled();
+      expect(openExternal).not.toHaveBeenCalled();
+    } finally {
+      if (previousManagedDevice === undefined) {
+        delete process.env.AGLIT_MANAGED_DEVICE;
+      } else {
+        process.env.AGLIT_MANAGED_DEVICE = previousManagedDevice;
+      }
+    }
+  });
+
   it('captures non-macOS display screenshots through Electron desktopCapturer', async () => {
     jest.resetModules();
     setPlatform('linux');

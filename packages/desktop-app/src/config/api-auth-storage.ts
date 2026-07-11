@@ -456,6 +456,16 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
     } catch (error) {
       console.warn('⚠️ Failed to persist public chat auth session ID:', error);
     }
+    try {
+      const reactNativeBridge = (
+        window as Window & { ReactNativeWebView?: { postMessage?: (value: string) => void } }
+      ).ReactNativeWebView;
+      reactNativeBridge?.postMessage?.(
+        JSON.stringify({ type: 'publicAuthSessionId', sessionId: normalizedSessionId })
+      );
+    } catch {
+      // The browser runtime has no React Native bridge outside the mobile embed.
+    }
     syncLocationSessionId(normalizedSessionId);
     return;
   }

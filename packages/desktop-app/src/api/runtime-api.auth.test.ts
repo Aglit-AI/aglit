@@ -395,6 +395,22 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).toBe('https://example.com/api/agents/root-agent/tools/execute');
   });
 
+  it('bypasses desktop IPC when HTTP transport is explicit', async () => {
+    const invoke = jest.fn();
+    (window as any).electronAPI = { invoke };
+    (global.fetch as jest.Mock).mockResolvedValue(createMockResponse(200, { status: 'ok' }));
+
+    const api = new RuntimeAPI({ context: 'desktop', agentId: 'root-agent' });
+    await api.fetchJson('GET', '/health', undefined, { transport: 'http' });
+
+    expect(invoke).not.toHaveBeenCalled();
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://example.com/health',
+      expect.objectContaining({ method: 'GET' })
+    );
+    delete (window as any).electronAPI;
+  });
+
   it('uses the authenticated user-device tool route for remote browser execution', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse(200, { jsonrpc: '2.0', id: 'tool:1', result: { ok: true } })

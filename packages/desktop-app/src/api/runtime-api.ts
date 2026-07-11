@@ -549,6 +549,7 @@ export interface LiveStreamSnapshotQueryOptions {
 const DEFAULT_LIVE_STREAM_EVENT_TAIL = 80;
 
 type RuntimeRequestOptions = {
+  transport?: 'auto' | 'http';
   sessionId?: string;
   headers?: Record<string, string>;
   cache?: RequestCache;
@@ -1686,7 +1687,7 @@ const makeRequest = async <T>(
   retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
   // In desktop context, use IPC if available
-  if (context === 'desktop' && typeof window !== 'undefined') {
+  if (context === 'desktop' && options?.transport !== 'http' && typeof window !== 'undefined') {
     const electronAPI = (window as any).electronAPI;
     if (electronAPI?.invoke) {
       try {
@@ -3846,6 +3847,7 @@ export class RuntimeAPI {
       headers?: Record<string, string>;
       cache?: RequestCache;
       signal?: AbortSignal;
+      transport?: 'auto' | 'http';
     }
   ): Promise<RuntimeApiOutput<K>>;
   async requestEndpoint<T = any>(
@@ -3860,16 +3862,18 @@ export class RuntimeAPI {
       headers?: Record<string, string>;
       cache?: RequestCache;
       signal?: AbortSignal;
+      transport?: 'auto' | 'http';
     } = {}
   ): Promise<T> {
     if ('input' in options) {
-      const { input, query, sessionId, headers, cache, signal } = options as {
+      const { input, query, sessionId, headers, cache, signal, transport } = options as {
         input: RuntimeApiInput<typeof endpoint>;
         query?: RuntimeApiQueryParams;
         sessionId?: string;
         headers?: Record<string, string>;
         cache?: RequestCache;
         signal?: AbortSignal;
+        transport?: 'auto' | 'http';
       };
       const client = createRuntimeApiClient({
         context: this.context === 'remote' ? 'remote' : undefined,
@@ -3892,11 +3896,12 @@ export class RuntimeAPI {
           headers,
           cache,
           signal,
+          transport,
         }
       ) as Promise<T>;
     }
 
-    const { method, params, body, sessionId, query, headers, cache, signal } = options;
+    const { method, params, body, sessionId, query, headers, cache, signal, transport } = options;
     let path = this.getRoutePath(endpoint, params);
 
     if (query && Object.keys(query).length > 0) {
@@ -3917,6 +3922,7 @@ export class RuntimeAPI {
       headers,
       cache,
       signal,
+      transport,
     });
   }
 

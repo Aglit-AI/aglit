@@ -4,8 +4,9 @@ import { Response } from 'express';
 import { container } from 'tsyringe';
 import type { CreateTaskRequest, Task, TaskRun, TaskStatus } from '@aglit-ai/types';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
-import { TaskService } from '../services/task/task-service';
+import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
+import { TaskService } from '../services/task/task-service';
 import { enrichTasksWithRecentPreviews } from '../services/task/task-preview-enrichment';
 import {
   getConfiguredTaskAgentId,
@@ -102,6 +103,7 @@ const buildDefaultChatTaskSequence = (params: {
 }): CreateTaskRequest['sequence'] => {
   const message = params.description ? `${params.name}\n\n${params.description}` : params.name;
   const agentId = params.agentId || (params.workspaceId === '5c380cb04542b8c3a1d56ae108cd7c7d' ? 'aglit-agle-agent' : 'root-agent');
+  const isAgleTask = agentId === 'aglit-agle-agent';
   return {
     tool: {
       id: `task-chat-${Date.now()}`,
@@ -115,6 +117,7 @@ const buildDefaultChatTaskSequence = (params: {
           action: 'send_message',
           message,
           create_session_id: '{{workflow.sessionId}}',
+          ...(isAgleTask ? { provider: 'aglit', chatModel: 'gpt-5.5' } : {}),
         },
         metadata: {
           taskExecution: {
@@ -426,7 +429,8 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
         return true;
       }
 
-      const description = parseOptionalNonEmptyString(args.description);
+      const description =
+        parseOptionalNonEmptyString(args.description) ?? parseOptionalNonEmptyString(args.objective);
       const agentId = parseOptionalNonEmptyString(args.agentId) ?? parseOptionalNonEmptyString(args._agentId);
       const payload: CreateTaskRequest = {
         name,
@@ -447,6 +451,29 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
         }),
       };
       const task = materializeTaskForOutput(await taskService.createTask(payload));
+      const taskAgentId =
+        agentId ||
+        (defaultWorkspaceId === '5c380cb04542b8c3a1d56ae108cd7c7d'
+          ? 'aglit-agle-agent'
+          : 'root-agent');
+      const agentManagementService = container.resolve(AgentManagementService);
+      if (agentManagementService?.sendTaskCreatedPushNotification) {
+        void agentManagementService
+          .sendTaskCreatedPushNotification(
+            taskAgentId,
+            taskAgentId === 'aglit-agle-agent' ? 'Agle' : 'Aglit AI',
+            task.id,
+            task.name,
+            {
+              ticketId: task.ticketId,
+              workspaceId: task.workspaceId,
+              sessionId: task.chatSessionId,
+            }
+          )
+          .catch(error => {
+            console.warn('[WorkspaceTaskFastPath] Failed to send task created notification:', error);
+          });
+      }
       res.status(200).json(
         buildDirectJsonRpcResponse(
           requestBody,

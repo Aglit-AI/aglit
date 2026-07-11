@@ -44,10 +44,36 @@ type MacWebRtcInputCommand = {
 type HelperResponse =
   | { type: 'ready' }
   | { type: 'ack'; requestId: string }
+  | {
+      type: 'cursor';
+      requestId: string;
+      x: number;
+      y: number;
+      cursorShape: MacWebRtcCursorShape;
+    }
   | { type: 'error'; requestId: string; error?: { message?: string } };
 
+export type MacWebRtcCursorShape =
+  | 'default'
+  | 'pointer'
+  | 'text'
+  | 'crosshair'
+  | 'grab'
+  | 'grabbing'
+  | 'not-allowed'
+  | 'ew-resize'
+  | 'ns-resize'
+  | 'nesw-resize'
+  | 'nwse-resize';
+
+export type MacWebRtcCursorSnapshot = {
+  x: number;
+  y: number;
+  cursorShape: MacWebRtcCursorShape;
+};
+
 type PendingRequest = {
-  resolve: () => void;
+  resolve: (response: HelperResponse) => void;
   reject: (error: Error) => void;
   timer: NodeJS.Timeout;
 };
@@ -56,12 +82,15 @@ const MAC_INPUT_WORKER_START_TIMEOUT_MS = 30_000;
 const MAC_INPUT_WORKER_REQUEST_TIMEOUT_MS = 5_000;
 const MAC_INPUT_WORKER_TYPE_TIMEOUT_MS = 30_000;
 const READY_ID = '__ready__';
+const CURSOR_SNAPSHOT_CACHE_TTL_MS = 250;
 
 let worker: ChildProcessWithoutNullStreams | null = null;
 let workerPath: string | null = null;
 let workerStartPromise: Promise<void> | null = null;
 let nextRequestId = 0;
 const pendingRequests = new Map<string, PendingRequest>();
+let cursorSnapshotCache: { capturedAt: number; snapshot: MacWebRtcCursorSnapshot } | null = null;
+let cursorSnapshotPromise: Promise<MacWebRtcCursorSnapshot> | null = null;
 
 const resolveWorkerPath = (): string => {
   if (workerPath && fs.existsSync(workerPath)) {
@@ -95,6 +124,8 @@ const resetWorker = (error?: Error): void => {
   worker = null;
   workerPath = null;
   workerStartPromise = null;
+  cursorSnapshotCache = null;
+  cursorSnapshotPromise = null;
 };
 
 const handleWorkerLine = (line: string): void => {
@@ -117,7 +148,7 @@ const handleWorkerLine = (line: string): void => {
     }
     pendingRequests.delete(READY_ID);
     clearTimeout(ready.timer);
-    ready.resolve();
+    ready.resolve(response);
     return;
   }
 
@@ -129,7 +160,12 @@ const handleWorkerLine = (line: string): void => {
   clearTimeout(pending.timer);
 
   if (response.type === 'ack') {
-    pending.resolve();
+    pending.resolve(response);
+    return;
+  }
+
+  if (response.type === 'cursor') {
+    pending.resolve(response);
     return;
   }
 
@@ -230,6 +266,58 @@ export const prewarmMacWebRtcInputWorker = (): void => {
   });
 };
 
+export const getMacWebRtcCursorSnapshot = async (): Promise<MacWebRtcCursorSnapshot> => {
+  if (process.platform !== 'darwin') {
+    return { x: 0, y: 0, cursorShape: 'default' };
+  }
+  const now = Date.now();
+  if (cursorSnapshotCache && now - cursorSnapshotCache.capturedAt < CURSOR_SNAPSHOT_CACHE_TTL_MS) {
+    return cursorSnapshotCache.snapshot;
+  }
+  if (cursorSnapshotPromise) {
+    return cursorSnapshotPromise;
+  }
+
+  cursorSnapshotPromise = (async () => {
+    await startWorker();
+    if (!worker || worker.killed || !worker.stdin.writable) {
+      throw new Error('macOS input helper is not writable');
+    }
+    const requestId = `cursor-${Date.now()}-${++nextRequestId}`;
+    const response = await new Promise<HelperResponse>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingRequests.delete(requestId);
+        reject(new Error('macOS cursor snapshot timed out'));
+      }, MAC_INPUT_WORKER_REQUEST_TIMEOUT_MS);
+      timer.unref?.();
+      pendingRequests.set(requestId, {
+        resolve: response => resolve(response),
+        reject,
+        timer,
+      });
+      worker!.stdin.write(`${JSON.stringify({ type: 'cursor', requestId })}\n`, error => {
+        if (!error) return;
+        clearTimeout(timer);
+        pendingRequests.delete(requestId);
+        reject(error);
+      });
+    });
+    if (response.type !== 'cursor') {
+      throw new Error(`Unexpected macOS cursor helper response: ${response.type}`);
+    }
+    const snapshot: MacWebRtcCursorSnapshot = {
+      x: response.x,
+      y: response.y,
+      cursorShape: response.cursorShape,
+    };
+    cursorSnapshotCache = { capturedAt: Date.now(), snapshot };
+    return snapshot;
+  })().finally(() => {
+    cursorSnapshotPromise = null;
+  });
+  return cursorSnapshotPromise;
+};
+
 export const dispatchMacWebRtcInput = async (
   command: MacWebRtcInputCommand,
   timeoutMs: number = command.type === 'type'
@@ -276,7 +364,11 @@ export const dispatchMacWebRtcInput = async (
       reject(new Error(`macOS input helper command timed out after ${timeoutMs}ms`));
     }, timeoutMs);
     timer.unref?.();
-    pendingRequests.set(requestId, { resolve, reject, timer });
+    pendingRequests.set(requestId, {
+      resolve: () => resolve(),
+      reject,
+      timer,
+    });
     worker!.stdin.write(`${payload}\n`, error => {
       if (!error) {
         return;

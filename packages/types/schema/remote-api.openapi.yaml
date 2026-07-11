@@ -142,8 +142,6 @@ components:
       $ref: runtime-api.openapi.yaml#/components/schemas/SessionId
     RemoteDesktopWebRtcInputPayload:
       $ref: runtime-api.openapi.yaml#/components/schemas/RemoteDesktopWebRtcInputPayload
-    RemoteDesktopWebRtcIceCandidate:
-      $ref: runtime-api.openapi.yaml#/components/schemas/RemoteDesktopWebRtcIceCandidate
     Error:
       $ref: runtime-api.openapi.yaml#/components/schemas/Error
     InitSessionRequest:
@@ -497,6 +495,9 @@ components:
         - success
         - sessions
 paths:
+  /system/remote-desktop/realtime/publisher/orchestrate:
+    $ref: runtime-api.openapi.yaml#/paths/~1system~1remote-desktop~1realtime~1publisher~1orchestrate
+
   /chats/init:
     post:
       operationId: initSession

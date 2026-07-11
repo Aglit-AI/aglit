@@ -11,7 +11,6 @@ import { createSessionAssetsRouter } from './session-assets-router';
 import { createSessionLiveStreamRouter } from './session-live-stream-router';
 import { createWorkspaceRouter } from './workspaces-router';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter';
-import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter';
 import { addVoiceRoutes } from './voice-subrouter';
 import { addMimicRoutes } from './mimic-subrouter';
 import { DesktopService } from '../services/core/desktop-automation-service';
@@ -1233,15 +1232,8 @@ const createSurfaceApiRouter = (): Router => {
       );
     })
   );
-  // Remote WebRTC routes must be registered before the legacy chats router mount so
-  // device-scoped remote requests do not get captured by the duplicate chat-router
-  // handlers that bypass the canonical remote-access path.
   router.post('/chats/:sessionId/live-streams/desktop/start', handleStartDesktopLiveStream);
   router.post('/chats/:sessionId/live-streams/desktop/stop', handleStopDesktopLiveStream);
-  addRemoteDesktopWebRtcRoutes(router, {
-    securityMiddleware: alreadyAuthenticated,
-    logPrefix: 'RemoteAccess',
-  });
   router.use(
     '/chats',
     lazyMount(() => createChatsRouter())

@@ -109,6 +109,20 @@ describe('LiveStreamWindow', () => {
     );
   });
 
+  it('keeps frame proof visible while WebRTC waits for a durable chat session', () => {
+    render(
+      <LiveStreamWindow
+        event={buildDesktopEvent()}
+        signalingSessionId="__new-chat-draft__"
+        deferWebRtc={true}
+        variant="preview"
+      />
+    );
+
+    expect(screen.getByTestId('visual-live-stream-window')).toBeTruthy();
+    expect(screen.queryByTestId('webrtc-live-stream-window')).toBeNull();
+  });
+
   it('routes with the resolved live stream app id after matching a thumbnail target', () => {
     mockMatchedStream = {
       ...buildDesktopEvent(),

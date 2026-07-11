@@ -114,6 +114,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   suppressInteractionBlockedNotice = false,
   attachmentSessionId,
   signalingSessionId,
+  deferWebRtc = false,
   fitPreviewToContent = false,
   browserProfileId,
   hideUserActionsFromAgent,
@@ -206,20 +207,22 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     }
     return latestTimestamp;
   }, [effectiveLiveEvent.frames]);
-  const eligibleForDedicatedWebRtcViewer = shouldUseDedicatedWebRtcVisualStream({
-    appId: effectiveLiveEvent.appId,
-    variant,
-    status: effectiveLiveEvent.status,
-    sessionId: effectiveLiveEvent.sessionId,
-    streamId: effectiveLiveEvent.streamId,
-    streamType: effectiveVisualStreamType,
-    windowId: effectiveLiveEvent.windowId,
-    latestActivityTimestamp:
-      latestVisualFrameTimestamp ??
-      effectiveLiveEvent.updatedAt ??
-      effectiveLiveEvent.timestamp ??
-      null,
-  });
+  const eligibleForDedicatedWebRtcViewer =
+    !deferWebRtc &&
+    shouldUseDedicatedWebRtcVisualStream({
+      appId: effectiveLiveEvent.appId,
+      variant,
+      status: effectiveLiveEvent.status,
+      sessionId: effectiveLiveEvent.sessionId,
+      streamId: effectiveLiveEvent.streamId,
+      streamType: effectiveVisualStreamType,
+      windowId: effectiveLiveEvent.windowId,
+      latestActivityTimestamp:
+        latestVisualFrameTimestamp ??
+        effectiveLiveEvent.updatedAt ??
+        effectiveLiveEvent.timestamp ??
+        null,
+    });
   const defaultStartFrame =
     startFrame ??
     (variant === 'full' &&

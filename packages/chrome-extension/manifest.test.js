@@ -1,5 +1,7 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawn } = require('child_process');
 
 describe('Chrome extension manifest', () => {
   const extensionRoot = __dirname;
@@ -18,5 +20,83 @@ describe('Chrome extension manifest', () => {
     expect(manifest.name.length).toBeGreaterThan(0);
     expect(typeof manifest.version).toBe('string');
     expect(manifest.version.length).toBeGreaterThan(0);
+  });
+
+  it('confirms native host readiness before treating a port as connected', () => {
+    const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
+    const nativeHost = fs.readFileSync(path.join(extensionRoot, 'chrome-native-host.js'), 'utf8');
+    const desktopNativeHost = fs.readFileSync(
+      path.join(
+        extensionRoot,
+        '..',
+        'desktop-app',
+        'api',
+        'src',
+        'services',
+        'core',
+        'browser',
+        'chrome-native-host.js'
+      ),
+      'utf8'
+    );
+
+    expect(nativeHost).toContain("sendMessage({ type: 'nativeHostReady', port });");
+    expect(desktopNativeHost).toContain("sendMessage({ type: 'nativeHostReady', port });");
+    expect(background).toContain("if (message?.type === 'nativeHostReady')");
+    expect(background).toContain(
+      'nativePortsByHostName.has(hostName) && readyNativeHostNames.has(hostName)'
+    );
+
+    const readyStart = background.indexOf('function markNativeHostReady');
+    const readyEnd = background.indexOf('function connectToNativeHostName', readyStart);
+    const readyLifecycle = background.slice(readyStart, readyEnd);
+    expect(readyLifecycle).toContain('nativeHostReconnectAttempts.set(nativeHostName, 0)');
+
+    const connectStart = background.indexOf('function connectToNativeHostName');
+    const connectEnd = background.indexOf('function connectToNativeHost()', connectStart);
+    const connectLifecycle = background.slice(connectStart, connectEnd);
+    const readyHandler = connectLifecycle.indexOf("if (message?.type === 'nativeHostReady')");
+    const markReady = connectLifecycle.indexOf('markNativeHostReady(nativeHostName)');
+    expect(markReady).toBeGreaterThan(-1);
+    expect(markReady).toBeLessThan(readyHandler);
+  });
+
+  it('emits a framed readiness message after the native host starts listening', async () => {
+    const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-native-host-test-'));
+    const child = spawn(process.execPath, [path.join(extensionRoot, 'chrome-native-host.js')], {
+      env: { ...process.env, AGLIT_USER_DATA_PATH: userDataPath },
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+
+    try {
+      const message = await new Promise((resolve, reject) => {
+        let output = Buffer.alloc(0);
+        const timeout = setTimeout(() => reject(new Error('Native host readiness timed out')), 5000);
+        child.stdout.on('data', chunk => {
+          output = Buffer.concat([output, chunk]);
+          if (output.length < 4) return;
+          const length = output.readUInt32LE(0);
+          if (output.length < length + 4) return;
+          clearTimeout(timeout);
+          resolve(JSON.parse(output.subarray(4, length + 4).toString('utf8')));
+        });
+        child.once('error', error => {
+          clearTimeout(timeout);
+          reject(error);
+        });
+      });
+
+      expect(message).toEqual({ type: 'nativeHostReady', port: expect.any(Number) });
+      expect(fs.readFileSync(path.join(userDataPath, 'logs', 'chrome-native-host.port'), 'utf8')).toBe(
+        String(message.port)
+      );
+    } finally {
+      if (child.exitCode === null) {
+        const exited = new Promise(resolve => child.once('exit', resolve));
+        child.kill('SIGTERM');
+        await exited;
+      }
+      fs.rmSync(userDataPath, { recursive: true, force: true });
+    }
   });
 });

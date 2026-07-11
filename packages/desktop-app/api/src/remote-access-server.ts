@@ -61,7 +61,6 @@ import {
   RemoteAccessService,
 } from './services/remote/remote-access-service';
 import { RemoteSessionService } from './services/remote/remote-session-service';
-import { RemoteDesktopWebRtcService } from './services/core/desktop/remote-desktop-webrtc-service';
 import { PushNotificationService } from './services/remote/push-notification-service';
 import { PausedToolService } from './services/agent/paused-tool-service';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver';
@@ -70,6 +69,10 @@ import {
   verifyRemoteWorkerIdentity,
 } from './utils/remote-worker-identity';
 import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from './routers/remote-access-public-auth';
+import {
+  createRemoteWorkerApiGate,
+  getVerifiedRemoteWorkerEmail,
+} from './routers/remote-worker-api-gate';
 import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
@@ -83,7 +86,6 @@ import {
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
 const LOOPBACK_SESSION_ASSETS_PROXY_PREFIX = '/session-assets-proxy';
-const LOOPBACK_HOST_WEBRTC_PROXY_PREFIX = '/remote-desktop-host';
 const DEVICE_LATEST_FRAME_AGENT_ID = ROOT_AGENT_ID;
 const DEVICE_LATEST_FRAME_SESSION_ID = 'device-latest-frame';
 const DEVICE_LATEST_FRAME_SEGMENTS = [
@@ -1911,8 +1913,41 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return { ok: true, remoteUserEmail };
   };
 
+  const requireVerifiedRemoteWorkerRequest = (
+    req: express.Request,
+    res: Response
+  ): { ok: true; remoteUserEmail: string } | { ok: false } => {
+    const remoteUserEmail = getVerifiedRemoteWorkerEmail(req);
+    if (remoteUserEmail) {
+      return { ok: true, remoteUserEmail };
+    }
+    return verifyIncomingRemoteWorkerRequest(req, res);
+  };
+
+  // The deterministic <deviceId>-api hostname is an internal transport target, but
+  // Cloudflare must expose it publicly so the signed public worker can reach the
+  // managed desktop. Never let that transport URL become an unauthenticated API
+  // surface. The minimal health endpoint remains public so alias recovery can
+  // probe it. Do not infer that a request is local from Host/x-forwarded-host:
+  // both are client-controlled on a public tunnel and would turn `Host: localhost`
+  // into an authentication bypass.
+  const requireRemoteWorkerIdentity = createRemoteWorkerApiGate(
+    verifyIncomingRemoteWorkerRequest
+  );
+
   // API Key authentication middleware for published agents
   const requireApiKey = async (req: any, res: Response, next: NextFunction) => {
+    // The consolidated remote-worker gate runs before this middleware for every
+    // canonical remote API route. A request that reached this point with its
+    // verified marker has already passed the deny-by-default cryptographic
+    // identity boundary. Do not send it through the legacy public API-key/resource
+    // resolver as well: that resolver is for unsigned public-agent requests and
+    // can block internal control calls (notably publisher orchestration) for tens
+    // of seconds before they ever reach the local supervisor.
+    if (getVerifiedRemoteWorkerEmail(req)) {
+      return next();
+    }
+
     const isChatsInitRequest =
       req.method === 'POST' &&
       typeof req.baseUrl === 'string' &&
@@ -2226,11 +2261,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
   };
-  // Expose the real chats router to the loopback-only host page first so WebRTC
-  // host polling/answering uses the same session store as the viewer routes.
   app.use('/chats', requireLoopbackHost, loopbackChatsRouter);
   app.use('/chats', requireLoopbackHost, proxyLoopbackChatsRoute);
   app.use('/workspaces', workspaceRouter);
+  // This prefix-level gate must be registered before every canonical remote API
+  // route. Route-local gates are insufficient because Express resolves earlier
+  // workspace/runtime mounts first.
+  app.use(REMOTE_ACCESS_API_PREFIX, requireRemoteWorkerIdentity);
   app.use(`${REMOTE_ACCESS_API_PREFIX}/workspaces`, workspaceRouter);
   app.get(
     `${REMOTE_ACCESS_API_PREFIX}/snapshots/:deviceId/:workspaceId/:kind`,
@@ -2241,160 +2278,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     `${REMOTE_ACCESS_API_PREFIX}/snapshots/:deviceId/:workspaceId/:kind`,
     requireApiKey,
     putRemoteSnapshot
-  );
-
-  const proxyLoopbackWorkspaceWebRtcRequest = async (
-    req: any,
-    res: any,
-    options?: {
-      method?: string;
-      body?: unknown;
-      extraQuery?: Record<string, string | null | undefined>;
-    }
-  ): Promise<void> => {
-    const context = resolveLoopbackHostRemoteContext(req);
-    if (!context) {
-      res.status(503).json({
-        error: 'remote_context_unavailable',
-        message:
-          'No authenticated workspace/device context is available for the local host page yet.',
-      });
-      return;
-    }
-
-    try {
-      const targetUrl = buildLoopbackWorkspaceProxyUrl(
-        context,
-        req.path.startsWith(LOOPBACK_HOST_WEBRTC_PROXY_PREFIX)
-          ? req.path.replace(LOOPBACK_HOST_WEBRTC_PROXY_PREFIX, REMOTE_ACCESS_API_PREFIX)
-          : req.path,
-        options?.extraQuery
-      );
-      const response = await fetch(targetUrl, {
-        method: options?.method ?? req.method,
-        headers: {
-          Accept: 'application/json',
-          ...(context.apiKey ? { 'x-api-key': context.apiKey } : {}),
-          ...(typeof req.headers?.cookie === 'string' && req.headers.cookie.trim().length > 0
-            ? { cookie: req.headers.cookie }
-            : {}),
-          ...(options?.body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        body: options?.body ? JSON.stringify(options.body) : undefined,
-      });
-
-      res.status(response.status);
-      response.headers.forEach((value, key) => {
-        const normalizedKey = key.toLowerCase();
-        if (
-          normalizedKey === 'transfer-encoding' ||
-          normalizedKey === 'content-encoding' ||
-          normalizedKey === 'content-length'
-        ) {
-          return;
-        }
-        res.setHeader(key, value);
-      });
-      const text = await response.text();
-      res.send(text);
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to proxy loopback WebRTC host request:', error);
-      res.status(502).json({
-        error: 'workspace_proxy_failed',
-        message: error instanceof Error ? error.message : 'Workspace proxy request failed',
-      });
-    }
-  };
-
-  app.get(
-    `${LOOPBACK_HOST_WEBRTC_PROXY_PREFIX}/chats/remote-desktop/webrtc/sessions`,
-    requireLoopbackHost,
-    async (req, res) => {
-      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
-        extraQuery: {
-          since:
-            typeof req.query?.since === 'string'
-              ? req.query.since
-              : Array.isArray(req.query?.since) && typeof req.query.since[0] === 'string'
-                ? req.query.since[0]
-                : '0',
-        },
-      });
-    }
-  );
-
-  app.get(
-    `${LOOPBACK_HOST_WEBRTC_PROXY_PREFIX}/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/events`,
-    requireLoopbackHost,
-    async (req, res) => {
-      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
-        extraQuery: {
-          agentId:
-            typeof req.query?.agentId === 'string'
-              ? req.query.agentId
-              : Array.isArray(req.query?.agentId) && typeof req.query.agentId[0] === 'string'
-                ? req.query.agentId[0]
-                : undefined,
-          role:
-            typeof req.query?.role === 'string'
-              ? req.query.role
-              : Array.isArray(req.query?.role) && typeof req.query.role[0] === 'string'
-                ? req.query.role[0]
-                : 'host',
-          since:
-            typeof req.query?.since === 'string'
-              ? req.query.since
-              : Array.isArray(req.query?.since) && typeof req.query.since[0] === 'string'
-                ? req.query.since[0]
-                : '0',
-        },
-      });
-    }
-  );
-
-  app.post(
-    `${LOOPBACK_HOST_WEBRTC_PROXY_PREFIX}/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/answer`,
-    requireLoopbackHost,
-    async (req, res) => {
-      const sdp =
-        typeof req.body?.sdp === 'string'
-          ? req.body.sdp.trim()
-          : typeof req.body === 'string'
-            ? req.body.trim()
-            : '';
-      if (!sdp) {
-        res.status(400).json({ error: 'Missing SDP answer' });
-        return;
-      }
-      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
-        method: 'POST',
-        body: {
-          sdp,
-          ...(typeof req.body?.agentId === 'string' ? { agentId: req.body.agentId } : {}),
-          from: 'host',
-        },
-      });
-    }
-  );
-
-  app.post(
-    `${LOOPBACK_HOST_WEBRTC_PROXY_PREFIX}/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/ice`,
-    requireLoopbackHost,
-    async (req, res) => {
-      const candidate = req.body?.candidate ?? null;
-      if (!candidate || typeof candidate !== 'object') {
-        res.status(400).json({ error: 'Missing ICE candidate' });
-        return;
-      }
-      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
-        method: 'POST',
-        body: {
-          ...(typeof req.body?.agentId === 'string' ? { agentId: req.body.agentId } : {}),
-          from: 'host',
-          candidate,
-        },
-      });
-    }
   );
 
   const proxyAgentRoutesToMainServer = async (req: any, res: any) => {
@@ -2418,7 +2301,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const querySuffix =
         originalQueryIndex !== -1 ? req.originalUrl.slice(originalQueryIndex) : '';
       const targetUrl = `${getMainServerUrl()}${targetPath}${querySuffix}`;
-      const verifiedRemoteWorkerRequest = verifyIncomingRemoteWorkerRequest(req, res);
+      const verifiedRemoteWorkerRequest = requireVerifiedRemoteWorkerRequest(req, res);
       if (!verifiedRemoteWorkerRequest.ok) {
         return;
       }
@@ -2668,6 +2551,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const payload: Record<string, unknown> = {
       status: 'ok',
       server: 'remote-access',
+      generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
       timestamp: new Date().toISOString(),
       runtime: {
         home: os.homedir(),
@@ -2742,18 +2626,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     const activeProviderInvocations = getDrainBlockingProviderInvocations();
-    const activeWebRtcSessions = (() => {
-      try {
-        return container.resolve(RemoteDesktopWebRtcService).listActiveSessions();
-      } catch (error) {
-        console.warn(
-          '[RemoteAccessServer] Failed to include WebRTC sessions in drain status:',
-          error
-        );
-        return [];
-      }
-    })();
-
     const activeProviderSessionIds = new Set<string>();
     const activeSessionIds = new Set<string>();
     activeProviderInvocations.forEach(invocation => {
@@ -2761,20 +2633,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       if (invocation.sessionId) activeProviderSessionIds.add(invocation.sessionId);
     });
     activeProviderSessionIds.forEach(sessionId => activeSessionIds.add(sessionId));
-    activeWebRtcSessions.forEach(session => {
-      activeSessionIds.add(session.sessionId);
-    });
-    const activeWebRtcSessionIds = activeWebRtcSessions.map(session => session.sessionId);
-
     return res.json({
       activeProviderInvocations: activeProviderInvocations.length,
       activeTerminalSessions: 0,
-      activeWebRtcSessions: activeWebRtcSessions.length,
+      activeWebRtcSessions: 0,
       activeRemoteSessions: 0,
       activeProviderSessionIds: [...activeProviderSessionIds],
       activeTerminalSessionIds: [],
       activeSessionIds: [...activeSessionIds],
-      activeWebRtcSessionIds,
+      activeWebRtcSessionIds: [],
       generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
       timestamp: new Date().toISOString(),
     });
@@ -3045,7 +2912,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
   const getMainServerUrl = () => `http://${getMainServerHost()}:${getMainServerPort()}`;
 
-  const remoteApiMiddlewares = [requireApiKey] as const;
+  const remoteApiMiddlewares = [requireRemoteWorkerIdentity, requireApiKey] as const;
 
   const proxyRequestToMainServer = async (
     req: any,
@@ -3059,7 +2926,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       ) {
         return rejectReferenceScopedAccess(res, 'non-package API routes');
       }
-      const verifiedRemoteWorkerRequest = verifyIncomingRemoteWorkerRequest(req, res);
+      const verifiedRemoteWorkerRequest = requireVerifiedRemoteWorkerRequest(req, res);
       if (!verifiedRemoteWorkerRequest.ok) {
         return;
       }
@@ -3248,6 +3115,42 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Expose local chat routes so workspace-scoped remote handlers can self-proxy
   // without depending on a separate main desktop API process.
   app.use('/chats', createChatsRouter());
+
+  app.post(
+    `${REMOTE_ACCESS_API_PREFIX}/system/remote-desktop/realtime/publisher/orchestrate`,
+    ...remoteApiMiddlewares,
+    async (req: any, res: any) => {
+      const verifiedRemoteWorkerRequest = requireVerifiedRemoteWorkerRequest(req, res);
+      if (!verifiedRemoteWorkerRequest.ok) {
+        return;
+      }
+      const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '', 10);
+      if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
+        res.status(503).json({
+          success: false,
+          error: 'Persistent publisher supervisor unavailable',
+        });
+        return;
+      }
+      try {
+        const response = await fetch(
+          `http://${process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1'}:${supervisorPort}/__aglit/deploy/publisher/orchestrate`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(req.body),
+          }
+        );
+        const payload = await response.json().catch(() => ({}));
+        res.status(response.status).json(payload);
+      } catch (error) {
+        res.status(503).json({
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  );
 
   // Proxy API requests needed by remote chat UI back to the main desktop API
   app.use('/api', async (req: any, res: any) => {

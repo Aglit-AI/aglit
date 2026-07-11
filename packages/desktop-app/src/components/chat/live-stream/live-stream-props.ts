@@ -82,6 +82,8 @@ export interface LiveStreamWindowBaseProps {
   attachmentSessionId?: string;
   /** Chat/session ID to use for WebRTC signaling when the stream belongs to a synthetic session */
   signalingSessionId?: string;
+  /** Keep frame proof visible without starting WebRTC until a durable signaling session exists */
+  deferWebRtc?: boolean;
   /** Shrink preview width to match the rendered content when true */
   fitPreviewToContent?: boolean;
   /** Browser profile ID associated with this stream (if available) */

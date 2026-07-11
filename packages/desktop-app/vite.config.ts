@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { callLocalSdkIpc } from '@aglit-ai/sdk/dist/ipc-client';
+import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import react from '@vitejs/plugin-react-swc';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -11,12 +11,10 @@ const reactPath = path.resolve(__dirname, '../../node_modules/react');
 const reactDomPath = path.resolve(__dirname, '../../node_modules/react-dom');
 const monorepoNodeModulesPath = path.resolve(__dirname, '../../node_modules');
 const highlightJsPath = path.resolve(monorepoNodeModulesPath, 'highlight.js');
-const micromarkUtilSymbolDir = path.resolve(monorepoNodeModulesPath, 'micromark-util-symbol/lib');
-const micromarkUtilSymbolPath = path.resolve(micromarkUtilSymbolDir, 'default.js');
-const micromarkUtilSymbolCodesPath = path.resolve(micromarkUtilSymbolDir, 'codes.js');
-const micromarkUtilSymbolConstantsPath = path.resolve(micromarkUtilSymbolDir, 'constants.js');
-const micromarkUtilSymbolTypesPath = path.resolve(micromarkUtilSymbolDir, 'types.js');
-const micromarkUtilSymbolValuesPath = path.resolve(micromarkUtilSymbolDir, 'values.js');
+const micromarkUtilSymbolPath = path.resolve(
+  monorepoNodeModulesPath,
+  'micromark-util-symbol/lib/default.js'
+);
 
 const parsePositiveInteger = (value: string | undefined): number | undefined => {
   const parsed = Number.parseInt(String(value || '').trim(), 10);
@@ -397,10 +395,10 @@ export default defineConfig(async ({ mode, command }) => {
         // Workspace uses hoisted node_modules; pin these to root to avoid false missing-path errors.
         'highlight.js': highlightJsPath,
         'micromark-util-symbol$': micromarkUtilSymbolPath,
-        'micromark-util-symbol/codes.js': micromarkUtilSymbolCodesPath,
-        'micromark-util-symbol/constants.js': micromarkUtilSymbolConstantsPath,
-        'micromark-util-symbol/types.js': micromarkUtilSymbolTypesPath,
-        'micromark-util-symbol/values.js': micromarkUtilSymbolValuesPath,
+        'micromark-util-symbol/codes.js': micromarkUtilSymbolPath,
+        'micromark-util-symbol/constants.js': micromarkUtilSymbolPath,
+        'micromark-util-symbol/types.js': micromarkUtilSymbolPath,
+        'micromark-util-symbol/values.js': micromarkUtilSymbolPath,
         // Workspace packages - resolve to source for HMR
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
         '@aglit-ai/public-api-client/browser-remote-session-client': path.resolve(

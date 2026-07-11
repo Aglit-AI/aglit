@@ -283,18 +283,8 @@ export default function App(props: AppProps = {}) {
 function RemoteScopedApp() {
   const { t } = useTypedTranslation();
   const remote = useRemoteAppBootstrap();
-  const isNoRemoteWorkspacesError =
-    remote.status === 'error' &&
-    typeof remote.error === 'string' &&
-    remote.error.includes('No remote workspaces are available');
-  const shouldRenderShellWithErrorDialog =
-    remote.status === 'error' &&
-    typeof remote.error === 'string' &&
-    remote.error.includes('No remote devices are available');
   const shouldRenderShellForUnavailableDevice =
     remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
-  const shouldRenderShellWhileBooting =
-    remote.status === 'booting' || (remote.status === 'needs_email' && !remote.showLoginDialog);
   const shouldRedirectBrowserHostedRemoteLogin =
     !isElectronDesktopContext() &&
     typeof window !== 'undefined' &&
@@ -311,28 +301,6 @@ function RemoteScopedApp() {
 
   if (remote.status === 'needs_2fa') {
     return <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />;
-  }
-
-  if (isNoRemoteWorkspacesError) {
-    return (
-      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
-        <AppShell remoteScoped={true} />
-      </div>
-    );
-  }
-
-  if (shouldRenderShellWithErrorDialog) {
-    return (
-      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
-        <AppShell remoteScoped={true} />
-        <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-white/78 p-4 backdrop-blur-[6px]">
-          <div className="pointer-events-auto max-w-md rounded-xl border border-neutral-200 bg-white/88 p-6 text-neutral-950 shadow-2xl">
-            <h2 className="text-lg font-semibold">Anywhere Access</h2>
-            <p className="mt-2 text-sm text-neutral-600">{remote.error}</p>
-          </div>
-        </div>
-      </div>
-    );
   }
 
   if (remote.status === 'error') {
@@ -355,7 +323,7 @@ function RemoteScopedApp() {
     );
   }
 
-  if (remote.status !== 'authenticated' && !shouldRenderShellWhileBooting) {
+  if (remote.status !== 'authenticated') {
     return (
       <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
         {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
@@ -384,7 +352,7 @@ function RemoteScopedApp() {
     );
   }
 
-  if (shouldRenderShellForUnavailableDevice || shouldRenderShellWhileBooting) {
+  if (shouldRenderShellForUnavailableDevice) {
     return (
       <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
         <AppShell remoteScoped={true} />
