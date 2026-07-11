@@ -106,8 +106,8 @@ const resolvePort = (...candidates) => {
   return null;
 };
 
-const DEV_SERVER_PORT = resolvePort(process.env.SERVER_PORT, process.env.PORT, '49217');
-const DEV_REMOTE_ACCESS_PORT = resolvePort(process.env.REMOTE_ACCESS_SERVER_PORT, '49218');
+const DEV_SERVER_PORT = resolvePort(process.env.SERVER_PORT, process.env.PORT, '55217');
+const DEV_REMOTE_ACCESS_PORT = resolvePort(process.env.REMOTE_ACCESS_SERVER_PORT, '55218');
 const DEV_REMOTE_CHAT_PORT = resolvePort(process.env.REMOTE_CHAT_PORT, '49219');
 const DEV_DESKTOP_UI_PORT = resolvePort(process.env.VITE_DESKTOP_APP_PORT, '5174');
 const DEV_WEB_UI_PORT = resolvePort(process.env.VITE_WEB_APP_PORT, '5173');
@@ -319,7 +319,7 @@ function watchChromeExtensionChanges() {
     return null;
   }
 
-  const ensureUrl = `http://localhost:${DEV_SERVER_PORT || 49217}/system/chrome-extension-ensure`;
+  const ensureUrl = `http://localhost:${DEV_SERVER_PORT || 55217}/system/chrome-extension-ensure`;
   let debounceTimer = null;
   let inFlight = false;
 

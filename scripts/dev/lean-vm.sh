@@ -396,7 +396,7 @@ prioritize_managed_runtime() {
 
 check_dev_health() {
   printf '\n== Dev endpoint health ==\n'
-  for port in 49117 49118 49217 49218 8081; do
+  for port in 49117 49118 55217 55218 8081; do
     if curl -fsS --max-time 4 "http://localhost:${port}/health" >/dev/null 2>&1; then
       printf 'localhost:%s/health OK\n' "$port"
     elif [ "$port" = "8081" ] && curl -fsS --max-time 4 "http://localhost:${port}/status" >/dev/null 2>&1; then

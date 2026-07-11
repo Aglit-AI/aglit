@@ -76,8 +76,8 @@ const devPorts = Array.from(
       resolvePort(process.env.VITE_DESKTOP_APP_PORT, 5174),
       resolvePort(process.env.VITE_WEB_APP_PORT, 5173),
       6173, // legacy web dev port
-      resolvePort(process.env.SERVER_PORT, process.env.PORT, 49217),
-      resolvePort(process.env.REMOTE_ACCESS_SERVER_PORT, 49218),
+      resolvePort(process.env.SERVER_PORT, process.env.PORT, 55217),
+      resolvePort(process.env.REMOTE_ACCESS_SERVER_PORT, 55218),
       resolvePort(process.env.REMOTE_CHAT_PORT, 49219),
       8787,
       8788,

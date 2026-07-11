@@ -67,6 +67,8 @@ test('does not clean dev commands that did not opt in, including dev:all and mob
 
 test('only normal dev opts into cleanup and explicit mobile startup keeps simulator intent', () => {
   assert.match(scripts.dev, /AGLIT_DEV_LEAN_VM_PREFLIGHT=1/);
+  assert.match(scripts.dev, /AGLIT_DEV_WITH_WEB=1/);
+  assert.match(scripts['dev:lean'], /AGLIT_DEV_WITH_WEB=0/);
   assert.doesNotMatch(scripts['dev:all'], /AGLIT_DEV_LEAN_VM_PREFLIGHT/);
   assert.doesNotMatch(scripts['dev:mobile-sim'], /AGLIT_DEV_LEAN_VM_PREFLIGHT/);
   assert.match(scripts['dev:all'], /AGLIT_DEV_WITH_MOBILE=1/);
@@ -110,4 +112,12 @@ test('managed VM detection requires the canonical boolean setting', () => {
       false
     );
   });
+});
+
+test('shared dev ports do not overlap the managed generation pool', () => {
+  const tmuxScript = fs.readFileSync(path.join(__dirname, 'dev-tmux.sh'), 'utf8');
+  assert.match(tmuxScript, /SERVER_PORT="\$\{SERVER_PORT:-55217\}"/);
+  assert.match(tmuxScript, /REMOTE_ACCESS_SERVER_PORT="\$\{REMOTE_ACCESS_SERVER_PORT:-55218\}"/);
+  assert.match(tmuxScript, /Replacing stale tmux dev session/);
+  assert.match(tmuxScript, /lsof -tiTCP:"\$SERVER_PORT"/);
 });

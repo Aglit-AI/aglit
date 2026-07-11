@@ -12,13 +12,17 @@ set -e
 SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export TERM="${TERM:-xterm-256color}"
-export SERVER_PORT="${SERVER_PORT:-49217}"
-export REMOTE_ACCESS_SERVER_PORT="${REMOTE_ACCESS_SERVER_PORT:-49218}"
-export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-49219}"
-export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-49220}"
-export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-49221}"
+# Keep local dev outside the managed runtime generation pool (49217 + n*20).
+# Packaged managed Aglit intentionally stays alive on dev VMs, so sharing that
+# pool makes a dev restart nondeterministically collide with the active/draining
+# production generation.
+export SERVER_PORT="${SERVER_PORT:-55217}"
+export REMOTE_ACCESS_SERVER_PORT="${REMOTE_ACCESS_SERVER_PORT:-55218}"
+export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-55219}"
+export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-55220}"
+export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-55221}"
 export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-49280}"
-export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-49218}"
+export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-55218}"
 export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-0}"
 export AGLIT_DEV_WITH_PUBLIC_API="${AGLIT_DEV_WITH_PUBLIC_API:-0}"
 export AGLIT_DEV_WITH_MOBILE="${AGLIT_DEV_WITH_MOBILE:-0}"
@@ -164,10 +168,13 @@ mkdir -p "$LOG_DIR"
 if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
   if [[ "${AGLIT_DEV_RESTART:-0}" == "1" ]]; then
     tmux kill-session -t "$SESSION_NAME" 2>/dev/null || true
-  else
-    echo "Reusing existing tmux dev session: $SESSION_NAME"
+  elif lsof -tiTCP:"$SERVER_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "Reusing healthy tmux dev session: $SESSION_NAME (desktop listener on $SERVER_PORT)"
     echo "Attach with: tmux attach -t $SESSION_NAME"
     exit 0
+  else
+    echo "Replacing stale tmux dev session: $SESSION_NAME has no desktop listener on $SERVER_PORT"
+    tmux kill-session -t "$SESSION_NAME" 2>/dev/null || true
   fi
 fi
 
@@ -183,10 +190,10 @@ pkill -9 -f "@aglit-ai/sdk.*watch" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/sdk run dev" 2>/dev/null || true
 
 # Kill stale listeners on expected dev ports
-kill_listening_port 49217
-kill_listening_port 49218
-kill_listening_port 49219
-kill_listening_port 49221
+kill_listening_port "$SERVER_PORT"
+kill_listening_port "$REMOTE_ACCESS_SERVER_PORT"
+kill_listening_port "$REMOTE_CHAT_PORT"
+kill_listening_port "$ELECTRON_BRIDGE_PORT"
 kill_listening_port 49280
 
 cleanup_opt_out_services
