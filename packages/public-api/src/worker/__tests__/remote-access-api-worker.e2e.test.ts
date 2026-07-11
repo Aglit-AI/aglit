@@ -119,6 +119,67 @@ const createApp = () => {
   return app;
 };
 
+describe('encrypted notification attachment capability', () => {
+  it('proxies the exact token-gated route without requiring user auth or exposing metadata', async () => {
+    const app = createApp();
+    const env = createProdEnv();
+    const originalFetch = globalThis.fetch;
+    const upstreamFetch = jest.fn(async (request: RequestInfo | URL) => {
+      const requestUrl = new URL(request instanceof Request ? request.url : String(request));
+      expect(requestUrl.origin).toBe('https://6274c588cc041450-api.aglit.ai');
+      expect(requestUrl.pathname).toBe(
+        '/remote-access/api/notification-assets/asset_capability_1'
+      );
+      expect(requestUrl.searchParams.get('token')).toBe('opaque-token-at-least-twenty-four');
+      expect(requestUrl.searchParams.get('workspaceId')).toBe('workspace-1');
+      return new Response(JSON.stringify({ _aglitEncryptedBlob: true, envelope: {} }), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Aglit-Encrypted-Blob': '1',
+        },
+      });
+    });
+    globalThis.fetch = upstreamFetch as typeof fetch;
+    try {
+      const response = await app.request(
+        '/remote-access/api/notification-assets/asset_capability_1?token=opaque-token-at-least-twenty-four&deviceId=6274c588cc041450&workspaceId=workspace-1',
+        {},
+        env
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get('x-aglit-encrypted-blob')).toBe('1');
+      expect(await response.json()).toEqual({ _aglitEncryptedBlob: true, envelope: {} });
+      expect(upstreamFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('rejects a missing capability token before resolving or contacting a device', async () => {
+    const app = createApp();
+    const env = createProdEnv();
+    const originalFetch = globalThis.fetch;
+    const upstreamFetch = jest.fn();
+    globalThis.fetch = upstreamFetch as typeof fetch;
+    try {
+      const response = await app.request(
+        '/remote-access/api/notification-assets/asset_capability_1?deviceId=6274c588cc041450&workspaceId=workspace-1',
+        {},
+        env
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: 'bad_request',
+        message: 'assetId, token, and deviceId are required',
+      });
+      expect(upstreamFetch).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 const seedSharedWorkspaceDevice = async (
   env: ReturnType<typeof createEnv>,
   options: { deviceId?: string; tunnelUrl?: string; ownerUserId?: string } = {}
