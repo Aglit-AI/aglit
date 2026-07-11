@@ -77,6 +77,12 @@ $defs:
       provider:
         type: string
         description: Provider override.
+      chatModel:
+        type: string
+        description: Chat model override for this invocation.
+      chat_model:
+        type: string
+        description: Chat model override for this invocation.
       reasoning_effort:
         type: string
         enum:

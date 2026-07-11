@@ -46,10 +46,10 @@ import { type TaskPriority, getTaskPriority } from './taskMetadata';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
-  getTaskParentId,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
 } from './taskStatus';
+import { sanitizeTaskPresentationText } from './taskPresentation';
 
 type TaskBoardPanelProps = {
   issuePrefix?: string;
@@ -601,6 +601,11 @@ const getTaskCardPreviewParts = (
     }
   }
 
+  description = sanitizeTaskPresentationText(description);
+  agentUpdate = sanitizeTaskPresentationText(agentUpdate);
+  if (description && agentUpdate.toLowerCase() === description.toLowerCase()) {
+    agentUpdate = '';
+  }
   return { description, agentUpdate, latestKind, latestIsReasoning };
 };
 
@@ -608,7 +613,7 @@ const getTaskCardTitle = (
   summary: P1ChatConversationSummary,
   previewParts: TaskCardPreviewParts
 ): string => {
-  const title = summary.title?.trim();
+  const title = sanitizeTaskPresentationText(summary.title);
   if (title && !isGenericChatTaskText(title)) {
     return title;
   }
@@ -837,16 +842,6 @@ export const buildTaskIssueKeyMap = (
       getSummaryTicketId(summary) ?? `${issuePrefix}-${index + 1}`,
     ])
   );
-};
-
-const formatTaskReference = (
-  taskId: string | null,
-  issueKeyBySummaryId: Map<string, string>
-): string | null => {
-  if (!taskId) {
-    return null;
-  }
-  return issueKeyBySummaryId.get(taskId) ?? taskId;
 };
 
 const formatTaskReferences = (
@@ -1514,10 +1509,6 @@ export function TaskBoardPanel({
                       column.id === 'blocked' ? getPendingApprovalId(summary) : null;
                     const previewFrameSrc = getPreviewFrameSrc(summary, conversation);
                     const issueKey = issueKeyBySummaryId.get(summary.id) ?? `${issuePrefix}-?`;
-                    const parentTaskId = formatTaskReference(
-                      getTaskParentId(summary),
-                      issueKeyBySummaryId
-                    );
                     const blockedByTaskIds = formatTaskReferences(
                       getTaskDependencyIds(summary),
                       issueKeyBySummaryId
@@ -1562,11 +1553,6 @@ export function TaskBoardPanel({
                           </span>
                           <span>{formatRelativeActivity(summary)}</span>
                         </div>
-                        {parentTaskId ? (
-                          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-                            Parent {parentTaskId}
-                          </div>
-                        ) : null}
                         <div className="flex min-w-0 items-center gap-2">
                           <div className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-950">
                             {displayTitle}
@@ -1590,6 +1576,19 @@ export function TaskBoardPanel({
                               )}
                             </button>
                           ) : null}
+                          <button
+                            type="button"
+                            onClick={event => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              onTaskClick?.(summary);
+                            }}
+                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-500 transition hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-800"
+                            aria-label={`Task details for ${displayTitle}`}
+                            title="Task details"
+                          >
+                            <Settings2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                         {triggerTags.length > 0 ? (
                           <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1663,7 +1662,7 @@ export function TaskBoardPanel({
                             </div>
                           </div>
                         ) : null}
-                        <div className="mt-3 flex items-center justify-between gap-2 text-[11px] font-medium text-neutral-400">
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-medium text-neutral-400">
                           <span className="flex min-w-0 items-center gap-2">
                             {todoProgress ? (
                               <span
@@ -1686,10 +1685,15 @@ export function TaskBoardPanel({
                               <span className="truncate">Requested by {requesterEmail}</span>
                             ) : null}
                           </span>
-                          <span className="shrink-0">
-                            {lastAgentUpdateLabel === 'No agent update'
-                              ? lastAgentUpdateLabel
-                              : `Updated ${lastAgentUpdateLabel}`}
+                          <span className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-1 text-right leading-4">
+                            {lastAgentUpdateLabel === 'No agent update' ? (
+                              lastAgentUpdateLabel
+                            ) : (
+                              <>
+                                <span>Updated</span>
+                                <span>{lastAgentUpdateLabel}</span>
+                              </>
+                            )}
                           </span>
                         </div>
                       </button>

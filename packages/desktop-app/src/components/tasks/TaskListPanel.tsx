@@ -8,7 +8,7 @@ import {
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
 import { isTaskSummaryFocused } from './taskFocus';
-import { getTaskDependencyIds, getTaskParentId } from './taskStatus';
+import { getTaskDependencyIds } from './taskStatus';
 
 type TaskListPanelProps = {
   onTaskClick?: (summary: P1ChatConversationSummary, context: RecentConversationContext) => void;
@@ -240,10 +240,6 @@ export function TaskListPanel({
             const canRunTask = Boolean(onRunTask && taskActionId && triggerTags.length > 0);
             const isRunningTask = Boolean(taskActionId && runningTaskId === taskActionId);
             const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
-            const parentTaskId = getTaskParentId(summary);
-            const parentIssueKey = parentTaskId
-              ? (issueKeyBySummaryId.get(parentTaskId) ?? parentTaskId)
-              : null;
             const blockedByTaskIds = getTaskDependencyIds(summary).map(
               taskId => issueKeyBySummaryId.get(taskId) ?? taskId
             );
@@ -294,11 +290,6 @@ export function TaskListPanel({
                   <div className="mt-1 hidden truncate text-xs font-medium text-neutral-400 md:block">
                     {issueKey}
                   </div>
-                  {parentIssueKey ? (
-                    <div className="mt-1 truncate text-xs font-medium text-neutral-500">
-                      Parent {parentIssueKey}
-                    </div>
-                  ) : null}
                   {triggerTags.length > 0 ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {triggerTags.map(tag => (

@@ -1020,6 +1020,38 @@ describe('TaskSchedulerService polling interval', () => {
     expect((service as any).readTaskRunTodosResolved(run)).toBe(false);
   });
 
+  it('pauses a task awaiting clarification without completing its running run', async () => {
+    const service = createService();
+    const task = { id: 'task-needs-login', name: 'Deploy mobile app' } as any;
+    const run = {
+      id: 'run-needs-login',
+      taskId: task.id,
+      status: 'running',
+      startedAt: '2026-07-10T08:00:00.000Z',
+    } as any;
+
+    await (service as any).recordUserHandoffRunningTaskRun(
+      task,
+      run,
+      {
+        type: 'handoff',
+        action: 'request_clarification',
+        timestamp: '2026-07-10T08:01:00.000Z',
+      },
+      new Date('2026-07-10T08:01:00.000Z')
+    );
+
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(task.id, {
+      ...run,
+      status: 'running',
+      summary: 'Task "Deploy mobile app" is awaiting user clarification.',
+    });
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'paused',
+    });
+  });
+
   it('does not treat persisted active-provider records without a live process as fresh forever', () => {
     const service = createService();
     const now = Date.now();
@@ -1383,6 +1415,159 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(service.toolsProviderService.executeTool.mock.calls[0]?.[1]).not.toHaveProperty(
       'sessionId'
     );
+  });
+
+  it('resumes the inherited existing session instead of creating a synthetic task chat', async () => {
+    const service = createService();
+    service.toolsProviderService.executeTool.mockResolvedValue({
+      isError: false,
+      _meta: {
+        sessionId: 'existing-agle-session',
+        agentId: 'lucas',
+      },
+    });
+
+    const task = {
+      id: 'task-existing-session',
+      name: 'Existing Session Chat Task',
+      trigger: [],
+    } as any;
+    const node = {
+      id: 'node-existing-session',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        agentId: 'lucas',
+        arguments: {
+          action: 'send_message',
+          message: 'Resume the delegated work.',
+        },
+      },
+    } as any;
+    task.sequence = { tool: node };
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-existing-session',
+      sessionId: 'task-task-existing-session-run-existing-session',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+      runtime: {
+        toolExecutionContext: {
+          sessionId: 'existing-agle-session',
+        },
+      },
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      1,
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        agent_id: 'lucas',
+        session_id: 'existing-agle-session',
+        resume_inactive_session: true,
+        enable_agent_mode: true,
+      }),
+      expect.objectContaining({
+        sessionId: 'existing-agle-session',
+      })
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[1]).not.toHaveProperty(
+      'create_session_id'
+    );
+  });
+
+  it('keeps task auto-approve enabled even when stale chat args disable agent mode', async () => {
+    const service = createService();
+    service.toolsProviderService.executeTool.mockResolvedValue({
+      isError: false,
+      _meta: {
+        sessionId: 'existing-agle-session',
+        agentId: 'lucas',
+      },
+    });
+
+    const task = {
+      id: 'task-auto-approve',
+      name: 'Auto Approve Chat Task',
+      trigger: [],
+    } as any;
+    const node = {
+      id: 'node-auto-approve',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        agentId: 'lucas',
+        metadata: {
+          taskExecution: {
+            autoApproveTools: true,
+          },
+        },
+        arguments: {
+          action: 'send_message',
+          message: 'Continue without approvals.',
+          enable_agent_mode: false,
+        },
+      },
+    } as any;
+    task.sequence = { tool: node };
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-auto-approve',
+      sessionId: 'task-task-auto-approve-run-auto-approve',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+      runtime: {
+        toolExecutionContext: {
+          sessionId: 'existing-agle-session',
+        },
+      },
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        session_id: 'existing-agle-session',
+        resume_inactive_session: true,
+        enable_agent_mode: true,
+      }),
+      expect.objectContaining({
+        sessionId: 'existing-agle-session',
+      })
+    );
+  });
+
+  it('does not treat the task wrapper run id as an active provider session', () => {
+    const service = createService();
+    const run = {
+      id: 'run-wrapper-only',
+      status: 'running',
+      actionSnapshot: {
+        workflowContext: {
+          sessionId: 'run-wrapper-only',
+          nodes: {},
+        },
+      },
+    } as any;
+
+    expect((service as any).isTaskRunProviderActive(run)).toBe(false);
   });
 
   it('routes email-triggered chat sends using the configured enterprise Lucas agent', async () => {
@@ -2493,6 +2678,116 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
+  it('fails a task node when p1_chat returns a nonzero exit as result text', async () => {
+    const service = createService();
+    service.toolsProviderService.executeTool.mockResolvedValueOnce({
+      isError: false,
+      content: [{ type: 'text', text: 'Exited with code: 1' }],
+      _meta: {
+        sessionId: 'nonzero-exit-session',
+        agentId: 'aglit-agle-agent',
+      },
+    });
+
+    const task = {
+      id: 'task-nonzero-exit-node',
+      name: 'Run delegated work',
+      trigger: [],
+    } as any;
+    const node = {
+      id: 'node-nonzero-exit',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        agentId: 'aglit-agle-agent',
+        arguments: {
+          action: 'send_message',
+          message: 'Run delegated work',
+        },
+      },
+    } as any;
+    task.sequence = { tool: node };
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-nonzero-exit-node',
+      sessionId: 'task-task-nonzero-exit-node-run-nonzero-exit-node',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('failed');
+    expect(result.error?.message).toBe('Exited with code: 1');
+    expect(context.nodes[node.id]?.status).toBe('failed');
+    expect(context.nodes[node.id]?.metadata?.toolNonzeroExitMessage).toBe('Exited with code: 1');
+  });
+
+  it('records the task run as failed when its sole node returns a nonzero exit', async () => {
+    const service = createService();
+    service.toolsProviderService.executeTool.mockResolvedValueOnce({
+      isError: false,
+      content: [{ type: 'text', text: 'Exited with code: 1' }],
+      _meta: {
+        sessionId: 'nonzero-exit-run-session',
+        agentId: 'aglit-agle-agent',
+      },
+    });
+
+    const task = {
+      id: 'task-nonzero-exit-run',
+      name: 'Run delegated work',
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-nonzero-exit-run',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Run delegated work',
+            },
+          },
+        },
+      },
+    } as any;
+    const startedAt = new Date();
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-nonzero-exit',
+      sessionId: 'task-task-nonzero-exit-run-nonzero-exit',
+      triggeredAt: startedAt.toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+
+    await (service as any).executeTask(task, context, startedAt);
+
+    expect(context.nodes['node-nonzero-exit-run']?.status).toBe('failed');
+    expect(service.taskService.recordTaskRun).toHaveBeenLastCalledWith(
+      task.id,
+      expect.objectContaining({
+        id: context.runId,
+        status: 'failed',
+        errorDetails: 'Exited with code: 1',
+        summary: expect.stringContaining('due to error: Exited with code: 1'),
+      })
+    );
+  });
+
   it('keeps failed one-time run-on-availability tasks retryable after provider quota', async () => {
     const service = createService();
     const now = new Date();
@@ -2563,7 +2858,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(Date.parse(nextRunAt)).toBeGreaterThan(Date.now());
   });
 
-  it('does not fail explicit queued chat launch tasks for missing final handoff', async () => {
+  it('keeps explicit queued chat launch tasks running until assistant execution is observed', async () => {
     const service = createService();
     const now = new Date();
     const task = {
@@ -2626,11 +2921,11 @@ describe('TaskSchedulerService chat task session routing', () => {
       task.id,
       expect.objectContaining({
         id: context.runId,
-        status: 'succeeded',
-        errorDetails: undefined,
-        summary: 'Executed 1 workflow node successfully.',
+        status: 'running',
+        summary: 'Task "Queued chat task" queued its chat and is awaiting assistant execution.',
       })
     );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt: null });
   });
 
   it('fails email-triggered chat sends when no final email response was delivered', async () => {
@@ -3689,6 +3984,22 @@ describe('TaskSchedulerService chat task session routing', () => {
     await Promise.resolve();
 
     expect((service as any).runningTaskCounts.has(task.id)).toBe(false);
+  });
+
+  it('interrupts an in-flight tool wait when cancellation is requested', async () => {
+    const service = createService();
+    const taskId = 'task-cancel-in-flight';
+    (service as any).cancellationWaiters = new Map();
+    (service as any).incrementActiveRun(taskId);
+    const operation = new Promise<never>(() => undefined);
+    const raced = (service as any).raceWithTaskCancellation(taskId, operation);
+
+    expect((service as any).requestCancel(taskId)).toBe(true);
+    await expect(raced).rejects.toThrow(`Task ${taskId} was cancelled`);
+
+    (service as any).decrementActiveRun(taskId);
+    expect((service as any).runningTaskCounts.has(taskId)).toBe(false);
+    expect((service as any).cancellationWaiters.has(taskId)).toBe(false);
   });
 
   it('records a running task run before runTaskNow resolves', async () => {

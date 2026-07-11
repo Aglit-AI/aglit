@@ -918,6 +918,50 @@ function collectToolResultText(value: unknown, output: string[] = []): string[] 
   return output;
 }
 
+function getNonzeroToolExitMessage(result: unknown): string | null {
+  const pending = [result];
+  const visited = new Set<object>();
+
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (!value || typeof value !== 'object' || visited.has(value)) {
+      continue;
+    }
+    visited.add(value);
+
+    if (Array.isArray(value)) {
+      pending.push(...value);
+      continue;
+    }
+
+    const record = value as Record<string, unknown>;
+    const rawExitCode = record.exitCode ?? record.exit_code;
+    const exitCode =
+      typeof rawExitCode === 'number'
+        ? rawExitCode
+        : typeof rawExitCode === 'string' && rawExitCode.trim() !== ''
+          ? Number(rawExitCode)
+          : Number.NaN;
+    if (Number.isFinite(exitCode) && exitCode !== 0) {
+      return `Exited with code: ${exitCode}`;
+    }
+
+    pending.push(...Object.values(record));
+  }
+
+  for (const text of collectToolResultText(result)) {
+    const match = text.match(/(?:^|\r?\n)\s*Exited with code:\s*(-?\d+)\s*(?:\r?\n|$)/i);
+    if (match) {
+      const exitCode = Number(match[1]);
+      if (Number.isFinite(exitCode) && exitCode !== 0) {
+        return `Exited with code: ${exitCode}`;
+      }
+    }
+  }
+
+  return null;
+}
+
 function getProviderLimitMessage(result: unknown): string | null {
   const text = collectToolResultText(result).join('\n').toLowerCase();
   if (!text) {
@@ -1129,6 +1173,7 @@ export class TaskSchedulerService {
   private readonly runningTaskKeyCounts = new Map<string, number>();
   private readonly runningTaskStartedAt = new Map<string, number>();
   private readonly cancelRequested = new Set<string>();
+  private readonly cancellationWaiters = new Map<string, Set<() => void>>();
   private readonly inFlightEmailMessageIds = new Set<string>();
 
   constructor(
@@ -1718,7 +1763,42 @@ export class TaskSchedulerService {
       return false;
     }
     this.cancelRequested.add(taskId);
+    for (const cancel of this.cancellationWaiters?.get(taskId) ?? []) {
+      cancel();
+    }
     return true;
+  }
+
+  private raceWithTaskCancellation<T>(taskId: string, operation: Promise<T>): Promise<T> {
+    this.ensureNotCancelled(taskId);
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const cancellationWaiters = this.cancellationWaiters ?? new Map<string, Set<() => void>>();
+      const waiters = cancellationWaiters.get(taskId) ?? new Set<() => void>();
+      const cleanup = () => {
+        waiters.delete(cancel);
+        if (waiters.size === 0) {
+          cancellationWaiters.delete(taskId);
+        }
+      };
+      const finish = (callback: () => void) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        callback();
+      };
+      const cancel = () =>
+        finish(() => reject(new TaskCancelledError(taskId)));
+      waiters.add(cancel);
+      cancellationWaiters.set(taskId, waiters);
+      operation.then(
+        value => finish(() => resolve(value)),
+        error => finish(() => reject(error))
+      );
+      if (this.cancelRequested.has(taskId)) {
+        cancel();
+      }
+    });
   }
 
   private getTaskSingleFlightKey(taskId: string): string {
@@ -2776,7 +2856,10 @@ export class TaskSchedulerService {
     task: Task,
     currentFailure?: TaskRunDetail
   ): Promise<{ hold: boolean; reason?: string }> {
-    if (currentFailure && this.isProviderLimitFailure(currentFailure)) {
+    const timeTrigger = getTimeTrigger(task.trigger);
+    const shouldRetryFailedOnceTask =
+      timeTrigger?.frequency === 'once' && timeTrigger.runOnNextAvailability === true;
+    if (currentFailure && this.isProviderLimitFailure(currentFailure) && !shouldRetryFailedOnceTask) {
       return { hold: true, reason: 'provider_limit' };
     }
 
@@ -3061,7 +3144,7 @@ export class TaskSchedulerService {
     if (!run) {
       return false;
     }
-    const candidateIds = new Set(this.getTaskRunSessionIds(run));
+    const candidateIds = new Set(this.getTaskRunProviderSessionIds(run));
     if (candidateIds.size === 0) {
       return false;
     }
@@ -3085,7 +3168,7 @@ export class TaskSchedulerService {
     run: TaskRunDetail,
     now: Date
   ): Promise<Date> {
-    const retryAt = now;
+    const retryAt = new Date(now.getTime() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS);
     const failedRun: TaskRunDetail = {
       ...run,
       status: 'failed',
@@ -3117,6 +3200,19 @@ export class TaskSchedulerService {
         : undefined;
     const nodeSessionId = this.getTaskRunNodeSessionId(run);
     const candidates = [run.id, chatSessionId, workflowContext?.sessionId, nodeSessionId].filter(
+      (value): value is string => typeof value === 'string' && value.trim().length > 0
+    );
+    return Array.from(new Set(candidates.map(value => value.trim())));
+  }
+
+  private getTaskRunProviderSessionIds(run: TaskRunDetail): string[] {
+    const workflowContext = run.actionSnapshot?.workflowContext as WorkflowContext | undefined;
+    const runRecord = run as Record<string, unknown>;
+    const chatSessionId = coerceNativeSessionId(runRecord.chatSessionId);
+    const workflowSessionId = coerceNativeSessionId(workflowContext?.sessionId);
+    const nodeSessionId = this.getTaskRunNodeSessionId(run);
+    const runSessionId = coerceNativeSessionId(run.id);
+    const candidates = [chatSessionId, workflowSessionId, nodeSessionId, runSessionId].filter(
       (value): value is string => typeof value === 'string' && value.trim().length > 0
     );
     return Array.from(new Set(candidates.map(value => value.trim())));
@@ -3379,6 +3475,18 @@ export class TaskSchedulerService {
       terminalReason.type === 'handoff' && terminalReason.timestamp
         ? terminalReason.timestamp
         : now.toISOString();
+    if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
+      await this.taskService.recordTaskRun(task.id, {
+        ...run,
+        status: 'running',
+        summary: `Task "${task.name || task.id}" is awaiting user clarification.`,
+      });
+      await this.taskService.updateTask(task.id, {
+        nextRunAt: null,
+        status: 'paused',
+      });
+      return;
+    }
     await this.taskService.recordTaskRun(task.id, {
       ...run,
       status: 'succeeded',
@@ -3440,9 +3548,7 @@ export class TaskSchedulerService {
       const latestRunStatus = latestRun?.status ?? null;
       if (latestRun && latestRunStatus === 'running') {
         if (this.isTaskRunProviderActive(latestRun)) {
-          if (task.nextRunAt) {
-            await this.taskService.updateTask(task.id, { nextRunAt: null });
-          }
+          await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'completed' });
           return null;
         }
         const handoff = this.readTaskRunUserHandoff(latestRun);
@@ -3659,8 +3765,9 @@ export class TaskSchedulerService {
     const providerStillActive =
       (runStatus === 'failed' || (runStatus === 'succeeded' && isChatSendMessageTask)) &&
       this.isTaskRunProviderActive(provisionalRun);
+    const queuedChatAwaitingAssistant = runStatus === 'succeeded' && isAsyncChatLaunchTask;
 
-    if (providerStillActive) {
+    if (providerStillActive || queuedChatAwaitingAssistant) {
       try {
         await this.taskService.recordTaskRun(task.id, {
           id: workflowContext.runId,
@@ -3669,6 +3776,8 @@ export class TaskSchedulerService {
           startedAt: startedAt.toISOString(),
           summary: chatFinalMessageWaitTimedOut
             ? `Task "${task.name || task.id}" is still running after the final-message wait timed out.`
+            : queuedChatAwaitingAssistant
+              ? `Task "${task.name || task.id}" queued its chat and is awaiting assistant execution.`
             : `Task "${task.name || task.id}" is still running in Codex.`,
           triggerSnapshot,
           actionSnapshot,
@@ -3908,6 +4017,24 @@ export class TaskSchedulerService {
     const mappedEmailSessionId = emailInbound
       ? this.emailRelayService.resolveSessionForInbound(emailInbound)
       : null;
+    const runtimeExecutionContext = context.runtime?.toolExecutionContext ?? {};
+    const runtimeExistingSessionId = coerceOptionalString(runtimeExecutionContext.sessionId);
+    if (
+      isChatSendMessage &&
+      runtimeExistingSessionId &&
+      !coerceOptionalString(toolArgs.sessionId) &&
+      !coerceOptionalString(toolArgs.session_id) &&
+      !coerceOptionalString(toolArgs.createSessionId) &&
+      !coerceOptionalString(toolArgs.create_session_id)
+    ) {
+      toolArgs.session_id = runtimeExistingSessionId;
+      if (
+        typeof toolArgs.resume_inactive_session !== 'boolean' &&
+        typeof toolArgs.resumeInactiveSession !== 'boolean'
+      ) {
+        toolArgs.resume_inactive_session = true;
+      }
+    }
     let hasExplicitSessionId =
       Boolean(coerceOptionalString(toolArgs.sessionId)) ||
       Boolean(coerceOptionalString(toolArgs.session_id)) ||
@@ -3925,7 +4052,6 @@ export class TaskSchedulerService {
       isChatSendMessage && !hasExplicitSessionId && context.sessionId.startsWith(`task-${task.id}-`)
         ? context.sessionId
         : null;
-    const runtimeExecutionContext = context.runtime?.toolExecutionContext ?? {};
     const suppressDesktopFocus = runtimeExecutionContext.suppressDesktopFocus === true;
     const openWindowedChat = suppressDesktopFocus ? false : taskExecution.openWindowedChat;
 
@@ -3981,11 +4107,7 @@ export class TaskSchedulerService {
       if (!hasExplicitCompletionMode) {
         toolArgs.completion_mode = 'finalized';
       }
-      if (
-        taskExecution.autoApproveTools &&
-        typeof toolArgs.enable_agent_mode !== 'boolean' &&
-        typeof toolArgs.enable_autopilot !== 'boolean'
-      ) {
+      if (taskExecution.autoApproveTools) {
         toolArgs.enable_agent_mode = true;
       }
     }
@@ -4248,10 +4370,13 @@ export class TaskSchedulerService {
     }
 
     const nodeExecutionContext = isChatSendMessage ? baseExecutionContext : executionContext;
-    let result = await this.toolsProviderService.executeTool(scheduledToolId, toolArgs, {
-      ...nodeExecutionContext,
-      sessionId: createChatSessionId ? executionContext.sessionId : ensuredTaskSessionId,
-    });
+    let result = await this.raceWithTaskCancellation(
+      task.id,
+      this.toolsProviderService.executeTool(scheduledToolId, toolArgs, {
+        ...nodeExecutionContext,
+        sessionId: createChatSessionId ? executionContext.sessionId : ensuredTaskSessionId,
+      })
+    );
     let autoResumedAfterUnresolvedTodos = false;
     let autoResumeUnresolvedTodosSessionId: string | null = null;
 
@@ -4283,12 +4408,15 @@ export class TaskSchedulerService {
           enable_agent_mode: taskExecution.autoApproveTools,
           focus: false,
         } as SendMessageInput & Record<string, unknown>;
-        result = await this.toolsProviderService.executeTool(TOOL_IDS.chat, resumeArgs, {
-          ...baseExecutionContext,
-          id: `${baseExecutionContext.id}:resume_unresolved_todos`,
-          agentId: chatAgentId,
-          sessionId,
-        });
+        result = await this.raceWithTaskCancellation(
+          task.id,
+          this.toolsProviderService.executeTool(TOOL_IDS.chat, resumeArgs, {
+            ...baseExecutionContext,
+            id: `${baseExecutionContext.id}:resume_unresolved_todos`,
+            agentId: chatAgentId,
+            sessionId,
+          })
+        );
       } else {
         this.appendLog(
           context,
@@ -4300,6 +4428,7 @@ export class TaskSchedulerService {
     }
 
     const resultIsError = isToolError(result);
+    const nonzeroExitMessage = getNonzeroToolExitMessage(result);
     const providerLimitMessage = getProviderLimitMessage(result);
     const awaitFinalMessageRequested = isChatSendMessage && isAwaitFinalMessageRequested(toolArgs);
     const awaitFinalMessageBlockedByUnresolvedTodos =
@@ -4419,6 +4548,7 @@ export class TaskSchedulerService {
 
     const nodeFailed =
       resultIsError ||
+      Boolean(nonzeroExitMessage) ||
       Boolean(providerLimitMessage) ||
       Boolean(autopilotEnforcementError) ||
       awaitFinalMessageFailed ||
@@ -4444,6 +4574,7 @@ export class TaskSchedulerService {
         ...baseMetadata,
         taskSessionId: ensuredTaskSessionId,
         ...(postToolAgentId ? { agentId: postToolAgentId } : {}),
+        ...(nonzeroExitMessage ? { toolNonzeroExitMessage: nonzeroExitMessage } : {}),
         ...(isChatSendMessage
           ? {
               chatSessionId: autopilotSessionId,
@@ -4471,6 +4602,11 @@ export class TaskSchedulerService {
     if (providerLimitMessage) {
       this.appendLog(context, 'error', providerLimitMessage, { result });
       return { status: 'failed', error: new Error(providerLimitMessage), result };
+    }
+
+    if (nonzeroExitMessage) {
+      this.appendLog(context, 'error', nonzeroExitMessage, { result });
+      return { status: 'failed', error: new Error(nonzeroExitMessage), result };
     }
 
     if (awaitFinalMessageFailed) {

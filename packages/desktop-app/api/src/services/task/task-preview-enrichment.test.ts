@@ -1,7 +1,21 @@
 /// <reference types="jest" />
 
 import type { Task } from '@aglit-ai/types';
-import { enrichTasksWithRecentPreviews } from './task-preview-enrichment';
+import { enrichTasksWithRecentPreviews, sanitizeTaskPreviewText } from './task-preview-enrichment';
+
+describe('sanitizeTaskPreviewText', () => {
+  it('removes the internal background execution instruction from task previews', () => {
+    expect(
+      sanitizeTaskPreviewText(
+        'BACKGROUND TASK EXECUTION: This is internal runtime context.\n\nDeploy the mobile app.'
+      )
+    ).toBe('Deploy the mobile app.');
+  });
+
+  it('preserves ordinary task text', () => {
+    expect(sanitizeTaskPreviewText('Update the workspace')).toBe('Update the workspace');
+  });
+});
 
 const createTask = (id: string, overrides: Record<string, unknown> = {}): Task =>
   ({
@@ -13,7 +27,7 @@ const createTask = (id: string, overrides: Record<string, unknown> = {}): Task =
     createdAt: '2026-06-01T00:00:00.000Z',
     updatedAt: '2026-06-01T00:00:00.000Z',
     ...overrides,
-  }) as Task;
+  }) as unknown as Task;
 
 describe('enrichTasksWithRecentPreviews', () => {
   it('copies the latest workspace-scoped recent chat preview onto matching tasks', async () => {

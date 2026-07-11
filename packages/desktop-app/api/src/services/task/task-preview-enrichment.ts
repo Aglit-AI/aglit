@@ -35,6 +35,8 @@ export type TaskPreviewEnrichmentOptions = {
 };
 
 const TASK_PREVIEW_HISTORY_LIMIT = 40;
+const BACKGROUND_TASK_EXECUTION_PREFIX =
+  /^BACKGROUND TASK EXECUTION:[^\n]*(?:\n\s*)?/i;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -43,6 +45,13 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 
 const readTrimmedString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+
+export const sanitizeTaskPreviewText = (value: unknown): string | undefined => {
+  const text = readTrimmedString(value);
+  if (!text) return undefined;
+  const sanitized = text.replace(BACKGROUND_TASK_EXECUTION_PREFIX, '').trim();
+  return sanitized || undefined;
+};
 
 const readStringList = (value: unknown): string[] => {
   if (!Array.isArray(value)) {
@@ -144,8 +153,8 @@ const getConversationRecentPreview = (
       : []),
   ]);
   const framePath = framePaths[0];
-  const firstMessage = readTrimmedString(context.recentPreviewFirstMessage);
-  const latestMessage = readTrimmedString(context.recentPreviewLatestMessage);
+  const firstMessage = sanitizeTaskPreviewText(context.recentPreviewFirstMessage);
+  const latestMessage = sanitizeTaskPreviewText(context.recentPreviewLatestMessage);
   const latestKind = readTrimmedString(context.recentPreviewLatestKind);
   const latestIsReasoning = readBoolean(context.recentPreviewLatestIsReasoning);
 

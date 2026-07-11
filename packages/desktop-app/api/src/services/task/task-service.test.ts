@@ -190,13 +190,12 @@ describe('TaskService email trigger runtime state', () => {
     expect((tasks[0] as any).managedSource?.workspaceId).toBe('ws_managed_current');
   });
 
-  it('clears a stuck in-flight task list refresh after timeout', async () => {
+  it('does not duplicate a stuck task list computation after caller timeouts', async () => {
     jest.useFakeTimers();
     try {
       const computeListTasks = jest
         .spyOn(taskService as any, 'computeListTasks')
-        .mockReturnValueOnce(new Promise(() => undefined))
-        .mockResolvedValueOnce([]);
+        .mockReturnValue(new Promise(() => undefined));
 
       const firstList = taskService.listTasks().then(
         () => null,
@@ -210,11 +209,39 @@ describe('TaskService email trigger runtime state', () => {
         })
       );
 
-      await expect(taskService.listTasks()).resolves.toEqual([]);
-      expect(computeListTasks).toHaveBeenCalledTimes(2);
+      (taskService as any).clearTaskListCache();
+      const secondList = taskService.listTasks().then(
+        () => null,
+        error => error as Error
+      );
+      await jest.advanceTimersByTimeAsync(15_000);
+      await expect(secondList).resolves.toEqual(
+        expect.objectContaining({
+          message: expect.stringContaining('Timed out refreshing task list cache'),
+        })
+      );
+      expect(computeListTasks).toHaveBeenCalledTimes(1);
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('bounds concurrent fast run state hydration', async () => {
+    let active = 0;
+    let maxActive = 0;
+    jest.spyOn(taskService as any, 'attachFastRunState').mockImplementation(async (task: any) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      active -= 1;
+      return task;
+    });
+    const tasks = Array.from({ length: 24 }, (_, index) => ({ id: `task-${index}` }));
+
+    const hydrated = await (taskService as any).attachFastRunStates(tasks);
+
+    expect(hydrated).toEqual(tasks);
+    expect(maxActive).toBe(8);
   });
 
   it('allocates workspace task tickets atomically from the configured workspace prefix', async () => {
@@ -250,6 +277,43 @@ describe('TaskService email trigger runtime state', () => {
     expect(tasks.map(task => (task as any).ticketNumber).sort((a, b) => a - b)).toEqual([
       1, 2, 3, 4, 5,
     ]);
+  });
+
+  it('does not reuse a ticket id already claimed under the same prefix by another counter', async () => {
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-prefixes-'));
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'aglit-workspace',
+      workspaceId: 'ws_aglit',
+      taskId: 'managed-smoke-task',
+      taskIdPrefix: 'AGLE',
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+    invalidateManagedResourcesSnapshotCache(storageManager);
+
+    await storageManager.put('tasks', 'task:foreign-counter-task', {
+      id: 'foreign-counter-task',
+      name: 'Task created through another workspace counter',
+      description: '',
+      status: 'active',
+      workspaceId: 'ws_other',
+      ticketId: 'AGLE-41',
+      ticketNumber: 41,
+      trigger: [],
+      sequence: { tool: {} },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    const task = await taskService.createTask({
+      name: 'Next Agle task',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+
+    expect((task as any).ticketId).toBe('AGLE-42');
+    expect((task as any).ticketNumber).toBe(42);
   });
 
   it('preserves requested active status when creating a task with the default sequence', async () => {
@@ -521,7 +585,7 @@ describe('TaskService email trigger runtime state', () => {
     const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
 
     expect(normalized.status).toBe('active');
-    expect(normalized.latestRunStatus).toBe('succeeded');
+    expect(normalized.latestRunStatus).toBe('running');
     expect(normalized.latestRunChatSessionId).toBe(sessionId);
     expect(normalized.recentPreviewLatestKind).toBeUndefined();
     expect(persisted.status).toBe('active');
@@ -872,6 +936,56 @@ describe('TaskService email trigger runtime state', () => {
 
     expect(normalized.status).toBe('active');
     expect(normalized.latestRunStatus).toBe('succeeded');
+  });
+
+  it('reopens a succeeded run when its session receives newer activity', async () => {
+    const task = await taskService.createTask({
+      name: 'Resume completed session',
+      status: 'active',
+      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      trigger: [],
+    } as any);
+    const sessionId = 'resumed-succeeded-session';
+    const finishedAt = '2026-06-24T00:15:21.344Z';
+    const timelineDir = path.join(tempRoot, 'sessions', sessionId, 'timeline');
+    fs.mkdirSync(timelineDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(timelineDir, 'chunk-000000.jsonl'),
+      `${JSON.stringify({
+        role: 'user',
+        content: 'Continue with the remaining acceptance criteria.',
+        timestamp: '2026-06-24T00:16:00.000Z',
+      })}\n`,
+      'utf8'
+    );
+    const runDir = path.join(tempRoot, 'task-runs');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runDir, `${task.id}.json`),
+      JSON.stringify([
+        {
+          id: 'previously-succeeded-run',
+          taskId: task.id,
+          chatSessionId: sessionId,
+          status: 'succeeded',
+          startedAt: '2026-06-24T00:15:11.525Z',
+          finishedAt,
+          summary: 'Executed 1 workflow node successfully.',
+        },
+      ]),
+      'utf8'
+    );
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+
+    expect(normalized.status).toBe('active');
+    expect(normalized.latestRunStatus).toBe('running');
+    expect(normalized.latestRunFinishedAt).toBeUndefined();
+    expect(normalized.latestRunSummary).toContain('resumed');
   });
 
   it('completes a succeeded chat task run with structured final-message metadata', async () => {

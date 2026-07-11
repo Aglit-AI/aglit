@@ -43,6 +43,12 @@ const TRANSIENT_TOOL_STATE_REASON_PATTERN =
 const CONCRETE_IMPOSSIBLE_REASON_PATTERN =
   /\b(not possible|impossible|no longer needed|user cancelled|permission denied|access denied|missing credential|missing permission|service removed|unsupported|not available)\b/i;
 
+const REPAIRABLE_BLOCKER_CONTEXT_PATTERN =
+  /\b(p0|production|validation|runtime|deploy(?:ment)?|tool|browser|desktop|mobile|stream|webrtc|managed device|macos|tcc|accessibility|screen recording|automation|permission|login|log in|sign in|auth(?:entication)?|reauth|oauth|gcloud|credential|mfa|verification code)\b/i;
+
+const REPAIRABLE_BLOCKER_STATE_PATTERN =
+  /\b(block(?:ed|er|ing)?|defect|regression|fail(?:ed|ing)?|broken|crash(?:ed)?|unavailable|permission denied|missing (?:permission|credential|authentication)|auth(?:entication)? required|login required|sign in required|reauth(?:entication)? required|mfa required|verification code required|tcc|timeout|timed out|stuck|transient)\b/i;
+
 const VAGUE_CANCELLATION_REASON_PATTERN =
   /^(?:because\s+)?(?:placeholder|reason placeholder|cancelled|canceled|cancelled reason|canceled reason|n\/a|na|none|unknown|not applicable|no reason|todo cancelled|todo canceled|other|error)$/i;
 
@@ -63,6 +69,33 @@ const pickFirstNonEmptyString = (...values: unknown[]): string | undefined => {
     }
   }
   return undefined;
+};
+
+const collectReferencedExecutionIds = (value: unknown, target: Set<string>): void => {
+  if (!value || typeof value !== 'object') {
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectReferencedExecutionIds(item, target);
+    }
+    return;
+  }
+
+  const record = value as Record<string, unknown>;
+  for (const [key, childValue] of Object.entries(record)) {
+    if (
+      /^(?:toolExecutionId|tool_execution_id|targetToolExecutionId|target_tool_execution_id|proofToolExecutionId|proof_tool_execution_id)$/i.test(
+        key
+      ) &&
+      typeof childValue === 'string' &&
+      childValue.trim().length > 0
+    ) {
+      target.add(childValue.trim());
+      continue;
+    }
+    collectReferencedExecutionIds(childValue, target);
+  }
 };
 
 const normalizeTodoAddItem = (item: unknown): string | null => {
@@ -358,6 +391,21 @@ export class TodoTool extends BaseTool {
         );
       }
 
+      if (
+        hasCancellation &&
+        trimmedCancellationReason &&
+        this.isRepairableRuntimeBlockerCancellation(
+          trimmedCancellationReason,
+          existingTodo.content,
+          cancelledType
+        )
+      ) {
+        return this.createErrorResult(
+          'Cannot cancel this todo for a repairable runtime/deploy/tool blocker. Keep the todo unresolved and perform recovery work, or use a concrete no-longer-needed reason after the blocker is fixed elsewhere.',
+          { windowId: 'system' }
+        );
+      }
+
       // Handle cancellation
       if (hasCancellation) {
         const validTypes = ['not_possible', 'no_longer_needed', 'error', 'other'] as const;
@@ -592,6 +640,21 @@ export class TodoTool extends BaseTool {
     return VAGUE_CANCELLATION_REASON_PATTERN.test(reason.trim().replace(/\s+/g, ' '));
   }
 
+  private isRepairableRuntimeBlockerCancellation(
+    reason: string,
+    todoContent: string,
+    cancelledType?: string
+  ): boolean {
+    if (cancelledType === 'no_longer_needed') {
+      return false;
+    }
+    const combined = `${todoContent}\n${reason}`.trim();
+    return (
+      REPAIRABLE_BLOCKER_CONTEXT_PATTERN.test(combined) &&
+      REPAIRABLE_BLOCKER_STATE_PATTERN.test(combined)
+    );
+  }
+
   private async emitTodosUpdated(agentId: string, sessionId: string): Promise<void> {
     try {
       const items = await this.todoService.list(agentId, sessionId);
@@ -724,7 +787,10 @@ export class TodoTool extends BaseTool {
   ): Promise<ProofResolutionResult> {
     try {
       const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);
-      const execution = conversation?.toolExecutions?.find(t => t.id === executionId);
+      const executions = Array.isArray(conversation?.toolExecutions)
+        ? (conversation.toolExecutions as any[])
+        : [];
+      const execution = this.resolveProofExecution(executions, executionId);
 
       if (!execution) {
         return { proof: null };
@@ -777,7 +843,7 @@ export class TodoTool extends BaseTool {
 
       return {
         proof: {
-          id: executionId,
+          id: execution.id || executionId,
           toolName: execution.toolName || fallbackToolName || 'unknown_tool',
           displayName:
             execution.presentation.displayName ||
@@ -794,6 +860,26 @@ export class TodoTool extends BaseTool {
       console.warn('[TodoTool] Failed to resolve proof from toolExecutionId:', executionId, error);
       return { proof: null };
     }
+  }
+
+  private resolveProofExecution(executions: any[], executionId: string): any | undefined {
+    const direct = executions.find(execution => execution?.id === executionId);
+    if (!direct) {
+      return undefined;
+    }
+
+    const referencedIds = new Set<string>();
+    collectReferencedExecutionIds(direct, referencedIds);
+    referencedIds.delete(executionId);
+
+    for (const referencedId of referencedIds) {
+      const referenced = executions.find(execution => execution?.id === referencedId);
+      if (referenced) {
+        return referenced;
+      }
+    }
+
+    return direct;
   }
 
   private formatTodoItem(item: SessionTodoItem, includeProofs: boolean): Record<string, unknown> {

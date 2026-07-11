@@ -20,7 +20,20 @@ describe('TasksPage responsive controls', () => {
     );
     expect(tasksPageSource).toContain('sm:hidden');
     expect(tasksPageSource).toContain('hidden h-10 min-w-[220px]');
-    expect(tasksPageSource).toContain('<span className="hidden sm:inline">Filter</span>');
+    expect(tasksPageSource).not.toContain('aria-label="Filter tasks"');
+    expect(tasksPageSource).not.toContain('setTaskFiltersOpen');
+  });
+
+  it('uses the selected date range and compact update controls on small screens', () => {
+    expect(tasksPageSource).toContain(
+      '<span className="sm:hidden">{formatWeekRange(selectedWeekStartMs)}</span>'
+    );
+    expect(tasksPageSource).toContain('<span className="hidden sm:inline">This week</span>');
+    expect(tasksPageSource).toContain('<span className="hidden sm:inline">Get Update</span>');
+    expect(tasksPageSource).toContain('title="Get task status update"');
+    expect(tasksPageSource).toContain("tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'");
+    expect(tasksPageSource).not.toContain('aria-label="Board view"');
+    expect(tasksPageSource).not.toContain('aria-label="List view"');
   });
 
   it('uses an unambiguous account icon instead of a derived text initial', () => {
@@ -30,10 +43,49 @@ describe('TasksPage responsive controls', () => {
   });
 
   it('compacts only the attachment trigger, not attachment menu rows', () => {
+    expect(attachmentControlsSource).toContain('data-chat-attachment-controls="true"');
     expect(attachmentControlsSource).toContain('data-chat-attachment-trigger="true"');
-    expect(indexCss).toContain(
-      ".aglit-new-chat-composer-actions [data-chat-attachment-trigger='true']"
-    );
+    expect(indexCss).toContain(".aglit-new-chat-composer-actions\n    [data-chat-attachment-controls='true']");
+    expect(indexCss).toContain("> [data-chat-attachment-trigger='true'] {");
     expect(indexCss).not.toContain('.aglit-new-chat-composer-actions > div button');
+  });
+
+  it('returns a current task progress snapshot even when the live audit transport is unavailable', () => {
+    expect(tasksPageSource).toContain("'Get a task progress update'");
+    expect(tasksPageSource).toContain('const applyLocalProgressSnapshot = (reason?: string) =>');
+    const immediateSnapshotIndex = tasksPageSource.indexOf('    applyLocalProgressSnapshot();');
+    const liveReviewIndex = tasksPageSource.indexOf('withTaskProgressReviewTimeout(');
+    expect(immediateSnapshotIndex).toBeGreaterThan(0);
+    expect(liveReviewIndex).toBeGreaterThan(immediateSnapshotIndex);
+    expect(tasksPageSource).toContain('applyLocalProgressSnapshot(transportStatusReason)');
+    expect(tasksPageSource).toContain(
+      'applyLocalProgressSnapshot(error instanceof Error ? error.message : \'Live audit unavailable\')'
+    );
+    expect(tasksPageSource).toContain(
+      "`workspace-task-review-${workspaceId || taskDeviceId || 'default'}-${Date.now()}`"
+    );
+  });
+
+  it('keys persisted live updates by range and refreshes when the selected range changes', () => {
+    expect(tasksPageSource).toContain("${rangeStartMs ?? 'range'}");
+    expect(tasksPageSource).toContain(
+      'persistTaskReviewUpdate(workspaceId, taskAgentId, selectedWeekStartMs, {'
+    );
+    expect(tasksPageSource).toContain('const taskReviewRangeRef = React.useRef(selectedWeekStartMs)');
+    expect(tasksPageSource).toContain('void handleRefreshTaskSummary();');
+    expect(tasksPageSource).toContain('rangeLabel: formatWeekRange(selectedWeekStartMs)');
+    expect(tasksPageSource).toContain('Active task inventory (every item must be addressed):');
+    expect(tasksPageSource).toContain('Do not omit tasks to keep the answer short.');
+    expect(tasksPageSource).not.toContain('...active.slice(0, 5)');
+  });
+
+  it('recovers task navigation when a task summary route has no resolved chat session', () => {
+    expect(tasksPageSource).toContain('const handleTaskClick = React.useCallback(');
+    expect(tasksPageSource).toContain('getSummaryChatSessionId(summary) ??');
+    expect(tasksPageSource).toContain(
+      '(taskId ? sessionSummaryByTaskId.get(taskId)?.id?.trim() : undefined) ??'
+    );
+    expect(tasksPageSource).toContain('(!context?.task ? summary.id?.trim() : undefined);');
+    expect(tasksPageSource).toContain('navigateToRemoteScopedChatSession(sessionId, {');
   });
 });

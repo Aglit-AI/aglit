@@ -219,6 +219,96 @@ describe('TodoTool', () => {
     });
   });
 
+  it('resolves wrapper proof execution ids to the underlying completed execution', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-test';
+    const todoId = 'todo-1';
+    const wrapperExecutionId = 'wrapper-1';
+    const proofExecutionId = 'browser-proof-1';
+    const completedTodo = {
+      id: todoId,
+      content: 'Verify browser proof',
+      status: 'completed',
+      type: 'todo',
+    };
+
+    const todoService = {
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: completedTodo.content,
+        status: 'pending',
+        type: 'todo',
+      }),
+      markTodoDone: jest.fn().mockResolvedValue(completedTodo),
+      list: jest.fn().mockResolvedValue([completedTodo]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 1,
+        pending: 0,
+        inProgress: 0,
+        completed: 1,
+        cancelled: 0,
+      }),
+    } as any;
+
+    const chatHistoryService = {
+      getConversationById: jest.fn().mockResolvedValue({
+        id: sessionId,
+        toolExecutions: [
+          {
+            id: wrapperExecutionId,
+            toolName: 'p1_system',
+            presentation: { displayName: 'View Tool Result' },
+            timestamp: new Date('2026-02-09T00:00:01.000Z'),
+            isError: false,
+            result: { responsePayload: { toolExecutionId: proofExecutionId } },
+            metadata: { toolExecutionId: proofExecutionId },
+            toolExecutionContext: { status: 'completed' },
+          },
+          {
+            id: proofExecutionId,
+            toolName: 'p1_browser',
+            presentation: { displayName: 'Browser' },
+            timestamp: new Date('2026-02-09T00:00:00.000Z'),
+            isError: false,
+            result: 'Captured proof',
+            metadata: {
+              sessionAssetUri: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
+            },
+            toolExecutionContext: { status: 'completed' },
+          },
+        ],
+      }),
+    } as any;
+    const notifyTodoCompleted = jest.fn().mockResolvedValue(undefined);
+
+    const tool = new TodoTool(todoService, chatHistoryService, notifyTodoCompleted as any);
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId,
+        toolExecutionId: wrapperExecutionId,
+      } as any,
+      { agentId, sessionId, id: 'exec-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(todoService.markTodoDone).toHaveBeenCalledWith(
+      agentId,
+      sessionId,
+      todoId,
+      expect.objectContaining({
+        id: proofExecutionId,
+        toolName: 'p1_browser',
+      }),
+      undefined
+    );
+    expect(notifyTodoCompleted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proofLabel: 'Tool: Browser (browser-proof-1)',
+      })
+    );
+  });
+
   it('rejects cancellation when reason is only transient tool instability', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';
@@ -251,6 +341,41 @@ describe('TodoTool', () => {
 
     expect(result.isError).toBe(true);
     expect(String((result.content as any[])?.[0]?.text)).toMatch(/cannot cancel this todo/i);
+    expect(todoService.markCancelled).not.toHaveBeenCalled();
+  });
+
+  it('rejects cancellation for repairable production validation blockers', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-test';
+    const todoId = 'todo-1';
+
+    const todoService = {
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'P0 production validation: verify managed macOS desktop stream',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markCancelled: jest.fn(),
+    } as any;
+
+    const chatHistoryService = {
+      getConversationById: jest.fn(),
+    } as any;
+
+    const tool = new TodoTool(todoService, chatHistoryService);
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId,
+        cancelledType: 'not_possible',
+        cancelledReason: 'Blocked by macOS TCC screen recording permission; desktop tool cannot capture.',
+      } as any,
+      { agentId, sessionId, id: 'exec-1' } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(String((result.content as any[])?.[0]?.text)).toMatch(/repairable runtime\/deploy\/tool blocker/i);
     expect(todoService.markCancelled).not.toHaveBeenCalled();
   });
 

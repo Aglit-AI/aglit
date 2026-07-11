@@ -72,6 +72,13 @@ test('Root agent prompt requires completed todos to be marked done with proof im
   assert.match(systemPrompt, /Do not leave completed work pending until the final response/i);
 });
 
+test('Root agent prompt keeps repairable blockers unresolved', () => {
+  assert.match(systemPrompt, /Never mark or accept a todo as `not_possible`/i);
+  assert.match(systemPrompt, /permission, deployment, authentication, transport, tool, runtime/i);
+  assert.match(systemPrompt, /Rewording a transient or repairable blocker does not make it permanent/i);
+  assert.match(systemPrompt, /reject completion if required implementation, deployment, or proof todos were cancelled/i);
+});
+
 test('Root agent delegation prompt inherits provider settings by default', () => {
   assert.match(systemPrompt, /Omit provider\/model arguments by default/i);
   assert.match(
@@ -80,6 +87,26 @@ test('Root agent delegation prompt inherits provider settings by default', () =>
   );
   assert.match(systemPrompt, /pass provider\/model only when the user explicitly asks/i);
   assert.doesNotMatch(systemPrompt, /Prefer `provider: "aglit"`/i);
+});
+
+test('Root agent prompt keeps architecture documentation current during implementation', () => {
+  assert.match(systemPrompt, /update the relevant versioned documentation while the work is still in progress/i);
+  assert.match(systemPrompt, /architecture or sequence diagram/i);
+  assert.match(systemPrompt, /multi-service flow, security boundary, state transition, or failure recovery path/i);
+  assert.match(systemPrompt, /not an optional final cleanup step/i);
+});
+
+test('Root agent delegates managed-device and production regressions to Agle with proof', () => {
+  assert.match(systemPrompt, /managed-device issues, deploy verification, or app\.aglit\.ai behavior/i);
+  assert.match(systemPrompt, /delegate the repair and verification run to Agle first/i);
+  assert.match(systemPrompt, /Monitor Agle's evidence/i);
+  assert.match(systemPrompt, /changed files or artifacts when applicable, exact commands or actions run/i);
+});
+
+test('Background agents request clarification instead of pretending a blocker is final', () => {
+  assert.match(systemPrompt, /`p1_system request_clarification` only when truly blocked/i);
+  assert.match(systemPrompt, /Never mark or accept a todo as `not_possible` merely because/i);
+  assert.match(systemPrompt, /keep the todo unresolved, add diagnosis\/recovery todos/i);
 });
 
 test('Root agent image-to-3D workflow prefers provider-native imagegen over ChatGPT cleanup', () => {
