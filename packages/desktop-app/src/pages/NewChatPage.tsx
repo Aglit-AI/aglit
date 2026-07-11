@@ -227,6 +227,24 @@ const acquireDesktopAutostartLease = (key: string, ownerId: string): boolean => 
   }
 };
 
+const getDesktopAutostartLeaseRetryDelay = (key: string): number => {
+  if (typeof window === 'undefined') {
+    return 0;
+  }
+  try {
+    const existing = JSON.parse(window.localStorage.getItem(key) || '{}') as {
+      expiresAt?: unknown;
+    };
+    const expiresAt =
+      typeof existing.expiresAt === 'number' && Number.isFinite(existing.expiresAt)
+        ? existing.expiresAt
+        : Date.now();
+    return Math.max(50, Math.min(DESKTOP_AUTOSTART_LEASE_TTL_MS + 50, expiresAt - Date.now() + 50));
+  } catch {
+    return 50;
+  }
+};
+
 const releaseDesktopAutostartLease = (key: string, ownerId: string): void => {
   if (typeof window === 'undefined') {
     return;
@@ -1087,7 +1105,8 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
           <LiveStreamWindow
             event={primaryStream}
             attachmentSessionId={attachmentSessionId ?? undefined}
-            signalingSessionId={primaryStream.sessionId ?? attachmentSessionId ?? undefined}
+            signalingSessionId={attachmentSessionId ?? primaryStream.sessionId ?? undefined}
+            deferWebRtc={attachmentSessionId === PENDING_NEW_CHAT_SESSION_KEY}
             variant="full"
             showControls={true}
             borderless={true}
@@ -2727,9 +2746,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
   >('idle');
   const [, setDesktopStreamStartMessage] = React.useState<string | null>(null);
   const desktopStreamAutostartSessionRef = React.useRef<string | null>(null);
+  const [desktopAutostartLeaseRetryVersion, setDesktopAutostartLeaseRetryVersion] =
+    React.useState(0);
+  const desktopAutostartLeaseRetryTimerRef = React.useRef<number | null>(null);
   const desktopStreamStartPromiseRef =
     React.useRef<Promise<DesktopStreamStartResult | null> | null>(null);
   const desktopAutostartOwnerIdRef = React.useRef(createDesktopAutostartOwnerId());
+  React.useEffect(
+    () => () => {
+      if (desktopAutostartLeaseRetryTimerRef.current !== null) {
+        window.clearTimeout(desktopAutostartLeaseRetryTimerRef.current);
+      }
+    },
+    []
+  );
   const [initializingSession, setInitializingSession] = React.useState(false);
   const [launchingText, setLaunchingText] = React.useState(false);
   const [launchingVoice, setLaunchingVoice] = React.useState(false);
@@ -5037,7 +5067,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
         autostartDeviceId,
         autostartWorkspaceId: autostartWorkspaceId ?? null,
       });
+      if (desktopAutostartLeaseRetryTimerRef.current === null) {
+        desktopAutostartLeaseRetryTimerRef.current = window.setTimeout(() => {
+          desktopAutostartLeaseRetryTimerRef.current = null;
+          setDesktopAutostartLeaseRetryVersion(version => version + 1);
+        }, getDesktopAutostartLeaseRetryDelay(autostartLeaseKey));
+      }
       return;
+    }
+    if (desktopAutostartLeaseRetryTimerRef.current !== null) {
+      window.clearTimeout(desktopAutostartLeaseRetryTimerRef.current);
+      desktopAutostartLeaseRetryTimerRef.current = null;
     }
     desktopStreamAutostartSessionRef.current = autostartKey;
 
@@ -5252,6 +5292,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     agentId,
     canUseWindowedOverlay,
     configuredDesktopStream,
+    desktopAutostartLeaseRetryVersion,
     desktopLiveStream?.status,
     desktopLiveStream?.streamId,
     ensureDraftSession,
@@ -7563,7 +7604,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
         <div
-          className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7 ${
+          className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-3 pt-4 sm:px-7 sm:pb-4 ${
             isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
           }`}
         >
@@ -7620,7 +7661,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ) : null}
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div
-        className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7 ${
+        className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-3 pt-4 sm:px-7 sm:pb-4 ${
           isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
         }`}
       >
@@ -7646,7 +7687,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         <main
           className={`relative min-h-0 flex-1 ${
-            isRemoteLaunchedDesktopView ? 'p-0' : 'pb-0 pt-3 sm:pb-12 sm:pt-4'
+            isRemoteLaunchedDesktopView ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
           }`}
         >
           {activeChatSessionId ? (

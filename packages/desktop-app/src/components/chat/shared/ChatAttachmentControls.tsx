@@ -586,7 +586,11 @@ export function ChatAttachmentControls({
   return (
     <>
       <div className="flex items-center gap-1">
-        <div ref={attachmentMenuRef} className="relative">
+        <div
+          ref={attachmentMenuRef}
+          className="relative"
+          data-chat-attachment-controls="true"
+        >
           <button
             onClick={handleAttachmentButtonClick}
             disabled={isSending || isStreaming}

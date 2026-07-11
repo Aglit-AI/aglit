@@ -88,6 +88,8 @@ export type ChatDialogProps = {
   useCardChrome?: boolean;
   /** Hide the standard session header (agent avatar + metadata). */
   hideHeader?: boolean;
+  /** Show a compact session title row above the chat timeline when the main header is hidden. */
+  showInlineSessionTitle?: boolean;
   /**
    * Dialog layout preset.
    * - `desktop`: default desktop chat layout

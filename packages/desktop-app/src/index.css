@@ -2401,7 +2401,13 @@ h6 {
   position: absolute;
   inset-inline: 0;
   z-index: 20;
-  bottom: clamp(0.75rem, 2vh, 1.25rem);
+  bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (min-width: 640px) {
+  .aglit-new-chat-composer-dock {
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
 }
 
 .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
@@ -2592,12 +2598,28 @@ h6 {
   }
 
   .aglit-new-chat-composer-leading > span,
-  .aglit-new-chat-composer-actions > button,
-  .aglit-new-chat-composer-actions [data-chat-attachment-trigger='true'] {
+  .aglit-new-chat-composer-actions > button:not(.aglit-new-chat-speak-action),
+  .aglit-new-chat-composer-actions
+    [data-chat-attachment-controls='true']
+    > [data-chat-attachment-trigger='true'] {
     min-height: 36px !important;
     min-width: 36px !important;
     height: 36px !important;
     width: 36px !important;
+  }
+
+  .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action {
+    min-height: 36px !important;
+    height: 36px !important;
+    min-width: 92px !important;
+    width: auto !important;
+    flex-shrink: 0 !important;
+    white-space: nowrap;
+  }
+
+  .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action > span {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .aglit-new-chat-composer-dock .aglit-new-chat-composer-input {

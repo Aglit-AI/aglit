@@ -1,6 +1,5 @@
 /* eslint-disable max-lines */
 import { typedApi } from '@/api/desktop-api';
-import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { copyToClipboard } from '@/utils/urlUtils';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -8,17 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Provider } from '@aglit-ai/types';
 import { providerDisplayLabel } from '@aglit-ai/types';
 
-import { usePendingBooleanOverride } from '../../../hooks/usePendingBooleanOverride';
 import { useProviderAuthFlow } from '../../../hooks/useProviderAuthFlow';
-import { type TaskTrigger, useTasks, useUpdateTask } from '../../../hooks/useTasks';
-import {
-  DAILY_GLINT_SYSTEM_TASK_KEY,
-  buildDailySixAmTrigger,
-  ensureDailyPersonalizationTask,
-  getLocalIsoDate,
-  isDailySixAmTrigger,
-  removeTimeTriggers,
-} from '../../../personalization/personalization-tasks';
 import { useProviderSettingsStore as providerSettingsStore } from '../../../stores/providerSettingsStore';
 import { isProviderAuthenticated } from '../../../utils/providerAuth';
 import { DEFAULT_MODEL_SELECTION, providerSupportsVision } from '../../../utils/providerSettings';
@@ -204,28 +193,6 @@ export function UnifiedSetupWizard({
   const showEnterpriseExtensionSetup = providerSettingsStore(
     state => state.showEnterpriseExtensionSetup
   );
-  const { data: tasks = [] } = useTasks({ enabled: isOpen });
-  const updateTaskMutation = useUpdateTask();
-  const personalizationRefreshTask = useMemo(
-    () =>
-      tasks.find(
-        task =>
-          task.isSystemTask === true &&
-          typeof task.systemTaskKey === 'string' &&
-          task.systemTaskKey.trim().toLowerCase() === DAILY_GLINT_SYSTEM_TASK_KEY
-      ) ?? null,
-    [tasks]
-  );
-  const dailyPersonalizationEnabled = useMemo(
-    () =>
-      personalizationRefreshTask != null &&
-      personalizationRefreshTask.status === 'active' &&
-      isDailySixAmTrigger(personalizationRefreshTask),
-    [personalizationRefreshTask]
-  );
-  const [optimisticDailyPersonalizationEnabled, setOptimisticDailyPersonalizationEnabled] =
-    usePendingBooleanOverride(dailyPersonalizationEnabled, updateTaskMutation.isPending);
-
   const providerOptions = useMemo<ProviderSelectorOption[]>(
     () =>
       SETUP_PROVIDER_ORDER.map(provider => ({
@@ -239,58 +206,6 @@ export function UnifiedSetupWizard({
     [selectedProvider]
   );
   const selectedProviderRequiresCliAuth = CLI_AUTH_PROVIDERS.includes(selectedProvider);
-
-  const handleToggleDailyPersonalization = useCallback(
-    async (enabled: boolean) => {
-      setOptimisticDailyPersonalizationEnabled(enabled);
-      try {
-        let taskId = personalizationRefreshTask?.id ?? null;
-        let taskForUpdate = personalizationRefreshTask;
-
-        if (!taskId) {
-          taskId = await ensureDailyPersonalizationTask({ agentId: ROOT_AGENT_ID });
-          taskForUpdate = tasks.find(task => task.id === taskId) ?? null;
-        }
-
-        const nextTrigger: TaskTrigger[] = enabled
-          ? taskForUpdate
-            ? (buildDailySixAmTrigger(taskForUpdate, {
-                runOnNextAvailability: true,
-              }) as TaskTrigger[])
-            : [
-                {
-                  type: 'time',
-                  frequency: 'daily',
-                  startDate: getLocalIsoDate(),
-                  timeOfDay: '06:00',
-                  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-                  runOnNextAvailability: true,
-                },
-              ]
-          : taskForUpdate
-            ? (removeTimeTriggers(taskForUpdate) as TaskTrigger[])
-            : [];
-
-        await updateTaskMutation.mutateAsync({
-          taskId,
-          skipTouchId: true,
-          updates: {
-            status: enabled ? 'active' : 'paused',
-            trigger: nextTrigger,
-            nextRunAt: null,
-          },
-        });
-      } catch (error) {
-        console.error('[UnifiedSetupWizard] Failed to update daily personalization task:', error);
-      }
-    },
-    [
-      personalizationRefreshTask,
-      setOptimisticDailyPersonalizationEnabled,
-      tasks,
-      updateTaskMutation,
-    ]
-  );
 
   const primeGeminiProviderDefaults = useCallback(async () => {
     const existingStatus = await fetchProviderSetupStatus().catch(() => null);
@@ -1493,12 +1408,9 @@ export function UnifiedSetupWizard({
                 : 'all'
             }
             agentLearningEnabled={agentLearningEnabled}
-            dailyPersonalizationEnabled={optimisticDailyPersonalizationEnabled}
-            dailyPersonalizationPending={updateTaskMutation.isPending}
             onWakeWordEnabledChange={handleSetSmartSummonsEnabled}
             onApprovalModeChange={handleSetSmartSummonsApprovalMode}
             onAgentLearningEnabledChange={handleSetAgentLearningEnabled}
-            onDailyPersonalizationEnabledChange={handleToggleDailyPersonalization}
           />
         );
       case 'anywhere-access-mobile':
@@ -1553,7 +1465,6 @@ export function UnifiedSetupWizard({
     chromeJsStatus.chromeInstalled,
     chromeJsStatus.jsAccessEnabled,
     currentStepKey,
-    dailyPersonalizationEnabled,
     desktopPermissionCards,
     desktopPermissionMessage,
     geminiErrorMessage,
@@ -1565,7 +1476,6 @@ export function UnifiedSetupWizard({
     handleDownloadEnterpriseBundle,
     handleSetSmartSummonsApprovalMode,
     handleSetAgentLearningEnabled,
-    handleToggleDailyPersonalization,
     handleSetSmartSummonsEnabled,
     handleOpenAndroidStore,
     handleOpenChromeExtensionDetails,
@@ -1585,7 +1495,6 @@ export function UnifiedSetupWizard({
     selectedProvider,
     selectedProviderRequiresCliAuth,
     toolApprovalMode,
-    updateTaskMutation.isPending,
     agentLearningEnabled,
     wakeWordSummonEnabled,
   ]);

@@ -35,6 +35,11 @@ const readLastRule = (selector: string): string => readBlock(indexCss, selector,
 const narrowLayoutCss = readBlock(indexCss, '@media (max-width: 720px), (max-height: 560px)');
 
 describe('NewChatPage stream and composer layout', () => {
+  it('keeps equal left and right padding on both new-chat shells', () => {
+    expect(newChatPageSource.match(/aglit-new-chat-main-shell[^\n]+px-5[^\n]+sm:px-7/g)).toHaveLength(2);
+    expect(newChatPageSource).not.toMatch(/aglit-new-chat-main-shell[^\n]+(?:pl-|pr-)/);
+  });
+
   it('keeps the desktop stream full height behind the composer', () => {
     const stageRule = readRule('.aglit-new-chat-stream-stage {');
     const composerRule = readRule('.aglit-new-chat-composer-dock {');
@@ -47,7 +52,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(composerRule).toContain('position: absolute');
     expect(composerRule).toContain('inset-inline: 0');
     expect(composerRule).toContain('z-index: 20');
-    expect(composerRule).toContain('bottom: clamp(0.75rem, 2vh, 1.25rem)');
+    expect(composerRule).toContain('bottom: max(0.5rem, env(safe-area-inset-bottom))');
     expect(indexCss).not.toContain('--aglit-new-chat-composer-height');
     expect(newChatPageSource).not.toContain('setComposerDockElement');
     expect(newChatPageSource).not.toContain('ResizeObserver');
@@ -103,6 +108,19 @@ describe('NewChatPage stream and composer layout', () => {
     expect(emptyInputRule).toContain('overflow: hidden !important');
   });
 
+  it('keeps the labeled Speak action from collapsing into the compact icon width', () => {
+    expect(narrowLayoutCss).toContain(
+      '.aglit-new-chat-composer-actions > button:not(.aglit-new-chat-speak-action)'
+    );
+    const speakRule = readBlock(
+      narrowLayoutCss,
+      '.aglit-new-chat-composer-actions > .aglit-new-chat-speak-action {'
+    );
+    expect(speakRule).toContain('min-width: 92px !important');
+    expect(speakRule).toContain('width: auto !important');
+    expect(speakRule).toContain('flex-shrink: 0 !important');
+  });
+
   it('shrinks composer chrome without changing its overlay positioning', () => {
     const composerChromeRule = readBlock(narrowLayoutCss, '.aglit-new-chat-composer {');
     const composerDockRule = readBlock(narrowLayoutCss, '.aglit-new-chat-composer-dock {');
@@ -111,6 +129,29 @@ describe('NewChatPage stream and composer layout', () => {
     expect(composerChromeRule).toContain('border-radius: 22px !important');
     expect(composerDockRule).toContain('position: absolute');
     expect(composerDockRule).toContain('z-index: 20');
+  });
+
+  it('uses the bottom edge instead of reserving a large empty band', () => {
+    expect(newChatPageSource).toContain('px-5 pb-3 pt-4 sm:px-7 sm:pb-4');
+    expect(newChatPageSource).not.toContain('sm:pb-12');
+  });
+
+  it('prefers the chat attachment session for webrtc signaling on new chat streams', () => {
+    expect(newChatPageSource).toContain(
+      'signalingSessionId={attachmentSessionId ?? primaryStream.sessionId ?? undefined}'
+    );
+    expect(newChatPageSource).not.toContain(
+      'signalingSessionId={primaryStream.sessionId ?? attachmentSessionId ?? undefined}'
+    );
+  });
+
+  it('retries desktop autostart when a cross-tab lease expires', () => {
+    expect(newChatPageSource).toContain('getDesktopAutostartLeaseRetryDelay');
+    expect(newChatPageSource).toContain('desktopAutostartLeaseRetryTimerRef.current === null');
+    expect(newChatPageSource).toContain('desktopAutostartLeaseRetryTimerRef.current = null');
+    expect(newChatPageSource).toContain('setDesktopAutostartLeaseRetryVersion(version => version + 1)');
+    expect(newChatPageSource).not.toContain('return () => window.clearTimeout(retryTimer)');
+    expect(newChatPageSource).toContain('desktopAutostartLeaseRetryVersion,');
   });
 
   it('reserves the fixed fullscreen action rail without cropping the video surface', () => {

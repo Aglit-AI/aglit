@@ -243,6 +243,26 @@ describe('DesktopChatHeader', () => {
     await cleanup();
   });
 
+  it('adds extra safe-area spacing for the compact mobile public header', async () => {
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={{ id: 'agent-1', name: 'Atlas', picture: null }}
+        agentId="agent-1"
+        allowSessionActions={true}
+        variant="publicChat"
+        compactMobilePublicHeader={true}
+        sessionId="session-1"
+      />
+    );
+
+    const header = host.querySelector('header[data-chat-dialog-header="true"]');
+    expect(header?.className).toContain('pt-[calc(env(safe-area-inset-top)+0.5rem)]');
+    expect(header?.className).toContain('pl-[max(env(safe-area-inset-left),0.5rem)]');
+    expect(header?.className).toContain('pr-[max(env(safe-area-inset-right),0.5rem)]');
+
+    await cleanup();
+  });
+
   it('shows autopilot as an approval mode inside the agent menu', async () => {
     const onAutopilotToggle = jest.fn();
     const { host, cleanup } = await renderHeader(

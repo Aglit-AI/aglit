@@ -1,5 +1,3 @@
-import type React from 'react';
-
 export type AvatarAction =
   | 'emotion'
   | 'animation'
@@ -191,67 +189,4 @@ export interface AvatarActionEvent {
     phonemes?: AvatarTTSPhoneme[];
   };
   timestamp: number;
-}
-
-export interface SceneState {
-  background: BackgroundConfig | null;
-  lighting: LightingConfig | null;
-  spawnedObjects: SpawnedObject[];
-  materialModifications: MaterialModification[];
-}
-
-export type ComputerToolCategory = 'terminal' | 'browser' | 'desktop' | 'app';
-
-export interface ToolExecutionAnimationState {
-  isActive: boolean;
-  category: ComputerToolCategory | null;
-  phase: 'walking' | 'sitting' | 'typing' | 'standing' | null;
-}
-
-export interface AvatarMoveTarget {
-  x: number;
-  y: number;
-  z: number;
-}
-
-export interface UseAvatarControllerResult {
-  currentEmotion: AvatarEmotion;
-  currentAnimation: AvatarAnimation;
-  /** If true, the current animation should loop (best-effort; some animations are one-shots). */
-  currentAnimationLoop: boolean;
-  speakingText: string | null;
-  isSpeaking: boolean;
-  lookTarget: { x: number; y: number; z: number } | null;
-  customBlendShapes: Record<string, number>;
-  sceneState: SceneState;
-  /** Optional click-to-move target for walking around the scene. */
-  moveTarget: AvatarMoveTarget | null;
-  toolExecutionState: ToolExecutionAnimationState;
-  currentToolReason: string | null;
-  /** Whether any tool is currently executing (for thought bubble display) */
-  isAnyToolActive: boolean;
-  /** Last tool activity timestamp in ms (for linger effect after tool completes) */
-  lastToolActivity: number;
-  mimicRequest: MimicRequest | null;
-  isMimicking: boolean;
-  mimicFrameRef: React.RefObject<MotionFrame | null>;
-  playbackRecording: MotionRecording | null;
-  handleAvatarEvent: (event: AvatarActionEvent) => void;
-  setEmotion: (emotion: AvatarEmotion) => void;
-  setAnimation: (animation: AvatarAnimation) => void;
-  setAnimationWithLoop: (animation: AvatarAnimation, loop: boolean) => void;
-  speak: (text: string) => void;
-  stopSpeaking: () => void;
-  setBackground: (config: BackgroundConfig) => void;
-  setLighting: (config: LightingConfig) => void;
-  spawnObject: (obj: SpawnedObject) => void;
-  removeObject: (id: string) => void;
-  modifyMaterial: (mod: MaterialModification) => void;
-  applySceneState: (state: SceneState) => void;
-  restoreSceneState: (persistedState: SceneState | null | undefined) => void;
-  requestMoveTo: (target: AvatarMoveTarget) => void;
-  clearMoveTarget: () => void;
-  updateMimicFrame: (frame: MotionFrame) => void;
-  stopMimic: () => void;
-  onAnimationComplete: (animation: AvatarAnimation) => void;
 }

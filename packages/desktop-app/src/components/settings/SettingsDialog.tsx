@@ -1,4 +1,3 @@
-import { usePendingBooleanOverride } from '@/hooks/usePendingBooleanOverride';
 import {
   LANGUAGE_METADATA,
   type LanguagePreference,
@@ -45,21 +44,11 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../../api/desktop-api';
-import { ROOT_AGENT_ID } from '../../components/chat/dialog/types';
 import { getApiUrl } from '../../config/api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { p1_chatTools, p1_systemTools } from '../../generated/tool-client';
 import { useAuth } from '../../hooks/useAuth';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
-import { type TaskTrigger, useTasks, useUpdateTask } from '../../hooks/useTasks';
-import {
-  DAILY_GLINT_SYSTEM_TASK_KEY,
-  buildDailySixAmTrigger,
-  ensureDailyPersonalizationTask,
-  getLocalIsoDate,
-  isDailySixAmTrigger,
-  removeTimeTriggers,
-} from '../../personalization/personalization-tasks';
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getAssetPath } from '../../utils/assets';
@@ -542,8 +531,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [isSavingBuilderAccessDeviceName, setIsSavingBuilderAccessDeviceName] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isActivatingEmergencyKillSwitch, setIsActivatingEmergencyKillSwitch] = useState(false);
-  const { data: tasks = [] } = useTasks({ enabled: isOpen });
-  const updateTaskMutation = useUpdateTask();
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
 
   // Language preference state
@@ -1646,25 +1633,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     });
   }, [companyAdminJoinRequests, selectedOrganizationId]);
 
-  const personalizationRefreshTask = useMemo(
-    () =>
-      tasks.find(
-        task =>
-          task.isSystemTask === true &&
-          typeof task.systemTaskKey === 'string' &&
-          task.systemTaskKey.trim().toLowerCase() === DAILY_GLINT_SYSTEM_TASK_KEY
-      ) ?? null,
-    [tasks]
-  );
-  const myraDailyGlintEnabled = useMemo(
-    () => (personalizationRefreshTask ? isDailySixAmTrigger(personalizationRefreshTask) : false),
-    [personalizationRefreshTask]
-  );
-  const [myraDailyGlintSelection, setMyraDailyGlintSelection] = usePendingBooleanOverride(
-    myraDailyGlintEnabled,
-    updateTaskMutation.isPending
-  );
-
   useEffect(() => {
     if (companyIds.length === 0) {
       if (selectedCompanyId) {
@@ -2134,53 +2102,6 @@ export const SettingsDialog = memo(function SettingsDialog({
       setApiHint(t('settingsDialog.failedOpenGetApi'));
     }
   }, [t]);
-
-  const handleToggleMyraDailyGlint = useCallback(
-    async (enabled: boolean) => {
-      setMyraDailyGlintSelection(enabled);
-      try {
-        let taskId = personalizationRefreshTask?.id ?? null;
-        let taskForUpdate = personalizationRefreshTask;
-
-        if (!taskId) {
-          taskId = await ensureDailyPersonalizationTask({ agentId: ROOT_AGENT_ID });
-          taskForUpdate = tasks.find(task => task.id === taskId) ?? null;
-        }
-
-        const nextTrigger: TaskTrigger[] = enabled
-          ? taskForUpdate
-            ? (buildDailySixAmTrigger(taskForUpdate, {
-                runOnNextAvailability: true,
-              }) as TaskTrigger[])
-            : [
-                {
-                  type: 'time',
-                  frequency: 'daily',
-                  startDate: getLocalIsoDate(),
-                  timeOfDay: '06:00',
-                  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-                  runOnNextAvailability: true,
-                },
-              ]
-          : taskForUpdate
-            ? (removeTimeTriggers(taskForUpdate) as TaskTrigger[])
-            : [];
-
-        await updateTaskMutation.mutateAsync({
-          taskId,
-          skipTouchId: true,
-          updates: {
-            status: enabled ? 'active' : 'paused',
-            trigger: nextTrigger,
-            nextRunAt: null,
-          },
-        });
-      } catch (error) {
-        console.error('[SettingsDialog] Failed to update Myra daily personalization:', error);
-      }
-    },
-    [personalizationRefreshTask, setMyraDailyGlintSelection, tasks, updateTaskMutation]
-  );
 
   const renderActiveSettingsContent = () => {
     switch (activeSettingsSectionId) {
@@ -3231,47 +3152,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             >
               {t('settingsDialog.systemSetup')}
             </button>
-            <div className="mt-4 border-t border-white/[0.08] pt-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-slate-100">Daily personalization</p>
-                  <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                    Let Myra personalize your app once a day and keep the recurring task set up for
-                    you.
-                  </p>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={updateTaskMutation.isPending}
-                    onClick={() => {
-                      void handleToggleMyraDailyGlint(true);
-                    }}
-                    className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                      myraDailyGlintSelection
-                        ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
-                        : 'border-slate-600/70 bg-slate-900/40 text-slate-300 hover:border-slate-500/80'
-                    }`}
-                  >
-                    On
-                  </button>
-                  <button
-                    type="button"
-                    disabled={updateTaskMutation.isPending}
-                    onClick={() => {
-                      void handleToggleMyraDailyGlint(false);
-                    }}
-                    className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                      !myraDailyGlintSelection
-                        ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
-                        : 'border-slate-600/70 bg-slate-900/40 text-slate-300 hover:border-slate-500/80'
-                    }`}
-                  >
-                    Off
-                  </button>
-                </div>
-              </div>
-            </div>
           </div>
         );
       case 'system-session-data':
