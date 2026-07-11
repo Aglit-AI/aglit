@@ -25,6 +25,8 @@ Options:
                                   Default: 200
   --source-app <path>             Local packaged app bundle used for baseline install
                                   Default: release/mac-arm64/Aglit AI.app
+  --permissions-only             Seed and verify managed TCC grants without resizing,
+                                  restarting, or otherwise reconfiguring the guest VM
   --skip-app-install              Only bootstrap VM infrastructure; do not install app baseline
   --help                          Show this help
 EOF
@@ -41,6 +43,7 @@ VM_CPU_COUNT="${AGLIT_MANAGED_MAC_VM_CPU_COUNT:-auto}"
 VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
 SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$ROOT_DIR/release/mac-arm64/Aglit AI.app}"
 SKIP_APP_INSTALL=0
+PERMISSIONS_ONLY=0
 
 shell_quote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
@@ -81,6 +84,11 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --skip-app-install)
+      SKIP_APP_INSTALL=1
+      shift
+      ;;
+    --permissions-only)
+      PERMISSIONS_ONLY=1
       SKIP_APP_INSTALL=1
       shift
       ;;
@@ -207,23 +215,32 @@ echo "Guest targets: $GUEST_TARGET_LABELS"
 echo "Display: ${VM_DISPLAY:-unchanged}"
 echo "CPU: ${VM_CPU_COUNT:-unchanged}"
 echo "Disk size: ${VM_DISK_SIZE_GB:-unchanged} GiB"
+echo "Permissions only: $PERMISSIONS_ONLY"
 echo "Host transport: ssh"
 
 CODEX_SETUP_TAR_REMOTE="/tmp/aglit-codex-proxy-setup-$$.tar"
-echo "Uploading Codex proxy setup bundle to host..."
-COPYFILE_DISABLE=1 tar -C "$ROOT_DIR" -cf - \
-  scripts/install/install-codex-proxy-wrapper.sh \
-  scripts/tools/codex-proxy-wrapper.zsh \
-  scripts/tools/aglit-codex-signed-proxy.js \
-  packages/model-proxy-service/package.json | ssh "$TAILSCALE_HOST" "cat > $(shell_quote "$CODEX_SETUP_TAR_REMOTE")"
+TCC_SETUP_SCRIPT_REMOTE="/tmp/aglit-managed-macos-tcc-$$.py"
+echo "Uploading managed macOS permission setup to host..."
+ssh "$TAILSCALE_HOST" "cat > $(shell_quote "$TCC_SETUP_SCRIPT_REMOTE")" \
+  < "$ROOT_DIR/scripts/deploy/managed-macos-tcc.py"
+if [[ "$PERMISSIONS_ONLY" != "1" ]]; then
+  echo "Uploading Codex proxy setup bundle to host..."
+  COPYFILE_DISABLE=1 tar -C "$ROOT_DIR" -cf - \
+    scripts/install/install-codex-proxy-wrapper.sh \
+    scripts/tools/codex-proxy-wrapper.zsh \
+    scripts/tools/aglit-codex-signed-proxy.js \
+    packages/model-proxy-service/package.json | ssh "$TAILSCALE_HOST" "cat > $(shell_quote "$CODEX_SETUP_TAR_REMOTE")"
+fi
 
 remote_env_cmd="$(
-  printf 'PATH="$HOME/.local/bin:$PATH" HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH=%q python3 -' \
+  printf 'PATH="$HOME/.local/bin:$PATH" HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH=%q HOST_BOOTSTRAP_TCC_SETUP_SCRIPT_PATH=%q HOST_BOOTSTRAP_PERMISSIONS_ONLY=%q python3 -' \
     "$GUEST_TARGETS_B64" \
     "$VM_DISPLAY" \
     "$VM_CPU_COUNT" \
     "$VM_DISK_SIZE_GB" \
-    "$CODEX_SETUP_TAR_REMOTE"
+    "$CODEX_SETUP_TAR_REMOTE" \
+    "$TCC_SETUP_SCRIPT_REMOTE" \
+    "$PERMISSIONS_ONLY"
 )"
 
 ssh "$TAILSCALE_HOST" "$remote_env_cmd" <<'PY'
@@ -246,6 +263,8 @@ vm_display = os.environ.get('HOST_BOOTSTRAP_VM_DISPLAY', '1440x900px').strip()
 vm_cpu_count = os.environ.get('HOST_BOOTSTRAP_VM_CPU_COUNT', 'auto').strip()
 vm_disk_size_gb = os.environ.get('HOST_BOOTSTRAP_VM_DISK_SIZE_GB', '200').strip()
 codex_setup_tar_path = os.environ.get('HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH', '').strip()
+tcc_setup_script_path = os.environ.get('HOST_BOOTSTRAP_TCC_SETUP_SCRIPT_PATH', '').strip()
+permissions_only = os.environ.get('HOST_BOOTSTRAP_PERMISSIONS_ONLY', '0').strip() == '1'
 tart_run_extra_args = shlex.split(os.environ.get('AGLIT_TART_RUN_EXTRA_ARGS', '').strip())
 
 if not guest_targets:
@@ -564,6 +583,29 @@ sudo -n sntp -sS time.apple.com >/dev/null 2>&1 || true
         timeout=20,
     )
 
+def seed_guest_permissions(vm_name):
+    if not tcc_setup_script_path or not os.path.isfile(tcc_setup_script_path):
+        raise RuntimeError(f'Missing managed macOS permission setup script: {tcc_setup_script_path}')
+    with open(tcc_setup_script_path, 'rb') as handle:
+        permission_script = handle.read()
+    permission_script_b64 = base64.b64encode(permission_script).decode('ascii')
+    python_bootstrap = (
+        'import base64, sys; '
+        'encoded = sys.argv[1]; '
+        'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
+        'exec(compile(base64.b64decode(encoded), "<managed-macos-tcc>", "exec"))'
+    )
+    result = tart_shell(
+        vm_name,
+        f'/usr/bin/python3 -c {shlex.quote(python_bootstrap)} '
+        f'{shlex.quote(permission_script_b64)} --app "/Applications/Aglit AI.app"',
+        timeout=45,
+    )
+    output = result.stdout.decode(errors='replace').strip()
+    if not output:
+        raise RuntimeError(f'Managed macOS permission setup returned no verification output for {vm_name}')
+    print(f'  managed TCC permissions verified for {vm_name}: {output.splitlines()[-1]}')
+
 def bootstrap_guest_policy(vm_name):
     tart_shell(
         vm_name,
@@ -604,24 +646,105 @@ launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || true
 launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
 /usr/bin/python3 <<'TART_TCC_PY'
 import sqlite3
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 
 tart_agent = Path("/opt/homebrew/bin/tart-guest-agent")
+aglit_app = Path("/Applications/Aglit AI.app")
+capture_helper = aglit_app / "Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app"
 tcc_db = Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"
+
+def code_requirement_blob(target):
+    if not target.exists():
+        return None
+    result = subprocess.run(
+        ["/usr/bin/codesign", "-dr", "-", str(target)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    requirement_line = next(
+        (line for line in result.stderr.splitlines() if "designated => " in line),
+        None,
+    )
+    if requirement_line is None:
+        raise RuntimeError(f"no designated requirement for {target}")
+    requirement = requirement_line.split("designated => ", 1)[1]
+    with tempfile.NamedTemporaryFile() as blob_file:
+        subprocess.run(
+            ["/usr/bin/csreq", f"-r={requirement}", "-b", blob_file.name],
+            check=True,
+        )
+        return Path(blob_file.name).read_bytes()
+
 if tcc_db.exists():
     try:
+        app_csreq = code_requirement_blob(aglit_app)
+        helper_csreq = code_requirement_blob(capture_helper)
+        tart_csreq = code_requirement_blob(tart_agent)
         con = sqlite3.connect(str(tcc_db), timeout=5)
         try:
-            service = "kTCCServiceScreenCapture"
-            clients = []
+            grants = []
             if tart_agent.exists():
-                clients.append((str(tart_agent), 1))
+                grants.append(
+                    ("kTCCServiceScreenCapture", str(tart_agent), 1, 0, "UNUSED", tart_csreq)
+                )
             # Grant the stable signed helper identity so immutable generation paths do
             # not prompt again after each managed desktop promotion.
-            clients.append(("ai.aglit.desktop.screen-capture-helper", 0))
-            for client, client_type in clients:
-                con.execute("delete from access where service=? and client=?", (service, client))
+            grants.extend(
+                [
+                    (
+                        "kTCCServiceScreenCapture",
+                        "ai.aglit.desktop",
+                        0,
+                        0,
+                        "UNUSED",
+                        app_csreq,
+                    ),
+                    (
+                        "kTCCServiceScreenCapture",
+                        "ai.aglit.desktop.screen-capture-helper",
+                        0,
+                        0,
+                        "UNUSED",
+                        helper_csreq,
+                    ),
+                    (
+                        "kTCCServiceAccessibility",
+                        "ai.aglit.desktop",
+                        0,
+                        0,
+                        "UNUSED",
+                        app_csreq,
+                    ),
+                    (
+                        "kTCCServiceAppleEvents",
+                        "ai.aglit.desktop",
+                        0,
+                        0,
+                        "com.apple.systemevents",
+                        app_csreq,
+                    ),
+                    (
+                        "kTCCServiceAppleEvents",
+                        "ai.aglit.desktop",
+                        0,
+                        0,
+                        "com.google.Chrome",
+                        app_csreq,
+                    ),
+                ]
+            )
+            for service, client, client_type, indirect_type, indirect_identifier, csreq in grants:
+                con.execute(
+                    """
+                    delete from access
+                    where service=? and client=? and indirect_object_identifier=?
+                    """,
+                    (service, client, indirect_identifier),
+                )
                 con.execute(
                     """
                     insert into access (
@@ -638,15 +761,36 @@ if tcc_db.exists():
                         indirect_object_code_identity,
                         flags,
                         last_modified
-                    ) values (?, ?, ?, 2, 3, 1, NULL, NULL, 0, 'UNUSED', NULL, 0, ?)
+                    ) values (?, ?, ?, 2, 3, 1, ?, NULL, ?, ?, NULL, 0, ?)
                     """,
-                    (service, client, client_type, int(time.time())),
+                    (
+                        service,
+                        client,
+                        client_type,
+                        csreq,
+                        indirect_type,
+                        indirect_identifier,
+                        int(time.time()),
+                    ),
                 )
             con.commit()
+            missing = []
+            for service, client, _client_type, _indirect_type, indirect_identifier, _csreq in grants:
+                row = con.execute(
+                    """
+                    select auth_value from access
+                    where service=? and client=? and indirect_object_identifier=?
+                    """,
+                    (service, client, indirect_identifier),
+                ).fetchone()
+                if row is None or row[0] != 2:
+                    missing.append(f"{service}:{client}:{indirect_identifier}")
+            if missing:
+                raise RuntimeError("missing grants after commit: " + ", ".join(missing))
         finally:
             con.close()
     except Exception as exc:
-        print(f"warning: unable to seed managed Screen Recording permissions: {exc}")
+        print(f"warning: unable to seed managed macOS permissions: {exc}")
 TART_TCC_PY
 audio_guard="$HOME/Library/Application Support/Aglit AI/managed-audio-output-guard.sh"
 mkdir -p "$(dirname "$audio_guard")"
@@ -833,6 +977,7 @@ rm -f "$tmp_policy_script"
 ''',
         timeout=30,
     )
+    seed_guest_permissions(vm_name)
 
 def install_guest_codex_proxy(target):
     vm_name = target.get('vmName')
@@ -978,6 +1123,12 @@ for target in guest_targets:
     device_name = target.get('deviceName') or target.get('deviceId') or vm_name
     if not vm_name:
         raise RuntimeError(f'Managed Mac target is missing vmName: {target!r}')
+    if permissions_only:
+        print(f'Seeding managed permissions for {device_name} [{vm_name}] without stopping the VM...')
+        ensure_vm_running(vm_name)
+        seed_guest_permissions(vm_name)
+        print(f'Managed permissions verified for {device_name} [{vm_name}].')
+        continue
     print(f'Bootstrapping {device_name} [{vm_name}]...')
     ensure_vm_display(vm_name)
     ensure_vm_cpu_count(vm_name)

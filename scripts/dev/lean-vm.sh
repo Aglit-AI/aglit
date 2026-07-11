@@ -16,7 +16,7 @@ usage() {
 Usage: pnpm run dev:lean-vm -- [options]
 
 Keeps a macOS dev VM in the expected lean state: local dev Aglit plus Chrome,
-with packaged managed Aglit, stale simulator workers, and log probes stopped.
+with packaged managed Aglit left running and stale simulator workers/log probes stopped.
 
 Options:
   --monitor              Print one non-mutating resource report and exit.

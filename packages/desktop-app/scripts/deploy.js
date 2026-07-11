@@ -771,6 +771,15 @@ const MANAGED_FAST_LINUX_DELTA_STAGE_DIR = path.join(
   'runtime-delta-stage'
 );
 const MANAGED_FAST_PLATFORM_BUILD_ROOT = path.join(DEPLOY_STATE_DIR, 'managed-fast', 'builds');
+const MANAGED_FAST_MAC_RUNTIME_APP_PATH = path.join(
+  DEPLOY_STATE_DIR,
+  'managed-fast',
+  'mac-runtime-delta',
+  'Aglit AI.app'
+);
+const MANAGED_MAC_TCC_SIGN_IDENTITY =
+  process.env.AGLIT_MANAGED_MAC_SIGN_IDENTITY ||
+  'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)';
 
 function resolveDeployLogDir() {
   const override = (process.env.AGLIT_DEPLOY_LOG_DIR || '').trim();
@@ -1536,6 +1545,9 @@ function signManagedMacBundleForTcc(appPath) {
 
 function ensureManagedMacPayloadSignedForTcc(payloadsByPlatform) {
   const macPayload = payloadsByPlatform?.mac;
+  if (macPayload?.patchMode === 'unpacked-runtime-only') {
+    return payloadsByPlatform;
+  }
   if (macPayload?.signedForStableTcc) {
     return payloadsByPlatform;
   }
@@ -3680,7 +3692,7 @@ function buildManagedMacBundleArtifacts({
   } else {
     runManagedNxWorkspaceBuilds({ files: changedFiles, env });
   }
-  ensureManagedMacSigningPrivateKeyReady();
+  const managedMacSigning = ensureManagedMacSigningPrivateKeyReady();
 
   const helperBuildEnv = {
     ...env,
@@ -3689,7 +3701,7 @@ function buildManagedMacBundleArtifacts({
     APPLE_APP_SPECIFIC_PASSWORD: process.env.APPLE_APP_SPECIFIC_PASSWORD,
     APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
     CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
-    CSC_KEYCHAIN: process.env.CSC_KEYCHAIN,
+    CSC_KEYCHAIN: managedMacSigning.keychainPath || process.env.CSC_KEYCHAIN,
   };
   if (process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN !== '1') {
     delete helperBuildEnv.SKIP_CODE_SIGNING;
@@ -4363,7 +4375,7 @@ function buildManagedFastPathArtifacts({
   log(
     'Building screen capture helper for managed fast path so native helper bundles survive clean:dist and TCC identities stay current.'
   );
-  ensureManagedMacSigningPrivateKeyReady();
+  const managedMacSigning = ensureManagedMacSigningPrivateKeyReady();
   const helperBuildEnv = {
     ...env,
     CSC_NAME: process.env.CSC_NAME,
@@ -4371,7 +4383,7 @@ function buildManagedFastPathArtifacts({
     APPLE_APP_SPECIFIC_PASSWORD: process.env.APPLE_APP_SPECIFIC_PASSWORD,
     APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
     CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
-    CSC_KEYCHAIN: process.env.CSC_KEYCHAIN,
+    CSC_KEYCHAIN: managedMacSigning.keychainPath || process.env.CSC_KEYCHAIN,
   };
   if (process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN !== '1') {
     delete helperBuildEnv.SKIP_CODE_SIGNING;
@@ -5395,29 +5407,38 @@ async function prepareManagedMacFastPayload({
     log('Force rebuild requested; packaging a fresh managed macOS full bundle.');
   }
   if (preferUnpackedRuntimeOnly) {
-    const reusedBundle = tryReuseManagedMacBundle({
-      forceRebuild,
-      allowDirtyWorkingTree: true,
+    const startedAt = Date.now();
+    const resourcesDir = path.join(MANAGED_FAST_MAC_RUNTIME_APP_PATH, 'Contents', 'Resources');
+    const unpackedDir = path.join(resourcesDir, 'app.asar.unpacked');
+    fs.rmSync(MANAGED_FAST_MAC_RUNTIME_APP_PATH, { recursive: true, force: true });
+    fs.mkdirSync(unpackedDir, { recursive: true });
+    fs.cpSync(path.join(DESKTOP_APP_DIR, 'dist-electron'), path.join(unpackedDir, 'dist-electron'), {
+      recursive: true,
     });
-    if (reusedBundle?.appPath && fs.existsSync(reusedBundle.appPath)) {
-      const startedAt = Date.now();
-      const resourcesDir = path.join(reusedBundle.appPath, 'Contents', 'Resources');
-      log('Preparing managed macOS fast payload from reusable bundle skeleton.');
-      patchManagedResourcesTree({ resourcesDir, mode: 'unpacked-runtime-only' });
-      const signedForStableTcc = signManagedMacBundleForTcc(reusedBundle.appPath);
-      success(
-        `Prepared managed macOS fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (patched full app)`
-      );
-      return {
-        sourceApp: reusedBundle.appPath,
-        mode: 'full',
-        patchMode: 'full-bundle',
-        extraArgs: signedForStableTcc ? ['--no-sign'] : [],
-      };
+    if (fs.existsSync(path.join(DESKTOP_APP_DIR, 'dist'))) {
+      fs.cpSync(path.join(DESKTOP_APP_DIR, 'dist'), path.join(unpackedDir, 'dist'), {
+        recursive: true,
+      });
     }
-    log(
-      'No reusable managed macOS bundle skeleton found; packaging a coherent staged full bundle.'
+    syncManagedWorkspaceResources(resourcesDir);
+    syncManagedActionToolsResources(resourcesDir);
+    syncManagedChromeExtensionResources(resourcesDir);
+    success(
+      `Prepared managed macOS runtime delta in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
     );
+    return {
+      sourceApp: MANAGED_FAST_MAC_RUNTIME_APP_PATH,
+      mode: 'fast-patch',
+      patchMode: 'unpacked-runtime-only',
+      // Applying runtime resources changes the outer bundle seal. Re-sign the staged clone
+      // with the stable Developer ID identity before supervisor promotion so TCC attribution
+      // continues to satisfy the canonical app requirement.
+      extraArgs: [
+        '--unpacked-runtime-only',
+        '--sign-identity',
+        MANAGED_MAC_TCC_SIGN_IDENTITY,
+      ],
+    };
   } else {
     log('Packaging a coherent staged full bundle for managed macOS fast rollout.');
   }
@@ -8690,7 +8711,7 @@ async function main() {
         if (useManagedFastPath) {
           if (rolloutHosts.some(host => host.platform === 'mac')) {
             log(
-              'Would build managed fast-path artifacts; macOS targets package a coherent staged full bundle, Windows/Linux targets use delta payloads'
+              'Would build managed fast-path artifacts and prepare runtime delta payloads'
             );
           } else {
             log('Would build managed fast-path artifacts and prepare reusable managed payloads');
@@ -8716,7 +8737,7 @@ async function main() {
       let payloadsByPlatform;
       if (useManagedFastPath) {
         if (rolloutHosts.some(host => host.platform === 'mac')) {
-          success('Using managed fast-path rollout; macOS will install a staged full bundle');
+          success('Using managed fast-path rollout (supervised runtime delta mode)');
         } else {
           success('Using managed fast-path rollout (delta patch mode)');
         }

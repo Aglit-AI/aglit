@@ -1083,7 +1083,7 @@ model_provider = "aglit"
 
 [model_providers.aglit]
 name = "Aglit"
-base_url = "http://127.0.0.1:49281/v1"
+base_url = "http://127.0.0.1:49281/backend-api/codex"
 wire_api = "responses"
 env_key = "AGLIT_PROXY_DUMMY_TOKEN"
 requires_openai_auth = false

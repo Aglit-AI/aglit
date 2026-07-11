@@ -1,0 +1,113 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+
+const { getLeanVmArgs, isManagedMacVm, selectDevCommands } = require('./dev');
+const { scripts } = require('../../package.json');
+
+function withSettings(runInVirtualMachine, callback) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-dev-preflight-'));
+  const settingsPath = path.join(directory, 'system-settings.json');
+  fs.writeFileSync(settingsPath, JSON.stringify({ settings: { runInVirtualMachine } }), 'utf8');
+  try {
+    return callback(settingsPath);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('selects one lean cleanup for normal dev in a managed macOS VM', () => {
+  withSettings(true, settingsPath => {
+    const selection = selectDevCommands({
+      platform: 'darwin',
+      env: {
+        AGLIT_DEV_LEAN_VM_PREFLIGHT: '1',
+        AGLIT_MANAGED_VM_SETTINGS_PATH: settingsPath,
+      },
+    });
+
+    assert.equal(selection.preflight.command, 'bash');
+    assert.match(selection.preflight.args[0], /scripts\/dev\/lean-vm\.sh$/);
+    assert.deepEqual(selection.startup, {
+      command: 'sh',
+      args: [path.join('scripts', 'dev', 'dev-tmux.sh')],
+    });
+  });
+});
+
+test('does not clean a physical Mac or non-macOS host', () => {
+  withSettings(false, settingsPath => {
+    const env = {
+      AGLIT_DEV_LEAN_VM_PREFLIGHT: '1',
+      AGLIT_MANAGED_VM_SETTINGS_PATH: settingsPath,
+    };
+    assert.equal(selectDevCommands({ platform: 'darwin', env }).preflight, null);
+  });
+
+  withSettings(true, settingsPath => {
+    const env = {
+      AGLIT_DEV_LEAN_VM_PREFLIGHT: '1',
+      AGLIT_MANAGED_VM_SETTINGS_PATH: settingsPath,
+    };
+    assert.equal(selectDevCommands({ platform: 'linux', env }).preflight, null);
+  });
+});
+
+test('does not clean dev commands that did not opt in, including dev:all and mobile simulator', () => {
+  withSettings(true, settingsPath => {
+    const selection = selectDevCommands({
+      platform: 'darwin',
+      env: { AGLIT_MANAGED_VM_SETTINGS_PATH: settingsPath },
+    });
+    assert.equal(selection.preflight, null);
+  });
+});
+
+test('only normal dev opts into cleanup and explicit mobile startup keeps simulator intent', () => {
+  assert.match(scripts.dev, /AGLIT_DEV_LEAN_VM_PREFLIGHT=1/);
+  assert.doesNotMatch(scripts['dev:all'], /AGLIT_DEV_LEAN_VM_PREFLIGHT/);
+  assert.doesNotMatch(scripts['dev:mobile-sim'], /AGLIT_DEV_LEAN_VM_PREFLIGHT/);
+  assert.match(scripts['dev:all'], /AGLIT_DEV_WITH_MOBILE=1/);
+  assert.match(scripts['dev:mobile-sim'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1/);
+});
+
+test('honors skip and already-completed guards', () => {
+  withSettings(true, settingsPath => {
+    const base = {
+      AGLIT_DEV_LEAN_VM_PREFLIGHT: '1',
+      AGLIT_MANAGED_VM_SETTINGS_PATH: settingsPath,
+    };
+    assert.equal(
+      selectDevCommands({ platform: 'darwin', env: { ...base, AGLIT_SKIP_LEAN_VM: '1' } })
+        .preflight,
+      null
+    );
+    assert.equal(
+      selectDevCommands({
+        platform: 'darwin',
+        env: { ...base, AGLIT_LEAN_VM_PREFLIGHT_DONE: '1' },
+      }).preflight,
+      null
+    );
+  });
+});
+
+test('automatic preflight cannot stop the packaged managed app', () => {
+  assert.deepEqual(getLeanVmArgs({ AGLIT_LEAN_VM_ARGS: '--dry-run --stop-managed-app' }), [
+    '--dry-run',
+  ]);
+});
+
+test('managed VM detection requires the canonical boolean setting', () => {
+  withSettings('true', settingsPath => {
+    assert.equal(
+      isManagedMacVm({
+        platform: 'darwin',
+        env: { AGLIT_MANAGED_VM_SETTINGS_PATH: settingsPath },
+      }),
+      false
+    );
+  });
+});

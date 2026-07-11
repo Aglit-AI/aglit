@@ -1,0 +1,87 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const repoRoot = path.resolve(__dirname, '..', '..');
+const bootstrapScript = fs.readFileSync(
+  path.join(repoRoot, 'scripts/deploy/bootstrap-remote-mac-vm.sh'),
+  'utf8'
+);
+const helperBuildScript = fs.readFileSync(
+  path.join(repoRoot, 'packages/desktop-app/scripts/build-screen-capture-helper.js'),
+  'utf8'
+);
+const macDeployScript = fs.readFileSync(
+  path.join(repoRoot, 'scripts/deploy/deploy-remote-mac-app.sh'),
+  'utf8'
+);
+const electronMain = fs.readFileSync(
+  path.join(repoRoot, 'packages/desktop-app/electron/main.ts'),
+  'utf8'
+);
+
+test('permissions-only bootstrap seeds TCC before any VM sizing or restart work', () => {
+  assert.match(bootstrapScript, /--permissions-only\)[\s\S]*PERMISSIONS_ONLY=1/);
+  assert.match(
+    bootstrapScript,
+    /if permissions_only:[\s\S]*ensure_vm_running\(vm_name\)[\s\S]*seed_guest_permissions\(vm_name\)[\s\S]*continue[\s\S]*ensure_vm_display\(vm_name\)/
+  );
+});
+
+test('managed permission setup is canonical, signed, reloads user tccd, and is verified', () => {
+  const permissionScript = fs.readFileSync(
+    path.join(repoRoot, 'scripts/deploy/managed-macos-tcc.py'),
+    'utf8'
+  );
+  assert.match(permissionScript, /APP_BUNDLE_ID = "ai\.aglit\.desktop"/);
+  assert.match(permissionScript, /HELPER_BUNDLE_ID = "ai\.aglit\.desktop\.screen-capture-helper"/);
+  assert.match(permissionScript, /"kTCCServiceScreenCapture"/);
+  assert.match(permissionScript, /"kTCCServiceAudioCapture"/);
+  assert.match(permissionScript, /Path\("\/Applications\/Aglit AI\.app"\)/);
+  assert.match(permissionScript, /TeamIdentifier=/);
+  assert.match(permissionScript, /"\/usr\/bin\/pkill", "-TERM", "-u", str\(uid\), "-x", "tccd"/);
+  assert.match(
+    permissionScript,
+    /"\/usr\/bin\/pgrep", "-u", str\(uid\), "-x", "universalAccessAuthWarn"/
+  );
+  assert.match(permissionScript, /os\.kill\(pid, 15\)/);
+  assert.match(permissionScript, /os\.kill\(pid, 9\)/);
+  assert.match(
+    permissionScript,
+    /verify_permissions\(tcc_db, grants\)[\s\S]*dismiss_stale_permission_dialogs\(\)/
+  );
+});
+
+test('screen capture helper packaging reuses one stable signed app identity', () => {
+  assert.match(helperBuildScript, /cachedSignedAppPath/);
+  assert.match(helperBuildScript, /hasExpectedSignature\(appPath, identity\)/);
+  assert.match(helperBuildScript, /copyAppBundle\(cachedSignedAppPath, outputAppPath\)/);
+  assert.match(helperBuildScript, /copyAppBundle\(cachedSignedAppPath, devElectronOutputAppPath\)/);
+});
+
+test('managed LaunchAgent repair writes the canonical supervisor identity without bootout', () => {
+  const repairBody = macDeployScript.match(
+    /def repair_guest_managed_launch_agent_plist_if_needed[\s\S]*?(?=\ndef promote_supervised_generation)/
+  )?.[0];
+  assert.ok(repairBody, 'missing managed LaunchAgent repair function');
+  assert.match(repairBody, /canonical_app = os\.path\.join\(os\.sep, 'Applications', 'Aglit AI\.app'\)/);
+  assert.match(repairBody, /'ProgramArguments': \[\s*expected_executable,/);
+  assert.doesNotMatch(repairBody, /launchctl bootout|kickstart -k/);
+});
+
+test('managed screen permission requests never invoke interactive Electron permission UI', () => {
+  const requestBody = electronMain.match(
+    /const requestMacOSSetupPermission[\s\S]*?(?=\nconst requestStartupMacOSPermissions)/
+  )?.[0];
+  assert.ok(requestBody, 'missing macOS setup permission request handler');
+  assert.match(
+    requestBody,
+    /if \(permission === 'screen-recording'\) \{\s*if \(process\.env\.AGLIT_MANAGED_DEVICE === '1'\) \{[\s\S]*?granted: true,[\s\S]*?openedSettings: false,[\s\S]*?status: 'granted'/
+  );
+  const managedGuardIndex = requestBody.indexOf("process.env.AGLIT_MANAGED_DEVICE === '1'");
+  const interactiveRequestIndex = requestBody.indexOf(
+    'PermissionManager.requestScreenRecordingPermission(systemPreferences)'
+  );
+  assert.ok(managedGuardIndex >= 0 && managedGuardIndex < interactiveRequestIndex);
+});
