@@ -73,6 +73,10 @@ export const mobileAppStyles = StyleSheet.create({
     flex: 1,
     backgroundColor: APP_SURFACE_TOP_BACKGROUND,
   },
+  authenticatedSafeArea: {
+    flex: 1,
+    backgroundColor: REMOTE_SURFACE_BACKGROUND,
+  },
   safeAreaInset: {
     flex: 1,
     backgroundColor: APP_SURFACE_TOP_BACKGROUND,

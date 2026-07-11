@@ -125,6 +125,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     setAuthError,
     setIsRestoringSession,
     setRemoteAuthBootstrapReady,
+    setAccessTokenVersion,
     setAppLifecycleState,
     setChatReady,
     setWebViewReloadKey,
@@ -522,8 +523,10 @@ true;
         ) {
           oauthProviderRef.current = storedProvider;
         }
+        let restoredPublicAuthMaterial = false;
         if (storedCsrfToken && !csrfTokenRef.current) {
           csrfTokenRef.current = storedCsrfToken;
+          restoredPublicAuthMaterial = true;
         }
         if (
           storedPublicSessionId &&
@@ -531,6 +534,10 @@ true;
           !publicSessionIdRef.current
         ) {
           publicSessionIdRef.current = storedPublicSessionId.trim();
+          restoredPublicAuthMaterial = true;
+        }
+        if (restoredPublicAuthMaterial) {
+          setAccessTokenVersion((version: number) => version + 1);
         }
         if (storedSessionMap) {
           try {
@@ -805,6 +812,7 @@ true;
             refreshTokenRef.current = payload.refreshToken.trim();
             await SecureStore.setItemAsync(refreshTokenStorageKey, payload.refreshToken.trim());
           }
+          setAccessTokenVersion((version: number) => version + 1);
           console.log('[auth] Recovered cookie-backed session transfer for native requests');
           return true;
         };
@@ -1014,6 +1022,7 @@ true;
     setChatReady,
     setSelectedWorkspaceId,
     setRemoteAuthBootstrapReady,
+    setAccessTokenVersion,
     setRemoteSessionByDevice,
     setUserEmail,
     sharedKeychainModule,

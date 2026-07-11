@@ -103,6 +103,72 @@ function notificationProofImagePayload(imageUrl: string | undefined): Record<str
   return trimmed ? { imageUrl: trimmed, proofImageUrl: trimmed } : {};
 }
 
+function readNotificationString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function resolveNotificationRemoteDeviceId(
+  explicitDeviceId?: string | null,
+  _workspaceId?: string | null
+): string | undefined {
+  const explicit = readNotificationString(explicitDeviceId);
+  if (explicit) {
+    return explicit;
+  }
+  const configured =
+    readNotificationString(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) ||
+    readNotificationString(process.env.AGLIT_MANAGED_DEVICE_ID);
+  if (configured) {
+    return configured;
+  }
+  return undefined;
+}
+
+function buildSessionNotificationDeepLink(
+  agentId: string,
+  sessionId: string,
+  options: {
+    deviceId?: string | null;
+    workspaceId?: string | null;
+    taskId?: string | null;
+    ticketId?: string | null;
+  } = {}
+): string {
+  const workspaceId = readNotificationString(options.workspaceId);
+  const deviceId = resolveNotificationRemoteDeviceId(options.deviceId, workspaceId);
+  const taskId = readNotificationString(options.taskId);
+  const ticketId = readNotificationString(options.ticketId);
+
+  if (deviceId && workspaceId) {
+    const params = new URLSearchParams({ agentId });
+    if (taskId) {
+      params.set('taskId', taskId);
+    }
+    if (ticketId) {
+      params.set('ticketId', ticketId);
+    }
+    return `${APP_SCHEME}://devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(
+      workspaceId
+    )}/chats/${encodeURIComponent(sessionId)}?${params.toString()}`;
+  }
+
+  const params = new URLSearchParams();
+  if (deviceId) {
+    params.set('deviceId', deviceId);
+  }
+  if (workspaceId) {
+    params.set('workspaceId', workspaceId);
+  }
+  if (taskId) {
+    params.set('taskId', taskId);
+  }
+  if (ticketId) {
+    params.set('ticketId', ticketId);
+  }
+  const query = params.toString();
+  return `${APP_SCHEME}://session/${agentId}/${sessionId}${query ? `?${query}` : ''}`;
+}
+
 /**
  * Check if a push token looks like a valid APNs device token.
  * Real APNs tokens are 64-character hex strings.
@@ -963,6 +1029,41 @@ export class PushNotificationService {
     return this.sendToUser(accessToken, payload, sensitivePayload);
   }
 
+  async sendTaskClarificationRequiredNotification(
+    accessToken: string,
+    agentId: string,
+    sessionId: string,
+    summary: string,
+    options?: { agentName?: string; taskId?: string; deviceId?: string; workspaceId?: string }
+  ): Promise<PushNotificationDeliveryResult[]> {
+    const agentLabel = notificationFallbackBody(options?.agentName, 'Aglit AI');
+    const body = notificationFallbackBody(summary, 'Your input is required to continue');
+    const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, options);
+    const sensitivePayload = {
+      type: 'task_clarification_required',
+      title: `${agentLabel} needs your input`,
+      body,
+      agentId,
+      sessionId,
+      taskId: options?.taskId,
+      deviceId: options?.deviceId,
+      workspaceId: options?.workspaceId,
+      deepLink,
+      urgent: true,
+    };
+    return this.sendToUser(
+      accessToken,
+      {
+        type: 'task_clarification_required',
+        title: `${agentLabel} needs your input`,
+        body: 'Open Aglit AI to continue this task',
+        actionable: true,
+        data: { agentId, sessionId, deepLink, urgent: true },
+      },
+      sensitivePayload
+    );
+  }
+
   async sendTaskCreatedNotification(
     accessToken: string,
     agentId: string,
@@ -971,6 +1072,7 @@ export class PushNotificationService {
       agentName?: string;
       taskName: string;
       ticketId?: string;
+      deviceId?: string;
       workspaceId?: string;
       sessionId?: string;
     }
@@ -979,7 +1081,14 @@ export class PushNotificationService {
     const taskLabel = notificationFallbackBody(options.taskName, 'New task');
     const title = `${agentLabel} created task`;
     const body = options.ticketId ? `${options.ticketId}: ${taskLabel}` : taskLabel;
+    const notificationDeviceId = resolveNotificationRemoteDeviceId(
+      options.deviceId,
+      options.workspaceId
+    );
     const deepLinkParams = new URLSearchParams();
+    if (notificationDeviceId) {
+      deepLinkParams.set('deviceId', notificationDeviceId);
+    }
     if (options.workspaceId) {
       deepLinkParams.set('workspaceId', options.workspaceId);
     }
@@ -989,7 +1098,12 @@ export class PushNotificationService {
     }
     const deepLinkQuery = deepLinkParams.toString();
     const deepLink = options.sessionId
-      ? `${APP_SCHEME}://session/${agentId}/${options.sessionId}${deepLinkQuery ? `?${deepLinkQuery}` : ''}`
+      ? buildSessionNotificationDeepLink(agentId, options.sessionId, {
+          deviceId: notificationDeviceId,
+          workspaceId: options.workspaceId,
+          taskId,
+          ticketId: options.ticketId,
+        })
       : `${APP_SCHEME}://dashboard${deepLinkQuery ? `?${deepLinkQuery}` : ''}`;
 
     const sensitivePayload = {
@@ -1001,6 +1115,7 @@ export class PushNotificationService {
       taskId,
       taskName: options.taskName,
       ticketId: options.ticketId,
+      deviceId: notificationDeviceId,
       workspaceId: options.workspaceId,
       sessionId: options.sessionId,
       deepLink,
@@ -1016,6 +1131,7 @@ export class PushNotificationService {
         taskId,
         taskName: options.taskName,
         ticketId: options.ticketId,
+        deviceId: notificationDeviceId,
         workspaceId: options.workspaceId,
         sessionId: options.sessionId,
         deepLink,
@@ -1035,6 +1151,8 @@ export class PushNotificationService {
     options?: {
       agentName?: string;
       finalMessage?: string;
+      deviceId?: string;
+      workspaceId?: string;
       imageUrl?: string;
     }
   ): Promise<PushNotificationDeliveryResult[]> {
@@ -1042,7 +1160,14 @@ export class PushNotificationService {
     const agentLabel = notificationFallbackBody(options?.agentName, 'Aglit AI');
     const genericTitle = `${agentLabel} replied`;
     const genericBody = notificationFallbackBody(options?.finalMessage, 'Your task is complete');
-    const deepLink = `${APP_SCHEME}://session/${agentId}/${sessionId}`;
+    const notificationDeviceId = resolveNotificationRemoteDeviceId(
+      options?.deviceId,
+      options?.workspaceId
+    );
+    const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
+      deviceId: notificationDeviceId,
+      workspaceId: options?.workspaceId,
+    });
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
     const sensitiveTitle = `${agentLabel} replied`;
@@ -1054,6 +1179,8 @@ export class PushNotificationService {
       body: sensitiveBody,
       agentId,
       sessionId,
+      deviceId: notificationDeviceId,
+      workspaceId: options?.workspaceId,
       deepLink,
       ...notificationProofImagePayload(options?.imageUrl),
     };
@@ -1066,6 +1193,8 @@ export class PushNotificationService {
       data: {
         agentId,
         sessionId,
+        deviceId: notificationDeviceId,
+        workspaceId: options?.workspaceId,
         deepLink,
         ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
@@ -1083,6 +1212,8 @@ export class PushNotificationService {
       agentName?: string;
       todoContent: string;
       proofLabel?: string;
+      deviceId?: string;
+      workspaceId?: string;
       imageUrl?: string;
     }
   ): Promise<PushNotificationDeliveryResult[]> {
@@ -1091,7 +1222,14 @@ export class PushNotificationService {
     const proofLabel = notificationFallbackBody(options.proofLabel, '');
     const title = `${agentLabel} finished todo`;
     const body = proofLabel ? `${todoLabel}\nProof: ${proofLabel}` : todoLabel;
-    const deepLink = `${APP_SCHEME}://session/${agentId}/${sessionId}`;
+    const notificationDeviceId = resolveNotificationRemoteDeviceId(
+      options.deviceId,
+      options.workspaceId
+    );
+    const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
+      deviceId: notificationDeviceId,
+      workspaceId: options.workspaceId,
+    });
 
     const sensitivePayload = {
       type: 'todo_completed',
@@ -1100,6 +1238,8 @@ export class PushNotificationService {
       body,
       agentId,
       sessionId,
+      deviceId: notificationDeviceId,
+      workspaceId: options.workspaceId,
       deepLink,
       ...notificationProofImagePayload(options.imageUrl),
     };
@@ -1112,6 +1252,8 @@ export class PushNotificationService {
       data: {
         agentId,
         sessionId,
+        deviceId: notificationDeviceId,
+        workspaceId: options.workspaceId,
         deepLink,
         ...(options.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
@@ -1130,6 +1272,8 @@ export class PushNotificationService {
       todoContent: string;
       cancelledReason: string;
       cancelledType?: string;
+      deviceId?: string;
+      workspaceId?: string;
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
@@ -1139,7 +1283,14 @@ export class PushNotificationService {
       : notificationFallbackBody(options.cancelledReason, 'Cancelled by agent');
     const title = `${agentLabel} cancelled todo`;
     const body = `${todoLabel}\nReason: ${reasonLabel}`;
-    const deepLink = `${APP_SCHEME}://session/${agentId}/${sessionId}`;
+    const notificationDeviceId = resolveNotificationRemoteDeviceId(
+      options.deviceId,
+      options.workspaceId
+    );
+    const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
+      deviceId: notificationDeviceId,
+      workspaceId: options.workspaceId,
+    });
 
     const sensitivePayload = {
       type: 'todo_cancelled',
@@ -1148,6 +1299,8 @@ export class PushNotificationService {
       body,
       agentId,
       sessionId,
+      deviceId: notificationDeviceId,
+      workspaceId: options.workspaceId,
       cancelledType: options.cancelledType,
       cancelledReason: reasonLabel,
       deepLink,
@@ -1161,6 +1314,8 @@ export class PushNotificationService {
       data: {
         agentId,
         sessionId,
+        deviceId: notificationDeviceId,
+        workspaceId: options.workspaceId,
         cancelledType: options.cancelledType,
         cancelledReason: reasonLabel,
         deepLink,

@@ -4,7 +4,14 @@ import type { Context, Next } from 'hono';
 import { createPushNotificationManagementWorker } from '../push-notification-management-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
 
-const createTestApp = () =>
+type SendAPNsNotification = (
+  env: unknown,
+  deviceToken: string,
+  payload: Record<string, unknown>,
+  apnsEnvironment?: 'development' | 'production' | null
+) => Promise<{ success: boolean; statusCode?: number; error?: string }>;
+
+const createTestApp = (sendAPNsNotification?: SendAPNsNotification) =>
   createPushNotificationManagementWorker({
     requireAuth: async (c: Context, next: Next) => {
       c.set('authenticatedUser', { id: 'user-1', email: 'user@example.com' });
@@ -16,7 +23,8 @@ const createTestApp = () =>
     resolveFcmServiceAccount: () => null,
     resolveWebPushPublicKey: () => null,
     buildAPNsPayload: payload => ({ aps: { alert: { title: payload.title, body: payload.body } } }),
-    sendAPNsNotification: jest.fn(async () => ({ success: true, statusCode: 200 })),
+    sendAPNsNotification:
+      sendAPNsNotification ?? jest.fn(async () => ({ success: true, statusCode: 200 })),
     sendFcmNotification: jest.fn(async () => ({ success: false, error: 'not configured' })),
     sendWebPushNotification: jest.fn(async () => ({ success: false, error: 'not configured' })),
     pushDevicePrefix: 'push-device:',
@@ -26,7 +34,12 @@ const createTestApp = () =>
   });
 
 describe('createPushNotificationManagementWorker', () => {
-  let env: { PUSH_DEVICES: ReturnType<typeof createInMemoryKV>; APNS_KEY: string; APNS_KEY_ID: string; APNS_TEAM_ID: string };
+  let env: {
+    PUSH_DEVICES: ReturnType<typeof createInMemoryKV>;
+    APNS_KEY: string;
+    APNS_KEY_ID: string;
+    APNS_TEAM_ID: string;
+  };
 
   beforeEach(() => {
     env = {
@@ -94,5 +107,190 @@ describe('createPushNotificationManagementWorker', () => {
         data: { sessionId: 'session-proof' },
       })
     );
+  });
+
+  it('passes each registered APNs environment to relay delivery', async () => {
+    const sendAPNsNotification = jest.fn<SendAPNsNotification>(async () => ({
+      success: true,
+      statusCode: 200,
+    }));
+    const app = createTestApp(sendAPNsNotification);
+    await env.PUSH_DEVICES.put(
+      'push-user-devices:user-1',
+      JSON.stringify(['device-development', 'device-production'])
+    );
+    for (const apnsEnvironment of ['development', 'production'] as const) {
+      await env.PUSH_DEVICES.put(
+        `push-device:user-1:device-${apnsEnvironment}`,
+        JSON.stringify({
+          deviceId: `device-${apnsEnvironment}`,
+          userEmail: 'user@example.com',
+          pushToken: `token-${apnsEnvironment}`,
+          platform: 'ios',
+          service: 'apns',
+          deviceLabel: `iPhone ${apnsEnvironment}`,
+          installationId: `installation-${apnsEnvironment}`,
+          apnsEnvironment,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          status: 'active',
+        })
+      );
+    }
+
+    const response = await app.request(
+      '/me/push/send',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payload: { title: 'Hello', body: 'World' } }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(sendAPNsNotification).toHaveBeenCalledTimes(2);
+    expect(sendAPNsNotification.mock.calls.map(call => call[3])).toEqual([
+      'development',
+      'production',
+    ]);
+  });
+
+  it('sends only once for duplicate records with the same stable installation identity', async () => {
+    const sendAPNsNotification = jest.fn<SendAPNsNotification>(async () => ({
+      success: true,
+      statusCode: 200,
+    }));
+    const app = createTestApp(sendAPNsNotification);
+    await env.PUSH_DEVICES.put(
+      'push-user-devices:user-1',
+      JSON.stringify(['device-duplicate', 'device-current'])
+    );
+    for (const deviceId of ['device-current', 'device-duplicate']) {
+      await env.PUSH_DEVICES.put(
+        `push-device:user-1:${deviceId}`,
+        JSON.stringify({
+          deviceId,
+          userEmail: 'user@example.com',
+          pushToken: `token-${deviceId}`,
+          platform: 'ios',
+          service: 'apns',
+          deviceLabel: 'iPhone',
+          installationId: 'stable-installation-id',
+          apnsEnvironment: 'development',
+          createdAt: new Date().toISOString(),
+          updatedAt:
+            deviceId === 'device-current' ? '2026-07-09T12:00:00.000Z' : '2026-07-08T12:00:00.000Z',
+          status: 'active',
+        })
+      );
+    }
+
+    const response = await app.request(
+      '/me/push/send',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payload: { title: 'Hello', body: 'World' } }),
+      },
+      env
+    );
+
+    expect(sendAPNsNotification).toHaveBeenCalledTimes(1);
+    expect(sendAPNsNotification.mock.calls[0]?.[1]).toBe('token-device-current');
+    await expect(response.json()).resolves.toMatchObject({
+      sent: 1,
+      results: [
+        {
+          deviceId: 'device-duplicate',
+          success: false,
+          error: 'Duplicate installation skipped',
+        },
+        { deviceId: 'device-current', success: true },
+      ],
+    });
+  });
+
+  it('revokes an older active record when the same installation registers a new token', async () => {
+    const app = createTestApp();
+    await env.PUSH_DEVICES.put('push-user-devices:user-1', JSON.stringify(['device-old']));
+    await env.PUSH_DEVICES.put(
+      'push-device:user-1:device-old',
+      JSON.stringify({
+        deviceId: 'device-old',
+        userEmail: 'user@example.com',
+        pushToken: 'token-old',
+        platform: 'ios',
+        service: 'apns',
+        deviceLabel: 'iPhone',
+        installationId: 'stable-installation-id',
+        apnsEnvironment: 'development',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'active',
+      })
+    );
+
+    const response = await app.request(
+      '/me/push/devices',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pushToken: 'token-new',
+          platform: 'ios',
+          service: 'apns',
+          deviceLabel: 'iPhone',
+          installationId: 'stable-installation-id',
+          apnsEnvironment: 'development',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const oldDevice = await env.PUSH_DEVICES.get('push-device:user-1:device-old', 'json');
+    expect(oldDevice.status).toBe('revoked');
+  });
+
+  it.each([
+    { statusCode: 400, error: 'BadDeviceToken' },
+    { statusCode: 410, error: 'Unregistered' },
+  ])('expires APNs records after $error', async relayResult => {
+    const sendAPNsNotification = jest.fn<SendAPNsNotification>(async () => ({
+      success: false,
+      ...relayResult,
+    }));
+    const app = createTestApp(sendAPNsNotification);
+    await env.PUSH_DEVICES.put('push-user-devices:user-1', JSON.stringify(['device-invalid']));
+    await env.PUSH_DEVICES.put(
+      'push-device:user-1:device-invalid',
+      JSON.stringify({
+        deviceId: 'device-invalid',
+        userEmail: 'user@example.com',
+        pushToken: 'token-invalid',
+        platform: 'ios',
+        service: 'apns',
+        deviceLabel: 'iPhone',
+        installationId: 'installation-invalid',
+        apnsEnvironment: 'development',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'active',
+      })
+    );
+
+    await app.request(
+      '/me/push/send',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payload: { title: 'Hello', body: 'World' } }),
+      },
+      env
+    );
+
+    const updated = await env.PUSH_DEVICES.get('push-device:user-1:device-invalid', 'json');
+    expect(updated.status).toBe('expired');
   });
 });

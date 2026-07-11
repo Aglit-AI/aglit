@@ -1,13 +1,24 @@
-import { PermissionsAndroid, Platform } from 'react-native';
+import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 
 import * as Device from 'expo-device';
+import * as ExpoCrypto from 'expo-crypto';
 import * as Notifications from 'expo-notifications';
+import * as SecureStore from 'expo-secure-store';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
+
+export type APNsEnvironment = 'development' | 'production';
+
+const PUSH_INSTALLATION_ID_STORAGE_KEY = 'aglit_push_installation_id';
+
+type PushNotificationEnvironmentModule = {
+  getAPNsEnvironment(): Promise<string>;
+};
 
 export type PushRegistration = {
   token: string;
   platform: 'ios' | 'android';
   service: 'apns' | 'fcm';
+  apnsEnvironment?: APNsEnvironment;
 };
 
 type PushContext = {
@@ -17,9 +28,37 @@ type PushContext = {
 
 type RegisterDeviceWithBackendOptions = PushContext & {
   registration: PushRegistration;
-  accessToken: string;
+  authHeaders: Record<string, string>;
   userEmail: string;
   encryptionPublicKey?: string | null;
+};
+
+const getAPNsEnvironment = async (): Promise<APNsEnvironment | undefined> => {
+  if (Platform.OS !== 'ios') {
+    return undefined;
+  }
+
+  const module = NativeModules.PushNotificationEnvironmentModule as
+    | PushNotificationEnvironmentModule
+    | undefined;
+  if (!module?.getAPNsEnvironment) {
+    throw new Error('PushNotificationEnvironmentModule is unavailable; rebuild the iOS app');
+  }
+  const value = await module.getAPNsEnvironment();
+  if (value !== 'development' && value !== 'production') {
+    throw new Error(`Unsupported APNs environment: ${value}`);
+  }
+  return value;
+};
+
+const getOrCreatePushInstallationId = async (): Promise<string> => {
+  const existing = await SecureStore.getItemAsync(PUSH_INSTALLATION_ID_STORAGE_KEY);
+  if (existing) {
+    return existing;
+  }
+  const installationId = ExpoCrypto.randomUUID();
+  await SecureStore.setItemAsync(PUSH_INSTALLATION_ID_STORAGE_KEY, installationId);
+  return installationId;
 };
 
 const logPushDiagnostic = async (
@@ -92,9 +131,10 @@ export async function registerForPushNotificationsAsync(
 
     await logPushDiagnostic(context, 'getting_device_token');
     const tokenPromise = Notifications.getDevicePushTokenAsync();
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('Token fetch timeout after 10s')), 10000)
-    );
+    let tokenTimeout: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      tokenTimeout = setTimeout(() => reject(new Error('Token fetch timeout after 10s')), 10000);
+    });
 
     let token: string | null = null;
     try {
@@ -112,6 +152,10 @@ export async function registerForPushNotificationsAsync(
       } else {
         throw tokenError;
       }
+    } finally {
+      if (tokenTimeout) {
+        clearTimeout(tokenTimeout);
+      }
     }
 
     if (!token) {
@@ -128,7 +172,8 @@ export async function registerForPushNotificationsAsync(
       platform,
       service,
     });
-    return { token, platform, service };
+    const apnsEnvironment = await getAPNsEnvironment();
+    return { token, platform, service, apnsEnvironment };
   } catch (error) {
     await logPushDiagnostic(context, 'exception', {
       error: error instanceof Error ? error.message : String(error),
@@ -141,10 +186,15 @@ export async function registerForPushNotificationsAsync(
 export async function registerDeviceWithBackend(
   options: RegisterDeviceWithBackendOptions
 ): Promise<boolean> {
-  const { registration, accessToken, userEmail, encryptionPublicKey, apiBaseUrl, appVersion } =
+  const { registration, authHeaders, userEmail, encryptionPublicKey, apiBaseUrl, appVersion } =
     options;
   try {
     const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+    const installationId = await getOrCreatePushInstallationId();
+    const apnsEnvironment =
+      registration.platform === 'ios'
+        ? (registration.apnsEnvironment ?? (await getAPNsEnvironment()))
+        : undefined;
     const deviceLabel =
       registration.platform === 'android' ? 'Android - Aglit Mobile' : 'iPhone - Aglit Mobile';
 
@@ -155,15 +205,17 @@ export async function registerDeviceWithBackend(
         platform: registration.platform,
         service: registration.service,
         deviceLabel,
+        installationId,
+        apnsEnvironment,
         encryptionPublicKey: encryptionPublicKey ?? undefined,
         appVersion,
         osVersion: Platform.Version?.toString() ?? 'unknown',
       },
       {
         headers: {
+          ...authHeaders,
           'Content-Type': 'application/json',
           'x-cloudflare-oauth-email': userEmail,
-          Authorization: accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`,
         },
       }
     );

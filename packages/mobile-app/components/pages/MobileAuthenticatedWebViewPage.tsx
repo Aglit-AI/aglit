@@ -1,14 +1,13 @@
 import type { RefObject } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import { ActivityIndicator, Text, View } from 'react-native';
-import WebView from 'react-native-webview';
-import type { WebViewSource } from 'react-native-webview/lib/WebViewTypes';
-import type {
-  WebViewErrorEvent,
-  WebViewHttpErrorEvent,
-  WebViewMessageEvent,
-  WebViewNavigationEvent,
-} from 'react-native-webview/lib/WebViewTypes';
+import WebView, { type WebViewProps } from 'react-native-webview';
+
+type WebViewSource = WebViewProps['source'];
+type WebViewErrorEvent = Parameters<NonNullable<WebViewProps['onError']>>[0];
+type WebViewHttpErrorEvent = Parameters<NonNullable<WebViewProps['onHttpError']>>[0];
+type WebViewMessageEvent = Parameters<NonNullable<WebViewProps['onMessage']>>[0];
+type WebViewNavigationEvent = Parameters<NonNullable<WebViewProps['onLoadStart']>>[0];
 
 type MobileAuthenticatedWebViewStyles = {
   mobileWebShellLoading: StyleProp<ViewStyle>;

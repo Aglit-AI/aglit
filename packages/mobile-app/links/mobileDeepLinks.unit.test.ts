@@ -17,6 +17,7 @@ test('parses scoped mobile chat routes as session targets', () => {
       workspaceId: 'workspace-1',
       audit: true,
       loginToken: 'login-1',
+      followUp: null,
     }
   );
 });
@@ -42,8 +43,38 @@ test('uses root-agent when scoped session routes omit agentId', () => {
       workspaceId: 'workspace-1',
       audit: false,
       loginToken: null,
+      followUp: null,
     }
   );
+});
+
+test('parses task notification targets without a chat session', () => {
+  assert.deepEqual(
+    parseDeepLink(
+      'aglit-ai://dashboard?taskId=task-1&agentId=agent-1&deviceId=device-1&workspaceId=workspace-1'
+    ),
+    {
+      type: 'task',
+      taskId: 'task-1',
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+    }
+  );
+});
+
+test('parses notification follow-up text for session launch', () => {
+  assert.deepEqual(parseDeepLink('aglit-ai://session/agent-1/session-1?followup=Show+proof'), {
+    type: 'session',
+    agentId: 'agent-1',
+    sessionId: 'session-1',
+    mode: null,
+    deviceId: null,
+    workspaceId: null,
+    audit: false,
+    loginToken: null,
+    followUp: 'Show proof',
+  });
 });
 
 test('decodes scoped mobile chat route path segments', () => {
@@ -58,6 +89,7 @@ test('decodes scoped mobile chat route path segments', () => {
       workspaceId: 'workspace 1',
       audit: false,
       loginToken: null,
+      followUp: null,
     }
   );
 });

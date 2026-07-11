@@ -789,6 +789,14 @@ const buildDefaultRoutePath = <Path extends PublicApiRoutePath>(
 const getRouteSpec = <Path extends PublicApiRoutePath>(path: Path): RouteSpec<Path> => {
   const generated = GENERATED_PUBLIC_API_ROUTE_SPECS[path];
   const override = routeSpecOverrides[path];
+  const generatedJsonBody = generated.requestBodyKeys
+    ? (input: PublicApiRouteInput<Path>) =>
+        Object.fromEntries(
+          generated.requestBodyKeys
+            .filter(key => typeof (input as Record<string, unknown>)[key] !== 'undefined')
+            .map(key => [key, (input as Record<string, unknown>)[key]])
+        )
+    : undefined;
   return {
     method: generated.method,
     target: generated.target,
@@ -796,6 +804,7 @@ const getRouteSpec = <Path extends PublicApiRoutePath>(path: Path): RouteSpec<Pa
     buildPath:
       override?.buildPath ??
       ((input: PublicApiRouteInput<Path>) => buildDefaultRoutePath(path, input)),
+    buildJsonBody: override?.buildJsonBody ?? generatedJsonBody,
     ...(override ?? {}),
   } as RouteSpec<Path>;
 };

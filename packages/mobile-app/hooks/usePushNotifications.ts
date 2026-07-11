@@ -18,7 +18,7 @@ type UsePushNotificationsProps = {
   hasSession: boolean;
   userEmail: string | null;
   accessTokenVersion: number;
-  accessTokenRef: MutableRefObject<string | null>;
+  getAuthHeaders: () => Record<string, string>;
   encryptionKeysRef: MutableRefObject<EncryptionKeys>;
   pushTokenStorageKey: string;
   encryptionKeysStorageKey: string;
@@ -32,7 +32,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     hasSession,
     userEmail,
     accessTokenVersion,
-    accessTokenRef,
+    getAuthHeaders,
     encryptionKeysRef,
     pushTokenStorageKey,
     encryptionKeysStorageKey,
@@ -84,6 +84,11 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
                 token: parsed.token,
                 platform: parsed.platform,
                 service: parsed.service === 'fcm' && parsed.platform === 'android' ? 'fcm' : 'apns',
+                apnsEnvironment:
+                  parsed.apnsEnvironment === 'development' ||
+                  parsed.apnsEnvironment === 'production'
+                    ? parsed.apnsEnvironment
+                    : undefined,
               };
             } else {
               storedRegistration = {
@@ -100,9 +105,8 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
             };
           }
         }
-        const accessToken = accessTokenRef.current;
-
-        if (!accessToken) {
+        const authHeaders = getAuthHeaders();
+        if (Object.keys(authHeaders).length === 0) {
           return;
         }
 
@@ -134,7 +138,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
 
         const success = await registerDeviceWithBackendWithContext({
           registration,
-          accessToken,
+          authHeaders,
           userEmail,
           encryptionPublicKey,
           apiBaseUrl,
@@ -158,11 +162,11 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
 
     void setupPushNotifications();
   }, [
-    accessTokenRef,
     accessTokenVersion,
     encryptionKeysRef,
     encryptionKeysStorageKey,
     hasSession,
+    getAuthHeaders,
     pushTokenStorageKey,
     apiBaseUrl,
     appVersion,

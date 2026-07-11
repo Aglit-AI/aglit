@@ -15,6 +15,7 @@ import { MobileVoiceSessionModule, OrientationLockModule } from '../config/mobil
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
+import { reconcileNotificationChatTargetForSession } from '../utils/mobileNotificationChatTarget';
 import { shouldIgnoreRemoteSessionAuthEventForChat } from '../utils/mobileRemoteSessionAuthEvents';
 import { resolveTargetDeviceId } from '../utils/mobileRemoteSessionTarget';
 
@@ -45,9 +46,11 @@ export function useMobileChatWebViewBridge(props: any) {
     setLoadedChatTargetKey,
     setChatReady,
     setActiveChat,
+    setNotificationChatTarget,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
     buildAuthHeaders,
+    transferPublicAuthSession,
     repairRemoteSessionAuth,
     setWebViewReloadKey,
     runtime,
@@ -71,6 +74,31 @@ export function useMobileChatWebViewBridge(props: any) {
   const closeActiveView =
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
   const closeForFatalAuthFailure = isRemoteSurface ? () => {} : closeActiveView;
+  const reconcileNotificationSessionTarget = useCallback(
+    (sessionId: string, agentId: string | null) => {
+      if (typeof setNotificationChatTarget !== 'function') {
+        return;
+      }
+      const deviceId = resolveTargetDeviceId(
+        mountedChatTarget,
+        runtime.activeRemoteDeviceIdRef?.current
+      );
+      const workspaceId =
+        typeof mountedChatTarget?.workspaceId === 'string' &&
+        mountedChatTarget.workspaceId.trim().length > 0
+          ? mountedChatTarget.workspaceId.trim()
+          : null;
+      setNotificationChatTarget((previous: any) =>
+        reconcileNotificationChatTargetForSession(previous, {
+          deviceId,
+          workspaceId,
+          sessionId,
+          agentId,
+        })
+      );
+    },
+    [mountedChatTarget, runtime.activeRemoteDeviceIdRef, setNotificationChatTarget]
+  );
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
   const setShowAnywhereAccessDialog = useAnywhereAccessStore(
     state => state.setShowAnywhereAccessDialog
@@ -865,6 +893,7 @@ export function useMobileChatWebViewBridge(props: any) {
               };
             });
             markNativeChatSessionActive(nextSessionId, nextAgentId);
+            reconcileNotificationSessionTarget(nextSessionId, nextAgentId);
           }
         }
         setChatReady(true);
@@ -981,6 +1010,7 @@ export function useMobileChatWebViewBridge(props: any) {
         });
         if (nextSessionId) {
           markNativeChatSessionActive(nextSessionId, nextAgentId);
+          reconcileNotificationSessionTarget(nextSessionId, nextAgentId);
         }
         return;
       }
@@ -994,6 +1024,15 @@ export function useMobileChatWebViewBridge(props: any) {
             console.warn('[2FA] Failed to persist remote session token:', err)
           );
           syncRemoteSessionMapForActiveDevice(undefined, token);
+        }
+        return;
+      }
+
+      if (parsed.type === 'publicAuthSessionId') {
+        const authSessionId =
+          typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
+        if (authSessionId && typeof transferPublicAuthSession === 'function') {
+          await transferPublicAuthSession(authSessionId);
         }
         return;
       }
@@ -1433,6 +1472,21 @@ export function useMobileChatWebViewBridge(props: any) {
           absoluteThumbnailUrl && Platform.OS === 'ios'
             ? [{ identifier: 'preview', url: absoluteThumbnailUrl, type: 'image' as const }]
             : undefined;
+        const notificationDeviceId =
+          typeof payload.deviceId === 'string' && payload.deviceId.trim().length > 0
+            ? payload.deviceId.trim()
+            : resolveTargetDeviceId(mountedChatTarget, runtime.activeRemoteDeviceIdRef?.current);
+        const notificationWorkspaceId =
+          typeof payload.workspaceId === 'string' && payload.workspaceId.trim().length > 0
+            ? payload.workspaceId.trim()
+            : typeof mountedChatTarget?.workspaceId === 'string' &&
+                mountedChatTarget.workspaceId.trim().length > 0
+              ? mountedChatTarget.workspaceId.trim()
+              : null;
+        const notificationDeepLink =
+          typeof payload.deepLink === 'string' && payload.deepLink.trim().length > 0
+            ? payload.deepLink.trim()
+            : null;
 
         await Notifications.scheduleNotificationAsync({
           content: {
@@ -1443,6 +1497,9 @@ export function useMobileChatWebViewBridge(props: any) {
               agentId: payload.agentId ?? null,
               status: payload.status,
               thumbnailUrl: absoluteThumbnailUrl ?? null,
+              deviceId: notificationDeviceId,
+              workspaceId: notificationWorkspaceId,
+              deepLink: notificationDeepLink,
             },
             attachments,
           },
@@ -1481,6 +1538,7 @@ export function useMobileChatWebViewBridge(props: any) {
       REMOTE_SESSION_ID_STORAGE_KEY,
       remoteSessionTokenRef,
       REMOTE_SESSION_TOKEN_STORAGE_KEY,
+      reconcileNotificationSessionTarget,
       renderedChatTargetKey,
       requestCameraPermission,
       requestMicrophonePermission,

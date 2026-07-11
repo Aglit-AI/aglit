@@ -1,6 +1,7 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import type {
+  APNsEnvironment,
   DeviceRegistrationRequest,
   PushNotificationPayload,
   RegisteredPushDevice,
@@ -18,7 +19,8 @@ export type PushNotificationManagementWorkerDependencies = {
   sendAPNsNotification: (
     env: unknown,
     deviceToken: string,
-    apnsPayload: Record<string, unknown>
+    apnsPayload: Record<string, unknown>,
+    apnsEnvironment?: APNsEnvironment | null
   ) => Promise<{ success: boolean; apnsId?: string; error?: string; statusCode?: number }>;
   sendFcmNotification: (
     env: unknown,
@@ -53,6 +55,22 @@ const buildLatestNotificationRecord = (payload: PushNotificationPayload) => ({
   data: payload.data ?? {},
   createdAt: new Date().toISOString(),
 });
+
+const isAPNsEnvironment = (value: unknown): value is APNsEnvironment =>
+  value === 'development' || value === 'production';
+
+const getPushInstallationIdentity = (device: RegisteredPushDevice): string => {
+  const stableIdentity =
+    device.installationId || device.deviceFingerprint || device.encryptionPublicKey;
+  return stableIdentity
+    ? `${device.platform}:${device.service}:installation:${stableIdentity}`
+    : `${device.platform}:${device.service}:token:${device.pushToken.replace(/[<>\s]/g, '')}`;
+};
+
+const shouldExpireAPNsDevice = (result: { statusCode?: number; error?: string }): boolean =>
+  result.statusCode === 410 ||
+  (result.statusCode === 400 && result.error === 'BadDeviceToken') ||
+  result.error === 'Unregistered';
 
 export const createPushNotificationManagementWorker = (
   deps: PushNotificationManagementWorkerDependencies
@@ -99,6 +117,12 @@ export const createPushNotificationManagementWorker = (
       if (!body.deviceLabel) {
         return c.json({ success: false, error: 'deviceLabel is required' }, 400);
       }
+      if (body.apnsEnvironment !== undefined && !isAPNsEnvironment(body.apnsEnvironment)) {
+        return c.json(
+          { success: false, error: 'apnsEnvironment must be development or production' },
+          400
+        );
+      }
 
       const tokenHash = await deps.hashToken(body.pushToken);
       const tokenKey = `${deps.pushTokenToDevicePrefix}${tokenHash}`;
@@ -140,6 +164,38 @@ export const createPushNotificationManagementWorker = (
         }
       }
 
+      const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
+      const userDevicesKey = `${deps.pushUserDevicesPrefix}${userId}`;
+      const existingDevices = await pushDevices.get(userDevicesKey);
+      const deviceIds: string[] = existingDevices ? JSON.parse(existingDevices) : [];
+
+      const hasIncomingInstallationIdentity = Boolean(
+        body.installationId || body.deviceFingerprint || body.encryptionPublicKey
+      );
+      for (const candidateId of deviceIds) {
+        if (candidateId === deviceId || !hasIncomingInstallationIdentity) {
+          continue;
+        }
+        const candidateKey = `${deps.pushDevicePrefix}${userId}:${candidateId}`;
+        const candidateData = await pushDevices.get(candidateKey);
+        if (!candidateData) {
+          continue;
+        }
+        const candidate = JSON.parse(candidateData) as RegisteredPushDevice;
+        const isSameInstallation =
+          candidate.platform === body.platform &&
+          candidate.service === service &&
+          ((body.installationId && candidate.installationId === body.installationId) ||
+            (body.deviceFingerprint && candidate.deviceFingerprint === body.deviceFingerprint) ||
+            (body.encryptionPublicKey &&
+              candidate.encryptionPublicKey === body.encryptionPublicKey));
+        if (isSameInstallation && candidate.status === 'active') {
+          candidate.status = 'revoked';
+          candidate.updatedAt = now;
+          await pushDevices.put(candidateKey, JSON.stringify(candidate));
+        }
+      }
+
       const device: RegisteredPushDevice = {
         deviceId,
         userEmail,
@@ -147,6 +203,11 @@ export const createPushNotificationManagementWorker = (
         platform: body.platform,
         service,
         deviceLabel: body.deviceLabel,
+        installationId: body.installationId ?? existingDevice?.installationId ?? null,
+        apnsEnvironment:
+          body.platform === 'ios' && service === 'apns'
+            ? (body.apnsEnvironment ?? existingDevice?.apnsEnvironment ?? null)
+            : null,
         deviceFingerprint: body.deviceFingerprint ?? null,
         encryptionPublicKey:
           typeof body.encryptionPublicKey === 'string'
@@ -161,14 +222,10 @@ export const createPushNotificationManagementWorker = (
         status: 'active',
       };
 
-      const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
       const deviceKey = `${deps.pushDevicePrefix}${userId}:${deviceId}`;
       await pushDevices.put(deviceKey, JSON.stringify(device));
       await pushDevices.put(tokenKey, `${userId}:${deviceId}`);
 
-      const userDevicesKey = `${deps.pushUserDevicesPrefix}${userId}`;
-      const existingDevices = await pushDevices.get(userDevicesKey);
-      const deviceIds: string[] = existingDevices ? JSON.parse(existingDevices) : [];
       if (!deviceIds.includes(deviceId)) {
         deviceIds.push(deviceId);
         await pushDevices.put(userDevicesKey, JSON.stringify(deviceIds));
@@ -344,11 +401,38 @@ export const createPushNotificationManagementWorker = (
         }
       }
 
+      const preferredAPNsDeviceByInstallation = new Map<
+        string,
+        { deviceId: string; updatedAt: number }
+      >();
+      for (const deviceId of deviceIds) {
+        const deviceData = await env.PUSH_DEVICES.get(
+          `${deps.pushDevicePrefix}${userId}:${deviceId}`
+        );
+        if (!deviceData) {
+          continue;
+        }
+        const device = JSON.parse(deviceData) as RegisteredPushDevice;
+        if (device.status !== 'active' || device.platform !== 'ios' || device.service !== 'apns') {
+          continue;
+        }
+        const identity = getPushInstallationIdentity(device);
+        const updatedAt = Date.parse(device.updatedAt || device.createdAt) || 0;
+        const preferred = preferredAPNsDeviceByInstallation.get(identity);
+        if (!preferred || updatedAt >= preferred.updatedAt) {
+          preferredAPNsDeviceByInstallation.set(identity, { deviceId, updatedAt });
+        }
+      }
+
       const persistLatestNotification = async (payload: PushNotificationPayload) => {
         const latestKey = `${deps.pushLatestNotificationPrefix}${userId}`;
-        await env.PUSH_DEVICES.put(latestKey, JSON.stringify(buildLatestNotificationRecord(payload)), {
-          expirationTtl: 60 * 60 * 24 * 7,
-        });
+        await env.PUSH_DEVICES.put(
+          latestKey,
+          JSON.stringify(buildLatestNotificationRecord(payload)),
+          {
+            expirationTtl: 60 * 60 * 24 * 7,
+          }
+        );
       };
 
       for (const deviceId of deviceIds) {
@@ -368,6 +452,12 @@ export const createPushNotificationManagementWorker = (
         }
 
         if (device.platform === 'ios' && device.service === 'apns') {
+          const installationIdentity = getPushInstallationIdentity(device);
+          if (preferredAPNsDeviceByInstallation.get(installationIdentity)?.deviceId !== deviceId) {
+            results.push({ deviceId, success: false, error: 'Duplicate installation skipped' });
+            continue;
+          }
+
           if (!hasApnsConfig) {
             results.push({ deviceId, success: false, error: 'APNs not configured on server' });
             continue;
@@ -375,7 +465,12 @@ export const createPushNotificationManagementWorker = (
 
           const cleanToken = device.pushToken.replace(/[<>\s]/g, '');
           const apnsPayload = deps.buildAPNsPayload(payloadForDevice);
-          const result = await deps.sendAPNsNotification(c.env, cleanToken, apnsPayload);
+          const result = await deps.sendAPNsNotification(
+            c.env,
+            cleanToken,
+            apnsPayload,
+            device.apnsEnvironment
+          );
 
           if (result.success) {
             successCount += 1;
@@ -385,7 +480,7 @@ export const createPushNotificationManagementWorker = (
             await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
           } else {
             results.push({ deviceId, success: false, error: result.error });
-            if (result.statusCode === 410) {
+            if (shouldExpireAPNsDevice(result)) {
               device.status = 'expired';
               await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
             }

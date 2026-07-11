@@ -1851,11 +1851,11 @@ export function useAnywhereAccessVerification(props: any) {
 
       try {
         const storedToken = await SecureStore.getItemAsync(PUSH_TOKEN_STORAGE_KEY);
-        const accessToken = accessTokenRef.current;
+        const authHeaders = buildAuthHeaders();
         const encryptionPublicKey = encryptionKeysRef.current?.publicKeyBase64 ?? null;
         if (
           storedToken &&
-          accessToken &&
+          Object.keys(authHeaders).length > 0 &&
           userEmail &&
           encryptionPublicKey &&
           shouldUpdateEncryptionContext
@@ -1871,6 +1871,11 @@ export function useAnywhereAccessVerification(props: any) {
                 token: parsed.token,
                 platform: parsed.platform,
                 service: parsed.service === 'fcm' && parsed.platform === 'android' ? 'fcm' : 'apns',
+                apnsEnvironment:
+                  parsed.apnsEnvironment === 'development' ||
+                  parsed.apnsEnvironment === 'production'
+                    ? parsed.apnsEnvironment
+                    : undefined,
               };
             } else {
               storedRegistration = {
@@ -1890,7 +1895,7 @@ export function useAnywhereAccessVerification(props: any) {
           if (storedRegistration) {
             const updated = await registerDeviceWithBackend(
               storedRegistration,
-              accessToken,
+              authHeaders,
               userEmail,
               encryptionPublicKey
             );

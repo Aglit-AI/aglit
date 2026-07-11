@@ -51,6 +51,14 @@ export type DeepLinkTarget =
       workspaceId?: string | null;
       audit?: boolean;
       loginToken?: string | null;
+      followUp?: string | null;
+    }
+  | {
+      type: 'task';
+      taskId: string;
+      agentId?: string | null;
+      deviceId?: string | null;
+      workspaceId?: string | null;
     }
   | {
       type: 'remote-surface';
@@ -92,6 +100,18 @@ export function parseDeepLink(url: string): DeepLinkTarget {
     const workspaceId = readQueryParam(queryParams.workspaceId) ?? null;
     const audit = readQueryParam(queryParams.audit) === '1';
     const loginToken = readQueryParam(queryParams.loginToken) ?? null;
+    const followUp = readQueryParam(queryParams.followup) ?? null;
+    const taskId = readQueryParam(queryParams.taskId) ?? null;
+
+    if ((host === 'dashboard' || host === 'home') && taskId) {
+      return {
+        type: 'task',
+        taskId,
+        agentId: readQueryParam(queryParams.agentId) ?? null,
+        deviceId,
+        workspaceId,
+      };
+    }
 
     if (host === 'voice') {
       const agentIdFromPath = pathParts[0];
@@ -148,6 +168,7 @@ export function parseDeepLink(url: string): DeepLinkTarget {
             workspaceId: workspaceIdFromPath.trim(),
             audit,
             loginToken,
+            followUp,
           };
         }
         return {
@@ -180,7 +201,17 @@ export function parseDeepLink(url: string): DeepLinkTarget {
 
     const agentId = pathParts[0];
     const sessionId = pathParts[1];
-    return { type: 'session', agentId, sessionId, mode, deviceId, workspaceId, audit, loginToken };
+    return {
+      type: 'session',
+      agentId,
+      sessionId,
+      mode,
+      deviceId,
+      workspaceId,
+      audit,
+      loginToken,
+      followUp,
+    };
   } catch {
     return null;
   }

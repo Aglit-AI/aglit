@@ -2,6 +2,8 @@ import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
 
+import { runAnywhereAccessSessionRepair } from '../remote-access/anywhereAccessSessionRepair';
+
 export type DialogBindings = {
   agentsError: string | null;
   chatsError: string | null;
@@ -91,3 +93,7 @@ export const useAnywhereAccessStore = create<AnywhereAccessStoreState>(set => ({
       twoFactorError: null,
     }),
 }));
+
+export async function bootstrapOrRepairAnywhereAccessSession(reason?: string): Promise<boolean> {
+  return runAnywhereAccessSessionRepair(useAnywhereAccessStore.getState().dialogBindings, reason);
+}

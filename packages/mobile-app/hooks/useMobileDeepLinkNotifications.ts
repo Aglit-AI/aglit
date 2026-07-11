@@ -5,7 +5,19 @@ import type { MutableRefObject } from 'react';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
-import { createRuntimeApiClient, RuntimeApiEndpoint, type ChatModeParam } from '@aglit-ai/types';
+import {
+  buildRemoteBrowserRoutePath,
+  createRuntimeApiClient,
+  RuntimeApiEndpoint,
+  type ChatModeParam,
+} from '@aglit-ai/types';
+
+import {
+  buildMobileNotificationResponseDeepLink,
+  buildMobileNotificationResponseKey,
+  buildMobileNotificationSessionSnapshot,
+  type NotificationTargetData,
+} from '../notifications/mobileNotificationTarget';
 
 import type { MobileAnalyticsParams } from '../analytics';
 import {
@@ -32,8 +44,6 @@ import { useMobileMainSectionStore } from '../stores/mobile-main-section-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 import type { ActiveChatTarget } from '../types/mobileApp';
-
-const NOTIFICATION_RESPONSE_MAX_AGE_MS = 60_000;
 
 type MobileDeepLinkAgent = {
   id: string;
@@ -157,6 +167,8 @@ const MOBILE_OPEN_NATIVE_TARGET_PARAMS = [
   'followup',
   'audit',
   'loginToken',
+  'taskId',
+  'ticketId',
 ];
 
 const normalizeMobileOpenDeepLinkUrl = (url: string): string => {
@@ -188,16 +200,6 @@ const normalizeMobileOpenDeepLinkUrl = (url: string): string => {
   } catch {
     return url;
   }
-};
-
-const getNotificationResponseAgeMs = (
-  response: Notifications.NotificationResponse | null | undefined
-): number | null => {
-  const timestamp = response?.notification?.date;
-  if (typeof timestamp === 'number' && Number.isFinite(timestamp)) {
-    return Math.max(0, Date.now() - timestamp);
-  }
-  return null;
 };
 
 export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificationsProps) {
@@ -253,7 +255,9 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
   const initialUrlResolvedRef = useRef(false);
   const initialUrlProbeTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const recentDeepLinkRef = useRef<{ url: string; handledAt: number } | null>(null);
+  const handledNotificationResponsesRef = useRef<Map<string, number>>(new Map());
   const pendingDeepLinkReplayDiagnosticRef = useRef<string | null>(null);
+  const pendingDeepLinkNotificationDataRef = useRef<NotificationTargetData | null>(null);
 
   const resolveDeepLinkDeviceId = useCallback(
     (requestedDeviceId?: string | null) => {
@@ -292,7 +296,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
   );
 
   const openDeepLinkTarget = useCallback(
-    (target: any) => {
+    (target: NonNullable<DeepLinkTarget>, notificationData?: NotificationTargetData | null) => {
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
       if (target.type === 'remote-surface') {
@@ -301,6 +305,39 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
           surface: target.surface,
         });
         void openRemoteSurfaceInChatWebView(target.surface, target.deviceId);
+        return;
+      }
+      if (target.type === 'task') {
+        const resolvedDeviceId = resolveDeepLinkDeviceId(target.deviceId);
+        if (!resolvedDeviceId) {
+          console.warn('[DeepLink] Cannot open task deep link without a resolved device', {
+            taskId: target.taskId,
+          });
+          return;
+        }
+        if (resolvedDeviceId !== activeRemoteDeviceIdRef.current) {
+          setSelectedDeviceId(resolvedDeviceId);
+          applyRemoteSessionForDevice(resolvedDeviceId, null, { reloadWebView: false });
+        }
+        if (target.workspaceId) {
+          selectDeepLinkWorkspaceId(target.workspaceId);
+        }
+        const taskPath = target.workspaceId
+          ? buildRemoteBrowserRoutePath('deviceWorkspaceTasks', {
+              deviceId: resolvedDeviceId,
+              workspaceId: target.workspaceId,
+            })
+          : buildRemoteBrowserRoutePath('deviceTasks', { deviceId: resolvedDeviceId });
+        logAppEvent('deep_link_opened', { target_type: 'task' });
+        queueActiveChat({
+          agentId: target.agentId || rootAgentId,
+          title: 'Task',
+          deviceId: resolvedDeviceId,
+          workspaceId: target.workspaceId ?? undefined,
+          surface: 'computer',
+          urlPath: `${taskPath}?taskId=${encodeURIComponent(target.taskId)}`,
+          openLoadingImmediately: true,
+        });
         return;
       }
       if (target.type === 'session') {
@@ -321,6 +358,14 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         if (target.workspaceId) {
           selectDeepLinkWorkspaceId(target.workspaceId);
         }
+        const initialSessionSnapshot = buildMobileNotificationSessionSnapshot(
+          notificationData,
+          target,
+          {
+            agentName: resolveAgentTitle(target.agentId),
+            title: 'Session',
+          }
+        );
         logAppEvent('deep_link_opened', { target_type: 'session' });
         queueActiveChat({
           agentId: target.agentId,
@@ -331,6 +376,8 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
           workspaceId: target.workspaceId ?? undefined,
           audit: target.audit === true,
           loginToken: target.loginToken ?? undefined,
+          initialSessionSnapshot,
+          pendingLaunchMessage: target.followUp ?? undefined,
           openLoadingImmediately: true,
         });
         return;
@@ -388,8 +435,8 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
   );
 
   const canOpenRemoteSurfaceWithoutPublicSession = useCallback(
-    (target: any) => {
-      if (target?.type !== 'remote-surface') {
+    (target: NonNullable<DeepLinkTarget>) => {
+      if (target?.type !== 'remote-surface' && target?.type !== 'task') {
         return false;
       }
       return Boolean(
@@ -403,7 +450,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
   );
 
   const canOpenSessionWithoutPublicSession = useCallback(
-    (target: any) => {
+    (target: NonNullable<DeepLinkTarget>) => {
       if (target?.type !== 'session') {
         return false;
       }
@@ -415,8 +462,9 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       ) {
         return true;
       }
-      const targetDeviceId =
-        resolveDeepLinkDeviceId(typeof target.deviceId === 'string' ? target.deviceId : null);
+      const targetDeviceId = resolveDeepLinkDeviceId(
+        typeof target.deviceId === 'string' ? target.deviceId : null
+      );
       const activeRemoteDeviceId =
         typeof activeRemoteDeviceIdRef.current === 'string' &&
         activeRemoteDeviceIdRef.current.trim().length > 0
@@ -459,7 +507,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
   );
 
   const canOpenDeepLinkWithoutPublicSession = useCallback(
-    (target: any) => {
+    (target: NonNullable<DeepLinkTarget>) => {
       if (canOpenRemoteSurfaceWithoutPublicSession(target)) {
         return true;
       }
@@ -974,6 +1022,17 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
 
     notificationResponseListenerRef.current = Notifications.addNotificationResponseReceivedListener(
       async response => {
+        const responseKey = buildMobileNotificationResponseKey(response);
+        const responseHandledAt = responseKey
+          ? handledNotificationResponsesRef.current.get(responseKey)
+          : undefined;
+        if (responseHandledAt && Date.now() - responseHandledAt < 60_000) {
+          return;
+        }
+        if (responseKey) {
+          handledNotificationResponsesRef.current.set(responseKey, Date.now());
+        }
+        void Notifications.clearLastNotificationResponseAsync();
         console.log('[Notifications] Response received:', JSON.stringify(response, null, 2));
 
         const trigger = response.notification.request.trigger as
@@ -997,29 +1056,25 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
           typeof notificationData.agentId === 'string' ? notificationData.agentId : undefined;
         const sessionId =
           typeof notificationData.sessionId === 'string' ? notificationData.sessionId : undefined;
-        const deepLink =
-          typeof notificationData.deepLink === 'string'
-            ? notificationData.deepLink
-            : agentId && sessionId
-              ? `aglit-ai://session/${agentId}/${sessionId}`
-              : undefined;
         const toolExecutionId =
           typeof notificationData.id === 'string' ? notificationData.id : undefined;
         const notificationType =
           typeof notificationData.type === 'string' ? notificationData.type : undefined;
         const actionIdentifier = response.actionIdentifier;
         const userText = (response as any).userText;
+        const deepLink = buildMobileNotificationResponseDeepLink(
+          notificationData,
+          actionIdentifier,
+          typeof userText === 'string' ? userText : null
+        );
 
         console.log('[Notifications] Action:', actionIdentifier, 'Text:', userText);
 
-        if (
-          actionIdentifier &&
-          actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER &&
-          toolExecutionId &&
-          agentId
-        ) {
+        if (actionIdentifier && actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) {
           if (
             notificationType === 'tool_approval_required' &&
+            toolExecutionId &&
+            agentId &&
             (actionIdentifier === 'approve' ||
               actionIdentifier === 'approve_all' ||
               actionIdentifier === 'reject')
@@ -1180,36 +1235,6 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
             }
             return;
           }
-
-          if (
-            notificationType === 'session_completed' &&
-            (actionIdentifier === 'reply' || actionIdentifier === 'view') &&
-            deepLink
-          ) {
-            handleDeepLink(deepLink);
-            return;
-          }
-
-          if (
-            notificationType === 'session_completed' &&
-            actionIdentifier?.startsWith('followup_') &&
-            deepLink
-          ) {
-            const followUpIndex = parseInt(actionIdentifier.replace('followup_', ''), 10);
-            const followUpKey = `followUp${followUpIndex}` as
-              | 'followUp1'
-              | 'followUp2'
-              | 'followUp3';
-            const followUpText = notificationData[followUpKey];
-
-            if (followUpText && typeof followUpText === 'string') {
-              const deepLinkWithFollowUp = `${deepLink}${deepLink.includes('?') ? '&' : '?'}followup=${encodeURIComponent(followUpText)}`;
-              handleDeepLink(deepLinkWithFollowUp);
-            } else {
-              handleDeepLink(deepLink);
-            }
-            return;
-          }
         }
 
         if (deepLink) {
@@ -1246,14 +1271,25 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       if (!response) {
         return;
       }
-      const ageMs = getNotificationResponseAgeMs(response);
-      if (typeof ageMs === 'number' && ageMs > NOTIFICATION_RESPONSE_MAX_AGE_MS) {
-        console.log('[Notifications] Ignoring stale last notification response', {
-          ageMs,
-          actionIdentifier: response.actionIdentifier,
-        });
+      if (
+        response.actionIdentifier === 'approve' ||
+        response.actionIdentifier === 'approve_all' ||
+        response.actionIdentifier === 'reject'
+      ) {
+        void Notifications.clearLastNotificationResponseAsync();
         return;
       }
+      const responseKey = buildMobileNotificationResponseKey(response);
+      const responseHandledAt = responseKey
+        ? handledNotificationResponsesRef.current.get(responseKey)
+        : undefined;
+      if (responseHandledAt && Date.now() - responseHandledAt < 60_000) {
+        return;
+      }
+      if (responseKey) {
+        handledNotificationResponsesRef.current.set(responseKey, Date.now());
+      }
+      void Notifications.clearLastNotificationResponseAsync();
       const trigger = response.notification.request.trigger as
         | { payload?: Record<string, unknown> }
         | undefined;
@@ -1268,16 +1304,12 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       const notificationData = decryptedData
         ? { ...rawNotificationData, ...decryptedData }
         : rawNotificationData;
-      const agentId =
-        typeof notificationData.agentId === 'string' ? notificationData.agentId : undefined;
-      const sessionId =
-        typeof notificationData.sessionId === 'string' ? notificationData.sessionId : undefined;
-      const deepLink =
-        typeof notificationData.deepLink === 'string'
-          ? notificationData.deepLink
-          : agentId && sessionId
-            ? `aglit-ai://session/${agentId}/${sessionId}`
-            : undefined;
+      const userText = (response as { userText?: unknown }).userText;
+      const deepLink = buildMobileNotificationResponseDeepLink(
+        notificationData,
+        response.actionIdentifier,
+        typeof userText === 'string' ? userText : null
+      );
       if (deepLink) {
         handleDeepLink(deepLink);
       }

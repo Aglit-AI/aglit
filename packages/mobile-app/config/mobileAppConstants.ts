@@ -98,13 +98,13 @@ export const DEVICE_SWIPE_ACTION_WIDTH = 86;
 
 export const registerDeviceWithBackend = (
   registration: PushRegistration,
-  accessToken: string,
+  authHeaders: Record<string, string>,
   userEmail: string,
   encryptionPublicKey?: string | null
 ): Promise<boolean> =>
   registerDeviceWithBackendWithContext({
     registration,
-    accessToken,
+    authHeaders,
     userEmail,
     encryptionPublicKey,
     apiBaseUrl: API_BASE_URL,

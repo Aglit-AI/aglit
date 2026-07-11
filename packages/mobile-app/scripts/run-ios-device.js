@@ -240,6 +240,10 @@ const SHOULD_CAP_IOS_BUILD_RESOURCES = IOS_BUILD_RESOURCE_MODE !== 'unrestricted
 const DEFAULT_XCODEBUILD_JOBS = SHOULD_CAP_IOS_BUILD_RESOURCES ? '1' : '2';
 const DEFAULT_BUNDLER_WORKERS = SHOULD_CAP_IOS_BUILD_RESOURCES ? '1' : '';
 const XCODEBUILD_JOBS = process.env.AGLIT_XCODEBUILD_JOBS || DEFAULT_XCODEBUILD_JOBS;
+const XCODEBUILD_INTERRUPT_RETRIES = Math.max(
+  0,
+  Number.parseInt(process.env.AGLIT_XCODEBUILD_INTERRUPT_RETRIES || '1', 10) || 0
+);
 const RAW_IOS_BUILD_NICE =
   process.env.AGLIT_IOS_BUILD_NICE || (SHOULD_CAP_IOS_BUILD_RESOURCES ? '18' : '');
 const IOS_BUILD_NICE = /^-?\d+$/.test(RAW_IOS_BUILD_NICE) ? RAW_IOS_BUILD_NICE : '';
@@ -298,6 +302,27 @@ function assertBuiltApp(appPath) {
   const infoPlistPath = path.join(appPath, 'Info.plist');
   if (!fs.existsSync(infoPlistPath)) {
     throw new Error(`Built app is incomplete: missing ${infoPlistPath}`);
+  }
+
+  const plistEnvironment = spawnSync(
+    'plutil',
+    ['-extract', 'AglitAPNsEnvironment', 'raw', infoPlistPath],
+    { encoding: 'utf8' }
+  ).stdout?.trim();
+  const codeSignResult = spawnSync('codesign', ['-d', '--entitlements', ':-', appPath], {
+    encoding: 'utf8',
+  });
+  const signedEntitlements = `${codeSignResult.stdout || ''}\n${codeSignResult.stderr || ''}`;
+  const entitlementEnvironment = signedEntitlements.match(
+    /<key>aps-environment<\/key>\s*<string>(development|production)<\/string>/
+  )?.[1];
+  if (!plistEnvironment || !entitlementEnvironment) {
+    throw new Error('Built app is missing its APNs environment metadata or signed entitlement');
+  }
+  if (plistEnvironment !== entitlementEnvironment) {
+    throw new Error(
+      `Built app APNs environment mismatch: plist=${plistEnvironment} entitlement=${entitlementEnvironment}`
+    );
   }
 }
 
@@ -453,12 +478,12 @@ function buildWithHostCodeSigning(buildArgs, options) {
   const canUseKeychain = unlockCodeSignKeychain(keychainPath);
   const originalKeychains = listUserKeychains();
   const artifactLabel = options.artifactLabel || 'xcodebuild-host-device';
-  const artifacts = createXcodeBuildArtifacts(artifactLabel);
 
   if (canUseKeychain) {
     buildArgs.push(
       'CODE_SIGN_IDENTITY=Apple Development',
       'DEVELOPMENT_TEAM=8DVJD3J343',
+      'APS_ENVIRONMENT=development',
       `OTHER_CODE_SIGN_FLAGS=--keychain ${keychainPath}`
     );
   }
@@ -475,24 +500,44 @@ function buildWithHostCodeSigning(buildArgs, options) {
       }
     }
 
-    const finalBuildArgs = [...buildArgs, '-resultBundlePath', artifacts.resultBundlePath];
-    console.log(`[mobile-app] xcodebuild log: ${artifacts.logPath}`);
-    console.log(`[mobile-app] xcodebuild result bundle: ${artifacts.resultBundlePath}`);
-    const logFd = fs.openSync(artifacts.logPath, 'w');
-    let buildResult;
-    try {
-      const spawnSpec = createLowPrioritySpawn('xcodebuild', finalBuildArgs);
-      buildResult = spawnSync(spawnSpec.command, spawnSpec.args, {
-        cwd: options.cwd,
-        stdio: ['ignore', logFd, logFd],
-        env: createXcodeBuildEnv(),
-      });
-    } finally {
-      fs.closeSync(logFd);
+    for (let attempt = 0; attempt <= XCODEBUILD_INTERRUPT_RETRIES; attempt += 1) {
+      const attemptLabel = attempt === 0 ? artifactLabel : `${artifactLabel}-resume-${attempt}`;
+      const artifacts = createXcodeBuildArtifacts(attemptLabel);
+      const finalBuildArgs = [...buildArgs, '-resultBundlePath', artifacts.resultBundlePath];
+      console.log(`[mobile-app] xcodebuild log: ${artifacts.logPath}`);
+      console.log(`[mobile-app] xcodebuild result bundle: ${artifacts.resultBundlePath}`);
+      const logFd = fs.openSync(artifacts.logPath, 'w');
+      let buildResult;
+      try {
+        const spawnSpec = createLowPrioritySpawn('xcodebuild', finalBuildArgs);
+        buildResult = spawnSync(spawnSpec.command, spawnSpec.args, {
+          cwd: options.cwd,
+          stdio: ['ignore', logFd, logFd],
+          env: createXcodeBuildEnv(),
+        });
+      } finally {
+        fs.closeSync(logFd);
+      }
+
+      buildResult.xcodeLogPath = artifacts.logPath;
+      buildResult.xcodeResultBundlePath = artifacts.resultBundlePath;
+      const buildLog = fs.readFileSync(artifacts.logPath, 'utf8');
+      const wasInterrupted = buildLog.includes('** BUILD INTERRUPTED **');
+      if (!wasInterrupted) {
+        return buildResult;
+      }
+
+      buildResult.status = buildResult.status || 130;
+      if (attempt >= XCODEBUILD_INTERRUPT_RETRIES) {
+        return buildResult;
+      }
+      console.warn(
+        `[mobile-app] xcodebuild was interrupted; resuming from existing derived data ` +
+          `(attempt ${attempt + 2}/${XCODEBUILD_INTERRUPT_RETRIES + 1}).`
+      );
     }
-    buildResult.xcodeLogPath = artifacts.logPath;
-    buildResult.xcodeResultBundlePath = artifacts.resultBundlePath;
-    return buildResult;
+
+    throw new Error('Unreachable xcodebuild retry state');
   } finally {
     restoreUserKeychains(originalKeychains);
   }

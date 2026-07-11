@@ -66,6 +66,59 @@ const IOS_APP_ICON_PATH = path.join(
 const WORKSPACE = 'AglitAI.xcworkspace';
 const SCHEME = 'AglitAI';
 const ASC_BASE_URL = 'https://api.appstoreconnect.apple.com/v1';
+const HEAVY_DEPLOY_LEASE_SCRIPT = path.join(
+  repoRoot,
+  'scripts',
+  'deploy',
+  'with-heavy-deploy-lease.js'
+);
+
+function buildHeavyDeployLeaseInvocation(
+  args,
+  { env = process.env, leaseScriptExists = fs.existsSync } = {}
+) {
+  const inheritedOwnerPid = Number(env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
+  if (Number.isInteger(inheritedOwnerPid) && inheritedOwnerPid > 0) {
+    return null;
+  }
+  if (!leaseScriptExists(HEAVY_DEPLOY_LEASE_SCRIPT)) {
+    throw new Error(`Heavy deploy lease helper not found: ${HEAVY_DEPLOY_LEASE_SCRIPT}`);
+  }
+  return {
+    command: process.execPath,
+    args: [
+      HEAVY_DEPLOY_LEASE_SCRIPT,
+      '--label',
+      'ios-testflight',
+      '--',
+      process.execPath,
+      __filename,
+      ...args,
+    ],
+  };
+}
+
+function rerunUnderHeavyDeployLease(args) {
+  const invocation = buildHeavyDeployLeaseInvocation(args);
+  if (!invocation) {
+    return false;
+  }
+  log('Direct iOS deploy invocation detected; acquiring the shared heavy-deploy lease.');
+  const result = spawnSync(invocation.command, invocation.args, {
+    cwd: process.cwd(),
+    env: process.env,
+    stdio: 'inherit',
+  });
+  if (result.error) {
+    throw result.error;
+  }
+  process.exitCode = Number.isInteger(result.status) ? result.status : 1;
+  return true;
+}
+
+function shouldCleanIosBuild(args) {
+  return !args.includes('--skip-clean');
+}
 
 const HANDSHAKE_TYPE = 'handshake';
 const DEFAULT_IPC_TIMEOUT_MS = 60000;
@@ -922,6 +975,18 @@ function buildArchive(exportPath, signingConfig) {
 
   const archivePath = path.join(exportPath, `${SCHEME}.xcarchive`);
   const logsDir = path.join(exportPath, 'logs');
+  const staleExportPaths = [
+    archivePath,
+    path.join(exportPath, `${SCHEME}.ipa`),
+    path.join(exportPath, 'Packaging.log'),
+    path.join(exportPath, 'DistributionSummary.plist'),
+    path.join(exportPath, 'ExportOptions.plist'),
+  ];
+
+  // Avoid exporting a previous archive if the new archive exits before writing output.
+  for (const staleExportPath of staleExportPaths) {
+    fs.rmSync(staleExportPath, { recursive: true, force: true });
+  }
 
   // Try the normal signed archive first. If Xcode hits a keychain CodeSign failure,
   // retry with an unsigned archive and let exportArchive perform App Store signing.
@@ -2164,19 +2229,40 @@ function commitAndTag(version, build) {
   const packageDir = path.join(__dirname, '..');
 
   try {
-    // Commit the version bump and build number
-    run(
-      `git add package.json app.json ios/AglitAI/Info.plist ios/AglitAI.xcodeproj/project.pbxproj`,
-      { cwd: packageDir }
-    );
-    run(`git commit -m "chore(mobile): bump iOS version to ${version} build ${build} [skip ci]"`, {
+    const runGitStep = command => run(command, { cwd: packageDir, allowFail: true });
+    const lockfileStatus = run('git status --porcelain -- ../../pnpm-lock.yaml', {
       cwd: packageDir,
+      allowFail: true,
+      silent: true,
     });
+    if (typeof lockfileStatus !== 'string' || lockfileStatus.trim().length > 0) {
+      log(
+        'Skipping post-deploy version commit because pnpm-lock.yaml has unrelated or unstaged changes; the App Store deployment remains successful.'
+      );
+      return false;
+    }
+    // Commit the version bump and build number
+    if (
+      runGitStep(
+        `git add package.json app.json ios/AglitAI/Info.plist ios/AglitAI.xcodeproj/project.pbxproj`
+      ) === null ||
+      runGitStep(
+        `git commit -m "chore(mobile): bump iOS version to ${version} build ${build} [skip ci]"`
+      ) === null
+    ) {
+      log('Skipping tag/push because post-deploy version commit could not be created.');
+      return false;
+    }
 
     // Create and push tag
-    run(`git tag mobile-ios-v${version}`, { cwd: packageDir });
-    run('git push origin master', { cwd: packageDir });
-    run(`git push origin mobile-ios-v${version}`, { cwd: packageDir });
+    if (
+      runGitStep(`git tag mobile-ios-v${version}`) === null ||
+      runGitStep('git push origin master') === null ||
+      runGitStep(`git push origin mobile-ios-v${version}`) === null
+    ) {
+      log('Post-deploy tag/push did not complete; the App Store deployment remains successful.');
+      return false;
+    }
 
     success('Version committed and pushed');
     return true;
@@ -2218,6 +2304,7 @@ Examples:
   pnpm run deploy:ios                 # Build, upload, and add to TestFlight groups
   pnpm run deploy:ios minor           # Minor version bump
   pnpm run deploy:ios -- --build-only # Build IPA without uploading
+  pnpm run deploy:ios -- --skip-version-bump --skip-clean # Resume interrupted build
   pnpm run deploy:ios -- --submit-for-review
   pnpm run deploy:ios -- --testflight --testflight-groups "Internal Testers,External Testers"
   pnpm run deploy:ios -- --dry-run    # Test without changes
@@ -2255,11 +2342,15 @@ async function main() {
   }
 
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
+  if (!isDryRun && rerunUnderHeavyDeployLease(args)) {
+    return;
+  }
   const buildOnly = args.includes('--build-only');
   const uploadOnly = args.includes('--upload-only');
   const submitOnly = args.includes('--submit-only');
   const skipGit = args.includes('--skip-git');
   const skipVersionBump = args.includes('--skip-version-bump');
+  const skipClean = !shouldCleanIosBuild(args);
   const submitForReview =
     args.includes('--submit-for-review') || process.env.IOS_SUBMIT_FOR_REVIEW === '1';
   const submitToTestFlight =
@@ -2315,6 +2406,9 @@ async function main() {
   }
   if (skipVersionBump) {
     log('Reusing current iOS version/build without bumping metadata');
+  }
+  if (skipClean) {
+    log('Preserving existing Xcode intermediates for interrupted-build resume');
   }
 
   if (buildOnly && (submitForReview || submitToTestFlight || agenticSubmit)) {
@@ -2446,7 +2540,9 @@ async function main() {
       }
 
       syncIosAppIcon();
-      cleanBuild();
+      if (!skipClean) {
+        cleanBuild();
+      }
       const archivePath = buildArchive(exportPath, signingConfig);
       ipaPath = exportArchive(archivePath, exportPath, signingConfig);
     } else if (uploadOnly) {
@@ -2521,4 +2617,12 @@ if (require.main === module) {
   void main();
 }
 
-module.exports = { main, bumpVersion, buildArchive, exportArchive, uploadToAppStore };
+module.exports = {
+  main,
+  bumpVersion,
+  buildArchive,
+  exportArchive,
+  uploadToAppStore,
+  buildHeavyDeployLeaseInvocation,
+  shouldCleanIosBuild,
+};
