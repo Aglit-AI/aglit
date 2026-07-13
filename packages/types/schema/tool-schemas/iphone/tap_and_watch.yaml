@@ -1,0 +1,30 @@
+$defs:
+  P1IphoneTapAndWatchInput:
+    type: object
+    properties:
+      action: { type: string, const: tap_and_watch }
+      udid: { type: string }
+      x: { type: number }
+      y: { type: number }
+      coordinateSpaceWidth: { type: number, description: Width of the screenshot or preview coordinate space used for x/y. }
+      coordinateSpaceHeight: { type: number, description: Height of the screenshot or preview coordinate space used for x/y. }
+      selector: { type: string, description: Optional accessibility selector or label. }
+      using: { type: string, description: Optional WebDriverAgent locator strategy. }
+      outputPrefix: { type: string, description: Required path prefix for numbered follow-up PNGs. }
+      count: { type: integer, minimum: 1 }
+      intervalMs: { type: integer, minimum: 0 }
+      requireVisualChange: { type: boolean, description: When true (default), report failure unless a post-tap capture differs from the baseline screenshot. }
+      bridgeUrl: { type: string }
+    required: [action, outputPrefix]
+    additionalProperties: true
+  P1IphoneTapAndWatchOutput:
+    type: object
+    properties:
+      action: { type: string, const: tap_and_watch }
+      success: { type: boolean }
+      tap: { type: object, additionalProperties: true }
+      captures: { type: array, items: { type: object, additionalProperties: true } }
+      verified: { type: boolean }
+      visualChangeDetected: { type: boolean }
+    required: [action, success, tap, captures]
+    additionalProperties: true

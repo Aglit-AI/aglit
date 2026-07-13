@@ -11,7 +11,7 @@ const CHAT_LANDING_SUGGESTION_CARD_GAP = 10;
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
 const APP_SURFACE_BACKGROUND = '#f8fbff';
 const APP_SURFACE_TOP_BACKGROUND = '#ffffff';
-const REMOTE_SURFACE_BACKGROUND = '#020617';
+const REMOTE_SURFACE_BACKGROUND = '#000000';
 const TRANSPARENT_BACKGROUND = 'transparent';
 const CHAT_OVERLAY_BACKGROUND = APP_SURFACE_BACKGROUND;
 
@@ -3854,16 +3854,18 @@ export const mobileAppStyles = StyleSheet.create({
     paddingBottom: 0,
   },
   anywhereAccessTitleBlue: {
-    color: '#e0f2fe',
+    color: '#111111',
   },
   anywhereAccessSubtitleBlue: {
-    color: 'rgba(147, 197, 253, 0.7)',
+    color: '#525252',
   },
   shieldIconContainer: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(59, 130, 246, 0.2)',
+    backgroundColor: '#f5f5f5',
+    borderWidth: 1,
+    borderColor: '#d4d4d4',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3874,42 +3876,42 @@ export const mobileAppStyles = StyleSheet.create({
     marginBottom: 4,
   },
   twoFactorLabelBlue: {
-    color: 'rgba(147, 197, 253, 0.7)',
+    color: '#404040',
     fontSize: 11,
     fontWeight: '600',
     letterSpacing: 1.5,
   },
   twoFactorResendLink: {
-    color: 'rgba(147, 197, 253, 0.8)',
+    color: '#262626',
     fontSize: 10,
     fontWeight: '600',
     letterSpacing: 2,
   },
   twoFactorCodeInput: {
-    backgroundColor: 'rgba(2, 6, 23, 0.8)',
+    backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: 'rgba(96, 165, 250, 0.4)',
+    borderColor: '#a3a3a3',
     borderRadius: 16,
     paddingHorizontal: 16,
     paddingVertical: 14,
-    color: '#e0f2fe',
+    color: '#111111',
     fontSize: 24,
     fontWeight: '600',
     textAlign: 'center',
     letterSpacing: 12,
   },
   twoFactorDeviceInput: {
-    backgroundColor: 'rgba(2, 6, 23, 0.6)',
+    backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: 'rgba(96, 165, 250, 0.3)',
+    borderColor: '#a3a3a3',
     borderRadius: 16,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    color: '#bfdbfe',
+    color: '#111111',
     fontSize: 14,
   },
   twoFactorHintBlue: {
-    color: 'rgba(147, 197, 253, 0.6)',
+    color: '#525252',
     fontSize: 11,
     marginTop: 6,
   },
@@ -3917,7 +3919,7 @@ export const mobileAppStyles = StyleSheet.create({
     borderRadius: 16,
     overflow: 'hidden',
     marginTop: 8,
-    shadowColor: '#3b82f6',
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.4,
     shadowRadius: 20,
@@ -3937,7 +3939,7 @@ export const mobileAppStyles = StyleSheet.create({
     fontWeight: '600',
   },
   twoFactorFooterHint: {
-    color: 'rgba(147, 197, 253, 0.6)',
+    color: '#525252',
     fontSize: 11,
     textAlign: 'center',
     marginTop: 8,

@@ -1,0 +1,21 @@
+$defs:
+  P1IphoneDiagnoseInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: diagnose
+      bridgeUrl:
+        type: string
+    required: [action]
+    additionalProperties: true
+  P1IphoneDiagnoseOutput:
+    type: object
+    properties:
+      action: { type: string, const: diagnose }
+      success: { type: boolean }
+      status: { type: object, additionalProperties: true }
+      devices: { type: array, items: { type: object, additionalProperties: true } }
+      deviceDiagnostics: {}
+    required: [action, success]
+    additionalProperties: true

@@ -352,7 +352,14 @@ describe('IphoneTool device access', () => {
         });
       }
       if (rawUrl.endsWith('/mobile-action')) {
-        return textResponse({ ok: true, requestBody: init?.body });
+        const requestBody = JSON.parse(String(init?.body));
+        return textResponse({
+          ok: true,
+          verified: true,
+          expectedValue: requestBody.text,
+          actualValue: requestBody.text,
+          requestBody: init?.body,
+        });
       }
       return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
     }) as typeof fetch;
@@ -371,6 +378,44 @@ describe('IphoneTool device access', () => {
       action: 'set-value',
       text: 'http://192.168.8.169:28084',
       selector: 'XCUIElementTypeTextField',
+      clearBeforeSet: true,
+      verifyExact: true,
+    });
+  });
+
+  it('fails set_value when the bridge cannot verify the exact field value', async () => {
+    global.fetch = jest.fn(async (url: string | URL | Request) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({ ok: true, devices: [{ udid: 'connected-udid' }] });
+      }
+      if (rawUrl.endsWith('/mobile-action')) {
+        return textResponse({
+          ok: false,
+          verified: false,
+          expectedValue: 'allen@aglit.ai',
+          actualValue: 'allen@aglit.ai',
+          error: 'Text field value did not match expected value; refusing to continue',
+          proof: { ok: true, outputPath: '/tmp/text-mismatch.png' },
+        });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({
+      action: 'set_value',
+      udid: 'connected-udid',
+      text: 'allen@aglit.ai',
+      selector: 'XCUIElementTypeTextField',
+    });
+
+    expect(result.isError).toBe(true);
+    expect((result._meta as any)?.result).toMatchObject({
+      success: false,
+      verified: false,
+      expectedValue: 'allen@aglit.ai',
+      actualValue: 'allen@aglit.ai',
+      proof: { outputPath: '/tmp/text-mismatch.png' },
     });
   });
 
@@ -517,10 +562,11 @@ describe('IphoneTool device access', () => {
       outputPrefix: '/tmp/iphone-tap-watch',
       count: 1,
       intervalMs: 1000,
+      requireVisualChange: false,
     });
 
     expect(result.isError).toBe(false);
-    const tapBody = JSON.parse(String((global.fetch as jest.Mock).mock.calls[1][1]?.body));
+    const tapBody = JSON.parse(String((global.fetch as jest.Mock).mock.calls[2][1]?.body));
     expect(tapBody).toMatchObject({
       udid: 'connected-udid',
       action: 'tap',

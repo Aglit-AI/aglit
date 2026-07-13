@@ -15,6 +15,18 @@ npx expo run:ios --simulator "iPhone 17 Pro" --dev-client
 pnpm run dev
 ```
 
+### Lean physical-iPhone HMR
+
+For routine React Native/TypeScript iteration on the connected iPhone, run:
+
+```bash
+pnpm --dir packages/mobile-app run dev:physical-ios
+```
+
+This reuses the installed development client, starts Metro with one worker, creates the host bridge proxy that makes Metro reachable from the iPhone, and leaves simulators and Xcode builds off. Keep the command running for Fast Refresh/HMR. If the host bridge is slow to confirm launch, Metro stays running; open the installed Aglit AI dev client on the phone manually.
+
+Use `pnpm --dir packages/mobile-app run ios:device:physical` only when native dependencies or native iOS project files changed and the physical-device app must be rebuilt. Use the workspace-pinned Node 20 for that native build path.
+
 ### Environment Configuration
 
 The app uses production-shaped API endpoints by default, including local

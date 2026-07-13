@@ -597,9 +597,11 @@ function AppContent(): React.JSX.Element {
       return;
     }
 
-    const shouldHideStatusBar = !shouldShowNativeLogin;
     const applyStatusBarState = () => {
-      NativeStatusBar.setHidden(shouldHideStatusBar, 'none');
+      // Keep the iOS status-bar safe area active. Hiding it collapses the top
+      // inset and lets the authenticated WebView/header render underneath the
+      // Dynamic Island on physical iPhones.
+      NativeStatusBar.setHidden(false, 'none');
       NativeStatusBar.setBarStyle(shouldShowNativeLogin ? 'dark-content' : 'light-content', true);
     };
 
@@ -1366,10 +1368,13 @@ function AppContent(): React.JSX.Element {
         response.actionIdentifier,
         typeof userText === 'string' ? userText : null
       );
-      const target = deepLink ? parseDeepLink(deepLink) : null;
-      if (!target || target.type !== 'session') {
+      const parsedTarget = deepLink ? parseDeepLink(deepLink) : null;
+      if (!parsedTarget || parsedTarget.type !== 'session') {
         return;
       }
+      const payloadAgentId =
+        typeof notificationData.agentId === 'string' ? notificationData.agentId.trim() : '';
+      const target = payloadAgentId ? { ...parsedTarget, agentId: payloadAgentId } : parsedTarget;
 
       const targetDeviceId =
         target.deviceId?.trim() ||
@@ -1561,8 +1566,8 @@ function AppContent(): React.JSX.Element {
   }
 
   return (
-    <View style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}>
-      <StatusBar hidden style="light" backgroundColor="#020617" />
+    <SafeAreaView style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}>
+      <StatusBar hidden={false} style="light" backgroundColor="#000000" />
       <MobileAuthenticatedWebViewPage
         styles={styles}
         source={mobileWebChatSource}
@@ -1618,7 +1623,7 @@ function AppContent(): React.JSX.Element {
           setIsRestoringSession(false);
         }}
       />
-    </View>
+    </SafeAreaView>
   );
 }
 

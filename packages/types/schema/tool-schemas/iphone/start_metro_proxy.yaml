@@ -1,0 +1,20 @@
+$defs:
+  P1IphoneStartMetroProxyInput:
+    type: object
+    properties:
+      action: { type: string, const: start_metro_proxy }
+      targetHost: { type: string }
+      targetPort: { type: integer, minimum: 1, maximum: 65535, default: 8081 }
+      listenHost: { type: string }
+      listenPort: { type: integer, minimum: 1, maximum: 65535 }
+      advertisedHost: { type: string }
+      bridgeUrl: { type: string }
+    required: [action, targetHost]
+    additionalProperties: true
+  P1IphoneStartMetroProxyOutput:
+    type: object
+    properties:
+      action: { type: string, const: start_metro_proxy }
+      success: { type: boolean }
+    required: [action, success]
+    additionalProperties: true

@@ -89,6 +89,10 @@ const buildStoredPublicSessionHeaders = (
   };
 };
 
+export const resolvePublicAuthInactiveSessionState = (
+  preserveChatSurface: boolean | undefined
+): boolean => Boolean(preserveChatSurface);
+
 export function useMobileBootstrapAndWebViewRuntime(props: any) {
   const {
     mountedChatTarget,
@@ -160,7 +164,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
           }
         );
       }
-      setHasSession(false);
+      setHasSession(resolvePublicAuthInactiveSessionState(options?.preserveChatSurface));
       if (!options?.preserveChatSurface) {
         setChatReady(false);
         if (typeof closeChatModal === 'function') {
@@ -169,8 +173,8 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
         if (typeof setWebViewReloadKey === 'function') {
           setWebViewReloadKey((key: number) => key + 1);
         }
+        console.warn('[auth] Public auth inactive; cleared stale mobile chat surface', { reason });
       }
-      console.warn('[auth] Public auth inactive; cleared stale mobile chat surface', { reason });
     },
     [
       closeChatModal,

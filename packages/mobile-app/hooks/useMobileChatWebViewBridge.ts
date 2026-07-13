@@ -68,9 +68,6 @@ export function useMobileChatWebViewBridge(props: any) {
   const mobileDesktopStreamOrientationRetryTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>(
     []
   );
-  const mobileDesktopStreamOrientationUnlockTimeoutRef = useRef<ReturnType<
-    typeof setTimeout
-  > | null>(null);
   const closeActiveView =
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
   const closeForFatalAuthFailure = isRemoteSurface ? () => {} : closeActiveView;
@@ -185,10 +182,6 @@ export function useMobileChatWebViewBridge(props: any) {
         clearTimeout(timeoutId)
       );
       mobileDesktopStreamOrientationRetryTimeoutsRef.current = [];
-      if (mobileDesktopStreamOrientationUnlockTimeoutRef.current) {
-        clearTimeout(mobileDesktopStreamOrientationUnlockTimeoutRef.current);
-        mobileDesktopStreamOrientationUnlockTimeoutRef.current = null;
-      }
     };
   }, []);
 
@@ -316,18 +309,12 @@ export function useMobileChatWebViewBridge(props: any) {
           clearTimeout(timeoutId)
         );
         mobileDesktopStreamOrientationRetryTimeoutsRef.current = [];
-        if (mobileDesktopStreamOrientationUnlockTimeoutRef.current) {
-          clearTimeout(mobileDesktopStreamOrientationUnlockTimeoutRef.current);
-          mobileDesktopStreamOrientationUnlockTimeoutRef.current = null;
-        }
         const applyDesktopStreamOrientation = async (source: string) => {
           try {
             if (fullscreen) {
               await OrientationLockModule?.lockLandscape();
             } else if (OrientationLockModule?.unlockAll) {
               await OrientationLockModule.unlockAll();
-            } else {
-              await OrientationLockModule?.lockPortrait?.();
             }
           } catch (error) {
             console.warn('[mobile orientation] Failed to apply desktop stream orientation', {
@@ -350,15 +337,10 @@ export function useMobileChatWebViewBridge(props: any) {
             });
           }
         } else {
-          mobileDesktopStreamOrientationUnlockTimeoutRef.current = setTimeout(() => {
-            mobileDesktopStreamOrientationUnlockTimeoutRef.current = null;
-            if (mobileDesktopStreamFullscreenRef.current === false) {
-              void applyDesktopStreamOrientation('state-message-debounced');
-              if (typeof onMobileDesktopStreamStateChange === 'function') {
-                onMobileDesktopStreamStateChange(false);
-              }
-            }
-          }, 1400);
+          await applyDesktopStreamOrientation('state-message');
+          if (typeof onMobileDesktopStreamStateChange === 'function') {
+            onMobileDesktopStreamStateChange(false);
+          }
         }
         return;
       }

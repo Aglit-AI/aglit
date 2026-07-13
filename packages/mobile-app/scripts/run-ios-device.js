@@ -215,6 +215,7 @@ const SKIP_NODE_VERSION_CHECK = process.env.AGLIT_SKIP_IOS_DEVICE_NODE_VERSION_C
 
 if (
   !SKIP_NODE_VERSION_CHECK &&
+  process.env.AGLIT_IOS_LAUNCH_ONLY !== '1' &&
   (!Number.isFinite(NODE_MAJOR) || NODE_MAJOR < NODE_MIN || NODE_MAJOR >= NODE_MAX_EXCLUSIVE)
 ) {
   console.error(
@@ -1172,11 +1173,21 @@ process.on('unhandledRejection', reason => {
           }
         );
         if (launchResult.status !== 0) {
-          throw new Error('Failed to launch installed app through the host iOS bridge');
+          if (!IOS_EMBEDDED_BUNDLE && metroProcess) {
+            console.warn(
+              '[mobile-app] The host bridge did not confirm launch, but Metro and its phone proxy are healthy.'
+            );
+            console.warn(
+              '[mobile-app] Open the installed Aglit AI dev client on the iPhone if it did not open automatically. Keeping Metro available for HMR.'
+            );
+          } else {
+            throw new Error('Failed to launch installed app through the host iOS bridge');
+          }
+        } else {
+          console.log(
+            '[mobile-app] Installed dev client launched through the host bridge. Leave this process running to keep Metro available.'
+          );
         }
-        console.log(
-          '[mobile-app] Installed dev client launched through the host bridge. Leave this process running to keep Metro available.'
-        );
         await waitForMetroProcess();
         return;
       }

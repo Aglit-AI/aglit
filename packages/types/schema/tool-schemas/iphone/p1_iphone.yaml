@@ -5,20 +5,27 @@ p1_iphone:
     - status
     - list
     - screenshot
+    - diagnose
     - stream
     - wake
   inputSchema:
     oneOf:
       - $ref: ./status.yaml#/$defs/P1IphoneStatusInput
       - $ref: ./screenshot.yaml#/$defs/P1IphoneScreenshotInput
+      - $ref: ./diagnose.yaml#/$defs/P1IphoneDiagnoseInput
+      - $ref: ./screenshot_series.yaml#/$defs/P1IphoneScreenshotSeriesInput
       - $ref: ./stream.yaml#/$defs/P1IphoneStreamInput
       - $ref: ./lock.yaml#/$defs/P1IphoneLockInput
       - $ref: ./wake.yaml#/$defs/P1IphoneWakeInput
       - $ref: ./unlock.yaml#/$defs/P1IphoneUnlockInput
       - $ref: ./install.yaml#/$defs/P1IphoneInstallInput
       - $ref: ./launch.yaml#/$defs/P1IphoneLaunchInput
+      - $ref: ./launch_dev_client.yaml#/$defs/P1IphoneLaunchDevClientInput
+      - $ref: ./start_metro_proxy.yaml#/$defs/P1IphoneStartMetroProxyInput
       - $ref: ./tap.yaml#/$defs/P1IphoneTapInput
+      - $ref: ./tap_and_watch.yaml#/$defs/P1IphoneTapAndWatchInput
       - $ref: ./type.yaml#/$defs/P1IphoneTypeInput
+      - $ref: ./set_value.yaml#/$defs/P1IphoneSetValueInput
       - $ref: ./swipe.yaml#/$defs/P1IphoneSwipeInput
       - $ref: ./press.yaml#/$defs/P1IphonePressInput
       - $ref: ./source.yaml#/$defs/P1IphoneSourceInput
@@ -28,14 +35,20 @@ p1_iphone:
         status: ./status.yaml#/$defs/P1IphoneStatusInput
         list: ./status.yaml#/$defs/P1IphoneStatusInput
         screenshot: ./screenshot.yaml#/$defs/P1IphoneScreenshotInput
+        diagnose: ./diagnose.yaml#/$defs/P1IphoneDiagnoseInput
+        screenshot_series: ./screenshot_series.yaml#/$defs/P1IphoneScreenshotSeriesInput
         stream: ./stream.yaml#/$defs/P1IphoneStreamInput
         lock: ./lock.yaml#/$defs/P1IphoneLockInput
         wake: ./wake.yaml#/$defs/P1IphoneWakeInput
         unlock: ./unlock.yaml#/$defs/P1IphoneUnlockInput
         install: ./install.yaml#/$defs/P1IphoneInstallInput
         launch: ./launch.yaml#/$defs/P1IphoneLaunchInput
+        launch_dev_client: ./launch_dev_client.yaml#/$defs/P1IphoneLaunchDevClientInput
+        start_metro_proxy: ./start_metro_proxy.yaml#/$defs/P1IphoneStartMetroProxyInput
         tap: ./tap.yaml#/$defs/P1IphoneTapInput
+        tap_and_watch: ./tap_and_watch.yaml#/$defs/P1IphoneTapAndWatchInput
         type: ./type.yaml#/$defs/P1IphoneTypeInput
+        set_value: ./set_value.yaml#/$defs/P1IphoneSetValueInput
         swipe: ./swipe.yaml#/$defs/P1IphoneSwipeInput
         press: ./press.yaml#/$defs/P1IphonePressInput
         source: ./source.yaml#/$defs/P1IphoneSourceInput
@@ -43,14 +56,20 @@ p1_iphone:
     oneOf:
       - $ref: ./status.yaml#/$defs/P1IphoneStatusOutput
       - $ref: ./screenshot.yaml#/$defs/P1IphoneScreenshotOutput
+      - $ref: ./diagnose.yaml#/$defs/P1IphoneDiagnoseOutput
+      - $ref: ./screenshot_series.yaml#/$defs/P1IphoneScreenshotSeriesOutput
       - $ref: ./stream.yaml#/$defs/P1IphoneStreamOutput
       - $ref: ./lock.yaml#/$defs/P1IphoneLockOutput
       - $ref: ./wake.yaml#/$defs/P1IphoneWakeOutput
       - $ref: ./unlock.yaml#/$defs/P1IphoneUnlockOutput
       - $ref: ./install.yaml#/$defs/P1IphoneInstallOutput
       - $ref: ./launch.yaml#/$defs/P1IphoneLaunchOutput
+      - $ref: ./launch_dev_client.yaml#/$defs/P1IphoneLaunchDevClientOutput
+      - $ref: ./start_metro_proxy.yaml#/$defs/P1IphoneStartMetroProxyOutput
       - $ref: ./tap.yaml#/$defs/P1IphoneTapOutput
+      - $ref: ./tap_and_watch.yaml#/$defs/P1IphoneTapAndWatchOutput
       - $ref: ./type.yaml#/$defs/P1IphoneTypeOutput
+      - $ref: ./set_value.yaml#/$defs/P1IphoneSetValueOutput
       - $ref: ./swipe.yaml#/$defs/P1IphoneSwipeOutput
       - $ref: ./press.yaml#/$defs/P1IphonePressOutput
       - $ref: ./source.yaml#/$defs/P1IphoneSourceOutput

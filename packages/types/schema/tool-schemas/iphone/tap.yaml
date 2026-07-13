@@ -11,6 +11,12 @@ $defs:
         type: number
       y:
         type: number
+      coordinateSpaceWidth:
+        type: number
+        description: Width of the screenshot or preview coordinate space used for x/y. Provide this with coordinateSpaceHeight when coordinates came from a resized image.
+      coordinateSpaceHeight:
+        type: number
+        description: Height of the screenshot or preview coordinate space used for x/y. Provide this with coordinateSpaceWidth when coordinates came from a resized image.
       selector:
         type: string
         description: Optional accessibility selector or label to tap with WebDriverAgent.

@@ -1162,7 +1162,7 @@ async function withWdaRunner(udid, fn, passcode) {
   }
 }
 
-async function toWdaPointCoordinates(udid, x, y) {
+async function toWdaPointCoordinates(udid, x, y, coordinateSpaceWidth, coordinateSpaceHeight) {
   const numericX = Number.parseFloat(String(x));
   const numericY = Number.parseFloat(String(y));
   if (!Number.isFinite(numericX) || !Number.isFinite(numericY)) {
@@ -1175,6 +1175,15 @@ async function toWdaPointCoordinates(udid, x, y) {
   const pointScale = Number(primary?.pointScale || 1) || 1;
   const pointWidth = nativeSize[0] ? nativeSize[0] / pointScale : 0;
   const pointHeight = nativeSize[1] ? nativeSize[1] / pointScale : 0;
+  const sourceWidth = Number.parseFloat(String(coordinateSpaceWidth || ''));
+  const sourceHeight = Number.parseFloat(String(coordinateSpaceHeight || ''));
+  const hasExplicitCoordinateSpace =
+    Number.isFinite(sourceWidth) &&
+    sourceWidth > 0 &&
+    Number.isFinite(sourceHeight) &&
+    sourceHeight > 0 &&
+    pointWidth > 0 &&
+    pointHeight > 0;
   const fallbackLooksLikeScreenshotPixels =
     pointWidth <= 0 && pointHeight <= 0 && (numericX > 430 || numericY > 932);
   const effectiveScale = fallbackLooksLikeScreenshotPixels ? 3 : pointScale;
@@ -1182,18 +1191,33 @@ async function toWdaPointCoordinates(udid, x, y) {
     fallbackLooksLikeScreenshotPixels ||
     (pointWidth > 0 && pointHeight > 0 && (numericX > pointWidth || numericY > pointHeight));
   return {
-    x: Math.round(shouldScale ? numericX / effectiveScale : numericX),
-    y: Math.round(shouldScale ? numericY / effectiveScale : numericY),
+    x: Math.round(
+      hasExplicitCoordinateSpace
+        ? (numericX / sourceWidth) * pointWidth
+        : shouldScale
+          ? numericX / effectiveScale
+          : numericX
+    ),
+    y: Math.round(
+      hasExplicitCoordinateSpace
+        ? (numericY / sourceHeight) * pointHeight
+        : shouldScale
+          ? numericY / effectiveScale
+          : numericY
+    ),
     pointScale: effectiveScale,
     usedFallbackScale: fallbackLooksLikeScreenshotPixels,
     input: { x: numericX, y: numericY },
+    coordinateSpace: hasExplicitCoordinateSpace
+      ? { width: sourceWidth, height: sourceHeight, explicit: true }
+      : null,
     display: { pointWidth, pointHeight, nativeSize },
   };
 }
 
 async function runWdaPythonAction(udid, payload, passcode) {
   const script = `
-import asyncio, json, sys
+import asyncio, json, sys, unicodedata
 from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.services.wda import WdaServiceClient
 
@@ -1253,13 +1277,70 @@ async def main():
                     await client.click(expand_id, session_id=session_id)
                 await asyncio.sleep(float(payload.get("expandDelay", 0.5)))
                 element_id = await find_target()
-            text = payload.get("text", "")
-            if payload.get("clearBeforeSet", True):
+            text = unicodedata.normalize("NFC", str(payload.get("text", "")))
+            verify_exact = payload.get("verifyExact", True)
+
+            async def read_value():
+                for attribute in ("value", "text"):
+                    try:
+                        response = await client._request_json(
+                            "GET",
+                            f"/session/{session_id}/element/{element_id}/attribute/{attribute}",
+                        )
+                        value = response.get("value")
+                        if value is not None:
+                            return unicodedata.normalize("NFC", str(value))
+                    except Exception:
+                        pass
+                return None
+
+            async def clear_value():
+                await client.click(element_id, session_id=session_id)
                 try:
-                    await client._request_json("POST", f"/session/{session_id}/element/{element_id}/clear", {})
+                    await client._request_json(
+                        "POST", f"/session/{session_id}/element/{element_id}/clear", {}
+                    )
                 except Exception:
+                    # Some React Native fields do not implement WDA clear. Select-all plus
+                    # delete is deliberately avoided because keyboard mappings vary by locale;
+                    # the subsequent value endpoint replaces the element value directly.
                     pass
-            await client._request_json("POST", f"/session/{session_id}/element/{element_id}/value", {"value": list(text)})
+
+            attempts = []
+            methods = ("element-value", "focused-send-keys")
+            for method in methods:
+                if payload.get("clearBeforeSet", True):
+                    await clear_value()
+                if method == "element-value":
+                    await client._request_json(
+                        "POST",
+                        f"/session/{session_id}/element/{element_id}/value",
+                        {"value": list(text)},
+                    )
+                else:
+                    await client.send_keys(text, session_id=session_id)
+                actual = await read_value()
+                attempts.append({"method": method, "actualValue": actual})
+                if not verify_exact or actual == text:
+                    print(json.dumps({
+                        "ok": True,
+                        "sessionId": session_id,
+                        "expectedValue": text,
+                        "actualValue": actual,
+                        "verified": bool(verify_exact),
+                        "setValueAttempts": attempts,
+                    }))
+                    return True
+            print(json.dumps({
+                "ok": False,
+                "sessionId": session_id,
+                "error": "Text field value did not match expected value; refusing to continue",
+                "expectedValue": text,
+                "actualValue": attempts[-1]["actualValue"] if attempts else None,
+                "verified": False,
+                "setValueAttempts": attempts,
+            }))
+            return True
         elif action == "type":
             await client.send_keys(payload.get("text", ""), session_id=session_id)
         elif action in ("swipe", "drag"):
@@ -1696,6 +1777,40 @@ async function streamMjpeg(req, res, url) {
   res.end();
 }
 
+async function screenPng(res, url) {
+  const udid = url.searchParams.get('udid');
+  if (!udid) {
+    sendJson(res, 400, { ok: false, error: 'Missing udid' });
+    return;
+  }
+  const cached = loadScreenshotCache(udid);
+  const hasFreshCache = isFreshScreenshotCache(cached);
+  const frame = hasFreshCache
+    ? { ok: true, pngBase64: cached.pngBase64, backend: `${cached.backend}-cached` }
+    : await withTimeout(
+        screenshot({ udid }),
+        STREAM_FIRST_FRAME_TIMEOUT_MS,
+        'iPhone control frame'
+      );
+  if (!frame?.ok || !frame.pngBase64) {
+    sendJson(res, 503, {
+      ok: false,
+      error: frame?.error || 'No iPhone screen frame is available',
+    });
+    return;
+  }
+  if (hasFreshCache) refreshScreenshotCache(udid);
+  const bytes = Buffer.from(frame.pngBase64, 'base64');
+  writeCorsHeaders(res);
+  res.writeHead(200, {
+    'content-type': 'image/png',
+    'content-length': String(bytes.length),
+    'cache-control': 'no-store, no-cache, must-revalidate',
+    'x-aglit-iphone-frame-backend': frame.backend || 'unknown',
+  });
+  res.end(bytes);
+}
+
 async function controlPage(res, url) {
   const requestedUdid = url.searchParams.get('udid');
   const devicesPayload = await listDevices();
@@ -1705,7 +1820,7 @@ async function controlPage(res, url) {
     Math.max(0.25, Number.parseFloat(url.searchParams.get('fps') || '2') || 2)
   );
   const streamUrl = udid
-    ? `/stream.mjpeg?udid=${encodeURIComponent(udid)}&fps=${encodeURIComponent(String(fps))}`
+    ? `/screen.png?udid=${encodeURIComponent(udid)}`
     : '';
   if (udid) {
     loadScreenshotCache(udid);
@@ -1806,6 +1921,14 @@ async function controlPage(res, url) {
       }
     });
     if (screen) {
+      let frameSequence = 0;
+      const refreshScreen = () => {
+        frameSequence += 1;
+        screen.src = streamUrl + '&frame=' + frameSequence;
+      };
+      screen.addEventListener('load', () => setStatus('Streaming'));
+      screen.addEventListener('error', () => setStatus('Screen unavailable; retrying...'));
+      window.setInterval(refreshScreen, ${Math.max(125, Math.round(1000 / fps))});
       screen.addEventListener('click', async event => {
         try {
           await mobileAction({ action: 'tap', ...pointFromEvent(event) });
@@ -1824,14 +1947,14 @@ async function controlPage(res, url) {
         }
       }
     });
-    setStatus(streamUrl ? 'Streaming' : 'No iPhone found');
+    setStatus(streamUrl ? 'Connecting screen...' : 'No iPhone found');
   </script>
 </body>
 </html>`
   );
 }
 
-async function installApp(payload) {
+async function installAppUnlocked(payload) {
   const { udid, appPath } = payload;
   if (!udid) throw new Error('Missing udid');
   if (!appPath) throw new Error('Missing appPath');
@@ -1930,6 +2053,11 @@ async function installApp(payload) {
     installedApp,
     verified: installedAppMatchesTarget(installedApp, targetApp),
   };
+}
+
+async function installApp(payload) {
+  if (!payload?.udid) throw new Error('Missing udid');
+  return await runDeviceOperation(payload.udid, async () => installAppUnlocked(payload));
 }
 
 async function installedAppStatusFromUrl(url) {
@@ -2187,7 +2315,13 @@ async function mobileAction(payload) {
         passcode: payload.passcode,
       });
     }
-    const point = await toWdaPointCoordinates(udid, payload.x, payload.y);
+    const point = await toWdaPointCoordinates(
+      udid,
+      payload.x,
+      payload.y,
+      payload.coordinateSpaceWidth,
+      payload.coordinateSpaceHeight
+    );
     return await runWdaAction(udid, {
       action: 'tap',
       x: point.x,
@@ -2232,11 +2366,12 @@ async function mobileAction(payload) {
   }
 
   if (action === 'set-value' || action === 'setValue') {
-    return await runWdaAction(udid, {
+    const expectedValue = String(payload.text || '');
+    const result = await runWdaAction(udid, {
       action: 'setValue',
       selector: payload.selector,
       using: payload.using,
-      text: String(payload.text || ''),
+      text: expectedValue,
       targetIndex:
         payload.targetIndex === undefined || payload.targetIndex === null
           ? undefined
@@ -2246,7 +2381,29 @@ async function mobileAction(payload) {
       systemUi: payload.systemUi,
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,
+      verifyExact: payload.verifyExact !== false,
     });
+    if (result.ok && result.verified === true && result.actualValue === expectedValue) {
+      return result;
+    }
+    const proofPath = path.join(os.tmpdir(), `aglit-iphone-text-mismatch-${Date.now()}.png`);
+    let proof;
+    try {
+      proof = await screenshot({ udid, outputPath: proofPath, timeoutMs: SCREENSHOT_TIMEOUT_MS });
+    } catch (error) {
+      proof = { ok: false, error: error.message || String(error), outputPath: proofPath };
+    }
+    return {
+      ...result,
+      ok: false,
+      error:
+        result.error ||
+        `Text field verification failed: expected ${JSON.stringify(expectedValue)}, received ${JSON.stringify(result.actualValue ?? null)}. Refusing to continue.`,
+      expectedValue,
+      actualValue: result.actualValue ?? null,
+      verified: false,
+      proof,
+    };
   }
 
   if (action === 'swipe' || action === 'drag') {
@@ -2414,6 +2571,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/stream.mjpeg') {
       await streamMjpeg(req, res, url);
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/screen.png') {
+      await screenPng(res, url);
       return;
     }
     if (req.method === 'GET' && url.pathname === '/control') {

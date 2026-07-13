@@ -1,0 +1,19 @@
+$defs:
+  P1IphoneSetValueInput:
+    type: object
+    properties:
+      action: { type: string, const: set_value }
+      udid: { type: string }
+      text: { type: string, description: Text to set directly on the native field. }
+      selector: { type: string, description: Accessibility selector or label for the native field. }
+      using: { type: string, description: Optional WebDriverAgent locator strategy. }
+      bridgeUrl: { type: string }
+    required: [action, text]
+    additionalProperties: true
+  P1IphoneSetValueOutput:
+    type: object
+    properties:
+      action: { type: string, const: set_value }
+      success: { type: boolean }
+    required: [action, success]
+    additionalProperties: true

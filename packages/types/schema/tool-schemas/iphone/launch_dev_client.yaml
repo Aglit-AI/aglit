@@ -1,0 +1,18 @@
+$defs:
+  P1IphoneLaunchDevClientInput:
+    type: object
+    properties:
+      action: { type: string, const: launch_dev_client }
+      udid: { type: string }
+      bundleId: { type: string, description: iOS development-client bundle id. }
+      initialUrl: { type: string, description: Expo/Metro URL to open in the development client. }
+      bridgeUrl: { type: string }
+    required: [action, bundleId, initialUrl]
+    additionalProperties: true
+  P1IphoneLaunchDevClientOutput:
+    type: object
+    properties:
+      action: { type: string, const: launch_dev_client }
+      success: { type: boolean }
+    required: [action, success]
+    additionalProperties: true

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import crypto from 'crypto';
 import { spawnSync } from 'child_process';
 
 import { CallToolResult } from '@aglit-ai/types';
@@ -36,9 +37,13 @@ const DEFAULT_AGLE_IOS_DEVICE = {
   bundleId: 'ai.aglit.mobile',
 };
 const DEFAULT_STREAM_FPS = 2;
-const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+// Physical-device WDA setup can legitimately spend tens of seconds mounting the
+// developer image and starting XCTest. Keep the HTTP request alive long enough
+// for that single low-level action; callers still receive the normal soft-timeout
+// execution id and must wait before issuing another device action.
+const DEFAULT_REQUEST_TIMEOUT_MS = 120000;
 const STATUS_REQUEST_TIMEOUT_MS = 30000;
-const WATCH_REQUEST_TIMEOUT_MS = 45000;
+const WATCH_REQUEST_TIMEOUT_MS = 120000;
 
 const normalizeBridgeUrl = (value: unknown): string =>
   (typeof value === 'string' && value.trim().length > 0
@@ -54,6 +59,14 @@ const normalizeAction = (value: unknown): string => {
 };
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+const fileSha256 = (filePath: string): string | null => {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+  } catch {
+    return null;
+  }
+};
 
 const appendQueryParam = (url: string, key: string, value: string): string => {
   try {
@@ -254,23 +267,34 @@ export class IphoneTool extends BaseTool {
       const outputPrefix = this.requiredString(args.outputPrefix, 'outputPrefix');
       const count = this.watchCount(args.count);
       const intervalMs = this.watchIntervalMs(args.intervalMs);
+      const requireVisualChange = args.requireVisualChange !== false;
+      const baselinePath = `${outputPrefix}-baseline.png`;
+      const baseline = await this.captureScreenshot(bridgeUrl, udid, baselinePath, context);
+      const baselineHash = baseline.ok === true ? fileSha256(baselinePath) : null;
       const tap = await this.request(bridgeUrl, 'POST', '/mobile-action', {
         ...args,
         action: 'tap',
         udid,
       });
       const captures = [];
+      let visualChangeDetected = false;
       for (let index = 0; index < count; index += 1) {
         const outputPath = `${outputPrefix}-${String(index + 1).padStart(2, '0')}.png`;
         const startedAt = new Date().toISOString();
         try {
           const payload = await this.captureScreenshot(bridgeUrl, udid, outputPath, context);
+          const captureHash = payload.ok === true ? fileSha256(outputPath) : null;
+          const changedFromBaseline = Boolean(
+            baselineHash && captureHash && baselineHash !== captureHash
+          );
+          visualChangeDetected ||= changedFromBaseline;
           captures.push({
             ok: payload.ok === true,
             outputPath,
             startedAt,
             backend: payload.backend,
             error: payload.error,
+            changedFromBaseline,
           });
         } catch (error) {
           captures.push({
@@ -284,10 +308,25 @@ export class IphoneTool extends BaseTool {
           await sleep(intervalMs);
         }
       }
+      const verified =
+        tap.ok === true && captures.some(capture => capture.ok) &&
+        (!requireVisualChange || visualChangeDetected);
       return {
-        ok: tap.ok === true && captures.some(capture => capture.ok),
+        ok: verified,
+        verified,
+        visualChangeDetected,
+        requireVisualChange,
+        baseline: {
+          ok: baseline.ok === true,
+          outputPath: baselinePath,
+          backend: baseline.backend,
+          error: baseline.error,
+        },
         tap,
         captures,
+        ...(!verified && requireVisualChange
+          ? { error: 'Tap completed but no visual change was detected in follow-up captures.' }
+          : {}),
       };
     }
 
@@ -298,6 +337,8 @@ export class IphoneTool extends BaseTool {
         action: 'set-value',
         udid,
         text: this.requiredString(args.text, 'text'),
+        clearBeforeSet: true,
+        verifyExact: true,
       });
     }
 

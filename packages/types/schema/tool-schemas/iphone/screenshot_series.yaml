@@ -1,0 +1,32 @@
+$defs:
+  P1IphoneScreenshotSeriesInput:
+    type: object
+    properties:
+      action: { type: string, const: screenshot_series }
+      udid: { type: string }
+      outputPrefix:
+        type: string
+        description: Required path prefix; numbered PNG files are appended to it.
+      count: { type: integer, minimum: 1 }
+      intervalMs: { type: integer, minimum: 0 }
+      bridgeUrl: { type: string }
+    required: [action, outputPrefix]
+    additionalProperties: true
+  P1IphoneScreenshotSeriesOutput:
+    type: object
+    properties:
+      action: { type: string, const: screenshot_series }
+      success: { type: boolean }
+      captures:
+        type: array
+        items:
+          type: object
+          properties:
+            ok: { type: boolean }
+            outputPath: { type: string }
+            startedAt: { type: string }
+            backend: { type: string }
+            error: { type: string }
+          additionalProperties: true
+    required: [action, success, captures]
+    additionalProperties: true
