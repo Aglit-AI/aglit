@@ -17,6 +17,7 @@ export type CdpDispatchKeyEventParams = {
   windowsVirtualKeyCode: number;
   nativeVirtualKeyCode: number;
   modifiers?: number;
+  commands?: string[];
 };
 
 const PLAYWRIGHT_SPECIAL_KEYS: Record<string, string> = {
@@ -476,6 +477,11 @@ export class CdpBrowserAutomationService {
     }
 
     const modifierMask = this.getModifierMask(modifiers);
+    const editingCommands =
+      keyDef.key.toLowerCase() === 'a' &&
+      (modifiers.includes('Meta') || modifiers.includes('Control'))
+        ? ['selectAll']
+        : undefined;
     await dispatchKeyEvent({
       type: 'rawKeyDown',
       key: keyDef.key,
@@ -483,6 +489,7 @@ export class CdpBrowserAutomationService {
       windowsVirtualKeyCode: keyDef.keyCode,
       nativeVirtualKeyCode: keyDef.keyCode,
       modifiers: modifierMask || undefined,
+      commands: editingCommands,
     });
     if (!modifierMask && keyDef.text) {
       await dispatchKeyEvent({

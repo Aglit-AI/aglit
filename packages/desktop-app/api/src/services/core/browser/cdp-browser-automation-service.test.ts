@@ -85,4 +85,19 @@ describe('CdpBrowserAutomationService', () => {
     expect(textChunks).toEqual(['hello world']);
     expect(keyEvents).toEqual([]);
   });
+
+  it('sends an explicit CDP selectAll editing command before clearing', async () => {
+    const events: Array<{ key: string; commands?: string[] }> = [];
+
+    await CdpBrowserAutomationService.runCdpTypingSequence({
+      text: 'x',
+      clearBeforeType: true,
+      dispatchKeyEvent: async params => {
+        events.push({ key: params.key, commands: params.commands });
+      },
+    });
+
+    expect(events[0]).toEqual({ key: 'A', commands: ['selectAll'] });
+    expect(events.some(event => event.key === 'Backspace')).toBe(true);
+  });
 });

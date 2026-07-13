@@ -3275,6 +3275,7 @@ export class ChromeExtensionService {
     windowsVirtualKeyCode?: number;
     nativeVirtualKeyCode?: number;
     modifiers?: number;
+    commands?: string[];
     skipAvailabilityCheck?: boolean;
     agentId?: string;
     agentName?: string;
@@ -3305,6 +3306,7 @@ export class ChromeExtensionService {
             windowsVirtualKeyCode: options.windowsVirtualKeyCode,
             nativeVirtualKeyCode: options.nativeVirtualKeyCode,
             modifiers: options.modifiers,
+            commands: options.commands,
           },
           10000
         )

@@ -869,6 +869,15 @@ export class PodmanContainerBackend implements ContainerBackend {
             continue;
           }
           try {
+            // This reconcile loop runs on the Electron main thread. Terminal
+            // backlogs can grow to many megabytes; synchronously reading and
+            // parsing them every 15 seconds stalls health checks and WebRTC
+            // signaling. A large artifact is sufficient evidence that the
+            // terminal is in use, and conservatively retaining its container is
+            // safer than blocking the runtime to inspect metadata.
+            if (fs.statSync(terminalJsonPath).size > 1024 * 1024) {
+              return true;
+            }
             const parsed = JSON.parse(fs.readFileSync(terminalJsonPath, 'utf8'));
             if (parsed?.metadata?.isActive === true) {
               return true;

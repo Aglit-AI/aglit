@@ -255,9 +255,12 @@ export class ScreenCaptureKitWorker {
         }
 
         const startMs = Date.now();
-        // Keep capture responsive for live streams while allowing moderate helper jitter.
-        const requestedTimeoutMs = request.timeoutMs ?? 5000;
-        const timeoutMs = Math.max(4000, Math.min(10000, requestedTimeoutMs + 1500));
+        // ScreenCaptureKit content discovery can legitimately take 15-20s on a busy
+        // managed VM (especially after tccd reload or the first cold capture). The
+        // previous 10s ceiling killed a healthy helper mid-capture and made both
+        // local QA and live-stream startup fail deterministically under load.
+        const requestedTimeoutMs = request.timeoutMs ?? 15_000;
+        const timeoutMs = Math.max(25_000, Math.min(30_000, requestedTimeoutMs + 5_000));
         const timer = setTimeout(() => {
           console.warn(
             '[ScreenCaptureKitWorker] Capture timed out',
@@ -283,8 +286,11 @@ export class ScreenCaptureKitWorker {
     };
 
     const next = this.captureQueue.then(runCapture, runCapture);
-    const requestedTimeoutMs = request.timeoutMs ?? 5000;
-    const queueTimeoutMs = Math.max(6000, Math.min(15000, requestedTimeoutMs + 5000));
+    const requestedTimeoutMs = request.timeoutMs ?? 15_000;
+    // Requests share one helper process. Background thumbnail refreshes can already
+    // be ahead of an interactive/live request, so its queue allowance must cover
+    // at least one cold ScreenCaptureKit discovery plus capture cycle.
+    const queueTimeoutMs = Math.max(45_000, Math.min(60_000, requestedTimeoutMs + 30_000));
     const guarded = new Promise<ScreenCaptureKitCaptureResult>((resolve, reject) => {
       const timer = setTimeout(() => {
         console.warn(

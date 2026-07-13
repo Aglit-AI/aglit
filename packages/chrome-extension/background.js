@@ -2843,10 +2843,14 @@ async function dispatchKeyEvent(tabId, params) {
     ? params.nativeVirtualKeyCode
     : 0;
   const modifiers = Number.isFinite(params?.modifiers) ? params.modifiers : 0;
+  const commands = Array.isArray(params?.commands)
+    ? params.commands.filter(command => typeof command === 'string' && command.length > 0)
+    : [];
 
   await withTabDebuggerActionLock(tabId, async () => {
     await withDebugger(tabId, async () => {
       const eventParams = { type: keyEventType, modifiers };
+      if (commands.length > 0) eventParams.commands = commands;
       if (key) eventParams.key = key;
       if (code) eventParams.code = code;
       if (text) eventParams.text = text;

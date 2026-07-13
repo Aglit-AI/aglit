@@ -4750,22 +4750,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             throw new Error(result.error || `Failed to dispatch CDP key event (${params.type})`);
           }
         };
-        const dispatchText = async (textChunk: string): Promise<void> => {
-          if (!textChunk) {
-            return;
-          }
-          throwIfAbortRequested();
-          const result = await this.chromeExtensionService.insertText({
-            ...controllerMetadata,
-            tabId: resolvedTabId,
-            text: textChunk,
-            skipAvailabilityCheck: true,
-          });
-          updateResolvedTabId(result.tabId);
-          if (!result.success) {
-            throw new Error(result.error || 'Failed to dispatch CDP insertText');
-          }
-        };
         const resolvedTypingDelayMs = Number(process.env.AGLIT_BROWSER_TYPING_DELAY_MS);
         const keyDelayMs =
           Number.isFinite(resolvedTypingDelayMs) && resolvedTypingDelayMs >= 0
@@ -4785,7 +4769,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             specialKeys,
             throwIfCancelled: throwIfAbortRequested,
             dispatchKeyEvent,
-            dispatchText,
             keyDelayMs,
             keyDelayJitterMs,
           });

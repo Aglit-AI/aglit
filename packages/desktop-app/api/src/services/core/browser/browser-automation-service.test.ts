@@ -1634,7 +1634,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(order).toEqual(['first:start', 'first:end', 'second:start', 'second:end']);
   });
 
-  it('uses insertText for plain text chunks and avoids per-character key dispatch', async () => {
+  it('uses per-character key dispatch for extension typing', async () => {
     const service = createService();
     service.chromeExtensionService = {
       executeJavaScript: jest.fn().mockResolvedValue({
@@ -1674,14 +1674,12 @@ describe('BrowserAutomationService browser profile session modes', () => {
     const result = await service.typeWithSpecialKeys('session-1', 'ab', { tabId: 42 });
 
     expect(result.success).toBe(true);
-    expect(service.chromeExtensionService.insertText).toHaveBeenCalledTimes(1);
-    expect(service.chromeExtensionService.insertText).toHaveBeenCalledWith(
-      expect.objectContaining({
-        tabId: 42,
-        text: 'ab',
-      })
+    expect(service.chromeExtensionService.insertText).not.toHaveBeenCalled();
+    expect(service.chromeExtensionService.dispatchKeyEvent).toHaveBeenCalledTimes(6);
+    expect(service.chromeExtensionService.dispatchKeyEvent).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ tabId: 42, type: 'char', text: 'a' })
     );
-    expect(service.chromeExtensionService.dispatchKeyEvent).not.toHaveBeenCalled();
     expect(service.chromeExtensionService.sendDebuggerCommand).not.toHaveBeenCalled();
   });
 
