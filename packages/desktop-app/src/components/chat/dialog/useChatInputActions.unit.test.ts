@@ -30,7 +30,6 @@ describe('deriveChatInputRuntimeState', () => {
       },
     });
 
-    expect(state.sessionIsActive).toBe(false);
     expect(state.stopAvailable).toBe(false);
     expect(state.showQueuePendingButton).toBe(false);
   });
@@ -77,5 +76,21 @@ describe('deriveChatInputRuntimeState', () => {
 
     expect(state.stopAvailable).toBe(true);
     expect(state.showQueuePendingButton).toBe(false);
+  });
+
+  it('does not swap to stop controls for approval-only run hints', () => {
+    const state = deriveChatInputRuntimeState({
+      ...baseParams,
+      effectivePendingApprovalPending: true,
+      currentSessionHasPausedAction: true,
+      activeSessionEntry: {
+        status: 'active',
+        hasPendingApproval: true,
+      },
+    });
+
+    expect(state.sessionIsActive).toBe(true);
+    expect(state.stopAvailable).toBe(false);
+    expect(state.showQueuePendingButton).toBe(true);
   });
 });

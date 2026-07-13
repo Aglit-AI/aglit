@@ -39,6 +39,9 @@ const hasActivePendingApproval = (entry: SessionRuntimeEntry | undefined): boole
     entry && entry.status !== 'stopped' && entry.status !== 'ended' && entry.hasPendingApproval
   );
 
+const hasLiveStreaming = (entry: SessionRuntimeEntry | undefined): boolean =>
+  Boolean(entry && entry.status !== 'stopped' && entry.status !== 'ended' && entry.isStreaming);
+
 export const deriveChatInputRuntimeState = ({
   loading,
   awaitingUserMessage,
@@ -66,7 +69,10 @@ export const deriveChatInputRuntimeState = ({
     Boolean(
       loading || hasPendingApprovalHint || sessionIsActive || streamSessionActive || isChatActive
     );
-  const stopAvailable = !wasManuallyStoppedSession && hasActiveRunSignals;
+  const hasLiveRunSignals =
+    !awaitingUserMessage &&
+    Boolean(loading || hasLiveStreaming(activeSessionEntry) || hasLiveStreaming(streamKeySessionEntry) || isChatActive);
+  const stopAvailable = !wasManuallyStoppedSession && hasLiveRunSignals;
   const showQueuePendingButton = Boolean(
     !isVisiblePendingApprovalPending &&
     (isVoiceMode ? message.trim().length > 0 : hasActiveRunSignals)

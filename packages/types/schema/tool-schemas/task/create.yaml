@@ -19,6 +19,16 @@ $defs:
       description:
         type: string
         description: Task description.
+      requestedByEmail:
+        type: string
+        format: email
+        description: Email of the user who initiated the task and should receive task notifications. The value is normalized before persistence.
+      allowedNotificationRecipientEmails:
+        type: array
+        items:
+          type: string
+          format: email
+        description: Workspace member emails allowed to receive task notifications. The requester is always included when present.
       categories:
         type: array
         items:

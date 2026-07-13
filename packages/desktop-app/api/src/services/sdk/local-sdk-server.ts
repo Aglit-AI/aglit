@@ -307,6 +307,21 @@ const loadOrCreateConfig = (
 
   if (existing && !isXpcOnly() && !forceNewToken) {
     const desiredEndpoint = resolveEndpoint(ipcDir);
+    const persistedToken = loadToken(tokenPath);
+    if (persistedToken && existing.token !== persistedToken) {
+      const updated: LocalSdkIpcConfig = {
+        ...existing,
+        transport: desiredEndpoint.transport,
+        endpoint: desiredEndpoint.endpoint,
+        token: persistedToken,
+        helperPath,
+        updatedAt: now,
+      };
+      if (publishConfig) {
+        writeConfig(configPath, updated);
+      }
+      return updated;
+    }
     if (existing.transport === 'xpc') {
       const { transport, endpoint } = desiredEndpoint;
       const token = crypto.randomBytes(32).toString('hex');

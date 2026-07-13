@@ -102,6 +102,16 @@ test('Root agent prompt keeps architecture documentation current during implemen
   assert.match(systemPrompt, /not an optional final cleanup step/i);
 });
 
+test('Root agent completion requires authenticated real-feature proof and applicable diagrams', () => {
+  assert.match(systemPrompt, /Do not mark a feature task complete until the changed feature itself has been exercised/i);
+  assert.match(systemPrompt, /real authenticated product path/i);
+  assert.match(systemPrompt, /browser, terminal, desktop, mobile, API, MCP/i);
+  assert.match(systemPrompt, /fixture\/component pages, static reproductions/i);
+  assert.match(systemPrompt, /concrete user-visible or persisted-system proof/i);
+  assert.match(systemPrompt, /architecture\/sequence\/flow diagrams/i);
+  assert.match(systemPrompt, /keep validation and documentation todos unresolved/i);
+});
+
 test('Root agent delegates managed-device and production regressions to Agle with proof', () => {
   assert.match(systemPrompt, /managed-device issues, deploy verification, or app\.aglit\.ai behavior/i);
   assert.match(systemPrompt, /delegate the repair and verification run to Agle first/i);

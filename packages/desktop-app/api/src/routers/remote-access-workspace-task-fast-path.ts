@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { Response } from 'express';
 import { container } from 'tsyringe';
@@ -359,7 +360,7 @@ const buildDirectJsonRpcResponse = (
 const writeWorkspaceTaskFastPathTrace = (event: string, payload?: Record<string, unknown>) => {
   try {
     fs.appendFileSync(
-      '/tmp/aglit-workspace-task-fast-path.log',
+      path.join(os.tmpdir(), 'aglit-workspace-task-fast-path.log'),
       `${new Date().toISOString()} ${event}${payload ? ` ${JSON.stringify(payload)}` : ''}\n`
     );
   } catch {}
@@ -393,6 +394,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
 
   const taskService = container.resolve(TaskService);
   const scheduler = container.resolve(TaskSchedulerService);
+  writeWorkspaceTaskFastPathTrace('services_resolved', { action });
   const defaultWorkspaceId =
     parseOptionalNonEmptyString(args._defaultWorkspaceId) ??
     parseOptionalNonEmptyString(args.defaultWorkspaceId) ??
@@ -403,11 +405,13 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
     if (!taskId) {
       return null;
     }
+    writeWorkspaceTaskFastPathTrace('resolve_task_start', { taskId, scopedReferenceId });
     const task =
-      (await taskService.getTask(taskId)) ??
+      (await taskService.getTaskForExecution(taskId, scopedReferenceId)) ??
       (looksLikeTaskTicketId(taskId)
         ? await taskService.resolveTaskByTicketId(taskId, scopedReferenceId)
         : null);
+    writeWorkspaceTaskFastPathTrace('resolve_task_end', { taskId, found: Boolean(task) });
     if (!task || !isWorkspaceTaskAccessible(task, scopedReferenceId, defaultWorkspaceId)) {
       return null;
     }
@@ -560,6 +564,9 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
       const topLevelProvider = parseOptionalNonEmptyString(args.provider);
       const requestedAutoApproveTools =
         typeof args.autoApproveTools === 'boolean' ? args.autoApproveTools : false;
+      const requestedByEmail =
+        parseOptionalNonEmptyString(args.requestedByEmail)?.toLowerCase() ??
+        parseOptionalNonEmptyString((task as unknown as Record<string, unknown>).requestedByEmail)?.toLowerCase();
 
       const runtimeParameters =
         args.parameters && typeof args.parameters === 'object' && !Array.isArray(args.parameters)
@@ -591,6 +598,12 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
           autoApproveTools: requestedAutoApproveTools,
         },
         toolExecutionContext: {
+          ...(requestedByEmail
+            ? {
+                requestedByEmail,
+                remoteAuth: { authMode: 'email' as const, userEmail: requestedByEmail },
+              }
+            : {}),
           ...(typeof executionContext?.sessionId === 'string'
             ? { sessionId: executionContext.sessionId }
             : {}),

@@ -27,6 +27,16 @@ if (typeof globalThis.MessageChannel === 'undefined' && workerThreads.MessageCha
 }
 
 const mockTaskService = {
+  getTaskForExecution: jest.fn(async (taskId: string, workspaceId?: string) => ({
+    id: taskId,
+    name: 'SOTA Basic Eval',
+    source: `workspace:${workspaceId ?? '46fb942c6f30c888a746928b04a33b7a'}`,
+    workspaceId,
+    requestedByEmail: 'owner@example.com',
+    status: 'active',
+    trigger: [],
+    sequence: {},
+  })),
   getTask: jest.fn(async (taskId: string) => ({
     id: taskId,
     name: 'SOTA Basic Eval',
@@ -140,6 +150,7 @@ describe('remote-access-workspace-task-fast-path', () => {
           taskId: 'xai-sample-benchmark-on-demand',
           workspaceId: '46fb942c6f30c888a746928b04a33b7a',
           defaultWorkspaceId: '46fb942c6f30c888a746928b04a33b7a',
+          requestedByEmail: 'allen@aglit.ai',
         },
       },
     };
@@ -164,8 +175,16 @@ describe('remote-access-workspace-task-fast-path', () => {
           taskExecution: expect.objectContaining({
             autoApproveTools: false,
           }),
+          toolExecutionContext: expect.objectContaining({
+            requestedByEmail: 'allen@aglit.ai',
+            remoteAuth: { authMode: 'email', userEmail: 'allen@aglit.ai' },
+          }),
         }),
       })
+    );
+    expect(mockTaskService.getTaskForExecution).toHaveBeenCalledWith(
+      'xai-sample-benchmark-on-demand',
+      '46fb942c6f30c888a746928b04a33b7a'
     );
     expect(response.status).toHaveBeenCalledWith(200);
     expect(response.json).toHaveBeenCalledWith(

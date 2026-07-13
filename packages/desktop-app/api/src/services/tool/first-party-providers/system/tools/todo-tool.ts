@@ -8,9 +8,12 @@ import type {
   SessionTodoItemStatus,
   SessionTodoProof,
 } from '@aglit-ai/types';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
+import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 
@@ -147,6 +150,7 @@ const extractFramePathFromRecord = (
     record.screenshotPath,
     record.latestScreenshot,
     record.capturePath,
+    record.outputPath,
     record.thumbnailPath,
     record.sessionAssetUri,
     record.localPath,
@@ -164,11 +168,13 @@ const resolveProofFramePath = (execution: Record<string, unknown>): string | und
   const fullToolData = asRecord(execution.fullToolData);
   const response = asRecord(fullToolData?.response);
   const responseMeta = asRecord(response?._meta);
+  const responseMetaResult = asRecord(responseMeta?.result);
   const responseMetadata = asRecord(response?.metadata);
 
   return (
     extractFramePathFromRecord(executionMeta) ??
     extractFramePathFromRecord(responseMeta) ??
+    extractFramePathFromRecord(responseMetaResult) ??
     extractFramePathFromRecord(resultMeta) ??
     extractFramePathFromRecord(responseMetadata) ??
     extractFramePathFromRecord(resultMetadata) ??
@@ -580,7 +586,7 @@ export class TodoTool extends BaseTool {
         sessionId,
         todoContent,
         proofLabel,
-        imageUrl: this.getNotificationImageUrl(framePath),
+        imageUrl: this.getNotificationImageUrl(framePath, agentId, sessionId),
       });
     } catch (error) {
       console.warn('[TodoTool] Failed to send todo completion notification:', error);
@@ -611,7 +617,11 @@ export class TodoTool extends BaseTool {
     }
   }
 
-  private getNotificationImageUrl(framePath?: string): string | undefined {
+  private getNotificationImageUrl(
+    framePath?: string,
+    agentId?: string,
+    sessionId?: string
+  ): string | undefined {
     if (!framePath) {
       return undefined;
     }
@@ -623,6 +633,25 @@ export class TodoTool extends BaseTool {
       trimmed.startsWith('/session-assets/')
     ) {
       return trimmed;
+    }
+
+    if (path.isAbsolute(trimmed) && fs.existsSync(trimmed) && agentId && sessionId) {
+      const extension = path.extname(trimmed) || '.png';
+      const filename = `todo-proof-${Date.now()}${extension}`;
+      const relativeSegments = ['assets', 'notifications', filename];
+      const destination = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId,
+        ...relativeSegments
+      );
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      fs.copyFileSync(trimmed, destination);
+      return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${relativeSegments
+        .map(segment => encodeURIComponent(segment))
+        .join('/')}`;
     }
 
     return undefined;

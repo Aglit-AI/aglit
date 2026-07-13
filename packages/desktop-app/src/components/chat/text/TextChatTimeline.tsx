@@ -1123,7 +1123,6 @@ interface TextChatTimelineProps {
   isRequestInFlight?: boolean;
   localUserMessagePending?: boolean;
   isChatActiveOverride?: boolean;
-  isSessionHydrating?: boolean;
   hasOlderHistory?: boolean;
   loadingOlderHistory?: boolean;
   onLoadOlderHistory?: () => Promise<void> | void;
@@ -1777,7 +1776,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   isRequestInFlight,
   localUserMessagePending,
   isChatActiveOverride,
-  isSessionHydrating,
   hasOlderHistory,
   loadingOlderHistory,
   onLoadOlderHistory,
@@ -1874,16 +1872,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const settingsSessionState = useChatSettingsStore(state =>
     sessionId ? state.sessions[sessionId] : undefined
   );
-  const hasPlaceholderSnapshot =
-    (session.sessionContext as { __aglitPlaceholderSnapshot?: boolean } | undefined)
-      ?.__aglitPlaceholderSnapshot === true;
-  const inferredIsSessionHydrating =
-    hasPlaceholderSnapshot &&
-    (session.messages?.length ?? 0) === 0 &&
-    (session.toolExecutions?.length ?? 0) === 0;
   const effectiveShowHiddenMessages =
     showHiddenMessages ?? settingsSessionState?.showHiddenMessages ?? false;
-  const effectiveIsSessionHydrating = isSessionHydrating ?? inferredIsSessionHydrating;
   const effectiveShowExampleChipsInEmptyState = showExampleChipsInEmptyState ?? true;
   const effectiveExampleCarouselVariant =
     exampleCarouselVariant ?? (compactSizing ? 'compact' : 'default');
@@ -2255,7 +2245,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const showStreamingBanner =
     isAssistantTurnActive &&
     !effectiveIsAwaitingUserMessage &&
-    (hasUserMessage || hasLocalPendingRequest || Boolean(effectiveStreamingText.trim().length));
+    hasUserMessage &&
+    (hasLocalPendingRequest ||
+      hasInProgressToolExecution ||
+      Boolean(effectiveStreamingText.trim().length));
 
   const isCompactExampleCarousel = effectiveExampleCarouselVariant === 'compact';
   const timelineMessagePaddingClass = compactSizing ? 'px-1' : 'px-1 sm:px-3';
@@ -3403,13 +3396,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     ) : null;
 
   if (displayItems.length === 0) {
-    const shouldShowConversationLoadingState =
-      effectiveIsSessionHydrating ||
-      (effectiveRequestInFlight &&
-        !pendingApproval &&
-        !showStreamingBanner &&
-        !streamingPreviewVisible &&
-        !prewarmGreeting);
+    const shouldShowConversationLoadingState = false;
 
     const thinkingBanner =
       showStreamingBanner && !shouldShowPendingApprovalBanner ? (
@@ -3638,13 +3625,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ref={timelineContentRef}
           className={`flex flex-col justify-end min-h-full ${timelineConversationPaddingClass}`}
         >
-          {effectiveLoadingOlderHistory ? (
-            <div className={`pb-3 flex w-full justify-center ${timelineMessagePaddingClass}`}>
-              <div className="chat-dialog-chip-theme rounded-full border px-3 py-1 text-[11px] font-medium">
-                {t('chat.timeline.loadingOlderHistory')}
-              </div>
-            </div>
-          ) : null}
           {shouldVirtualizeTimeline && !shouldRenderVirtualFallback ? (
             <div
               className="relative w-full"

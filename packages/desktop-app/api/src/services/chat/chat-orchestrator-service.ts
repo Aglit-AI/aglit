@@ -586,6 +586,10 @@ const PREWARM_READY_TIMEOUT_MS = Math.max(
   5_000,
   Number.parseInt(process.env.AGLIT_PREWARM_READY_TIMEOUT_MS ?? '30000', 10) || 30_000
 );
+const INVOCATION_FIRST_EVENT_TIMEOUT_MS = Math.max(
+  1_000,
+  Number.parseInt(process.env.AGLIT_INVOCATION_FIRST_EVENT_TIMEOUT_MS ?? '30000', 10) || 30_000
+);
 
 const SWEEP_TIMER_KEY = '__aglit_idle_session_sweep_timer__';
 const FINALIZATION_GUARD_TIMER_KEY = '__aglit_finalization_guard_timer__';
@@ -695,11 +699,16 @@ function sweepIdleSessions(): void {
   }
 }
 
-// HMR-safe: clear previous interval before setting a new one
+// HMR-safe: clear previous interval before setting a new one. Importing this
+// module in Jest must not start background runtime work or keep the worker
+// alive after the test has completed.
 if (sweepGlobal[SWEEP_TIMER_KEY]) {
   clearInterval(sweepGlobal[SWEEP_TIMER_KEY]);
 }
-sweepGlobal[SWEEP_TIMER_KEY] = setInterval(sweepIdleSessions, IDLE_SESSION_SWEEP_INTERVAL_MS);
+if (process.env.NODE_ENV !== 'test') {
+  sweepGlobal[SWEEP_TIMER_KEY] = setInterval(sweepIdleSessions, IDLE_SESSION_SWEEP_INTERVAL_MS);
+  sweepGlobal[SWEEP_TIMER_KEY]?.unref?.();
+}
 
 const sweepFinalizationGuard = (): void => {
   const now = Date.now();
@@ -763,10 +772,13 @@ const sweepFinalizationGuard = (): void => {
 if (guardGlobal[FINALIZATION_GUARD_TIMER_KEY]) {
   clearInterval(guardGlobal[FINALIZATION_GUARD_TIMER_KEY]);
 }
-guardGlobal[FINALIZATION_GUARD_TIMER_KEY] = setInterval(
-  sweepFinalizationGuard,
-  FINALIZATION_GUARD_SWEEP_INTERVAL_MS
-);
+if (process.env.NODE_ENV !== 'test') {
+  guardGlobal[FINALIZATION_GUARD_TIMER_KEY] = setInterval(
+    sweepFinalizationGuard,
+    FINALIZATION_GUARD_SWEEP_INTERVAL_MS
+  );
+  guardGlobal[FINALIZATION_GUARD_TIMER_KEY]?.unref?.();
+}
 
 // Callback for when active sessions change
 export type ActiveSessionsChangeReason = 'session-start' | 'session-end' | 'session-refresh';
@@ -4202,10 +4214,44 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
 
     const stopOnSystemToolActions = ['respond_to_user', 'wait_for_message', 'request_clarification'];
 
-    const drainResult = await drainSseStream(reader, {
+    let firstEventResolve: (() => void) | null = null;
+    const firstEventPromise = new Promise<void>(resolve => {
+      firstEventResolve = resolve;
+    });
+    let firstEventTimeout: NodeJS.Timeout | null = null;
+    const firstEventTimeoutPromise = new Promise<'timeout'>(resolve => {
+      firstEventTimeout = setTimeout(
+        () => resolve('timeout'),
+        INVOCATION_FIRST_EVENT_TIMEOUT_MS
+      );
+    });
+    const drainPromise = drainSseStream(reader, {
       stopOnEventTypes: ['session_stop', 'session_finalized'],
       stopOnSystemToolActions,
+      onEvent: () => {
+        firstEventResolve?.();
+        firstEventResolve = null;
+      },
     });
+    const startupResult = await Promise.race([
+      drainPromise.then(() => 'ended' as const),
+      firstEventPromise.then(() => 'event' as const),
+      firstEventTimeoutPromise,
+    ]);
+    if (firstEventTimeout) clearTimeout(firstEventTimeout);
+    if (startupResult !== 'event') {
+      console.error(
+        `[invokeSession] Provider stream ${startupResult === 'timeout' ? `emitted no event within ${INVOCATION_FIRST_EVENT_TIMEOUT_MS}ms` : 'ended before its first event'} for session ${sessionId}`
+      );
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore cancellation errors while recovering an unresponsive invocation.
+      }
+      void drainPromise.catch(() => undefined);
+      return false;
+    }
+    const drainResult = await drainPromise;
     if (drainResult.stopped) {
       try {
         await reader.cancel();
@@ -5327,6 +5373,19 @@ export class ChatOrchestratorService {
         !isUserInitiatedStop &&
         !isUnexpectedSigtermTermination &&
         signal == null;
+      const originalCodexResumeSessionId =
+        request.provider === 'codex' &&
+        typeof request.codexResumeSessionId === 'string' &&
+        request.codexResumeSessionId.trim().length > 0
+          ? request.codexResumeSessionId.trim()
+          : null;
+      const activeCodexSessionId =
+        request.provider === 'codex' &&
+        typeof exitEntry?.[1]?.codexSessionId === 'string' &&
+        exitEntry[1].codexSessionId.trim().length > 0
+          ? exitEntry[1].codexSessionId.trim()
+          : null;
+      const nativeCodexSessionId = originalCodexResumeSessionId ?? activeCodexSessionId;
 
       // Check if session exited cleanly (code 0) but without a safe handoff to the user
       // (missing respond_to_user OR unresolved todos), or if it was terminated by an
@@ -5336,7 +5395,8 @@ export class ChatOrchestratorService {
         (code === 0 || isGuardTermination || isUnexpectedSigtermTermination) &&
         !hasSafeHandoff &&
         !userCancelled &&
-        shouldRestartForFinalization(sessionId, { hasUnresolvedTodos });
+        (Boolean(nativeCodexSessionId) ||
+          shouldRestartForFinalization(sessionId, { hasUnresolvedTodos }));
       const hasProviderQuotaFailure =
         request.provider === 'codex' && hasRecentCodexQuotaFailure(sessionId);
       const hasProviderAuthFailure =
@@ -5405,19 +5465,6 @@ export class ChatOrchestratorService {
           }
           return;
         }
-        const originalCodexResumeSessionId =
-          request.provider === 'codex' &&
-          typeof request.codexResumeSessionId === 'string' &&
-          request.codexResumeSessionId.trim().length > 0
-            ? request.codexResumeSessionId.trim()
-            : null;
-        const activeCodexSessionId =
-          request.provider === 'codex' &&
-          typeof exitEntry?.[1]?.codexSessionId === 'string' &&
-          exitEntry[1].codexSessionId.trim().length > 0
-            ? exitEntry[1].codexSessionId.trim()
-            : null;
-        const nativeCodexSessionId = originalCodexResumeSessionId ?? activeCodexSessionId;
         const isErrorRetry = shouldRetryErrorOnce;
         const attemptNumber = isErrorRetry
           ? getAndIncrementErrorRetryAttempts(sessionId)
@@ -5487,7 +5534,9 @@ export class ChatOrchestratorService {
             deferredToolReminder;
 
         // Restart the invocation asynchronously
-        setImmediate(async () => {
+        // Avoid a tight provider-exit loop while keeping a natively resumable
+        // session active until it explicitly hands off or the user cancels.
+        setTimeout(async () => {
           try {
             if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
               return;
@@ -5604,7 +5653,7 @@ export class ChatOrchestratorService {
           } finally {
             endRecoveryDispatch(sessionId);
           }
-        });
+        }, nativeCodexSessionId ? 2000 : 0);
       } else if (code === 0 && !finalizedWithoutTodos && !wasSessionUserCancelled(sessionId)) {
         const reason = hasUnresolvedTodos
           ? 'Exited with unresolved todos (max restart attempts reached)'

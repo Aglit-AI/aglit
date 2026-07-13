@@ -109,6 +109,33 @@ describe('local SDK server config publication', () => {
     }
   });
 
+  it('republishes the persisted token when the client config token is stale', () => {
+    const ipcDir = process.env.AGLIT_SDK_IPC_DIR!;
+    const configPath = process.env.AGLIT_SDK_IPC_CONFIG_PATH!;
+    fs.mkdirSync(ipcDir, { recursive: true });
+    fs.writeFileSync(path.join(ipcDir, 'sdk-token.json'), JSON.stringify({ token: 'active-token' }));
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        version: 1,
+        transport: 'unix',
+        endpoint: path.join(ipcDir, 'sdk-retired.sock'),
+        token: 'retired-token',
+        createdAt: '2026-07-08T00:00:00.000Z',
+        updatedAt: '2026-07-08T00:00:00.000Z',
+      })
+    );
+
+    const handle = startLocalSdkServer();
+    try {
+      const published = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      expect(published.token).toBe('active-token');
+      expect(handle?.config.token).toBe('active-token');
+    } finally {
+      stopLocalSdkServer(handle?.server ?? null);
+    }
+  });
+
   it('keeps test publication scoped to the explicit sdk-ipc path instead of a production-like user-data root', () => {
     const ipcDir = process.env.AGLIT_SDK_IPC_DIR!;
     const configPath = process.env.AGLIT_SDK_IPC_CONFIG_PATH!;

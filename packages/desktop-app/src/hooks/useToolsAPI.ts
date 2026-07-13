@@ -23,6 +23,7 @@ import { getRemoteDeviceId } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { maybeRecoverMacOSPermissionFromToolError } from '../utils/desktopPermissionRecovery';
+import { shouldUseRemoteRuntimeForToolExecution } from './useToolsAPITransport';
 
 // =============================================================================
 // Tool Execution Types
@@ -282,11 +283,15 @@ export async function executeTool<
 
     const remoteRuntimeEnabled = typeof window !== 'undefined' ? getRemoteRuntime().enabled : false;
     const shouldUseRemoteRuntimeApi =
-      isRemoteChatMode ||
-      (typeof window !== 'undefined' &&
-        !window.electronAPI?.invoke &&
-        (remoteRuntimeEnabled ||
-          (typeof getRemoteDeviceId() === 'string' && getRemoteDeviceId()!.trim().length > 0)));
+      typeof window !== 'undefined' &&
+      shouldUseRemoteRuntimeForToolExecution({
+        toolName,
+        args: args as Record<string, unknown> | undefined,
+        isRemoteChatMode,
+        remoteRuntimeEnabled,
+        remoteDeviceId: getRemoteDeviceId(),
+        hasElectronInvoke: Boolean(window.electronAPI?.invoke),
+      });
 
     if (shouldUseRemoteRuntimeApi) {
       const runtimeApi = isRemoteChatMode

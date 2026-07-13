@@ -6,6 +6,10 @@ import { getRemoteDeviceId } from '../config/api';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { executeTool } from './useToolsAPI';
+import {
+  normalizeCreateTaskPayload,
+  type CreateTaskMutationPayload,
+} from './taskMutationPayload';
 import { buildManagedSourceStableKey, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import {
   getTaskRunAgentIdFromRunResponse,
@@ -35,63 +39,6 @@ const taskKeys = {
   runDetail: (taskId: string, runId: string) => [...taskKeys.runs(taskId), runId] as const,
 };
 
-type CreateTaskMutationPayload = Partial<CreateTaskRequest> & {
-  workspaceId?: string | null;
-  defaultWorkspaceId?: string | null;
-  source?: string | null;
-  parentTaskId?: string | null;
-  blockedByTaskIds?: string[] | null;
-};
-
-function normalizeCreateTaskPayload(payload: CreateTaskMutationPayload): CreateTaskRequest & {
-  workspaceId?: string;
-  defaultWorkspaceId?: string;
-  source?: string;
-} {
-  const workspaceId =
-    typeof payload.workspaceId === 'string' && payload.workspaceId.trim().length > 0
-      ? payload.workspaceId.trim()
-      : undefined;
-  const defaultWorkspaceId =
-    typeof payload.defaultWorkspaceId === 'string' && payload.defaultWorkspaceId.trim().length > 0
-      ? payload.defaultWorkspaceId.trim()
-      : undefined;
-  const source =
-    typeof payload.source === 'string' && payload.source.trim().length > 0
-      ? payload.source.trim()
-      : undefined;
-  const parentTaskId =
-    typeof payload.parentTaskId === 'string' && payload.parentTaskId.trim().length > 0
-      ? payload.parentTaskId.trim()
-      : undefined;
-  const blockedByTaskIds = Array.isArray(payload.blockedByTaskIds)
-    ? Array.from(
-        new Set(
-          payload.blockedByTaskIds
-            .map(taskId => (typeof taskId === 'string' ? taskId.trim() : ''))
-            .filter(Boolean)
-        )
-      )
-    : undefined;
-  return {
-    name: payload.name ?? 'Untitled Task',
-    ...(payload.description !== undefined ? { description: payload.description } : {}),
-    ...(payload.categories !== undefined ? { categories: payload.categories } : {}),
-    ...(payload.status !== undefined ? { status: payload.status } : {}),
-    ...(payload.trigger !== undefined ? { trigger: payload.trigger } : {}),
-    ...(payload.sequence !== undefined ? { sequence: payload.sequence } : {}),
-    ...(parentTaskId ? { parentTaskId } : {}),
-    ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
-    ...(workspaceId ? { workspaceId } : {}),
-    ...(defaultWorkspaceId ? { defaultWorkspaceId } : {}),
-    ...(source ? { source } : {}),
-  } as CreateTaskRequest & {
-    workspaceId?: string;
-    defaultWorkspaceId?: string;
-    source?: string;
-  };
-}
-
 type ApiTask = components['schemas']['Task'];
 type ApiTaskRun = components['schemas']['TaskRun'];
 type ApiTaskRunDetail = components['schemas']['TaskRunDetail'];
@@ -118,6 +65,7 @@ export type RunTaskResponse = {
 };
 export type CreateTaskRequest = ApiCreateTaskRequest;
 export type UpdateTaskRequest = ApiUpdateTaskRequest;
+export { normalizeCreateTaskPayload };
 export type { CreateTaskMutationPayload };
 
 const toTimestamp = (value: unknown): number => {

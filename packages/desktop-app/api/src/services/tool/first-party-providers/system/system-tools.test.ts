@@ -175,6 +175,7 @@ function createProviderWithStubs(options?: {
     getSummary: jest.Mock;
   }>;
   desktopService?: Record<string, unknown>;
+  taskService?: Record<string, unknown>;
   systemSettingsService?: Record<string, unknown>;
 }): TestSystemToolsProvider {
   const noop = () => {};
@@ -208,7 +209,7 @@ function createProviderWithStubs(options?: {
     {} as any, // ChatOrchestratorService
     {} as any, // RemoteMcpSessionService
     {} as any, // StreamStateRepository
-    {} as any, // TaskService
+    (options?.taskService ?? {}) as any, // TaskService
     {} as any, // TaskWebhookService
     {} as any, // ChatHistoryService
     {} as any, // ConversationSearchService
@@ -1424,6 +1425,7 @@ describe('SystemToolsProvider approval gating', () => {
       'p1_system',
       {
         action: 'request_clarification',
+        inputType: 'external_approval',
         summary: 'Need one branch-base decision before creating the PR.',
       },
       {
@@ -1488,6 +1490,7 @@ describe('SystemToolsProvider approval gating', () => {
       'p1_system',
       {
         action: 'request_clarification',
+        inputType: 'external_approval',
         summary: 'Need one branch-base decision before creating the PR.',
       },
       {
@@ -1548,6 +1551,7 @@ describe('SystemToolsProvider approval gating', () => {
         'p1_system',
         {
           action: 'request_clarification',
+          inputType: 'external_approval',
           summary: 'The Meridian smoke test stopped on a declined approval.',
           details: 'The three task todos are still pending, so I need direction before continuing.',
           questions: ['Do you want me to resume the Meridian smoke test now?'],
@@ -1603,6 +1607,7 @@ describe('SystemToolsProvider approval gating', () => {
       'p1_system',
       {
         action: 'request_clarification',
+        inputType: 'external_approval',
         summary: 'Need more detail.',
       },
       {
@@ -1617,6 +1622,25 @@ describe('SystemToolsProvider approval gating', () => {
       'request_clarification is only allowed when there are unresolved todos'
     );
     expect(getSummary).toHaveBeenCalledWith('agent-clarify-none', 'session-clarify-none');
+  });
+
+  it('rejects recoverable failures that do not identify genuinely external user input', async () => {
+    const provider = createProviderWithStubs();
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'request_clarification',
+        summary: 'Local development is not running, so proof could not be captured.',
+      },
+      {
+        id: 'exec-request-clarification-recoverable',
+        sessionId: 'session-recoverable',
+        agentId: 'agent-recoverable',
+      } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(toolText(result)).toContain('Repair and retry recoverable auth');
   });
 
   it('speaks email-backed respond_to_user once when the session is not already in voice mode', async () => {
@@ -2052,29 +2076,33 @@ describe('SystemToolsProvider approval gating', () => {
       fs.mkdirSync(agentSessionDir, { recursive: true });
       fs.writeFileSync(
         path.join(topLevelSessionDir, 'session-config.json'),
-        JSON.stringify({ createdAt: new Date().toISOString(), title: 'Old top-level title' }, null, 2),
+        JSON.stringify(
+          { createdAt: new Date().toISOString(), title: 'Old top-level title' },
+          null,
+          2
+        ),
         'utf-8'
       );
       fs.writeFileSync(
         path.join(agentSessionDir, 'session-config.json'),
-        JSON.stringify({ createdAt: new Date().toISOString(), title: 'Agent scoped title' }, null, 2),
+        JSON.stringify(
+          { createdAt: new Date().toISOString(), title: 'Agent scoped title' },
+          null,
+          2
+        ),
         'utf-8'
       );
 
       const provider = createProviderWithStubs();
-      const result = await provider.executeTool(
-        'p1_system',
-        { action: 'set_chat_title', title },
-        {
-          id: 'exec-title-1',
-          sessionId,
-          agentId,
-          metadata: {
-            sessionPath: topLevelSessionDir,
-            conversationSessionPath: topLevelSessionDir,
-          },
-        } as any
-      );
+      const result = await provider.executeTool('p1_system', { action: 'set_chat_title', title }, {
+        id: 'exec-title-1',
+        sessionId,
+        agentId,
+        metadata: {
+          sessionPath: topLevelSessionDir,
+          conversationSessionPath: topLevelSessionDir,
+        },
+      } as any);
 
       expect(result.isError).toBe(false);
 
@@ -2097,6 +2125,51 @@ describe('SystemToolsProvider approval gating', () => {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it('does not create a task for an ordinary chat title', async () => {
+    const ensureTaskForChatSession = jest.fn();
+    const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
+    const provider = createProviderWithStubs({
+      taskService: { ensureTaskForChatSession, syncChatSessionTaskMetadata },
+    });
+
+    const result = await provider.executeTool(
+      'p1_system',
+      { action: 'set_chat_title', title: 'Answer a quick question' },
+      { id: 'exec-title-untracked', sessionId: 'session-untracked', agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(ensureTaskForChatSession).not.toHaveBeenCalled();
+    expect(parseToolJson<any>(result)).toMatchObject({ createTask: false });
+  });
+
+  it('creates a linked task only when set_chat_title explicitly requests it', async () => {
+    const ensureTaskForChatSession = jest.fn().mockResolvedValue({ taskId: 'task-explicit' });
+    const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
+    const provider = createProviderWithStubs({
+      taskService: { ensureTaskForChatSession, syncChatSessionTaskMetadata },
+    });
+
+    const result = await provider.executeTool(
+      'p1_system',
+      { action: 'set_chat_title', title: 'Ship notification repair', createTask: true },
+      { id: 'exec-title-tracked', sessionId: 'session-tracked', agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(ensureTaskForChatSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'session-tracked',
+        agentId: 'root-agent',
+        title: 'Ship notification repair',
+      })
+    );
+    expect(parseToolJson<any>(result)).toMatchObject({
+      createTask: true,
+      taskId: 'task-explicit',
+    });
   });
 
   it('requires biometric approval for local tool approvals', async () => {

@@ -37,6 +37,31 @@ describe('getTaskStatusBucket', () => {
     expect(getTaskStatusBucket(makeSummary())).toBe('in-progress');
   });
 
+  it('treats a failed task graph node as blocked even when the task is active', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          status: 'active',
+          sessionContext: {
+            taskId: 'task-1',
+            status: 'active',
+            recentPreviewLatestKind: 'task_definition',
+            task: {
+              id: 'task-1',
+              status: 'active',
+              sequence: {
+                nodes: [
+                  { id: 'start', status: 'succeeded' },
+                  { id: 'run-chat', status: 'failed' },
+                ],
+              },
+            },
+          },
+        })
+      )
+    ).toBe('blocked');
+  });
+
   it('keeps a task with unresolved todos in progress even after a final user response preview', () => {
     expect(
       getTaskStatusBucket(

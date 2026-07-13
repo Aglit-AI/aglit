@@ -51,6 +51,41 @@ describe('TaskTool', () => {
     mockContainerResolve.mockReset();
   });
 
+  it('fails get when the resolved task data is empty instead of returning a successful empty object', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: undefined,
+    });
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') {
+        return {};
+      }
+      if (token?.name === 'AgentManagementService') {
+        return { getAgent: jest.fn() };
+      }
+      return {};
+    });
+
+    const taskService = {
+      getTaskForExecution: jest.fn().mockResolvedValue({}),
+      getTask: jest.fn().mockResolvedValue({}),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+
+    const result = await tool.execute(
+      {
+        action: 'get',
+        taskId: 'task-empty-under-load',
+      },
+      {
+        agentId: 'root-agent',
+      } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.content?.[0]?.text).not.toContain('\"task\":{}');
+  });
+
   it('creates tasks in the current agent workspace when no explicit workspace is provided', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: undefined,
@@ -319,6 +354,57 @@ describe('TaskTool', () => {
     );
   });
 
+  it('passes normalized notification recipient settings into created tasks', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'explicit-workspace',
+      defaultWorkspaceId: 'explicit-workspace',
+      workspaceIdSource: 'explicit',
+    });
+
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') {
+        return {};
+      }
+      if (token?.name === 'AgentManagementService') {
+        return { getAgent: jest.fn() };
+      }
+      throw new Error(`Unexpected container token: ${token?.name || 'unknown'}`);
+    });
+
+    const taskService = {
+      listTasks: jest.fn().mockResolvedValue([]),
+      createTask: jest.fn().mockImplementation(async payload => ({
+        id: 'task-457',
+        status: payload.status || 'draft',
+        ...payload,
+      })),
+    };
+
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'create',
+        workspaceId: 'explicit-workspace',
+        name: 'Recipient-aware task',
+        status: 'draft',
+        trigger: [],
+        requestedByEmail: ' Allen@Aglit.AI ',
+        allowedNotificationRecipientEmails: [' TEAM@AGLIT.AI ', 'allen@aglit.ai'],
+      },
+      {
+        agentId: 'workspace-agent',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(taskService.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestedByEmail: 'allen@aglit.ai',
+        allowedNotificationRecipientEmails: ['team@aglit.ai', 'allen@aglit.ai'],
+      })
+    );
+  });
+
   it('resolves task ticket ids for task lookups inside workspace scope', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: 'aglit',
@@ -429,6 +515,76 @@ describe('TaskTool', () => {
           taskExecution: {
             autoApproveTools: false,
           },
+        }),
+      })
+    );
+  });
+
+  it('threads notification recipients into task run execution context', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+
+    const scheduler = {
+      runTaskNow: jest.fn().mockResolvedValue({
+        runId: 'run-234',
+        sessionId: 'session-234',
+      }),
+    };
+
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') {
+        return {};
+      }
+      if (token?.name === 'TaskSchedulerService') {
+        return scheduler;
+      }
+      if (token?.name === 'AgentManagementService') {
+        return { getAgent: jest.fn() };
+      }
+      return scheduler;
+    });
+
+    const taskService = {
+      getTaskForExecution: jest.fn().mockResolvedValue({
+        id: 'task-recipient-run',
+        name: 'Run recipient-aware task',
+        status: 'active',
+        workspaceId: 'default-workspace',
+        requestedByEmail: 'stored-requester@example.com',
+        allowedNotificationRecipientEmails: ['stored-member@example.com'],
+        sequence: {
+          tool: {
+            config: {},
+          },
+        },
+      }),
+    };
+
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'run',
+        taskId: 'task-recipient-run',
+      },
+      {
+        agentId: 'root-agent',
+      } as any
+    );
+
+    expect(scheduler.runTaskNow).toHaveBeenCalledWith(
+      'task-recipient-run',
+      expect.objectContaining({
+        runtime: expect.objectContaining({
+          toolExecutionContext: expect.objectContaining({
+            requestedByEmail: 'stored-requester@example.com',
+            remoteAuth: {
+              authMode: 'email',
+              userEmail: 'stored-requester@example.com',
+            },
+            allowedNotificationRecipientEmails: ['stored-member@example.com'],
+          }),
         }),
       })
     );
@@ -569,6 +725,63 @@ describe('TaskTool', () => {
     expect(JSON.stringify(runOptions.runtime?.toolExecutionContext ?? {})).not.toContain(
       'sessionId'
     );
+  });
+
+  it('never reuses the caller session for a task run and returns structured recovery state', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+    const scheduler = {
+      runTaskNow: jest.fn().mockResolvedValue({
+        runId: 'scoped-run',
+        sessionId: 'scoped-task-session',
+      }),
+    };
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      if (token?.name === 'TaskSchedulerService') return scheduler;
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      return scheduler;
+    });
+    const taskService = {
+      getTask: jest.fn().mockResolvedValue({
+        id: 'task-scoped-run',
+        name: 'Scoped task',
+        sequence: {
+          tool: {
+            type: 'call-tool',
+            config: { toolId: 'p1_terminal', arguments: { action: 'execute' } },
+          },
+        },
+      }),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'run',
+        taskId: 'task-scoped-run',
+        sessionId: 'root-conversation-with-unrelated-history',
+      },
+      { agentId: 'root-agent', sessionId: 'root-conversation-with-unrelated-history' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    const [, runOptions] = scheduler.runTaskNow.mock.calls[0] ?? [];
+    expect(JSON.stringify(runOptions)).not.toContain('root-conversation-with-unrelated-history');
+    expect((result._meta as any)?.result).toMatchObject({
+      status: 'started',
+      completionPending: true,
+      taskId: 'task-scoped-run',
+      runId: 'scoped-run',
+      sessionId: 'scoped-task-session',
+      recovery: {
+        tool: 'p1_task',
+        action: 'get_run',
+        taskId: 'task-scoped-run',
+        runId: 'scoped-run',
+      },
+    });
   });
 
   it('returns the task sequence agent for task runs', async () => {
@@ -728,6 +941,49 @@ describe('TaskTool', () => {
       expect.objectContaining({
         decision: 'create_new',
         candidates: [],
+      })
+    );
+  });
+
+  it('uses the bounded fast task list path by default for list actions', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') {
+        return {};
+      }
+      throw new Error(`Unexpected container token: ${token?.name || 'unknown'}`);
+    });
+    const taskService = {
+      listTasks: jest.fn().mockResolvedValue([
+        {
+          id: 'task-fast-list',
+          workspaceId: 'default-workspace',
+          name: 'Bounded list validation',
+          description: 'Ensure task listing avoids deep run hydration.',
+          categories: ['Validation'],
+          status: 'active',
+          trigger: [],
+          sequence: { tool: { id: 'node', type: 'call-tool', config: {} } },
+          createdAt: '2026-07-01T10:00:00.000Z',
+          updatedAt: '2026-07-02T10:00:00.000Z',
+        },
+      ]),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'list',
+      },
+      { agentId: 'root-agent' } as any
+    );
+    expect(result.isError).toBe(false);
+    expect(taskService.listTasks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        includeLatestRuns: false,
+        includeFastRunState: true,
       })
     );
   });

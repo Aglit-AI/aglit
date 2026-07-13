@@ -968,6 +968,37 @@ describe('ChatTool', () => {
       scheduleSpy.mockRestore();
     });
 
+    it('dispatches a new chat even when task metadata linking remains pending', async () => {
+      mockTaskService.ensureTaskForChatSession.mockImplementationOnce(
+        () => new Promise(() => undefined)
+      );
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Run the delegated task now',
+          create_session_id: 'metadata-pending-dispatch-session',
+          agent_id: 'test-agent',
+          completion_mode: 'queued',
+          focus: false,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'task-wrapper-session' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'metadata-pending-dispatch-session',
+        })
+      );
+      expect(result._meta?.sessionId).toBe('metadata-pending-dispatch-session');
+      scheduleSpy.mockRestore();
+    });
+
     it('falls back to the target agent workspace for new delegated chat tasks', async () => {
       mockAgentService.getAgent.mockResolvedValue({
         ...mockAgentConfig,
@@ -2192,17 +2223,29 @@ describe('ChatTool', () => {
 
     it('auto-resumes an idle delegated session once when unresolved todos block finalization', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      const { readSessionConfig } = await import('../../../../chat/chat-history-service');
       (invokeSession as jest.Mock).mockResolvedValue(true);
+      (readSessionConfig as jest.Mock).mockReturnValue({
+        providerSettings: { chatProvider: 'aglit', chatModel: 'gpt-5.6' },
+      });
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
       const readFileSyncMock = fsModule.readFileSync as jest.Mock;
       const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
       const previousReadFileSyncImpl = readFileSyncMock.getMockImplementation();
-      existsSyncMock.mockImplementation((target: string) => target.endsWith('todo-list.json'));
+      existsSyncMock.mockImplementation(
+        (target: string) =>
+          target.endsWith('todo-list.json') || target.endsWith('session-config.json')
+      );
       readFileSyncMock.mockImplementation((target: string) => {
         if (target.endsWith('todo-list.json')) {
           return JSON.stringify({ items: [{ status: 'pending' }] });
+        }
+        if (target.endsWith('session-config.json')) {
+          return JSON.stringify({
+            providerSettings: { chatProvider: 'aglit', chatModel: 'gpt-5.6' },
+          });
         }
         return previousReadFileSyncImpl ? previousReadFileSyncImpl(target) : '[]';
       });
@@ -2221,6 +2264,8 @@ describe('ChatTool', () => {
           agentId: 'aglit-agle-agent',
           sessionId: 'delegated-session-123',
           query: 'Continue this existing session and finish the unresolved todos before finalizing.',
+          provider: 'aglit',
+          model: 'gpt-5.6',
           isRecoverySession: true,
         })
       );
@@ -2231,6 +2276,7 @@ describe('ChatTool', () => {
       expect(result.unresolvedTodosPreventedFinalization).toBe(true);
       expect(result.unresolvedTodosResumeHint).toContain('Queue a follow-up');
       expect(invokeSession).toHaveBeenCalledTimes(1);
+      (readSessionConfig as jest.Mock).mockReturnValue(null);
 
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
       readFileSyncMock.mockImplementation(previousReadFileSyncImpl ?? (() => '[]'));

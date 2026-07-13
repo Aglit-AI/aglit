@@ -28,6 +28,16 @@ $defs:
       provider:
         type: string
         description: Optional provider override for tool execution context.
+      requestedByEmail:
+        type: string
+        format: email
+        description: Optional initiating user and notification recipient for this run. Overrides the email persisted on the task.
+      allowedNotificationRecipientEmails:
+        type: array
+        items:
+          type: string
+          format: email
+        description: Optional notification recipient override for this run. Values are normalized and merged with the requester when present.
       autoApproveTools:
         type: boolean
         description: Optional task execution override to auto-approve tool calls for this run.
@@ -72,6 +82,14 @@ $defs:
       runId:
         type: string
         description: Run ID.
+      status:
+        type: string
+        enum:
+          - started
+        description: Immediate launch status. Task completion is tracked through the returned run id.
+      completionPending:
+        type: boolean
+        description: True when the task was launched successfully and is still executing asynchronously.
       sessionId:
         type: string
         description: Session ID created for the run.
@@ -81,4 +99,24 @@ $defs:
       run:
         $ref: "#/$defs/TaskRunDef"
         description: Run.
+      recovery:
+        type: object
+        additionalProperties: false
+        required:
+          - tool
+          - action
+          - taskId
+          - runId
+        properties:
+          tool:
+            type: string
+            const: p1_task
+          action:
+            type: string
+            const: get_run
+          taskId:
+            type: string
+          runId:
+            type: string
+        description: Deterministic polling instruction for the asynchronous run.
     additionalProperties: false

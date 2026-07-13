@@ -1,23 +1,34 @@
 import {
+  DOCUMENTATION_PROGRESS_HINT,
   TODO_PROGRESS_HINT,
   appendTodoProgressHint,
 } from './todo-progress-hint';
 
 describe('appendTodoProgressHint', () => {
   it('adds the todo progress reminder for the 20 percent branch', () => {
-    expect(appendTodoProgressHint(undefined, 0.19)).toBe(TODO_PROGRESS_HINT);
-    expect(TODO_PROGRESS_HINT).toContain('update the relevant documentation');
-    expect(TODO_PROGRESS_HINT).toContain('sequence diagrams');
+    expect(appendTodoProgressHint(undefined, 0.19, 0.9)).toBe(TODO_PROGRESS_HINT);
+  });
+
+  it('independently adds the documentation and diagram reminder for its randomized branch', () => {
+    expect(appendTodoProgressHint(undefined, 0.9, 0.19)).toBe(DOCUMENTATION_PROGRESS_HINT);
+    expect(DOCUMENTATION_PROGRESS_HINT).toContain('durable documentation');
+    expect(DOCUMENTATION_PROGRESS_HINT).toMatch(/architecture, sequence, or flow diagrams/i);
+  });
+
+  it('can append both independent reminders without replacing an existing hint', () => {
+    expect(appendTodoProgressHint('Existing hint', 0, 0)).toBe(
+      `Existing hint\n\n${TODO_PROGRESS_HINT}\n\n${DOCUMENTATION_PROGRESS_HINT}`
+    );
   });
 
   it('preserves and appends to an existing runtime hint', () => {
-    expect(appendTodoProgressHint('Existing hint', 0)).toBe(
+    expect(appendTodoProgressHint('Existing hint', 0, 0.9)).toBe(
       `Existing hint\n\n${TODO_PROGRESS_HINT}`
     );
   });
 
   it('leaves existing metadata unchanged outside the reminder branch', () => {
-    expect(appendTodoProgressHint('Existing hint', 0.2)).toBe('Existing hint');
-    expect(appendTodoProgressHint(undefined, 0.9)).toBeUndefined();
+    expect(appendTodoProgressHint('Existing hint', 0.2, 0.2)).toBe('Existing hint');
+    expect(appendTodoProgressHint(undefined, 0.9, 0.9)).toBeUndefined();
   });
 });

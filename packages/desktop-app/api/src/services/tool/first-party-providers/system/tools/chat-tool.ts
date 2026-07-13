@@ -955,6 +955,7 @@ export class ChatTool extends ChatInvocationTool {
       normalizeExplicitToolIds(agentConfig.toolIds),
       reasoningEffortForSession
     );
+    await this.persistTaskRequesterIdentity(sessionPath, context);
     const workspaceId = await this.resolveNewChatWorkspaceId(
       args as unknown as Record<string, unknown>,
       context,
@@ -963,17 +964,6 @@ export class ChatTool extends ChatInvocationTool {
     if (workspaceId) {
       await this.persistChatWorkspaceId(sessionPath, workspaceId);
     }
-    const taskMetadata = await this.ensureTaskForNewChatSession({
-      sessionId,
-      sessionPath,
-      agentId,
-      agentConfig,
-      agentName: agentConfig.name ?? agentId,
-      title: this.deriveTaskChatTitle(message),
-      workspaceId,
-      context,
-    });
-
     if (this.isAutopilotEnabled(args)) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
@@ -1008,6 +998,26 @@ export class ChatTool extends ChatInvocationTool {
         windowTitle: message,
       }
     );
+    // Task metadata enrichment must never block the actual chat dispatch. In particular,
+    // task-list hydration can be slow during recovery; persist the user turn first and let
+    // provider invocation begin while the existing task/session link resolves concurrently.
+    const taskMetadataPromise = this.ensureTaskForNewChatSession({
+      sessionId,
+      sessionPath,
+      agentId,
+      agentConfig,
+      agentName: agentConfig.name ?? agentId,
+      title: this.deriveTaskChatTitle(message),
+      workspaceId,
+      context,
+    }).catch(error => {
+      console.warn(`[ChatTool] Failed to link task metadata for session ${sessionId}:`, error);
+      return null;
+    });
+    let taskMetadata: ChatSessionTaskMetadata | null = null;
+    void taskMetadataPromise.then(metadata => {
+      taskMetadata = metadata;
+    });
     const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
     const spawnedSubsession = this.buildSpawnedSubsessionMetadata(context, agentId, sessionId);
 
@@ -1191,6 +1201,16 @@ export class ChatTool extends ChatInvocationTool {
       context,
       imageAttachment,
     });
+
+    // Dispatch must not wait on task-list hydration, but immediately available task metadata
+    // should still be returned to callers. Give the already-started mapping promise one short
+    // event-loop window; a slow or stuck task service remains fully non-blocking.
+    if (!taskMetadata) {
+      taskMetadata = await Promise.race([
+        taskMetadataPromise,
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 25)),
+      ]);
+    }
 
     const summary = this.buildAsyncSummary(agentId, sessionId, sessionPath, attachments.length);
 
@@ -1867,10 +1887,20 @@ export class ChatTool extends ChatInvocationTool {
       }
 
       unresolvedTodoAutoResumeAttempted = true;
+      const sessionConfig = options.sessionPath ? readSessionConfig(options.sessionPath) : null;
+      const sessionProvider = normalizeProviderInput(
+        sessionConfig?.providerSettings?.chatProvider
+      ) as Provider | null;
+      const sessionModel =
+        typeof sessionConfig?.providerSettings?.chatModel === 'string'
+          ? sessionConfig.providerSettings.chatModel
+          : null;
       const resumed = await invokeSession({
         agentId: options.agentId,
         sessionId: options.sessionId,
         query: 'Continue this existing session and finish the unresolved todos before finalizing.',
+        provider: sessionProvider ?? undefined,
+        model: sessionModel,
         suppressUserMessageLog: true,
         recordUserMessage: false,
         isRecoverySession: true,
@@ -2187,6 +2217,9 @@ export class ChatTool extends ChatInvocationTool {
         clearTimeout(timeoutId);
       }
       unsubscribeFromGlobalSessionEvents(subscriber);
+      if (timelinePollIntervalId) {
+        clearInterval(timelinePollIntervalId);
+      }
       return {
         finalMessage,
         lastAssistantMessage,
@@ -2580,6 +2613,46 @@ export class ChatTool extends ChatInvocationTool {
       ...(identity.agentName ? { agentName: identity.agentName } : {}),
       createdAt: existing.createdAt ?? now,
       updatedAt: now,
+    });
+  }
+
+  private async persistTaskRequesterIdentity(
+    sessionPath: string,
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    const metadata = context?.metadata;
+    const requestedByEmail =
+      typeof metadata?.requestedByEmail === 'string'
+        ? metadata.requestedByEmail.trim().toLowerCase()
+        : '';
+    if (!requestedByEmail) {
+      return;
+    }
+
+    const configPath = path.join(sessionPath, 'session-config.json');
+    let existing: Record<string, unknown> = {};
+    if (fs.existsSync(configPath)) {
+      try {
+        existing = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
+      } catch (error) {
+        console.warn('[ChatTool] Failed to parse session config while persisting requester:', error);
+      }
+    }
+    const metadataRemoteAuth =
+      metadata?.remoteAuth &&
+      typeof metadata.remoteAuth === 'object' &&
+      !Array.isArray(metadata.remoteAuth)
+        ? (metadata.remoteAuth as Record<string, unknown>)
+        : {};
+    await writeSessionConfigFile(configPath, {
+      ...existing,
+      requestedByEmail,
+      remoteAuth: {
+        ...metadataRemoteAuth,
+        authMode: 'email',
+        userEmail: requestedByEmail,
+      },
+      updatedAt: new Date().toISOString(),
     });
   }
 

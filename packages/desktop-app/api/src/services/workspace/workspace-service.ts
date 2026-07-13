@@ -402,6 +402,7 @@ type BundledPackageReferencesCacheEntry = {
 };
 
 const snapshotCache = new WeakMap<FileStorageManager, SnapshotCacheEntry>();
+const snapshotInFlight = new WeakMap<FileStorageManager, Promise<ManagedResourcesSnapshot>>();
 const failedReferenceCache = new WeakMap<
   FileStorageManager,
   Map<string, FailedReferenceCacheEntry>
@@ -2341,9 +2342,31 @@ export async function getManagedResourcesSnapshot(
   storageManager: FileStorageManager,
   options?: { bustCache?: boolean }
 ): Promise<ManagedResourcesSnapshot> {
+  const active = snapshotInFlight.get(storageManager);
+  if (!options?.bustCache && active) {
+    return active;
+  }
+  const computation = computeManagedResourcesSnapshot(storageManager, options);
+  snapshotInFlight.set(storageManager, computation);
+  try {
+    return await computation;
+  } finally {
+    if (snapshotInFlight.get(storageManager) === computation) {
+      snapshotInFlight.delete(storageManager);
+    }
+  }
+}
+
+async function computeManagedResourcesSnapshot(
+  storageManager: FileStorageManager,
+  options?: { bustCache?: boolean }
+): Promise<ManagedResourcesSnapshot> {
   const now = Date.now();
   const cached = snapshotCache.get(storageManager);
-  if (!options?.bustCache && cached && cached.expiresAt > now) {
+  // Workspace package resources are code-backed and cache invalidation is explicit. Serving the
+  // last complete snapshot after its freshness window is safer than rebuilding it synchronously
+  // on task launch, where concurrent UI/task callers can otherwise stampede package loading.
+  if (!options?.bustCache && cached) {
     return cached.snapshot;
   }
 

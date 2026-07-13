@@ -147,6 +147,12 @@ const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undef
 
 const NEW_CHAT_LIVE_STREAM_HYDRATION_TAIL = 32;
 const DESKTOP_AUTOSTART_LEASE_TTL_MS = 30_000;
+const DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS = [30_000, 120_000, 600_000] as const;
+
+const getDesktopAutostartFailureRetryDelay = (failureCount: number): number =>
+  DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS[
+    Math.min(Math.max(0, failureCount - 1), DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS.length - 1)
+  ];
 
 const getCurrentPathChatSessionId = (): string | null => {
   if (typeof window === 'undefined') {
@@ -1105,7 +1111,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
           <LiveStreamWindow
             event={primaryStream}
             attachmentSessionId={attachmentSessionId ?? undefined}
-            signalingSessionId={attachmentSessionId ?? primaryStream.sessionId ?? undefined}
+            signalingSessionId={primaryStream.sessionId ?? attachmentSessionId ?? undefined}
             deferWebRtc={attachmentSessionId === PENDING_NEW_CHAT_SESSION_KEY}
             variant="full"
             showControls={true}
@@ -1210,6 +1216,10 @@ const readTaskPreviewString = (
   record && typeof record[key] === 'string' && (record[key] as string).trim().length > 0
     ? (record[key] as string).trim()
     : undefined;
+
+const NEW_CHAT_PANEL_DEFAULT_WIDTH_PX = 380;
+const NEW_CHAT_PANEL_MIN_WIDTH_PX = 320;
+const NEW_CHAT_PANEL_MAX_WIDTH_PX = 720;
 
 function NewChatSideDrawer({
   open,
@@ -2749,6 +2759,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [desktopAutostartLeaseRetryVersion, setDesktopAutostartLeaseRetryVersion] =
     React.useState(0);
   const desktopAutostartLeaseRetryTimerRef = React.useRef<number | null>(null);
+  const desktopAutostartFailureCountsRef = React.useRef<Map<string, number>>(new Map());
   const desktopStreamStartPromiseRef =
     React.useRef<Promise<DesktopStreamStartResult | null> | null>(null);
   const desktopAutostartOwnerIdRef = React.useRef(createDesktopAutostartOwnerId());
@@ -2801,6 +2812,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   >({});
   const configuredStreamMetadataRepairKeysRef = React.useRef<Set<string>>(new Set());
   const streamSessionIdRef = React.useRef<string | null>(null);
+  const [chatPanelWidth, setChatPanelWidth] = React.useState(NEW_CHAT_PANEL_DEFAULT_WIDTH_PX);
   const lastStreamWorkspaceKeyRef = React.useRef<string | null>(null);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
   const personalizationReferenceId = isDefaultSelectedWorkspace ? null : selectedWorkspace.id;
@@ -3433,6 +3445,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ? (configuredStreamLaunchState[streamStagePrimaryConfiguredStream.id] ??
       (desktopStreamStartState === 'error' ? 'error' : 'starting'))
     : null;
+  const isPrimaryStreamStageLoading = streamStagePrimaryLaunchState === 'starting';
   const streamStageStreams = React.useMemo(
     () =>
       expandedLiveStream
@@ -3676,14 +3689,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setFocusedLiveStreamId(null);
     setFullscreenLiveStreamId(null);
   }, []);
-  React.useEffect(() => {
-    if (!fullscreenLiveStreamId) {
-      return;
-    }
-    if (!liveStreams.some(stream => stream.streamId === fullscreenLiveStreamId)) {
-      setFullscreenLiveStreamId(null);
-    }
-  }, [fullscreenLiveStreamId, liveStreams]);
   const workspaceDeviceLabels = React.useMemo(
     () =>
       Object.fromEntries(
@@ -4292,7 +4297,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [taskRailItems]
   );
   React.useEffect(() => {
-    if (process.env.NODE_ENV === 'production') {
+    if (!import.meta.env.DEV || import.meta.env.VITE_AGLIT_DEBUG_TASK_RAIL !== '1') {
       return;
     }
     console.log(
@@ -5081,6 +5086,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     desktopStreamAutostartSessionRef.current = autostartKey;
 
+    const scheduleFailureRetry = () => {
+      const failureCount = (desktopAutostartFailureCountsRef.current.get(autostartKey) ?? 0) + 1;
+      desktopAutostartFailureCountsRef.current.set(autostartKey, failureCount);
+      const retryDelayMs = getDesktopAutostartFailureRetryDelay(failureCount);
+      releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
+      // Keep the session guard set until the bounded retry timer fires. Clearing it in the
+      // failure path lets normal stream/store rerenders immediately dispatch the same POST.
+      if (desktopAutostartLeaseRetryTimerRef.current === null) {
+        desktopAutostartLeaseRetryTimerRef.current = window.setTimeout(() => {
+          desktopAutostartLeaseRetryTimerRef.current = null;
+          if (desktopStreamAutostartSessionRef.current === autostartKey) {
+            desktopStreamAutostartSessionRef.current = null;
+          }
+          setDesktopAutostartLeaseRetryVersion(version => version + 1);
+        }, retryDelayMs);
+      }
+    };
+
     if (desktopStreamStartPromiseRef.current) {
       return;
     }
@@ -5185,8 +5208,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             typeof result?.error === 'string' && result.error.trim().length > 0
               ? result.error.trim()
               : 'Unable to start the desktop stream.';
-          desktopStreamAutostartSessionRef.current = null;
-          releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
+          scheduleFailureRetry();
           if (isQuietDesktopStreamAutostartError(errorMessage)) {
             setDesktopStreamStartState('idle');
             setDesktopStreamStartMessage(null);
@@ -5263,14 +5285,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
           reason: 'UI: Persist desktop live stream metadata',
         });
         setPreservedStreamSessionId(sessionId);
+        desktopAutostartFailureCountsRef.current.delete(autostartKey);
         requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, streamId));
         setDesktopStreamStartState('ready');
         setDesktopStreamStartMessage(null);
         return { sessionId, streamId };
       } catch (error) {
         console.warn('[NewChatPage] Failed to autostart desktop stream:', error);
-        desktopStreamAutostartSessionRef.current = null;
-        releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
+        scheduleFailureRetry();
         if (isQuietDesktopStreamAutostartError(error)) {
           setDesktopStreamStartState('idle');
           setDesktopStreamStartMessage(null);
@@ -7443,6 +7465,47 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentId
     : agentId;
   const rightChatPanelOpen = Boolean(activeChatSessionId);
+  const handleChatPanelResizePointerDown = React.useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (typeof window === 'undefined' || !rightChatPanelOpen) return;
+      const frameElement = event.currentTarget.closest('.aglit-new-chat-desktop-frame');
+      if (!(frameElement instanceof HTMLElement)) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      const frameRect = frameElement.getBoundingClientRect();
+      const maxPanelWidth = Math.max(
+        NEW_CHAT_PANEL_MIN_WIDTH_PX,
+        Math.min(NEW_CHAT_PANEL_MAX_WIDTH_PX, frameRect.width - 360)
+      );
+      const previousCursor = document.body.style.cursor;
+      const previousUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      const setWidthFromClientX = (clientX: number) => {
+        const rawWidth = frameRect.right - clientX;
+        setChatPanelWidth(Math.min(maxPanelWidth, Math.max(NEW_CHAT_PANEL_MIN_WIDTH_PX, rawWidth)));
+      };
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        setWidthFromClientX(moveEvent.clientX);
+      };
+      const handlePointerUp = () => {
+        document.body.style.cursor = previousCursor;
+        document.body.style.userSelect = previousUserSelect;
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        window.removeEventListener('pointercancel', handlePointerUp);
+      };
+
+      setWidthFromClientX(event.clientX);
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp, { once: true });
+      window.addEventListener('pointercancel', handlePointerUp, { once: true });
+    },
+    [rightChatPanelOpen]
+  );
   const closeActiveChatPanel = React.useCallback(() => {
     if (activeRouteSessionId && liveStreams.length > 0) {
       setPreservedStreamSessionId(activeRouteSessionId);
@@ -7661,11 +7724,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ) : null}
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div
-        className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7 ${
-          isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
-        }`}
+        className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col ${
+          fullscreenLiveStreamId ? 'p-0' : 'px-5 pb-5 pt-4 sm:px-7 sm:pb-7'
+        } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
       >
-        {!isRemoteLaunchedDesktopView ? (
+        {!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
           <RemoteWorkspaceHeader
             selector={remoteWorkspaceHeaderSelector}
             chatsOpen={chatsDrawerOpen}
@@ -7687,10 +7750,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         <main
           className={`relative min-h-0 flex-1 ${
-            isRemoteLaunchedDesktopView ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
+            isRemoteLaunchedDesktopView || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
           }`}
         >
-          {activeChatSessionId ? (
+          {activeChatSessionId && !hasPrimaryStreamStageSurface ? (
             <section
               className={`relative h-full min-h-[420px] overflow-hidden rounded-[20px] border-0 bg-white ${
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
@@ -7708,9 +7771,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
             <section
               className={`aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-visible rounded-[20px] border-0 bg-transparent ${
                 rightChatPanelOpen ? 'is-chat-open' : ''
+              } ${
+                fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
               } ${hasPrimaryStreamStageSurface ? 'has-stream-surface has-mobile-stream' : ''} ${
                 embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
               } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
+              style={
+                {
+                  '--aglit-new-chat-panel-width': `${chatPanelWidth}px`,
+                } as React.CSSProperties
+              }
             >
               <div
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
@@ -7765,7 +7835,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ) : null}
               </div>
 
-              {!activeChatSessionId && !isRemoteLaunchedDesktopView ? (
+              {!activeChatSessionId && !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none absolute inset-x-0 z-20 flex flex-col items-center gap-2 px-4">
                   <div className="pointer-events-auto w-full max-w-[960px]">
                     <NewChatComposer
@@ -7792,7 +7862,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       autoFocus
                     />
                   </div>
-                  {desktopBrowserShortcutKey ? (
+                  {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
                     <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
                       For OS-level keyboard shortcuts, hold{' '}
                       <kbd className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-semibold text-neutral-700 shadow-sm">
@@ -7815,12 +7885,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 }`}
                 aria-hidden={!rightChatPanelOpen}
               >
+                {rightChatPanelOpen ? (
+                  <button
+                    type="button"
+                    className="aglit-new-chat-panel-resize-handle absolute -left-2 top-5 z-40 h-[calc(100%-2.5rem)] w-4 cursor-col-resize rounded-full text-transparent outline-none transition focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+                    aria-label="Resize chat panel"
+                    onPointerDown={handleChatPanelResizePointerDown}
+                  >
+                    Resize chat panel
+                  </button>
+                ) : null}
                 {activeChatSessionId ? (
                   <RemoteChatPage
                     key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
                     initialSurface="desktop"
                     publicStreamSessionIdOverride={streamOnlySessionId}
-                    embeddedPanel={false}
+                    embeddedPanel={true}
                     onEmbeddedClose={closeActiveChatPanel}
                   />
                 ) : null}

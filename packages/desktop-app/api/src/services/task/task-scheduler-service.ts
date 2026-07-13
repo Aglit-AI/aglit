@@ -19,6 +19,7 @@ import {
 
 import {
   getActiveProviderInvocations,
+  killProviderInvocation,
   recordSessionActivity,
   registerProviderInvocation,
   resumePausedSession,
@@ -26,6 +27,10 @@ import {
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
+import {
+  hasSessionTimelineEntries,
+  readRecentSessionTimelineEntries,
+} from '../chat/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { DesktopService } from '../core/desktop-automation-service';
@@ -83,11 +88,49 @@ export type TaskExecutionRuntimeOptions = {
     hiddenFromConversation?: boolean;
     suppressDesktopFocus?: boolean;
     publicApiAccessToken?: string;
+    requestedByEmail?: string;
+    allowedNotificationRecipientEmails?: string[];
+    remoteAuth?: {
+      authMode: 'email';
+      userEmail: string;
+    };
     metadata?: Record<string, unknown>;
   };
 };
 
 type ConditionOutcome = 'true' | 'false' | 'default';
+
+type PersistedChatDispatchEvidence = {
+  sessionPresent: boolean;
+  hasUserTurn: boolean;
+  hasAgentTurn: boolean;
+};
+
+function readPersistedChatDispatchEvidence(
+  agentId: string | null | undefined,
+  sessionId: string | null | undefined
+): PersistedChatDispatchEvidence {
+  if (!agentId || !sessionId) {
+    return { sessionPresent: false, hasUserTurn: false, hasAgentTurn: false };
+  }
+  const sessionPath = path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    agentId,
+    'sessions',
+    sessionId
+  );
+  const sessionPresent = fs.existsSync(sessionPath);
+  if (!hasSessionTimelineEntries(sessionPath)) {
+    return { sessionPresent, hasUserTurn: false, hasAgentTurn: false };
+  }
+  const entries = readRecentSessionTimelineEntries(sessionPath, { limit: 200 });
+  return {
+    sessionPresent,
+    hasUserTurn: entries.some(entry => entry?.role === 'user'),
+    hasAgentTurn: entries.some(entry => entry?.role === 'assistant' || entry?.role === 'tool'),
+  };
+}
 
 interface NodeExecutionResult {
   status: 'succeeded' | 'failed';
@@ -1094,16 +1137,6 @@ function hasFinalMessageCompletionEvidence(result: unknown): boolean {
   if (typeof finalMessage === 'string' && finalMessage.trim().length > 0) {
     return true;
   }
-  const content = result['content'];
-  if (Array.isArray(content)) {
-    return content.some(item => {
-      if (!isRecord(item)) {
-        return false;
-      }
-      const text = item['text'];
-      return typeof text === 'string' && text.trim().length > 0;
-    });
-  }
   return false;
 }
 
@@ -1173,6 +1206,69 @@ function buildUnresolvedTodosContinuationMessage(result: unknown): string {
   ]
     .filter((line): line is string => Boolean(line))
     .join('\n');
+}
+
+const TASK_CONTEXT_TEXT_LIMIT = 8_000;
+const TASK_EVIDENCE_REFERENCE_KEYS = new Set([
+  'executionId',
+  'toolExecutionId',
+  'sessionId',
+  'screenshotPath',
+  'outputPath',
+  'framePath',
+  'assetUrl',
+  'url',
+]);
+
+function collectTaskEvidenceReferences(
+  value: unknown,
+  output: string[],
+  depth = 0
+): void {
+  if (depth > 4 || output.length >= 20 || !isRecord(value)) {
+    return;
+  }
+  for (const [key, candidate] of Object.entries(value)) {
+    if (
+      TASK_EVIDENCE_REFERENCE_KEYS.has(key) &&
+      typeof candidate === 'string' &&
+      candidate.trim().length > 0
+    ) {
+      output.push(`${key}: ${candidate.trim().slice(0, 1_000)}`);
+      if (output.length >= 20) return;
+    } else if (isRecord(candidate)) {
+      collectTaskEvidenceReferences(candidate, output, depth + 1);
+    } else if (Array.isArray(candidate)) {
+      for (const item of candidate.slice(0, 10)) {
+        collectTaskEvidenceReferences(item, output, depth + 1);
+        if (output.length >= 20) return;
+      }
+    }
+  }
+}
+
+function buildScopedTaskSessionContext(task: Task, context: WorkflowContext): string {
+  const taskRecord = task as Task & { objective?: unknown; description?: unknown };
+  const objective =
+    coerceOptionalString(taskRecord.objective) ??
+    coerceOptionalString(taskRecord.description) ??
+    task.name ??
+    task.id;
+  const nodeState = Object.values(context.nodes).map(node => `${node.id}: ${node.status}`);
+  const evidenceReferences: string[] = [];
+  collectTaskEvidenceReferences(context.results, evidenceReferences);
+  return [
+    'TASK-SCOPED CONTEXT (bounded; no parent/root conversation history is inherited)',
+    `Task ID: ${task.id}`,
+    `Run ID: ${context.runId}`,
+    `Objective: ${String(objective).slice(0, 6_000)}`,
+    `Current run state: ${nodeState.length > 0 ? nodeState.join(', ') : 'starting'}`,
+    evidenceReferences.length > 0
+      ? `Existing evidence references:\n${evidenceReferences.map(item => `- ${item}`).join('\n')}`
+      : 'Existing evidence references: none',
+  ]
+    .join('\n')
+    .slice(0, TASK_CONTEXT_TEXT_LIMIT);
 }
 
 function isEmailRelayFinalResponseMissing(result: unknown): boolean {
@@ -1819,6 +1915,112 @@ export class TaskSchedulerService {
     return true;
   }
 
+  public async reconcileOrphanedRunningRunCancellation(task: Task): Promise<boolean> {
+    const singleFlightKey = this.getTaskSingleFlightKey(task.id);
+    const hasActiveRun = this.hasActiveRun(task.id);
+    const hasActiveKey = this.hasActiveRunForKey(singleFlightKey);
+    if (hasActiveRun || hasActiveKey) {
+      appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
+        taskId: task.id,
+        ticketId: task.ticketId,
+        reason: hasActiveRun ? 'active_scheduler_run' : 'active_scheduler_key',
+      });
+      return false;
+    }
+
+    const latestRun = (await this.taskService.listTaskRuns(task.id))[0] as
+      | TaskRunDetail
+      | undefined;
+    if (!latestRun || latestRun.status !== 'running') {
+      appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
+        taskId: task.id,
+        ticketId: task.ticketId,
+        reason: latestRun ? `latest_run_${latestRun.status}` : 'missing_durable_run',
+      });
+      return false;
+    }
+
+    const startedAtMs = Date.parse(latestRun.startedAt);
+    if (
+      !Number.isFinite(startedAtMs) ||
+      Date.now() - startedAtMs < DEFAULT_TASK_TICK_STALE_TIMEOUT_MS
+    ) {
+      appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
+        taskId: task.id,
+        ticketId: task.ticketId,
+        runId: latestRun.id,
+        reason: 'run_not_stale',
+        startedAt: latestRun.startedAt,
+      });
+      return false;
+    }
+
+    let terminatedProvider = false;
+    if (this.isTaskRunProviderActive(latestRun)) {
+      terminatedProvider = this.terminateTaskRunProviderInvocations(latestRun);
+      if (!terminatedProvider) {
+        appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
+          taskId: task.id,
+          ticketId: task.ticketId,
+          runId: latestRun.id,
+          reason: 'active_run_provider_not_terminable',
+          sessionIds: this.getTaskRunProviderSessionIds(latestRun).slice(0, 10),
+        });
+        return false;
+      }
+    } else if (this.hasActiveProviderForTask(task)) {
+      appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
+        taskId: task.id,
+        ticketId: task.ticketId,
+        runId: latestRun.id,
+        reason: 'active_task_provider_for_other_session',
+      });
+      return false;
+    }
+
+    const finishedAt = new Date().toISOString();
+    const auditReason = terminatedProvider
+      ? 'Explicit cancellation terminated the matching active provider invocation and reconciled its detached durable run.'
+      : 'Cancellation reconciled an orphaned durable run after no active scheduler execution, provider invocation, or provider process was found.';
+    await this.taskService.recordTaskRun(task.id, {
+      ...latestRun,
+      status: 'cancelled',
+      finishedAt,
+      summary: `Task "${task.name || task.id}" orphaned run cancelled.`,
+      errorDetails: auditReason,
+    });
+    await this.taskService.updateTask(task.id, { status: 'active' });
+    appendTaskSchedulerDebugLog('task.run.orphan_cancelled', {
+      taskId: task.id,
+      ticketId: task.ticketId,
+      runId: latestRun.id,
+      startedAt: latestRun.startedAt,
+      finishedAt,
+      reason: auditReason,
+    });
+    return true;
+  }
+
+  private terminateTaskRunProviderInvocations(run: TaskRunDetail): boolean {
+    const candidateIds = new Set(this.getTaskRunProviderSessionIds(run));
+    let terminated = false;
+    for (const invocation of getActiveProviderInvocations(true)) {
+      if (invocation.provider === 'task') {
+        continue;
+      }
+      const streamId = typeof invocation.streamId === 'string' ? invocation.streamId.trim() : '';
+      const sessionId =
+        typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
+      if (!candidateIds.has(streamId) && !candidateIds.has(sessionId)) {
+        continue;
+      }
+      if (killProviderInvocation(streamId || sessionId, 'SIGTERM')) {
+        terminated = true;
+      }
+    }
+    return terminated;
+  }
+
   private raceWithTaskCancellation<T>(taskId: string, operation: Promise<T>): Promise<T> {
     this.ensureNotCancelled(taskId);
     return new Promise<T>((resolve, reject) => {
@@ -1868,7 +2070,7 @@ export class TaskSchedulerService {
       runtime?: TaskExecutionRuntimeOptions;
     }
   ): Promise<{ runId: string; sessionId: string; agentId?: string }> {
-    const task = await this.taskService.getTask(taskId);
+    const task = await this.taskService.getTaskForExecution(taskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
     }
@@ -2289,7 +2491,12 @@ export class TaskSchedulerService {
               mappedSessionId,
               inbound,
               'email_trigger',
-              mappedReplyMailboxEmail ? { replyMailboxEmail: mappedReplyMailboxEmail } : undefined
+              {
+                task,
+                ...(mappedReplyMailboxEmail
+                  ? { replyMailboxEmail: mappedReplyMailboxEmail }
+                  : {}),
+              }
             );
             if (routedMappedEmail) {
               await this.taskService.markEmailMessageProcessed(
@@ -2705,11 +2912,12 @@ export class TaskSchedulerService {
         `Automatic task execution is disabled by AGLIT_DISABLE_TASK_RESUMPTION for task ${task.id}`
       );
     }
-    const persistedTask = (await this.taskService.getTask(task.id).catch(() => null)) ?? task;
-    const latestRun = await this.getLatestTaskRun(task.id);
     const shouldUseFreshRunSession =
       (triggerSource === 'manual' || triggerSource === 'scenario') &&
       this.isCreateChatTaskWithExplicitSession(task);
+    const persistedTask =
+      (await this.taskService.getTaskForExecution(task.id).catch(() => null)) ?? task;
+    const latestRun = shouldUseFreshRunSession ? null : await this.getLatestTaskRun(task.id);
     const persistedTaskNextRunAt =
       typeof persistedTask.nextRunAt === 'string' ? Date.parse(persistedTask.nextRunAt) : NaN;
     const taskNextRunAt = typeof task.nextRunAt === 'string' ? Date.parse(task.nextRunAt) : NaN;
@@ -2737,9 +2945,6 @@ export class TaskSchedulerService {
       resumedExisting: taskSessionId !== runId,
     });
     const configuredAgentId = getConfiguredTaskAgentId(task);
-    if (!configuredAgentId) {
-      throw new Error(`Task ${task.id} is missing sequence.tool.config.agentId`);
-    }
     const workflowContext: WorkflowContext = {
       taskId: task.id,
       taskName: task.name,
@@ -2777,7 +2982,8 @@ export class TaskSchedulerService {
     }
 
     try {
-      await this.taskService.recordTaskRun(task.id, {
+      const persistInitialRun = async () => {
+        await this.taskService.recordTaskRun(task.id, {
         id: workflowContext.runId,
         status: 'running',
         chatSessionId: taskSessionId,
@@ -2793,11 +2999,21 @@ export class TaskSchedulerService {
           workflowContext,
         },
         logs: workflowContext.logs,
-      });
-      await this.taskService.updateTask(task.id, {
-        chatSessionId: taskSessionId,
-        nextRunAt: null,
-      });
+        });
+        await this.taskService.updateTask(task.id, {
+          chatSessionId: taskSessionId,
+          nextRunAt: null,
+        });
+      };
+      await Promise.race([
+        persistInitialRun(),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error('Timed out persisting initial task run state after 10 seconds')),
+            10_000
+          )
+        ),
+      ]);
     } catch (error) {
       console.error('⚠️ [TaskScheduler] Failed to record initial task run state:', error);
     }
@@ -3598,7 +3814,7 @@ export class TaskSchedulerService {
       const latestRunStatus = latestRun?.status ?? null;
       if (latestRun && latestRunStatus === 'running') {
         if (this.isTaskRunProviderActive(latestRun)) {
-          await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'completed' });
+          await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
           return null;
         }
         const handoff = this.readTaskRunUserHandoff(latestRun);
@@ -3813,6 +4029,7 @@ export class TaskSchedulerService {
     }
 
     const providerStillActive =
+      !chatFinalMessageBlockedByUnresolvedTodos &&
       (runStatus === 'failed' || (runStatus === 'succeeded' && isChatSendMessageTask)) &&
       this.isTaskRunProviderActive(provisionalRun);
     const queuedChatAwaitingAssistant = runStatus === 'succeeded' && isAsyncChatLaunchTask;
@@ -4106,6 +4323,9 @@ export class TaskSchedulerService {
     const openWindowedChat = suppressDesktopFocus ? false : taskExecution.openWindowedChat;
 
     if (isChatSendMessage) {
+      // Task sessions receive only the durable task objective, run state, and evidence
+      // references. Never forward an arbitrary caller/root context blob into the child.
+      toolArgs.context = buildScopedTaskSessionContext(task, context);
       const inboundPrompt = coerceOptionalString(toolArgs.message);
       if (slackInbound) {
         toolArgs.message = this.slackRelayService.buildChatPromptForInbound(
@@ -4195,6 +4415,12 @@ export class TaskSchedulerService {
         : {}),
       metadata: {
         ...(isRecord(runtimeExecutionContext.metadata) ? runtimeExecutionContext.metadata : {}),
+        ...(coerceOptionalString(runtimeExecutionContext.requestedByEmail)
+          ? { requestedByEmail: coerceOptionalString(runtimeExecutionContext.requestedByEmail) }
+          : {}),
+        ...(isRecord(runtimeExecutionContext.remoteAuth)
+          ? { remoteAuth: runtimeExecutionContext.remoteAuth }
+          : {}),
         taskId: task.id,
         taskRunId: context.runId,
       },
@@ -4566,6 +4792,36 @@ export class TaskSchedulerService {
         }
       }
     }
+    let persistedDispatchError: string | null = null;
+    const preDispatchRuntimeFailureMessage = getToolRuntimeFailureMessage(result);
+    if (
+      !resultIsError &&
+      !nonzeroExitMessage &&
+      !providerLimitMessage &&
+      !preDispatchRuntimeFailureMessage &&
+      isChatSendMessage &&
+      awaitFinalMessageRequested
+    ) {
+      const dispatchSessionId = autopilotSessionId ?? getSessionIdFromToolResult(result) ?? ensuredTaskSessionId;
+      const dispatchAgentId = getAgentIdFromToolResult(result) ?? configuredTaskAgentId;
+      let evidence = readPersistedChatDispatchEvidence(dispatchAgentId, dispatchSessionId);
+      for (
+        let attempt = 0;
+        attempt < 5 && evidence.sessionPresent && (!evidence.hasUserTurn || !evidence.hasAgentTurn);
+        attempt += 1
+      ) {
+        await new Promise(resolve => setTimeout(resolve, 200));
+        evidence = readPersistedChatDispatchEvidence(dispatchAgentId, dispatchSessionId);
+      }
+      if (evidence.sessionPresent && (!evidence.hasUserTurn || !evidence.hasAgentTurn)) {
+        persistedDispatchError = `Task chat dispatch did not persist a real user and assistant/tool timeline for session ${dispatchSessionId ?? '(unknown)'}.`;
+        this.appendLog(context, 'error', persistedDispatchError, {
+          agentId: dispatchAgentId,
+          sessionId: dispatchSessionId,
+          ...evidence,
+        });
+      }
+    }
     if (!resultIsError && isChatSendMessage && slackInbound) {
       const resolvedSlackSessionId = autopilotSessionId ?? ensuredTaskSessionId;
       if (resolvedSlackSessionId) {
@@ -4598,15 +4854,23 @@ export class TaskSchedulerService {
       );
     }
 
-    const runtimeFailureMessage = getToolRuntimeFailureMessage(result);
+    const runtimeFailureMessage = preDispatchRuntimeFailureMessage;
     const nodeFailed =
       resultIsError ||
       Boolean(nonzeroExitMessage) ||
       Boolean(providerLimitMessage) ||
       Boolean(runtimeFailureMessage) ||
       Boolean(autopilotEnforcementError) ||
+      Boolean(persistedDispatchError) ||
       awaitFinalMessageFailed ||
       emailRelayFinalResponseMissing;
+
+    if (nodeFailed && result && typeof result === 'object' && !Array.isArray(result)) {
+      result = {
+        ...(result as Record<string, unknown>),
+        isError: true,
+      };
+    }
 
     const finishedAt = new Date().toISOString();
     const postToolAgentId =
@@ -4634,6 +4898,7 @@ export class TaskSchedulerService {
               chatSessionId: autopilotSessionId,
               chatAgentId: postToolAgentId,
               chatAutopilotEnforcementError: autopilotEnforcementError ?? undefined,
+              chatPersistedDispatchError: persistedDispatchError ?? undefined,
               chatAwaitFinalMessageTimedOut: awaitFinalMessageFailed,
               chatAwaitFinalMessageBlockedByUnresolvedTodos:
                 awaitFinalMessageUnresolvedTodosFailed,
@@ -4651,6 +4916,10 @@ export class TaskSchedulerService {
 
     if (autopilotEnforcementError) {
       return { status: 'failed', error: new Error(autopilotEnforcementError), result };
+    }
+
+    if (persistedDispatchError && !awaitFinalMessageUnresolvedTodosFailed) {
+      return { status: 'failed', error: new Error(persistedDispatchError), result };
     }
 
     if (providerLimitMessage) {

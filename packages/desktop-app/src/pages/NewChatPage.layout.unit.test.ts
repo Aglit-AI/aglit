@@ -35,12 +35,14 @@ const readLastRule = (selector: string): string => readBlock(indexCss, selector,
 const narrowLayoutCss = readBlock(indexCss, '@media (max-width: 720px), (max-height: 560px)');
 
 describe('NewChatPage stream and composer layout', () => {
-  it('keeps equal horizontal and bottom padding on both new-chat shells', () => {
+  it('keeps standard shell padding until fullscreen stream mode takes over', () => {
     const shellMatches =
-      newChatPageSource.match(
-        /aglit-new-chat-main-shell[^\n]+px-5 pb-5 pt-4 sm:px-7 sm:pb-7/g
-      ) ?? [];
-    expect(shellMatches).toHaveLength(2);
+      newChatPageSource.match(/aglit-new-chat-main-shell[^\n]+px-5 pb-5 pt-4 sm:px-7 sm:pb-7/g) ??
+      [];
+    expect(shellMatches).toHaveLength(1);
+    expect(newChatPageSource).toContain(
+      "fullscreenLiveStreamId ? 'p-0' : 'px-5 pb-5 pt-4 sm:px-7 sm:pb-7'"
+    );
     expect(newChatPageSource).not.toMatch(/aglit-new-chat-main-shell[^\n]+(?:pl-|pr-)/);
   });
 
@@ -120,7 +122,7 @@ describe('NewChatPage stream and composer layout', () => {
       narrowLayoutCss,
       '.aglit-new-chat-composer-actions > .aglit-new-chat-speak-action {'
     );
-    expect(speakRule).toContain('min-width: 92px !important');
+    expect(speakRule).toContain('min-width: 80px !important');
     expect(speakRule).toContain('width: auto !important');
     expect(speakRule).toContain('flex-shrink: 0 !important');
   });
@@ -140,22 +142,85 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).not.toContain('sm:pb-12');
   });
 
-  it('prefers the chat attachment session for webrtc signaling on new chat streams', () => {
+  it('prefers the stream session for webrtc signaling on new chat streams', () => {
     expect(newChatPageSource).toContain(
+      'signalingSessionId={primaryStream.sessionId ?? attachmentSessionId ?? undefined}'
+    );
+    expect(newChatPageSource).not.toContain(
+      'signalingSessionId={attachmentSessionId ?? primaryStream.sessionId ?? undefined}'
+    );
+  });
+
+  it('shows the OS-level keyboard hint only while the primary stream is loading', () => {
+    expect(newChatPageSource).toContain(
+      "const isPrimaryStreamStageLoading = streamStagePrimaryLaunchState === 'starting'"
+    );
+    expect(newChatPageSource).toContain(
+      'desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? ('
+    );
+    expect(newChatPageSource).not.toContain('desktopBrowserShortcutKey ? (');
+  });
+
+  it('keeps fullscreen stream-only and signaling stable when chat state changes', () => {
+    expect(newChatPageSource).toContain("fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''");
+    expect(newChatPageSource).toContain(
+      'signalingSessionId={primaryStream.sessionId ?? attachmentSessionId ?? undefined}'
+    );
+    expect(newChatPageSource).not.toContain(
       'signalingSessionId={attachmentSessionId ?? primaryStream.sessionId ?? undefined}'
     );
     expect(newChatPageSource).not.toContain(
-      'signalingSessionId={primaryStream.sessionId ?? attachmentSessionId ?? undefined}'
+      'if (!liveStreams.some(stream => stream.streamId === fullscreenLiveStreamId))'
     );
+  });
+
+  it('suppresses the nested public stream pane inside the outer chat drawer', () => {
+    const drawerIndex = newChatPageSource.indexOf('className={`aglit-new-chat-drawer');
+    expect(drawerIndex).toBeGreaterThanOrEqual(0);
+    const drawerSource = newChatPageSource.slice(drawerIndex, drawerIndex + 2_500);
+    expect(drawerSource).toContain('embeddedPanel={true}');
+    expect(drawerSource).not.toContain('embeddedPanel={false}');
+  });
+
+  it('keeps the chat resizable while the desktop stream remains fullscreen', () => {
+    const openStageRule = readRule('.aglit-new-chat-stream-stage.is-chat-open {');
+    const fullscreenOpenStageRule = readRule(
+      '.aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open\n  .aglit-new-chat-stream-stage.is-chat-open {'
+    );
+    const drawerRule = readRule('.aglit-new-chat-drawer {');
+
+    expect(openStageRule).toContain(
+      'right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem))'
+    );
+    expect(fullscreenOpenStageRule).toContain(
+      'right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem))'
+    );
+    expect(fullscreenOpenStageRule).toContain('width: auto');
+    expect(drawerRule).toContain('border-radius: 20px !important');
+    expect(newChatPageSource).toContain("rightChatPanelOpen\n                    ? 'translate-x-0");
+    expect(newChatPageSource).toContain('aria-hidden={!rightChatPanelOpen}');
+    expect(newChatPageSource).not.toContain('rightChatPanelOpen && !fullscreenLiveStreamId');
   });
 
   it('retries desktop autostart when a cross-tab lease expires', () => {
     expect(newChatPageSource).toContain('getDesktopAutostartLeaseRetryDelay');
     expect(newChatPageSource).toContain('desktopAutostartLeaseRetryTimerRef.current === null');
     expect(newChatPageSource).toContain('desktopAutostartLeaseRetryTimerRef.current = null');
-    expect(newChatPageSource).toContain('setDesktopAutostartLeaseRetryVersion(version => version + 1)');
+    expect(newChatPageSource).toContain(
+      'setDesktopAutostartLeaseRetryVersion(version => version + 1)'
+    );
     expect(newChatPageSource).not.toContain('return () => window.clearTimeout(retryTimer)');
     expect(newChatPageSource).toContain('desktopAutostartLeaseRetryVersion,');
+  });
+
+  it('rate-limits desktop autostart failures instead of retrying on every render', () => {
+    expect(newChatPageSource).toContain('DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS');
+    expect(newChatPageSource).toContain('const scheduleFailureRetry = () =>');
+    expect(newChatPageSource).toContain('desktopAutostartFailureCountsRef.current');
+    expect(newChatPageSource).toContain('scheduleFailureRetry();');
+    expect(newChatPageSource).not.toContain(
+      "console.warn('[NewChatPage] Failed to autostart desktop stream:', error);\n        desktopStreamAutostartSessionRef.current = null"
+    );
   });
 
   it('reserves the fixed fullscreen action rail without cropping the video surface', () => {

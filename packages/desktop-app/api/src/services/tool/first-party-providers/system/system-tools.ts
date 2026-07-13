@@ -5500,6 +5500,23 @@ export class SystemToolsProvider {
 
     const explicitSessionPath = this.resolveExplicitSessionPathFromContext(context);
     const { sessionPath } = this.ensureSessionPaths(agentId, sessionId, explicitSessionPath);
+    const createTask = args.createTask === true;
+    let linkedTaskId: string | undefined;
+    if (createTask) {
+      const sessionConfig = readSessionConfig(sessionPath);
+      const taskMetadata = await this.taskService.ensureTaskForChatSession({
+        sessionId,
+        agentId,
+        title,
+        workspaceId:
+          typeof sessionConfig?.workspaceId === 'string' ? sessionConfig.workspaceId : undefined,
+        requestedByEmail:
+          typeof sessionConfig?.remoteAuth?.userEmail === 'string'
+            ? sessionConfig.remoteAuth.userEmail
+            : undefined,
+      });
+      linkedTaskId = taskMetadata?.taskId;
+    }
     setSessionTitle(sessionId, title);
     emitEventToSession(sessionId, {
       type: 'session_title_updated',
@@ -5530,6 +5547,8 @@ export class SystemToolsProvider {
             action: 'set_chat_title',
             success: true,
             title,
+            createTask,
+            ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
           }),
         },
       ],
@@ -7685,6 +7704,26 @@ export class SystemToolsProvider {
       typeof context?.agentId === 'string' && context.agentId.trim().length > 0
         ? context.agentId.trim()
         : 'root-agent';
+    const allowedInputTypes = new Set([
+      'unavailable_credential',
+      'mfa',
+      'captcha',
+      'external_approval',
+      'physical_action',
+    ]);
+    const inputType = typeof args.inputType === 'string' ? args.inputType.trim() : '';
+
+    if (!allowedInputTypes.has(inputType)) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'request_clarification requires inputType to identify a genuinely unavailable credential, MFA, CAPTCHA, external approval, or physical action. Repair and retry recoverable auth, browser, terminal, local-dev, proof, transport, and deployment failures automatically.',
+          },
+        ],
+        isError: true,
+      };
+    }
 
     if (!sessionId) {
       return {

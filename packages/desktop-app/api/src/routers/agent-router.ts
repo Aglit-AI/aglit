@@ -37,6 +37,7 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import type { RouteDefinition } from '../utils/route-registry';
 import { createTypedHandler } from '../utils/typed-handler';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
+import { tryHandleDirectWorkspaceTaskToolExecution } from './remote-access-workspace-task-fast-path';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -67,10 +68,20 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   }
 
   // MCP-compliant tools execution endpoint with optional streaming
-  const executeToolHandler = (req: any, res: any) => {
+  const executeToolHandler = async (req: any, res: any) => {
     verboseLog(
       '🔧 [AgentRouter] Direct tool execution via /agents/:agentId/tools/execute endpoint'
     );
+    const requestBody = req.body as Record<string, unknown>;
+    const params = requestBody?.params as Record<string, unknown> | undefined;
+    const args = params?.arguments as Record<string, unknown> | undefined;
+    const workspaceId = typeof args?.workspaceId === 'string' ? args.workspaceId.trim() : undefined;
+    if (
+      params?.name === 'p1_task' &&
+      (await tryHandleDirectWorkspaceTaskToolExecution(requestBody, workspaceId, res))
+    ) {
+      return;
+    }
     return agentManagementService.executeAgentTool(req, res);
   };
 

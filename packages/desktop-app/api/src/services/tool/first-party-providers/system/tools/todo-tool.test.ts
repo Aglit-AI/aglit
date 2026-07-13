@@ -1,6 +1,9 @@
 /// <reference types="jest" />
 
 import 'reflect-metadata';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { TodoTool } from './todo-tool';
 
 describe('TodoTool', () => {
@@ -217,6 +220,68 @@ describe('TodoTool', () => {
       proofLabel: 'Tool: Browser (tool-1)',
       imageUrl: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
     });
+  });
+
+  it('uses nested p1_iphone outputPath as rich notification proof', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-iphone-proof-'));
+    const proofPath = path.join(tempDir, 'iphone-proof.png');
+    fs.writeFileSync(proofPath, 'proof');
+    const completedTodo = {
+      id: 'todo-iphone',
+      content: 'Verify rich iPhone notification',
+      status: 'completed',
+      type: 'todo',
+    };
+    const todoService = {
+      getItem: jest.fn().mockResolvedValue({ ...completedTodo, status: 'pending' }),
+      markTodoDone: jest.fn().mockResolvedValue(completedTodo),
+      list: jest.fn().mockResolvedValue([completedTodo]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 1,
+        pending: 0,
+        inProgress: 0,
+        completed: 1,
+        cancelled: 0,
+      }),
+    } as any;
+    const chatHistoryService = {
+      getConversationById: jest.fn().mockResolvedValue({
+        id: 'session-iphone',
+        toolExecutions: [
+          {
+            id: 'iphone-proof',
+            toolName: 'p1_iphone',
+            presentation: { displayName: 'iPhone' },
+            isError: false,
+            fullToolData: {
+              response: {
+                _meta: {
+                  result: { action: 'screenshot', outputPath: proofPath },
+                },
+              },
+            },
+            toolExecutionContext: { status: 'completed' },
+          },
+        ],
+      }),
+    } as any;
+    const notifyTodoCompleted = jest.fn().mockResolvedValue(undefined);
+    const tool = new TodoTool(todoService, chatHistoryService, notifyTodoCompleted as any);
+
+    const result = await tool.execute(
+      { action: 'mark_done', todoId: 'todo-iphone', toolExecutionId: 'iphone-proof' } as any,
+      { agentId: 'aglit-agle-agent', sessionId: 'session-iphone', id: 'exec-iphone' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(notifyTodoCompleted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        imageUrl: expect.stringMatching(
+          /^\/session-assets\/aglit-agle-agent\/session-iphone\/assets\/notifications\/todo-proof-\d+\.png$/
+        ),
+      })
+    );
+    fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
   it('resolves wrapper proof execution ids to the underlying completed execution', async () => {

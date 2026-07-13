@@ -95,10 +95,39 @@ const getNestedRunStatus = (value: unknown): string => {
   return normalizeText(record.status ?? record.runStatus ?? record.resultStatus);
 };
 
+const getFailedGraphNodeStatus = (value: unknown): string => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return '';
+  }
+  const record = value as Record<string, unknown>;
+  const candidates = [
+    record.nodes,
+    record.graphNodes,
+    record.taskGraphNodes,
+    record.sequenceNodes,
+  ];
+  for (const candidate of candidates) {
+    if (!Array.isArray(candidate)) {
+      continue;
+    }
+    for (const node of candidate) {
+      const status = getNestedRunStatus(node);
+      if (BLOCKED_STATUSES.has(status)) {
+        return status;
+      }
+    }
+  }
+  return '';
+};
+
 const getTaskRecordStatus = (summary: P1ChatConversationSummary): string => {
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   const status =
+    getFailedGraphNodeStatus(task?.sequence) ||
+    getFailedGraphNodeStatus(task?.graph) ||
+    getFailedGraphNodeStatus(context?.sequence) ||
+    getFailedGraphNodeStatus(context?.graph) ||
     normalizeText(task?.latestRunStatus) ||
     normalizeText(task?.lastRunStatus) ||
     getNestedRunStatus(task?.latestRun) ||

@@ -135,6 +135,7 @@ describe('TaskService email trigger runtime state', () => {
     process.env.AGLIT_USER_DATA_PATH = tempRoot;
     process.env.AGLIT_SUPPRESS_STORAGE_LOGS = '1';
     storageManager = new FileStorageManager();
+    invalidateManagedResourcesSnapshotCache(storageManager);
     taskService = new TaskService(storageManager);
   });
 
@@ -164,6 +165,7 @@ describe('TaskService email trigger runtime state', () => {
     } else {
       process.env.AGLIT_MANAGED_WORKSPACE_IDS = originalManagedWorkspaceIds;
     }
+    invalidateManagedResourcesSnapshotCache(storageManager);
     fs.rmSync(tempRoot, { recursive: true, force: true });
     jest.restoreAllMocks();
   });
@@ -363,6 +365,107 @@ describe('TaskService email trigger runtime state', () => {
 
     const persisted = await taskService.getTask(task.id);
     expect(persisted?.status).toBe('active');
+  });
+
+it('normalizes and persists the task notification recipient', async () => {
+    const task = await taskService.createTask({
+      name: 'Validate tax certificate portals',
+      status: 'active',
+      workspaceId: 'ws_thrshld',
+      requestedByEmail: '  Allen@Aglit.AI  ',
+    } as any);
+
+    expect((task as any).requestedByEmail).toBe('allen@aglit.ai');
+    expect((await taskService.getTask(task.id) as any)?.requestedByEmail).toBe('allen@aglit.ai');
+  });
+  it('normalizes and persists allowed notification recipients with the requester locked in', async () => {
+    const task = await taskService.createTask({
+      name: 'Coordinate canary deploy review',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+      requestedByEmail: '  Allen@Aglit.AI  ',
+      allowedNotificationRecipientEmails: [
+        'allen@aglit.ai',
+        ' ALLEN@AGLIT.AI ',
+        'allen@aglit.ai',
+      ],
+    } as any);
+
+    expect((task as any).allowedNotificationRecipientEmails).toEqual([
+      'allen@aglit.ai',
+      'allen@aglit.ai',
+    ]);
+    expect((await taskService.getTask(task.id) as any)?.allowedNotificationRecipientEmails).toEqual([
+      'allen@aglit.ai',
+      'allen@aglit.ai',
+    ]);
+  });
+  it('rejects explicit notification recipients when the requester is missing', async () => {
+    await expect(
+      taskService.createTask({
+        name: 'Route completion notifications',
+        status: 'active',
+        workspaceId: 'ws_aglit',
+        allowedNotificationRecipientEmails: ['allen@aglit.ai'],
+      } as any)
+    ).rejects.toThrow(
+      'requestedByEmail is required when allowedNotificationRecipientEmails is provided.'
+    );
+  });
+
+  it('reads a task for execution without hydrating stale run state', async () => {
+    const task = await taskService.createTask({
+      name: 'Relaunch stalled Iris task',
+      status: 'active',
+      workspaceId: 'ws_thrshld',
+      trigger: [{ type: 'manual' }],
+    } as any);
+    const attachLatestRun = jest
+      .spyOn(taskService as any, 'attachLatestRun')
+      .mockRejectedValue(new Error('stale timeline hydration'));
+
+    await expect(taskService.getTaskForExecution(task.id)).resolves.toMatchObject({ id: task.id });
+    expect(attachLatestRun).not.toHaveBeenCalled();
+  });
+
+  it('reads an exact bundled task directly without waiting for a workspace snapshot', async () => {
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-bundled-execution-task-'));
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'thrshld-ai-aglit-workspace',
+      workspaceId: 'ws_thrshld',
+      taskId: 'thrshld-tax-smoke',
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+
+    await expect(
+      taskService.getTaskForExecution('thrshld-tax-smoke', 'ws_thrshld')
+    ).resolves.toMatchObject({
+      id: 'thrshld-tax-smoke',
+      workspaceId: 'ws_thrshld',
+      name: 'thrshld-tax-smoke',
+    });
+  });
+
+  it('clears completed resolution metadata when a task is reopened', async () => {
+    const task = await taskService.createTask({
+      name: 'Retry interrupted deployment',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    await taskService.updateTask(task.id, {
+      status: 'completed',
+      resolution: 'completed',
+      resolutionNote: 'Previously reported complete.',
+    } as any);
+
+    const reopened = await taskService.updateTask(task.id, { status: 'active' });
+
+    expect(reopened.status).toBe('active');
+    expect((reopened as any).resolution).toBeUndefined();
+    expect((reopened as any).resolutionNote).toBeUndefined();
+    const persisted = await taskService.getTask(task.id);
+    expect((persisted as any)?.resolution).toBeUndefined();
+    expect((persisted as any)?.resolutionNote).toBeUndefined();
   });
 
   it('does not infer the default placeholder prompt as a task title', () => {
@@ -839,6 +942,13 @@ describe('TaskService email trigger runtime state', () => {
       ]),
       'utf8'
     );
+    const resolveCanonicalTaskId = jest.spyOn(taskService as any, 'resolveCanonicalTaskId');
+    const getEffectiveLatestRun = jest.spyOn(taskService as any, 'getEffectiveLatestRun');
+    const normalizeAndBackfillTaskLifecycle = jest.spyOn(
+      taskService as any,
+      'normalizeAndBackfillTaskLifecycle'
+    );
+    const storageList = jest.spyOn(storageManager, 'list');
 
     const tasks = await taskService.listTasks({
       includeLatestRuns: false,
@@ -848,6 +958,10 @@ describe('TaskService email trigger runtime state', () => {
 
     expect(hydrated.latestRunStatus).toBe('succeeded');
     expect(hydrated.lastRunAt).toBe('2026-06-24T00:15:21.344Z');
+    expect(resolveCanonicalTaskId).not.toHaveBeenCalled();
+    expect(getEffectiveLatestRun).not.toHaveBeenCalled();
+    expect(normalizeAndBackfillTaskLifecycle).not.toHaveBeenCalled();
+    expect(storageList).not.toHaveBeenCalledWith(`task-runs/${task.id}`, 'run:');
   });
 
   it('skips run-store reads for draft chat shells on the fast task list path', async () => {
@@ -873,6 +987,23 @@ describe('TaskService email trigger runtime state', () => {
 
     expect(normalized.status).toBe('draft');
     expect(listTaskRuns).not.toHaveBeenCalledWith(task.id);
+  });
+
+  it('does not enqueue storage reads when an active task has no run file', async () => {
+    const task = await taskService.createTask({
+      name: 'Active task without runs',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    const storageList = jest.spyOn(storageManager, 'list');
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+
+    expect(tasks.some(candidate => candidate.id === task.id)).toBe(true);
+    expect(storageList).not.toHaveBeenCalledWith(`task-runs/${task.id}`, 'run:');
   });
 
   it('backfills completed task rows with failed latest runs back to active', async () => {

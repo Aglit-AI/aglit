@@ -47,6 +47,7 @@ type PrivateTaskSchedulerService = {
   taskService: {
     listTasks: jest.Mock;
     getTask: jest.Mock;
+    getTaskForExecution: jest.Mock;
     updateTask: jest.Mock;
     listTaskRuns: jest.Mock;
     recordTaskRun: jest.Mock;
@@ -87,12 +88,14 @@ type PrivateTaskSchedulerService = {
 
 const createService = (): PrivateTaskSchedulerService => {
   const service = Object.create(TaskSchedulerService.prototype) as PrivateTaskSchedulerService;
+  const getTask = jest.fn(async () => null);
   service.toolsProviderService = {
     executeTool: jest.fn(),
   };
   service.taskService = {
     listTasks: jest.fn(async () => []),
-    getTask: jest.fn(async () => null),
+    getTask,
+    getTaskForExecution: jest.fn((...args) => getTask(...args)),
     updateTask: jest.fn(async (_taskId, updates) => updates),
     listTaskRuns: jest.fn(async () => []),
     recordTaskRun: jest.fn(async (_taskId, run) => run),
@@ -150,6 +153,7 @@ const createConstructedService = (): TaskSchedulerServiceType =>
     {
       listTasks: jest.fn(async () => []),
       getTask: jest.fn(async () => null),
+      getTaskForExecution: jest.fn(async () => null),
       updateTask: jest.fn(async (_taskId, updates) => updates),
       listTaskRuns: jest.fn(async () => []),
       recordTaskRun: jest.fn(async (_taskId, run) => run),
@@ -190,6 +194,57 @@ const createConstructedService = (): TaskSchedulerServiceType =>
       postDeniedAccessReply: jest.fn(async () => ({ sent: true })),
     } as any
   );
+
+const writeTimelineFixture = (
+  sessionPath: string,
+  entries: Array<Record<string, unknown> & { role: 'user' | 'assistant' | 'system' | 'tool' }>
+): void => {
+  const timelineDir = path.join(sessionPath, 'timeline');
+  const normalizedEntries = entries.map((entry, index) => ({
+    ...entry,
+    sequence: typeof entry.sequence === 'number' ? entry.sequence : index + 1,
+    timestamp:
+      typeof entry.timestamp === 'string' && entry.timestamp.trim().length > 0
+        ? entry.timestamp
+        : new Date().toISOString(),
+  }));
+  const counts = normalizedEntries.reduce(
+    (accumulator, entry) => {
+      accumulator[entry.role] += 1;
+      return accumulator;
+    },
+    { user: 0, assistant: 0, system: 0, tool: 0 }
+  );
+
+  fs.mkdirSync(timelineDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(timelineDir, 'chunk-000000.jsonl'),
+    normalizedEntries.map(entry => JSON.stringify(entry)).join('\n') + '\n'
+  );
+  fs.writeFileSync(
+    path.join(timelineDir, 'manifest.json'),
+    JSON.stringify(
+      {
+        version: 1,
+        chunkSize: 64,
+        nextSequence: normalizedEntries.length + 1,
+        activeChunkId: 0,
+        chunks: [
+          {
+            chunkId: 0,
+            fileName: 'chunk-000000.jsonl',
+            entryCount: normalizedEntries.length,
+            counts,
+            firstSequence: normalizedEntries[0]?.sequence ?? null,
+            lastSequence: normalizedEntries[normalizedEntries.length - 1]?.sequence ?? null,
+          },
+        ],
+      },
+      null,
+      2
+    ) + '\n'
+  );
+};
 
 describe('TaskSchedulerService polling interval', () => {
   const originalIntervalOverride = process.env.AGLIT_TASK_POLL_INTERVAL_MS;
@@ -792,8 +847,59 @@ describe('TaskSchedulerService polling interval', () => {
     expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
     expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
       nextRunAt: null,
-      status: 'completed',
+      status: 'active',
     });
+  });
+
+  it('does not treat generic chat result text as completion after final-message timeout', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-timeout-generic-text-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const service = createService();
+    service.toolsProviderService.executeTool.mockResolvedValueOnce({
+      isError: false,
+      content: [{ type: 'text', text: 'Chat was queued and is still running.' }],
+      _meta: {
+        sessionId: 'created-chat-session',
+        agentId: 'lucas',
+        awaitFinalMessageTimedOut: true,
+      },
+    });
+    const task = {
+      id: 'task-timeout-with-generic-text',
+      name: 'Run delegated work',
+      trigger: [],
+      sequence: {},
+    } as any;
+    const node = {
+      id: 'node-timeout-with-generic-text',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        arguments: {
+          action: 'send_message',
+          message: 'Run delegated work',
+          await_final_message: true,
+        },
+      },
+    } as any;
+    task.sequence = { tool: node };
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-timeout-with-generic-text',
+      sessionId: 'task-timeout-with-generic-text-session',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('failed');
+    expect(result.error?.message).toContain('Timed out waiting for final message');
   });
 
   it('does not treat the synthetic task session marker as an active provider', async () => {
@@ -913,24 +1019,137 @@ describe('TaskSchedulerService polling interval', () => {
     );
   });
 
+  it('cancels a stale durable running run when no scheduler or provider execution owns it', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-orphan-cancel',
+      name: 'Orphan cancellation',
+      status: 'active',
+      trigger: [],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const run = {
+      id: 'run-orphan-cancel',
+      taskId: task.id,
+      status: 'running',
+      startedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      actionSnapshot: { workflowContext: { sessionId: 'orphan-cancel-session' } },
+    } as any;
+    service.taskService.listTaskRuns.mockResolvedValue([run]);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+
+    await expect(service.reconcileOrphanedRunningRunCancellation(task)).resolves.toBe(true);
+
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        id: run.id,
+        status: 'cancelled',
+        finishedAt: expect.any(String),
+        errorDetails: expect.stringContaining('no active scheduler execution'),
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { status: 'active' });
+  });
+
+  it('does not reconcile a fresh durable running run as orphaned', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-fresh-cancel',
+      name: 'Fresh cancellation',
+      status: 'active',
+      trigger: [],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTaskRuns.mockResolvedValue([
+      {
+        id: 'run-fresh-cancel',
+        taskId: task.id,
+        status: 'running',
+        startedAt: new Date().toISOString(),
+      },
+    ] as any);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+
+    await expect(service.reconcileOrphanedRunningRunCancellation(task)).resolves.toBe(false);
+    expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
+  });
+
+  it('explicitly terminates a matching detached provider before cancelling its stale run', async () => {
+    const service = createService();
+    const sessionId = 'detached-provider-session';
+    const task = {
+      id: 'task-detached-provider-cancel',
+      name: 'Detached provider cancellation',
+      status: 'active',
+      trigger: [],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const run = {
+      id: 'run-detached-provider-cancel',
+      taskId: task.id,
+      status: 'running',
+      startedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      chatSessionId: sessionId,
+      actionSnapshot: { workflowContext: { sessionId } },
+    } as any;
+    service.taskService.listTaskRuns.mockResolvedValue([run]);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([
+      {
+        streamId: sessionId,
+        sessionId,
+        provider: 'codex',
+        status: 'active',
+        lastActivity: Date.now(),
+      } as any,
+    ]);
+    const killProviderInvocation = jest
+      .spyOn(chatOrchestratorModule, 'killProviderInvocation')
+      .mockReturnValue(true);
+
+    await expect(service.reconcileOrphanedRunningRunCancellation(task)).resolves.toBe(true);
+
+    expect(killProviderInvocation).toHaveBeenCalledWith(sessionId, 'SIGTERM');
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        status: 'cancelled',
+        errorDetails: expect.stringContaining('terminated the matching active provider'),
+      })
+    );
+  });
+
+  it('does not reconcile a stale run while the scheduler still owns the task', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-live-cancel',
+      name: 'Live cancellation',
+      status: 'active',
+      trigger: [],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    (service as any).runningTaskCounts.set(task.id, 1);
+
+    await expect(service.reconcileOrphanedRunningRunCancellation(task)).resolves.toBe(false);
+    expect(service.taskService.listTaskRuns).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
+  });
+
   it('finalizes an orphaned running one-time task that already responded to the user', async () => {
     const service = createService();
     const now = new Date();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-handoff-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     const runId = 'run-user-handoff';
-    const sessionTimelineDir = path.join(tempUserData, 'sessions', runId, 'timeline');
-    fs.mkdirSync(sessionTimelineDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(sessionTimelineDir, 'chunk-000000.jsonl'),
-      `${JSON.stringify({
+    writeTimelineFixture(path.join(tempUserData, 'sessions', runId), [
+      {
         role: 'tool',
         tool_name: 'p1_system',
         content: 'OK',
         arguments: { action: 'respond_to_user' },
         timestamp: '2026-06-24T08:16:11.100Z',
-      })}\n`
-    );
+      },
+    ]);
     const task = {
       id: 'task-user-handoff',
       name: 'User handoff task',
@@ -988,17 +1207,15 @@ describe('TaskSchedulerService polling interval', () => {
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     const sessionId = 'agent-scoped-run';
     const sessionDir = path.join(tempUserData, 'agents', 'aglit-agle-agent', 'sessions', sessionId);
-    fs.mkdirSync(path.join(sessionDir, 'timeline'), { recursive: true });
-    fs.writeFileSync(
-      path.join(sessionDir, 'timeline', 'chunk-000000.jsonl'),
-      JSON.stringify({
+    writeTimelineFixture(sessionDir, [
+      {
         role: 'tool',
         tool_name: 'p1_system',
         content: 'Need input',
         arguments: { action: 'request_clarification' },
         timestamp: '2026-06-24T08:16:11.100Z',
-      }) + '\n'
-    );
+      },
+    ]);
     fs.writeFileSync(
       path.join(sessionDir, 'todo-list.json'),
       JSON.stringify({
@@ -1283,6 +1500,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     const task = {
       id: 'task-123',
       name: 'Refresh personalization',
+      description: 'Refresh the personalization model and attach screenshot proof.',
       trigger: [],
     } as any;
 
@@ -1311,6 +1529,11 @@ describe('TaskSchedulerService chat task session routing', () => {
       results: {},
       nodes: {},
       logs: [],
+      runtime: {
+        toolArguments: {
+          context: 'FULL ROOT HISTORY MUST NOT REACH THE TASK SESSION',
+        },
+      },
     } as any;
 
     const result = await (service as any).executeToolNode(task, node, context);
@@ -1329,12 +1552,22 @@ describe('TaskSchedulerService chat task session routing', () => {
         create_session_id: 'task-task-123-run-123',
         completion_mode: 'finalized',
         enable_agent_mode: true,
+        context: expect.stringContaining(
+          'TASK-SCOPED CONTEXT (bounded; no parent/root conversation history is inherited)'
+        ),
       }),
       expect.objectContaining({
         sessionId: 'hidden',
       })
     );
     const scheduledPrompt = service.toolsProviderService.executeTool.mock.calls[0]?.[1]?.message;
+    const scheduledContext = service.toolsProviderService.executeTool.mock.calls[0]?.[1]?.context;
+    expect(scheduledContext).toContain('Task ID: task-123');
+    expect(scheduledContext).toContain('Run ID: run-123');
+    expect(scheduledContext).toContain(
+      'Objective: Refresh the personalization model and attach screenshot proof.'
+    );
+    expect(scheduledContext).not.toContain('FULL ROOT HISTORY');
     expect(scheduledPrompt).toContain('PROOF RECOVERY:');
     expect(scheduledPrompt).toContain('shared local development runtime');
     expect(scheduledPrompt).toContain('real local product UI');
@@ -1426,12 +1659,38 @@ describe('TaskSchedulerService chat task session routing', () => {
   });
 
   it('resumes the inherited existing session instead of creating a synthetic task chat', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-existing-session-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const dispatchedSessionPath = path.join(
+      tempUserData,
+      'agents',
+      'lucas',
+      'sessions',
+      'existing-agle-session'
+    );
+    writeTimelineFixture(dispatchedSessionPath, [
+      {
+        sequence: 1,
+        role: 'user',
+        content: 'Resume the delegated work.',
+        timestamp: new Date().toISOString(),
+      },
+      {
+        sequence: 2,
+        role: 'assistant',
+        content: 'Delegated work resumed.',
+        timestamp: new Date().toISOString(),
+      },
+    ]);
     const service = createService();
     service.toolsProviderService.executeTool.mockResolvedValue({
       isError: false,
       _meta: {
         sessionId: 'existing-agle-session',
         agentId: 'lucas',
+        awaitFinalMessage: true,
+        awaitFinalMessageTimedOut: false,
+        finalMessage: 'Delegated work resumed.',
       },
     });
 
@@ -2065,7 +2324,20 @@ describe('TaskSchedulerService chat task session routing', () => {
   });
 
   it('treats await_final_message timeout as success when final message evidence is present', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-final-message-evidence-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     const service = createService();
+    const dispatchedSessionPath = path.join(
+      tempUserData,
+      'agents',
+      'lucas',
+      'sessions',
+      'created-chat-session'
+    );
+    writeTimelineFixture(dispatchedSessionPath, [
+      { role: 'user', content: 'Refresh personalization' },
+      { role: 'assistant', content: 'Completed successfully.' },
+    ]);
     service.toolsProviderService.executeTool
       .mockResolvedValueOnce({
         isError: false,
@@ -2121,7 +2393,95 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(context.nodes['node-1']?.metadata?.chatAwaitFinalMessageTimedOut).toBe(false);
   });
 
+  it('fails a task chat whose target session has config but no persisted dispatch timeline', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-empty-chat-dispatch-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'empty-task-chat-session';
+    const sessionPath = path.join(tempUserData, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ autoApproveTools: true, createdAt: new Date().toISOString() })
+    );
+
+    const service = createService();
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+        content: [{ type: 'text', text: 'Completed successfully.' }],
+        _meta: {
+          sessionId,
+          agentId,
+          awaitFinalMessage: true,
+          finalMessage: 'Completed successfully.',
+          completionMode: 'respond_to_user',
+        },
+      })
+      .mockResolvedValueOnce({ isError: false });
+    const task = {
+      id: 'task-empty-chat-dispatch',
+      name: 'Run real delegated task',
+      trigger: [],
+    } as any;
+    const node = {
+      id: 'node-empty-chat-dispatch',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        agentId,
+        arguments: {
+          action: 'send_message',
+          message: 'Run the delegated task',
+          await_final_message: true,
+        },
+      },
+    } as any;
+    task.sequence = { tool: node };
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-empty-chat-dispatch',
+      sessionId: 'task-wrapper-session',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('failed');
+    expect(result.error?.message).toContain('did not persist a real user and assistant/tool timeline');
+    expect(context.nodes[node.id]?.metadata?.chatPersistedDispatchError).toContain(sessionId);
+  });
+
   it('resumes delegated chat task sessions once when unresolved todos block finalization', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-resume-unresolved-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const dispatchedSessionPath = path.join(
+      tempUserData,
+      'agents',
+      'aglit-agle-agent',
+      'sessions',
+      'agle-session'
+    );
+    writeTimelineFixture(dispatchedSessionPath, [
+      {
+        sequence: 1,
+        role: 'user',
+        content: 'Fix Iris and Eglit',
+        timestamp: new Date().toISOString(),
+      },
+      {
+        sequence: 2,
+        role: 'assistant',
+        content: 'All todos are complete.',
+        timestamp: new Date().toISOString(),
+      },
+    ]);
     const service = createService();
     service.toolsProviderService.executeTool
       .mockResolvedValueOnce({
@@ -3401,6 +3761,8 @@ describe('TaskSchedulerService chat task session routing', () => {
   });
 
   it('routes a mapped email reply by existing session even when first seen by another alias task', async () => {
+    process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED = '1';
+    delete process.env.AGLIT_DISABLE_TASK_RESUMPTION;
     const service = createService();
     const inbound = {
       eventType: 'email.received',
@@ -3414,9 +3776,12 @@ describe('TaskSchedulerService chat task session routing', () => {
       internetMessageId: '<message-handy-3@example.com>',
       references: [],
     };
-    service.emailRelayService.listInboundMessages.mockResolvedValue([inbound]);
+    service.emailRelayService.listInboundMessages
+      .mockResolvedValueOnce([inbound])
+      .mockResolvedValueOnce([inbound]);
     service.emailRelayService.resolveSessionForInbound.mockReturnValue('session-handy-3');
     service.emailRelayService.resolveAgentIdForSession.mockReturnValue('handy-agent');
+    (service as any).resolveEmailApprovalReply = jest.fn(async () => false);
     (service as any).startTaskExecution = jest.fn();
 
     await (service as any).processEmailTriggers([
@@ -4049,7 +4414,7 @@ describe('TaskSchedulerService chat task session routing', () => {
         },
       },
     } as any;
-    service.taskService.getTask.mockResolvedValue(task);
+    service.taskService.getTaskForExecution.mockResolvedValue(task);
 
     let releaseFirst: (() => void) | null = null;
     const firstExecution = new Promise<void>(resolve => {

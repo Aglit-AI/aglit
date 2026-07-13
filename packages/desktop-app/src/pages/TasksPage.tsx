@@ -48,9 +48,11 @@ import {
   sanitizeTaskPresentationText,
 } from '../components/tasks/taskPresentation';
 import { withTaskProgressReviewTimeout } from '../components/tasks/taskProgressUpdate';
+import { typedApi } from '../api/desktop-api';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
+import { useAuth } from '../hooks/useAuth';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import {
   type TaskSequenceGraph,
@@ -88,6 +90,56 @@ const readTrimmedString = (value: unknown): string | undefined =>
 
 const readContextValue = (context: Record<string, unknown>, key: string): unknown | undefined =>
   Object.prototype.hasOwnProperty.call(context, key) ? context[key] : undefined;
+
+type CompanyUserRow = {
+  userId: string;
+  userEmail: string;
+  roles: string[];
+  scopes: Array<{
+    scopeType: 'company' | 'organization' | 'team';
+    scopeId: string;
+    roleLabel: string;
+  }>;
+};
+
+type CompanyOverviewResponse = {
+  success?: boolean;
+  users?: CompanyUserRow[];
+};
+
+type TaskNotificationRecipientOption = {
+  userId: string;
+  userEmail: string;
+  roles: string[];
+};
+
+const DEFAULT_COMPANY_SCOPE_ID = 'Default';
+
+const normalizeEmailList = (value: string[]): string[] =>
+  Array.from(
+    new Set(
+      value.map(entry => entry.trim().toLowerCase()).filter(entry => entry.length > 0)
+    )
+  );
+
+const companyUserMatchesWorkspace = (
+  user: CompanyUserRow,
+  workspace: Pick<AglitWorkspace, 'organizationId' | 'teamId'>
+): boolean => {
+  const teamId = workspace.teamId?.trim();
+  if (teamId) {
+    return user.scopes.some(scope => scope.scopeType === 'team' && scope.scopeId === teamId);
+  }
+  const organizationId = workspace.organizationId?.trim();
+  if (organizationId) {
+    return user.scopes.some(
+      scope =>
+        (scope.scopeType === 'organization' || scope.scopeType === 'company') &&
+        (scope.scopeId === organizationId || scope.scopeId === DEFAULT_COMPANY_SCOPE_ID)
+    );
+  }
+  return true;
+};
 
 const TASK_DONE_STATUSES = new Set(['completed', 'complete', 'done', 'finished', 'ended']);
 
@@ -734,6 +786,8 @@ type NewTaskAttachmentManifestItem = {
 type NewTaskDraft = {
   name: string;
   description: string;
+  requestedByEmail: string;
+  allowedNotificationRecipientEmails: string[];
   categoriesText: string;
   parentTaskId: string;
   blockedByTaskIdsText: string;
@@ -1022,11 +1076,17 @@ const buildTaskHeaderUpdatePrompt = (input: {
     .join('\n');
 };
 
-const buildInitialNewTaskDraft = (columnId?: TaskStatusBucket | null): NewTaskDraft => {
+const buildInitialNewTaskDraft = (
+  currentUserEmail?: string | null,
+  columnId?: TaskStatusBucket | null
+): NewTaskDraft => {
   const defaultStart = getDefaultNewTaskStart();
+  const normalizedRequesterEmail = currentUserEmail?.trim().toLowerCase() || '';
   return {
     name: '',
     description: '',
+    requestedByEmail: normalizedRequesterEmail,
+    allowedNotificationRecipientEmails: normalizedRequesterEmail ? [normalizedRequesterEmail] : [],
     categoriesText: getDefaultNewTaskCategoriesText(columnId),
     parentTaskId: '',
     blockedByTaskIdsText: '',
@@ -1188,6 +1248,9 @@ type NewTaskDialogProps = {
   creating: boolean;
   agentName: string;
   workspaceName: string;
+  currentUserEmail?: string | null;
+  notificationRecipientOptions: TaskNotificationRecipientOption[];
+  notificationRecipientsLoading: boolean;
   defaultColumnId?: TaskStatusBucket | null;
   onClose: () => void;
   onSubmit: (draft: NewTaskDraft) => void | Promise<void>;
@@ -1207,12 +1270,15 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
   creating,
   agentName,
   workspaceName,
+  currentUserEmail,
+  notificationRecipientOptions,
+  notificationRecipientsLoading,
   defaultColumnId,
   onClose,
   onSubmit,
 }: NewTaskDialogProps) {
   const [draft, setDraft] = React.useState<NewTaskDraft>(() =>
-    buildInitialNewTaskDraft(defaultColumnId)
+    buildInitialNewTaskDraft(currentUserEmail, defaultColumnId)
   );
   const pendingAttachments = useAttachmentStore(state =>
     normalizePendingAttachments(state.attachments[NEW_TASK_ATTACHMENT_SESSION_ID])
@@ -1220,10 +1286,10 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
 
   React.useEffect(() => {
     if (open) {
-      setDraft(buildInitialNewTaskDraft(defaultColumnId));
+      setDraft(buildInitialNewTaskDraft(currentUserEmail, defaultColumnId));
       useAttachmentStore.getState().clearPendingAttachment(NEW_TASK_ATTACHMENT_SESSION_ID);
     }
-  }, [defaultColumnId, open]);
+  }, [currentUserEmail, defaultColumnId, open]);
 
   React.useEffect(() => {
     if (!open || typeof window === 'undefined') {
@@ -1250,6 +1316,30 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
   const canCreateTask =
     taskName.length > 0 && (taskDescription.length > 0 || pendingAttachments.length > 0);
   const timeTriggerActive = draft.triggerMode === 'once' || draft.triggerMode === 'recurring';
+  const requesterEmail = draft.requestedByEmail.trim().toLowerCase();
+  const additionalRecipientOptions = notificationRecipientOptions.filter(
+    option => option.userEmail !== requesterEmail
+  );
+
+  const toggleNotificationRecipient = (email: string) => {
+    const normalizedEmail = email.trim().toLowerCase();
+    setDraft(current => {
+      const next = new Set(normalizeEmailList(current.allowedNotificationRecipientEmails));
+      if (next.has(normalizedEmail)) {
+        next.delete(normalizedEmail);
+      } else {
+        next.add(normalizedEmail);
+      }
+      if (requesterEmail) {
+        next.add(requesterEmail);
+      }
+      return {
+        ...current,
+        requestedByEmail: requesterEmail,
+        allowedNotificationRecipientEmails: Array.from(next),
+      };
+    });
+  };
 
   const handleSubmit = async (event?: React.FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
@@ -1264,6 +1354,11 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
       ...draft,
       name: taskName,
       description: taskDescription,
+      requestedByEmail: requesterEmail,
+      allowedNotificationRecipientEmails: normalizeEmailList([
+        requesterEmail,
+        ...draft.allowedNotificationRecipientEmails,
+      ]),
       attachments,
       categoriesText: draft.categoriesText.trim(),
       parentTaskId: draft.parentTaskId.trim(),
@@ -1328,6 +1423,67 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                   disabled={creating}
                 />
               </label>
+              <div className="mt-4 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                <NewTaskFieldLabel>Notifications</NewTaskFieldLabel>
+                <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                  <div>
+                    <span className="block text-xs font-medium text-neutral-500">Requester</span>
+                    <div className="mt-1 rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm font-medium text-neutral-900">
+                      {requesterEmail || currentUserEmail?.trim() || 'Sign in required'}
+                    </div>
+                    <p className="mt-1 text-xs text-neutral-500">
+                      The requester is always included in task notifications.
+                    </p>
+                  </div>
+                  <div>
+                    <span className="block text-xs font-medium text-neutral-500">
+                      Additional workspace members
+                    </span>
+                    <div className="mt-1 max-h-32 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-2">
+                      {notificationRecipientsLoading ? (
+                        <div className="flex items-center gap-2 px-1 py-2 text-xs text-neutral-500">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Loading workspace members
+                        </div>
+                      ) : additionalRecipientOptions.length === 0 ? (
+                        <p className="px-1 py-2 text-xs text-neutral-500">
+                          No additional scoped members available for this workspace.
+                        </p>
+                      ) : (
+                        additionalRecipientOptions.map(option => {
+                          const checked = draft.allowedNotificationRecipientEmails.includes(
+                            option.userEmail
+                          );
+                          return (
+                            <label
+                              key={option.userId}
+                              className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-neutral-50"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={creating}
+                                onChange={() => toggleNotificationRecipient(option.userEmail)}
+                                className="mt-0.5 h-4 w-4 rounded border-neutral-300 text-neutral-900 focus:ring-neutral-900"
+                              />
+                              <span className="min-w-0">
+                                <span className="block truncate font-medium text-neutral-900">
+                                  {option.userEmail}
+                                </span>
+                                {option.roles.length > 0 ? (
+                                  <span className="block truncate text-xs text-neutral-500">
+                                    {option.roles.join(', ')}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
               <div className="mt-4">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <span className="block text-xs font-semibold uppercase tracking-wide text-neutral-500">
@@ -1752,11 +1908,16 @@ export const TasksPage = React.memo(function TasksPage() {
     primaryAgentName,
     isRemoteScopedPage,
   } = useRemoteWorkspaceSelection();
+  const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
   const [selectedWeekStartMs, setSelectedWeekStartMs] = React.useState(currentWeekStartMs);
   const [userSelectedWeek, setUserSelectedWeek] = React.useState(false);
+  const [notificationRecipientOptions, setNotificationRecipientOptions] = React.useState<
+    TaskNotificationRecipientOption[]
+  >([]);
+  const [notificationRecipientsLoading, setNotificationRecipientsLoading] = React.useState(false);
   const [taskSummaryOpen, setTaskSummaryOpen] = React.useState(false);
   const [refreshingTaskSummary, setRefreshingTaskSummary] = React.useState(false);
   const [taskReviewUpdateText, setTaskReviewUpdateText] = React.useState<string | null>(null);
@@ -1771,6 +1932,89 @@ export const TasksPage = React.memo(function TasksPage() {
   const runTaskMutation = useRunTask();
   const { success: showSuccess, error: showError } = useToast();
   const tasksAgentName = primaryAgentName?.trim() || 'Aglit AI';
+  const currentUserEmail = user?.email?.trim().toLowerCase() || '';
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const companyId = selectedWorkspace.companyId?.trim() || '';
+    const setFallbackOptions = () => {
+      if (cancelled) {
+        return;
+      }
+      setNotificationRecipientOptions(
+        currentUserEmail
+          ? [{ userId: `self:${currentUserEmail}`, userEmail: currentUserEmail, roles: ['Requester'] }]
+          : []
+      );
+      setNotificationRecipientsLoading(false);
+    };
+    if (!newTaskDialogOpen) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (!companyId) {
+      setFallbackOptions();
+      return () => {
+        cancelled = true;
+      };
+    }
+    setNotificationRecipientsLoading(true);
+    void typedApi
+      .call<CompanyOverviewResponse>({
+        method: 'GET',
+        path: `/oauth/company/overview?${new URLSearchParams({
+          companyId,
+          limit: '100',
+        }).toString()}`,
+      })
+      .then(response => {
+        if (cancelled) {
+          return;
+        }
+        const scopedUsers = Array.isArray(response.users)
+          ? response.users.filter(entry => companyUserMatchesWorkspace(entry, selectedWorkspace))
+          : [];
+        const uniqueUsers = new Map<string, TaskNotificationRecipientOption>();
+        for (const entry of scopedUsers) {
+          const normalizedEmail = entry.userEmail.trim().toLowerCase();
+          if (!normalizedEmail) {
+            continue;
+          }
+          uniqueUsers.set(normalizedEmail, {
+            userId: entry.userId,
+            userEmail: normalizedEmail,
+            roles: Array.isArray(entry.roles) ? entry.roles : [],
+          });
+        }
+        if (currentUserEmail && !uniqueUsers.has(currentUserEmail)) {
+          uniqueUsers.set(currentUserEmail, {
+            userId: `self:${currentUserEmail}`,
+            userEmail: currentUserEmail,
+            roles: ['Requester'],
+          });
+        }
+        setNotificationRecipientOptions(
+          Array.from(uniqueUsers.values()).sort((left, right) =>
+            left.userEmail.localeCompare(right.userEmail)
+          )
+        );
+        setNotificationRecipientsLoading(false);
+      })
+      .catch(() => {
+        setFallbackOptions();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    currentUserEmail,
+    newTaskDialogOpen,
+    selectedWorkspace,
+    selectedWorkspace.companyId,
+    selectedWorkspace.organizationId,
+    selectedWorkspace.teamId,
+  ]);
 
   React.useEffect(() => {
     const persisted = readPersistedTaskReviewUpdate(
@@ -3028,6 +3272,9 @@ export const TasksPage = React.memo(function TasksPage() {
         creating={creatingTask}
         agentName={tasksAgentName}
         workspaceName={selectedWorkspace.label || 'this workspace'}
+        currentUserEmail={currentUserEmail}
+        notificationRecipientOptions={notificationRecipientOptions}
+        notificationRecipientsLoading={notificationRecipientsLoading}
         defaultColumnId={newTaskDefaultColumnId}
         onClose={() => setNewTaskDialogOpen(false)}
         onSubmit={handleCreateTask}

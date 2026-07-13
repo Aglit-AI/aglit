@@ -62,6 +62,12 @@ const TASK_LIST_CACHE_REFRESH_TIMEOUT_MS = 15_000;
 const TASK_FAST_RUN_STATE_CONCURRENCY = 8;
 
 function appendTaskServiceDebugLog(event: string, details: Record<string, unknown> = {}): void {
+  // This diagnostic runs on hot listTasks paths and uses synchronous file I/O.
+  // Leaving it enabled in normal prod/dev operation can grow the log by tens
+  // of megabytes and block health/WebRTC signaling under VM disk pressure.
+  if (process.env.AGLIT_TASK_SERVICE_DEBUG_LOG !== '1') {
+    return;
+  }
   try {
     const userDataPath = process.env.AGLIT_USER_DATA_PATH;
     if (!userDataPath) {
@@ -444,6 +450,45 @@ function toTrimmedString(value: unknown): string | null {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
+
+function normalizeNotificationRecipientEmails(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const unique = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== 'string') {
+      continue;
+    }
+    const normalized = entry.trim().toLowerCase();
+    if (!normalized || !NOTIFICATION_RECIPIENT_EMAIL_PATTERN.test(normalized)) {
+      continue;
+    }
+    unique.add(normalized);
+  }
+  return Array.from(unique);
+}
+
+function resolveAllowedNotificationRecipientEmails(params: {
+  requestedByEmail?: string | null;
+  allowedNotificationRecipientEmails?: unknown;
+}): string[] {
+  const requestedByEmail = toTrimmedString(params.requestedByEmail)?.toLowerCase();
+  const explicitRecipients = normalizeNotificationRecipientEmails(
+    params.allowedNotificationRecipientEmails
+  );
+  if (explicitRecipients.length > 0 && !requestedByEmail) {
+    throw new Error(
+      'requestedByEmail is required when allowedNotificationRecipientEmails is provided.'
+    );
+  }
+  const recipients = requestedByEmail
+    ? [requestedByEmail, ...explicitRecipients]
+    : explicitRecipients;
+  return Array.from(new Set(recipients));
 }
 
 function normalizePathForOriginKey(value: string): string {
@@ -1165,7 +1210,7 @@ export class TaskService {
   }> {
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const legacyTaskKey = this.getEmailTriggerRuntimeKey(canonicalTaskId);
-    const task = await this.getTask(canonicalTaskId);
+    const task = await this.getTaskForExecution(canonicalTaskId);
     const stableToken = this.getStableEmailTriggerRuntimeToken(task);
     if (!stableToken) {
       return {
@@ -1660,7 +1705,7 @@ export class TaskService {
     if (!this.shouldAttachLatestRun(task)) {
       return this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null);
     }
-    const runs = await this.listTaskRuns(task.id).catch(() => []);
+    const runs = await this.listTaskRunsForCanonicalTaskId(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
       return this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null);
@@ -1697,14 +1742,24 @@ export class TaskService {
 
   private async attachFastRunState(task: Task): Promise<Task> {
     if (!this.shouldAttachFastRunState(task)) {
-      return this.normalizeAndBackfillTaskLifecycle(task, null);
+      return task;
     }
-    const runs = await this.listTaskRuns(task.id).catch(() => []);
+    const runs = await this.listTaskRunsForCanonicalTaskId(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
-      return this.normalizeAndBackfillTaskLifecycle(task, null);
+      return task;
     }
-    const effectiveLatestRun = this.getEffectiveLatestRun(latestRun as TaskRunDetail);
+    // The fast list path must remain bounded. Only succeeded runs need a bounded timeline check:
+    // a later user/assistant turn means the native session resumed and the old success record is
+    // no longer the current state. Other statuses can use the durable run directly.
+    const durableLatestRun = latestRun as TaskRunDetail;
+    const hasRunSessionState = this.getTaskRunSessionIds(durableLatestRun).some(
+      sessionId => this.getCandidateSessionPaths(sessionId).length > 0
+    );
+    const effectiveLatestRun =
+      durableLatestRun.status === 'succeeded' && hasRunSessionState
+        ? this.getEffectiveLatestRun(durableLatestRun)
+        : durableLatestRun;
     const latestRunSessionId = getLatestRunSessionId(effectiveLatestRun);
     const latestRunFinalResponse = didTaskRunReceiveFinalResponse(effectiveLatestRun);
     const latestRunText = getTaskRunResultText(effectiveLatestRun);
@@ -1730,11 +1785,46 @@ export class TaskService {
         ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
         : {}),
     } as Task;
-    return this.normalizeAndBackfillTaskLifecycle(attached, effectiveLatestRun);
+    const fastNormalized = this.normalizeTaskLifecycleForFastList(attached, effectiveLatestRun);
+    // Avoid deep session reconciliation for the common row whose durable run does not change its
+    // lifecycle. When a status transition is required, or a real session exists that can contain
+    // completion/resume evidence, reconcile and persist it so the Tasks page does not regress on
+    // the next refresh.
+    if (
+      fastNormalized.status !== task.status ||
+      hasRunSessionState ||
+      didTaskRunReceiveFinalResponse(effectiveLatestRun)
+    ) {
+      return this.normalizeAndBackfillTaskLifecycle(attached, effectiveLatestRun);
+    }
+    return fastNormalized;
+  }
+
+  private normalizeTaskLifecycleForFastList(task: Task, latestRun: TaskRunDetail): Task {
+    const taskRecord = task as Record<string, unknown>;
+    const todoSummary = asRecord(taskRecord.todoSummary);
+    const hasUnresolvedTodos = taskTodoSummaryHasUnresolvedWork(todoSummary);
+    let status = task.status;
+
+    if (
+      latestRun.status === 'running' ||
+      latestRun.status === 'failed' ||
+      latestRun.status === 'cancelled' ||
+      hasUnresolvedTodos
+    ) {
+      status = 'active';
+    } else if (latestRun.status === 'succeeded' && taskTodoSummaryAllResolved(todoSummary)) {
+      status = 'completed';
+    }
+
+    return status === task.status ? task : ({ ...task, status } as Task);
   }
 
   private async attachFastRunStates(tasks: Task[]): Promise<Task[]> {
+    const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const results = new Array<Task>(tasks.length);
+    const slowTasks: Array<{ taskId: string; elapsedMs: number }> = [];
+    let tasksWithRuns = 0;
     let nextIndex = 0;
     const workers = Array.from(
       { length: Math.min(TASK_FAST_RUN_STATE_CONCURRENCY, tasks.length) },
@@ -1742,11 +1832,27 @@ export class TaskService {
         while (nextIndex < tasks.length) {
           const index = nextIndex;
           nextIndex += 1;
+          const taskStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
           results[index] = await this.attachFastRunState(tasks[index]);
+          if ((results[index] as Record<string, unknown>).latestRunStatus) {
+            tasksWithRuns += 1;
+          }
+          const taskFinishedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          const elapsedMs = Math.round(taskFinishedAt - taskStartedAt);
+          if (elapsedMs >= 250) {
+            slowTasks.push({ taskId: tasks[index].id, elapsedMs });
+          }
         }
       }
     );
     await Promise.all(workers);
+    const finishedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    appendTaskServiceDebugLog('list_tasks.attach_fast_run_state.summary', {
+      taskCount: tasks.length,
+      tasksWithRuns,
+      elapsedMs: Math.round(finishedAt - startedAt),
+      slowTasks: slowTasks.sort((a, b) => b.elapsedMs - a.elapsedMs).slice(0, 12),
+    });
     return results;
   }
 
@@ -2527,14 +2633,26 @@ export class TaskService {
   }
 
   async getTask(taskId: string): Promise<Task | null> {
+    const task = await this.getTaskForExecution(taskId);
+    return task ? this.attachLatestRun(task) : null;
+  }
+
+  /**
+   * Resolve the durable task definition without hydrating run timelines, todo summaries, or
+   * lifecycle backfills. Launch/cancel paths use this bounded read so a stale or large prior
+   * session cannot block execution of the task itself.
+   */
+  async getTaskForExecution(taskId: string, workspaceId?: string): Promise<Task | null> {
+    const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
+    if (bundledTask) {
+      return normalizeTask(bundledTask);
+    }
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
     const managed = snapshot.tasks.find(entry => entry.id === canonicalTaskId);
     if (managed) {
       const runtimeState = await this.getManagedTaskRuntimeState(canonicalTaskId);
-      return this.attachLatestRun(
-        normalizeTask(this.applyManagedTaskRuntimeState(managed.task, runtimeState))
-      );
+      return normalizeTask(this.applyManagedTaskRuntimeState(managed.task, runtimeState));
     }
 
     const local = await this.storageManager.get<Task>(
@@ -2554,7 +2672,61 @@ export class TaskService {
           normalizedTask
         );
       }
-      return this.attachLatestRun(normalizedTask);
+      return normalizedTask;
+    }
+    return null;
+  }
+
+  private readBundledTaskForExecution(taskId: string, workspaceId?: string): Task | null {
+    const normalizedTaskId = toTrimmedString(taskId);
+    if (!normalizedTaskId) {
+      return null;
+    }
+    const roots = [
+      toTrimmedString(process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT),
+      typeof process.resourcesPath === 'string'
+        ? path.join(process.resourcesPath, 'workspaces')
+        : undefined,
+      path.join(process.cwd(), 'resources', 'workspaces'),
+    ].filter((value): value is string => Boolean(value));
+    const candidateFiles: string[] = [];
+    const addWorkspaceTaskFiles = (parent: string) => {
+      try {
+        for (const entry of fs.readdirSync(parent, { withFileTypes: true }).slice(0, 200)) {
+          if (entry.isDirectory()) {
+            candidateFiles.push(path.join(parent, entry.name, 'tasks', 'tasks.json'));
+          }
+        }
+      } catch {
+        // Optional packaged resource root.
+      }
+    };
+    for (const root of roots) {
+      candidateFiles.push(path.join(root, 'tasks', 'tasks.json'));
+      addWorkspaceTaskFiles(root);
+      addWorkspaceTaskFiles(path.join(root, 'workspaces'));
+    }
+    for (const filePath of Array.from(new Set(candidateFiles))) {
+      try {
+        if (!fs.existsSync(filePath)) continue;
+        const templates = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+        if (!Array.isArray(templates)) continue;
+        const match = templates.find(value => {
+          const record = asRecord(value);
+          return record ? toTrimmedString(record.id) === normalizedTaskId : false;
+        });
+        const record = asRecord(match);
+        if (!record) continue;
+        const task = asRecord(record.task);
+        if (!task) continue;
+        return {
+          ...task,
+          id: normalizedTaskId,
+          ...(workspaceId ? { workspaceId } : {}),
+        } as Task;
+      } catch {
+        // A malformed unrelated workspace bundle must not block exact task lookup.
+      }
     }
     return null;
   }
@@ -2609,6 +2781,11 @@ export class TaskService {
     const priority = toOptionalTaskPriority(payloadRecord.priority);
     const resolution = toOptionalTaskResolution(payloadRecord.resolution);
     const resolutionNote = toOptionalResolutionNote(payloadRecord.resolutionNote);
+    const requestedByEmail = toTrimmedString(payloadRecord.requestedByEmail)?.toLowerCase();
+    const allowedNotificationRecipientEmails = resolveAllowedNotificationRecipientEmails({
+      requestedByEmail,
+      allowedNotificationRecipientEmails: payloadRecord.allowedNotificationRecipientEmails,
+    });
     const requestedStatus = payload.status ?? 'draft';
 
     const taskWithoutTicket: Task = {
@@ -2628,6 +2805,10 @@ export class TaskService {
         : {}),
       ...(workspaceId ? { workspaceId } : {}),
       ...(chatSessionId ? { chatSessionId } : {}),
+      ...(requestedByEmail ? { requestedByEmail } : {}),
+      ...(allowedNotificationRecipientEmails.length > 0
+        ? { allowedNotificationRecipientEmails }
+        : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       ...(priority ? { priority } : {}),
@@ -2881,6 +3062,14 @@ export class TaskService {
           : {}),
         updatedAt: now,
       };
+      if (
+        updates.status !== undefined &&
+        updates.status !== 'completed' &&
+        updateRecord.resolution === undefined
+      ) {
+        delete nextRuntime.resolution;
+        delete nextRuntime.resolutionNote;
+      }
       if (updates.nextRunAt === null) {
         delete nextRuntime.nextRunAt;
       }
@@ -2925,16 +3114,35 @@ export class TaskService {
       updateRecord.blockedByTaskIds === undefined
         ? toTaskIdList((existing as Record<string, unknown>).blockedByTaskIds)
         : toTaskIdList(updateRecord.blockedByTaskIds);
+    const requestedByEmail =
+      updateRecord.requestedByEmail === undefined
+        ? toTrimmedString((existing as Record<string, unknown>).requestedByEmail)?.toLowerCase()
+        : toTrimmedString(updateRecord.requestedByEmail)?.toLowerCase();
+    const allowedNotificationRecipientEmails = resolveAllowedNotificationRecipientEmails({
+      requestedByEmail,
+      allowedNotificationRecipientEmails:
+        updateRecord.allowedNotificationRecipientEmails === undefined
+          ? (existing as Record<string, unknown>).allowedNotificationRecipientEmails
+          : updateRecord.allowedNotificationRecipientEmails,
+    });
     const priority =
       updateRecord.priority === undefined
         ? toOptionalTaskPriority((existing as Record<string, unknown>).priority)
         : toOptionalTaskPriority(updateRecord.priority);
+    const clearsResolutionForReopen =
+      updates.status !== undefined &&
+      updates.status !== 'completed' &&
+      updateRecord.resolution === undefined;
     const resolution =
-      updateRecord.resolution === undefined
+      clearsResolutionForReopen
+        ? undefined
+        : updateRecord.resolution === undefined
         ? toOptionalTaskResolution((existing as Record<string, unknown>).resolution)
         : toOptionalTaskResolution(updateRecord.resolution);
     const resolutionNote =
-      updateRecord.resolutionNote === undefined
+      clearsResolutionForReopen
+        ? undefined
+        : updateRecord.resolutionNote === undefined
         ? toOptionalResolutionNote((existing as Record<string, unknown>).resolutionNote)
         : toOptionalResolutionNote(updateRecord.resolutionNote);
 
@@ -2957,6 +3165,10 @@ export class TaskService {
           : toOptionalSystemTaskKey(updates.systemTaskKey),
       ...(workspaceId ? { workspaceId } : {}),
       ...(chatSessionId ? { chatSessionId } : {}),
+      ...(requestedByEmail ? { requestedByEmail } : {}),
+      ...(allowedNotificationRecipientEmails.length > 0
+        ? { allowedNotificationRecipientEmails }
+        : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       priority,
@@ -2977,6 +3189,12 @@ export class TaskService {
     }
     if (!resolutionNote) {
       delete (mergedWithoutTicket as Record<string, unknown>).resolutionNote;
+    }
+    if (!requestedByEmail) {
+      delete (mergedWithoutTicket as Record<string, unknown>).requestedByEmail;
+    }
+    if (allowedNotificationRecipientEmails.length === 0) {
+      delete (mergedWithoutTicket as Record<string, unknown>).allowedNotificationRecipientEmails;
     }
     const merged = await this.assignTaskTicketFields(mergedWithoutTicket, {
       workspaceId: toTrimmedString(updateRecord.workspaceId) ?? getTaskWorkspaceId(existing),
@@ -3096,6 +3314,25 @@ export class TaskService {
 
   async listTaskRuns(taskId: string): Promise<TaskRun[]> {
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    return this.listTaskRunsForCanonicalTaskId(canonicalTaskId);
+  }
+
+  /**
+   * Reads runs for a task id that has already been resolved by the task-list merge.
+   * List enrichment can touch hundreds of tasks, so resolving the same ids again here
+   * needlessly reloads managed resources and the task database for every task.
+   */
+  private async listTaskRunsForCanonicalTaskId(canonicalTaskId: string): Promise<TaskRun[]> {
+    // FileStorageManager persists each task's run database as this exact JSON file. Reading the
+    // bounded file directly avoids queueing list/get operations for every visible task. Those
+    // queued reads outlive caller timeouts and can starve unrelated task storage operations.
+    const runFilePath = this.getTaskRunFilePath(canonicalTaskId);
+    if (runFilePath) {
+      return fs.existsSync(runFilePath)
+        ? this.sortRuns(this.readLegacyTaskRunArray(canonicalTaskId))
+        : [];
+    }
+
     const runsDb = this.getRunsDatabase(canonicalTaskId);
     const keys = await this.storageManager.list(runsDb, RUN_KEY_PREFIX);
     const runs: TaskRun[] = [];
@@ -3115,12 +3352,10 @@ export class TaskService {
   }
 
   private readLegacyTaskRunArray(taskId: string): TaskRun[] {
-    const userDataPath = this.storageManager.userDataPath;
-    if (!userDataPath) {
+    const legacyPath = this.getTaskRunFilePath(taskId);
+    if (!legacyPath) {
       return [];
     }
-
-    const legacyPath = path.join(userDataPath, 'task-runs', `${taskId}.json`);
     try {
       const parsed = JSON.parse(fs.readFileSync(legacyPath, 'utf8')) as unknown;
       const candidates = Array.isArray(parsed)
@@ -3143,6 +3378,11 @@ export class TaskService {
     }
   }
 
+  private getTaskRunFilePath(taskId: string): string | null {
+    const userDataPath = this.storageManager.userDataPath;
+    return userDataPath ? path.join(userDataPath, 'task-runs', `${taskId}.json`) : null;
+  }
+
   async getTaskRun(taskId: string, runId: string): Promise<TaskRunDetail | null> {
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const runsDb = this.getRunsDatabase(canonicalTaskId);
@@ -3154,7 +3394,10 @@ export class TaskService {
     taskId: string,
     partialRun: Partial<TaskRunDetail> & Pick<TaskRunDetail, 'status'> & { chatSessionId?: string }
   ): Promise<TaskRunDetail> {
-    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    const directBundledTask = this.readBundledTaskForExecution(taskId);
+    const canonicalTaskId = directBundledTask
+      ? taskId
+      : await this.resolveCanonicalTaskId(taskId);
     const task = await this.getTask(canonicalTaskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);

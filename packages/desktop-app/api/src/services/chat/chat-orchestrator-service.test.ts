@@ -1,6 +1,8 @@
 /// <reference types="jest" />
 /** @jest-environment node */
 
+import 'reflect-metadata';
+
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -268,6 +270,28 @@ describe('chat-orchestrator invokeSession', () => {
       ])
     ).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns false when an accepted SSE invocation never emits a provider event', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    });
+    jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    await expect(
+      orchestrator.invokeSession({
+        agentId: 'root-agent',
+        sessionId: 'no-provider-event-session',
+        query: 'hello',
+        provider: 'codex',
+      })
+    ).resolves.toBe(false);
   });
 
   it('uses 127.0.0.1 for internal session invocation when SERVER_HOST is wildcard', async () => {

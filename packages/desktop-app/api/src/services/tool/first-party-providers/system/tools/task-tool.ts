@@ -180,31 +180,10 @@ const shouldUseStrictWorkspaceScope = (args: TaskToolArgs): boolean =>
   args._strictWorkspaceScope === true;
 
 const shouldUseFastTaskList = (args: TaskToolArgs): boolean =>
-  (args as Record<string, unknown>)._fastList === true;
+  (args as Record<string, unknown>)._fastList !== false;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
-
-const isExplicitCreateChatTask = (task: Task): boolean => {
-  const sequence = isRecord(task.sequence) ? task.sequence : null;
-  const toolNode = isRecord(sequence?.tool) ? sequence.tool : null;
-  const config = isRecord(toolNode?.config) ? toolNode.config : null;
-  const toolId =
-    parseOptionalNonEmptyString(config?.toolId) === 'p1_system_chat'
-      ? 'p1_chat'
-      : parseOptionalNonEmptyString(config?.toolId);
-  if (toolNode?.type !== 'call-tool' || toolId !== 'p1_chat') {
-    return false;
-  }
-  const args = isRecord(config?.arguments) ? config.arguments : {};
-  if (parseOptionalNonEmptyString(args.action)?.toLowerCase() !== 'send_message') {
-    return false;
-  }
-  return Boolean(
-    parseOptionalNonEmptyString(args.create_session_id) ??
-    parseOptionalNonEmptyString(args.createSessionId)
-  );
-};
 
 const resolveTaskAutoApproveDefault = (task: Task): boolean => {
   const sequence = isRecord(task.sequence) ? task.sequence : null;
@@ -422,6 +401,9 @@ const materializeTaskForOutput = (task: Task): Task => {
 };
 
 const materializeTasksForOutput = (tasks: Task[]): Task[] => tasks.map(materializeTaskForOutput);
+
+const hasTaskIdentity = (task: unknown): task is Task =>
+  isRecord(task) && Boolean(parseOptionalNonEmptyString(task.id));
 
 const readNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -709,8 +691,15 @@ export class TaskTool extends BaseTool {
     const scopedWorkspaceId = getScopedWorkspaceId(args);
     const defaultWorkspaceId = getDefaultWorkspaceId(args);
     const strict = shouldUseStrictWorkspaceScope(args);
+    const getTaskForExecution = (
+      this.taskService as TaskService & {
+        getTaskForExecution?: (taskId: string, workspaceId?: string) => Promise<Task | null>;
+      }
+    ).getTaskForExecution;
     const task =
-      (await this.taskService.getTask(normalizedIdentifier)) ??
+      (typeof getTaskForExecution === 'function'
+        ? await getTaskForExecution.call(this.taskService, normalizedIdentifier, scopedWorkspaceId)
+        : await this.taskService.getTask(normalizedIdentifier)) ??
       (looksLikeTaskTicketId(normalizedIdentifier)
         ? await this.taskService.resolveTaskByTicketId(normalizedIdentifier, scopedWorkspaceId)
         : null);
@@ -820,6 +809,12 @@ export class TaskTool extends BaseTool {
     const payload: CreateTaskRequest = {
       name: String(name),
       description: description ? String(description) : undefined,
+      requestedByEmail: parseOptionalNonEmptyString(
+        (args as Record<string, unknown>).requestedByEmail
+      )?.toLowerCase(),
+      allowedNotificationRecipientEmails: readStringList(
+        (args as Record<string, unknown>).allowedNotificationRecipientEmails
+      )?.map(value => value.toLowerCase()),
       categories: normalizedCategories.length > 0 ? normalizedCategories : undefined,
       ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
       source: workspaceSource || explicitSource,
@@ -1608,7 +1603,7 @@ export class TaskTool extends BaseTool {
     const tasks = await this.taskService.listTasks({
       ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
       ...(defaultWorkspaceId && !strictWorkspaceScope ? { defaultWorkspaceId } : {}),
-      ...(fastList ? { includeLatestRuns: false } : {}),
+      ...(fastList ? { includeLatestRuns: false, includeFastRunState: true } : {}),
     });
     const filtered = tasks.filter(task => {
       if (
@@ -1659,6 +1654,9 @@ export class TaskTool extends BaseTool {
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
+    if (!hasTaskIdentity(task)) {
+      return this.createErrorResult(`Task data is incomplete for ${taskId}`);
+    }
 
     return this.createSuccessResult(
       { success: true, action: 'get', task: materializeTaskForOutput(task) },
@@ -1685,6 +1683,9 @@ export class TaskTool extends BaseTool {
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
+    if (!hasTaskIdentity(task)) {
+      return this.createErrorResult(`Task data is incomplete for ${taskId}`);
+    }
 
     const autoApproveTools =
       typeof requestedAutoApproveTools === 'boolean'
@@ -1694,15 +1695,20 @@ export class TaskTool extends BaseTool {
     const scheduler = container.resolve(TaskSchedulerService);
     const triggerSource = args.triggerSource === 'scenario' ? 'scenario' : 'manual';
 
-    const topLevelSessionId =
-      typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
-        ? args.sessionId.trim()
-        : undefined;
-    const shouldInheritTopLevelSessionId = !isExplicitCreateChatTask(task);
     const topLevelProvider =
       typeof args.provider === 'string' && args.provider.trim().length > 0
         ? args.provider.trim()
         : undefined;
+    const requestedByEmail =
+      parseOptionalNonEmptyString((args as Record<string, unknown>).requestedByEmail)?.toLowerCase() ??
+      parseOptionalNonEmptyString((task as unknown as Record<string, unknown>).requestedByEmail)?.toLowerCase();
+    const allowedNotificationRecipientEmails =
+      readStringList((args as Record<string, unknown>).allowedNotificationRecipientEmails)?.map(value =>
+        value.toLowerCase()
+      ) ??
+      readStringList(
+        (task as unknown as Record<string, unknown>).allowedNotificationRecipientEmails
+      )?.map(value => value.toLowerCase());
 
     const baseToolArguments =
       args.arguments && typeof args.arguments === 'object' && !Array.isArray(args.arguments)
@@ -1730,6 +1736,15 @@ export class TaskTool extends BaseTool {
         autoApproveTools,
       },
       toolExecutionContext: {
+        ...(requestedByEmail
+          ? {
+              requestedByEmail,
+              remoteAuth: { authMode: 'email' as const, userEmail: requestedByEmail },
+            }
+          : {}),
+        ...(allowedNotificationRecipientEmails && allowedNotificationRecipientEmails.length > 0
+          ? { allowedNotificationRecipientEmails }
+          : {}),
         ...(typeof executionContext?.sessionId === 'string'
           ? { sessionId: executionContext.sessionId }
           : {}),
@@ -1746,9 +1761,9 @@ export class TaskTool extends BaseTool {
         ...(typeof executionContext?.suppressDesktopFocus === 'boolean'
           ? { suppressDesktopFocus: executionContext.suppressDesktopFocus }
           : {}),
-        ...(topLevelSessionId && shouldInheritTopLevelSessionId
-          ? { sessionId: topLevelSessionId }
-          : {}),
+        // Task runs own scoped sessions. Never reuse the caller/root conversation here:
+        // doing so injects unrelated history and lets a task mutate the wrong todo state.
+        // Recovery targets the durable task/run IDs returned below.
       },
     };
 
@@ -1782,10 +1797,18 @@ export class TaskTool extends BaseTool {
     return this.createSuccessResult({
       success: true,
       action: 'run',
+      status: 'started',
+      completionPending: true,
       taskId: task.id,
       runId: runResult.runId,
       ...(runResult.sessionId ? { sessionId: runResult.sessionId } : {}),
       ...(taskAgentId ? { agentId: taskAgentId } : {}),
+      recovery: {
+        tool: 'p1_task',
+        action: 'get_run',
+        taskId: task.id,
+        runId: runResult.runId,
+      },
     });
   }
 
@@ -1806,7 +1829,9 @@ export class TaskTool extends BaseTool {
     }
 
     const scheduler = container.resolve(TaskSchedulerService);
-    const cancelled = scheduler.requestCancel(task.id);
+    const cancelled =
+      scheduler.requestCancel(task.id) ||
+      (await scheduler.reconcileOrphanedRunningRunCancellation(task));
 
     return this.createSuccessResult({
       success: true,

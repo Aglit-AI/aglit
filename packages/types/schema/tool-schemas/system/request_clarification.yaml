@@ -5,6 +5,7 @@ $defs:
     required:
       - action
       - summary
+      - inputType
     properties:
       action:
         type: string
@@ -13,6 +14,18 @@ $defs:
       summary:
         type: string
         description: Short description shown in paused UI.
+      inputType:
+        type: string
+        enum:
+          - unavailable_credential
+          - mfa
+          - captcha
+          - external_approval
+          - physical_action
+        description: >-
+          The genuinely unavailable external input required. Recoverable auth, browser, terminal,
+          local-development, proof, transport, deployment, or configured-credential failures are
+          not clarification reasons and must be repaired and retried automatically.
       details:
         type: string
         description: "Optional: Additional context shown in paused UI."
