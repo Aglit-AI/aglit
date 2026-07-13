@@ -379,7 +379,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [lastDecodedFrameDataUrl, setLastDecodedFrameDataUrl] = useState<string | null>(null);
 
   const preserveCurrentVideoFrame = useCallback((video: HTMLVideoElement): void => {
-    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) {
+    if (
+      video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+      !video.videoWidth ||
+      !video.videoHeight
+    ) {
       return;
     }
     try {
@@ -959,6 +963,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : null;
   const stableDesktopSurfaceContainedSize = stableDesktopSurfaceGeometry?.renderedBox ?? null;
   const isFullscreenLike = isFullscreen || isFullscreenOverride;
+  const usesViewportFullscreen = isFullscreenLike && !(isFullscreenOverride && onToggleFullscreen);
   const isMobileDesktopStreamSurface = mobileClient && streamType === 'desktop' && !isPreview;
   const shouldUseFullBleedDesktopSurface = fullBleed && streamType === 'desktop' && !isPreview;
   const shouldUseTinyLandscapeStreamLayout = shouldUseTinyLandscapeVisualStreamLayout({
@@ -980,11 +985,18 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   });
   const fullscreenActionRailWidth = floatingRightContent && !mobileClient ? 92 : 0;
   const fullscreenMediaViewportStyle = isFullscreenLike
-    ? {
-        height: '100dvh',
-        minHeight: '100dvh',
-        width: `calc(100dvw - ${fullscreenActionRailWidth}px)`,
-      }
+    ? usesViewportFullscreen
+      ? {
+          height: '100dvh',
+          minHeight: '100dvh',
+          width: `calc(100dvw - ${fullscreenActionRailWidth}px)`,
+        }
+      : {
+          height: '100%',
+          minHeight: '100%',
+          width: `calc(100% - ${fullscreenActionRailWidth}px)`,
+          maxWidth: `calc(100% - ${fullscreenActionRailWidth}px)`,
+        }
     : null;
   const tinyLandscapeContentGeometry = viewportSize
     ? resolveTinyLandscapeContentGeometry(viewportSize, fullscreenActionRailWidth)
@@ -1170,7 +1182,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             data-testid="webrtc-live-stream-action-rail"
             data-aglit-fixed-action-rail="true"
             className={`pointer-events-none z-[70] touch-none max-h-[calc(100%-4.5rem)] ${
-              isFullscreenLike ? 'fixed' : 'absolute'
+              usesViewportFullscreen ? 'fixed' : 'absolute'
             } ${dockPositionClassName}`}
             onPointerDown={stopControlEvent}
             onPointerUp={stopControlEvent}
@@ -1345,17 +1357,29 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       className={`${containerClasses} ${className ?? ''}`}
       style={{
         ...(isFullscreenLike
-          ? {
-              position: 'fixed' as const,
-              inset: 0,
-              height: '100dvh',
-              minHeight: '100dvh',
-              width: '100dvw',
-              maxWidth: '100dvw',
-              background: '#000',
-              borderRadius: 0,
-              zIndex: zIndex ?? 2_147_483_000,
-            }
+          ? usesViewportFullscreen
+            ? {
+                position: 'fixed' as const,
+                inset: 0,
+                height: '100dvh',
+                minHeight: '100dvh',
+                width: '100dvw',
+                maxWidth: '100dvw',
+                background: '#000',
+                borderRadius: 0,
+                zIndex: zIndex ?? 2_147_483_000,
+              }
+            : {
+                position: 'relative' as const,
+                inset: 'auto',
+                height: '100%',
+                minHeight: '100%',
+                width: '100%',
+                maxWidth: '100%',
+                background: '#000',
+                borderRadius: 0,
+                zIndex: zIndex ?? 0,
+              }
           : {}),
         ...(isPreview && !borderless
           ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }

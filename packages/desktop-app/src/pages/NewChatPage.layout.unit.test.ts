@@ -233,7 +233,11 @@ describe('NewChatPage stream and composer layout', () => {
     expect(webRtcPlayerSource).toContain(
       "data-aglit-fixed-action-rail={floatingRightContent ? 'true' : undefined}"
     );
-    expect(webRtcPlayerSource).toContain("isFullscreenLike ? 'fixed' : 'absolute'");
+    expect(webRtcPlayerSource).toContain("usesViewportFullscreen ? 'fixed' : 'absolute'");
+    expect(webRtcPlayerSource).toContain(
+      'const usesViewportFullscreen = isFullscreenLike && !(isFullscreenOverride && onToggleFullscreen)'
+    );
+    expect(webRtcPlayerSource).toContain('width: `calc(100% - ${fullscreenActionRailWidth}px)`');
     expect(webRtcPlayerSource).toContain('data-testid="webrtc-live-stream-expand-button"');
     expect(indexCss).toContain('width: calc(100dvw - 92px) !important');
   });
