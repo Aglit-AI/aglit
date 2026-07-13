@@ -1492,6 +1492,19 @@ describe('Multi-device remote access', () => {
     );
     expect(registerResponse.status).toBe(200);
 
+    const storedRecord = JSON.parse((await tunnelRegistry.get(currentUserId)) ?? '{}') as {
+      devices?: Array<{ deviceId?: string; managedWorkspaces?: unknown[] }>;
+    };
+    expect(
+      storedRecord.devices?.find(item => item.deviceId === '6ff440cb793a8849')?.managedWorkspaces
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          workspaceId: expect.any(String),
+        }),
+      ])
+    );
+
     const response = await app.request(
       '/me/devices',
       {
@@ -1674,6 +1687,38 @@ describe('Multi-device remote access', () => {
         json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.managedWorkspaces
       )
     ).toBe(true);
+  });
+
+  it('returns authorized managed device workspaces when dynamic device KV is unavailable', async () => {
+    currentUserId = 'google_100000000000000000001';
+    currentUserEmail = 'allen@aglit.ai';
+    jest.spyOn(tunnelRegistry, 'get').mockRejectedValue(new Error('user tunnel KV unavailable'));
+    jest
+      .spyOn(scopedRemoteDevicesRegistry, 'get')
+      .mockRejectedValue(new Error('scoped device KV unavailable'));
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      success: boolean;
+      devices: Array<{ deviceId: string; managedWorkspaces?: unknown[] }>;
+    };
+    expect(json.success).toBe(true);
+    expect(json.devices.find(device => device.deviceId === '6274c588cc041450')).toEqual(
+      expect.objectContaining({
+        managedWorkspaces: expect.arrayContaining([
+          expect.objectContaining({ workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d' }),
+        ]),
+      })
+    );
   });
 
   it('migrates legacy single-device record to multi-device format', async () => {

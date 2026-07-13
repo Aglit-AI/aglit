@@ -6,12 +6,12 @@ import { X } from 'lucide-react';
 
 const liquidGlassTextClassName = 'aglit-liquid-glass-text';
 
-export const anchoredDialogTopSectionClassName = 'border-b border-white/[0.06] bg-slate-950/45';
-export const anchoredDialogFooterSectionClassName = 'border-t border-white/[0.06] bg-slate-900/98';
+export const anchoredDialogTopSectionClassName = 'border-b border-white/10 bg-black';
+export const anchoredDialogFooterSectionClassName = 'border-t border-white/10 bg-black';
 export const anchoredDialogSecondaryButtonClassName =
-  'rounded-full border border-slate-600/80 bg-slate-900/70 px-4 py-2 text-[11px] font-medium text-slate-100 transition hover:border-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
+  'rounded-full border border-white/25 bg-black px-4 py-2 text-[11px] font-medium text-white transition hover:border-white/60 disabled:cursor-not-allowed disabled:opacity-50';
 export const anchoredDialogPrimaryButtonClassName =
-  'rounded-full border border-cyan-300/30 bg-gradient-to-r from-cyan-300 via-sky-300 to-blue-300 px-4 py-2 text-[11px] font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.9)] transition hover:from-cyan-200 hover:via-sky-200 hover:to-blue-200 disabled:cursor-not-allowed disabled:opacity-50';
+  'rounded-full border border-white bg-white px-4 py-2 text-[11px] font-semibold text-black shadow-[0_16px_30px_-20px_rgba(255,255,255,0.55)] transition hover:bg-neutral-200 disabled:cursor-not-allowed disabled:opacity-50';
 
 export interface AnchoredDialogAction {
   label: string;
@@ -122,7 +122,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
   return (
     <div
       ref={dialogRef}
-      className={`${widthClassName} overflow-hidden ${compact ? 'rounded-[22px]' : 'rounded-[28px]'} border border-white/[0.06] bg-slate-950/98 shadow-[0_28px_84px_-38px_rgba(0,0,0,0.82)] backdrop-blur-xl ${className ?? ''}`.trim()}
+      className={`${widthClassName} overflow-hidden ${compact ? 'rounded-[22px]' : 'rounded-[28px]'} border border-white/15 bg-black shadow-[0_28px_84px_-38px_rgba(0,0,0,0.9)] backdrop-blur-xl ${className ?? ''}`.trim()}
     >
       {!hideHeader ? (
         <div
@@ -130,7 +130,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
         >
           <button
             type="button"
-            className={`absolute inline-flex items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-slate-500 hover:text-white ${compact ? 'right-2.5 top-2.5 h-7 w-7' : 'right-3 top-3 h-8 w-8'}`}
+            className={`absolute inline-flex items-center justify-center rounded-full border border-white/20 bg-black text-neutral-300 transition hover:border-white/60 hover:text-white ${compact ? 'right-2.5 top-2.5 h-7 w-7' : 'right-3 top-3 h-8 w-8'}`}
             onClick={onClose}
             aria-label={t('dialogs.closeDialog')}
           >
@@ -143,7 +143,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
           </div>
           {description ? (
             <div
-              className={`${liquidGlassTextClassName} mt-1 text-slate-100/90 ${compact ? 'text-[11px] leading-4' : 'text-xs leading-5'}`}
+              className={`${liquidGlassTextClassName} mt-1 text-neutral-200 ${compact ? 'text-[11px] leading-4' : 'text-xs leading-5'}`}
             >
               {description}
             </div>

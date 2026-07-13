@@ -689,6 +689,18 @@ export const shouldKeepConnectedDesktopStaleWebRtcSession = ({
 }): boolean => false;
 
 export const isTransientWebRtcFailure = (error: unknown): boolean => {
+  const errorRecord = error && typeof error === 'object' ? (error as Record<string, unknown>) : null;
+  const body =
+    errorRecord?.body && typeof errorRecord.body === 'object'
+      ? (errorRecord.body as Record<string, unknown>)
+      : null;
+  const code =
+    (typeof errorRecord?.code === 'string' ? errorRecord.code : null) ||
+    (typeof body?.error === 'string' ? body.error : null) ||
+    (typeof body?.code === 'string' ? body.code : null);
+  if (code === 'publisher_not_ready' || code === 'runtime_unavailable') {
+    return true;
+  }
   const message = getWebRtcErrorMessage(error).toLowerCase().trim();
   return (
     message.length === 0 ||
@@ -709,6 +721,8 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
     message.includes('encrypted payload') ||
     message.includes('failed to decrypt') ||
     message.includes('webrtc stream not ready') ||
+    message.includes('no healthy runtime generation is available') ||
+    message.includes('no ready publisher exists') ||
     isStaleWebRtcSessionFailure(error) ||
     message.includes('load failed') ||
     message.includes('failed to fetch') ||
@@ -726,6 +740,18 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
 export const isUsablePeerConnection = (
   peer: RTCPeerConnection | null | undefined
 ): peer is RTCPeerConnection => peer != null && peer.signalingState !== 'closed';
+
+export const shouldImmediatelyReconnectTerminalWebRtcPeer = ({
+  connectionState,
+  iceConnectionState,
+}: {
+  connectionState: RTCPeerConnectionState;
+  iceConnectionState: RTCIceConnectionState;
+}): boolean =>
+  connectionState === 'failed' ||
+  connectionState === 'closed' ||
+  iceConnectionState === 'failed' ||
+  iceConnectionState === 'closed';
 
 export type WebRtcInputTarget = {
   streamType: 'desktop' | 'app' | 'browser';

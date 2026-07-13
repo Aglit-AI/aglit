@@ -186,7 +186,9 @@ function dispatchRemoteSessionAuthRequired(source: string, reason: string): void
   );
 }
 
-function requestMobileRemoteSessionMaterial(expectedDeviceId = getCurrentRemoteDeviceId()): Promise<void> {
+function requestMobileRemoteSessionMaterial(
+  expectedDeviceId = getCurrentRemoteDeviceId()
+): Promise<void> {
   if (!isMobileRemoteEmbedContext() || typeof window === 'undefined') {
     return Promise.resolve();
   }
@@ -814,6 +816,14 @@ const detectContext = (): ChatContext => {
 
   const runtime = getRemoteRuntime();
   if (runtime.enabled) {
+    return 'remote';
+  }
+
+  // Canonical route scope can hydrate before the runtime/bootstrap flags.
+  // Treat a fully scoped device route as remote during that window so typed runtime
+  // endpoints never fall through to the browser's public `/api` namespace.
+  const remoteScope = useRemoteScopeStore.getState();
+  if (remoteScope.deviceId?.trim() && remoteScope.workspaceId?.trim()) {
     return 'remote';
   }
 
@@ -2982,6 +2992,7 @@ export class RuntimeAPI {
       throw new Error('Agent ID is required');
     }
     const path = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE, {
+      agentId: targetAgentId,
       sessionId,
     });
 
@@ -3001,10 +3012,7 @@ export class RuntimeAPI {
       return await makeRequest<Record<string, any>>(
         this.context,
         'GET',
-        appendWorkspaceIdIfProvided(
-          appendQueryParamIfMissing(path, 'agentId', targetAgentId),
-          targetWorkspaceId
-        ),
+        appendWorkspaceIdIfProvided(path, targetWorkspaceId),
         undefined,
         {
           sessionId,

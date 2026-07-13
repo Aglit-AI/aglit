@@ -19,6 +19,7 @@ import {
   summarizeWebRtcSelectedCandidatePairs,
   waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
+import { publishWebRtcQualityDebugState } from './live-stream/webRtcQualityDebugState';
 import {
   REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
   isDefaultSelfViewerSessionId,
@@ -1477,6 +1478,8 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
   let outboundVideo: any | null = null;
   let selectedCandidatePair: any | null = null;
   let outboundVideoCodec: any | null = null;
+  let localCandidate: any | null = null;
+  let remoteCandidate: any | null = null;
 
   stats.forEach(report => {
     const next = report as any;
@@ -1493,6 +1496,10 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
   });
   if (outboundVideo?.codecId) {
     outboundVideoCodec = stats.get(outboundVideo.codecId) ?? null;
+  }
+  if (selectedCandidatePair) {
+    localCandidate = stats.get(selectedCandidatePair.localCandidateId) ?? null;
+    remoteCandidate = stats.get(selectedCandidatePair.remoteCandidateId) ?? null;
   }
 
   const now = Date.now();
@@ -1601,6 +1608,8 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
       frameHeight: encodedFrameHeight,
       framesEncoded: sample.framesEncoded,
       framesSent: sample.framesSent,
+      bytesSent: sample.bytesSent,
+      packetsSent: getFiniteNumber(outboundVideo?.packetsSent),
       framesPerSecond: getFiniteNumber(outboundVideo?.framesPerSecond),
       bitrateKbps,
       encodedFps,
@@ -1629,12 +1638,15 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
           availableOutgoingBitrate: getFiniteNumber(selectedCandidatePair.availableOutgoingBitrate),
           bytesSent: getFiniteNumber(selectedCandidatePair.bytesSent),
           bytesReceived: getFiniteNumber(selectedCandidatePair.bytesReceived),
-          localCandidateId: selectedCandidatePair.localCandidateId,
-          remoteCandidateId: selectedCandidatePair.remoteCandidateId,
+          localCandidateType: localCandidate?.candidateType,
+          localProtocol: localCandidate?.protocol,
+          remoteCandidateType: remoteCandidate?.candidateType,
+          remoteProtocol: remoteCandidate?.protocol,
         }
       : null,
   };
   connection.lastHostQualityPayload = qualityPayload;
+  publishWebRtcQualityDebugState('host', qualityPayload);
 
   if (captureLooksStalled) {
     connection.stalledCaptureSampleCount += 1;
@@ -2088,6 +2100,16 @@ export function RemoteDesktopWebRtcHostProvider({
 
   useEffect(() => {
     if (!canRunLocalWebRtcHost()) {
+      return;
+    }
+
+    // Do not hold an always-on ScreenCaptureKit stream. On memory-constrained
+    // managed Macs this competes with an actual viewer capture (and with a
+    // side-by-side dev runtime), and desktopCapturer.getSources can become an
+    // uninterruptible macOS wait that wedges the whole runtime. Viewer-driven
+    // acquisition below already creates and shares the capture on demand.
+    // Keep the old warm path available only for explicit capture debugging.
+    if (import.meta.env.VITE_ENABLE_WARM_DESKTOP_CAPTURE !== '1') {
       return;
     }
 

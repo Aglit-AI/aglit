@@ -1009,8 +1009,14 @@ export function useWorkspace(options?: {
     if (loading || !hasLoadedReferences) {
       return;
     }
+    // A scoped route is authoritative for this render. Mirroring it into the
+    // global preference store can oscillate between the routed workspace and
+    // `default` while auth/reference hydration is recovering.
+    if (routedReferenceId) {
+      return;
+    }
     const hasSelectedWorkspace = workspaces.some(workspace => workspace.id === selectedWorkspaceId);
-    if (!hasSelectedWorkspace || (routedReferenceId && selectionMode === 'auto')) {
+    if (!hasSelectedWorkspace) {
       if (selectedWorkspaceId === preferredWorkspaceId && selectionMode === 'auto') {
         return;
       }

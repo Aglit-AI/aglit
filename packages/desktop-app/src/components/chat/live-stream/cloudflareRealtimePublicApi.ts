@@ -216,12 +216,17 @@ export const createCloudflareRealtimeViewerBindings = (
       headers: getRemotePublicApiAuthHeaders(),
     });
     const payload = (await response.json().catch(() => ({}))) as {
+      error?: string;
       message?: string;
       publisherSessionId?: string;
       videoTrackName?: string;
     };
     if (!response.ok || !payload.publisherSessionId || !payload.videoTrackName) {
-      throw new Error(payload.message || 'No ready publisher exists for this stream.');
+      const error = new Error(payload.message || 'Cloudflare Realtime publisher is unavailable.');
+      if (payload.error) {
+        (error as Error & { code?: string }).code = payload.error;
+      }
+      throw error;
     }
     return {
       publisherSessionId: payload.publisherSessionId,

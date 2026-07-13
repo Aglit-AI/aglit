@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
 } from 'react';
 
@@ -104,17 +105,30 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
   const [email, setEmail] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
   const verificationCodeInputId = useId();
+  const onDialogShownRef = useRef(onDialogShown);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    onDialogShownRef.current = onDialogShown;
+  }, [onDialogShown]);
 
   useEffect(() => {
     if (isOpen) {
-      onDialogShown?.();
+      if (!wasOpenRef.current) {
+        onDialogShownRef.current?.();
+      }
+      wasOpenRef.current = true;
       return;
     }
+    if (!wasOpenRef.current) {
+      return;
+    }
+    wasOpenRef.current = false;
     setCodeSent(false);
     setVerificationCode('');
     setEmail('');
     setError(null);
-  }, [isOpen, onDialogShown]);
+  }, [isOpen]);
 
   const requestCode = useCallback(
     async (rawEmail: string): Promise<EmailLoginDialogRequestCodeResult> => {

@@ -42,6 +42,7 @@ import {
   isStaleWebRtcSessionFailure,
   isTransientWebRtcFailure,
   isUsablePeerConnection,
+  shouldImmediatelyReconnectTerminalWebRtcPeer,
   isWorkspaceRemoteChat,
   normalizeWebRtcIceServers,
   summarizeWebRtcIceCandidate,
@@ -55,6 +56,7 @@ import {
   type WebRtcHostCursorMessage,
 } from './webRtcLiveStreamShared';
 import { getContainedMediaContentRect } from './mediaContentRect';
+import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
 
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
 const MOBILE_WEBRTC_CREATE_SESSION_TIMEOUT_MS = 60_000;
@@ -74,6 +76,7 @@ const WEBRTC_FOCUS_RETRY_COOLDOWN_MS = 1_000;
 const WEBRTC_ACTIVE_RECONNECT_INTERVAL_MS = 10_000;
 const WEBRTC_RECONNECT_REQUEST_COOLDOWN_MS = 30_000;
 const WEBRTC_TRANSIENT_STARTUP_RETRY_MS = 12_000;
+const WEBRTC_TRANSIENT_STARTUP_RETRY_MIN_MS = 1_500;
 const WEBRTC_STALE_CONNECTING_RESTART_GRACE_MS = 25_000;
 const MOBILE_WEBRTC_STALE_CONNECTING_RESTART_GRACE_MS = 45_000;
 const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 20_000;
@@ -604,6 +607,7 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcStartTimerRef = useRef<number | null>(null);
   const viewerTargetKeyRef = useRef<string | null>(null);
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
+  const transientStartupFailureCountRef = useRef(0);
   const webRtcStaleSessionStoppedRef = useRef(false);
   const viewerMicrophoneStreamRef = useRef<MediaStream | null>(null);
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
@@ -1126,6 +1130,7 @@ export const useWebRtcLiveStreamViewer = ({
               webRtcConnectTimeoutRef.current = null;
             }
             webRtcStartingRef.current = false;
+            transientStartupFailureCountRef.current = 0;
             webRtcConnectedRef.current = true;
             setWebRtcConnected(true);
             setWebRtcBootstrapping(false);
@@ -1295,6 +1300,7 @@ export const useWebRtcLiveStreamViewer = ({
           webRtcConnectTimeoutRef.current = null;
         }
         webRtcStartingRef.current = false;
+        transientStartupFailureCountRef.current = 0;
         webRtcConnectedRef.current = true;
         setWebRtcConnected(true);
         setWebRtcBootstrapping(false);
@@ -1313,6 +1319,7 @@ export const useWebRtcLiveStreamViewer = ({
           webRtcConnectTimeoutRef.current = null;
         }
         webRtcStartingRef.current = false;
+        transientStartupFailureCountRef.current = 0;
         webRtcConnectedRef.current = true;
         setWebRtcConnected(true);
         setWebRtcBootstrapping(false);
@@ -1727,13 +1734,23 @@ export const useWebRtcLiveStreamViewer = ({
           iceConnectionState: peer.iceConnectionState,
         });
         if (
-          peer.connectionState === 'failed' ||
-          peer.connectionState === 'closed' ||
-          peer.iceConnectionState === 'failed'
+          shouldImmediatelyReconnectTerminalWebRtcPeer({
+            connectionState: peer.connectionState,
+            iceConnectionState: peer.iceConnectionState,
+          })
         ) {
           webRtcStartingRef.current = false;
           setWebRtcBootstrapping(false);
-          stopWebRtcViewer({ reason: 'peer-connection-failed' });
+          stopWebRtcViewer({
+            reason: 'peer-connection-failed',
+            terminateRemoteSession: true,
+            preserveRemoteStream: true,
+          });
+          requestRateLimitedWebRtcReconnect('terminal-peer-state', {
+            bootstrapping: true,
+            clearUnavailable: true,
+            ignoreCooldown: true,
+          });
         }
       };
 
@@ -2368,10 +2385,24 @@ export const useWebRtcLiveStreamViewer = ({
         if (webRtcStartupRetryTimerRef.current != null) {
           window.clearTimeout(webRtcStartupRetryTimerRef.current);
         }
+        transientStartupFailureCountRef.current += 1;
+        const retryDelayMs = Math.min(
+          WEBRTC_TRANSIENT_STARTUP_RETRY_MS,
+          WEBRTC_TRANSIENT_STARTUP_RETRY_MIN_MS *
+            2 ** Math.min(transientStartupFailureCountRef.current - 1, 3)
+        );
+        recordViewerDebugStep('startup-transient-retry-scheduled', {
+          retryDelayMs,
+          failureCount: transientStartupFailureCountRef.current,
+        });
         webRtcStartupRetryTimerRef.current = window.setTimeout(() => {
           webRtcStartupRetryTimerRef.current = null;
-          requestWebRtcRetryForStream(webRtcStateKey);
-        }, WEBRTC_TRANSIENT_STARTUP_RETRY_MS);
+          requestRateLimitedWebRtcReconnect('startup-transient-failure', {
+            bootstrapping: true,
+            clearUnavailable: true,
+            ignoreCooldown: true,
+          });
+        }, retryDelayMs);
         return;
       }
       setWebRtcUnavailableMessage(
@@ -2416,6 +2447,7 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcSessionIdRef,
     webRtcSinceRef,
     recordViewerDebugStep,
+    requestRateLimitedWebRtcReconnect,
     webRtcStartingRef,
     webRtcStateKey,
     windowId,
@@ -2895,6 +2927,8 @@ export const useWebRtcLiveStreamViewer = ({
       let inboundVideo: any | null = null;
       let selectedCandidatePair: any | null = null;
       let inboundVideoCodec: any | null = null;
+      let localCandidate: any | null = null;
+      let remoteCandidate: any | null = null;
       stats.forEach(report => {
         const next = report as any;
         if (next.type === 'inbound-rtp' && (next.kind === 'video' || next.mediaType === 'video')) {
@@ -2910,6 +2944,10 @@ export const useWebRtcLiveStreamViewer = ({
       });
       if (inboundVideo?.codecId) {
         inboundVideoCodec = stats.get(inboundVideo.codecId) ?? null;
+      }
+      if (selectedCandidatePair) {
+        localCandidate = stats.get(selectedCandidatePair.localCandidateId) ?? null;
+        remoteCandidate = stats.get(selectedCandidatePair.remoteCandidateId) ?? null;
       }
 
       const now = Date.now();
@@ -2982,6 +3020,9 @@ export const useWebRtcLiveStreamViewer = ({
           droppedFps,
           avgQp,
           jitter: getFiniteNumber(inboundVideo?.jitter),
+          packetsLost: getFiniteNumber(inboundVideo?.packetsLost),
+          packetsReceived: getFiniteNumber(inboundVideo?.packetsReceived),
+          bytesReceived: sample.bytesReceived,
           decoderImplementation: inboundVideo?.decoderImplementation,
           codec: inboundVideoCodec
             ? {
@@ -3013,9 +3054,14 @@ export const useWebRtcLiveStreamViewer = ({
               ),
               bytesReceived: getFiniteNumber(selectedCandidatePair.bytesReceived),
               bytesSent: getFiniteNumber(selectedCandidatePair.bytesSent),
+              localCandidateType: localCandidate?.candidateType,
+              localProtocol: localCandidate?.protocol,
+              remoteCandidateType: remoteCandidate?.candidateType,
+              remoteProtocol: remoteCandidate?.protocol,
             }
           : null,
       };
+      publishWebRtcQualityDebugState('viewer', qualityPayload);
       const qualityLooksPoor =
         (bitrateKbps !== undefined && bitrateKbps < 2_500) ||
         (avgQp !== undefined && avgQp >= 38) ||

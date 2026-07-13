@@ -4,6 +4,8 @@ let mockRemoteSessionToken: string | null = 'initial-token';
 let mockRemoteSessionId: string | null = 'initial-session';
 let mockAesKeyBase64: string | null = 'aes-initial';
 let mockAuthBootstrapCount = 0;
+let mockRemoteRuntimeEnabled = true;
+let mockRemoteScopeDeviceId: string | null = 'device-test';
 
 const mockSecurity = {
   authenticateAndCommitBootstrap: jest.fn(async (options: any) => {
@@ -129,7 +131,7 @@ jest.mock('../config/api', () => ({
 
 jest.mock('../config/remote-runtime', () => ({
   getRemoteRuntime: jest.fn(() => ({
-    enabled: true,
+    enabled: mockRemoteRuntimeEnabled,
     workspaceId: 'workspace-test',
     apiBasePath: '/remote-access/api',
     authReady: true,
@@ -145,6 +147,7 @@ jest.mock('../stores/remoteScopeStore', () => ({
   useRemoteScopeStore: {
     getState: () => ({
       activeContext: { workspaceId: 'workspace-test', resolvedAgentId: 'agent-test' },
+      deviceId: mockRemoteScopeDeviceId,
       workspaceId: 'workspace-test',
     }),
   },
@@ -172,7 +175,7 @@ import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { clearRemoteSessionId, clearRemoteSessionToken } from '../config/api';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
-import { RuntimeAPI } from './runtime-api';
+import { RuntimeAPI, detectContext } from './runtime-api';
 
 const createMockResponse = (status: number, body: unknown) =>
   ({
@@ -195,6 +198,8 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     mockRemoteSessionId = 'initial-session';
     mockAesKeyBase64 = 'aes-initial';
     mockAuthBootstrapCount = 0;
+    mockRemoteRuntimeEnabled = true;
+    mockRemoteScopeDeviceId = 'device-test';
     (detectMobileEmbed as jest.Mock).mockReturnValue(false);
     (hasMobileRemoteAuthMaterial as jest.Mock).mockReturnValue(false);
     delete (window as Window & { ReactNativeWebView?: unknown }).ReactNativeWebView;
@@ -203,6 +208,13 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       '',
       '/devices/device-test/workspaces/workspace-test/chats/session-test'
     );
+  });
+
+  it('keeps scoped remote routes on the remote API while runtime bootstrap is hydrating', () => {
+    mockRemoteRuntimeEnabled = false;
+    window.history.replaceState({}, '', '/');
+
+    expect(detectContext()).toBe('remote');
   });
 
   it('encrypts empty mutating typed requests so DELETE cleanup satisfies remote E2E enforcement', async () => {

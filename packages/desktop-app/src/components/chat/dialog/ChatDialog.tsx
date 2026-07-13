@@ -547,7 +547,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     containerClassName = '',
     onSessionIdChange,
     hideHeader = false,
-    showInlineSessionTitle = false,
     sessionId: routeSessionId = null,
     initialSession = null,
     onChatDeleted,
@@ -859,6 +858,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
   const followUpReceivedAtRef = useRef<Record<string, number>>({});
   const lastProviderErrorSignatureRef = useRef<Record<string, string>>({});
+  const compareTextChatFillerPhrases = useCallback(
+    (current: string | null | undefined, marker: string | null | undefined) =>
+      areEquivalentTextChatFillerPhrases(current ?? '', marker ?? ''),
+    []
+  );
   const viewState = useChatDialogViewState({
     autoLaunch: props.autoLaunch ?? false,
     initialMessage: props.initialMessage ?? '',
@@ -868,8 +872,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionContext: props.sessionContext ?? null,
     agentId,
     autoApproveToolsOverride: autoApproveTools,
-    areEquivalentTextChatFillerPhrases: (current, marker) =>
-      areEquivalentTextChatFillerPhrases(current ?? '', marker ?? ''),
+    areEquivalentTextChatFillerPhrases: compareTextChatFillerPhrases,
   });
   const {
     message,
@@ -3312,7 +3315,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : '',
     [displaySessionTitle]
   );
-  const shouldShowInlineSessionTitle = showInlineSessionTitle && sessionTitle.length > 0;
 
   useEffect(() => {
     if (waveSignal === 0) {
@@ -6653,13 +6655,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             useUniversalWindowedSizing ? 'px-1 pt-1 pb-1' : 'px-1 pt-3 pb-3 sm:px-3 sm:pb-3'
           }`}
         >
-          {shouldShowInlineSessionTitle ? (
-            <div className="flex-none px-3 pb-2 pt-1 sm:px-1">
-              <div className="truncate text-[11px] font-medium uppercase tracking-[0.18em] text-neutral-500">
-                {sessionTitle}
-              </div>
-            </div>
-          ) : null}
           <div
             className={`flex flex-1 min-h-0 flex-col ${
               useUniversalWindowedSizing ? 'gap-0' : 'gap-3'

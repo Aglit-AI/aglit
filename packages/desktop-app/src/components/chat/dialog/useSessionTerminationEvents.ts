@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
 import { fetchSuggestedPhrases } from '../../../hooks/useAgents';
 import { useAgentStore } from '../../../stores/agentStore';
-import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { isDesktopStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import {
@@ -496,6 +496,12 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
         if (existingStreams) {
           Object.values(existingStreams).forEach(entry => {
             if (!entry) {
+              return;
+            }
+            // The desktop stream is a device surface, not provider-process
+            // output. Finishing/stopping a chat turn must never tear it down or
+            // replace its last frame with a black/ended surface.
+            if (isDesktopStream(entry)) {
               return;
             }
             const nextStatus = entry.status === 'error' ? 'error' : 'ended';

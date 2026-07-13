@@ -2007,7 +2007,7 @@ function MarketingHomePage() {
     }
 
     try {
-      const eligibility = await webPublicApiClient.invoke('/me/demo-eligibility', {});
+      const eligibility = await webPublicApiClient.invoke('/users/me/demo-eligibility', {});
       if ('eligible' in eligibility && eligibility.eligible === false) {
         setDemoEmail(user?.email ?? '');
         setDemoModalMode('ineligible');
@@ -2018,16 +2018,31 @@ function MarketingHomePage() {
       }
     } catch (error) {
       console.error('Console eligibility check failed:', error);
-      setDemoEmail(user?.email ?? '');
-      setDemoModalMode('ineligible');
-      setDemoRequestError(null);
-      setDemoRequestSuccess(null);
-      setIsDemoModalOpen(true);
+      // A failed authenticated request is not evidence that the user's company is
+      // ineligible. Most commonly this means the public session cookie expired or
+      // was not restored. Keep auth failures distinct from the explicit
+      // `eligible: false` response so approved users are never shown a false
+      // whitelist rejection.
+      setIsDemoModalOpen(false);
+      setIsLoginDialogOpen(true);
+      setIsLoginDialogEmailMode(false);
+      setLoginAuthProvider(null);
+      if (isPublicApiClientError(error) && error.status === 401) {
+        // The public session is authoritative. Clear any restored/stale client auth
+        // immediately so the marketing shell cannot continue presenting Console
+        // access after the cookie has expired or disappeared.
+        void signOut();
+      }
+      setLoginAuthError(
+        isPublicApiClientError(error) && error.status === 401
+          ? 'Your session expired. Sign in again to open the Console.'
+          : 'We could not verify Console access. Please retry or sign in again.'
+      );
       return;
     }
 
     window.location.assign(getAppEntryUrl());
-  }, [isAuthenticated, openMarketingLoginDialog, user]);
+  }, [isAuthenticated, openMarketingLoginDialog, signOut, user]);
 
   const openHireEmployeeFlow = useCallback(() => {
     trackEvent('hire_employee_click', {

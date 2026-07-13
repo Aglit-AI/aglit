@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 
@@ -13,7 +14,6 @@ import '@fontsource/sora/600.css';
 import '@fontsource/sora/700.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-import App from './App';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
 import {
@@ -28,6 +28,12 @@ import i18n from './i18n';
 import './index.css';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { useThemeStore } from './stores/themeStore';
+
+// Keep the isolated WebRTC host genuinely lightweight. A static App import
+// makes Vite transform the entire desktop UI graph in the hidden host renderer
+// even though that branch never renders App, which can get the host killed
+// before it answers a viewer offer on constrained managed VMs.
+const App = lazy(() => import('./App'));
 
 if (typeof window !== 'undefined') {
   (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'main';
@@ -233,11 +239,15 @@ root.render(
         </Routes>
       </BrowserRouter>
     ) : isRemotePageMode ? (
-      <App remoteScoped />
+      <Suspense fallback={null}>
+        <App remoteScoped />
+      </Suspense>
     ) : (
       <>
         <WakeWordSummonListener />
-        <App initialView={resolveInitialLocalView(effectiveStartupPathname)} />
+        <Suspense fallback={null}>
+          <App initialView={resolveInitialLocalView(effectiveStartupPathname)} />
+        </Suspense>
       </>
     )}
     {/* Temporarily disabled ReactQueryDevtools to prevent forced display */}

@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PublicApiUserResponse } from '@aglit-ai/public-api-client';
-import {
-  getLocalOAuthCallbackOrigin,
-  isLoopbackHostname,
-} from '@aglit-ai/types';
+import { getLocalOAuthCallbackOrigin, isLoopbackHostname } from '@aglit-ai/types';
 import { clearAglitCookies } from '../utils/fetchWithAuth';
 import { clearRemoteSession } from '../utils/remoteSessionApi';
 import { clearAllSigningKeys } from '../utils/requestSigning';
@@ -65,9 +62,7 @@ export const getAppProtocolScheme = (): string => {
   }
 
   const { hostname } = window.location;
-  return isLocalWebAppHost(hostname) || isLoopbackHostname(hostname)
-    ? 'aglit-ai-dev'
-    : 'aglit-ai';
+  return isLocalWebAppHost(hostname) || isLoopbackHostname(hostname) ? 'aglit-ai-dev' : 'aglit-ai';
 };
 
 export const getAppProtocolPrefix = (): string => `${getAppProtocolScheme()}://`;
@@ -247,7 +242,10 @@ export const redirectToLogin = () => {
   if (isLocalWebAppHost(hostname)) {
     const currentUrl = new URL(`${pathname}${search}${hash}`, origin);
     const currentParams = currentUrl.searchParams;
-    if (currentParams.get('login') === '1') {
+    // A 401 from any of the login page's own bootstrap requests must not wrap the
+    // current login URL in another redirectTo value. Checking redirectTo as well
+    // makes the guard recover old/corrupted local URLs whose login flag was nested.
+    if (currentParams.get('login') === '1' || currentParams.has('redirectTo')) {
       return;
     }
     const loginUrl = new URL('/', origin);

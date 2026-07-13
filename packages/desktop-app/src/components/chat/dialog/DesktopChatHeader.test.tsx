@@ -1,5 +1,4 @@
 import type { ReactElement } from 'react';
-
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react';
 
@@ -256,7 +255,7 @@ describe('DesktopChatHeader', () => {
     );
 
     const header = host.querySelector('header[data-chat-dialog-header="true"]');
-    expect(header?.className).toContain('pt-[calc(env(safe-area-inset-top)+0.5rem)]');
+    expect(header?.className).toContain('pt-[calc(env(safe-area-inset-top)+0.75rem)]');
     expect(header?.className).toContain('pl-[max(env(safe-area-inset-left),0.5rem)]');
     expect(header?.className).toContain('pr-[max(env(safe-area-inset-right),0.5rem)]');
 

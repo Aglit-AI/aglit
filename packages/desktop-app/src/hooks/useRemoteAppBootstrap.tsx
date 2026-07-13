@@ -74,6 +74,7 @@ import {
   authenticateRemoteSurface,
   checkRemoteSurfaceAuth,
 } from '../utils/remoteSurfaceAuthApi';
+import { shouldRetryRemoteAuthCheckWithoutSession } from '../utils/remoteSurfaceAuthPayload';
 
 const clearStaleRemoteWorkspaceSessionState = (
   options: { clearPublicAuth?: boolean } = {}
@@ -124,13 +125,6 @@ const resolveCurrentRemoteRouteTarget = (fallback: {
   }
 
   return fallback;
-};
-
-const shouldRetryRemoteAuthCheckWithoutSession = (payload: any): boolean => {
-  const message =
-    typeof payload?.message === 'string' ? payload.message.trim().toLowerCase() : null;
-  const reason = typeof payload?.reason === 'string' ? payload.reason.trim().toLowerCase() : null;
-  return message === 'authentication required' || reason === 'invalid_session';
 };
 
 const isMissingPublicAuthenticationError = (error: unknown): boolean => {
@@ -2026,6 +2020,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
       await refreshRemoteUserDeviceNames().catch(() => undefined);
+      // Localhost uses the same deny-by-default user authorization as prod.
+      // A fresh local domain has no public session cookie yet, so surface the
+      // normal login flow instead of presenting missing workspaces as truth.
+      if (rootPublicDevicesAuthMissingRef.current || canPromptForRemoteLogin) {
+        showUnauthenticatedRemoteLogin();
+        return;
+      }
       setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
@@ -2362,16 +2363,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
           setAuthenticatedAccountLabel(accountState.label);
           setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
-          setError(null);
-          setShowLoginDialog(false);
-          setShowTwoFactorPage(false);
-          setIsAuthenticated(true);
-          setRemoteRuntimeAuthReady(false);
-          lastAuthenticatedScopeRef.current = {
-            workspaceId: resolvedWorkspaceId || workspaceReferenceId || null,
-            deviceId: payloadDeviceId || effectiveDeviceId || null,
-          };
-          return;
+          // A scoped fallback proves the user may enter the workspace, but it is
+          // not authentication state or a usable runtime session by itself.
+          // Continue into the single fresh key/session binding below and commit
+          // isAuthenticated + remoteRuntimeAuthReady together only after it succeeds.
         }
         let bootstrap: PublicApiSecurityBootstrapResult | null = null;
         if (

@@ -2831,24 +2831,26 @@ function AppShell({
         }`}
         style={appShellStyle}
       >
-        {/* Subtle ambient background - blends with sidebar */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div
-            className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full blur-[125px]"
-            style={{ background: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.1)' }}
-          ></div>
-          <div
-            className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full blur-[160px]"
-            style={{ background: 'rgb(var(--aglit-theme-secondary-rgb, 37 99 235) / 0.1)' }}
-          ></div>
-          <div
-            className="absolute inset-0 bg-[size:100px_100px] opacity-30 [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]"
-            style={{
-              backgroundImage:
-                'linear-gradient(rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08) 1px, transparent 1px)',
-            }}
-          ></div>
-        </div>
+        {/* The legacy app-shell glow must not bleed through the inset chat/task surfaces. */}
+        {!isMockChatSurface ? (
+          <div className="absolute inset-0 overflow-hidden pointer-events-none">
+            <div
+              className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full blur-[125px]"
+              style={{ background: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.1)' }}
+            ></div>
+            <div
+              className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full blur-[160px]"
+              style={{ background: 'rgb(var(--aglit-theme-secondary-rgb, 37 99 235) / 0.1)' }}
+            ></div>
+            <div
+              className="absolute inset-0 bg-[size:100px_100px] opacity-30 [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]"
+              style={{
+                backgroundImage:
+                  'linear-gradient(rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08) 1px, transparent 1px)',
+              }}
+            ></div>
+          </div>
+        ) : null}
 
         <div
           className={`relative z-10 flex h-full w-full ${
@@ -2875,33 +2877,37 @@ function AppShell({
 
           <main className="relative flex-1">
             <div className="relative flex h-full w-full">
-              {/* Outer glow */}
-              <div className="pointer-events-none absolute -inset-8">
-                <div
-                  className="absolute inset-0 rounded-[48px] opacity-70 blur-[110px]"
-                  style={{
-                    background:
-                      'radial-gradient(circle at 18% 18%, rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.34), transparent 60%)',
-                  }}
-                />
-                <div
-                  className="absolute inset-0 rounded-[52px] opacity-70 blur-[120px]"
-                  style={{
-                    background:
-                      'radial-gradient(circle at 80% 25%, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28), transparent 62%)',
-                  }}
-                />
-              </div>
+              {/* Keep app-shell decoration out of the remote chat/task canvas. */}
+              {!isMockChatSurface ? (
+                <div className="pointer-events-none absolute -inset-8">
+                  <div
+                    className="absolute inset-0 rounded-[48px] opacity-70 blur-[110px]"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 18% 18%, rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.34), transparent 60%)',
+                    }}
+                  />
+                  <div
+                    className="absolute inset-0 rounded-[52px] opacity-70 blur-[120px]"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 80% 25%, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28), transparent 62%)',
+                    }}
+                  />
+                </div>
+              ) : null}
 
               {/* Glass shell */}
               <div className="relative h-full w-full">
-                <div
-                  className={`${isMobileEmbeddedRemote ? 'absolute inset-0 opacity-95 blur-xl' : 'absolute inset-0 rounded-[32px] opacity-95 blur-xl'}`}
-                  style={{
-                    background:
-                      'linear-gradient(135deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.35), rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.22), rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28))',
-                  }}
-                ></div>
+                {!isMockChatSurface ? (
+                  <div
+                    className={`${isMobileEmbeddedRemote ? 'absolute inset-0 opacity-95 blur-xl' : 'absolute inset-0 rounded-[32px] opacity-95 blur-xl'}`}
+                    style={{
+                      background:
+                        'linear-gradient(135deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.35), rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.22), rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28))',
+                    }}
+                  ></div>
+                ) : null}
                 <div
                   className={`relative flex h-full w-full flex-col overflow-hidden text-slate-900 dark:text-slate-100 ${
                     isMockChatSurface
@@ -2911,13 +2917,15 @@ function AppShell({
                         : 'rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80'
                   }`}
                 >
-                  <div
-                    className="pointer-events-none absolute inset-0 opacity-75"
-                    style={{
-                      background:
-                        'radial-gradient(circle at top left, rgb(var(--aglit-theme-primary-rgb, 147 197 253) / 0.22), transparent 65%)',
-                    }}
-                  ></div>
+                  {!isMockChatSurface ? (
+                    <div
+                      className="pointer-events-none absolute inset-0 opacity-75"
+                      style={{
+                        background:
+                          'radial-gradient(circle at top left, rgb(var(--aglit-theme-primary-rgb, 147 197 253) / 0.22), transparent 65%)',
+                      }}
+                    ></div>
+                  ) : null}
 
                   {/* macOS traffic light safe area with hover zone */}
                   {!remoteScoped ? (

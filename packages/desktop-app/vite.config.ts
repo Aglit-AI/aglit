@@ -31,6 +31,14 @@ const isDisabledFlag = (value: string | undefined): boolean => {
   );
 };
 
+const isEnabledFlag = (value: string | undefined): boolean => {
+  return ['1', 'true', 'yes', 'on'].includes(
+    String(value || '')
+      .trim()
+      .toLowerCase()
+  );
+};
+
 const localToolExecutePathPattern =
   /^\/api\/agents\/[^/]+(?:\/(?:v[^/]+|latest))?\/tools\/execute$/;
 
@@ -144,7 +152,10 @@ export default defineConfig(async ({ mode, command }) => {
   );
   const reportCompressedSize = !isDisabledFlag(env.AGLIT_VITE_REPORT_COMPRESSED_SIZE);
   const minifyBuild = mode === 'production' && !isDisabledFlag(env.AGLIT_VITE_MINIFY);
-  const forceOptimizeDeps = !isDisabledFlag(env.AGLIT_VITE_FORCE_OPTIMIZE_DEPS);
+  // Reuse Vite's dependency cache by default. Forcing optimization on every
+  // launch is especially expensive in the managed VM and should be an
+  // explicit recovery/debug action only.
+  const forceOptimizeDeps = isEnabledFlag(env.AGLIT_VITE_FORCE_OPTIMIZE_DEPS);
   const enableChecker = !isDisabledFlag(env.AGLIT_VITE_ENABLE_CHECKER);
 
   console.log(`📦 Vite config (mode: ${mode}):`);
@@ -385,7 +396,12 @@ export default defineConfig(async ({ mode, command }) => {
       reportCompressedSize,
       chunkSizeWarningLimit: 1000,
     },
-    base: '/',
+    // Keep chunk-to-chunk and chunk-to-asset URLs relative to the serving
+    // script. The desktop bundle is served both at `/` locally and beneath
+    // `/remote-access/` through the public device proxy; an absolute `/`
+    // base makes Vite's dynamic CSS preload helper request `/assets/...`
+    // from app.aglit.ai instead of `/remote-access/assets/...`.
+    base: './',
     resolve: {
       // Prefer TypeScript source files over compiled JS for workspace packages
       extensions: ['.mts', '.ts', '.tsx', '.mjs', '.js', '.jsx', '.json'],

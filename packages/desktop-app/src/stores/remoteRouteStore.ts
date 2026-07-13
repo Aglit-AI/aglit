@@ -138,7 +138,18 @@ const normalizeWorkspaceId = (value: unknown): string | null => {
   return normalized;
 };
 
-const normalizeRemoteRouteState = (nextState: RemoteRouteSnapshot): RemoteRouteSnapshot => {
+export const normalizeRemoteRouteState = (nextState: RemoteRouteSnapshot): RemoteRouteSnapshot => {
+  // A concrete chat view is only valid with a durable session id. During runtime
+  // generation recovery bootstrap can briefly rehydrate `/chats` without one;
+  // normalize that transient state back to new-chat so the active stream/retry
+  // surface remains mounted instead of swapping to an impossible chat route.
+  if (nextState.view === 'chat' && !trimString(nextState.sessionId)) {
+    return {
+      ...nextState,
+      view: 'new-chat',
+      sessionId: null,
+    };
+  }
   if (
     nextState.deviceId &&
     !nextState.workspaceId &&

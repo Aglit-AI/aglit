@@ -16,7 +16,7 @@ export interface SuccessPageOptions {
 }
 
 export const AGLIT_EMAIL_BLUE_LOGO_URL =
-  'https://app.aglit.ai/remote-access/assets/company-assets/aglit/company-logo.png';
+  'https://app.aglit.ai/favicon.png';
 
 export interface AglitEmailLogoOptions {
   alt?: string;

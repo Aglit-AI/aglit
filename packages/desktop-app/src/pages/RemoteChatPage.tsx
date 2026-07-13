@@ -57,6 +57,7 @@ import {
   isRemoteAccessAuthReady,
   isRemoteAccessPagePath,
   isRemoteChatPagePath,
+  resolveRemoteRuntimeApiBaseUrl,
   setPublicRuntimeApiKey,
   setRemoteSessionId,
 } from '../config/api';
@@ -2027,7 +2028,9 @@ export function RemoteChatPage({
     }
     const runtime = getRemoteRuntime();
     if (isScopedRemoteChatRoute() || runtime.enabled) {
-      return runtime.apiBasePath?.replace(/\/$/, '') || defaultApiBase;
+      return resolveRemoteRuntimeApiBaseUrl(
+        runtime.apiBasePath?.replace(/\/$/, '') || defaultApiBase
+      );
     }
     const hostname = (window.location.hostname || '').trim().toLowerCase();
     if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost')) {
@@ -2939,6 +2942,8 @@ export function RemoteChatPage({
               setTwoFactorError('Connection interrupted. Retrying...');
             } else if (!isAuthenticatedRef.current && !isPublicChat) {
               setError('Connection interrupted. Retrying...');
+            } else {
+              setError(null);
             }
             return;
           }
@@ -5481,7 +5486,6 @@ export function RemoteChatPage({
   const currentPathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
   const hasHostedExistingChatRoute = Boolean(
     sessionIdParam &&
-    explicitSessionIdsRef.current.has(sessionIdParam) &&
     isRemoteAccessPagePath(currentPathname)
   );
   const resolvedAgentId =
@@ -5877,7 +5881,6 @@ export function RemoteChatPage({
                 : 'aglit-remote-chat-layout flex flex-1 min-h-0 max-h-full bg-transparent'
             }
             hideHeader={embeddedPanel || Boolean(sessionIdParam)}
-            showInlineSessionTitle={Boolean(sessionIdParam)}
             layout="public"
             initialRemoteSurface={
               embeddedPanel

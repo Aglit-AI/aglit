@@ -35,14 +35,6 @@ import { SessionTodoService } from '../services/chat/session-todo-service';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
-import {
-  dispatchWebRtcInput,
-  readRemoteClipboardText,
-  tryDispatchDirectDesktopWebRtcInput,
-  type WebRtcInputCoordinateSystem,
-  type WebRtcInputMessage,
-  type WebRtcInputTarget,
-} from '../services/core/desktop/remote-desktop-webrtc-input-dispatch';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
@@ -82,6 +74,7 @@ import {
   writeRemoteSseComment,
   writeRemoteSseData,
 } from './remote-access-sse';
+import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter';
 
 type DesktopDisplayBounds = { x?: number; y?: number; width: number; height: number };
 type DesktopStartInteractiveResult = Awaited<ReturnType<DesktopService['startInteractiveCapture']>> & {
@@ -171,10 +164,6 @@ const toFiniteNumber = (value: unknown): number | null =>
 const toTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
-const parseCoordinateSystem = (value: unknown): WebRtcInputCoordinateSystem | undefined =>
-  value === 'viewport' || value === 'window' || value === 'display' || value === 'screen'
-    ? value
-    : undefined;
 const REMOTE_ACCESS_REQUEST_HEADER = 'x-aglit-remote-access-request';
 
 const copyStringHeader = (
@@ -271,169 +260,6 @@ const decryptRemoteAccessBodyIfNeeded = (req: Request, res: Response): boolean =
       error: 'Encrypted payload could not be decrypted.',
     });
     return false;
-  }
-};
-
-const parseWebRtcInputTarget = (value: unknown): WebRtcInputTarget | null => {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-  const record = value as Record<string, unknown>;
-  const streamType =
-    record.streamType === 'desktop' ||
-    record.streamType === 'app' ||
-    record.streamType === 'browser'
-      ? record.streamType
-      : null;
-  if (!streamType) {
-    return null;
-  }
-  const tabId = toFiniteNumber(record.tabId);
-  const displayId = toFiniteNumber(record.displayId);
-  return {
-    streamType,
-    ...(toTrimmedString(record.appId) ? { appId: toTrimmedString(record.appId) ?? undefined } : {}),
-    ...(toTrimmedString(record.windowId)
-      ? { windowId: toTrimmedString(record.windowId) ?? undefined }
-      : {}),
-    ...(tabId !== null ? { tabId: Math.trunc(tabId) } : {}),
-    ...(displayId !== null ? { displayId: Math.trunc(displayId) } : {}),
-  };
-};
-
-const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
-  if (!body || typeof body !== 'object') {
-    return null;
-  }
-  const record = body as Record<string, unknown>;
-  const type = toTrimmedString(record.type);
-  const target = parseWebRtcInputTarget(record.target);
-  const coordinateSystem = parseCoordinateSystem(record.coordinateSystem);
-  if (!type || !target) {
-    return null;
-  }
-  switch (type) {
-    case 'focus':
-      return { type: 'focus', target };
-    case 'move': {
-      const x = toFiniteNumber(record.x);
-      const y = toFiniteNumber(record.y);
-      return x === null || y === null
-        ? null
-        : { type: 'move', target, x, y, ...(coordinateSystem ? { coordinateSystem } : {}) };
-    }
-    case 'mouseDown':
-    case 'mouseDrag':
-    case 'mouseUp': {
-      const x = toFiniteNumber(record.x);
-      const y = toFiniteNumber(record.y);
-      return x === null || y === null
-        ? null
-        : {
-            type,
-            target,
-            x,
-            y,
-            clickType: record.clickType === 'right' ? 'right' : 'left',
-            ...(coordinateSystem ? { coordinateSystem } : {}),
-          };
-    }
-    case 'click': {
-      const x = toFiniteNumber(record.x);
-      const y = toFiniteNumber(record.y);
-      return x === null || y === null
-        ? null
-        : {
-            type: 'click',
-            target,
-            x,
-            y,
-            clickType:
-              record.clickType === 'right' || record.clickType === 'double'
-                ? record.clickType
-                : 'left',
-            ...(coordinateSystem ? { coordinateSystem } : {}),
-          };
-    }
-    case 'drag': {
-      const fromX = toFiniteNumber(record.fromX);
-      const fromY = toFiniteNumber(record.fromY);
-      const toX = toFiniteNumber(record.toX);
-      const toY = toFiniteNumber(record.toY);
-      return fromX === null || fromY === null || toX === null || toY === null
-        ? null
-        : {
-            type: 'drag',
-            target,
-            fromX,
-            fromY,
-            toX,
-            toY,
-            ...(coordinateSystem ? { coordinateSystem } : {}),
-          };
-    }
-    case 'scroll':
-      return {
-        type: 'scroll',
-        target,
-        ...(toFiniteNumber(record.deltaX) !== null
-          ? { deltaX: toFiniteNumber(record.deltaX) ?? 0 }
-          : {}),
-        ...(toFiniteNumber(record.deltaY) !== null
-          ? { deltaY: toFiniteNumber(record.deltaY) ?? 0 }
-          : {}),
-        ...(toFiniteNumber(record.x) !== null ? { x: toFiniteNumber(record.x) ?? 0 } : {}),
-        ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
-        ...(coordinateSystem ? { coordinateSystem } : {}),
-      };
-    case 'gesture': {
-      const gestureType =
-        record.gestureType === 'touchpad_expand' || record.gestureType === 'show_desktop'
-          ? record.gestureType
-          : null;
-      if (!gestureType) {
-        return null;
-      }
-      return {
-        type: 'gesture',
-        target,
-        gestureType,
-        ...(toFiniteNumber(record.x) !== null ? { x: toFiniteNumber(record.x) ?? 0 } : {}),
-        ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
-        ...(coordinateSystem ? { coordinateSystem } : {}),
-      };
-    }
-    case 'type':
-      return typeof record.text === 'string'
-        ? {
-            type: 'type',
-            target,
-            text: record.text,
-            ...(record.sensitive === true ? { sensitive: true } : {}),
-          }
-        : null;
-    case 'clipboard':
-      return typeof record.text === 'string'
-        ? {
-            type: 'clipboard',
-            target,
-            text: record.text,
-            ...(record.sensitive === true ? { sensitive: true } : {}),
-          }
-        : null;
-    case 'key':
-      return typeof record.key === 'string'
-        ? {
-            type: 'key',
-            target,
-            key: record.key,
-            ...(record.modifiers && typeof record.modifiers === 'object'
-              ? { modifiers: record.modifiers }
-              : {}),
-          }
-        : null;
-    default:
-      return null;
   }
 };
 
@@ -2303,54 +2129,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
-  const dispatchRemoteDesktopWebRtcInputHandler = async (req: Request, res: Response) => {
-    try {
-      if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
-        return;
-      }
-      const { sessionId } = req.params;
-      const requestAgentId = toTrimmedString(req.body?.agentId);
-      if (!sessionId) {
-        return res.status(400).json({ success: false, error: 'sessionId is required' });
-      }
-      if (!requestAgentId) {
-        return res.status(400).json({ success: false, error: 'agentId is required' });
-      }
-      const inputMessage = parseWebRtcInputMessage(req.body);
-      if (!inputMessage) {
-        return res.status(400).json({ success: false, error: 'Invalid WebRTC input payload' });
-      }
-      if (await tryDispatchDirectDesktopWebRtcInput(sessionId, inputMessage)) {
-        return res.json({ success: true, directDesktop: true });
-      }
-      await dispatchWebRtcInput(requestAgentId, sessionId, inputMessage);
-      return res.json({ success: true });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to dispatch WebRTC input:', error);
-      return res.status(500).json({
-        success: false,
-        error: error?.message || 'Failed to dispatch WebRTC input',
-      });
-    }
-  };
 
-  const getRemoteDesktopWebRtcClipboardHandler = async (req: Request, res: Response) => {
-    try {
-      const sessionId = req.params.sessionId;
-      const requestAgentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : '';
-      if (!sessionId || !requestAgentId) {
-        return res.status(400).json({ success: false, error: 'sessionId and agentId are required' });
-      }
-      const text = await readRemoteClipboardText();
-      return res.json({ success: true, text, mimeType: 'text/plain' });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to read WebRTC clipboard:', error);
-      return res.status(500).json({
-        success: false,
-        error: error?.message || 'Failed to read remote clipboard',
-      });
-    }
-  };
 
 
   baseRouter.registerRoutes([
@@ -2379,18 +2158,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       method: 'POST',
       handler: stopDesktopLiveStreamHandler,
     },
-    {
-      path: '/:sessionId/remote-desktop/webrtc/input',
-      method: 'POST',
-      handler: dispatchRemoteDesktopWebRtcInputHandler,
-    },
-    {
-      path: '/:sessionId/remote-desktop/webrtc/clipboard',
-      method: 'GET',
-      handler: getRemoteDesktopWebRtcClipboardHandler,
-    },
   ]);
 
+  addRemoteDesktopWebRtcRoutes(baseRouter.getRouter(), {
+    securityMiddleware: [],
+    logPrefix: 'ChatsRouter',
+    routePrefix: '',
+  });
   console.log('✅ [ChatsRouter] Registered all chat routes');
 
   return baseRouter.getRouter();

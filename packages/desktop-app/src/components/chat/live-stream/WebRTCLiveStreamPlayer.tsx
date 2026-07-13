@@ -24,6 +24,7 @@ import { Loader2, Maximize, Minimize } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
+import { MobileDraggableActionRail } from './MobileDraggableActionRail';
 import { shouldUseEmbeddedDesktopFullscreenActivation } from './embeddedDesktopStreamActivation';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import { shouldRenderLocalCursorOverlay } from './localCursorOverlay';
@@ -375,6 +376,26 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   );
   const desktopStreamPeerCount = 0;
   const [webRtcVideoElement, setWebRtcVideoElement] = useState<HTMLVideoElement | null>(null);
+  const [lastDecodedFrameDataUrl, setLastDecodedFrameDataUrl] = useState<string | null>(null);
+
+  const preserveCurrentVideoFrame = useCallback((video: HTMLVideoElement): void => {
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) {
+      return;
+    }
+    try {
+      const maxWidth = 1280;
+      const scale = Math.min(1, maxWidth / video.videoWidth);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      const context = canvas.getContext('2d');
+      if (!context) return;
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      setLastDecodedFrameDataUrl(canvas.toDataURL('image/jpeg', 0.86));
+    } catch (error) {
+      console.warn('[WebRTCLiveStreamPlayer] Failed to preserve the last decoded frame:', error);
+    }
+  }, []);
   const playerRootRef = useRef<HTMLDivElement | null>(null);
   const surfaceViewportRef = useRef<HTMLDivElement | null>(null);
   const lastFullscreenPointerActivationRef = useRef(0);
@@ -822,11 +843,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       return;
     }
 
+    preserveCurrentVideoFrame(video);
     clearWebRtcVideoSource(video);
   }, [
     attachWebRtcVideoSource,
     clearWebRtcVideoSource,
     playWebRtcMediaElement,
+    preserveCurrentVideoFrame,
     webRtcRemoteStream,
     webRtcVideoElement,
     webRtcVideoRef,
@@ -955,7 +978,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     streamType,
     viewportSize,
   });
-  const fullscreenActionRailWidth = floatingRightContent ? 92 : 0;
+  const fullscreenActionRailWidth = floatingRightContent && !mobileClient ? 92 : 0;
   const fullscreenMediaViewportStyle = isFullscreenLike
     ? {
         height: '100dvh',
@@ -1065,6 +1088,26 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     const stopControlEvent = (event: SyntheticEvent<HTMLDivElement>) => {
       event.stopPropagation();
     };
+    if (mobileClient && controlsContent) {
+      return (
+        <>
+          {hideWindowChrome && onBack ? (
+            <button
+              type="button"
+              data-dock-action="true"
+              onClick={onBack}
+              className={backButtonClassName}
+              aria-label={t('chatHeader.goBack')}
+            >
+              <span className="text-3xl leading-none">‹</span>
+            </button>
+          ) : null}
+          <MobileDraggableActionRail>
+            <div className="pointer-events-auto">{controlsContent}</div>
+          </MobileDraggableActionRail>
+        </>
+      );
+    }
     if (shouldUseTinyLandscapeStreamLayout) {
       return (
         <>
@@ -1160,6 +1203,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     isPreview,
     onBack,
     floatingRightContent,
+    mobileClient,
     rightContent,
     showControls,
     shouldUseTinyLandscapeStreamLayout,
@@ -1501,7 +1545,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     : { height: '100%', width: '100%' }),
             }}
           >
-            {showFallbackFrame && fallbackFrameSrc ? (
+            {!hasRenderableVideo && lastDecodedFrameDataUrl ? (
+              <img
+                src={lastDecodedFrameDataUrl}
+                alt={`${streamType} live stream last rendered frame`}
+                data-aglit-remote-stream-last-decoded-frame="true"
+                className={`absolute inset-0 h-full w-full select-none bg-black ${
+                  streamType === 'desktop' ? 'object-contain' : 'object-cover'
+                } ${streamSurfaceRadiusClass}`}
+                draggable={false}
+              />
+            ) : showFallbackFrame && fallbackFrameSrc ? (
               <SecureImage
                 src={fallbackFrameSrc}
                 assetId={fallbackFramePath ?? fallbackFrameSrc}

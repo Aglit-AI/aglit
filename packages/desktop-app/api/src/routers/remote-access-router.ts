@@ -44,6 +44,7 @@ import {
   handleGetPublicRouteAuthState,
 } from './remote-access-public-auth';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
+import { buildDesktopLiveStreamStartTimeoutResult } from './remote-access-timeouts';
 
 /**
  * remoteAccessSecurity (from remote-api-access-security-middleware) is the
@@ -803,9 +804,9 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     const interactiveResult = await withTimeout(
       interactiveStartPromise,
       3500,
-      { success: true, pending: true },
+      buildDesktopLiveStreamStartTimeoutResult(),
       () =>
-        console.warn('[RemoteAccessRouter] Desktop live stream start still pending', {
+        console.warn('[RemoteAccessRouter] Desktop live stream start timed out', {
           sessionId,
           streamId,
           requestedAgentId,

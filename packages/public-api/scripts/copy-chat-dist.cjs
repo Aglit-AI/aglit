@@ -70,6 +70,12 @@ function getFileMtime(filePath) {
 
 const HTML_ENTRY_CANDIDATES = ['index.html'];
 const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
+const listRootHtmlEntries = outputDir =>
+  readdirSync(outputDir, { withFileTypes: true })
+    .filter(
+      entry => entry.isFile() && entry.name.endsWith('.html') && entry.name !== 'chat.html'
+    )
+    .map(entry => entry.name);
 function resolveExistingHtmlEntry(baseDir) {
   for (const filename of HTML_ENTRY_CANDIDATES) {
     const candidate = path.join(baseDir, filename);
@@ -106,7 +112,7 @@ function collectRemoteAccessAssetRefs(html) {
 
 function validateRemoteAccessAssetRefs(outputDir) {
   const missing = [];
-  for (const htmlEntry of HTML_ENTRY_CANDIDATES) {
+  for (const htmlEntry of listRootHtmlEntries(outputDir)) {
     const htmlPath = path.join(outputDir, htmlEntry);
     if (!existsSync(htmlPath)) {
       continue;
@@ -318,7 +324,7 @@ if (!reuseExistingChatDist) {
 const activeOutputDir = reuseExistingChatDist ? targetDir : stagingDir;
 
 const rewriteRootServedRemoteAccessPageEntries = outputDir => {
-  for (const htmlEntry of HTML_ENTRY_CANDIDATES) {
+  for (const htmlEntry of listRootHtmlEntries(outputDir)) {
     const htmlPath = path.join(outputDir, htmlEntry);
     if (!existsSync(htmlPath)) {
       continue;
@@ -334,7 +340,43 @@ const rewriteRootServedRemoteAccessPageEntries = outputDir => {
   }
 };
 
+const rewriteBundledRemoteAccessAssetRefs = outputDir => {
+  const assetsDir = path.join(outputDir, 'assets');
+  if (!existsSync(assetsDir)) {
+    return;
+  }
+  const existingAssets = new Set(
+    readdirSync(assetsDir, { withFileTypes: true })
+      .filter(entry => entry.isFile())
+      .map(entry => entry.name)
+  );
+  for (const entry of readdirSync(assetsDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !/\.(?:css|js)$/.test(entry.name)) {
+      continue;
+    }
+    const assetPath = path.join(assetsDir, entry.name);
+    const original = readFileSync(assetPath, 'utf8');
+    const rewritten = original.replace(
+      /\/assets\/([A-Za-z0-9_.-]+)/g,
+      (match, filename, offset, source) => {
+        if (
+          source.slice(Math.max(0, offset - REMOTE_ACCESS_PAGE_PREFIX.length), offset) ===
+            REMOTE_ACCESS_PAGE_PREFIX ||
+          !existingAssets.has(filename)
+        ) {
+          return match;
+        }
+        return `${REMOTE_ACCESS_PAGE_PREFIX}/assets/${filename}`;
+      }
+    );
+    if (rewritten !== original) {
+      writeFileSync(assetPath, rewritten, 'utf8');
+    }
+  }
+};
+
 rewriteRootServedRemoteAccessPageEntries(activeOutputDir);
+rewriteBundledRemoteAccessAssetRefs(activeOutputDir);
 validateRemoteAccessAssetRefs(activeOutputDir);
 
 const oauthCallbackBridgeSrc = path.join(webAppPublicDir, 'oauth-callback-bridge.js');

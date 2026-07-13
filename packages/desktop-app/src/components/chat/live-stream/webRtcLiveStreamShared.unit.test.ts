@@ -11,6 +11,7 @@ import {
   isTransientWebRtcFailure,
   mapSpecialKeyFromKeyboardEvent,
   shouldKeepConnectedDesktopStaleWebRtcSession,
+  shouldImmediatelyReconnectTerminalWebRtcPeer,
   shouldScheduleWebRtcPollingFailureReconnect,
   shouldTerminateWebRtcSessionAfterPollingFailure,
 } from './webRtcLiveStreamShared';
@@ -90,6 +91,28 @@ describe('mapSpecialKeyFromKeyboardEvent', () => {
   });
 });
 
+describe('shouldImmediatelyReconnectTerminalWebRtcPeer', () => {
+  it.each([
+    ['failed', 'failed'],
+    ['closed', 'closed'],
+    ['connected', 'failed'],
+    ['connected', 'closed'],
+  ] as const)('reconnects for terminal peer state %s/%s', (connectionState, iceConnectionState) => {
+    expect(
+      shouldImmediatelyReconnectTerminalWebRtcPeer({ connectionState, iceConnectionState })
+    ).toBe(true);
+  });
+
+  it('does not replace a peer during a transient disconnected state', () => {
+    expect(
+      shouldImmediatelyReconnectTerminalWebRtcPeer({
+        connectionState: 'disconnected',
+        iceConnectionState: 'disconnected',
+      })
+    ).toBe(false);
+  });
+});
+
 describe('WebRTC polling failure classification', () => {
   it('treats gateway and remote tunnel failures as transient polling failures', () => {
     for (const message of [
@@ -121,6 +144,18 @@ describe('WebRTC polling failure classification', () => {
       true
     );
     expect(isTransientWebRtcFailure(new Error('HTTP 404 Not Found'))).toBe(true);
+  });
+
+  it('treats a temporarily missing managed generation as recoverable', () => {
+    expect(
+      isTransientWebRtcFailure(new Error('No healthy runtime generation is available'))
+    ).toBe(true);
+  });
+
+  it('retries while the desktop publisher is still starting', () => {
+    expect(
+      isTransientWebRtcFailure(new Error('No ready publisher exists for this stream.'))
+    ).toBe(true);
   });
 
   it('does not schedule reconnects for stale WebRTC sessions', () => {

@@ -124,7 +124,7 @@ export function WebRtcLiveStreamHeaderControls({
     isTouchLayout ? 'text-base leading-6' : 'text-xs'
   }`;
   const panelPositionClass =
-    panelPlacement === 'dock-left' ? 'right-[calc(100%+0.5rem)] top-0' : 'right-0 top-11';
+    panelPlacement === 'dock-left' ? 'left-[calc(100%+0.5rem)] top-0' : 'right-0 top-11';
   const dockLeftTouchPanelWidthClass = 'w-[min(34rem,calc(100vw-4.75rem))]';
   const typePanelWidthClass =
     panelPlacement === 'dock-left' && isTouchLayout

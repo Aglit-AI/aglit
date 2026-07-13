@@ -332,7 +332,10 @@ export function useLiveStreamUI({
 
   const isPinnedDesktopStreamUsable = useCallback(
     (stream: LiveStream | null | undefined): stream is LiveStream => {
-      if (!isRunningDesktopLiveStream(stream)) {
+      // A desktop surface is user-owned UI state once opened. Provider/runtime status may
+      // transition away from `running` during generation rollover, auth repair, or tunnel
+      // recovery; keep the surface mounted (and its last frame visible) through that churn.
+      if (!stream || !isDesktopStream(stream) || !canRenderInLiveStreamSurface(stream)) {
         return false;
       }
       return !isPublicLayout || desktopStreamPinned || pendingDesktopOpenRef.current;
@@ -638,7 +641,21 @@ export function useLiveStreamUI({
     }
 
     let cancelled = false;
+    let pollInFlight = false;
+    let pollTimer: number | null = null;
+    let runtimeUnavailableFailures = 0;
+    const scheduleNextPoll = (delayMs: number) => {
+      if (cancelled) return;
+      if (pollTimer != null) window.clearTimeout(pollTimer);
+      pollTimer = window.setTimeout(() => {
+        pollTimer = null;
+        void poll();
+      }, delayMs);
+    };
     const poll = async () => {
+      if (cancelled || pollInFlight) return;
+      pollInFlight = true;
+      let nextDelayMs = 3_000;
       try {
         const state = await getRuntimeAPI().getLiveStreamState(
           targetSessionId,
@@ -674,6 +691,7 @@ export function useLiveStreamUI({
           ) ??
           null;
         if (!cancelled) {
+          runtimeUnavailableFailures = 0;
           console.log('[useLiveStreamUI] Public state preferred stream', {
             sessionId: targetSessionId,
             streamId: preferred?.streamId ?? null,
@@ -682,20 +700,27 @@ export function useLiveStreamUI({
           });
           setPublicStatePreferredVisualStream(preferred ?? null);
         }
-      } catch {
+      } catch (error) {
         if (!cancelled) {
-          setPublicStatePreferredVisualStream(null);
+          const message = error instanceof Error ? error.message.toLowerCase() : String(error);
+          if (message.includes('no healthy runtime generation is available')) {
+            runtimeUnavailableFailures += 1;
+            nextDelayMs = Math.min(12_000, 3_000 * 2 ** Math.min(runtimeUnavailableFailures, 2));
+          } else {
+            runtimeUnavailableFailures = 0;
+            setPublicStatePreferredVisualStream(null);
+          }
         }
+      } finally {
+        pollInFlight = false;
+        scheduleNextPoll(nextDelayMs);
       }
     };
 
     void poll();
-    const interval = window.setInterval(() => {
-      void poll();
-    }, 3_000);
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
+      if (pollTimer != null) window.clearTimeout(pollTimer);
     };
   }, [
     agentId,
@@ -1090,7 +1115,7 @@ export function useLiveStreamUI({
     if (pendingDesktopOpenRef.current || startingPublicDesktopStream) {
       return;
     }
-    if (!desktopStream?.streamId || !isRunningDesktopLiveStream(desktopStream)) {
+    if (!desktopStream?.streamId || !canRenderInLiveStreamSurface(desktopStream)) {
       setDesktopStreamPinned(false);
     }
   }, [desktopStream, desktopStreamPinned, startingPublicDesktopStream]);
@@ -1208,21 +1233,6 @@ export function useLiveStreamUI({
       forceHydrateLiveStreams(sessionId, agentId ?? null);
     }
   }, [activeStream?.frames?.length, activeStreamId, agentId, forceHydrateLiveStreams, sessionId]);
-
-  useEffect(() => {
-    if (!isPublicLayout || !activeStreamId || !activeStream) {
-      return;
-    }
-    if (!isDesktopStream(activeStream) || isStreamRunning(activeStream)) {
-      return;
-    }
-    skipPersistedRestoreRef.current = true;
-    setActiveStreamId(null);
-    setDesktopStreamPinned(false);
-    if (lastPublicPaneStreamRef.current?.streamId === activeStream.streamId) {
-      lastPublicPaneStreamRef.current = null;
-    }
-  }, [activeStream, activeStreamId, isPublicLayout]);
 
   // Listen for live stream expand/collapse events from tools
   useEffect(() => {

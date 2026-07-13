@@ -547,62 +547,81 @@ const buildWorkspaceThemeStyle = (palette: WorkspacePalette): CSSProperties =>
     '--aglit-theme-text-gradient-end': palette.textGradientEnd,
   }) as CSSProperties;
 
+const sameWorkspacePalette = (
+  current: WorkspacePalette | null,
+  next: WorkspacePalette | null
+): boolean => {
+  if (current === next) return true;
+  if (!current || !next) return false;
+  return (
+    current.primaryRgb === next.primaryRgb &&
+    current.secondaryRgb === next.secondaryRgb &&
+    current.appBg === next.appBg &&
+    current.bgStart === next.bgStart &&
+    current.bgEnd === next.bgEnd &&
+    current.sidebarStart === next.sidebarStart &&
+    current.sidebarEnd === next.sidebarEnd &&
+    current.textGradientStart === next.textGradientStart &&
+    current.textGradientEnd === next.textGradientEnd
+  );
+};
+
 export const useWorkspaceThemeStyle = (
   workspace: WorkspaceBrandingSource
 ): CSSProperties | undefined => {
   const logoPaletteUrl = useMemo(() => resolveWorkspaceCompanyLogoUrl(workspace), [workspace]);
   const [palette, setPalette] = useState<WorkspacePalette | null>(null);
+  const updatePalette = (next: WorkspacePalette | null) => {
+    setPalette(current => (sameWorkspacePalette(current, next) ? current : next));
+  };
 
   useEffect(() => {
     let cancelled = false;
 
     if (!WORKSPACE_COLOR_THEMES_ENABLED) {
-      setPalette(null);
       return;
     }
 
     if (!getWorkspaceReferenceId(workspace)) {
-      setPalette(null);
+      updatePalette(null);
       return;
     }
 
     const brandPalette = resolveWorkspaceBrandPalette(workspace);
     if (brandPalette) {
-      setPalette(brandPalette);
+      updatePalette(brandPalette);
       return;
     }
 
     if (!logoPaletteUrl) {
-      setPalette(null);
+      updatePalette(null);
       return;
     }
 
     const knownPalette = lookupKnownWorkspacePalette(workspace, logoPaletteUrl);
     if (knownPalette) {
       extractedPaletteCache.set(logoPaletteUrl, knownPalette);
-      setPalette(knownPalette);
+      updatePalette(knownPalette);
       return;
     }
 
     const cachedPalette = extractedPaletteCache.get(logoPaletteUrl);
     if (cachedPalette !== undefined) {
-      setPalette(cachedPalette ?? null);
+      updatePalette(cachedPalette ?? null);
       return;
     }
-
-    setPalette(current => current ?? null);
 
     const applyExtractedLogoPalette = async () => {
       try {
         const extracted = await extractWorkspacePaletteFromLogo(logoPaletteUrl);
         extractedPaletteCache.set(logoPaletteUrl, extracted);
         if (!cancelled) {
-          setPalette(extracted ?? null);
+          updatePalette(extracted ?? null);
         }
       } catch {
         extractedPaletteCache.set(logoPaletteUrl, null);
         if (!cancelled) {
-          setPalette(null);
+          updatePalette(null);
         }
       }
     };

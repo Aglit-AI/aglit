@@ -6,7 +6,11 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 (globalThis as any).MessageChannel ??= MessageChannel;
 (globalThis as any).MessagePort ??= MessagePort;
 
-const { getCloudflareStreamFanout, resolveWebRtcRequestAgentId } =
+const {
+  buildRemoteDesktopWebRtcRoutePath,
+  getCloudflareStreamFanout,
+  resolveWebRtcRequestAgentId,
+} =
   require('./remote-desktop-webrtc-subrouter') as typeof import('./remote-desktop-webrtc-subrouter');
 
 const request = (input: {
@@ -83,5 +87,19 @@ describe('getCloudflareStreamFanout', () => {
     expect(
       getCloudflareStreamFanout({ streamType: 'desktop', sendViewerMicrophoneAudio: true })
     ).toBeNull();
+  });
+});
+
+describe('buildRemoteDesktopWebRtcRoutePath', () => {
+  it('defaults to root-level /chats routes', () => {
+    expect(
+      buildRemoteDesktopWebRtcRoutePath(undefined, '/:sessionId/remote-desktop/webrtc/sessions')
+    ).toBe('/chats/:sessionId/remote-desktop/webrtc/sessions');
+  });
+
+  it('supports mounting the same handlers inside the chats router', () => {
+    expect(buildRemoteDesktopWebRtcRoutePath('', '/:sessionId/remote-desktop/webrtc/sessions')).toBe(
+      '/:sessionId/remote-desktop/webrtc/sessions'
+    );
   });
 });

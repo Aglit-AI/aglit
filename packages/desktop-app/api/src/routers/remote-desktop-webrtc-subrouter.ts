@@ -30,6 +30,7 @@ export interface RemoteDesktopWebRtcSubrouterOptions {
   cryptoMiddleware?: RequestHandler;
   validateSessionOwner?: (req: RemoteAccessRequest, res: Response, sessionId: string) => boolean;
   logPrefix: string;
+  routePrefix?: string;
 }
 
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
@@ -68,6 +69,18 @@ export const getCloudflareStreamFanout = (
   }
   const playbackUrl = process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL?.trim();
   return playbackUrl ? { transport: 'cloudflare-stream-whep', playbackUrl } : null;
+};
+
+export const buildRemoteDesktopWebRtcRoutePath = (
+  routePrefix: string | undefined,
+  suffix: string
+): string => {
+  const normalizedPrefix =
+    typeof routePrefix === 'string'
+      ? routePrefix.trim().replace(/\/+$/, '')
+      : '/chats';
+  const normalizedSuffix = suffix.startsWith('/') ? suffix : `/${suffix}`;
+  return normalizedPrefix ? `${normalizedPrefix}${normalizedSuffix}` : normalizedSuffix;
 };
 
 const waitForWebRtcHostReady = async (webrtcSessionId: string): Promise<boolean> =>
@@ -511,7 +524,8 @@ export function addRemoteDesktopWebRtcRoutes(
   router: Router,
   options: RemoteDesktopWebRtcSubrouterOptions
 ): void {
-  const { securityMiddleware, cryptoMiddleware, validateSessionOwner, logPrefix } = options;
+  const { securityMiddleware, cryptoMiddleware, validateSessionOwner, logPrefix, routePrefix } =
+    options;
 
   const middleware: RequestHandler[] = Array.isArray(securityMiddleware)
     ? [...securityMiddleware]
@@ -519,9 +533,11 @@ export function addRemoteDesktopWebRtcRoutes(
   if (cryptoMiddleware) {
     middleware.push(cryptoMiddleware);
   }
+  const routePath = (suffix: string): string =>
+    buildRemoteDesktopWebRtcRoutePath(routePrefix, suffix);
 
   router.get(
-    '/chats/remote-desktop/webrtc/host',
+    routePath('/remote-desktop/webrtc/host'),
     ...middleware,
     async (_req: RemoteAccessRequest, res: Response) => {
       const webrtc = getRemoteDesktopWebRtcService();
@@ -530,7 +546,7 @@ export function addRemoteDesktopWebRtcRoutes(
   );
 
   router.post(
-    '/chats/remote-desktop/webrtc/connect',
+    routePath('/remote-desktop/webrtc/connect'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       const startedAt = Date.now();
@@ -663,7 +679,7 @@ export function addRemoteDesktopWebRtcRoutes(
   );
 
   router.post(
-    '/chats/:sessionId/remote-desktop/webrtc/sessions',
+    routePath('/:sessionId/remote-desktop/webrtc/sessions'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       const startedAt = Date.now();
@@ -811,7 +827,7 @@ export function addRemoteDesktopWebRtcRoutes(
   );
 
   router.get(
-    '/chats/remote-desktop/webrtc/sessions',
+    routePath('/remote-desktop/webrtc/sessions'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
@@ -823,7 +839,7 @@ export function addRemoteDesktopWebRtcRoutes(
   );
 
   router.post(
-    '/chats/:sessionId/remote-desktop/webrtc/input',
+    routePath('/:sessionId/remote-desktop/webrtc/input'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       try {
@@ -860,7 +876,7 @@ export function addRemoteDesktopWebRtcRoutes(
   );
 
   router.get(
-    '/chats/:sessionId/remote-desktop/webrtc/clipboard',
+    routePath('/:sessionId/remote-desktop/webrtc/clipboard'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       try {
@@ -887,7 +903,7 @@ export function addRemoteDesktopWebRtcRoutes(
   );
 
   router.post(
-    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/offer',
+    routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/offer'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
@@ -930,7 +946,7 @@ export function addRemoteDesktopWebRtcRoutes(
   );
 
   router.post(
-    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/answer',
+    routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/answer'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
@@ -973,7 +989,7 @@ export function addRemoteDesktopWebRtcRoutes(
   );
 
   router.post(
-    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/ice',
+    routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/ice'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
@@ -1027,7 +1043,7 @@ export function addRemoteDesktopWebRtcRoutes(
   );
 
   router.get(
-    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId',
+    routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       const chatSessionId = req.params?.sessionId;
@@ -1069,7 +1085,7 @@ export function addRemoteDesktopWebRtcRoutes(
   );
 
   router.get(
-    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/events',
+    routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/events'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       const chatSessionId = req.params?.sessionId;
@@ -1118,7 +1134,7 @@ export function addRemoteDesktopWebRtcRoutes(
   );
 
   router.delete(
-    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId',
+    routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       const chatSessionId = req.params?.sessionId;
