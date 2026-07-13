@@ -12,10 +12,7 @@
       "{workspaceRoot}/pnpm-lock.yaml",
       "{workspaceRoot}/nx.json"
     ],
-    "default": [
-      "{projectRoot}/**/*",
-      "sharedGlobals"
-    ],
+    "default": ["{projectRoot}/**/*", "sharedGlobals"],
     "production": [
       "default",
       "!{projectRoot}/dist/**",
@@ -27,17 +24,11 @@
   "targetDefaults": {
     "build": {
       "cache": true,
-      "inputs": [
-        "production",
-        "^production"
-      ]
+      "inputs": ["production", "^production"]
     },
     "type-check": {
       "cache": true,
-      "inputs": [
-        "production",
-        "^production"
-      ]
+      "inputs": ["production", "^production"]
     },
     "typecheck-ui": {
       "cache": true
@@ -60,5 +51,6 @@
     "prepare-runtime": {
       "cache": true
     }
-  }
+  },
+  "analytics": true
 }
