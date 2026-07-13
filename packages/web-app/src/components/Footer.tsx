@@ -63,7 +63,7 @@ export function Footer({ fixed = false }: FooterProps) {
 
   return (
     <footer
-      className={`${positionClasses} flex-shrink-0 border-t border-black/10 bg-white/86 py-5 text-black backdrop-blur-md`}
+      className={`${positionClasses} aglit-editorial-footer flex-shrink-0 border-t border-black/10 bg-white/86 py-5 text-black backdrop-blur-md`}
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         <div className="home-page__footer grid grid-cols-1 items-center gap-3 text-black/54 md:grid-cols-[1fr_auto_1fr] md:gap-4">
@@ -80,7 +80,7 @@ export function Footer({ fixed = false }: FooterProps) {
                 rel="noopener noreferrer"
                 aria-label={link.label}
                 title={link.label}
-                className="group flex h-8 w-8 items-center justify-center rounded-lg border border-black/12 bg-white text-black/72 shadow-[0_8px_18px_-14px_rgba(0,0,0,0.45)] transition-all duration-300 hover:-translate-y-0.5 hover:border-black/28 hover:bg-black hover:text-white"
+                className="group flex h-8 w-8 items-center justify-center rounded-lg border border-black/12 bg-white text-black/72 shadow-[0_8px_18px_-14px_rgba(0,0,0,0.45)] transition-all duration-300 hover:-translate-y-0.5 hover:border-black/28 hover:bg-neutral-100 hover:text-black"
               >
                 <SocialBrandIcon linkKey={link.key} />
               </a>

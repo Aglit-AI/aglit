@@ -20,7 +20,6 @@ import {
   type EmailLoginDialogRequestCodeResult,
   type EmailLoginDialogVerifyCodeResult,
 } from '@aglit-ai/shared-ui';
-import { CircleUserRound } from 'lucide-react';
 import {
   REMOTE_ACCESS_SESSION_SYNC_PATH,
   buildRemoteBrowserRoutePath,
@@ -30,7 +29,6 @@ import {
 
 import generatedEnterpriseWorkspaces from '../../../public-api/src/worker/generated-enterprise-workspaces.json';
 import { Footer } from '../components/Footer';
-import { LogoBadge } from '../components/LogoBadge';
 import { APP_CHAT_BASE_URL, isLocalWebAppHost, isLocalWebDevHost } from '../config';
 import {
   GOOGLE_CLIENT_ID,
@@ -706,6 +704,7 @@ type ProductScene = {
   shortTitle: string;
   caption: string;
   mode: 'new-chat' | 'tasks' | 'chat';
+  visual: 'browser' | 'terminal' | 'updates' | 'board' | 'drive' | 'email' | 'mobile';
 };
 
 const PRODUCT_SCENES: ProductScene[] = [
@@ -715,20 +714,61 @@ const PRODUCT_SCENES: ProductScene[] = [
     shortTitle: 'Computer work',
     caption: 'It opens apps, browses, runs terminal commands, and shows progress as it works.',
     mode: 'new-chat',
+    visual: 'browser',
+  },
+  {
+    id: 'terminal-apps',
+    title: 'Terminal and native Mac apps',
+    shortTitle: 'Computer control',
+    caption:
+      'Run commands, manipulate files, and operate the same native applications your team uses.',
+    mode: 'new-chat',
+    visual: 'terminal',
+  },
+  {
+    id: 'live-updates',
+    title: 'Updates while the work happens',
+    shortTitle: 'Live supervision',
+    caption:
+      'Follow progress, receive notifications, intervene when needed, and review every important decision.',
+    mode: 'chat',
+    visual: 'updates',
   },
   {
     id: 'tasks',
-    title: 'Tasks that keep moving after the meeting',
-    shortTitle: 'Tasking',
-    caption: 'Schedule recurring work, update sprint boards, and keep follow-ups assigned.',
+    title: 'A board for accountable work',
+    shortTitle: 'Task tracking',
+    caption:
+      'Plan recurring work and track every assignment in a familiar Jira or Linear-style operating view.',
     mode: 'tasks',
+    visual: 'board',
   },
   {
-    id: 'existing-chat',
-    title: 'Proof before trust',
-    shortTitle: 'Supervision',
-    caption: 'Review screenshots, logs, files changed, approvals, and the final result.',
+    id: 'drive',
+    title: 'Google Drive as a working surface',
+    shortTitle: 'Documents and data',
+    caption:
+      'Read, create, and update Docs, Sheets, and shared files while leaving the final artifact open for review.',
+    mode: 'new-chat',
+    visual: 'drive',
+  },
+  {
+    id: 'email',
+    title: 'An inbox that can finish the thread',
+    shortTitle: 'Email operations',
+    caption:
+      'Triage messages, prepare researched replies, attach the right files, and respond inside explicit policy.',
     mode: 'chat',
+    visual: 'email',
+  },
+  {
+    id: 'mobile',
+    title: 'The workforce in your pocket',
+    shortTitle: 'Mobile command',
+    caption:
+      'Watch live work, approve sensitive actions, reply to the employee, and open exact task results from mobile.',
+    mode: 'chat',
+    visual: 'mobile',
   },
 ] as const;
 
@@ -751,184 +791,342 @@ const WORKFLOW_CARDS = [
 ] as const;
 
 function AppSceneChrome({ mode }: { mode: ProductScene['mode'] }) {
-  const activeLabel =
-    mode === 'tasks'
-      ? 'LiveUpdates tasks={tasks}'
-      : mode === 'chat'
-        ? 'AgentSidebar'
-        : 'TaskLayout';
+  void mode;
   return (
-    <div className="aglit-entry-art" aria-hidden="true">
+    <div
+      className="aglit-entry-art"
+      aria-hidden="true"
+      onPointerMove={event => {
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const x = (event.clientX - bounds.left) / bounds.width - 0.5;
+        const y = (event.clientY - bounds.top) / bounds.height - 0.5;
+        event.currentTarget.style.setProperty('--hero-tilt-x', `${x * 5}deg`);
+        event.currentTarget.style.setProperty('--hero-tilt-y', `${y * -4}deg`);
+        event.currentTarget.style.setProperty('--hero-shine-x', `${50 + x * 30}%`);
+      }}
+      onPointerLeave={event => {
+        event.currentTarget.style.removeProperty('--hero-tilt-x');
+        event.currentTarget.style.removeProperty('--hero-tilt-y');
+        event.currentTarget.style.removeProperty('--hero-shine-x');
+      }}
+    >
       <div className="aglit-entry-glow" />
       <div className="aglit-entry-stage">
         <div className="aglit-entry-plane" />
-        <div className="aglit-entry-desktop">
-          <div className="aglit-entry-desktop-bar">
-            <strong>Terminal</strong>
-            <span>Shell</span>
-            <span>Edit</span>
-            <span>View</span>
-            <span>Window</span>
-            <span>Help</span>
+        <article className="aglit-entry-shell">
+          <header className="aglit-entry-appbar">
+            <div className="aglit-entry-wordmark">Aglit</div>
+            <div className="aglit-entry-divider" />
+            <div className="aglit-entry-selector">
+              <i /> Agle Mac <span>/</span> My workspace <b>⌄</b>
+            </div>
+            <div className="aglit-entry-header-actions">
+              <button>+ New Chat</button>
+              <button className="active">✓</button>
+              <button>◌</button>
+              <button>◎</button>
+            </div>
+          </header>
+
+          <div className="aglit-entry-appbody">
+            <section className="aglit-entry-workspace">
+              <div className="aglit-entry-workspace-head">
+                <div>
+                  <small>WORKSPACE</small>
+                  <h3>Tasks</h3>
+                  <p>Assign work. Review proof. Keep moving.</p>
+                </div>
+                <button>+ New task</button>
+              </div>
+              <div className="aglit-entry-filterbar">
+                <span className="active">Board</span>
+                <span>List</span>
+                <span>Calendar</span>
+                <b>3 active</b>
+              </div>
+              <div className="aglit-entry-board">
+                <div className="aglit-entry-column">
+                  <div className="aglit-entry-column-head">
+                    <span>TO DO</span>
+                    <b>2</b>
+                  </div>
+                  <article>
+                    <small>OPERATIONS</small>
+                    <strong>Reconcile vendor invoices</strong>
+                    <p>Finance workspace · Today</p>
+                    <em>Ready</em>
+                  </article>
+                  <article>
+                    <small>RESEARCH</small>
+                    <strong>Map competitor launches</strong>
+                    <p>Browser + Sheets</p>
+                    <em>Queued</em>
+                  </article>
+                </div>
+                <div className="aglit-entry-column">
+                  <div className="aglit-entry-column-head">
+                    <span>IN PROGRESS</span>
+                    <b>1</b>
+                  </div>
+                  <article className="is-running">
+                    <small>LIVE COMPUTER</small>
+                    <strong>Prepare weekly pipeline review</strong>
+                    <p>Agle is working on your Mac</p>
+                    <div className="aglit-entry-progress">
+                      <i />
+                    </div>
+                  </article>
+                </div>
+                <div className="aglit-entry-column">
+                  <div className="aglit-entry-column-head">
+                    <span>DONE</span>
+                    <b>4</b>
+                  </div>
+                  <article className="is-done">
+                    <small>COMPLETED</small>
+                    <strong>Update account records</strong>
+                    <p>12 records · proof attached</p>
+                    <em>✓ Reviewed</em>
+                  </article>
+                  <article className="is-done">
+                    <small>COMPLETED</small>
+                    <strong>Publish launch brief</strong>
+                    <p>Docs + Slack</p>
+                    <em>✓ Delivered</em>
+                  </article>
+                </div>
+              </div>
+            </section>
           </div>
-          <div className="aglit-entry-dock">
-            {[
-              '#5eb4ff',
-              '#84d37f',
-              '#ffd36b',
-              '#ff8aa0',
-              '#8179f2',
-              '#50c7b8',
-              '#111111',
-              '#ff6d51',
-              '#cfd6dd',
-              '#a5e4dd',
-              '#f2f4f5',
-              '#5a6470',
-            ].map((color, index) => (
-              <i key={`${color}-${index}`} style={{ '--dock-color': color } as CSSProperties} />
+        </article>
+
+        <article className="aglit-entry-live-panel">
+          <div className="aglit-entry-live-head">
+            <span>
+              <i /> LIVE COMPUTER
+            </span>
+            <b>Browser</b>
+            <b>Terminal</b>
+            <em>00:42</em>
+          </div>
+          <div className="aglit-entry-live-canvas">
+            <div className="aglit-entry-browser">
+              <div className="aglit-entry-browser-bar">
+                <i />
+                <i />
+                <i />
+                <span>pipeline.company.com</span>
+              </div>
+              <div className="aglit-entry-browser-body">
+                <aside />
+                <main>
+                  <strong>Pipeline review</strong>
+                  <span />
+                  <span />
+                  <span />
+                </main>
+              </div>
+            </div>
+            <div className="aglit-entry-terminal-card">
+              <b>aglit %</b>
+              <span>syncing account data...</span>
+              <span>12 / 12 verified</span>
+              <strong>done</strong>
+            </div>
+          </div>
+          <div className="aglit-entry-composer">
+            <span>Ask Agle to adjust the work…</span>
+            <button>↑</button>
+          </div>
+        </article>
+      </div>
+    </div>
+  );
+}
+
+function CapabilityMachine({ visual }: { visual: ProductScene['visual'] }) {
+  const labels: Record<ProductScene['visual'], string> = {
+    browser: 'BROWSER / CONTROLLED',
+    terminal: 'MAC / NATIVE EXECUTION',
+    updates: 'SESSION / LIVE',
+    board: 'WORK / TRACKED',
+    drive: 'DRIVE / CONNECTED',
+    email: 'INBOX / POLICY BOUND',
+    mobile: 'MOBILE / COMMAND SURFACE',
+  };
+
+  return (
+    <div
+      className={`capability-machine capability-machine-${visual}`}
+      aria-hidden="true"
+      onPointerMove={event => {
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const x = (event.clientX - bounds.left) / bounds.width - 0.5;
+        const y = (event.clientY - bounds.top) / bounds.height - 0.5;
+        event.currentTarget.style.setProperty('--machine-tilt-x', `${x * 8}deg`);
+        event.currentTarget.style.setProperty('--machine-tilt-y', `${y * -6}deg`);
+        event.currentTarget.style.setProperty('--machine-shine-x', `${50 + x * 45}%`);
+      }}
+      onPointerLeave={event => {
+        event.currentTarget.style.removeProperty('--machine-tilt-x');
+        event.currentTarget.style.removeProperty('--machine-tilt-y');
+        event.currentTarget.style.removeProperty('--machine-shine-x');
+      }}
+    >
+      <div className="capability-machine-depth" />
+      <div className="capability-machine-face">
+        <header>
+          <span>{labels[visual]}</span>
+          <i />
+          <b>AGLE</b>
+        </header>
+        {visual === 'browser' && (
+          <div className="capability-browser">
+            <aside>
+              <i />
+              <i />
+              <i />
+              <i />
+            </aside>
+            <main>
+              <div className="capability-url">company.app / pipeline</div>
+              <h4>Account pipeline</h4>
+              <span />
+              <span />
+              <span />
+              <em>12 records selected</em>
+            </main>
+            <div className="capability-cursor">↖</div>
+          </div>
+        )}
+        {visual === 'terminal' && (
+          <div className="capability-terminal">
+            <div>
+              <b>aglit %</b> reconcile --workspace finance
+            </div>
+            <span>reading 12 vendor records</span>
+            <span>matching invoice totals</span>
+            <strong>✓ validation complete</strong>
+            <footer>
+              {['⌘', 'F', 'S', 'T', 'D'].map(item => (
+                <i key={item}>{item}</i>
+              ))}
+            </footer>
+          </div>
+        )}
+        {visual === 'updates' && (
+          <div className="capability-updates">
+            <div className="capability-timeline">
+              <i />
+              <span>Started browser research</span>
+              <i />
+              <span>Updated pipeline sheet</span>
+              <i />
+              <span>Waiting for approval</span>
+            </div>
+            <div className="capability-phone">
+              <small>AGLIT · NOW</small>
+              <strong>Pipeline review ready</strong>
+              <p>12 accounts verified. Tap to review proof.</p>
+            </div>
+          </div>
+        )}
+        {visual === 'board' && (
+          <div className="capability-board">
+            {['TO DO', 'IN PROGRESS', 'DONE'].map((column, index) => (
+              <section key={column}>
+                <b>{column}</b>
+                <div />
+                <div className={index === 1 ? 'active' : ''} />
+                <div />
+              </section>
             ))}
           </div>
-        </div>
-
-        <article className="aglit-entry-window aglit-entry-terminal">
-          <div className="aglit-entry-window-bar">
-            <span />
-            <span />
-            <span />
-            <strong>aglit-ai - zsh</strong>
+        )}
+        {visual === 'drive' && (
+          <div className="capability-drive">
+            <aside>
+              <b>DRIVE</b>
+              <span>My files</span>
+              <span>Shared</span>
+              <span>Recent</span>
+            </aside>
+            <main>
+              <div className="capability-sheet">
+                <b>Q3 Pipeline Review</b>
+                <i />
+                <i />
+                <i />
+                <i />
+              </div>
+              <div className="capability-doc">
+                <b>Launch Brief</b>
+                <span />
+                <span />
+                <span />
+              </div>
+            </main>
           </div>
-          <div className="aglit-entry-terminal-body">
-            <div>
-              <b>aglit-ai %</b> git status
+        )}
+        {visual === 'email' && (
+          <div className="capability-email">
+            <aside>
+              <b>INBOX</b>
+              {['Partner follow-up', 'Invoice approval', 'Launch timing'].map(item => (
+                <span key={item}>{item}</span>
+              ))}
+            </aside>
+            <main>
+              <small>RE: PARTNER FOLLOW-UP</small>
+              <p>
+                Thanks for the context. I reviewed the latest pipeline and attached the requested
+                summary.
+              </p>
+              <div>
+                <span>Q3-pipeline.xlsx</span>
+                <button>Send reply</button>
+              </div>
+            </main>
+          </div>
+        )}
+        {visual === 'mobile' && (
+          <div className="capability-mobile">
+            <div className="capability-mobile-phone">
+              <header>
+                <b>AGLIT AI</b>
+                <span>•••</span>
+              </header>
+              <div className="capability-mobile-stream">
+                <small>LIVE COMPUTER</small>
+                <div>
+                  <i />
+                  <i />
+                  <i />
+                </div>
+              </div>
+              <div className="capability-mobile-task">
+                <small>IN PROGRESS</small>
+                <strong>Prepare pipeline review</strong>
+                <span>12 accounts verified</span>
+              </div>
+              <footer>
+                <i>⌂</i>
+                <i>◌</i>
+                <i>✓</i>
+                <i>⌘</i>
+              </footer>
             </div>
-            <div className="muted">On branch main</div>
-            <div>Your branch is up to date with 'origin/main'.</div>
-            <br />
-            <div className="muted">Changes to be committed:</div>
-            <div>
-              {'  '}
-              <span className="ok">modified:</span> src/pages/Tasks.tsx
-            </div>
-            <div>
-              {'  '}
-              <span className="ok">modified:</span> src/components/TaskSidebar.tsx
-            </div>
-            <br />
-            <div>
-              <b>aglit-ai %</b> npm run validate
-            </div>
-            <div className="ok">task flow connected</div>
-            <div className="ok">permissions verified</div>
-          </div>
-        </article>
-
-        <article className="aglit-entry-window aglit-entry-code">
-          <div className="aglit-entry-window-bar">
-            <span />
-            <span />
-            <span />
-            <strong>Tasks.tsx</strong>
-          </div>
-          <pre className="aglit-entry-code-body">
-            <span className="key">export function</span> <span className="fn">Tasks</span>() {'{'}
-            {'\n'} <span className="key">const</span> {'{'} tasks {'}'} ={' '}
-            <span className="fn">useTasks</span>();
-            {'\n\n'} <span className="key">return</span> ({'\n'}{' '}
-            <span className="tag">&lt;{activeLabel}&gt;</span>
-            {'\n'} <span className="tag">&lt;LiveComputer /&gt;</span>
-            {'\n'} <span className="tag">&lt;HumanApprovals /&gt;</span>
-            {'\n'} <span className="tag">&lt;/{activeLabel}&gt;</span>
-            {'\n'} );
-            {'\n'}
-            {'}'}
-            {'\n\n'}
-            <span className="key">const</span> policy = <span className="str">"restricted"</span>;
-          </pre>
-        </article>
-
-        <article className="aglit-entry-dark-panel">
-          <div className="aglit-entry-window-bar">
-            <span />
-            <span />
-            <span />
-            <strong>Connect Aglit</strong>
-          </div>
-          <div className="aglit-entry-dark-body">
-            <h3>Choose an execution agent</h3>
-            <p>Run work on a real managed machine with browser, terminal, and app access.</p>
-            <div className="aglit-entry-provider-grid">
-              <span>Aglit</span>
-              <span>OpenAI</span>
-              <span>Claude</span>
-              <span>GitHub</span>
-              <span>Terminal</span>
-              <span>Browser</span>
-            </div>
-            <div className="aglit-entry-policy">
-              access: limited
-              <br />
-              sites: approved only
-              <br />
-              updates: streaming
-            </div>
-          </div>
-        </article>
-
-        <aside className="aglit-entry-chat">
-          <div className="aglit-entry-chat-head">
-            AGLIT
-            <span>+ New</span>
-          </div>
-          <div className="aglit-entry-message">
-            <b>AGLE - just now</b>I will wire the task page to the existing chat flow, validate the
-            real UI, and report back with screenshots.
-          </div>
-          <div className="aglit-entry-task">
-            <span>AGLI-46 - IN PROGRESS</span>
-            <strong>Fix stream ordering</strong>
-            <p>Checking final git status for stream helper changes.</p>
-          </div>
-          <div className="aglit-entry-task">
-            <span>AGLI-35 - COMPLETED</span>
-            <strong>Resume debugging</strong>
-            <p>Confirmed resumed todos are resolved.</p>
-          </div>
-          <div className="aglit-entry-input">Ask Aglit anything...</div>
-        </aside>
-
-        <div className="aglit-entry-tool-rail">
-          <span>⌘</span>
-          <span>□</span>
-          <span>›_</span>
-          <span>◫</span>
-          <span>⌕</span>
-          <span>↺</span>
-        </div>
-
-        <div className="aglit-entry-badges">
-          <div className="aglit-entry-mini-card">
-            <div className="aglit-entry-mini-icon">▣</div>
-            <div>
-              <strong>Live computer access</strong>
-              <small>Real desktops. Real browsers. Real work.</small>
+            <div className="capability-mobile-notification">
+              <small>AGLIT · NOW</small>
+              <strong>Approval required</strong>
+              <p>Review the draft reply before it is sent.</p>
+              <div>
+                <span>Reject</span>
+                <b>Review</b>
+              </div>
             </div>
           </div>
-          <div className="aglit-entry-mini-card">
-            <div className="aglit-entry-mini-icon">⌘</div>
-            <div>
-              <strong>Restricted by design</strong>
-              <small>Control sites, tools, files, and data.</small>
-            </div>
-          </div>
-          <div className="aglit-entry-mini-card">
-            <div className="aglit-entry-mini-icon">↗</div>
-            <div>
-              <strong>Updates in real time</strong>
-              <small>Status, logs, screenshots, and previews.</small>
-            </div>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );
@@ -966,7 +1164,6 @@ function MarketingHomePage() {
   const [loginAuthProvider, setLoginAuthProvider] = useState<
     'google' | 'apple' | 'facebook' | 'x' | null
   >(null);
-  const [isSigningOut, setIsSigningOut] = useState(false);
   const autoStartProviderRef = useRef<string | null>(null);
   const rootAutoRedirectStartedRef = useRef(false);
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
@@ -1711,17 +1908,6 @@ function MarketingHomePage() {
     setLoginAuthProvider(null);
   }, [loginDialogSurface]);
 
-  const handleAccountButtonClick = useCallback(() => {
-    if (user || isAuthenticated) {
-      setIsSigningOut(true);
-      void signOut().finally(() => {
-        setIsSigningOut(false);
-      });
-      return;
-    }
-    openMarketingLoginDialog();
-  }, [isAuthenticated, openMarketingLoginDialog, signOut, user]);
-
   const navigateToWorkspace = useCallback(
     async (sessionTransfer?: SessionTransferPayload | null): Promise<void> => {
       if (typeof window === 'undefined') {
@@ -1905,7 +2091,7 @@ function MarketingHomePage() {
       isCompletingPostLoginRedirect ||
       rootAutoRedirectStartedRef.current ||
       typeof window === 'undefined' ||
-      !isAuthenticatedWebAppHost(window.location.hostname)
+      window.location.hostname !== 'app.aglit.ai'
     ) {
       return;
     }
@@ -2344,46 +2530,7 @@ function MarketingHomePage() {
         <div className="home-ambient-plane home-ambient-plane-right" />
       </div>
 
-      <header className="fixed inset-x-0 top-0 z-50 border-b border-black/10 bg-white/78 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
-          <LogoBadge className="origin-left scale-90" />
-          {!isMobileApp && (
-            <div className="flex items-center gap-2 sm:gap-3">
-              <button
-                type="button"
-                onClick={openHireEmployeeFlow}
-                data-analytics-skip="true"
-                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-black bg-black px-3 py-2 text-[11px] font-semibold text-white shadow-[0_14px_30px_rgba(0,0,0,0.18)] transition hover:-translate-y-0.5 hover:bg-neutral-800 sm:px-4 sm:text-xs"
-              >
-                Hire Employee
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void handleConsoleClick();
-                }}
-                data-analytics-skip="true"
-                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-black/10 bg-white/70 px-3 py-2 text-[11px] font-semibold text-black shadow-[0_10px_24px_rgba(0,0,0,0.06)] transition hover:-translate-y-0.5 hover:bg-white sm:px-4 sm:text-xs"
-              >
-                Console
-              </button>
-              <button
-                type="button"
-                onClick={handleAccountButtonClick}
-                disabled={isSigningOut}
-                data-analytics-skip="true"
-                aria-label={user || isAuthenticated ? 'Log out' : 'Log in'}
-                title={user || isAuthenticated ? 'Log out' : 'Log in'}
-                className="aglit-new-chat-account-button shrink-0 transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-70"
-              >
-                <CircleUserRound className="h-4 w-4 aglit-new-chat-account-avatar" aria-hidden />
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
-
-      <main className="relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28">
+      <main className="home-main relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28">
         {oauthAppRedirectUrl ? (
           <section className="mb-6 w-full max-w-2xl rounded-2xl border border-black/10 bg-white/85 p-4 text-center shadow-[0_24px_70px_rgba(0,0,0,0.12)] backdrop-blur">
             <p className="text-sm font-semibold text-black">Completing sign-in in the app.</p>
@@ -2400,18 +2547,26 @@ function MarketingHomePage() {
         ) : null}
 
         <section
-          className="home-reference-hero w-full max-w-7xl lg:min-h-[calc(100vh-7rem)]"
+          className="home-reference-hero w-full max-w-[1600px] lg:min-h-[calc(100vh-5rem)]"
           data-analytics-section="hero"
         >
           <div className="home-reference-copy animate-fade-in-up">
-            <h1>Your 1 click virtual emplyoee</h1>
-            <p>Real computers. Real intelligence. Real results. Aglit lets AI agents...</p>
+            <div className="home-reference-kicker">AGLIT / VIRTUAL WORKFORCE</div>
+            <h1>
+              Your 1 click
+              <br />
+              <span>virtual employee</span>
+            </h1>
+            <p>
+              Give a virtual employee a real computer, clear boundaries, and an outcome. Watch the
+              work happen live—then review the proof.
+            </p>
             <div className="home-reference-cta">
               <button
                 type="button"
                 onClick={openHireEmployeeFlow}
                 data-analytics-skip="true"
-                className="inline-flex min-h-12 items-center justify-center rounded-full border border-black bg-black px-6 text-sm font-bold text-white shadow-[0_18px_44px_rgba(0,0,0,0.18)] transition hover:-translate-y-0.5 hover:bg-neutral-800"
+                className="home-reference-button home-reference-button-primary"
               >
                 Hire Employee
               </button>
@@ -2421,17 +2576,10 @@ function MarketingHomePage() {
                   void handleConsoleClick();
                 }}
                 data-analytics-skip="true"
-                className="inline-flex min-h-12 items-center justify-center rounded-full border border-black/15 bg-white px-6 text-sm font-bold text-black shadow-[0_14px_34px_rgba(0,0,0,0.08)] transition hover:-translate-y-0.5 hover:bg-neutral-50"
+                className="home-reference-button"
               >
                 Console
               </button>
-            </div>
-            <div className="home-reference-micro" aria-label="Product highlights">
-              <span>Restricted access</span>
-              <i />
-              <span>Enterprise controls</span>
-              <i />
-              <span>Live updates</span>
             </div>
           </div>
 
@@ -2442,77 +2590,190 @@ function MarketingHomePage() {
 
         <section
           id="product-showcase"
-          className="mt-2 w-full max-w-7xl"
+          className="home-capabilities w-full max-w-[1600px]"
           data-analytics-section="product_showcase"
         >
-          <div className="grid overflow-hidden rounded-[28px] border border-black/10 bg-white/72 shadow-[0_18px_58px_rgba(12,18,24,0.08)] backdrop-blur lg:grid-cols-3">
-            {PRODUCT_SCENES.map(scene => (
-              <div
-                key={scene.id}
-                className="border-b border-black/10 p-6 last:border-b-0 lg:border-b-0 lg:border-r lg:last:border-r-0"
-              >
-                <div className="text-xs font-bold uppercase tracking-[0.18em] text-sky-700">
-                  {scene.shortTitle}
-                </div>
-                <h2 className="mt-3 text-xl font-bold tracking-[-0.03em] text-black">
-                  {scene.title}
-                </h2>
-                <p className="mt-3 text-sm leading-6 text-black/58">{scene.caption}</p>
-              </div>
-            ))}
+          <div className="home-section-index">
+            SYSTEM CAPABILITIES <span>007</span>
           </div>
-        </section>
-
-        <section className="mt-20 w-full max-w-7xl" data-analytics-section="trust_features">
-          <div className="mb-8 max-w-3xl">
-            <div className="text-xs font-bold uppercase tracking-[0.16em] text-sky-700">
-              Not a chatbot. A supervised worker.
-            </div>
-            <h2 className="mt-3 text-4xl font-black leading-none tracking-[-0.04em] text-black sm:text-6xl">
-              Give it a machine, a job, and boundaries.
-            </h2>
-          </div>
-          <div className="grid gap-4 lg:grid-cols-3">
-            {WORKFLOW_CARDS.map(card => (
-              <div
-                key={card.title}
-                className="rounded-[26px] border border-black/10 bg-white/74 p-6 shadow-[0_20px_55px_rgba(0,0,0,0.07)]"
-              >
-                <div className="mb-10 inline-flex rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-sky-800">
-                  {card.stat}
+          <div className="home-capabilities-list">
+            {PRODUCT_SCENES.map((scene, index) => (
+              <article key={scene.id}>
+                <span>0{index + 1}</span>
+                <div>
+                  <small>{scene.shortTitle}</small>
+                  <h2>{scene.title}</h2>
                 </div>
-                <h2 className="text-2xl font-bold text-black">{card.title}</h2>
-                <p className="mt-3 text-sm leading-6 text-black/58">{card.body}</p>
-              </div>
+                <p>{scene.caption}</p>
+                <CapabilityMachine visual={scene.visual} />
+              </article>
             ))}
           </div>
         </section>
 
         <section
-          className="mt-6 w-full max-w-7xl rounded-3xl border border-black/10 bg-black p-6 text-white shadow-[0_28px_80px_rgba(0,0,0,0.2)] sm:p-8"
+          className="home-manifesto w-full max-w-[1600px]"
+          data-analytics-section="trust_features"
+        >
+          <div className="home-manifesto-heading">
+            <span>NOT A CHATBOT</span>
+            <h2>
+              A machine.
+              <br />A job.
+              <br />
+              Boundaries.
+            </h2>
+            <p>Autonomy without invisibility. Execution without ambiguity.</p>
+          </div>
+          <div className="home-manifesto-steps">
+            {WORKFLOW_CARDS.map(card => (
+              <article key={card.title}>
+                <span>{card.stat}</span>
+                <h3>{card.title}</h3>
+                <p>{card.body}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section
+          className="home-proof-register w-full max-w-[1600px]"
           data-analytics-section="security_resources"
         >
-          <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr] lg:items-end">
-            <div>
-              <h2 className="text-3xl font-bold sm:text-4xl">The work stays visible.</h2>
-              <p className="mt-4 max-w-2xl text-sm leading-7 text-white/62">
-                Aglit is built for delegation with oversight: live sessions, restricted access,
-                approval gates, screenshots, logs, task outcomes, and reviewable artifacts.
+          <div className="home-proof-clock">
+            <small>ACTIVE SESSION</small>
+            <strong>00:42</strong>
+            <span>LIVE / REVIEWABLE / YOURS</span>
+          </div>
+          <div className="home-proof-copy">
+            <div className="home-section-index">
+              CONTROL SURFACE <span>004</span>
+            </div>
+            <h2>The work stays visible.</h2>
+            <p>Aglit keeps the machine, decisions, and evidence in one inspectable surface.</p>
+            <dl>
+              <div>
+                <dt>APPROVALS</dt>
+                <dd>Explicit gates for sensitive actions</dd>
+              </div>
+              <div>
+                <dt>PROOF</dt>
+                <dd>Screenshots, live sessions, and artifacts</dd>
+              </div>
+              <div>
+                <dt>SCOPE</dt>
+                <dd>Device and workspace routing stays explicit</dd>
+              </div>
+              <div>
+                <dt>AUDIT</dt>
+                <dd>Structured outputs from the underlying tools</dd>
+              </div>
+            </dl>
+          </div>
+        </section>
+
+        <section className="home-workforce w-full max-w-[1600px]">
+          <div className="home-section-index">
+            WORKFORCE ORCHESTRATION <span>005</span>
+          </div>
+          <div className="home-workforce-layout">
+            <div className="home-workforce-copy">
+              <small>ONE CONTROL PLANE</small>
+              <h2>
+                One workforce.
+                <br />
+                Many machines.
+              </h2>
+              <p>
+                Assign specialized virtual employees to research, operations, support, and recurring
+                work—each with its own machine, permissions, tasks, and audit trail.
               </p>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="home-workforce-stack" aria-hidden="true">
               {[
-                ['Approvals', 'Explicit gates for sensitive actions.'],
-                ['Proof', 'Screenshots, live sessions, and artifacts.'],
-                ['Scope', 'Device and workspace routing stay explicit.'],
-                ['Audit', 'Tool outputs remain structured and inspectable.'],
-              ].map(([title, body]) => (
-                <div key={title} className="rounded-2xl border border-white/12 bg-white/[0.06] p-4">
-                  <h3 className="text-sm font-semibold text-white">{title}</h3>
-                  <p className="mt-2 text-sm leading-6 text-white/58">{body}</p>
-                </div>
+                ['RESEARCH', 'Market intelligence', 'Browsing 18 sources'],
+                ['OPERATIONS', 'Revenue operations', 'Updating pipeline'],
+                ['SUPPORT', 'Customer response', '3 replies ready'],
+              ].map(([role, title, status], index) => (
+                <article key={role} style={{ '--worker-index': index } as CSSProperties}>
+                  <header>
+                    <span>{role}</span>
+                    <i /> ONLINE
+                  </header>
+                  <div>
+                    <small>VIRTUAL EMPLOYEE</small>
+                    <strong>{title}</strong>
+                    <p>{status}</p>
+                  </div>
+                  <footer>
+                    <span>COMPUTER</span>
+                    <span>TASKS</span>
+                    <span>PROOF</span>
+                  </footer>
+                </article>
               ))}
             </div>
+          </div>
+        </section>
+
+        <section className="home-platforms w-full max-w-[1600px]">
+          <div className="home-platforms-copy">
+            <div className="home-section-index">
+              NATIVE COMPUTER SUPPORT <span>006</span>
+            </div>
+            <small>RUN IT WHERE YOUR WORK ALREADY LIVES</small>
+            <h2>Every major desktop. One workforce.</h2>
+            <p>
+              Aglit virtual employees can operate full computers across macOS, Windows, and Linux—
+              using the browser, terminal, files, and native apps available on each machine.
+            </p>
+          </div>
+          <div className="home-platforms-deck" aria-label="Supported desktop platforms">
+            {[
+              ['01', 'macOS', 'NATIVE APPS + TERMINAL', '⌘'],
+              ['02', 'Windows', 'DESKTOP APPS + POWERSHELL', '⊞'],
+              ['03', 'Linux', 'DESKTOP + SHELL', '>_'],
+            ].map(([index, name, detail, mark], platformIndex) => (
+              <article key={name} style={{ '--platform-index': platformIndex } as CSSProperties}>
+                <header>
+                  <span>{index}</span>
+                  <i /> READY
+                </header>
+                <div className="home-platforms-mark">{mark}</div>
+                <div>
+                  <strong>{name}</strong>
+                  <small>{detail}</small>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="home-system-map w-full max-w-[1600px]">
+          <div className="home-system-map-copy">
+            <div className="home-section-index">
+              EXECUTION ENVIRONMENT <span>007</span>
+            </div>
+            <h2>Connected to where work lives.</h2>
+            <p>
+              One employee can move between apps, data, communication, and tracked work without
+              hiding the path it took.
+            </p>
+          </div>
+          <div className="home-system-map-visual" aria-hidden="true">
+            <div className="home-system-core">
+              AGLIT AI
+              <br />
+              <small>WORKFORCE OS</small>
+            </div>
+            {['Browser', 'Terminal', 'Mac Apps', 'Gmail', 'Drive', 'Jira / Linear'].map(
+              (label, index) => (
+                <div key={label} className={`home-system-node home-system-node-${index + 1}`}>
+                  <span>0{index + 1}</span>
+                  {label}
+                </div>
+              )
+            )}
           </div>
         </section>
       </main>
