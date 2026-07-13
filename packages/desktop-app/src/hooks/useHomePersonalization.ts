@@ -7,6 +7,7 @@ import { getRemoteRuntime } from '../config/remote-runtime';
 import { DEFAULT_WORKSPACE_ID } from '../stores/selectedWorkspaceStore';
 
 const LIVE_HOME_PERSONALIZATION_POLL_MS = 1500;
+const terminalNotFoundScopes = new Set<string>();
 
 const shouldSkipRemoteChatSurfacePersonalization = (): boolean => {
   if (typeof window === 'undefined') {
@@ -32,13 +33,17 @@ export function useHomePersonalization(
   const enabled = options?.enabled !== false;
 
   const refreshPersonalization = useCallback(async () => {
-    if (!enabled || shouldSkipRemoteChatSurfacePersonalization()) {
-      return;
-    }
-
     const normalizedReferenceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
     const resolvedWorkspaceId = normalizedReferenceId || DEFAULT_WORKSPACE_ID;
     const normalizedScopeId = typeof options?.scopeId === 'string' ? options.scopeId.trim() : '';
+    const circuitKey = `${resolvedWorkspaceId}:${normalizedScopeId}`;
+    if (
+      !enabled ||
+      terminalNotFoundScopes.has(circuitKey) ||
+      shouldSkipRemoteChatSurfacePersonalization()
+    ) {
+      return;
+    }
 
     try {
       const result = await runtimeAPI.getHomePersonalization(resolvedWorkspaceId, {
@@ -63,6 +68,10 @@ export function useHomePersonalization(
       const isExpectedRemoteChatScopeError =
         normalized.includes('session owner token is required') ||
         normalized.includes('session_owner_required');
+      if (normalized.includes('conversation not found') || normalized.includes('http 404')) {
+        terminalNotFoundScopes.add(circuitKey);
+        return;
+      }
       if (!isExpectedRemoteChatScopeError) {
         console.warn('[useHomePersonalization] Failed to refresh personalization:', error);
       }
