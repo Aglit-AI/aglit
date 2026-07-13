@@ -3211,6 +3211,24 @@ export const TasksPage = React.memo(function TasksPage() {
                   />
                 </label>
               ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setTaskSummaryOpen(true);
+                  void handleRefreshTaskSummary();
+                }}
+                disabled={refreshingTaskSummary}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-950 bg-neutral-950 text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 sm:hidden"
+                aria-label="Get task status update"
+                title="Get task status update"
+                data-mobile-task-update-button="true"
+              >
+                {refreshingTaskSummary ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
               <a
                 href={tasksView === 'board' ? tasksListHref : tasksBoardHref}
                 onClick={event => {
@@ -3232,7 +3250,9 @@ export const TasksPage = React.memo(function TasksPage() {
               </a>
             </div>
           </div>
-          <div className="shrink-0 pb-3 sm:pb-5">{taskReviewSummary}</div>
+          <div className="hidden shrink-0 pb-5 sm:block" data-task-review-summary="true">
+            {taskReviewSummary}
+          </div>
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' ? (
               <TaskBoardPanel

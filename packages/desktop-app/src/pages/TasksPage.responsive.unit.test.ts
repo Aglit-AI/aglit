@@ -31,6 +31,12 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).toContain('<span className="hidden sm:inline">This week</span>');
     expect(tasksPageSource).toContain('<span className="hidden sm:inline">Get Update</span>');
     expect(tasksPageSource).toContain('title="Get task status update"');
+    expect(tasksPageSource).toContain('data-mobile-task-update-button="true"');
+    expect(tasksPageSource).toContain(
+      'className="hidden shrink-0 pb-5 sm:block" data-task-review-summary="true"'
+    );
+    expect(tasksPageSource).toContain('setTaskSummaryOpen(true);');
+    expect(tasksPageSource).toContain('void handleRefreshTaskSummary();');
     expect(tasksPageSource).toContain("tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'");
     expect(tasksPageSource).not.toContain('aria-label="Board view"');
     expect(tasksPageSource).not.toContain('aria-label="List view"');
