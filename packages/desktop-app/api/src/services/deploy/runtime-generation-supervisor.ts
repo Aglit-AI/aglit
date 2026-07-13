@@ -37,6 +37,8 @@ type RuntimeGeneration = {
    * succeeds without error. This is informational readiness state for deploy validation.
    */
   desktopCaptureReady?: boolean;
+  /** Consecutive live routing probe failures; transient helper latency must not drop streams. */
+  desktopCaptureProbeFailureCount?: number;
   /** WebRTC peers reported connected by this generation's renderer host. */
   connectedWebRtcPeerSessionIds?: string[];
   /** Preserve this generation until a viewer has actually connected to its replacement. */
@@ -193,6 +195,8 @@ const PUBLIC_CANARY_VERIFY_TIMEOUT_MS = 120_000;
 const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
 const DRAIN_IDLE_TTL_MS = 30_000;
 const DRAIN_MAX_TTL_MS = 30 * 60_000;
+const ORPHAN_GENERATION_PROFILE_MIN_AGE_MS = 30 * 60_000;
+const ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT = 64;
 const RECENTLY_DEMOTED_GENERATION_MIN_OVERLAP_MS = 15 * 60_000;
 const ACTIVE_GENERATION_RESTART_LIMIT = 3;
 const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
@@ -431,11 +435,17 @@ const isAglitAppRootCommand = (command: string): boolean => {
   if (normalized.includes('/contents/frameworks/')) {
     return false;
   }
+  // Local Electron dev deliberately runs beside the packaged managed runtime on
+  // isolated ports. It is not a deploy generation and must never be reaped as an
+  // untracked production app root.
+  if (normalized.includes('dev-electron-dist')) {
+    return false;
+  }
   return (
     normalized.includes('aglit') &&
     (normalized.includes('/contents/macos/aglit ai') ||
       normalized.includes('/contents/macos/electron')) &&
-    (normalized.includes('.app/contents/macos/') || normalized.includes('dev-electron-dist'))
+    normalized.includes('.app/contents/macos/')
   );
 };
 
@@ -1215,7 +1225,10 @@ const resolveAppExecutable = (appPath: string): string => {
 const resolveRuntimeRootForAppPath = (appPath: string): string => {
   const executablePath = resolveAppExecutable(appPath);
   const candidates = appPath.endsWith('.app')
-    ? [path.join(appPath, 'Contents', 'Resources', 'app')]
+    ? [
+        path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked'),
+        path.join(appPath, 'Contents', 'Resources', 'app'),
+      ]
     : [
         path.join(path.dirname(executablePath), 'resources', 'app'),
         path.join(path.dirname(executablePath), 'Resources', 'app'),
@@ -2295,7 +2308,26 @@ export class RuntimeGenerationSupervisor {
     })()
       .catch(error => {
         if (recoveryGenerationId && this.state.activeGenerationId !== recoveryGenerationId) {
-          this.failGeneration(recoveryGenerationId, error);
+          const failedGeneration = this.failGeneration(recoveryGenerationId, error);
+          const failedChild = this.children.get(recoveryGenerationId);
+          return terminateProcessTree(failedChild?.pid || failedGeneration?.pid)
+            .then(() => {
+              this.children.delete(recoveryGenerationId as string);
+              return removePathRecursive(
+                path.join(
+                  PathManager.getUserDataPath(),
+                  'deploy',
+                  'electron-profiles',
+                  safeGenerationLogName(recoveryGenerationId as string)
+                )
+              );
+            })
+            .then(() => {
+              console.warn(
+                `[DeploySupervisor] Failed to recover missing active generation for ${reason}:`,
+                error
+              );
+            });
         }
         console.warn(
           `[DeploySupervisor] Failed to recover missing active generation for ${reason}:`,
@@ -2465,7 +2497,23 @@ export class RuntimeGenerationSupervisor {
     })()
       .catch(error => {
         if (replacementGenerationId && this.state.activeGenerationId !== replacementGenerationId) {
-          this.failGeneration(replacementGenerationId, error);
+          const failedGeneration = this.failGeneration(replacementGenerationId, error);
+          const failedChild = this.children.get(replacementGenerationId);
+          return terminateProcessTree(failedChild?.pid || failedGeneration?.pid)
+            .then(() => {
+              this.children.delete(replacementGenerationId as string);
+              return removePathRecursive(
+                path.join(
+                  PathManager.getUserDataPath(),
+                  'deploy',
+                  'electron-profiles',
+                  safeGenerationLogName(replacementGenerationId as string)
+                )
+              );
+            })
+            .then(() => {
+              console.warn('[DeploySupervisor] Failed to restart active generation:', error);
+            });
         }
         console.warn('[DeploySupervisor] Failed to restart active generation:', error);
       })
@@ -3014,10 +3062,47 @@ export class RuntimeGenerationSupervisor {
       return;
     }
     generation.desktopCaptureReady = false;
+    generation.desktopCaptureProbeFailureCount = 0;
     this.persistState();
     console.warn(
       `[DeploySupervisor] Cleared stale desktop capture readiness for gen ${generation.id}: ${reason}`
     );
+  }
+
+  private recordLiveDesktopCaptureProbe(
+    generation: RuntimeGeneration,
+    ready: boolean
+  ): boolean {
+    if (ready) {
+      const readinessChanged = generation.desktopCaptureReady !== true;
+      const failureCountChanged = Boolean(generation.desktopCaptureProbeFailureCount);
+      generation.desktopCaptureReady = true;
+      generation.desktopCaptureProbeFailureCount = 0;
+      if (readinessChanged || failureCountChanged) {
+        this.persistState();
+      }
+      if (readinessChanged) {
+        console.log(
+          `[DeploySupervisor] Desktop capture readiness recovered from live probe for ${generation.id}`
+        );
+      }
+      return true;
+    }
+    generation.desktopCaptureProbeFailureCount =
+      (generation.desktopCaptureProbeFailureCount ?? 0) + 1;
+    if (generation.desktopCaptureProbeFailureCount < 3) {
+      this.persistState();
+      console.warn(
+        `[DeploySupervisor] Desktop capture readiness probe timed out for ${generation.id} ` +
+          `(${generation.desktopCaptureProbeFailureCount}/3); preserving ready routing state`
+      );
+      return true;
+    }
+    this.clearDesktopCaptureReady(
+      generation,
+      'three consecutive live desktop capture routing probes failed'
+    );
+    return false;
   }
 
   private async promoteGenerationWithRollback(id: string): Promise<PromotionOutcome> {
@@ -3780,14 +3865,18 @@ export class RuntimeGenerationSupervisor {
     const active = this.getActiveGeneration();
     if (active && this.isGenerationRoutable(active)) {
       if (isDesktopCaptureRequest(req)) {
-        let activeCaptureReady = active.desktopCaptureReady === true;
-        if (activeCaptureReady) {
-          activeCaptureReady = await this.probeGenerationDesktopCaptureReady(active, 5_000);
-          if (!activeCaptureReady) {
-            this.clearDesktopCaptureReady(active, 'live desktop capture routing probe failed');
-          }
-        }
-        if (!activeCaptureReady && !isLongLivedRemoteProxyRequest(req.url || '')) {
+        const persistentPublisherAlive =
+          this.options.persistentPublisherLifecycle?.getStatus()?.alive === true;
+        const activeCaptureReady = active.desktopCaptureReady === true;
+        // Route the first real viewer to the active generation so its WebRTC host
+        // can establish capture and report readiness. Probing the native frame
+        // helper here blocks request routing on ScreenCaptureKit and can wedge a
+        // pressured VM before the lighter renderer-host path gets a chance to run.
+        if (
+          !persistentPublisherAlive &&
+          !activeCaptureReady &&
+          !isLongLivedRemoteProxyRequest(req.url || '')
+        ) {
           const captureReadyGeneration = await this.selectCaptureReadyGeneration(active.id);
           if (captureReadyGeneration) {
             console.warn(
@@ -4244,7 +4333,7 @@ export class RuntimeGenerationSupervisor {
     generation: RuntimeGeneration
   ): void {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    const targetPort = url.pathname.startsWith('/system/')
+    const targetPort = requiresLocalSdkAuthorization(url.pathname)
       ? generation.mainPort
       : generation.remotePort;
     const headers: http.OutgoingHttpHeaders = {
@@ -4532,6 +4621,61 @@ export class RuntimeGenerationSupervisor {
     return pids;
   }
 
+  private async reapOrphanGenerationProfiles(): Promise<number> {
+    const profileRoot = path.join(
+      PathManager.getUserDataPath(),
+      'deploy',
+      'electron-profiles'
+    );
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(profileRoot, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return 0;
+      }
+      console.warn('[DeploySupervisor] Failed to enumerate generation profiles:', error);
+      return 0;
+    }
+
+    const retainedGenerationIds = new Set(
+      Object.values(this.state.generations)
+        .filter(generation => generation.status !== 'stopped' && generation.status !== 'failed')
+        .map(generation => generation.id)
+    );
+    const cutoff = now() - ORPHAN_GENERATION_PROFILE_MIN_AGE_MS;
+    let removed = 0;
+    for (const entry of entries) {
+      if (
+        removed >= ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT ||
+        !entry.isDirectory() ||
+        !entry.name.startsWith('gen-') ||
+        retainedGenerationIds.has(entry.name)
+      ) {
+        continue;
+      }
+      const profilePath = path.join(profileRoot, entry.name);
+      try {
+        if (fs.statSync(profilePath).mtimeMs > cutoff) {
+          continue;
+        }
+        await removePathRecursive(profilePath);
+        removed += 1;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          console.warn(
+            `[DeploySupervisor] Failed to remove orphan generation profile ${entry.name}:`,
+            error
+          );
+        }
+      }
+    }
+    if (removed > 0) {
+      console.warn(`[DeploySupervisor] Removed ${removed} orphan generation profile(s).`);
+    }
+    return removed;
+  }
+
   private enforceManagedGenerationPriority(): void {
     const niceValue = getManagedGenerationNiceValue();
     if (niceValue === null) {
@@ -4579,6 +4723,7 @@ export class RuntimeGenerationSupervisor {
   private async reapDrainedGenerationsOnce(force = false): Promise<void> {
     const activeId = this.state.activeGenerationId;
     await this.reapUntrackedAglitAppRoots('generation-reap');
+    await this.reapOrphanGenerationProfiles();
 
     // First pass: hard cleanup of any already-stopped/failed pids.
     for (const generation of Object.values(this.state.generations)) {

@@ -209,9 +209,13 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   const desktopCapturerService = container.resolve<WindowRecordingService>(WindowRecordingService);
   container.registerInstance('WindowRecordingService', desktopCapturerService);
 
-  // Always warm the screen capture helper - it's a separate process that persists across HMR
-  // and the first capture is slow without warmup (SCShareableContent.current takes seconds)
-  desktopCapturerService.warmScreenshotWorker();
+  // ScreenCaptureKit is effectively a shared machine resource. Eagerly warming
+  // it in packaged prod and local dev at the same time can wedge both runtimes
+  // on constrained managed Macs. Capture remains lazy by default; explicit
+  // performance experiments can opt back into the old startup warmup.
+  if (process.env.AGLIT_WARM_SCREEN_CAPTURE_HELPER === '1') {
+    desktopCapturerService.warmScreenshotWorker();
+  }
 
   // Initialize auth services
   const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);

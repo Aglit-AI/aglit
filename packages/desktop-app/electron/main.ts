@@ -3538,6 +3538,14 @@ applyManagedRuntimeEnvFromSystemSettings();
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
 const shouldStartHiddenForManagedRuntime = (): boolean => {
+  // Local Electron dev commonly runs on a managed VM beside the packaged app. The
+  // host-level managed settings and LaunchAgent environment belong to the packaged
+  // runtime; inheriting them makes the dev app become an accessory before its first
+  // window exists and macOS can terminate it during startup. Managed-runtime behavior
+  // in dev must therefore be an explicit opt-in.
+  if (isDevModeEarly() && process.env.AGLIT_DEV_MANAGED_RUNTIME !== '1') {
+    return false;
+  }
   const managedRuntime =
     parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) ||
     hasProcessFlag('--aglit-managed-start-hidden') ||

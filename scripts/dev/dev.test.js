@@ -116,8 +116,34 @@ test('managed VM detection requires the canonical boolean setting', () => {
 
 test('shared dev ports do not overlap the managed generation pool', () => {
   const tmuxScript = fs.readFileSync(path.join(__dirname, 'dev-tmux.sh'), 'utf8');
+  const desktopOnlyScript = fs.readFileSync(
+    path.join(__dirname, '..', 'dev-desktop-only.js'),
+    'utf8'
+  );
   assert.match(tmuxScript, /SERVER_PORT="\$\{SERVER_PORT:-55217\}"/);
   assert.match(tmuxScript, /REMOTE_ACCESS_SERVER_PORT="\$\{REMOTE_ACCESS_SERVER_PORT:-55218\}"/);
+  assert.match(desktopOnlyScript, /devEnv\.SERVER_PORT \|\|= '55217'/);
+  assert.match(desktopOnlyScript, /devEnv\.REMOTE_ACCESS_SERVER_PORT \|\|= '55218'/);
+  assert.match(desktopOnlyScript, /devEnv\.REMOTE_CHAT_PORT \|\|= '55219'/);
+  assert.match(desktopOnlyScript, /devEnv\.REMOTE_WEBHOOK_PORT \|\|= '55220'/);
+  assert.match(desktopOnlyScript, /devEnv\.ELECTRON_BRIDGE_PORT \|\|= '55221'/);
   assert.match(tmuxScript, /Replacing stale tmux dev session/);
   assert.match(tmuxScript, /lsof -tiTCP:"\$SERVER_PORT"/);
+});
+
+test('healthy tmux reuse exits before preflight and native helper builds', () => {
+  const tmuxScript = fs.readFileSync(path.join(__dirname, 'dev-tmux.sh'), 'utf8');
+  const fastPath = tmuxScript.indexOf('# Fast-path an already healthy dev stack');
+  const leanPreflight = tmuxScript.indexOf('run-lean-vm-preflight.js');
+  const gcloudSetup = tmuxScript.indexOf('ensure-gcloud.js');
+  const nativeBuild = tmuxScript.indexOf('build:sdk-xpc-broker');
+
+  assert.ok(fastPath >= 0);
+  assert.ok(fastPath < leanPreflight);
+  assert.ok(fastPath < gcloudSetup);
+  assert.ok(fastPath < nativeBuild);
+  assert.match(
+    tmuxScript.slice(fastPath, leanPreflight),
+    /tmux has-session[\s\S]*lsof -tiTCP:[\s\S]*exit 0/
+  );
 });

@@ -42,9 +42,13 @@ const args = [resolvedMainEntry, ...rawArgs.slice(1)];
 
 let electronBin = null;
 const isDevMode = env.NODE_ENV !== 'production';
-// Keep relaunch disabled in local dev to avoid restart loops when the frontend
-// server is unavailable or exits unexpectedly.
-const autoRelaunchEnabled = false;
+// Local dev must keep the desktop API/remote-access host alive while Vite,
+// Wrangler, and Metro continue running. A transient renderer eviction or an
+// Electron exit must not leave an apparently healthy dev stack with both
+// desktop ports permanently dead. The bounded relaunch window below prevents
+// an unbounded crash loop.
+const autoRelaunchEnabled =
+  isDevMode && String(env.AGLIT_DEV_AUTO_RELAUNCH || '1').trim() !== '0';
 
 if (!env.AGLIT_RUNTIME_ASSET_VERSION && !env.AGLIT_APP_VERSION) {
   try {
@@ -173,9 +177,11 @@ function spawnElectron() {
   console.log(`[launch-electron] Spawned Electron pid=${currentChild.pid ?? 'unknown'}`);
   currentChild.on('exit', (code, signal) => {
     console.log(`[launch-electron] Electron exited code=${code ?? 'null'} signal=${signal ?? 'null'}`);
-    const exitedCleanly = code === 0 && !signal;
-    if (exitedCleanly && shouldRelaunchNow()) {
-      console.log('🔄 Electron exited cleanly in dev; relaunching for updater/dev continuity...');
+    if (shouldRelaunchNow()) {
+      console.log(
+        `🔄 Electron exited in dev (code=${code ?? 'null'}, signal=${signal ?? 'null'}); ` +
+          'relaunching for local API/stream continuity...'
+      );
       setTimeout(spawnElectron, 500);
       return;
     }

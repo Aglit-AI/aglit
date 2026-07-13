@@ -588,7 +588,18 @@ if (-not (Test-Path -LiteralPath $HostSource)) {
   throw "Host source not found: $HostSource"
 }
 
+$generatedHostArchive = ''
 $hostSourceIsDirectory = Test-Path -LiteralPath $HostSource -PathType Container
+if ($hostSourceIsDirectory) {
+  $archiveId = [guid]::NewGuid().ToString('N')
+  $generatedHostArchive = Join-Path ([System.IO.Path]::GetTempPath()) "aglit-managed-resources-$archiveId.tar"
+  & tar.exe -cf $generatedHostArchive -C $HostSource .
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $generatedHostArchive -PathType Leaf)) {
+    throw "Failed to archive managed Windows directory payload: $HostSource"
+  }
+  $HostSource = $generatedHostArchive
+  $hostSourceIsDirectory = $false
+}
 
 $stepStartedAt = Get-Date
 $guestService = Get-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface' -ErrorAction Stop
@@ -781,7 +792,14 @@ if ([string]::IsNullOrWhiteSpace($guestTemp) -or [string]::IsNullOrWhiteSpace($g
 }
 
 $stepStartedAt = Get-Date
-$copyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $HostSource -GuestTempPath $guestTemp
+$copyMethod = ''
+try {
+  $copyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $HostSource -GuestTempPath $guestTemp
+} finally {
+  if (-not [string]::IsNullOrWhiteSpace($generatedHostArchive) -and (Test-Path -LiteralPath $generatedHostArchive)) {
+    Remove-Item -LiteralPath $generatedHostArchive -Force -ErrorAction SilentlyContinue
+  }
+}
 Write-ManagedInstallTiming -Name 'copy-artifact-host-to-guest' -StartedAt $stepStartedAt -Details "method=$copyMethod"
 $repairCopyMethod = ''
 if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource) -and (Test-Path -LiteralPath $RepairPackageSource)) {
@@ -1004,7 +1022,12 @@ try {
       $settingsObject | Add-Member -NotePropertyName remoteAccessDeviceName -NotePropertyValue $managedDeviceName -Force
     }
     $settingsObject | Add-Member -NotePropertyName updatedAt -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
-    $existingSystemSettings | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $systemSettingsPath -Encoding UTF8
+    $systemSettingsJson = $existingSystemSettings | ConvertTo-Json -Depth 50
+    [System.IO.File]::WriteAllText(
+      $systemSettingsPath,
+      $systemSettingsJson,
+      (New-Object System.Text.UTF8Encoding($false))
+    )
   }
   Add-GuestTiming -Name 'write-managed-identity-settings' -StartedAt $guestStepStartedAt
 
@@ -1527,6 +1550,8 @@ requires_openai_auth = false
     }
 
     $runtimePackages = @(
+      '@aglit-ai\sdk',
+      '@aglit-ai\types',
       'better-sqlite3',
       'cloudflared',
       'node-pty',
@@ -1576,6 +1601,11 @@ requires_openai_auth = false
       }
       $targetPath = Join-Path $targetNodeModules $relativePath
       Copy-ManagedRuntimePackageDirectory -SourcePath $sourcePath -TargetPath $targetPath
+    }
+
+    $localHttpClientPath = Join-Path $targetNodeModules '@aglit-ai\sdk\dist\local-http-client.js'
+    if (-not (Test-Path -LiteralPath $localHttpClientPath -PathType Leaf)) {
+      throw "Managed Windows root SDK is missing localhost HTTP transport after runtime package mirror: $localHttpClientPath"
     }
   }
 
@@ -1875,10 +1905,13 @@ requires_openai_auth = false
 
   function Repair-ManagedWindowsRuntimeBaselineFromPeerInstall {
     $targetRuntimeNodeModules = Join-Path $destUnpackedDistElectron 'runtime\node_modules'
-    $targetRootNodeModules = Join-Path (Split-Path -Parent $destUnpackedDistElectron) 'node_modules'
+    $targetUnpackedRoot = Split-Path -Parent $destUnpackedDistElectron
+    $targetRootNodeModules = Join-Path $targetUnpackedRoot 'node_modules'
+    $targetPackageJson = Join-Path $targetUnpackedRoot 'package.json'
     if (
-      (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $targetRuntimeNodeModules) -or
-      (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $targetRootNodeModules)
+      ((Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $targetRuntimeNodeModules) -or
+      (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $targetRootNodeModules)) -and
+      (Test-Path -LiteralPath $targetPackageJson -PathType Leaf)
     ) {
       return $false
     }
@@ -1896,6 +1929,7 @@ requires_openai_auth = false
     )
 
     $sourceNodeModules = $null
+    $sourceUnpackedRoot = $null
     foreach ($sourceRoot in $sourceRoots) {
       foreach ($candidate in @(
         (Join-Path $sourceRoot 'dist-electron\runtime\node_modules'),
@@ -1903,6 +1937,7 @@ requires_openai_auth = false
       )) {
         if (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $candidate) {
           $sourceNodeModules = $candidate
+          $sourceUnpackedRoot = $sourceRoot
           break
         }
       }
@@ -1947,6 +1982,12 @@ requires_openai_auth = false
         }
       }
     }
+
+    $sourcePackageJson = Join-Path $sourceUnpackedRoot 'package.json'
+    if (-not (Test-Path -LiteralPath $sourcePackageJson -PathType Leaf)) {
+      throw "Managed Windows peer baseline is missing app.asar.unpacked package.json: $sourcePackageJson"
+    }
+    Copy-Item -LiteralPath $sourcePackageJson -Destination $targetPackageJson -Force
 
     return $true
   }
@@ -2299,6 +2340,10 @@ requires_openai_auth = false
   $guestStepStartedAt = Get-Date
   Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath
   Add-GuestTiming -Name 'apply-root-package-repair' -StartedAt $guestStepStartedAt -Details "present=$repairArchivePresent"
+
+  $guestStepStartedAt = Get-Date
+  $peerRuntimeRepairApplied = Repair-ManagedWindowsRuntimeBaselineFromPeerInstall
+  Add-GuestTiming -Name 'repair-runtime-packages-from-peer-install' -StartedAt $guestStepStartedAt -Details "applied=$peerRuntimeRepairApplied"
 
   $guestStepStartedAt = Get-Date
   Copy-WindowsElectronRuntimePackagesToRootNodeModules

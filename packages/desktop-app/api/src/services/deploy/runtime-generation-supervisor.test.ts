@@ -124,6 +124,52 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
 });
 
 describe('RuntimeGenerationSupervisor process handoff', () => {
+  it('removes stale orphan generation profiles without touching tracked or recent profiles', async () => {
+    const originalUserDataPath = process.env.AGLIT_USER_DATA_PATH;
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-generation-profiles-'));
+    try {
+      process.env.AGLIT_USER_DATA_PATH = tempRoot;
+      const profileRoot = path.join(tempRoot, 'deploy', 'electron-profiles');
+      const staleOrphan = path.join(profileRoot, 'gen-stale-orphan');
+      const tracked = path.join(profileRoot, 'gen-tracked');
+      const recentOrphan = path.join(profileRoot, 'gen-recent-orphan');
+      for (const profilePath of [staleOrphan, tracked, recentOrphan]) {
+        fs.mkdirSync(profilePath, { recursive: true });
+      }
+      const staleTime = new Date(Date.now() - 60 * 60_000);
+      fs.utimesSync(staleOrphan, staleTime, staleTime);
+      fs.utimesSync(tracked, staleTime, staleTime);
+
+      const supervisor = new RuntimeGenerationSupervisor({
+        autostartGeneration: false,
+        startTunnel: false,
+      }) as any;
+      await supervisor.stateLoadPromise;
+      supervisor.state.generations = {
+        tracked: {
+          id: 'gen-tracked',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'ready',
+          startedAt: Date.now(),
+        },
+      };
+
+      await expect(supervisor.reapOrphanGenerationProfiles()).resolves.toBe(1);
+      expect(fs.existsSync(staleOrphan)).toBe(false);
+      expect(fs.existsSync(tracked)).toBe(true);
+      expect(fs.existsSync(recentOrphan)).toBe(true);
+    } finally {
+      if (originalUserDataPath === undefined) {
+        delete process.env.AGLIT_USER_DATA_PATH;
+      } else {
+        process.env.AGLIT_USER_DATA_PATH = originalUserDataPath;
+      }
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it('claims the singleton listener before destructive orphan cleanup', async () => {
     const supervisor = new RuntimeGenerationSupervisor({
       autostartGeneration: false,
@@ -1565,6 +1611,42 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     ).resolves.toMatchObject({ id: 'active' });
   });
 
+  it('routes WebRTC signaling through the active generation when the persistent publisher is alive', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.options.persistentPublisherLifecycle = {
+      getStatus: () => ({ fingerprint: 'publisher', pid: 123, alive: true }),
+    };
+    supervisor.state = {
+      activeGenerationId: 'active',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        active: {
+          id: 'active',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'ready',
+          startedAt: Date.now() - 60_000,
+          desktopCaptureReady: false,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+      },
+    };
+    supervisor.selectCaptureReadyGeneration = jest.fn();
+
+    await expect(
+      supervisor.selectGeneration(
+        request('/remote-access/api/chats/chat-1/remote-desktop/webrtc/sessions/session-1/offer')
+      )
+    ).resolves.toMatchObject({ id: 'active' });
+    expect(supervisor.selectCaptureReadyGeneration).not.toHaveBeenCalled();
+  });
   it('does not keep a draining generation alive for terminal-only activity', async () => {
     const supervisor = makeSupervisor();
     await supervisor.stateLoadPromise;

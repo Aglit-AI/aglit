@@ -435,6 +435,14 @@ install_host_ios_bridge_for_guest_targets() {
     return 0
   fi
 
+  if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
+    local existing_bridge_url="http://${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}:${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}"
+    if run_host_shell "curl -fsS -m 3 $(shell_quote "$existing_bridge_url/health") >/dev/null"; then
+      echo "Host iOS bridge is already healthy; preserving it during desktop runtime-only rollout."
+      return 0
+    fi
+  fi
+
   local source_dir="$ROOT_DIR/packages/desktop-app/scripts/iphone"
   local installer="$source_dir/install-host-ios-device-bridge.js"
   local bridge="$source_dir/host-ios-device-bridge.js"
@@ -941,7 +949,9 @@ else
     host_payload_executable_q="$(shell_quote "$host_payload_app/Contents/MacOS/Aglit AI")"
     if ! run_host_shell "test -f $host_payload_executable_q" >/dev/null 2>&1; then
       if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
-        echo "Host payload cache is missing the full app skeleton; continuing with unpacked-runtime delta because guest validation will require an existing canonical app."
+        echo "ERROR: Host payload cache is missing the full app skeleton required by an unpacked-runtime delta." >&2
+        echo "Run a full managed canary deployment to restore the host baseline before retrying the fast runtime-only rollout." >&2
+        exit 1
       else
         echo "Host payload cache is missing the full app skeleton; copying the full bundle so guest fallback installs have an executable."
         copy_full_bundle_to_host_cache "full app skeleton"
@@ -2581,6 +2591,36 @@ def ensure_guest_display_capture_ready(vm_name):
         ) from exc
 
 def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
+    ssh_target = guest_supervisor_ssh_targets.get(vm_name) if 'guest_supervisor_ssh_targets' in globals() else None
+    if ssh_target:
+        if '@' not in ssh_target:
+            ssh_target = f'admin@{ssh_target}'
+        try:
+            encoded_command = base64.b64encode(shell_command.encode('utf-8')).decode('ascii')
+            runner = (
+                'import base64, subprocess, sys; '
+                'command = base64.b64decode(sys.argv[1]).decode("utf-8"); '
+                'result = subprocess.run(["/bin/sh", "-lc", command], input=sys.stdin.buffer.read(), '
+                'stdout=sys.stdout.buffer, stderr=sys.stderr.buffer); '
+                'raise SystemExit(result.returncode)'
+            )
+            remote_command = shlex.join(['python3', '-c', runner, encoded_command])
+            return run(
+                [
+                    'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+                    '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
+                    '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
+                    '-o', 'ServerAliveCountMax=4', ssh_target, remote_command,
+                ],
+                input_bytes=input_bytes,
+                timeout=timeout,
+                check=check,
+            )
+        except Exception as exc:
+            print(
+                f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
+                file=sys.stderr,
+            )
     return run(
         [tart, 'exec', vm_name, '/bin/sh', '-lc', shell_command],
         input_bytes=input_bytes,
@@ -2733,6 +2773,11 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
+    if delta_unpacked_runtime_only:
+        # Runtime-only rollouts use a unique stage and must not recursively delete
+        # old app clones on the promotion critical path. That I/O can starve the
+        # active generation and the control transport on small managed guests.
+        return
     generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
     tart_shell(
         vm_name,
@@ -3022,10 +3067,10 @@ if [ -n "$chrome_extension_delta_dir" ]; then
 fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"
-  cp -R "$target_unpacked_subtree" "$plain_runtime_parent/dist-electron"
+  cp -cR "$target_unpacked_subtree" "$plain_runtime_parent/dist-electron" 2>/dev/null || cp -R "$target_unpacked_subtree" "$plain_runtime_parent/dist-electron"
   if [ -d "$target_unpacked_parent/dist" ]; then
     rm -rf "$plain_runtime_parent/dist"
-    cp -R "$target_unpacked_parent/dist" "$plain_runtime_parent/dist"
+    cp -cR "$target_unpacked_parent/dist" "$plain_runtime_parent/dist" 2>/dev/null || cp -R "$target_unpacked_parent/dist" "$plain_runtime_parent/dist"
   fi
 fi
 fetched=0
@@ -3125,7 +3170,11 @@ with urllib.request.urlopen(req, timeout=5) as response:
             [str(remote_port)],
             script,
             timeout=10,
-            allow_tart_fallback=False,
+            # A saturated guest can stop accepting loopback-over-SSH probes even
+            # while the supervisor is healthy. The managed host still has a
+            # direct Tart control path, so use it before declaring the safety
+            # boundary unavailable.
+            allow_tart_fallback=True,
         )
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
@@ -3231,7 +3280,18 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             managed_workspace_ids,
         )
         repair_guest_managed_capture_permissions(vm_name)
-        return
+        return True
+    launch_agent = tart_shell(
+        vm_name,
+        'launchctl print "gui/$(id -u)/ai.aglit.desktop.managed" >/dev/null 2>&1',
+        timeout=10,
+        check=False,
+    )
+    if delta_unpacked_runtime_only and launch_agent.returncode == 0:
+        print(
+            f'managed supervisor is unhealthy on {vm_name}; staging a signed canonical recovery'
+        )
+        return False
     raise RuntimeError(
         f'managed supervisor is unavailable on {vm_name}; refusing deploy because managed mac '
         'rollouts require supervised generation promotion.'
@@ -3669,7 +3729,11 @@ time.sleep(2)
 '''.encode('utf-8')
     result = supervisor_python(vm_name, [str(remote_port)], script, timeout=20)
     parsed = json.loads(result.stdout.decode('utf-8'))
-    if not supervisor_available(vm_name, remote_port, wait_seconds=45):
+    # Managed guests can need more than 45s to restore the active generation,
+    # provider reservations, and remote registration before the supervisor status
+    # endpoint binds. A short deadline causes a false rollback even though launchd
+    # brings the candidate up moments later.
+    if not supervisor_available(vm_name, remote_port, wait_seconds=120):
         raise RuntimeError(f'supervisor did not restart on port {remote_port}')
     return parsed
 
@@ -4216,6 +4280,30 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
         f'for {device_id}: {last_error}'
     )
 
+def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port):
+    install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app)
+    set_managed_supervisor_app_path(vm_name, target_app)
+    tart_shell(
+        vm_name,
+        r'''
+set -e
+uid="$(id -u)"
+service="gui/$uid/ai.aglit.desktop.managed"
+plist="$HOME/Library/LaunchAgents/ai.aglit.desktop.managed.plist"
+launchctl bootout "$service" >/dev/null 2>&1 || true
+pkill -TERM -f '/Applications/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+sleep 2
+pkill -KILL -f '/Applications/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+launchctl enable "$service"
+launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null || launchctl load -w "$plist"
+launchctl kickstart -k "$service" >/dev/null 2>&1 || true
+''',
+        timeout=30,
+    )
+    if not supervisor_available(vm_name, remote_port, wait_seconds=120):
+        raise RuntimeError('signed canonical recovery did not restore the managed supervisor')
+
+
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
     tart_shell(
         vm_name,
@@ -4225,7 +4313,10 @@ rm -rf {q(backup_app)}
 if [ -d {q(target_app)} ]; then
   mv {q(target_app)} {q(backup_app)}
 fi
-/usr/bin/ditto {q(stage_app)} {q(target_app)}
+if ! /bin/cp -cR {q(stage_app)} {q(target_app)}; then
+  rm -rf {q(target_app)}
+  /usr/bin/ditto {q(stage_app)} {q(target_app)}
+fi
 ''',
         timeout=600,
     )
@@ -5005,6 +5096,7 @@ try:
         frameworks_backup = None
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
+        supervisor_recovery_required = False
         guest_lock_acquired = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
@@ -5023,7 +5115,7 @@ try:
             remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
             if target_exists:
-                ensure_guest_managed_supervisor_preflight(
+                supervisor_recovery_required = not ensure_guest_managed_supervisor_preflight(
                     vm_name,
                     target_app,
                     supervisor_port,
@@ -5085,10 +5177,36 @@ mkdir -p {q(stage_dir)}
                 if sign_staged_app:
                     tart_shell(
                         vm_name,
-                        f'codesign --force --deep --sign {q(sign_identity)} {q(stage_app)} && codesign --verify --deep --strict {q(stage_app)}',
+                        # The runtime delta only changes sealed Resources in an APFS clone of
+                        # the already Developer-ID-signed canonical app. Re-sign the outer
+                        # bundle seal while preserving the valid nested framework/helper
+                        # signatures; --deep here recursively re-signed the whole Electron
+                        # bundle and could saturate a managed guest for many minutes.
+                        f'''set -e
+find {q(os.path.join(stage_app, 'Contents', 'MacOS'))} -mindepth 1 -maxdepth 1 ! -name 'Aglit AI' -exec rm -rf {{}} +
+# libvips delta replacement keeps rollback material beside Contents/Frameworks.
+# That sibling is not a valid app-bundle subcomponent and must never reach
+# codesign or canonical promotion.
+find {q(os.path.join(stage_app, 'Contents'))} -mindepth 1 -maxdepth 1 -type d -name 'Frameworks.libvips-bak-*' -exec rm -rf {{}} +
+signing_keychain="$HOME/Library/Keychains/aglit-signing.keychain-db"
+if [ -f "$signing_keychain" ]; then
+  security unlock-keychain -p "${{AGLIT_MANAGED_SIGNING_KEYCHAIN_PASSWORD:-admin}}" "$signing_keychain"
+  codesign --force --keychain "$signing_keychain" --sign {q(sign_identity)} {q(stage_app)}
+else
+  codesign --force --sign {q(sign_identity)} {q(stage_app)}
+fi
+codesign --verify --deep --strict {q(stage_app)}''',
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
                 verify_staged_app_bundle(vm_name, stage_app)
+
+                if supervisor_recovery_required or not supervisor_available(
+                    vm_name, supervisor_port, wait_seconds=8
+                ):
+                    recover_unhealthy_supervisor_with_staged_app(
+                        vm_name, stage_app, target_app, backup_app, supervisor_port
+                    )
+                    supervised_canonical_replaced = True
 
                 if not supervisor_available(vm_name, supervisor_port):
                     raise RuntimeError(
@@ -6219,6 +6337,36 @@ def ensure_guest_display_capture_ready(vm_name):
         ) from exc
 
 def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
+    ssh_target = guest_supervisor_ssh_targets.get(vm_name) if 'guest_supervisor_ssh_targets' in globals() else None
+    if ssh_target:
+        if '@' not in ssh_target:
+            ssh_target = f'admin@{ssh_target}'
+        try:
+            encoded_command = base64.b64encode(shell_command.encode('utf-8')).decode('ascii')
+            runner = (
+                'import base64, subprocess, sys; '
+                'command = base64.b64decode(sys.argv[1]).decode("utf-8"); '
+                'result = subprocess.run(["/bin/sh", "-lc", command], input=sys.stdin.buffer.read(), '
+                'stdout=sys.stdout.buffer, stderr=sys.stderr.buffer); '
+                'raise SystemExit(result.returncode)'
+            )
+            remote_command = shlex.join(['python3', '-c', runner, encoded_command])
+            return run(
+                [
+                    'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+                    '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
+                    '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
+                    '-o', 'ServerAliveCountMax=4', ssh_target, remote_command,
+                ],
+                input_bytes=input_bytes,
+                timeout=timeout,
+                check=check,
+            )
+        except Exception as exc:
+            print(
+                f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
+                file=sys.stderr,
+            )
     return run(
         [tart, 'exec', vm_name, '/bin/sh', '-lc', shell_command],
         input_bytes=input_bytes,
@@ -6368,6 +6516,10 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
+    if delta_unpacked_runtime_only:
+        # Runtime-only rollouts use a unique stage; defer broad cache pruning to
+        # a full rollout/maintenance pass so promotion remains lightweight.
+        return
     generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
     tart_shell(
         vm_name,
@@ -6657,10 +6809,10 @@ if [ -n "$chrome_extension_delta_dir" ]; then
 fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"
-  cp -R "$target_unpacked_subtree" "$plain_runtime_parent/dist-electron"
+  cp -cR "$target_unpacked_subtree" "$plain_runtime_parent/dist-electron" 2>/dev/null || cp -R "$target_unpacked_subtree" "$plain_runtime_parent/dist-electron"
   if [ -d "$target_unpacked_parent/dist" ]; then
     rm -rf "$plain_runtime_parent/dist"
-    cp -R "$target_unpacked_parent/dist" "$plain_runtime_parent/dist"
+    cp -cR "$target_unpacked_parent/dist" "$plain_runtime_parent/dist" 2>/dev/null || cp -R "$target_unpacked_parent/dist" "$plain_runtime_parent/dist"
   fi
 fi
 fetched=0
@@ -6760,7 +6912,9 @@ with urllib.request.urlopen(req, timeout=5) as response:
             [str(remote_port)],
             script,
             timeout=10,
-            allow_tart_fallback=False,
+            # Preserve the safe-promotion gate when guest SSH is degraded by
+            # probing the same localhost endpoint through Tart host control.
+            allow_tart_fallback=True,
         )
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
@@ -6866,7 +7020,18 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             managed_workspace_ids,
         )
         repair_guest_managed_capture_permissions(vm_name)
-        return
+        return True
+    launch_agent = tart_shell(
+        vm_name,
+        'launchctl print "gui/$(id -u)/ai.aglit.desktop.managed" >/dev/null 2>&1',
+        timeout=10,
+        check=False,
+    )
+    if delta_unpacked_runtime_only and launch_agent.returncode == 0:
+        print(
+            f'managed supervisor is unhealthy on {vm_name}; staging a signed canonical recovery'
+        )
+        return False
     raise RuntimeError(
         f'managed supervisor is unavailable on {vm_name}; refusing deploy because managed mac '
         'rollouts require supervised generation promotion.'
@@ -7287,7 +7452,11 @@ time.sleep(2)
 '''.encode('utf-8')
     result = supervisor_python(vm_name, [str(remote_port)], script, timeout=20)
     parsed = json.loads(result.stdout.decode('utf-8'))
-    if not supervisor_available(vm_name, remote_port, wait_seconds=45):
+    # Managed guests can need more than 45s to restore the active generation,
+    # provider reservations, and remote registration before the supervisor status
+    # endpoint binds. A short deadline causes a false rollback even though launchd
+    # brings the candidate up moments later.
+    if not supervisor_available(vm_name, remote_port, wait_seconds=120):
         raise RuntimeError(f'supervisor did not restart on port {remote_port}')
     return parsed
 
@@ -7833,6 +8002,30 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
         f'for {device_id}: {last_error}'
     )
 
+def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port):
+    install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app)
+    set_managed_supervisor_app_path(vm_name, target_app)
+    tart_shell(
+        vm_name,
+        r'''
+set -e
+uid="$(id -u)"
+service="gui/$uid/ai.aglit.desktop.managed"
+plist="$HOME/Library/LaunchAgents/ai.aglit.desktop.managed.plist"
+launchctl bootout "$service" >/dev/null 2>&1 || true
+pkill -TERM -f '/Applications/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+sleep 2
+pkill -KILL -f '/Applications/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+launchctl enable "$service"
+launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null || launchctl load -w "$plist"
+launchctl kickstart -k "$service" >/dev/null 2>&1 || true
+''',
+        timeout=30,
+    )
+    if not supervisor_available(vm_name, remote_port, wait_seconds=120):
+        raise RuntimeError('signed canonical recovery did not restore the managed supervisor')
+
+
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
     tart_shell(
         vm_name,
@@ -7842,7 +8035,10 @@ rm -rf {q(backup_app)}
 if [ -d {q(target_app)} ]; then
   mv {q(target_app)} {q(backup_app)}
 fi
-/usr/bin/ditto {q(stage_app)} {q(target_app)}
+if ! /bin/cp -cR {q(stage_app)} {q(target_app)}; then
+  rm -rf {q(target_app)}
+  /usr/bin/ditto {q(stage_app)} {q(target_app)}
+fi
 ''',
         timeout=600,
     )
@@ -8611,6 +8807,7 @@ try:
         frameworks_backup = None
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
+        supervisor_recovery_required = False
         guest_lock_acquired = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
@@ -8629,7 +8826,7 @@ try:
             remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
             if target_exists:
-                ensure_guest_managed_supervisor_preflight(
+                supervisor_recovery_required = not ensure_guest_managed_supervisor_preflight(
                     vm_name,
                     target_app,
                     supervisor_port,
@@ -8691,10 +8888,34 @@ mkdir -p {q(stage_dir)}
                 if sign_staged_app:
                     tart_shell(
                         vm_name,
-                        f'codesign --force --deep --sign {q(sign_identity)} {q(stage_app)} && codesign --verify --deep --strict {q(stage_app)}',
+                        # The runtime delta only changes sealed Resources in an APFS clone of
+                        # the already Developer-ID-signed canonical app. Preserve its nested
+                        # signatures and refresh only the outer bundle seal.
+                        f'''set -e
+find {q(os.path.join(stage_app, 'Contents', 'MacOS'))} -mindepth 1 -maxdepth 1 ! -name 'Aglit AI' -exec rm -rf {{}} +
+# libvips delta replacement keeps rollback material beside Contents/Frameworks.
+# That sibling is not a valid app-bundle subcomponent and must never reach
+# codesign or canonical promotion.
+find {q(os.path.join(stage_app, 'Contents'))} -mindepth 1 -maxdepth 1 -type d -name 'Frameworks.libvips-bak-*' -exec rm -rf {{}} +
+signing_keychain="$HOME/Library/Keychains/aglit-signing.keychain-db"
+if [ -f "$signing_keychain" ]; then
+  security unlock-keychain -p "${{AGLIT_MANAGED_SIGNING_KEYCHAIN_PASSWORD:-admin}}" "$signing_keychain"
+  codesign --force --keychain "$signing_keychain" --sign {q(sign_identity)} {q(stage_app)}
+else
+  codesign --force --sign {q(sign_identity)} {q(stage_app)}
+fi
+codesign --verify --deep --strict {q(stage_app)}''',
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
                 verify_staged_app_bundle(vm_name, stage_app)
+
+                if supervisor_recovery_required or not supervisor_available(
+                    vm_name, supervisor_port, wait_seconds=8
+                ):
+                    recover_unhealthy_supervisor_with_staged_app(
+                        vm_name, stage_app, target_app, backup_app, supervisor_port
+                    )
+                    supervised_canonical_replaced = True
 
                 if not supervisor_available(vm_name, supervisor_port):
                     raise RuntimeError(

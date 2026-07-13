@@ -53,6 +53,17 @@ append_node_old_space_limit() {
 
 append_node_old_space_limit "$AGLIT_DEV_NODE_OLD_SPACE_MB"
 
+# Fast-path an already healthy dev stack before lean-VM cleanup, cloud checks, or native builds.
+# Those preflight steps are intentionally skipped on reuse to avoid competing with the running
+# session for CPU, memory, simulators, Chrome, or credentials.
+if [[ "${AGLIT_DEV_RESTART:-0}" != "1" ]] && \
+  tmux has-session -t "$SESSION_NAME" 2>/dev/null && \
+  lsof -tiTCP:"$SERVER_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "Reusing healthy tmux dev session: $SESSION_NAME (desktop listener on $SERVER_PORT)"
+  echo "Attach with: tmux attach -t $SESSION_NAME"
+  exit 0
+fi
+
 if [[ "$OSTYPE" == "darwin"* && "${AGLIT_SKIP_LEAN_VM}" != "1" && "${AGLIT_LEAN_VM_PREFLIGHT_DONE}" != "1" ]]; then
   node "$PROJECT_ROOT/scripts/dev/run-lean-vm-preflight.js" || true
 fi
@@ -183,7 +194,11 @@ pkill -9 -f "sync-.*-interface.js" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*vite" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*tsc.*--watch" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*nodemon" 2>/dev/null || true
-pkill -9 -f "Electron" 2>/dev/null || true
+# Never use a blanket Electron kill here: production managed generations run
+# alongside local dev on canary VMs. Only reap Electron processes whose command
+# line identifies the repository's dev bundle/build output.
+pkill -9 -f "$PROJECT_ROOT/packages/desktop-app/.cache/dev-electron-dist" 2>/dev/null || true
+pkill -9 -f "$PROJECT_ROOT/packages/desktop-app/dist-dev-electron" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/model-proxy-service" 2>/dev/null || true
 pkill -9 -f "packages/model-proxy-service" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/sdk.*watch" 2>/dev/null || true
@@ -209,6 +224,28 @@ cleanup_opt_out_services
 tmux new-session -d -s "$SESSION_NAME" -c "$PROJECT_ROOT"
 # Keep session alive when detached so `Ctrl+B d` works as documented.
 tmux set-option -t "$SESSION_NAME" destroy-unattached off
+
+# A long-lived tmux server may retain the packaged managed app's LaunchAgent
+# environment. Never pass those lifecycle flags into ordinary local Electron dev;
+# managed-runtime emulation is explicitly opt-in via AGLIT_DEV_MANAGED_RUNTIME=1.
+if [[ "${AGLIT_DEV_MANAGED_RUNTIME:-0}" != "1" ]]; then
+  for env_name in \
+    AGLIT_MANAGED_DEVICE AGLIT_MANAGED_START_HIDDEN AGLIT_MANAGED_CREATE_LOCAL_WINDOW \
+    AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN AGLIT_SKIP_LOCAL_WINDOW \
+    AGLIT_SUPERVISED_GENERATION AGLIT_RUNTIME_SUPERVISOR; do
+    unset "$env_name"
+    tmux set-environment -gu "$env_name" 2>/dev/null || true
+  done
+fi
+
+# A long-lived tmux server keeps the environment from when it was first created. Explicitly
+# refresh dev routing variables so a recreated session cannot fall back to packaged production
+# ports and collide with the managed app.
+for env_name in \
+  SERVER_PORT REMOTE_ACCESS_SERVER_PORT REMOTE_CHAT_PORT REMOTE_WEBHOOK_PORT \
+  ELECTRON_BRIDGE_PORT MODEL_PROXY_PORT VITE_REMOTE_ACCESS_SERVER_PORT; do
+  tmux set-environment -g "$env_name" "${!env_name}"
+done
 
 # Rename first window
 tmux rename-window -t "$SESSION_NAME" "dev"
@@ -258,7 +295,7 @@ fi
 
 # Send commands to each pane
 # Pane 0 (top-left): Desktop (Electron + API + UI)
-tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_LEAN_VM_PREFLIGHT_DONE=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/desktop-app run dev" C-m
+tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_LEAN_VM_PREFLIGHT_DONE=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev" C-m
 
 # Pane 1 (top-right): Public API + Model Proxy (opt-in)
 if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]]; then

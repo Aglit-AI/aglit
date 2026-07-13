@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
 const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
@@ -8,6 +10,55 @@ const devEnv = { ...process.env };
 delete devEnv.AGLIT_SUPERVISED_GENERATION;
 delete devEnv.AGLIT_DEPLOY_GENERATION_ID;
 delete devEnv.AGLIT_MANAGED_GENERATION_NICE;
+
+// Keep desktop-only dev outside both the packaged supervisor port (49118) and
+// its managed generation pool (49217 + n*20). These must be assigned before
+// dev-watch loads .env.development, whose legacy 492xx values otherwise win
+// over dev-watch's fallback defaults and let dev/prod reuse the same sockets.
+devEnv.SERVER_PORT ||= '55217';
+devEnv.PORT ||= devEnv.SERVER_PORT;
+devEnv.REMOTE_ACCESS_SERVER_PORT ||= '55218';
+devEnv.REMOTE_CHAT_PORT ||= '55219';
+devEnv.REMOTE_WEBHOOK_PORT ||= '55220';
+devEnv.ELECTRON_BRIDGE_PORT ||= '55221';
+devEnv.VITE_REMOTE_ACCESS_SERVER_PORT ||= devEnv.REMOTE_ACCESS_SERVER_PORT;
+
+// A managed VM has one device identity even when packaged prod and local dev
+// run side by side. Keep their state/session directories isolated, but seed
+// dev with the same routing id and signing key so a scoped local route does
+// not reject the machine as a different or unknown device. Dev does not
+// inherit enableAnywhereAccess, so it cannot replace the production tunnel.
+if (process.platform === 'darwin') {
+  const appSupport = path.join(os.homedir(), 'Library', 'Application Support');
+  const prodUserData = path.join(appSupport, 'Aglit AI');
+  const devUserData = path.join(appSupport, 'Aglit AI (Dev)');
+  const prodSettingsPath = path.join(prodUserData, 'system-settings.json');
+  try {
+    const prodSettings = JSON.parse(fs.readFileSync(prodSettingsPath, 'utf8'))?.settings || {};
+    const deviceId = String(prodSettings.remoteAccessDeviceId || '').trim();
+    if (prodSettings.runInVirtualMachine === true && deviceId) {
+      devEnv.AGLIT_MANAGED_DEVICE = '1';
+      devEnv.AGLIT_MANAGED_DEVICE_ID = deviceId;
+      devEnv.AGLIT_REMOTE_ACCESS_DEVICE_ID = deviceId;
+      const deviceName = String(prodSettings.remoteAccessDeviceName || '').trim();
+      if (deviceName) devEnv.AGLIT_REMOTE_ACCESS_DEVICE_NAME = deviceName;
+
+      const prodKeyPath = path.join(prodUserData, 'app-rsa-key.pem');
+      const devKeyPath = path.join(devUserData, 'app-rsa-key.pem');
+      if (fs.existsSync(prodKeyPath)) {
+        fs.mkdirSync(devUserData, { recursive: true });
+        if (fs.existsSync(devKeyPath)) {
+          const backupPath = path.join(devUserData, 'app-rsa-key.standalone-backup.pem');
+          if (!fs.existsSync(backupPath)) fs.copyFileSync(devKeyPath, backupPath);
+        }
+        fs.copyFileSync(prodKeyPath, devKeyPath);
+        fs.chmodSync(devKeyPath, 0o600);
+      }
+    }
+  } catch (error) {
+    console.warn(`[dev:desktop-only] Managed identity seed skipped: ${error.message}`);
+  }
+}
 
 spawnSync(process.execPath, [path.join('scripts', 'dev', 'run-lean-vm-preflight.js')], {
   cwd: root,

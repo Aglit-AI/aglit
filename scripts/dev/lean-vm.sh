@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-restart_chrome=0
 stop_screen_sharing=0
 stop_managed_app=0
 keep_simulator=0
@@ -22,7 +21,6 @@ Options:
   --monitor              Print one non-mutating resource report and exit.
   --watch                Print a non-mutating resource report every interval.
   --interval SECONDS     Watch interval in seconds. Default: 10.
-  --restart-chrome       Quit and reopen Chrome to clear runaway renderers.
   --stop-screen-sharing  Stop Remote Management / Screen Sharing if sudo permits.
   --stop-managed-app     Stop packaged managed Aglit. Off by default so remote access stays up.
   --keep-simulator       Leave booted iOS simulators running.
@@ -77,9 +75,6 @@ while [ "$#" -gt 0 ]; do
       fi
       interval="$2"
       shift
-      ;;
-    --restart-chrome)
-      restart_chrome=1
       ;;
     --stop-screen-sharing)
       stop_screen_sharing=1
@@ -302,22 +297,8 @@ shutdown_simulators() {
   run_shell "pkill -TERM -x Simulator 2>/dev/null || true"
 }
 
-restart_chrome_if_requested() {
-  if [ "$restart_chrome" -eq 0 ]; then
-    log 'Leaving Chrome running; pass --restart-chrome to clear runaway renderers'
-    return
-  fi
-
-  local uid
-  uid="$(id -u)"
-
-  log 'Restarting Chrome to clear runaway renderer processes'
-  run_shell "pkill -TERM -x 'Google Chrome' 2>/dev/null || true"
-  if [ "$dry_run" -eq 0 ]; then
-    sleep 2
-  fi
-  run_shell "pkill -KILL -f '/Applications/Google Chrome.app' 2>/dev/null || true"
-  run_shell "open -a 'Google Chrome' 2>/dev/null || launchctl asuser '${uid}' open -a 'Google Chrome' 2>/dev/null || true"
+preserve_chrome() {
+  log 'Leaving Chrome running; authenticated browser state is never restarted by lean-vm'
 }
 
 stop_screen_sharing_if_requested() {
@@ -413,7 +394,7 @@ print_recommendation() {
 == Recommended steady state ==
 VM: Chrome + local Aglit dev. Keep the iOS Simulator shut down except during mobile QA.
 Host: Codex + Tart VM. Avoid host Chrome/Screen Sharing unless actively needed.
-Use --restart-chrome for pegged Chrome renderers and --stop-screen-sharing when CUA/screenshots are sufficient.
+Preserve Chrome and its authenticated profile; use --stop-screen-sharing when CUA/screenshots are sufficient.
 EOF
 }
 
@@ -437,7 +418,7 @@ prioritize_managed_runtime
 stop_packaged_managed_app
 stop_stale_probe_processes
 shutdown_simulators
-restart_chrome_if_requested
+preserve_chrome
 stop_screen_sharing_if_requested
 prioritize_managed_runtime
 print_memory_summary 'After cleanup'

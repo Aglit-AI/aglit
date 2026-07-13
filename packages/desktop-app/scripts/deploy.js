@@ -4328,7 +4328,16 @@ function buildManagedFastPathArtifacts({
     log('Skipping sync-interfaces for managed fast path; no relevant tracked changes.');
   }
   let cleanedDist = false;
-  if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
+  const skipManagedUiBuild = process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1';
+  if (skipManagedUiBuild) {
+    const existingUiIndex = path.join(DESKTOP_APP_DIR, 'dist', 'index.html');
+    if (!fs.existsSync(existingUiIndex)) {
+      throw new Error(
+        'AGLIT_MANAGED_FAST_SKIP_UI_BUILD=1 requires an existing desktop dist/index.html.'
+      );
+    }
+    log('Skipping build-ui for managed fast path by explicit API-only deploy override.');
+  } else if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
     cleanedDist = true;
     run('pnpm run build:ui:raw', {
@@ -8573,7 +8582,10 @@ async function main() {
   prepareDeployWorkspaceDirs();
 
   const requiresGitHubCliAuth =
-    !isDryRun && (!buildOnly || runtimeAssetsOnly) && !managedUnpackedRuntimeOnly;
+    !isDryRun &&
+    !managedRollout &&
+    (!buildOnly || runtimeAssetsOnly) &&
+    !managedUnpackedRuntimeOnly;
   if (requiresGitHubCliAuth) {
     // Check if gh CLI is available
     try {

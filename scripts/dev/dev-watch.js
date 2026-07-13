@@ -145,6 +145,7 @@ const API_DIST_INDEX = path.join(API_DIR, 'dist', 'index.js');
 const API_TSBUILDINFO = path.join(API_DIR, 'tsconfig.tsbuildinfo');
 const DESKTOP_ONLY_MODE = String(process.env.AGLIT_DEV_DESKTOP_ONLY || '0') === '1';
 const WITH_PUBLIC_API = String(process.env.AGLIT_DEV_WITH_PUBLIC_API || '0') === '1';
+const WITH_WEB = String(process.env.AGLIT_DEV_WITH_WEB || '0') === '1';
 const WITH_MOBILE = String(process.env.AGLIT_DEV_WITH_MOBILE || '0') === '1';
 const BOOT_MOBILE_SIMULATOR = String(process.env.AGLIT_DEV_BOOT_MOBILE_SIMULATOR || '0') === '1';
 const VERIFY_NATIVE_DEPS =
@@ -654,7 +655,11 @@ function tryPrepareFallbackEsbuildBinary() {
 
 function startDesktopUiWatcher(watchers) {
   const command = 'pnpm';
-  const args = ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:web'];
+  // The repository root and packages/desktop-app currently share the same
+  // package name. A name filter therefore runs both scripts; the root dev:web
+  // recursively starts another orchestrator whose port cleanup terminates the
+  // Electron process we just launched. Target the package directory directly.
+  const args = ['--dir', DESKTOP_APP_DIR, 'run', 'dev:web'];
   const label = 'DESKTOP-UI';
   const maxRestarts = 2;
   let restartCount = 0;
@@ -662,9 +667,33 @@ function startDesktopUiWatcher(watchers) {
   let staleServerRestartCount = 0;
 
   const launch = (extraEnv = null) => {
+    const effectiveExtraEnv = DESKTOP_ONLY_MODE
+      ? {
+          // Keep enough headroom for packaged prod, Electron renderers, and
+          // ScreenCaptureKit on the managed VM. Full dev mode retains the
+          // caller's normal heap sizing.
+          // Vite's dependency optimizer uses a worker that can exceed 768 MB
+          // on this workspace; that cap makes the UI server crash and causes
+          // the Electron launcher to churn. 1280 MB remains substantially
+          // below the previous unconstrained process while leaving enough
+          // room for a stable optimizer pass.
+          NODE_OPTIONS: '--max-old-space-size=1280',
+          // The lean loop relies on Vite/SWC for feedback. Full type checks run
+          // at startup and can still be invoked explicitly; keeping the Vite
+          // checker enabled would quietly restore another tsc worker.
+          AGLIT_VITE_ENABLE_CHECKER: '0',
+          AGLIT_VITE_FORCE_OPTIMIZE_DEPS: '0',
+          // esbuild is a Go service and otherwise retains roughly a gigabyte
+          // after the initial dependency scan on this app. These are soft GC
+          // controls, so brief compilation bursts can still make progress.
+          GOMEMLIMIT: '640MiB',
+          GOGC: '50',
+          ...(extraEnv || {}),
+        }
+      : extraEnv;
     const watcher = runCommandBackground(command, args, ROOT_DIR, label, {
       failOnExit: true,
-      extraEnv,
+      extraEnv: effectiveExtraEnv,
       onExit: async ({ recentOutput }) => {
         if (hasPortInUseError(recentOutput, DEV_DESKTOP_UI_PORT)) {
           const isPortActive = await isLocalPortListening(DEV_DESKTOP_UI_PORT);
@@ -1047,18 +1076,27 @@ async function main() {
     ensureApiEmitReadiness();
     await runCommand('pnpm', ['exec', 'tsc', '-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');
 
+    if (!DESKTOP_ONLY_MODE) {
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['exec', 'tsc', '-p', './api/tsconfig.json', '--watch'],
+          DESKTOP_APP_DIR,
+          'API-WATCH',
+          { failOnExit: true }
+        )
+      );
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+
     watchers.push(
       runCommandBackground(
         'pnpm',
-        ['exec', 'tsc', '-p', './api/tsconfig.json', '--watch'],
-        DESKTOP_APP_DIR,
-        'API-WATCH',
-        { failOnExit: true }
+        ['--dir', DESKTOP_APP_DIR, 'run', 'dev:electron'],
+        ROOT_DIR,
+        'DESKTOP-ELECTRON'
       )
     );
-    await new Promise(resolve => setTimeout(resolve, 2000));
-
-    watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:electron'], ROOT_DIR, 'DESKTOP-ELECTRON'));
 
     // Wait for backend API before starting optional UI/watch surfaces.
     await new Promise(resolve => setTimeout(resolve, 3000));
@@ -1074,15 +1112,21 @@ async function main() {
         )
       );
     }
-    watchers.push(
-      runCommandBackground(
-        'pnpm',
-        ['exec', 'tsc', '-p', './tsconfig.json', '--watch'],
-        DESKTOP_APP_DIR,
-        'DESKTOP-TSC',
-        { failOnExit: true }
-      )
-    );
+    // Desktop-only mode is the lean VM path. The startup builds above already
+    // validate generated/shared types, while Vite provides the UI feedback
+    // loop. A second full UI tsc watcher regularly pushes the managed VM into
+    // memory pressure and causes macOS to terminate Electron during startup.
+    if (!DESKTOP_ONLY_MODE) {
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['exec', 'tsc', '-p', './tsconfig.json', '--watch'],
+          DESKTOP_APP_DIR,
+          'DESKTOP-TSC',
+          { failOnExit: true }
+        )
+      );
+    }
 
     if (DESKTOP_ONLY_MODE) {
       if (WITH_PUBLIC_API) {
@@ -1099,15 +1143,23 @@ async function main() {
         log('PUBLIC-API', 'Skipping public API dev server (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable).', colors.yellow);
       }
 
-      watchers.push(
-        runCommandBackground(
-          'pnpm',
-          ['--filter', '@aglit-ai/web-app', 'run', 'dev:app'],
-          ROOT_DIR,
+      if (WITH_WEB) {
+        watchers.push(
+          runCommandBackground(
+            'pnpm',
+            ['--filter', '@aglit-ai/web-app', 'run', 'dev:app'],
+            ROOT_DIR,
+            'WEB-APP-AUTH',
+            { failOnExit: false }
+          )
+        );
+      } else {
+        log(
           'WEB-APP-AUTH',
-          { failOnExit: false }
-        )
-      );
+          'Skipping authenticated web-app Vite server in desktop-only mode (set AGLIT_DEV_WITH_WEB=1 to enable).',
+          colors.yellow
+        );
+      }
     } else {
       watchers.push(
         runCommandBackground(
