@@ -179,6 +179,34 @@ test('managed guest shell is SSH-first with Tart fallback', () => {
   }
 });
 
+test('managed guest Python uses the SSH-first guest shell fallback', () => {
+  const pythonDefinitions = macDeployScript.match(
+    /def tart_python[\s\S]*?(?=\nguest_supervisor_ssh_targets)/g
+  );
+  assert.equal(pythonDefinitions?.length, 2);
+  for (const definition of pythonDefinitions) {
+    assert.match(definition, /command = shlex\.join\(\['python3', '-c', runner, encoded_script, \*argv\]\)/);
+    assert.match(definition, /return tart_shell\(vm_name, command, timeout=timeout\)/);
+    assert.doesNotMatch(definition, /\[tart, 'exec', vm_name, 'python3'/);
+  }
+});
+
+test('post-deploy guest verification uses SSH before Tart control transport', () => {
+  const helper = macDeployScript.match(
+    /run_managed_guest_shell\(\) \{[\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(helper, 'managed guest shell helper must exist');
+  assert.match(helper, /ssh -o BatchMode=yes/);
+  assert.match(helper, /tart exec \$quoted_vm/);
+
+  const verification = macDeployScript.match(
+    /verify_managed_guest_anywhere_access\(\) \{[\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(verification, 'managed guest Anywhere Access verification must exist');
+  assert.match(verification, /run_managed_guest_shell "\$vm_name" "\$guest_dns"/);
+  assert.doesNotMatch(verification, /run_host_shell .*tart exec/);
+});
+
 test('runtime-only rollout skips recursive cache pruning on its critical path', () => {
   const pruneDefinitions = macDeployScript.match(
     /def prune_guest_deploy_cache[\s\S]*?(?=\ndef sync_host_app_to_guest)/g

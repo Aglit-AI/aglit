@@ -673,6 +673,31 @@ shell_quote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
+run_managed_guest_shell() {
+  local vm_name="$1"
+  local guest_dns="$2"
+  local guest_command="$3"
+  local quoted_vm
+  local quoted_command
+  quoted_vm="$(shell_quote "$vm_name")"
+  quoted_command="$(shell_quote "$guest_command")"
+
+  if [[ -n "$guest_dns" ]]; then
+    local quoted_endpoint
+    quoted_endpoint="$(shell_quote "admin@$guest_dns")"
+    run_host_shell "
+if ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 $quoted_endpoint true; then
+  ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 $quoted_endpoint /bin/sh -lc $quoted_command
+else
+  PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc $quoted_command
+fi
+"
+    return
+  fi
+
+  run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc $quoted_command"
+}
+
 copy_full_bundle_to_host_cache() {
   local reason="${1:-full bundle}"
   local source_parent
@@ -715,6 +740,7 @@ verify_managed_guest_anywhere_access() {
   local device_name="$2"
   local vm_name="$3"
   local remote_port="$4"
+  local guest_dns="${5:-}"
   local server_port
   server_port="$((remote_port - 1))"
   local quoted_vm
@@ -731,7 +757,7 @@ verify_managed_guest_anywhere_access() {
   local check_status
   check_status() {
     status_raw="$(
-      run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'curl -fsS http://127.0.0.1:$remote_port/health >/dev/null && main_port=\$(curl -fsS http://127.0.0.1:$remote_port/__aglit/deploy/status 2>/dev/null | node -e '\''let data = \"\"; process.stdin.on(\"data\", chunk => data += chunk); process.stdin.on(\"end\", () => { try { const parsed = JSON.parse(data); const id = parsed?.supervisor?.activeGenerationId; const port = id ? parsed?.supervisor?.generations?.[id]?.mainPort : null; if (Number.isInteger(port) && port > 0) process.stdout.write(String(port)); } catch {} });'\'' || true); if [ -z \"\$main_port\" ]; then main_port=$server_port; fi; curl -fsS http://127.0.0.1:\$main_port/system/remote-user-access'" 2>/dev/null || true
+      run_managed_guest_shell "$vm_name" "$guest_dns" "curl -fsS http://127.0.0.1:$remote_port/health >/dev/null && main_port=\$(curl -fsS http://127.0.0.1:$remote_port/__aglit/deploy/status 2>/dev/null | python3 -c 'import json,sys; data=json.load(sys.stdin); supervisor=data.get(\"supervisor\") or {}; generation_id=supervisor.get(\"activeGenerationId\"); generation=(supervisor.get(\"generations\") or {}).get(generation_id) or {}; port=generation.get(\"mainPort\"); print(port if isinstance(port, int) and port > 0 else \"\")' || true); if [ -z \"\$main_port\" ]; then main_port=$server_port; fi; curl -fsS http://127.0.0.1:\$main_port/system/remote-user-access" 2>/dev/null || true
     )"
     is_enabled="$(
       printf '%s' "$status_raw" | EXPECTED_DEVICE_ID="$device_id" node -e '
@@ -763,7 +789,7 @@ try {
   }
   local expected_guest_home
   expected_guest_home="$(
-    run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc 'printf \"%s\" \"\$HOME\"'" 2>/dev/null || true
+    run_managed_guest_shell "$vm_name" "$guest_dns" 'printf "%s" "$HOME"' 2>/dev/null || true
   )"
   local external_health_url="https://${device_id}-api.aglit.ai/remote-access/api/health"
   local check_external_alias
@@ -2639,10 +2665,8 @@ def tart_python(vm_name, argv, script_bytes, *, timeout=None):
         'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
         'exec(compile(base64.b64decode(encoded), "<tart-python>", "exec"))'
     )
-    return run(
-        [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv],
-        timeout=timeout,
-    )
+    command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
+    return tart_shell(vm_name, command, timeout=timeout)
 
 guest_supervisor_ssh_targets = {
     str(target.get('vmName') or ''): str(target.get('dns') or '').strip()
@@ -6385,10 +6409,8 @@ def tart_python(vm_name, argv, script_bytes, *, timeout=None):
         'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
         'exec(compile(base64.b64decode(encoded), "<tart-python>", "exec"))'
     )
-    return run(
-        [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv],
-        timeout=timeout,
-    )
+    command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
+    return tart_shell(vm_name, command, timeout=timeout)
 
 guest_supervisor_ssh_targets = {
     str(target.get('vmName') or ''): str(target.get('dns') or '').strip()
@@ -9166,12 +9188,13 @@ for (const target of targets) {
     target.deviceName || "",
     target.vmName || "",
     String(target.remotePort || ""),
+    target.dns || "",
   ];
   console.log(fields.join("\t"));
 }
-' | while IFS=$'\t' read -r device_id device_name vm_name remote_port; do
+' | while IFS=$'\t' read -r device_id device_name vm_name remote_port guest_dns; do
   if [[ -n "$device_id" && -n "$vm_name" && "$remote_port" =~ ^[0-9]+$ ]]; then
-    verify_managed_guest_anywhere_access "$device_id" "$device_name" "$vm_name" "$remote_port"
+    verify_managed_guest_anywhere_access "$device_id" "$device_name" "$vm_name" "$remote_port" "$guest_dns"
   fi
 done
 
