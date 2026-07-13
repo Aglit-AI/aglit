@@ -9,6 +9,8 @@ routes = [
   # Production app root renders the Anywhere Access remote page.
   { pattern = "app.aglit.ai/", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/favicon.png", zone_name = "aglit.ai" },
+  # Vite production chunks are hosted directly by the Workers Assets binding.
+  { pattern = "app.aglit.ai/assets/*", zone_name = "aglit.ai" },
   # User management routes
   { pattern = "app.aglit.ai/api/users/*", zone_name = "aglit.ai" },
   # Subdomain management routes
@@ -39,7 +41,17 @@ routes = [
 binding = "ASSETS"
 directory = "./remote-access-dev-dist"
 not_found_handling = "single-page-application"
-run_worker_first = true
+run_worker_first = [
+  "/",
+  "/api/*",
+  "/auth/*",
+  "/chat*",
+  "/devices/*",
+  "/remote-access",
+  "/remote-access/*",
+  "/workspace-branding/*",
+  "/agents/*"
+]
 
 
 # Environment variables for main API worker

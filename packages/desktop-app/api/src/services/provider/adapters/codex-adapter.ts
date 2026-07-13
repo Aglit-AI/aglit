@@ -717,7 +717,8 @@ export class CodexAdapter implements ProviderAdapter {
       /features\.image_generation\s*=/i.test(arg)
     );
     if (!hasImageGenerationOverride) {
-      sanitizedProviderArgs.push('-c', 'features.image_generation=true');
+    sanitizedProviderArgs.push('-c', 'features.image_generation=true');
+    sanitizedProviderArgs.push('-c', 'features.default_mode_request_user_input=false');
     }
     const enableProviderApplyPatch = enableNativeEditTools && !disableAllTools;
     sanitizedProviderArgs.push(

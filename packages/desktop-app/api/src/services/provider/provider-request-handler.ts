@@ -122,10 +122,15 @@ import {
   type AglitResolvedCandidate,
 } from './aglit-routing';
 import { getProviderCliStatusSnapshot } from './provider-auth-status';
+import {
+  claimProviderSessionLaunch,
+  releaseProviderSessionLaunch,
+} from './provider-session-launch-claim';
 import type { ProviderPlanInfo } from './adapters/base-adapter';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { shouldCompleteQueuedMessageOnProviderExit } from './provider-exit-finalization';
 import {
+  buildCodexNativeRecoveryResumePrompt,
   shouldBypassCodexNativeRecoveryResume,
   shouldBypassCodexPrewarmResume,
 } from './prewarm-resume-policy';
@@ -340,6 +345,162 @@ export const buildAglitExhaustedMessage = (providerEventType?: string | null): s
   return 'Aglit could not complete the request after trying all available routed providers.';
 };
 
+const TRANSIENT_PROVIDER_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+const MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES = 2;
+const extractRetryableProviderHttpStatus = (value: unknown, depth: number = 0): number | null => {
+  if (depth > 3 || value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && TRANSIENT_PROVIDER_HTTP_STATUSES.has(value) ? value : null;
+  }
+  if (typeof value === 'string') {
+    const normalized = value.toLowerCase();
+    const explicitStatusMatch = normalized.match(/\b(?:status|http|code)\s*[:=]?\s*(429|502|503|504)\b/);
+    if (explicitStatusMatch) {
+      return Number.parseInt(explicitStatusMatch[1], 10);
+    }
+    if (normalized.includes('too many requests')) {
+      return 429;
+    }
+    if (normalized.includes('bad gateway')) {
+      return 502;
+    }
+    if (normalized.includes('service unavailable')) {
+      return 503;
+    }
+    if (normalized.includes('gateway timeout')) {
+      return 504;
+    }
+    return null;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const nested = extractRetryableProviderHttpStatus(item, depth + 1);
+      if (nested) {
+        return nested;
+      }
+    }
+    return null;
+  }
+  if (typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const candidateKeys = [
+    'status',
+    'statusCode',
+    'httpStatus',
+    'code',
+    'detail',
+    'details',
+    'error',
+    'message',
+    'reason',
+    'stderr',
+    'stdout',
+  ] as const;
+  for (const key of candidateKeys) {
+    const nested = extractRetryableProviderHttpStatus(record[key], depth + 1);
+    if (nested) {
+      return nested;
+    }
+  }
+  return null;
+};
+const parseRetryAfterMs = (value: unknown, depth: number = 0): number | null => {
+  if (depth > 3 || value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.round(value);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const numeric = Number.parseFloat(trimmed);
+    if (Number.isFinite(numeric) && numeric > 0) {
+      return Math.round(numeric * 1000);
+    }
+    const retryAfterMatch = trimmed.match(/retry[- ]after[^0-9]*(\d+(?:\.\d+)?)/i);
+    if (retryAfterMatch) {
+      return Math.round(Number.parseFloat(retryAfterMatch[1]) * 1000);
+    }
+    const parsedDate = Date.parse(trimmed);
+    if (Number.isFinite(parsedDate)) {
+      return Math.max(0, parsedDate - Date.now());
+    }
+    return null;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const nested = parseRetryAfterMs(item, depth + 1);
+      if (nested) {
+        return nested;
+      }
+    }
+    return null;
+  }
+  if (typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const parseSeconds = (candidate: unknown): number | null => {
+    if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+      return Math.round(candidate * 1000);
+    }
+    return parseRetryAfterMs(candidate, depth + 1);
+  };
+  return (
+    parseRetryAfterMs(record.retryAfterMs, depth + 1) ??
+    parseRetryAfterMs(record.retry_after_ms, depth + 1) ??
+    parseSeconds(record.retryAfterSeconds) ??
+    parseSeconds(record.retry_after_seconds) ??
+    parseRetryAfterMs(record.retryAfter, depth + 1) ??
+    parseRetryAfterMs(record['retry-after'], depth + 1) ??
+    parseRetryAfterMs(record.detail, depth + 1) ??
+    parseRetryAfterMs(record.message, depth + 1) ??
+    null
+  );
+};
+export const getTransientProviderRetryDirective = (options: {
+  providerEventType?: string | null;
+  details?: Record<string, unknown> | null;
+  detail?: string | null;
+  errorMessage?: string | null;
+  retryAttempt: number;
+  maxRetries?: number;
+  assistantOutputObserved?: boolean;
+  userCancelled?: boolean;
+}): { shouldRetry: boolean; statusCode: number | null; retryAfterMs: number | null } => {
+  const maxRetries = Math.max(0, options.maxRetries ?? MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES);
+  if (
+    options.assistantOutputObserved ||
+    options.userCancelled ||
+    options.retryAttempt >= maxRetries
+  ) {
+    return { shouldRetry: false, statusCode: null, retryAfterMs: null };
+  }
+  const statusCode =
+    options.providerEventType === 'provider_quota_exceeded'
+      ? 429
+      : extractRetryableProviderHttpStatus(options.details) ??
+        extractRetryableProviderHttpStatus(options.detail) ??
+        extractRetryableProviderHttpStatus(options.errorMessage);
+  if (!statusCode || !TRANSIENT_PROVIDER_HTTP_STATUSES.has(statusCode)) {
+    return { shouldRetry: false, statusCode: null, retryAfterMs: null };
+  }
+  return {
+    shouldRetry: true,
+    statusCode,
+    retryAfterMs:
+      parseRetryAfterMs(options.details) ??
+      parseRetryAfterMs(options.detail) ??
+      parseRetryAfterMs(options.errorMessage),
+  };
+};
 const RECOVERY_SCAFFOLD_MARKERS = [
   '[Session Recovery - Previous Conversation Context]',
   '[Current Task]',
@@ -2902,16 +3063,26 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
         if (existing) {
           const existingEntry = getProviderInvocationEntry(existing.streamId);
+          // writeEvent only proves that an HTTP/SSE request exists. A provider is not live
+          // until startup attaches a process handle, pid, or termination callback.
           const isPlaceholderEntry =
             !!existingEntry &&
-            !existingEntry.writeEvent &&
+            !existingEntry.process &&
             !existingEntry.terminate &&
             !existingEntry.pid;
           if (isPlaceholderEntry) {
-            console.warn(
-              `ℹ️ [ProviderInvocationRouter] Clearing placeholder session entry before starting provider session ${sessionId}`
-            );
-            unregisterProviderInvocation(existing.streamId, { persist: false });
+            const placeholderAgeMs = Date.now() - Number(existingEntry?.startTime ?? Date.now());
+            if (placeholderAgeMs > 2 * 60_000) {
+              unregisterProviderInvocation(existing.streamId, { persist: false });
+            } else {
+            res.status(202).json({
+              status: 'in_progress',
+              sessionId,
+              streamId: existing.streamId,
+              reused: true,
+            });
+            return;
+            }
           } else {
             if (query) {
               await queueFollowUpMessage(sessionId, query, 'text_barge_in');
@@ -2920,6 +3091,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               `âš ï¸ [ProviderInvocationRouter] Session ${sessionId} already active, redirecting to reconnect`
             );
             if (await handleReconnection({ req, res, sessionId, agentId })) return;
+            res.status(202).json({
+              status: 'in_progress',
+              sessionId,
+              streamId: existing.streamId,
+              reused: true,
+            });
+            return;
           }
         }
       }
@@ -3562,7 +3740,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         // Check for pending user messages that weren't consumed by a tool execution
         // (e.g., if session ended without any tool calls after queue_message was called)
-        if (status === 'completed') {
+        if (status === 'completed' || !queuedMessageId) {
           let pendingFollowUpEntry = pendingUserMessageService.consumePendingEntry(actualSessionId);
           while (pendingFollowUpEntry) {
             const pendingFollowUp = pendingFollowUpEntry.message;
@@ -4786,6 +4964,33 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             '; starting a fresh MCP-backed invocation instead.'
         );
       }
+      const nativeResumePrompt = buildCodexNativeRecoveryResumePrompt({
+        attachmentPromptSection,
+        userQuery,
+      });
+      const invocationPrompt = effectiveCodexResumeSessionId ? nativeResumePrompt : effectivePrompt;
+      if (effectiveCodexResumeSessionId) {
+        try {
+          fs.writeFileSync(
+            path.join(sessionPath, 'codex-resume-disposition.json'),
+            JSON.stringify(
+              {
+                disposition: 'native_resume',
+                reason: 'recovery_session_with_native_thread',
+                codexSessionId: effectiveCodexResumeSessionId,
+                historyReplay: false,
+                toolsReattached: disableToolsRequested !== true,
+                updatedAt: new Date().toISOString(),
+              },
+              null,
+              2
+            ),
+            'utf8'
+          );
+        } catch (error) {
+          console.warn('[ProviderInvocationRouter] Failed to persist Codex resume disposition:', error);
+        }
+      }
 
       // Guard against concurrent invocations for the same session.
       // If there's already an active invocation for this session, skip starting a new one.
@@ -4914,9 +5119,38 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
         // The provider can immediately start executing tools that require approval, and if the
         // session isn't registered yet, the approval event won't be emitted to the UI.
         // We register with minimal info now, then update with process details in .then() callback.
-        registerProviderInvocation(
-          registryStreamId,
-          {
+        const launchClaim = claimProviderSessionLaunch(actualSessionId);
+        if (!launchClaim) {
+          safeWrite({
+            type: 'provider_invocation_in_progress',
+            sessionId: actualSessionId,
+            streamId: registryStreamId,
+            status: 'running',
+          });
+          if (!res.writableEnded) res.end();
+          resolve();
+          return;
+        }
+        try {
+          const existingLaunch = getActiveProviderInvocations(true).find(
+            invocation =>
+              invocation.sessionId === actualSessionId && invocation.status === 'active'
+          );
+          if (existingLaunch) {
+            safeWrite({
+              type: 'provider_invocation_in_progress',
+              sessionId: actualSessionId,
+              streamId: existingLaunch.streamId,
+              status: 'running',
+              reused: true,
+            });
+            if (!res.writableEnded) res.end();
+            resolve();
+            return;
+          }
+          registerProviderInvocation(
+            registryStreamId,
+            {
             agentId,
             startTime,
             lastUserMessageAt: userMessageTimestamp,
@@ -4937,16 +5171,22 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true, prewarm: true } : {}),
             // Status left undefined until process details are available
           },
-          { persist: false } // Don't persist until we have the full entry with process details
-        );
+            { persist: false } // Don't persist until we have the full entry with process details
+          );
+        } finally {
+          releaseProviderSessionLaunch(actualSessionId, launchClaim);
+        }
 
-        const startInvocationAttempt = (capacityRetryAttempt: number): void => {
+        const startInvocationAttempt = (
+          capacityRetryAttempt: number,
+          transientProviderRetryAttempt: number = 0
+        ): void => {
           resetAglitAttemptState();
           perfLog(
             `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
           );
           const invocationProvider = effectiveProviderForAgent;
-          const invocationModel = invocationProvider
+          let invocationModel = invocationProvider
             ? resolveModelForReasoningEffort(invocationProvider, effectiveModelForAgent)
             : effectiveModelForAgent;
           if (!invocationProvider) {
@@ -4999,7 +5239,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               agentId,
               sessionId: actualSessionId,
               sessionPath,
-              prompt: effectivePrompt,
+              prompt: invocationPrompt,
               model: invocationModel ?? null,
               agentConfig,
               workingDirectory: invocationWorkingDirectory,
@@ -5134,6 +5374,63 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 }
               };
 
+              const maybeRecoverTransientProviderFailure = (options: {
+                providerEventType?: string | null;
+                details?: Record<string, unknown> | null;
+                detail?: string | null;
+                errorMessage?: string | null;
+              }): boolean => {
+                const retryDirective = getTransientProviderRetryDirective({
+                  providerEventType: options.providerEventType,
+                  details: options.details,
+                  detail: options.detail,
+                  errorMessage: options.errorMessage,
+                  retryAttempt: transientProviderRetryAttempt,
+                  maxRetries: MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES,
+                  assistantOutputObserved: aglitAttemptProducedAssistantOutput,
+                  userCancelled: wasSessionUserCancelled(actualSessionId),
+                });
+                if (!retryDirective.shouldRetry) {
+                  return false;
+                }
+                const delayMs = Math.min(
+                  5_000,
+                  Math.max(
+                    150,
+                    retryDirective.retryAfterMs ??
+                      (retryDirective.statusCode === 429 ? 1_500 : 500)
+                  )
+                );
+                if (aglitRoutedAttempt && hasRemainingAglitFailoverCandidates()) {
+                  const failedProvider = effectiveProviderForAgent;
+                  const nextProvider = aglitRouteCandidates[aglitRouteCandidateIndex + 1]?.provider;
+                  emitAglitFailoverThought({
+                    failedProvider,
+                    nextProvider,
+                    providerEventType:
+                      retryDirective.statusCode === 429
+                        ? 'provider_quota_exceeded'
+                        : 'provider_error',
+                  });
+                  if (advanceAglitRouteCandidate()) {
+                    verboseLog(
+                      `🔁 [ProviderInvocationRouter] Rotating Aglit provider after transient ${retryDirective.statusCode} (delay ${delayMs}ms)`
+                    );
+                    setTimeout(() => {
+                      startInvocationAttempt(0, 0);
+                    }, delayMs);
+                    return true;
+                  }
+                }
+                const nextAttempt = transientProviderRetryAttempt + 1;
+                verboseLog(
+                  `🔁 [ProviderInvocationRouter] Retrying ${effectiveProviderForAgent ?? 'provider'} after transient ${retryDirective.statusCode} (attempt ${nextAttempt}/${MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES}, delay ${delayMs}ms)`
+                );
+                setTimeout(() => {
+                  startInvocationAttempt(capacityRetryAttempt, nextAttempt);
+                }, delayMs);
+                return true;
+              };
               const adapterContext: AdapterInvocationContext = {
                 agentId,
                 sessionId: actualSessionId,
@@ -5234,7 +5531,14 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               ensureAssistantMessageStart();
               armInvocationIdleTimeout();
 
-              const cleanupResources = () => {};
+              let resourcesCleaned = false;
+              const cleanupResources = () => {
+                if (resourcesCleaned) {
+                  return;
+                }
+                resourcesCleaned = true;
+                unregisterProviderInvocation(registryStreamId, { persist: false });
+              };
 
               // Update the pre-registered session entry with process details now that we have the handle.
               // The session was already registered before startInvocation() to avoid race conditions
@@ -5662,7 +5966,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   providerErrorDetailHint = null;
                   stderrLineBuffer = '';
                   setTimeout(() => {
-                    startInvocationAttempt(nextAttempt);
+                    startInvocationAttempt(nextAttempt, transientProviderRetryAttempt);
                   }, 250);
                   return;
                 }
@@ -5783,6 +6087,21 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 }
 
                 if (
+                  maybeRecoverTransientProviderFailure({
+                    providerEventType: providerEventPayload?.type ?? null,
+                    details:
+                      providerEventPayload?.details &&
+                      typeof providerEventPayload.details === 'object' &&
+                      !Array.isArray(providerEventPayload.details)
+                        ? (providerEventPayload.details as Record<string, unknown>)
+                        : null,
+                    detail: providerErrorDetailHint,
+                    errorMessage: providerEventPayload?.message ?? null,
+                  })
+                ) {
+                  return;
+                }
+                if (
                   shouldFailoverAglitAttempt({
                     providerEventType: providerEventPayload?.type ?? null,
                     code,
@@ -5792,7 +6111,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   advanceAglitRouteCandidate()
                 ) {
                   setTimeout(() => {
-                    startInvocationAttempt(0);
+                    startInvocationAttempt(0, 0);
                   }, 150);
                   return;
                 }
@@ -5946,6 +6265,16 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 attemptHandled = true;
                 clearInvocationIdleTimeout();
                 console.error('âŒ [ProviderInvocationRouter] Process error:', error);
+                recordProviderErrorDetailHint(sanitizeProviderErrorDetail(error.message));
+                if (
+                  maybeRecoverTransientProviderFailure({
+                    providerEventType: null,
+                    errorMessage: error.message,
+                    detail: providerErrorDetailHint,
+                  })
+                ) {
+                  return;
+                }
                 if (
                   shouldFailoverAglitAttempt({
                     providerEventType: 'provider_error',
@@ -5955,13 +6284,38 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   advanceAglitRouteCandidate()
                 ) {
                   setTimeout(() => {
-                    startInvocationAttempt(0);
+                    startInvocationAttempt(0, 0);
                   }, 150);
                   return;
                 }
                 safeWrite({
-                  type: 'error',
-                  error: error.message,
+                  type:
+                    extractRetryableProviderHttpStatus(error.message) === 429
+                      ? 'provider_quota_exceeded'
+                      : 'provider_error',
+                  provider: effectiveProviderForAgent,
+                  model: effectiveModelForAgent ?? undefined,
+                  message: buildProviderFallbackMessage(
+                    effectiveProviderForAgent,
+                    sanitizeProviderErrorDetail(error.message)
+                  ),
+                  details: {
+                    error: sanitizeProviderErrorDetail(error.message),
+                    ...(extractRetryableProviderHttpStatus(error.message)
+                      ? { status: extractRetryableProviderHttpStatus(error.message) }
+                      : {}),
+                  },
+                  sessionId: actualSessionId,
+                  agentId,
+                });
+                terminateChild('SIGTERM');
+                void finalizeQueuedMessage('failed').finally(() => {
+                  unregisterProviderInvocation(registryStreamId, { persist: false });
+                  cleanupResources();
+                  if (!res.writableEnded) {
+                    res.end();
+                  }
+                  resolve();
                 });
               });
             })
@@ -5970,6 +6324,26 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 'âŒ [ProviderInvocationRouter] Failed to create provider invocation spec:',
                 err
               );
+              recordProviderErrorDetailHint(
+                sanitizeProviderErrorDetail(err instanceof Error ? err.message : String(err))
+              );
+              const invocationSpecRetry = getTransientProviderRetryDirective({
+                providerEventType: null,
+                errorMessage: err instanceof Error ? err.message : String(err),
+                detail: providerErrorDetailHint,
+                retryAttempt: transientProviderRetryAttempt,
+                maxRetries: MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES,
+                assistantOutputObserved: aglitAttemptProducedAssistantOutput,
+                userCancelled: wasSessionUserCancelled(actualSessionId),
+              });
+              if (invocationSpecRetry.shouldRetry) {
+                const nextAttempt = transientProviderRetryAttempt + 1;
+                setTimeout(
+                  () => startInvocationAttempt(capacityRetryAttempt, nextAttempt),
+                  Math.min(5_000, Math.max(150, invocationSpecRetry.retryAfterMs ?? 500))
+                );
+                return;
+              }
               if (
                 shouldFailoverAglitAttempt({
                   providerEventType: 'provider_error',
@@ -5979,16 +6353,45 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 advanceAglitRouteCandidate()
               ) {
                 setTimeout(() => {
-                  startInvocationAttempt(0);
+                  startInvocationAttempt(0, 0);
                 }, 150);
                 return;
               }
               safeWrite({
-                type: 'error',
-                error: err instanceof Error ? err.message : 'Failed to create invocation spec',
+                type:
+                  extractRetryableProviderHttpStatus(
+                    err instanceof Error ? err.message : String(err)
+                  ) === 429
+                    ? 'provider_quota_exceeded'
+                    : 'provider_error',
+                provider: effectiveProviderForAgent,
+                model: effectiveModelForAgent ?? undefined,
+                message: buildProviderFallbackMessage(
+                  effectiveProviderForAgent,
+                  sanitizeProviderErrorDetail(
+                    err instanceof Error ? err.message : 'Failed to create invocation spec'
+                  )
+                ),
+                details: {
+                  error: sanitizeProviderErrorDetail(
+                    err instanceof Error ? err.message : 'Failed to create invocation spec'
+                  ),
+                  ...(extractRetryableProviderHttpStatus(
+                    err instanceof Error ? err.message : String(err)
+                  )
+                    ? {
+                        status: extractRetryableProviderHttpStatus(
+                          err instanceof Error ? err.message : String(err)
+                        ),
+                      }
+                    : {}),
+                },
+                sessionId: actualSessionId,
+                agentId,
               });
 
               void finalizeQueuedMessage('failed').finally(() => {
+                unregisterProviderInvocation(registryStreamId, { persist: false });
                 if (!res.writableEnded) {
                   res.end();
                 }

@@ -5,13 +5,19 @@ import {
 
 describe('Codex model compatibility', () => {
   it('falls back before launch when a configured model is unknown to Codex', () => {
-    expect(DEFAULT_CODEX_COMPATIBLE_MODEL).toBe('gpt-5.6');
-    expect(normalizeCodexCompatibleModel('codex', 'gpt-unknown')).toBe('gpt-5.6');
+    expect(DEFAULT_CODEX_COMPATIBLE_MODEL).toBe('gpt-5.6-sol');
+    expect(normalizeCodexCompatibleModel('codex', 'gpt-unknown')).toBe('gpt-5.6-sol');
   });
 
   it('preserves supported Codex and non-Codex selections', () => {
-    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6')).toBe('gpt-5.6');
-    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.4')).toBe('gpt-5.4');
+    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6')).toBe('gpt-5.6-sol');
+    expect(normalizeCodexCompatibleModel('codex', 'gpt-5.4')).toBe('gpt-5.6-sol');
     expect(normalizeCodexCompatibleModel('anthropic', 'claude-sonnet')).toBe('claude-sonnet');
+  });
+
+  it('never rewrites the configured GPT-5.6 default based on local auth mode', () => {
+    expect(normalizeCodexCompatibleModel('codex', DEFAULT_CODEX_COMPATIBLE_MODEL)).toBe(
+      DEFAULT_CODEX_COMPATIBLE_MODEL
+    );
   });
 });

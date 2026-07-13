@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 
 import {
+  buildCodexNativeRecoveryResumePrompt,
   shouldBypassCodexNativeRecoveryResume,
   shouldBypassCodexPrewarmResume,
 } from './prewarm-resume-policy';
@@ -44,26 +45,14 @@ describe('shouldBypassCodexPrewarmResume', () => {
 });
 
 describe('shouldBypassCodexNativeRecoveryResume', () => {
-  const originalOverride = process.env.AGLIT_ENABLE_CODEX_NATIVE_RECOVERY_RESUME;
-
-  afterEach(() => {
-    if (originalOverride === undefined) {
-      delete process.env.AGLIT_ENABLE_CODEX_NATIVE_RECOVERY_RESUME;
-    } else {
-      process.env.AGLIT_ENABLE_CODEX_NATIVE_RECOVERY_RESUME = originalOverride;
-    }
-  });
-
-  it('bypasses Codex native resume for MCP-backed recovery sessions', () => {
-    delete process.env.AGLIT_ENABLE_CODEX_NATIVE_RECOVERY_RESUME;
-
+  it('uses Codex native resume for MCP-backed recovery sessions by default', () => {
     expect(
       shouldBypassCodexNativeRecoveryResume({
         codexResumeSessionId: '11111111-2222-3333-4444-555555555555',
         isRecoverySession: true,
         provider: 'codex',
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('keeps native resume for no-tool recovery sessions', () => {
@@ -77,9 +66,8 @@ describe('shouldBypassCodexNativeRecoveryResume', () => {
     ).toBe(false);
   });
 
-  it('allows native recovery resume behind an explicit override', () => {
-    process.env.AGLIT_ENABLE_CODEX_NATIVE_RECOVERY_RESUME = '1';
-
+  it('does not allow recovery history replay to be enabled by environment override', () => {
+    process.env.AGLIT_DISABLE_CODEX_NATIVE_RECOVERY_RESUME = '1';
     expect(
       shouldBypassCodexNativeRecoveryResume({
         codexResumeSessionId: '11111111-2222-3333-4444-555555555555',
@@ -87,6 +75,7 @@ describe('shouldBypassCodexNativeRecoveryResume', () => {
         provider: 'codex',
       })
     ).toBe(false);
+    delete process.env.AGLIT_DISABLE_CODEX_NATIVE_RECOVERY_RESUME;
   });
 
   it('does not bypass non-recovery invocations', () => {
@@ -97,5 +86,16 @@ describe('shouldBypassCodexNativeRecoveryResume', () => {
         provider: 'codex',
       })
     ).toBe(false);
+  });
+});
+
+describe('buildCodexNativeRecoveryResumePrompt', () => {
+  it('sends only the current recovery instruction and attachment, never reconstructed history', () => {
+    const prompt = buildCodexNativeRecoveryResumePrompt({
+      attachmentPromptSection: 'Current attachment: proof.png',
+      userQuery: 'Continue the interrupted validation.',
+    });
+    expect(prompt).toBe('Current attachment: proof.png\n\nContinue the interrupted validation.');
+    expect(prompt).not.toContain('Earlier conversation');
   });
 });

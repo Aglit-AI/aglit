@@ -156,11 +156,18 @@ const rateLimitAuthRootA = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-r
 const rateLimitAuthRootB = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-rate-limit-b-'));
 const authRotationRootA = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-auth-rotation-a-'));
 const authRotationRootB = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-auth-rotation-b-'));
+const modelCompatibilityRootA = mkdtempSync(
+  join(tmpdir(), 'aglit-model-proxy-codex-model-compat-a-')
+);
+const modelCompatibilityRootB = mkdtempSync(
+  join(tmpdir(), 'aglit-model-proxy-codex-model-compat-b-')
+);
 let codexBackendAttempts = 0;
 let codexModelsUrl = '';
 const codexBackendResponseBodies: string[] = [];
 const quotaBackendAuthorizations: string[] = [];
 const authRotationBackendAuthorizations: string[] = [];
+const modelCompatibilityAuthorizations: string[] = [];
 const codexBackend = http.createServer(async (req, res) => {
   if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
     codexBackendAttempts += 1;
@@ -263,6 +270,29 @@ const authRotationBackend = http.createServer((req, res) => {
   res.writeHead(404, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ error: 'not found', url: req.url, method: req.method }));
 });
+const modelCompatibilityBackend = http.createServer((req, res) => {
+  if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
+    modelCompatibilityAuthorizations.push(String(req.headers.authorization || ''));
+    if (req.headers.authorization === 'Bearer unsupported-model-token') {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          detail: `The 'gpt-5.6' model is not supported when using Codex with a ChatGPT account.`,
+        })
+      );
+      return;
+    }
+    if (req.headers.authorization === 'Bearer supported-model-token') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end(
+        'data: {"type":"response.output_text.delta","delta":"compat-rotated"}\n\ndata: [DONE]\n\n'
+      );
+      return;
+    }
+  }
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: 'not found', url: req.url, method: req.method }));
+});
 const failingRefreshEndpoint = http.createServer((req, res) => {
   if (req.url === '/oauth/token' && req.method === 'POST') {
     res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -276,6 +306,7 @@ const codexBackendPort = await listen(codexBackend);
 const refreshEndpointPort = await listen(refreshEndpoint);
 const quotaBackendPort = await listen(quotaBackend);
 const authRotationBackendPort = await listen(authRotationBackend);
+const modelCompatibilityBackendPort = await listen(modelCompatibilityBackend);
 const failingRefreshEndpointPort = await listen(failingRefreshEndpoint);
 writeFileSync(
   join(codexAuthRoot, 'auth.json'),
@@ -376,6 +407,28 @@ writeFileSync(
   }),
   'utf8'
 );
+writeFileSync(
+  join(modelCompatibilityRootA, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'unsupported-model-token',
+      refresh_token: 'unsupported-model-refresh-token',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(modelCompatibilityRootB, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'supported-model-token',
+      refresh_token: 'supported-model-refresh-token',
+    },
+  }),
+  'utf8'
+);
 const codexProxy = createModelProxyServer({
   host: '127.0.0.1',
   port: 0,
@@ -464,6 +517,23 @@ const authRotationProxy = createModelProxyServer({
   trustedWorkerPublicKey: workerPublicKey,
 });
 const authRotationProxyPort = await listen(authRotationProxy);
+const modelCompatibilityProxy = createModelProxyServer({
+  host: '127.0.0.1',
+  port: 0,
+  upstreamBaseUrl: null,
+  upstreamAuthorization: null,
+  backend: 'codex',
+  codexCliPath: 'codex',
+  codexHome: modelCompatibilityRootA,
+  codexHomes: [modelCompatibilityRootA, modelCompatibilityRootB],
+  codexExtraPath: null,
+  codexBackendBaseUrl: `http://127.0.0.1:${modelCompatibilityBackendPort}/backend-api/codex`,
+  codexRefreshTokenUrl: `http://127.0.0.1:${refreshEndpointPort}/oauth/token`,
+  codexRefreshTimeoutMs: 5000,
+  allowUnsignedRequests: false,
+  trustedWorkerPublicKey: workerPublicKey,
+});
+const modelCompatibilityProxyPort = await listen(modelCompatibilityProxy);
 
 try {
   const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
@@ -531,11 +601,15 @@ try {
     throw new Error(`Expected Codex backend to be tried twice, got ${codexBackendAttempts}.`);
   }
   const forwardedCodexBody = JSON.parse(codexBackendResponseBodies[0] || '{}') as {
-    tools?: Array<{ type?: string }>;
+    tools?: Array<{ type?: string; name?: string }>;
   };
-  if (!forwardedCodexBody.tools?.some(tool => tool.type === 'image_generation')) {
+  if (
+    !forwardedCodexBody.tools?.some(
+      tool => tool.type === 'function' && tool.name === 'view_image'
+    )
+  ) {
     throw new Error(
-      `Expected Codex backend request to include image_generation tool, got ${JSON.stringify(
+      `Expected Codex backend request to include the view_image function tool, got ${JSON.stringify(
         forwardedCodexBody.tools
       )}`
     );
@@ -775,6 +849,35 @@ try {
     );
   }
 
+  const modelCompatibilityResponse = await fetch(
+    `http://127.0.0.1:${modelCompatibilityProxyPort}/v1/responses`,
+    {
+      method: 'POST',
+      headers: signedHeaders(privateKey),
+      body,
+    }
+  );
+  const modelCompatibilityText = await readText(modelCompatibilityResponse);
+  if (!modelCompatibilityResponse.ok || !modelCompatibilityText.includes('compat-rotated')) {
+    throw new Error(
+      `Unexpected model compatibility rotation response: ${modelCompatibilityResponse.status} ${modelCompatibilityText}`
+    );
+  }
+  const expectedModelCompatibilityAuthorizations = [
+    'Bearer unsupported-model-token',
+    'Bearer supported-model-token',
+  ];
+  if (
+    JSON.stringify(modelCompatibilityAuthorizations.slice(0, 2)) !==
+    JSON.stringify(expectedModelCompatibilityAuthorizations)
+  ) {
+    throw new Error(
+      `Expected model compatibility rotation to try unsupported-model-token then supported-model-token, got ${JSON.stringify(
+        modelCompatibilityAuthorizations
+      )}`
+    );
+  }
+
   const health = await fetch(`http://127.0.0.1:${proxyPort}/health`);
   const healthJson = (await health.json()) as { trustedWorkerPublicKeyFingerprint?: string };
   const expectedFingerprint = createHash('sha256')
@@ -796,6 +899,8 @@ try {
   await new Promise<void>(resolve => quotaBackend.close(() => resolve()));
   await new Promise<void>(resolve => authRotationProxy.close(() => resolve()));
   await new Promise<void>(resolve => authRotationBackend.close(() => resolve()));
+  await new Promise<void>(resolve => modelCompatibilityProxy.close(() => resolve()));
+  await new Promise<void>(resolve => modelCompatibilityBackend.close(() => resolve()));
   await new Promise<void>(resolve => refreshEndpoint.close(() => resolve()));
   await new Promise<void>(resolve => failingRefreshEndpoint.close(() => resolve()));
   rmSync(codexAuthRoot, { recursive: true, force: true });
@@ -807,4 +912,6 @@ try {
   rmSync(rateLimitAuthRootB, { recursive: true, force: true });
   rmSync(authRotationRootA, { recursive: true, force: true });
   rmSync(authRotationRootB, { recursive: true, force: true });
+  rmSync(modelCompatibilityRootA, { recursive: true, force: true });
+  rmSync(modelCompatibilityRootB, { recursive: true, force: true });
 }

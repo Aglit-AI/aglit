@@ -39,5 +39,12 @@ export function shouldBypassCodexNativeRecoveryResume(
   if (provider !== 'codex' && provider !== 'openai') {
     return false;
   }
-  return process.env.AGLIT_ENABLE_CODEX_NATIVE_RECOVERY_RESUME !== '1';
+  return false;
+}
+
+export function buildCodexNativeRecoveryResumePrompt(options: {
+  userQuery: string;
+  attachmentPromptSection?: string | null;
+}): string {
+  return [options.attachmentPromptSection, options.userQuery].filter(Boolean).join('\n\n');
 }

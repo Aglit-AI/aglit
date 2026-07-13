@@ -62,6 +62,12 @@ type ModelsWorkerDependencies = {
 const encoder = new TextEncoder();
 const WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
 const WORKER_IDENTITY_VERSION = 'v1';
+const MODEL_WORKER_MAX_ATTEMPTS = 5;
+// Retry only failures that indicate Cloudflare could not establish a usable
+// origin connection. Do not replay 524 responses: the origin may already have
+// accepted the POST, and replaying it can duplicate generation work and quota.
+const TRANSIENT_MODEL_WORKER_STATUSES = new Set([502, 503, 521, 522, 523]);
+const MODEL_WORKER_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000] as const;
 let workerIdentityPrivateKeyPromise: Promise<CryptoKey> | null = null;
 let workerIdentityPrivateKeyMaterial: string | null = null;
 type GeneratedWorkspaceCompany = {
@@ -72,6 +78,17 @@ type GeneratedWorkspaceCompany = {
 type GeneratedWorkspaceEntry = {
   companyId?: string;
   isDemoComputer?: boolean;
+};
+
+export const isTransientModelWorkerResponse = async (response: Response): Promise<boolean> => {
+  if (TRANSIENT_MODEL_WORKER_STATUSES.has(response.status)) return true;
+  try {
+    return /(?:"(?:error|code)"\s*:\s*"tunnel_unreachable"|\btunnel_unreachable\b)/i.test(
+      await response.clone().text()
+    );
+  } catch {
+    return false;
+  }
 };
 
 const GENERATED_MODEL_ALLOWLIST = (() => {
@@ -347,6 +364,33 @@ const resolveProxyPath = (requestUrl: string): string => {
   return `${suffix || '/'}${url.search}`;
 };
 
+export const removeUnsupportedInteractiveModelTools = (
+  requestBody: ArrayBuffer | null,
+  proxyPath: string
+): ArrayBuffer | null => {
+  if (!requestBody || !proxyPath.startsWith('/v1/responses')) {
+    return requestBody;
+  }
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(requestBody)) as Record<string, unknown>;
+    if (!Array.isArray(parsed.tools)) {
+      return requestBody;
+    }
+    const filteredTools = parsed.tools.filter(tool => {
+      if (!tool || typeof tool !== 'object' || Array.isArray(tool)) return true;
+      const record = tool as Record<string, unknown>;
+      const name = typeof record.name === 'string' ? record.name : '';
+      return name !== 'request_user_input';
+    });
+    if (filteredTools.length === parsed.tools.length) {
+      return requestBody;
+    }
+    return new TextEncoder().encode(JSON.stringify({ ...parsed, tools: filteredTools })).buffer;
+  } catch {
+    return requestBody;
+  }
+};
+
 const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   const allowlist = await resolveAllowlistRecord(c);
   if (allowlist instanceof Response) {
@@ -361,8 +405,13 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
 
   const dispatchId = crypto.randomUUID();
   const proxyPath = resolveProxyPath(c.req.url);
-  const requestBody =
+  const rawRequestBody =
     c.req.method === 'GET' || c.req.method === 'HEAD' ? null : await c.req.arrayBuffer();
+  // Codex exec cannot service its native request_user_input action, and advertising it causes
+  // delegated/background turns to hang after the model selects it. Aglit uses the audited
+  // p1_system request_clarification flow instead, so remove only this unsupported native tool
+  // before hashing, signing, and forwarding the exact sanitized body.
+  const requestBody = removeUnsupportedInteractiveModelTools(rawRequestBody, proxyPath);
   const bodySha256 = await sha256Hex(requestBody ?? '');
   const timestamp = new Date().toISOString();
   const nonce = crypto.randomUUID();
@@ -430,7 +479,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
 
   let upstream: Response | null = null;
   let lastFetchError: unknown = null;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
+  for (let attempt = 1; attempt <= MODEL_WORKER_MAX_ATTEMPTS; attempt += 1) {
     const attemptStartedAt = Date.now();
     try {
       const resolveOverride = c.env.MODEL_WORKER_RESOLVE_OVERRIDE?.trim() || undefined;
@@ -448,7 +497,18 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
         elapsedMs: Date.now() - attemptStartedAt,
         hasResolveOverride: Boolean(resolveOverride),
       });
-      break;
+      const transientResponse = await isTransientModelWorkerResponse(upstream);
+      if (!transientResponse || attempt >= MODEL_WORKER_MAX_ATTEMPTS) break;
+      console.warn('[ModelsWorker] Retrying transient model worker response', {
+        dispatchId,
+        attempt,
+        status: upstream.status,
+        proxyPath,
+      });
+      await new Promise(resolve =>
+        setTimeout(resolve, MODEL_WORKER_RETRY_DELAYS_MS[attempt - 1] ?? 8_000)
+      );
+      upstream = null;
     } catch (error) {
       lastFetchError = error;
       console.warn('[ModelsWorker] Model worker fetch failed', {
@@ -466,9 +526,12 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
               }
             : String(error),
       });
-      if (attempt >= 2) {
+      if (attempt >= MODEL_WORKER_MAX_ATTEMPTS) {
         return proxyError(503, 'model_worker_unreachable', 'Aglit model worker is unreachable.');
       }
+      await new Promise(resolve =>
+        setTimeout(resolve, MODEL_WORKER_RETRY_DELAYS_MS[attempt - 1] ?? 8_000)
+      );
     }
   }
 

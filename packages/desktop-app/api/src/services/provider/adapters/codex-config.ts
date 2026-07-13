@@ -2,14 +2,13 @@ export type CodexReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
 export type CodexServiceTier = 'fast' | 'flex';
 
 export const CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS =
-  'Subagent handoff policy: always spawn subagents without inherited conversation context. ' +
-  'With the current spawn API, explicitly set fork_turns="none". With the legacy API, ' +
-  'explicitly set fork_context=false. Never use fork_turns="all" or fork_context=true, and ' +
-  'never omit the context option. Put all required context in a short, self-contained, bounded ' +
-  'handoff message. Do not spawn agents merely to monitor quota. Close each subagent after its ' +
-  'bounded task is complete.';
+  'Subagent policy: do not spawn subagents. Complete the current task in this Codex thread and ' +
+  'use the provided Aglit task/chat tools for workspace-visible delegation or follow-up work. ' +
+  'Never call the native request_user_input action in background or delegated execution. When a ' +
+  'genuinely unavailable credential, MFA, CAPTCHA, or external approval blocks progress, use ' +
+  'p1_system request_clarification; otherwise repair the runtime and continue.';
 
-export const CODEX_SUBAGENT_MAX_THREADS = 3;
+export const CODEX_SUBAGENT_MAX_THREADS = 1;
 export const CODEX_SUBAGENT_MAX_DEPTH = 1;
 
 export type CodexDefaultSettings = {

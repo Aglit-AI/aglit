@@ -18,6 +18,7 @@ import {
   buildAglitFailoverThoughtMetadata,
   containsRecoveryScaffold,
   createLocalDevModelProxyAccessToken,
+  getTransientProviderRetryDirective,
   isAglitNonRetriableProviderError,
   resolveAglitPublicModelProxyAccessToken,
   resolveVisiblePendingFollowUp,
@@ -111,6 +112,57 @@ describe('buildAglitFailoverThoughtMetadata', () => {
       providerRetrying: true,
       retryProviderEventType: 'provider_quota_exceeded',
     });
+  });
+});
+
+describe('getTransientProviderRetryDirective', () => {
+  it('retries provider quota events as 429s within the retry budget', () => {
+    expect(
+      getTransientProviderRetryDirective({
+        providerEventType: 'provider_quota_exceeded',
+        retryAttempt: 0,
+      })
+    ).toEqual({
+      shouldRetry: true,
+      statusCode: 429,
+      retryAfterMs: null,
+    });
+  });
+
+  it('extracts retryable 5xx statuses and retry-after hints from provider details', () => {
+    expect(
+      getTransientProviderRetryDirective({
+        providerEventType: 'provider_error',
+        details: {
+          status: 503,
+          retryAfterSeconds: 2,
+        },
+        retryAttempt: 0,
+      })
+    ).toEqual({
+      shouldRetry: true,
+      statusCode: 503,
+      retryAfterMs: 2000,
+    });
+  });
+
+  it('does not retry after assistant output or after the retry budget is exhausted', () => {
+    expect(
+      getTransientProviderRetryDirective({
+        providerEventType: 'provider_error',
+        errorMessage: 'HTTP 502 Bad Gateway',
+        retryAttempt: 1,
+        maxRetries: 1,
+      }).shouldRetry
+    ).toBe(false);
+    expect(
+      getTransientProviderRetryDirective({
+        providerEventType: 'provider_error',
+        errorMessage: 'Too Many Requests',
+        retryAttempt: 0,
+        assistantOutputObserved: true,
+      }).shouldRetry
+    ).toBe(false);
   });
 });
 

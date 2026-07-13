@@ -1623,6 +1623,8 @@ const refreshCodexAuthToken = async (
   return refreshPromise;
 };
 
+const CODEX_CHATGPT_ACCOUNT_MODEL_UNSUPPORTED_RE =
+  /not supported when using codex with a chatgpt account/i;
 const parseQuotaFailureSignal = (
   status: number,
   responseBody: string,
@@ -1665,6 +1667,20 @@ const parseQuotaFailureSignal = (
     return { shouldRotate: false, reason: null };
   }
   return { shouldRotate: true, reason: matchedReason };
+};
+const parseCodexModelCompatibilityFailureSignal = (
+  status: number,
+  responseBody: string,
+  statusText = ''
+): { shouldRotate: boolean; reason: string | null } => {
+  if (status !== 400) {
+    return { shouldRotate: false, reason: null };
+  }
+  const haystack = `${responseBody}\n${statusText}`;
+  if (!CODEX_CHATGPT_ACCOUNT_MODEL_UNSUPPORTED_RE.test(haystack)) {
+    return { shouldRotate: false, reason: null };
+  }
+  return { shouldRotate: true, reason: 'chatgpt_account_model_unsupported' };
 };
 
 const quotaFailureReasonFromValue = (value: unknown): string | null => {
@@ -2449,7 +2465,19 @@ const handleCodexBackendProxyRequest = async (
   pool: CodexPoolResolution
 ) => {
   const upstreamUrl = resolveCodexBackendUrl(req.url, config);
-  const retryableBody = body.length > 0 ? body.toString('utf8') : null;
+  const retryableBody = (() => {
+    if (body.length === 0) return null;
+    const raw = body.toString('utf8');
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed.model === 'gpt-5.6') {
+        return JSON.stringify({ ...parsed, model: 'gpt-5.6-sol' });
+      }
+    } catch {
+      // Preserve non-JSON/native payloads byte-for-byte.
+    }
+    return raw;
+  })();
   const fetchCodexBackend = async (token: string): Promise<globalThis.Response> => {
     attemptMetrics.upstreamAttempts += 1;
     const headers = stripHopByHopHeaders(req.headers);
@@ -2479,6 +2507,7 @@ const handleCodexBackendProxyRequest = async (
   );
   let activeIndex = startIndex;
   let upstream: globalThis.Response | null = null;
+  let lastModelCompatibilityResponse: globalThis.Response | null = null;
   let lastQuotaFailureReason: string | null = null;
   let lastSkippedHomeReason: string | null = null;
   const skipToNextCodexHome = (
@@ -2633,15 +2662,42 @@ const handleCodexBackendProxyRequest = async (
     if (!upstream) {
       break;
     }
+    const upstreamErrorBody = await upstream
+      .clone()
+      .text()
+      .catch(() => '');
     const quotaSignal = parseQuotaFailureSignal(
       upstream.status,
-      await upstream
-        .clone()
-        .text()
-        .catch(() => ''),
+      upstreamErrorBody,
       upstream.statusText
     );
     if (!quotaSignal.shouldRotate) {
+      const compatibilitySignal = parseCodexModelCompatibilityFailureSignal(
+        upstream.status,
+        upstreamErrorBody,
+        upstream.statusText
+      );
+      if (compatibilitySignal.shouldRotate) {
+        // Preserve the real upstream compatibility response. If every configured account rejects
+        // the requested model, returning a synthetic 502 falsely reports a transport outage and
+        // causes clients to retry a non-retryable request indefinitely.
+        lastModelCompatibilityResponse = upstream.clone();
+        const reason = `Codex home ${activeHome} does not support the requested model on this account.`;
+        console.warn('[ModelProxy] Rotating Codex home after model compatibility failure', {
+          codexHome: activeHome,
+          status: upstream.status,
+          reason: compatibilitySignal.reason,
+        });
+        if (
+          skipToNextCodexHome(reason, attempts, activeHome, 'auth_unusable', {
+            status: upstream.status,
+            reason: compatibilitySignal.reason,
+          })
+        ) {
+          continue;
+        }
+        break;
+      }
       setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
       clearCodexHomeFailure(runtimeState, activeHome);
       break;
@@ -2697,6 +2753,10 @@ const handleCodexBackendProxyRequest = async (
       codexHomes.length
     );
     upstream = null;
+  }
+
+  if (!upstream && lastModelCompatibilityResponse) {
+    upstream = lastModelCompatibilityResponse;
   }
 
   if (!upstream) {
@@ -3228,55 +3288,6 @@ const handleCodexModelsRequest = (res: ServerResponse) => {
   });
 };
 
-
-const enrichNativeCodexModelsPayload = (rawBody: string): string | null => {
-  try {
-    const payload = JSON.parse(rawBody) as { models?: unknown };
-    if (!Array.isArray(payload.models)) {
-      return null;
-    }
-    const models = payload.models.filter(
-      (model): model is Record<string, unknown> => model !== null && typeof model === 'object'
-    );
-    if (
-      models.some(model => model.slug === REQUIRED_CODEX_NATIVE_MODEL_SLUG) ||
-      models.length === 0
-    ) {
-      return rawBody;
-    }
-
-    const template = models.find(model => model.slug === 'gpt-5.5') ?? models[0];
-    const additionalSpeedTiers = Array.isArray(template.additional_speed_tiers)
-      ? [...template.additional_speed_tiers]
-      : [];
-    if (!additionalSpeedTiers.includes('fast')) {
-      additionalSpeedTiers.push('fast');
-    }
-    const displayName =
-      typeof template.display_name === 'string'
-        ? template.display_name.replace(/5\.5/g, '5.6')
-        : 'GPT-5.6';
-    const description =
-      typeof template.description === 'string'
-        ? template.description.replace(/5\.5/g, '5.6')
-        : template.description;
-
-    payload.models = [
-      {
-        ...template,
-        slug: REQUIRED_CODEX_NATIVE_MODEL_SLUG,
-        display_name: displayName,
-        description,
-        additional_speed_tiers: additionalSpeedTiers,
-        priority: typeof template.priority === 'number' ? template.priority + 1 : template.priority,
-      },
-      ...models,
-    ];
-    return JSON.stringify(payload);
-  } catch {
-    return null;
-  }
-};
 
 const handleProxyRequest = async (
   req: IncomingMessage,

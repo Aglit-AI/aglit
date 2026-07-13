@@ -341,31 +341,32 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5\u0000.5'], 'hello\u0000world');
 
-    expect(sanitized.cliArgs).toContain('gpt-5.6');
+    expect(sanitized.cliArgs).toContain('gpt-5.6-sol');
     expect(sanitized.cliArgs).toContain('helloworld');
     expect(sanitized.promptText).toBe('helloworld');
     expect(sanitized.cliArgs.some(arg => arg.includes('\u0000'))).toBe(false);
   });
 
-  it('preserves supported gpt-5.6 Codex model args before spawn', () => {
+  it('maps the bare gpt-5.6 alias to the catalog launch slug before spawn', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5.6'], 'hello');
 
-    expect(sanitized.cliArgs).toContain('gpt-5.6');
+    expect(sanitized.cliArgs).toContain('gpt-5.6-sol');
   });
 
-  it('preserves supported gpt-5.4 Codex model args before spawn', () => {
+  it('migrates retired gpt-5.4 Codex model args before spawn', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5.4'], 'hello');
 
-    expect(sanitized.cliArgs).toContain('gpt-5.4');
+    expect(sanitized.cliArgs).toContain('gpt-5.6-sol');
+    expect(sanitized.cliArgs).not.toContain('gpt-5.4');
   });
 
   it('normalizes unsupported Codex model args before spawn', () => {
     const adapter = new CodexAdapter();
     const unsupported = adapter.sanitizeArgs(['--model', 'gpt-unknown'], 'hello');
 
-    expect(unsupported.cliArgs).toContain('gpt-5.6');
+    expect(unsupported.cliArgs).toContain('gpt-5.6-sol');
     expect(unsupported.cliArgs).not.toContain('gpt-unknown');
   });
 
@@ -393,19 +394,17 @@ describe('CodexAdapter prepareSession', () => {
     delete process.env.AGLIT_CODEX_SERVICE_TIER;
   });
 
-  it('enforces context-free bounded subagent handoffs in launch overrides', () => {
+  it('disables Codex subagents in launch overrides', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
 
-    expect(sanitized.cliArgs).toContain('agents.max_threads=3');
+    expect(sanitized.cliArgs).toContain('agents.max_threads=1');
     expect(sanitized.cliArgs).toContain('agents.max_depth=1');
     expect(sanitized.cliArgs).toContain('agents.interrupt_message=false');
     expect(
       sanitized.cliArgs.some(
         arg =>
-          arg.startsWith('developer_instructions=') &&
-          arg.includes('fork_turns=\\"none\\"') &&
-          arg.includes('fork_context=false')
+          arg.startsWith('developer_instructions=') && arg.includes('do not spawn subagents')
       )
     ).toBe(true);
   });
@@ -929,11 +928,11 @@ describe('CodexAdapter prepareSession', () => {
     expect(configToml).toBe(xdgConfigToml);
     expect(configToml).toContain('[mcp_servers."aglit-aglit-lucas-agent"]');
     expect(configToml).toContain('[agents]');
-    expect(configToml).toContain('max_threads = 3');
+    expect(configToml).toContain('max_threads = 1');
     expect(configToml).toContain('max_depth = 1');
     expect(configToml).toContain('interrupt_message = false');
-    expect(configToml).toContain('fork_turns=\\"none\\"');
-    expect(configToml).toContain('fork_context=false');
+    expect(configToml).toContain('do not spawn subagents');
+    expect(configToml).not.toContain('fork_context');
     expect(configToml).not.toContain('[mcp_servers."default"]');
     expect(configToml).not.toContain('[mcp_servers."filesystem"]');
     expect(configToml.match(/\[mcp_servers\."[^"]+"\]\s*$/gm)?.length ?? 0).toBe(1);
