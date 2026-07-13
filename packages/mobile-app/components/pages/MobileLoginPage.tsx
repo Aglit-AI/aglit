@@ -1,4 +1,4 @@
-import { Image, Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 
 import { useTypedTranslation } from '../../i18n';
 import { useMobileLoginPageStore } from '../../stores/mobile-login-page-store';
@@ -6,7 +6,11 @@ import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileEmailAuthDialog } from '../dialogs/MobileEmailAuthDialog';
 import { MobileUnauthenticatedHero } from '../home/MobileUnauthenticatedHero';
 
-const AGLIT_BLUE = '#38bdf8';
+const INTERFACE_MONO = Platform.select({
+  ios: 'Menlo',
+  android: 'monospace',
+  default: 'monospace',
+});
 
 const newChatLoginStyles = {
   ...styles,
@@ -18,99 +22,109 @@ const newChatLoginStyles = {
       alignSelf: 'center',
       marginHorizontal: 0,
       marginBottom: 0,
-      paddingVertical: 24,
-      paddingHorizontal: 20,
-      borderRadius: 24,
-      borderColor: 'rgba(37, 99, 235, 0.18)',
-      backgroundColor: '#ffffff',
-      shadowColor: AGLIT_BLUE,
-      shadowOpacity: 0.16,
-      shadowRadius: 24,
-      shadowOffset: { width: 0, height: 16 },
-      elevation: 7,
+      paddingVertical: 30,
+      paddingHorizontal: 22,
+      borderRadius: 2,
+      borderWidth: 2,
+      borderColor: '#111111',
+      backgroundColor: '#f6f6f2',
+      shadowColor: '#000000',
+      shadowOpacity: 0.24,
+      shadowRadius: 0,
+      shadowOffset: { width: 10, height: 12 },
+      elevation: 9,
     },
   ],
   heroCardGradient: [
     styles.heroCardGradient,
     {
-      borderRadius: 24,
-      backgroundColor: '#ffffff',
+      borderRadius: 0,
+      backgroundColor: '#f6f6f2',
       opacity: 1,
     },
   ],
   heroCardAccent: [
     styles.heroCardAccent,
     {
-      borderRadius: 24,
-      backgroundColor: 'transparent',
-      opacity: 0,
+      top: 0,
+      right: 0,
+      bottom: undefined,
+      height: 5,
+      borderRadius: 0,
+      backgroundColor: '#111111',
+      opacity: 1,
     },
   ],
   heroContent: [
     styles.heroContent,
     {
-      gap: 12,
+      gap: 15,
+      alignItems: 'stretch',
     },
   ],
   logoBadgeHero: [
     styles.logoBadgeHero,
     {
-      borderColor: 'rgba(14, 165, 233, 0.18)',
-      backgroundColor: '#f0f9ff',
-      paddingVertical: 7,
-      paddingHorizontal: 14,
-    },
-  ],
-  logoBadgeLogo: [
-    styles.logoBadgeLogo,
-    {
-      tintColor: AGLIT_BLUE,
+      alignSelf: 'flex-start',
+      borderWidth: 0,
+      borderRadius: 0,
+      borderColor: 'transparent',
+      backgroundColor: 'transparent',
+      paddingVertical: 0,
+      paddingHorizontal: 0,
     },
   ],
   logoBadgeTextHero: [
     styles.logoBadgeTextHero,
     {
       color: '#111827',
-      letterSpacing: 2.4,
+      fontFamily: INTERFACE_MONO,
+      fontSize: 9,
+      fontWeight: '800',
+      letterSpacing: 1.5,
     },
   ],
   heroTitle: [
     styles.heroTitle,
     {
-      marginTop: 8,
-      color: '#0f172a',
-      fontSize: 32,
-      lineHeight: 37,
+      marginTop: 24,
+      color: '#090909',
+      fontSize: 38,
+      lineHeight: 39,
       fontWeight: '800',
-      letterSpacing: 0,
+      letterSpacing: -1.8,
+      textAlign: 'left',
     },
   ],
   heroTitleAccent: [
     styles.heroTitleAccent,
     {
-      color: AGLIT_BLUE,
+      color: '#090909',
     },
   ],
   heroSubtitle: [
     styles.heroSubtitle,
     {
+      alignSelf: 'stretch',
+      borderLeftWidth: 1,
+      borderLeftColor: '#111111',
+      paddingLeft: 12,
       color: '#525252',
-      fontSize: 15,
-      lineHeight: 22,
-      maxWidth: 280,
+      fontSize: 14,
+      lineHeight: 21,
+      textAlign: 'left',
+      maxWidth: 310,
     },
   ],
   emailButton: [
     styles.emailButton,
     {
       borderWidth: 1,
-      borderColor: AGLIT_BLUE,
-      backgroundColor: AGLIT_BLUE,
-      shadowColor: AGLIT_BLUE,
-      shadowOpacity: 0.22,
-      shadowRadius: 14,
-      shadowOffset: { width: 0, height: 9 },
-      elevation: 4,
+      borderRadius: 0,
+      borderColor: '#111111',
+      backgroundColor: '#111111',
+      shadowOpacity: 0,
+      elevation: 0,
     },
   ],
   emailButtonContent: [
@@ -125,20 +139,21 @@ const newChatLoginStyles = {
     {
       color: '#ffffff',
       fontWeight: '700',
-      fontSize: 15,
+      fontFamily: INTERFACE_MONO,
+      fontSize: 11,
+      letterSpacing: 0.8,
+      textTransform: 'uppercase',
     },
   ],
   googleButton: [
     styles.googleButton,
     {
       borderWidth: 1,
-      borderColor: 'rgba(37, 99, 235, 0.16)',
-      backgroundColor: '#ffffff',
-      shadowColor: AGLIT_BLUE,
-      shadowOpacity: 0.06,
-      shadowRadius: 10,
-      shadowOffset: { width: 0, height: 7 },
-      elevation: 2,
+      borderRadius: 0,
+      borderColor: '#111111',
+      backgroundColor: '#f6f6f2',
+      shadowOpacity: 0,
+      elevation: 0,
     },
   ],
   googleButtonLabel: [
@@ -146,26 +161,35 @@ const newChatLoginStyles = {
     {
       color: '#111111',
       fontWeight: '650',
-      fontSize: 15,
+      fontFamily: INTERFACE_MONO,
+      fontSize: 11,
+      letterSpacing: 0.6,
     },
   ],
   appleButton: [
     styles.appleButton,
     {
       borderWidth: 1,
-      borderColor: AGLIT_BLUE,
+      borderRadius: 0,
+      borderColor: '#111111',
       backgroundColor: '#111111',
-      shadowColor: '#000000',
-      shadowOpacity: 0.12,
-      shadowRadius: 10,
-      shadowOffset: { width: 0, height: 7 },
-      elevation: 2,
+      shadowOpacity: 0,
+      elevation: 0,
+    },
+  ],
+  appleButtonLabel: [
+    styles.appleButtonLabel,
+    {
+      fontFamily: INTERFACE_MONO,
+      fontSize: 11,
+      fontWeight: '700',
+      letterSpacing: 0.6,
     },
   ],
   unauthenticatedSection: [
     styles.unauthenticatedSection,
     {
-      marginTop: 16,
+      marginTop: 24,
       gap: 18,
       flexGrow: 0,
     },
@@ -187,21 +211,26 @@ const newChatLoginStyles = {
     styles.legalLink,
     {
       color: '#404040',
-      fontSize: 13,
+      fontFamily: INTERFACE_MONO,
+      fontSize: 10,
       fontWeight: '600',
+      letterSpacing: 0.5,
     },
   ],
   legalSeparator: [
     styles.legalSeparator,
     {
       color: '#a3a3a3',
+      fontFamily: INTERFACE_MONO,
     },
   ],
   footerCopyright: [
     styles.footerCopyright,
     {
       color: '#a3a3a3',
-      fontSize: 12,
+      fontFamily: INTERFACE_MONO,
+      fontSize: 10,
+      letterSpacing: 0.5,
     },
   ],
   anywhereAccessOverlay: [
@@ -213,14 +242,17 @@ const newChatLoginStyles = {
   anywhereAccessContainer: [
     styles.anywhereAccessContainer,
     {
-      borderColor: '#e5e5e5',
-      backgroundColor: '#ffffff',
+      borderWidth: 2,
+      borderRadius: 2,
+      borderColor: '#111111',
+      backgroundColor: '#f6f6f2',
     },
   ],
   anywhereAccessTitleBlue: [
     styles.anywhereAccessTitleBlue,
     {
       color: '#111111',
+      fontFamily: INTERFACE_MONO,
     },
   ],
   anywhereAccessSubtitleBlue: [
@@ -232,31 +264,39 @@ const newChatLoginStyles = {
   shieldIconContainer: [
     styles.shieldIconContainer,
     {
-      backgroundColor: '#f5f5f5',
+      borderRadius: 0,
+      backgroundColor: '#111111',
       borderWidth: 1,
-      borderColor: '#e5e5e5',
+      borderColor: '#111111',
     },
   ],
   twoFactorLabelBlue: [
     styles.twoFactorLabelBlue,
     {
       color: '#525252',
+      fontFamily: INTERFACE_MONO,
+      fontSize: 10,
+      letterSpacing: 0.8,
     },
   ],
   twoFactorDeviceInput: [
     styles.twoFactorDeviceInput,
     {
       borderColor: '#d4d4d4',
+      borderRadius: 0,
       backgroundColor: '#ffffff',
       color: '#111111',
+      fontFamily: INTERFACE_MONO,
     },
   ],
   twoFactorCodeInput: [
     styles.twoFactorCodeInput,
     {
       borderColor: '#d4d4d4',
+      borderRadius: 0,
       backgroundColor: '#ffffff',
       color: '#111111',
+      fontFamily: INTERFACE_MONO,
     },
   ],
   twoFactorHintBlue: [
@@ -281,7 +321,9 @@ const newChatLoginStyles = {
     styles.twoFactorGradientButton,
     {
       borderWidth: 1,
-      borderColor: AGLIT_BLUE,
+      borderRadius: 0,
+      borderColor: '#111111',
+      backgroundColor: '#111111',
       shadowOpacity: 0.12,
       elevation: 3,
     },
@@ -291,40 +333,45 @@ const newChatLoginStyles = {
     {
       color: '#ffffff',
       fontWeight: '700',
+      fontFamily: INTERFACE_MONO,
+      fontSize: 11,
+      letterSpacing: 0.7,
+      textTransform: 'uppercase',
     },
   ],
 };
 
-function NewChatLoginLogoBadge() {
+function NewChatLoginWordmark() {
   return (
     <View
       style={[
         styles.logoBadge,
         styles.logoBadgeHero,
         {
-          borderColor: 'rgba(14, 165, 233, 0.18)',
-          backgroundColor: '#f0f9ff',
-          paddingVertical: 7,
-          paddingHorizontal: 14,
+          alignSelf: 'flex-start',
+          borderWidth: 0,
+          borderRadius: 0,
+          borderColor: 'transparent',
+          backgroundColor: 'transparent',
+          paddingVertical: 0,
+          paddingHorizontal: 0,
         },
       ]}
     >
-      <Image
-        source={require('../../assets/icon-trimmed.png')}
-        style={[styles.logoBadgeLogo, styles.logoBadgeLogoHero, { tintColor: AGLIT_BLUE }]}
-        resizeMode="contain"
-      />
       <Text
         style={[
           styles.logoBadgeText,
           styles.logoBadgeTextHero,
           {
-            color: '#111827',
-            letterSpacing: 2.4,
+            color: '#111111',
+            fontFamily: INTERFACE_MONO,
+            fontSize: 9,
+            fontWeight: '800',
+            letterSpacing: 1.5,
           },
         ]}
       >
-        Aglit AI
+        AGLIT / VIRTUAL WORKFORCE
       </Text>
     </View>
   );
@@ -342,12 +389,12 @@ export function MobileLoginPage() {
       <MobileUnauthenticatedHero
         styles={newChatLoginStyles}
         titleFirstAccent=""
-        titleFirstRest=""
+        titleFirstRest="Your workforce."
         titleSecondAccent=""
-        titleSecondRest=""
+        titleSecondRest="Anywhere."
         titleThirdAccent=""
         titleThirdRest=""
-        subtitle="Sign in to your workspace."
+        subtitle="Sign in to assign work, watch the computer live, and review proof from your phone."
         termsLabel={t('settings.terms')}
         privacyLabel={t('settings.privacy')}
         googleLabel={t('common.auth.signInWithGoogle')}
@@ -356,7 +403,7 @@ export function MobileLoginPage() {
         copyrightLabel={t('webApp.footer.copyright', {
           year: new Date().getFullYear(),
         })}
-        logoBadge={<NewChatLoginLogoBadge />}
+        logoBadge={<NewChatLoginWordmark />}
         {...state}
       />
       <MobileEmailAuthDialog

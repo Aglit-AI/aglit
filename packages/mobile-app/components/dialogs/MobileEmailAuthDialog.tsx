@@ -103,7 +103,7 @@ export function MobileEmailAuthDialog({
             <View style={[styles.anywhereAccessHeader, styles.anywhereAccessHeaderBlue]}>
               <View style={styles.anywhereAccessHeaderContent}>
                 <View style={styles.shieldIconContainer}>
-                  <Mail size={20} color="#111111" strokeWidth={2} />
+                  <Mail size={20} color="#ffffff" strokeWidth={2} />
                 </View>
                 <View style={styles.anywhereAccessHeaderText}>
                   <Text style={[styles.anywhereAccessTitle, styles.anywhereAccessTitleBlue]}>
