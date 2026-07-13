@@ -162,8 +162,6 @@ body,
 }
 
 :root {
-  --aglit-interface-mono:
-    ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
   --aglit-theme-primary-rgb: 56 189 248;
   --aglit-theme-secondary-rgb: 59 130 246;
   --aglit-theme-app-bg: #020617;
@@ -2977,29 +2975,6 @@ h6 {
     background-color 160ms ease,
     border-color 160ms ease,
     box-shadow 160ms ease;
-}
-
-/* Shared editorial interface typography used by desktop and app.aglit.ai. */
-.aglit-remote-workspace-header,
-.aglit-remote-workspace-header button,
-.aglit-remote-workspace-header a,
-.aglit-tasks-surface .aglit-tasks-header,
-.aglit-tasks-surface [class*='uppercase'],
-.task-board-filter-button,
-.task-board-search-filter-button {
-  font-family: var(--aglit-interface-mono);
-}
-
-.aglit-remote-workspace-brand {
-  font-family: var(--aglit-interface-mono);
-  font-weight: 800;
-  letter-spacing: 0.16em;
-}
-
-.aglit-remote-new-chat-link,
-.aglit-remote-workspace-selector button,
-.aglit-tasks-surface [class*='uppercase'] {
-  letter-spacing: 0.08em;
 }
 
 .aglit-remote-header-icon-button:hover,
