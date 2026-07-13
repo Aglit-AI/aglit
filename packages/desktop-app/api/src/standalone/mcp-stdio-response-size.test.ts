@@ -2,8 +2,12 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import sharp from 'sharp';
 
-import { McpStdioResponseSizeLimiter } from './mcp-stdio-response-size';
+import {
+  materializeLocalImageResourceLinks,
+  McpStdioResponseSizeLimiter,
+} from './mcp-stdio-response-size';
 
 describe('McpStdioResponseSizeLimiter', () => {
   let limiter: McpStdioResponseSizeLimiter;
@@ -69,7 +73,148 @@ describe('McpStdioResponseSizeLimiter', () => {
       maxToolResponseSize: null,
     });
 
-    expect(result).toBe(original);
+    expect(result).toStrictEqual(original);
     expect(fs.existsSync(path.join(tempDir, 'tool-use', 'full-response'))).toBe(false);
+  });
+});
+
+describe('materializeLocalImageResourceLinks', () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-stdio-local-image-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('converts a local screenshot resource link into MCP image content', async () => {
+    const screenshotPath = path.join(tempDir, 'proof.png');
+    fs.writeFileSync(screenshotPath, Buffer.from('proof-image'));
+
+    const result = await materializeLocalImageResourceLinks({
+      content: [
+        { type: 'text', text: `Screenshot: ${screenshotPath}` },
+        {
+          type: 'resource_link',
+          name: 'Screenshot',
+          uri: screenshotPath,
+          _meta: { 'x-type-subtype': 'image', screenshotPath },
+        },
+      ],
+      isError: false,
+    } as any);
+
+    expect(result.content).toHaveLength(2);
+    expect(result.content?.[1]).toMatchObject({
+      type: 'image',
+      data: Buffer.from('proof-image').toString('base64'),
+      mimeType: 'image/png',
+    });
+  });
+
+  it('drops an unresolved local image link without dropping textual proof', async () => {
+    const result = await materializeLocalImageResourceLinks({
+      content: [
+        { type: 'text', text: 'Screenshot unavailable at /missing/proof.png' },
+        {
+          type: 'resource_link',
+          name: 'Screenshot',
+          uri: '/missing/proof.png',
+          _meta: { 'x-type-subtype': 'image' },
+        },
+      ],
+      isError: false,
+    } as any);
+
+    expect(result.content).toEqual([
+      { type: 'text', text: 'Screenshot unavailable at /missing/proof.png' },
+    ]);
+  });
+
+  it('preserves remote image resource links', async () => {
+    const remote = {
+      type: 'resource_link',
+      name: 'Remote image',
+      uri: 'https://example.com/proof.png',
+      _meta: { 'x-type-subtype': 'image' },
+    };
+    const result = await materializeLocalImageResourceLinks({
+      content: [remote],
+      isError: false,
+    } as any);
+
+    expect(result.content).toEqual([remote]);
+  });
+
+  it('compresses a large screenshot before making it model-visible', async () => {
+    const screenshotPath = path.join(tempDir, 'large-proof.png');
+    await sharp({
+      create: {
+        width: 2200,
+        height: 1600,
+        channels: 4,
+        background: { r: 28, g: 90, b: 180, alpha: 1 },
+      },
+    })
+      .png({ compressionLevel: 0 })
+      .toFile(screenshotPath);
+
+    const sourceByteLength = fs.statSync(screenshotPath).size;
+    const result = await materializeLocalImageResourceLinks({
+      content: [
+        { type: 'text', text: `Screenshot: ${screenshotPath}` },
+        {
+          type: 'resource_link',
+          name: 'Screenshot',
+          uri: screenshotPath,
+          _meta: { 'x-type-subtype': 'image', screenshotPath },
+        },
+      ],
+      isError: false,
+    } as any);
+
+    const image = result.content?.[1] as any;
+    expect(image.type).toBe('image');
+    expect(image.mimeType).toBe('image/webp');
+    expect(Buffer.from(image.data, 'base64').byteLength).toBeLessThanOrEqual(256 * 1024);
+    expect(image._meta.sourceByteLength).toBe(sourceByteLength);
+    expect(image._meta.inlineByteLength).toBeLessThan(sourceByteLength);
+    expect(image._meta.width).toBeLessThanOrEqual(1280);
+    expect(image._meta.height).toBeLessThanOrEqual(1280);
+  });
+
+  it('keeps only the newest local screenshot model-visible', async () => {
+    const olderPath = path.join(tempDir, 'older.png');
+    const newestPath = path.join(tempDir, 'newest.png');
+    fs.writeFileSync(olderPath, Buffer.from('older-image'));
+    fs.writeFileSync(newestPath, Buffer.from('newest-image'));
+
+    const result = await materializeLocalImageResourceLinks({
+      content: [
+        {
+          type: 'resource_link',
+          name: 'Older screenshot',
+          uri: olderPath,
+          _meta: { 'x-type-subtype': 'image', screenshotPath: olderPath },
+        },
+        { type: 'text', text: 'Both durable artifact paths remain available in textual proof.' },
+        {
+          type: 'resource_link',
+          name: 'Newest screenshot',
+          uri: newestPath,
+          _meta: { 'x-type-subtype': 'image', screenshotPath: newestPath },
+        },
+      ],
+      isError: false,
+    } as any);
+
+    expect(result.content).toHaveLength(2);
+    expect(result.content?.[0]).toMatchObject({ type: 'text' });
+    expect(result.content?.[1]).toMatchObject({
+      type: 'image',
+      data: Buffer.from('newest-image').toString('base64'),
+    });
   });
 });

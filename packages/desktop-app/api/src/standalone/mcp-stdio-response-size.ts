@@ -1,6 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
+import sharp from 'sharp';
 import { sanitizeToolResponseForStorage } from '../utils/sanitize-tool-response';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../services/tool/tool-response-size';
 
@@ -33,6 +34,178 @@ export type McpStdioResponseLimitContext = {
   toolId?: string;
   executionId?: string;
   maxToolResponseSize?: number | null;
+};
+
+const MAX_MCP_INLINE_IMAGE_BYTES = 256 * 1024;
+const MAX_MCP_INLINE_IMAGE_DIMENSION = 1280;
+const MCP_INLINE_IMAGE_QUALITY_STEPS = [76, 64, 52, 40] as const;
+
+const imageMimeTypeFromPath = (filePath: string): string => {
+  switch (path.extname(filePath).toLowerCase()) {
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.webp':
+      return 'image/webp';
+    case '.gif':
+      return 'image/gif';
+    default:
+      return 'image/png';
+  }
+};
+
+const isRemoteResourceUri = (value: string): boolean => /^https?:\/\//i.test(value.trim());
+
+type ModelVisibleImage = {
+  data: string;
+  mimeType: string;
+  byteLength: number;
+  sourceByteLength: number;
+  width?: number;
+  height?: number;
+};
+
+const fitImageForModelContext = async (filePath: string): Promise<ModelVisibleImage | null> => {
+  const source = await fs.promises.readFile(filePath);
+  const sourceByteLength = source.byteLength;
+
+  try {
+    const metadata = await sharp(source, { failOnError: false }).metadata();
+    const sourceWidth = metadata.width;
+    const sourceHeight = metadata.height;
+    const exceedsDimensions =
+      (sourceWidth ?? 0) > MAX_MCP_INLINE_IMAGE_DIMENSION ||
+      (sourceHeight ?? 0) > MAX_MCP_INLINE_IMAGE_DIMENSION;
+
+    if (sourceByteLength <= MAX_MCP_INLINE_IMAGE_BYTES && !exceedsDimensions) {
+      return {
+        data: source.toString('base64'),
+        mimeType: imageMimeTypeFromPath(filePath),
+        byteLength: sourceByteLength,
+        sourceByteLength,
+        width: sourceWidth,
+        height: sourceHeight,
+      };
+    }
+
+    const dimensions = [MAX_MCP_INLINE_IMAGE_DIMENSION, 1024, 896, 768, 640] as const;
+    for (const dimension of dimensions) {
+      for (const quality of MCP_INLINE_IMAGE_QUALITY_STEPS) {
+        const candidate = await sharp(source, { failOnError: false })
+          .rotate()
+          .resize({
+            width: dimension,
+            height: dimension,
+            fit: 'inside',
+            withoutEnlargement: true,
+          })
+          .webp({ quality, effort: 4 })
+          .toBuffer({ resolveWithObject: true });
+        if (candidate.data.byteLength <= MAX_MCP_INLINE_IMAGE_BYTES) {
+          return {
+            data: candidate.data.toString('base64'),
+            mimeType: 'image/webp',
+            byteLength: candidate.data.byteLength,
+            sourceByteLength,
+            width: candidate.info.width,
+            height: candidate.info.height,
+          };
+        }
+      }
+    }
+  } catch {
+    // Some tool tests and third-party integrations provide opaque image bytes.
+    // Preserve only already-small payloads; never allow an unparseable large
+    // blob to bypass the model-context image limit.
+  }
+
+  if (sourceByteLength <= MAX_MCP_INLINE_IMAGE_BYTES) {
+    return {
+      data: source.toString('base64'),
+      mimeType: imageMimeTypeFromPath(filePath),
+      byteLength: sourceByteLength,
+      sourceByteLength,
+    };
+  }
+  return null;
+};
+
+/**
+ * Codex converts image-flavoured MCP resource links into Responses API
+ * `input_image.image_url` items. A local filesystem path or a relative
+ * `/session-assets/...` URI is not a valid model-facing URL and poisons every
+ * later resume of the transcript. Materialize at most the newest locally
+ * available proof image as bounded MCP image content after textual response
+ * sanitization. The original artifact remains at its durable path for UI and
+ * audit use, while older images do not accumulate in model context.
+ */
+export const materializeLocalImageResourceLinks = async (
+  result: CallToolResult
+): Promise<CallToolResult> => {
+  if (!Array.isArray(result.content)) return result;
+
+  const topLevelLocalPath =
+    typeof result._meta?.localScreenshotPath === 'string'
+      ? result._meta.localScreenshotPath
+      : undefined;
+  const nextContent: any[] = [];
+  const newestLocalImageIndex = result.content.reduce<number>((latest, item, index) => {
+    if (item.type !== 'resource_link') return latest;
+    const meta = (item as { _meta?: Record<string, unknown> })._meta;
+    const uri = typeof item.uri === 'string' ? item.uri.trim() : '';
+    return meta?.['x-type-subtype'] === 'image' && !isRemoteResourceUri(uri) ? index : latest;
+  }, -1);
+
+  for (const [index, item] of result.content.entries()) {
+    if (item.type !== 'resource_link') {
+      nextContent.push(item);
+      continue;
+    }
+
+    const meta = (item as { _meta?: Record<string, unknown> })._meta;
+    const isImage = meta?.['x-type-subtype'] === 'image';
+    const uri = typeof item.uri === 'string' ? item.uri.trim() : '';
+    if (!isImage || isRemoteResourceUri(uri)) {
+      nextContent.push(item);
+      continue;
+    }
+
+    if (index !== newestLocalImageIndex) continue;
+
+    const metaPath = typeof meta?.screenshotPath === 'string' ? meta.screenshotPath : undefined;
+    const uriPath = path.isAbsolute(uri) ? uri : undefined;
+    const localPath = [metaPath, topLevelLocalPath, uriPath].find(
+      candidate => typeof candidate === 'string' && path.isAbsolute(candidate)
+    );
+
+    if (!localPath) continue;
+
+    try {
+      const stat = await fs.promises.stat(localPath);
+      if (!stat.isFile()) continue;
+      const image = await fitImageForModelContext(localPath);
+      if (!image) continue;
+      nextContent.push({
+        type: 'image',
+        data: image.data,
+        mimeType: image.mimeType,
+        _meta: {
+          ...meta,
+          sourceResourceUri: uri,
+          localPath,
+          sourceByteLength: image.sourceByteLength,
+          inlineByteLength: image.byteLength,
+          ...(image.width ? { width: image.width } : {}),
+          ...(image.height ? { height: image.height } : {}),
+        },
+      });
+    } catch {
+      // The text result already includes the proof path. Do not forward an
+      // invalid image URL merely because the local asset is unavailable.
+    }
+  }
+
+  return { ...result, content: nextContent };
 };
 
 export class McpStdioResponseSizeLimiter {

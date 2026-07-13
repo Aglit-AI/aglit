@@ -44,7 +44,10 @@ import {
   buildServerPortCandidates,
   readActiveRuntimeGenerationPortFromState,
 } from './mcp-stdio-port-discovery';
-import { McpStdioResponseSizeLimiter } from './mcp-stdio-response-size';
+import {
+  materializeLocalImageResourceLinks,
+  McpStdioResponseSizeLimiter,
+} from './mcp-stdio-response-size';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -1391,7 +1394,7 @@ function setupMCPHandlers(server: Server) {
             `✂️ [MCP Stdio] Truncated tool response for ${toolId} to fit stdio payload limits\n`
           );
         }
-        return limitedResult;
+        return materializeLocalImageResourceLinks(limitedResult);
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);
         process.stderr.write(`❌ [MCP Stdio] Tool execution failed: ${errorMsg}\n`);
