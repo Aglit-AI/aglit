@@ -3452,15 +3452,17 @@ h6 {
 }
 
 .home-reference-hero {
-  grid-template-columns: minmax(420px, 0.72fr) minmax(700px, 1.28fr);
-  gap: 10px;
+  width: 100%;
+  grid-template-columns: minmax(420px, 0.82fr) minmax(0, 1.18fr);
+  gap: clamp(18px, 2vw, 34px);
+  margin-inline: auto;
   padding: 72px 0 36px;
 }
 
 .home-reference-copy {
-  align-self: start;
+  align-self: center;
   max-width: 680px;
-  padding-top: 22px;
+  padding-block: 22px;
 }
 
 .home-reference-kicker {
@@ -3637,6 +3639,7 @@ h6 {
 .home-capabilities,
 .home-manifesto,
 .home-proof-register {
+  margin-inline: auto;
   margin-top: 120px;
 }
 
@@ -4411,6 +4414,7 @@ h6 {
 .home-platforms,
 .home-system-map,
 .home-final-cta {
+  margin-inline: auto;
   margin-top: 120px;
 }
 
