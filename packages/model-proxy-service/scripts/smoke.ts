@@ -94,6 +94,18 @@ const codexBodyWithTools = JSON.stringify({
 });
 const bodySha256 = createHash('sha256').update(body).digest('hex');
 
+const fakeJwt = (email: string, expiresAtSeconds: number): string =>
+  [
+    Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url'),
+    Buffer.from(
+      JSON.stringify({
+        exp: expiresAtSeconds,
+        'https://api.openai.com/profile.email': email,
+      })
+    ).toString('base64url'),
+    'signature',
+  ].join('.');
+
 const signedHeaders = (
   signingKey: KeyObject,
   options: { method?: string; path?: string; body?: string } = {}
@@ -156,6 +168,21 @@ const rateLimitAuthRootA = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-r
 const rateLimitAuthRootB = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-rate-limit-b-'));
 const authRotationRootA = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-auth-rotation-a-'));
 const authRotationRootB = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-auth-rotation-b-'));
+const reusedTokenRootA = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-reused-token-a-'));
+const reusedTokenRootB = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-reused-token-b-'));
+const duplicateAccountRootOld = mkdtempSync(
+  join(tmpdir(), 'aglit-model-proxy-codex-duplicate-old-')
+);
+const duplicateAccountRootNew = mkdtempSync(
+  join(tmpdir(), 'aglit-model-proxy-codex-duplicate-new-')
+);
+const duplicateAccountRootOther = mkdtempSync(
+  join(tmpdir(), 'aglit-model-proxy-codex-duplicate-other-')
+);
+const nowSeconds = Math.floor(Date.now() / 1000);
+const duplicateOldAccessToken = fakeJwt('duplicate@example.com', nowSeconds + 3600);
+const duplicateNewAccessToken = fakeJwt('duplicate@example.com', nowSeconds + 7200);
+const duplicateOtherAccessToken = fakeJwt('other@example.com', nowSeconds + 7200);
 const modelCompatibilityRootA = mkdtempSync(
   join(tmpdir(), 'aglit-model-proxy-codex-model-compat-a-')
 );
@@ -167,6 +194,7 @@ let codexModelsUrl = '';
 const codexBackendResponseBodies: string[] = [];
 const quotaBackendAuthorizations: string[] = [];
 const authRotationBackendAuthorizations: string[] = [];
+const credentialRoutingBackendAuthorizations: string[] = [];
 const modelCompatibilityAuthorizations: string[] = [];
 const codexBackend = http.createServer(async (req, res) => {
   if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
@@ -270,6 +298,44 @@ const authRotationBackend = http.createServer((req, res) => {
   res.writeHead(404, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ error: 'not found', url: req.url, method: req.method }));
 });
+const credentialRoutingBackend = http.createServer((req, res) => {
+  if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
+    credentialRoutingBackendAuthorizations.push(String(req.headers.authorization || ''));
+    if (req.headers.authorization === 'Bearer reused-token') {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          error: {
+            code: 'refresh_token_reused',
+            message: 'Refresh token has already been used.',
+          },
+        })
+      );
+      return;
+    }
+    if (
+      req.headers.authorization === 'Bearer reused-fallback-token' ||
+      req.headers.authorization === `Bearer ${duplicateNewAccessToken}`
+    ) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end(
+        `data: {"type":"response.output_text.delta","delta":"${
+          req.headers.authorization === 'Bearer reused-fallback-token'
+            ? 'reused-rotated'
+            : 'dedup-selected'
+        }"}\n\ndata: [DONE]\n\n`
+      );
+      return;
+    }
+    if (req.headers.authorization === `Bearer ${duplicateOldAccessToken}`) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Older duplicate credential was selected.' } }));
+      return;
+    }
+  }
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: 'not found', url: req.url, method: req.method }));
+});
 const modelCompatibilityBackend = http.createServer((req, res) => {
   if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
     modelCompatibilityAuthorizations.push(String(req.headers.authorization || ''));
@@ -306,6 +372,7 @@ const codexBackendPort = await listen(codexBackend);
 const refreshEndpointPort = await listen(refreshEndpoint);
 const quotaBackendPort = await listen(quotaBackend);
 const authRotationBackendPort = await listen(authRotationBackend);
+const credentialRoutingBackendPort = await listen(credentialRoutingBackend);
 const modelCompatibilityBackendPort = await listen(modelCompatibilityBackend);
 const failingRefreshEndpointPort = await listen(failingRefreshEndpoint);
 writeFileSync(
@@ -403,6 +470,61 @@ writeFileSync(
     tokens: {
       access_token: 'fallback-token',
       refresh_token: 'fallback-refresh-token',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(reusedTokenRootA, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'reused-token',
+      refresh_token: 'used-refresh-token',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(reusedTokenRootB, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: 'reused-fallback-token',
+      refresh_token: 'fallback-refresh-token',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(duplicateAccountRootOld, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: duplicateOldAccessToken,
+      refresh_token: 'duplicate-old-refresh-token',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(duplicateAccountRootNew, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: duplicateNewAccessToken,
+      refresh_token: 'duplicate-new-refresh-token',
+    },
+  }),
+  'utf8'
+);
+writeFileSync(
+  join(duplicateAccountRootOther, 'auth.json'),
+  JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {
+      access_token: duplicateOtherAccessToken,
+      refresh_token: 'other-refresh-token',
     },
   }),
   'utf8'
@@ -517,6 +639,40 @@ const authRotationProxy = createModelProxyServer({
   trustedWorkerPublicKey: workerPublicKey,
 });
 const authRotationProxyPort = await listen(authRotationProxy);
+const reusedTokenProxy = createModelProxyServer({
+  host: '127.0.0.1',
+  port: 0,
+  upstreamBaseUrl: null,
+  upstreamAuthorization: null,
+  backend: 'codex',
+  codexCliPath: 'codex',
+  codexHome: reusedTokenRootA,
+  codexHomes: [reusedTokenRootA, reusedTokenRootB],
+  codexExtraPath: null,
+  codexBackendBaseUrl: `http://127.0.0.1:${credentialRoutingBackendPort}/backend-api/codex`,
+  codexRefreshTokenUrl: `http://127.0.0.1:${refreshEndpointPort}/oauth/token`,
+  codexRefreshTimeoutMs: 5000,
+  allowUnsignedRequests: false,
+  trustedWorkerPublicKey: workerPublicKey,
+});
+const reusedTokenProxyPort = await listen(reusedTokenProxy);
+const duplicateAccountProxy = createModelProxyServer({
+  host: '127.0.0.1',
+  port: 0,
+  upstreamBaseUrl: null,
+  upstreamAuthorization: null,
+  backend: 'codex',
+  codexCliPath: 'codex',
+  codexHome: duplicateAccountRootOld,
+  codexHomes: [duplicateAccountRootOld, duplicateAccountRootNew, duplicateAccountRootOther],
+  codexExtraPath: null,
+  codexBackendBaseUrl: `http://127.0.0.1:${credentialRoutingBackendPort}/backend-api/codex`,
+  codexRefreshTokenUrl: `http://127.0.0.1:${refreshEndpointPort}/oauth/token`,
+  codexRefreshTimeoutMs: 5000,
+  allowUnsignedRequests: false,
+  trustedWorkerPublicKey: workerPublicKey,
+});
+const duplicateAccountProxyPort = await listen(duplicateAccountProxy);
 const modelCompatibilityProxy = createModelProxyServer({
   host: '127.0.0.1',
   port: 0,
@@ -604,9 +760,7 @@ try {
     tools?: Array<{ type?: string; name?: string }>;
   };
   if (
-    !forwardedCodexBody.tools?.some(
-      tool => tool.type === 'function' && tool.name === 'view_image'
-    )
+    !forwardedCodexBody.tools?.some(tool => tool.type === 'function' && tool.name === 'view_image')
   ) {
     throw new Error(
       `Expected Codex backend request to include the view_image function tool, got ${JSON.stringify(
@@ -849,6 +1003,55 @@ try {
     );
   }
 
+  credentialRoutingBackendAuthorizations.length = 0;
+  const reusedTokenResponse = await fetch(`http://127.0.0.1:${reusedTokenProxyPort}/v1/responses`, {
+    method: 'POST',
+    headers: signedHeaders(privateKey),
+    body,
+  });
+  const reusedTokenText = await readText(reusedTokenResponse);
+  if (!reusedTokenResponse.ok || !reusedTokenText.includes('reused-rotated')) {
+    throw new Error(
+      `Unexpected reused-token rotation response: ${reusedTokenResponse.status} ${reusedTokenText}`
+    );
+  }
+  if (
+    JSON.stringify(credentialRoutingBackendAuthorizations) !==
+    JSON.stringify(['Bearer reused-token', 'Bearer reused-fallback-token'])
+  ) {
+    throw new Error(
+      `Expected refresh_token_reused to rotate accounts once, got ${JSON.stringify(
+        credentialRoutingBackendAuthorizations
+      )}`
+    );
+  }
+
+  credentialRoutingBackendAuthorizations.length = 0;
+  const duplicateAccountResponse = await fetch(
+    `http://127.0.0.1:${duplicateAccountProxyPort}/v1/responses`,
+    {
+      method: 'POST',
+      headers: signedHeaders(privateKey),
+      body,
+    }
+  );
+  const duplicateAccountText = await readText(duplicateAccountResponse);
+  if (!duplicateAccountResponse.ok || !duplicateAccountText.includes('dedup-selected')) {
+    throw new Error(
+      `Unexpected duplicate-account response: ${duplicateAccountResponse.status} ${duplicateAccountText}`
+    );
+  }
+  if (
+    JSON.stringify(credentialRoutingBackendAuthorizations) !==
+    JSON.stringify([`Bearer ${duplicateNewAccessToken}`])
+  ) {
+    throw new Error(
+      `Expected duplicate account homes to select only the freshest credential, got ${JSON.stringify(
+        credentialRoutingBackendAuthorizations
+      )}`
+    );
+  }
+
   const modelCompatibilityResponse = await fetch(
     `http://127.0.0.1:${modelCompatibilityProxyPort}/v1/responses`,
     {
@@ -899,6 +1102,9 @@ try {
   await new Promise<void>(resolve => quotaBackend.close(() => resolve()));
   await new Promise<void>(resolve => authRotationProxy.close(() => resolve()));
   await new Promise<void>(resolve => authRotationBackend.close(() => resolve()));
+  await new Promise<void>(resolve => reusedTokenProxy.close(() => resolve()));
+  await new Promise<void>(resolve => duplicateAccountProxy.close(() => resolve()));
+  await new Promise<void>(resolve => credentialRoutingBackend.close(() => resolve()));
   await new Promise<void>(resolve => modelCompatibilityProxy.close(() => resolve()));
   await new Promise<void>(resolve => modelCompatibilityBackend.close(() => resolve()));
   await new Promise<void>(resolve => refreshEndpoint.close(() => resolve()));
@@ -912,6 +1118,11 @@ try {
   rmSync(rateLimitAuthRootB, { recursive: true, force: true });
   rmSync(authRotationRootA, { recursive: true, force: true });
   rmSync(authRotationRootB, { recursive: true, force: true });
+  rmSync(reusedTokenRootA, { recursive: true, force: true });
+  rmSync(reusedTokenRootB, { recursive: true, force: true });
+  rmSync(duplicateAccountRootOld, { recursive: true, force: true });
+  rmSync(duplicateAccountRootNew, { recursive: true, force: true });
+  rmSync(duplicateAccountRootOther, { recursive: true, force: true });
   rmSync(modelCompatibilityRootA, { recursive: true, force: true });
   rmSync(modelCompatibilityRootB, { recursive: true, force: true });
 }

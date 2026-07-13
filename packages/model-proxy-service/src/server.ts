@@ -991,11 +991,66 @@ const resolveCodexClientVersion = (config: ServiceConfig): string | null => {
 
 const resolveConfiguredCodexHomes = (config: ServiceConfig): string[] => {
   const configured = (config.codexHomes || []).map(home => home.trim()).filter(Boolean);
-  if (configured.length > 0) {
-    return Array.from(new Set(configured));
+  const existingHomes = configured.filter(home => existsSync(home));
+  if (existingHomes.length !== configured.length) {
+    for (const home of configured) {
+      if (!existsSync(home)) {
+        console.warn('[ModelProxy] Skipping configured Codex home that does not exist', {
+          codexHome: home,
+        });
+      }
+    }
+  }
+  if (existingHomes.length > 0) {
+    return Array.from(new Set(existingHomes));
   }
   const fallback = (config.codexHome || `${process.env.HOME}/.codex`).trim();
-  return fallback ? [fallback] : [];
+  return fallback && existsSync(fallback) ? [fallback] : [];
+};
+
+const resolveCodexHomeAuthState = (config: ServiceConfig, codexHome: string) => {
+  const auth = readCodexAuthJson(config, codexHome);
+  const accessToken =
+    typeof auth?.tokens?.access_token === 'string' ? auth.tokens.access_token.trim() : '';
+  const refreshToken =
+    typeof auth?.tokens?.refresh_token === 'string' ? auth.tokens.refresh_token.trim() : '';
+  let accessTokenExpiresAtMs: number | null = null;
+  if (accessToken) {
+    const exp = decodeJwtPayload(accessToken)?.exp;
+    if (typeof exp === 'number' && Number.isFinite(exp)) {
+      accessTokenExpiresAtMs = exp * 1000;
+    }
+  }
+  if (accessTokenExpiresAtMs === null && typeof auth?.tokens?.expires_at === 'string') {
+    const parsed = Date.parse(auth.tokens.expires_at);
+    if (Number.isFinite(parsed)) {
+      accessTokenExpiresAtMs = parsed;
+    }
+  }
+  return { accessToken, refreshToken, accessTokenExpiresAtMs };
+};
+
+const shouldReplaceCodexHomeForAccountId = (
+  config: ServiceConfig,
+  existingHome: string,
+  candidateHome: string
+): boolean => {
+  const existing = resolveCodexHomeAuthState(config, existingHome);
+  const candidate = resolveCodexHomeAuthState(config, candidateHome);
+  if (!candidate.accessToken) return false;
+  if (!existing.accessToken) return true;
+
+  const existingHasRefresh = existing.refreshToken.length > 0;
+  const candidateHasRefresh = candidate.refreshToken.length > 0;
+  if (candidateHasRefresh !== existingHasRefresh) {
+    return candidateHasRefresh;
+  }
+  if (existing.accessTokenExpiresAtMs === null && candidate.accessTokenExpiresAtMs === null) {
+    return false;
+  }
+  if (candidate.accessTokenExpiresAtMs === null) return false;
+  if (existing.accessTokenExpiresAtMs === null) return true;
+  return candidate.accessTokenExpiresAtMs > existing.accessTokenExpiresAtMs;
 };
 
 const normalizePoolId = (value: string | null | undefined): string =>
@@ -1021,6 +1076,7 @@ const resolveCodexHomeAccountId = (config: ServiceConfig, codexHome: string): st
 
 const resolveConfiguredCodexAccountHomes = (config: ServiceConfig): Record<string, string> => {
   const configured = config.codexAccountHomes || {};
+  const configuredHomes = resolveConfiguredCodexHomes(config);
   const accountHomes: Record<string, string> = {};
   for (const [accountId, home] of Object.entries(configured)) {
     const normalizedAccountId = normalizeAccountId(accountId);
@@ -1030,11 +1086,20 @@ const resolveConfiguredCodexAccountHomes = (config: ServiceConfig): Record<strin
     }
   }
 
-  for (const home of resolveConfiguredCodexHomes(config)) {
+  for (const home of configuredHomes) {
     const accountId = resolveCodexHomeAccountId(config, home);
-    if (accountId && !accountHomes[accountId]) {
-      accountHomes[accountId] = home;
+    if (!accountId) {
+      continue;
     }
+    const existingHome = accountHomes[accountId];
+    if (
+      existingHome &&
+      existingHome !== home &&
+      !shouldReplaceCodexHomeForAccountId(config, existingHome, home)
+    ) {
+      continue;
+    }
+    accountHomes[accountId] = home;
   }
   return accountHomes;
 };
@@ -1402,6 +1467,7 @@ type CodexAuthJson = {
   tokens?: {
     access_token?: unknown;
     refresh_token?: unknown;
+    expires_at?: unknown;
   };
   last_refresh?: unknown;
   [key: string]: unknown;
@@ -1668,6 +1734,83 @@ const parseQuotaFailureSignal = (
   }
   return { shouldRotate: true, reason: matchedReason };
 };
+
+const authFailureReasonFromValue = (value: unknown): string | null => {
+  if (typeof value !== 'string' || !value.trim()) {
+    return null;
+  }
+  const haystack = value.toLowerCase();
+  return (
+    [
+      'refresh_token_reused',
+      'invalid_grant',
+      'invalid_access_token',
+      'invalid_token',
+      'access token expired',
+      'token expired',
+      'token is expired',
+      'token revoked',
+      'token revok',
+      'authentication failed',
+      'not authenticated',
+      'unauthorized',
+      'authorization denied',
+      'permission denied',
+      'insufficient_permission',
+      'insufficient permissions',
+      'account disabled',
+      'account inactive',
+      'account revoked',
+    ].find(term => haystack.includes(term)) || null
+  );
+};
+
+const structuredAuthFailureReason = (value: unknown): string | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const directReason =
+    authFailureReasonFromValue(record.code) ||
+    authFailureReasonFromValue(record.type) ||
+    authFailureReasonFromValue(record.message) ||
+    authFailureReasonFromValue(record.error) ||
+    authFailureReasonFromValue(record.error_description) ||
+    authFailureReasonFromValue(record.errorCode) ||
+    authFailureReasonFromValue(record.error_type);
+  if (directReason) {
+    return directReason;
+  }
+  return structuredAuthFailureReason(record.error) || structuredAuthFailureReason(record.response);
+};
+
+const parseAuthFailureSignal = (
+  status: number,
+  responseBody: string,
+  statusText = ''
+): { shouldRotate: boolean; reason: string | null } => {
+  if (status === 401) {
+    return { shouldRotate: true, reason: 'http_401' };
+  }
+  const textualReason =
+    authFailureReasonFromValue(statusText) || authFailureReasonFromValue(responseBody);
+  if (textualReason && status >= 400 && status < 500) {
+    return { shouldRotate: true, reason: textualReason };
+  }
+  if (!responseBody.trim()) {
+    return { shouldRotate: false, reason: authFailureReasonFromValue(statusText) };
+  }
+  try {
+    const structuredReason = structuredAuthFailureReason(JSON.parse(responseBody));
+    if (structuredReason && status >= 400 && status < 500) {
+      return { shouldRotate: true, reason: structuredReason };
+    }
+  } catch {
+    // Ignore parse failures and fall through.
+  }
+  return { shouldRotate: false, reason: textualReason };
+};
+
 const parseCodexModelCompatibilityFailureSignal = (
   status: number,
   responseBody: string,
@@ -2430,8 +2573,28 @@ const resolveManagedCodexAccessToken = async (
 
     let accessToken = resolveCodexAccessToken(config, activeHome);
     if (codexAccessTokenExpiresSoon(accessToken)) {
-      await refreshCodexAuthToken(config, activeHome);
+      const refreshSucceeded = await refreshCodexAuthToken(config, activeHome);
       accessToken = resolveCodexAccessToken(config, activeHome);
+      if (!refreshSucceeded || !accessToken || codexAccessTokenExpiresSoon(accessToken)) {
+        lastError = `Codex auth token is unavailable for home ${activeHome}.`;
+        markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable');
+        if (attempts < codexHomes.length - 1) {
+          rotateActiveCodexHome(
+            config,
+            runtimeState,
+            'auth_unusable',
+            { codexHome: activeHome },
+            pool
+          );
+          activeIndex = normalizeActiveCodexHomeIndexForPool(
+            runtimeState,
+            pool.poolId,
+            codexHomes.length
+          );
+          continue;
+        }
+        break;
+      }
     }
     if (accessToken) {
       setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
@@ -2568,8 +2731,16 @@ const handleCodexBackendProxyRequest = async (
 
     let accessToken = resolveCodexAccessToken(config, activeHome);
     if (codexAccessTokenExpiresSoon(accessToken)) {
-      await refreshCodexAuthToken(config, activeHome);
+      const refreshSucceeded = await refreshCodexAuthToken(config, activeHome);
       accessToken = resolveCodexAccessToken(config, activeHome);
+      if (!refreshSucceeded || !accessToken || codexAccessTokenExpiresSoon(accessToken)) {
+        const reason = `Codex auth token is unavailable for home ${activeHome}.`;
+        markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable');
+        if (skipToNextCodexHome(reason, attempts, activeHome, 'auth_unusable')) {
+          continue;
+        }
+        break;
+      }
     }
     if (!accessToken) {
       lastSkippedHomeReason = `Codex auth token is unavailable for home ${activeHome}.`;
@@ -2622,35 +2793,18 @@ const handleCodexBackendProxyRequest = async (
             });
             return;
           }
-        } else {
-          const reason = `Codex auth refresh did not produce an access token for home ${activeHome}.`;
-          console.warn('[ModelProxy] Skipping Codex home after refresh produced no access token', {
-            codexHome: activeHome,
-          });
-          markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable', {
-            status: upstream.status,
-          });
-          if (
-            skipToNextCodexHome(reason, attempts, activeHome, 'auth_unusable', {
-              status: upstream.status,
-            })
-          ) {
-            continue;
-          }
-          break;
         }
-      } else {
-        const reason = `Codex auth refresh failed for home ${activeHome}; sign in again on the model proxy host.`;
-        console.warn('[ModelProxy] Skipping Codex home after auth refresh failed', {
-          codexHome: activeHome,
-          status: upstream.status,
-        });
+      }
+      if (upstream.status === 401) {
+        const reason = `Codex auth token invalid or revoked for home ${activeHome}; trying next account.`;
         markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable', {
           status: upstream.status,
+          ...errorSummary,
         });
         if (
           skipToNextCodexHome(reason, attempts, activeHome, 'auth_unusable', {
             status: upstream.status,
+            ...errorSummary,
           })
         ) {
           continue;
@@ -2659,45 +2813,67 @@ const handleCodexBackendProxyRequest = async (
       }
     }
 
-    if (!upstream) {
+    if (upstream.status < 400) {
+      setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
+      clearCodexHomeFailure(runtimeState, activeHome);
       break;
     }
     const upstreamErrorBody = await upstream
       .clone()
       .text()
       .catch(() => '');
+    const authFailureSignal = parseAuthFailureSignal(
+      upstream.status,
+      upstreamErrorBody,
+      upstream.statusText
+    );
+    if (authFailureSignal.shouldRotate) {
+      const reason = `Codex auth failure for home ${activeHome}; trying next account.`;
+      markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable', {
+        status: upstream.status,
+        reason: authFailureSignal.reason ?? 'auth_failure',
+        ...summarizeErrorBody(upstreamErrorBody),
+      });
+      if (
+        skipToNextCodexHome(reason, attempts, activeHome, 'auth_unusable', {
+          status: upstream.status,
+          reason: authFailureSignal.reason ?? 'auth_failure',
+        })
+      ) {
+        continue;
+      }
+      break;
+    }
+    const compatibilitySignal = parseCodexModelCompatibilityFailureSignal(
+      upstream.status,
+      upstreamErrorBody,
+      upstream.statusText
+    );
+    if (compatibilitySignal.shouldRotate) {
+      // Preserve the real compatibility response if every configured account rejects the model.
+      lastModelCompatibilityResponse = upstream.clone();
+      const reason = `Codex home ${activeHome} does not support the requested model on this account.`;
+      console.warn('[ModelProxy] Rotating Codex home after model compatibility failure', {
+        codexHome: activeHome,
+        status: upstream.status,
+        reason: compatibilitySignal.reason,
+      });
+      if (
+        skipToNextCodexHome(reason, attempts, activeHome, 'auth_unusable', {
+          status: upstream.status,
+          reason: compatibilitySignal.reason,
+        })
+      ) {
+        continue;
+      }
+      break;
+    }
     const quotaSignal = parseQuotaFailureSignal(
       upstream.status,
       upstreamErrorBody,
       upstream.statusText
     );
     if (!quotaSignal.shouldRotate) {
-      const compatibilitySignal = parseCodexModelCompatibilityFailureSignal(
-        upstream.status,
-        upstreamErrorBody,
-        upstream.statusText
-      );
-      if (compatibilitySignal.shouldRotate) {
-        // Preserve the real upstream compatibility response. If every configured account rejects
-        // the requested model, returning a synthetic 502 falsely reports a transport outage and
-        // causes clients to retry a non-retryable request indefinitely.
-        lastModelCompatibilityResponse = upstream.clone();
-        const reason = `Codex home ${activeHome} does not support the requested model on this account.`;
-        console.warn('[ModelProxy] Rotating Codex home after model compatibility failure', {
-          codexHome: activeHome,
-          status: upstream.status,
-          reason: compatibilitySignal.reason,
-        });
-        if (
-          skipToNextCodexHome(reason, attempts, activeHome, 'auth_unusable', {
-            status: upstream.status,
-            reason: compatibilitySignal.reason,
-          })
-        ) {
-          continue;
-        }
-        break;
-      }
       setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
       clearCodexHomeFailure(runtimeState, activeHome);
       break;
@@ -2806,7 +2982,7 @@ const handleNativeCodexBackendRelayRequest = async (
   pool: CodexPoolResolution
 ) => {
   const upstreamUrl = new URL(req.url || '/', CODEX_CHATGPT_BASE_URL);
-  const auth = await resolveManagedCodexAccessToken(config, runtimeState, attemptMetrics, pool);
+  let auth = await resolveManagedCodexAccessToken(config, runtimeState, attemptMetrics, pool);
   if ('error' in auth) {
     json(res, auth.quotaReason ? 429 : 502, {
       error: auth.quotaReason ? 'Quota Exceeded' : 'Bad Gateway',
@@ -2827,76 +3003,179 @@ const handleNativeCodexBackendRelayRequest = async (
     });
   };
 
-  let upstream: globalThis.Response;
-  try {
-    upstream = await fetchNativeCodexBackend(auth.token);
-  } catch (error) {
+  let upstream: globalThis.Response | null = null;
+  for (let attempts = 0; attempts < pool.homes.length; attempts += 1) {
+    if (attempts > 0) {
+      const retriedAuth = await resolveManagedCodexAccessToken(
+        config,
+        runtimeState,
+        attemptMetrics,
+        pool
+      );
+      if ('error' in retriedAuth) {
+        json(res, retriedAuth.quotaReason ? 429 : 502, {
+          error: retriedAuth.quotaReason ? 'Quota Exceeded' : 'Bad Gateway',
+          message: retriedAuth.error,
+          quotaReason: retriedAuth.quotaReason,
+        });
+        return;
+      }
+      auth = retriedAuth;
+    }
+
+    try {
+      upstream = await fetchNativeCodexBackend(auth.token);
+    } catch (error) {
+      json(res, 502, {
+        error: 'Bad Gateway',
+        message: error instanceof Error ? error.message : 'Native Codex backend relay failed.',
+      });
+      return;
+    }
+
+    if (upstream.status === 401) {
+      attemptMetrics.retriedAfter401 = true;
+      const authFailureBody = await upstream
+        .clone()
+        .text()
+        .catch(() => '');
+      const errorSummary = summarizeErrorBody(authFailureBody);
+      console.warn(
+        '[ModelProxy] Native Codex backend rejected access token; refreshing and retrying',
+        {
+          codexHome: auth.codexHome,
+          status: upstream.status,
+          ...errorSummary,
+        }
+      );
+      if (await refreshCodexAuthToken(config, auth.codexHome)) {
+        const refreshedToken = resolveCodexAccessToken(config, auth.codexHome);
+        if (refreshedToken) {
+          try {
+            upstream = await fetchNativeCodexBackend(refreshedToken);
+          } catch (error) {
+            json(res, 502, {
+              error: 'Bad Gateway',
+              message:
+                error instanceof Error ? error.message : 'Native Codex backend retry failed.',
+            });
+            return;
+          }
+        }
+      }
+      if (upstream.status === 401) {
+        markCodexHomeFailure(config, runtimeState, auth.codexHome, 'auth_unusable', {
+          status: upstream.status,
+          ...errorSummary,
+        });
+        if (attempts < pool.homes.length - 1) {
+          rotateActiveCodexHome(
+            config,
+            runtimeState,
+            'auth_unusable',
+            { codexHome: auth.codexHome, status: upstream.status, ...errorSummary },
+            pool
+          );
+          continue;
+        }
+        break;
+      }
+    }
+
+    if (upstream.status < 400) {
+      clearCodexHomeFailure(runtimeState, auth.codexHome);
+      break;
+    }
+
+    const upstreamErrorBody = await upstream
+      .clone()
+      .text()
+      .catch(() => '');
+    const authFailureSignal = parseAuthFailureSignal(
+      upstream.status,
+      upstreamErrorBody,
+      upstream.statusText
+    );
+    if (authFailureSignal.shouldRotate) {
+      markCodexHomeFailure(config, runtimeState, auth.codexHome, 'auth_unusable', {
+        status: upstream.status,
+        reason: authFailureSignal.reason ?? 'auth_failure',
+        ...summarizeErrorBody(upstreamErrorBody),
+      });
+      if (attempts < pool.homes.length - 1) {
+        rotateActiveCodexHome(
+          config,
+          runtimeState,
+          'auth_unusable',
+          {
+            codexHome: auth.codexHome,
+            status: upstream.status,
+            reason: authFailureSignal.reason ?? 'auth_failure',
+          },
+          pool
+        );
+        continue;
+      }
+      break;
+    }
+
+    const quotaSignal = parseQuotaFailureSignal(
+      upstream.status,
+      upstreamErrorBody,
+      upstream.statusText
+    );
+    if (!quotaSignal.shouldRotate) {
+      break;
+    }
+    attemptMetrics.rotatedAfterQuota = true;
+    markCodexHomeFailure(
+      config,
+      runtimeState,
+      auth.codexHome,
+      'quota_exhausted',
+      { status: upstream.status, reason: quotaSignal.reason ?? undefined },
+      upstream.headers.get('retry-after')
+    );
+    if (!config.codexRetryAfterQuotaRotation) {
+      rotateActiveCodexHome(
+        config,
+        runtimeState,
+        'quota_exhausted',
+        {
+          codexHome: auth.codexHome,
+          status: upstream.status,
+          quotaReason: quotaSignal.reason,
+          retryDeferredToNextRequest: true,
+        },
+        pool
+      );
+      break;
+    }
+    if (attempts >= pool.homes.length - 1) {
+      break;
+    }
+    rotateActiveCodexHome(
+      config,
+      runtimeState,
+      'quota_exhausted',
+      {
+        codexHome: auth.codexHome,
+        status: upstream.status,
+        quotaReason: quotaSignal.reason,
+      },
+      pool
+    );
+  }
+
+  if (!upstream) {
     json(res, 502, {
       error: 'Bad Gateway',
-      message: error instanceof Error ? error.message : 'Native Codex backend relay failed.',
+      message: 'No upstream response available for Native Codex backend request.',
     });
     return;
   }
 
-  if (upstream.status === 401) {
-    attemptMetrics.retriedAfter401 = true;
-    const authFailureBody = await upstream.text().catch(() => '');
-    console.warn(
-      '[ModelProxy] Native Codex backend rejected access token; refreshing and retrying',
-      {
-        codexHome: auth.codexHome,
-        status: upstream.status,
-        ...summarizeErrorBody(authFailureBody),
-      }
-    );
-    if (await refreshCodexAuthToken(config, auth.codexHome)) {
-      const refreshedToken = resolveCodexAccessToken(config, auth.codexHome);
-      if (refreshedToken) {
-        try {
-          upstream = await fetchNativeCodexBackend(refreshedToken);
-        } catch (error) {
-          json(res, 502, {
-            error: 'Bad Gateway',
-            message: error instanceof Error ? error.message : 'Native Codex backend retry failed.',
-          });
-          return;
-        }
-      }
-    }
-  }
-
-  if (upstream.status >= 400) {
-    const quotaSignal = parseQuotaFailureSignal(
-      upstream.status,
-      await upstream
-        .clone()
-        .text()
-        .catch(() => ''),
-      upstream.statusText
-    );
-    if (quotaSignal.shouldRotate) {
-      attemptMetrics.rotatedAfterQuota = true;
-      markCodexHomeFailure(
-        config,
-        runtimeState,
-        auth.codexHome,
-        'quota_exhausted',
-        {
-          status: upstream.status,
-          reason: quotaSignal.reason ?? undefined,
-        },
-        upstream.headers.get('retry-after')
-      );
-    }
-  } else {
-    clearCodexHomeFailure(runtimeState, auth.codexHome);
-  }
-
-  if (
-    req.method === 'GET' &&
-    upstream.ok &&
-    upstreamUrl.pathname === '/backend-api/codex/models'
-  ) {
+  if (req.method === 'GET' && upstream.ok && upstreamUrl.pathname === '/backend-api/codex/models') {
     const responseText = await upstream.text().catch(() => '');
     const responseBody = Buffer.from(responseText, 'utf8');
     res.statusCode = upstream.status;
@@ -3287,7 +3566,6 @@ const handleCodexModelsRequest = (res: ServerResponse) => {
     })),
   });
 };
-
 
 const handleProxyRequest = async (
   req: IncomingMessage,
