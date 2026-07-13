@@ -123,15 +123,6 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
     if (workspaceId && url.hostname !== 'devices' && !url.searchParams.has('workspaceId')) {
       url.searchParams.set('workspaceId', workspaceId);
     }
-    if (url.hostname === 'devices' && !url.searchParams.has('agentId')) {
-      const pathParts = url.pathname.split('/').filter(Boolean).map(part => decodeURIComponent(part));
-      const chatsIndex = pathParts.indexOf('chats');
-      const sessionIdFromPath = chatsIndex >= 0 ? pathParts[chatsIndex + 1] : undefined;
-      const agentId = readNotificationAgentId(data, sessionIdFromPath);
-      if (agentId) {
-        url.searchParams.set('agentId', agentId);
-      }
-    }
     if (hasProofImage(data) && !url.searchParams.has('audit')) {
       url.searchParams.set('audit', '1');
     }
@@ -158,13 +149,17 @@ export function buildMobileNotificationDeepLink(
   const deviceId = readNonEmptyString(notificationData, 'deviceId');
   const workspaceId = readNonEmptyString(notificationData, 'workspaceId');
   if (deviceId && workspaceId) {
-    const params = new URLSearchParams({ agentId });
+    const params = new URLSearchParams();
+    if (agentId) {
+      params.set('agentId', agentId);
+    }
     if (hasProofImage(notificationData)) {
       params.set('audit', '1');
     }
+    const query = params.toString();
     return `aglit-ai://devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(
       workspaceId
-    )}/chats/${encodeURIComponent(sessionId)}?${params.toString()}`;
+    )}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
   }
 
   const params = new URLSearchParams();

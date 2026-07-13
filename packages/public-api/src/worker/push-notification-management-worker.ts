@@ -13,6 +13,11 @@ export type PushNotificationManagementWorkerDependencies = {
   hashToken: (token: string) => Promise<string>;
   generateDeviceId: () => string;
   getExistingCreatedAt: (c: Context, userId: string, deviceId: string) => Promise<string | null>;
+  resolveAuthorizedNotificationRecipients: (
+    env: unknown,
+    authenticatedUser: AuthenticatedUserLike,
+    recipientEmails?: string[] | null
+  ) => Promise<Array<{ userId: string; email: string }>>;
   resolveFcmServiceAccount: (env: unknown) => unknown | null;
   resolveWebPushPublicKey: (env: unknown) => string | null;
   buildAPNsPayload: (payload: PushNotificationPayload) => Record<string, unknown>;
@@ -44,6 +49,13 @@ type AuthenticatedUserLike = {
   email?: string;
 };
 
+type PushDeviceEntry = {
+  userId: string;
+  device: RegisteredPushDevice;
+};
+
+const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
+
 const getAuthenticatedUser = (c: Context): AuthenticatedUserLike | undefined =>
   c.get('authenticatedUser') as AuthenticatedUserLike | undefined;
 
@@ -71,6 +83,57 @@ const shouldExpireAPNsDevice = (result: { statusCode?: number; error?: string })
   result.statusCode === 410 ||
   (result.statusCode === 400 && result.error === 'BadDeviceToken') ||
   result.error === 'Unregistered';
+
+const normalizeNotificationRecipientEmails = (value: unknown): string[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const unique = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== 'string') {
+      continue;
+    }
+    const normalized = entry.trim().toLowerCase();
+    if (!normalized || !NOTIFICATION_RECIPIENT_EMAIL_PATTERN.test(normalized)) {
+      continue;
+    }
+    unique.add(normalized);
+  }
+  return Array.from(unique);
+};
+
+const listActivePushDevices = async (
+  pushDevices: KVNamespace,
+  deps: Pick<
+    PushNotificationManagementWorkerDependencies,
+    'pushDevicePrefix' | 'pushUserDevicesPrefix'
+  >,
+  userIds: string[]
+): Promise<PushDeviceEntry[]> => {
+  const entries: PushDeviceEntry[] = [];
+  for (const userId of userIds) {
+    const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
+    if (!normalizedUserId) {
+      continue;
+    }
+    const existingDevices = await pushDevices.get(`${deps.pushUserDevicesPrefix}${normalizedUserId}`);
+    if (!existingDevices) {
+      continue;
+    }
+    const deviceIds: string[] = JSON.parse(existingDevices);
+    for (const deviceId of deviceIds) {
+      const deviceData = await pushDevices.get(`${deps.pushDevicePrefix}${normalizedUserId}:${deviceId}`);
+      if (!deviceData) {
+        continue;
+      }
+      const device = JSON.parse(deviceData) as RegisteredPushDevice;
+      if (device.status === 'active') {
+        entries.push({ userId: normalizedUserId, device });
+      }
+    }
+  }
+  return entries;
+};
 
 export const createPushNotificationManagementWorker = (
   deps: PushNotificationManagementWorkerDependencies
@@ -298,30 +361,25 @@ export const createPushNotificationManagementWorker = (
         return c.json({ success: false, error: 'Missing authentication data' }, 403);
       }
 
+      const recipientEmails = normalizeNotificationRecipientEmails(
+        new URL(c.req.url).searchParams.getAll('recipientEmail')
+      );
+      const recipients = await deps.resolveAuthorizedNotificationRecipients(
+        c.env,
+        authenticatedUser ?? { id: userId },
+        recipientEmails
+      );
+      if (recipientEmails.length > 0 && recipients.length === 0) {
+        return c.json({ success: false, error: 'No authorized recipients resolved' }, 403);
+      }
       const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
-      const userDevicesKey = `${deps.pushUserDevicesPrefix}${userId}`;
-      const existingDevices = await pushDevices.get(userDevicesKey);
+      const devices = await listActivePushDevices(
+        pushDevices,
+        deps,
+        recipients.map(recipient => recipient.userId)
+      );
 
-      if (!existingDevices) {
-        return c.json({ success: true, devices: [] });
-      }
-
-      const deviceIds: string[] = JSON.parse(existingDevices);
-      const devices: RegisteredPushDevice[] = [];
-
-      for (const deviceId of deviceIds) {
-        const deviceKey = `${deps.pushDevicePrefix}${userId}:${deviceId}`;
-        const deviceData = await pushDevices.get(deviceKey);
-        if (!deviceData) {
-          continue;
-        }
-        const device = JSON.parse(deviceData) as RegisteredPushDevice;
-        if (device.status === 'active') {
-          devices.push(device);
-        }
-      }
-
-      return c.json({ success: true, devices });
+      return c.json({ success: true, devices: devices.map(entry => entry.device) });
     } catch (error) {
       console.error('❌ [Push] List devices error:', error);
       return c.json(
@@ -377,19 +435,32 @@ export const createPushNotificationManagementWorker = (
       const body = await c.req.json<{
         payload?: PushNotificationPayload;
         perDevicePayloads?: Array<{ deviceId: string; payload: PushNotificationPayload }>;
+        recipientEmails?: string[];
       }>();
 
       if (!body.payload && (!body.perDevicePayloads || body.perDevicePayloads.length === 0)) {
         return c.json({ success: false, error: 'payload or perDevicePayloads is required' }, 400);
       }
 
-      const userDevicesKey = `${deps.pushUserDevicesPrefix}${userId}`;
-      const existingDevices = await env.PUSH_DEVICES.get(userDevicesKey);
-      if (!existingDevices) {
+      const recipientEmails = normalizeNotificationRecipientEmails(body.recipientEmails);
+      const recipients = await deps.resolveAuthorizedNotificationRecipients(
+        c.env,
+        authenticatedUser ?? { id: userId },
+        recipientEmails
+      );
+      if (recipientEmails.length > 0 && recipients.length === 0) {
+        return c.json({ success: false, error: 'No authorized recipients resolved' }, 403);
+      }
+
+      const deviceEntries = await listActivePushDevices(
+        env.PUSH_DEVICES,
+        deps,
+        recipients.map(recipient => recipient.userId)
+      );
+      if (deviceEntries.length === 0) {
         return c.json({ success: true, sent: 0, results: [] });
       }
 
-      const deviceIds: string[] = JSON.parse(existingDevices);
       const results: Array<{ deviceId: string; success: boolean; error?: string }> = [];
       let successCount = 0;
       const perDevicePayloadMap = new Map<string, PushNotificationPayload>();
@@ -405,14 +476,7 @@ export const createPushNotificationManagementWorker = (
         string,
         { deviceId: string; updatedAt: number }
       >();
-      for (const deviceId of deviceIds) {
-        const deviceData = await env.PUSH_DEVICES.get(
-          `${deps.pushDevicePrefix}${userId}:${deviceId}`
-        );
-        if (!deviceData) {
-          continue;
-        }
-        const device = JSON.parse(deviceData) as RegisteredPushDevice;
+      for (const { device } of deviceEntries) {
         if (device.status !== 'active' || device.platform !== 'ios' || device.service !== 'apns') {
           continue;
         }
@@ -420,12 +484,18 @@ export const createPushNotificationManagementWorker = (
         const updatedAt = Date.parse(device.updatedAt || device.createdAt) || 0;
         const preferred = preferredAPNsDeviceByInstallation.get(identity);
         if (!preferred || updatedAt >= preferred.updatedAt) {
-          preferredAPNsDeviceByInstallation.set(identity, { deviceId, updatedAt });
+          preferredAPNsDeviceByInstallation.set(identity, {
+            deviceId: device.deviceId,
+            updatedAt,
+          });
         }
       }
 
-      const persistLatestNotification = async (payload: PushNotificationPayload) => {
-        const latestKey = `${deps.pushLatestNotificationPrefix}${userId}`;
+      const persistLatestNotification = async (
+        recipientUserId: string,
+        payload: PushNotificationPayload
+      ) => {
+        const latestKey = `${deps.pushLatestNotificationPrefix}${recipientUserId}`;
         await env.PUSH_DEVICES.put(
           latestKey,
           JSON.stringify(buildLatestNotificationRecord(payload)),
@@ -434,17 +504,25 @@ export const createPushNotificationManagementWorker = (
           }
         );
       };
+      const persistedLatestRecipients = new Set<string>();
+      const persistLatestNotificationOnce = async (
+        recipientUserId: string,
+        payload: PushNotificationPayload
+      ) => {
+        if (persistedLatestRecipients.has(recipientUserId)) {
+          return;
+        }
+        persistedLatestRecipients.add(recipientUserId);
+        try {
+          await persistLatestNotification(recipientUserId, payload);
+        } catch (error) {
+          console.warn('⚠️ [Push] Failed to persist latest notification audit record:', error);
+        }
+      };
 
-      for (const deviceId of deviceIds) {
-        const deviceKey = `${deps.pushDevicePrefix}${userId}:${deviceId}`;
-        const deviceData = await env.PUSH_DEVICES.get(deviceKey);
-        if (!deviceData) {
-          continue;
-        }
-        const device = JSON.parse(deviceData) as RegisteredPushDevice;
-        if (device.status !== 'active') {
-          continue;
-        }
+      for (const { userId: recipientUserId, device } of deviceEntries) {
+        const deviceId = device.deviceId;
+        const deviceKey = `${deps.pushDevicePrefix}${recipientUserId}:${deviceId}`;
 
         const payloadForDevice = perDevicePayloadMap.get(deviceId) ?? body.payload;
         if (!payloadForDevice) {
@@ -475,7 +553,7 @@ export const createPushNotificationManagementWorker = (
           if (result.success) {
             successCount += 1;
             results.push({ deviceId, success: true });
-            await persistLatestNotification(payloadForDevice);
+            await persistLatestNotificationOnce(recipientUserId, payloadForDevice);
             device.lastNotificationAt = new Date().toISOString();
             await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
           } else {
@@ -498,7 +576,7 @@ export const createPushNotificationManagementWorker = (
           if (result.success) {
             successCount += 1;
             results.push({ deviceId, success: true });
-            await persistLatestNotification(payloadForDevice);
+            await persistLatestNotificationOnce(recipientUserId, payloadForDevice);
             device.lastNotificationAt = new Date().toISOString();
             await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
           } else {
@@ -517,7 +595,7 @@ export const createPushNotificationManagementWorker = (
             continue;
           }
 
-          await persistLatestNotification(payloadForDevice);
+          await persistLatestNotificationOnce(recipientUserId, payloadForDevice);
 
           const result = await deps.sendWebPushNotification(
             c.env,

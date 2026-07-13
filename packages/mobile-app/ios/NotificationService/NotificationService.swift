@@ -24,6 +24,16 @@ class NotificationService: UNNotificationServiceExtension {
     var contentHandler: ((UNNotificationContent) -> Void)?
     var bestAttemptContent: UNMutableNotificationContent?
 
+    private func deliver(_ content: UNNotificationContent) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let handler = self.contentHandler else {
+                return
+            }
+            self.contentHandler = nil
+            handler(content)
+        }
+    }
+
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         os_log("NotificationService didReceive called", log: logger, type: .info)
 
@@ -32,7 +42,7 @@ class NotificationService: UNNotificationServiceExtension {
 
         guard let bestAttemptContent = bestAttemptContent else {
             os_log("Failed to get mutable content", log: logger, type: .error)
-            contentHandler(request.content)
+            deliver(request.content)
             return
         }
 
@@ -81,19 +91,19 @@ class NotificationService: UNNotificationServiceExtension {
                 } else {
                     NSLog("[NotificationService] Failed to create attachment")
                 }
-                contentHandler(bestAttemptContent)
+                self.deliver(bestAttemptContent)
             }
         } else {
             NSLog("[NotificationService] No imageUrl found in payload")
             // No image URL, deliver notification as-is
-            contentHandler(bestAttemptContent)
+            deliver(bestAttemptContent)
         }
     }
 
     override func serviceExtensionTimeWillExpire() {
         // Called just before the extension will be terminated by the system.
-        if let contentHandler = contentHandler, let bestAttemptContent = bestAttemptContent {
-            contentHandler(bestAttemptContent)
+        if let bestAttemptContent = bestAttemptContent {
+            deliver(bestAttemptContent)
         }
     }
 
@@ -165,10 +175,6 @@ class NotificationService: UNNotificationServiceExtension {
         if let imageUrl = nonEmptyString(userInfo["thumbnailUrl"]) {
             return imageUrl
         }
-        if let imageUrl = nonEmptyString(userInfo["appIcon"]) {
-            return imageUrl
-        }
-
         if let data = userInfo["data"] as? [String: Any] {
             return notificationImageUrl(from: data)
         }

@@ -42,7 +42,7 @@ test('opens an explicit scoped proof notification in audit mode', () => {
       deepLink: 'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1',
       proofImageUrl: '/session-assets/agent-1/session-1/proof.png',
     }),
-    'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1?agentId=agent-1&audit=1'
+    'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1?audit=1'
   );
 });
 

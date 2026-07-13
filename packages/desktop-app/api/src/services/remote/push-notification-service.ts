@@ -22,6 +22,8 @@ const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM' as const;
 const AES_GCM_NONCE_LENGTH = 12;
 const ENCRYPTED_NOTIFICATION_ASSET_TTL_MS = 15 * 60 * 1000;
 const ENCRYPTED_NOTIFICATION_ASSET_MAX_BYTES = 8 * 1024 * 1024;
+const CLARIFICATION_NOTIFICATION_COOLDOWN_MS = 30 * 60 * 1000;
+const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 
 // Bundle ID for the mobile app (must match app.json)
 // Loaded from env (set in root .env.shared), falls back to production value
@@ -108,6 +110,24 @@ function readNotificationString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }
 
+function normalizeNotificationRecipientEmails(value: readonly string[] | null | undefined): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const unique = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== 'string') {
+      continue;
+    }
+    const normalized = entry.trim().toLowerCase();
+    if (!normalized || !NOTIFICATION_RECIPIENT_EMAIL_PATTERN.test(normalized)) {
+      continue;
+    }
+    unique.add(normalized);
+  }
+  return Array.from(unique);
+}
+
 function resolveNotificationRemoteDeviceId(
   explicitDeviceId?: string | null,
   _workspaceId?: string | null
@@ -148,9 +168,10 @@ function buildSessionNotificationDeepLink(
     if (ticketId) {
       params.set('ticketId', ticketId);
     }
+    const query = params.toString();
     return `${APP_SCHEME}://devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(
       workspaceId
-    )}/chats/${encodeURIComponent(sessionId)}?${params.toString()}`;
+    )}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
   }
 
   const params = new URLSearchParams();
@@ -358,6 +379,7 @@ export class PushNotificationService {
     string,
     StoredEncryptedNotificationAsset
   >();
+  private readonly recentClarificationNotifications = new Map<string, number>();
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     console.log('🔔 [PushNotificationService] Initialized');
@@ -726,9 +748,23 @@ export class PushNotificationService {
   async sendToUser(
     accessToken: string,
     payload: PushNotificationPayload,
-    sensitivePayload?: Record<string, unknown>
+    sensitivePayload?: Record<string, unknown>,
+    options?: { recipientEmails?: string[] }
   ): Promise<PushNotificationDeliveryResult[]> {
     const results: PushNotificationDeliveryResult[] = [];
+    const sensitiveRecipientEmails =
+      sensitivePayload && typeof sensitivePayload === 'object'
+        ? (sensitivePayload as { allowedNotificationRecipientEmails?: string[] })
+            .allowedNotificationRecipientEmails
+        : undefined;
+    const payloadRecipientEmails =
+      payload.data && typeof payload.data === 'object'
+        ? (payload.data as { allowedNotificationRecipientEmails?: string[] })
+            .allowedNotificationRecipientEmails
+        : undefined;
+    const recipientEmails = normalizeNotificationRecipientEmails(
+      options?.recipientEmails ?? sensitiveRecipientEmails ?? payloadRecipientEmails
+    );
 
     // In dev mode, send to all booted simulators via simctl instead of APNs
     if (isDevMode() && os.platform() === 'darwin') {
@@ -795,7 +831,10 @@ export class PushNotificationService {
         ];
       }
       const pushRelayClient = createDesktopPublicApiClient(pushSendBaseUrl);
-      const devicesUrl = pushRelayClient.resolveUrl('/users/me/push/devices', {});
+      const devicesUrl = new URL(pushRelayClient.resolveUrl('/users/me/push/devices', {}));
+      for (const recipientEmail of recipientEmails) {
+        devicesUrl.searchParams.append('recipientEmail', recipientEmail);
+      }
       const sendUrl = pushRelayClient.resolveUrl('/users/me/push/send', {});
 
       console.log(`🔔 [PushNotificationService] Sending notification via ${sendUrl}`);
@@ -805,7 +844,7 @@ export class PushNotificationService {
         | undefined;
 
       if (sensitivePayload) {
-        const devicesResponse = await fetch(devicesUrl, {
+        const devicesResponse = await fetch(devicesUrl.toString(), {
           method: 'GET',
           headers: {
             Authorization: `Bearer ${accessToken}`,
@@ -948,6 +987,7 @@ export class PushNotificationService {
         },
         body: JSON.stringify({
           ...(perDevicePayloads ? { perDevicePayloads } : { payload }),
+          ...(recipientEmails.length > 0 ? { recipientEmails } : {}),
         }),
       });
 
@@ -1053,8 +1093,27 @@ export class PushNotificationService {
     agentId: string,
     sessionId: string,
     summary: string,
-    options?: { agentName?: string; taskId?: string; deviceId?: string; workspaceId?: string }
+    options?: {
+      agentName?: string;
+      taskId?: string;
+      deviceId?: string;
+      workspaceId?: string;
+      allowedNotificationRecipientEmails?: string[];
+    }
   ): Promise<PushNotificationDeliveryResult[]> {
+    const normalizedSummary = summary.trim().toLowerCase().replace(/\s+/g, ' ');
+    const dedupeKey = [agentId, sessionId, options?.taskId ?? '', normalizedSummary].join(':');
+    const now = Date.now();
+    for (const [key, sentAt] of this.recentClarificationNotifications) {
+      if (now - sentAt >= CLARIFICATION_NOTIFICATION_COOLDOWN_MS) {
+        this.recentClarificationNotifications.delete(key);
+      }
+    }
+    const lastSentAt = this.recentClarificationNotifications.get(dedupeKey);
+    if (lastSentAt !== undefined && now - lastSentAt < CLARIFICATION_NOTIFICATION_COOLDOWN_MS) {
+      return [];
+    }
+    this.recentClarificationNotifications.set(dedupeKey, now);
     const agentLabel = notificationFallbackBody(options?.agentName, 'Aglit AI');
     const body = notificationFallbackBody(summary, 'Your input is required to continue');
     const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, options);
@@ -1067,6 +1126,7 @@ export class PushNotificationService {
       taskId: options?.taskId,
       deviceId: options?.deviceId,
       workspaceId: options?.workspaceId,
+      allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
       deepLink,
       urgent: true,
     };
@@ -1079,7 +1139,8 @@ export class PushNotificationService {
         actionable: true,
         data: { agentId, sessionId, deepLink, urgent: true },
       },
-      sensitivePayload
+      sensitivePayload,
+      { recipientEmails: options?.allowedNotificationRecipientEmails }
     );
   }
 
@@ -1173,6 +1234,7 @@ export class PushNotificationService {
       deviceId?: string;
       workspaceId?: string;
       imageUrl?: string;
+      allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     // Generic title/body for unencrypted envelope (what Apple servers see)
@@ -1200,6 +1262,7 @@ export class PushNotificationService {
       sessionId,
       deviceId: notificationDeviceId,
       workspaceId: options?.workspaceId,
+      allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
       deepLink,
       ...notificationProofImagePayload(options?.imageUrl),
     };
@@ -1220,7 +1283,9 @@ export class PushNotificationService {
       ...notificationProofImagePayload(options?.imageUrl),
     };
 
-    return this.sendToUser(accessToken, payload, sensitivePayload);
+    return this.sendToUser(accessToken, payload, sensitivePayload, {
+      recipientEmails: options?.allowedNotificationRecipientEmails,
+    });
   }
 
   async sendTodoCompletedNotification(
@@ -1234,6 +1299,7 @@ export class PushNotificationService {
       deviceId?: string;
       workspaceId?: string;
       imageUrl?: string;
+      allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
@@ -1259,6 +1325,7 @@ export class PushNotificationService {
       sessionId,
       deviceId: notificationDeviceId,
       workspaceId: options.workspaceId,
+      allowedNotificationRecipientEmails: options.allowedNotificationRecipientEmails,
       deepLink,
       ...notificationProofImagePayload(options.imageUrl),
     };
@@ -1293,6 +1360,7 @@ export class PushNotificationService {
       cancelledType?: string;
       deviceId?: string;
       workspaceId?: string;
+      allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
@@ -1320,6 +1388,7 @@ export class PushNotificationService {
       sessionId,
       deviceId: notificationDeviceId,
       workspaceId: options.workspaceId,
+      allowedNotificationRecipientEmails: options.allowedNotificationRecipientEmails,
       cancelledType: options.cancelledType,
       cancelledReason: reasonLabel,
       deepLink,

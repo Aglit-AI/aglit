@@ -583,7 +583,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
   }, [pendingXOAuthRequestRef, xOAuthRequestStorageKey]);
 
   const handleDeepLink = useCallback(
-    (url: string | null) => {
+    (url: string | null, notificationData?: NotificationTargetData | null) => {
       if (!url) {
         return;
       }
@@ -838,7 +838,15 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         return;
       }
 
-      const target = parseDeepLink(normalizedDeepLinkUrl);
+      const parsedTarget = parseDeepLink(normalizedDeepLinkUrl);
+      const notificationAgentId =
+        notificationData && typeof notificationData.agentId === 'string'
+          ? notificationData.agentId.trim()
+          : '';
+      const target =
+        parsedTarget?.type === 'session' && notificationAgentId
+          ? { ...parsedTarget, agentId: notificationAgentId }
+          : parsedTarget;
       if (!target) {
         console.log('[DeepLink] Could not parse URL:', url);
         logAppEvent('deep_link_failed', { reason: 'parse_failed' });
@@ -849,13 +857,26 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         console.log('[DeepLink] Storing pending deep link (no session yet)');
         logAppEvent('deep_link_deferred_no_session');
         pendingDeepLinkRef.current = target;
+        pendingDeepLinkNotificationDataRef.current = notificationData ?? null;
+        return;
+      }
+
+      if (
+        target.type !== 'remote-surface' &&
+        !resolveDeepLinkDeviceId('deviceId' in target ? target.deviceId : null)
+      ) {
+        console.log('[DeepLink] Storing pending deep link (device scope not ready yet)');
+        logAppEvent('deep_link_deferred_no_device');
+        pendingDeepLinkRef.current = target;
+        pendingDeepLinkNotificationDataRef.current = notificationData ?? null;
         return;
       }
 
       pendingDeepLinkReplayDiagnosticRef.current = null;
       pendingDeepLinkRef.current = null;
+      pendingDeepLinkNotificationDataRef.current = null;
       console.log('[DeepLink] Opening chat:', target);
-      openDeepLinkTarget(target);
+      openDeepLinkTarget(target, notificationData);
     },
     [
       clearPendingXOAuthRequest,
@@ -877,6 +898,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       parseXOAuthDeepLink,
       pendingFacebookBrowserOAuthStateRef,
       pendingDeepLinkRef,
+      resolveDeepLinkDeviceId,
       pendingGoogleBrowserOAuthStateRef,
       readPendingXOAuthRequest,
       X_OAUTH_REQUEST_TTL_MS,
@@ -999,9 +1021,17 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       return;
     }
     pendingDeepLinkReplayDiagnosticRef.current = null;
+    if (
+      target.type !== 'remote-surface' &&
+      !resolveDeepLinkDeviceId('deviceId' in target ? target.deviceId : null)
+    ) {
+      return;
+    }
+    const notificationData = pendingDeepLinkNotificationDataRef.current;
     pendingDeepLinkRef.current = null;
+    pendingDeepLinkNotificationDataRef.current = null;
     console.log('[DeepLink] Processing pending deep link after session ready:', target);
-    openDeepLinkTarget(target);
+    openDeepLinkTarget(target, notificationData);
   }, [
     canOpenDeepLinkWithoutPublicSession,
     activeRemoteDeviceIdRef,
@@ -1012,6 +1042,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
     remoteAuthBootstrapReady,
     remoteSessionByDeviceRef,
     remoteSessionTokenRef,
+    resolveDeepLinkDeviceId,
     signingKeysRef,
   ]);
 
@@ -1156,6 +1187,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
                 }
               }
 
+              const isApproveAll = actionIdentifier === 'approve_all';
               const action = actionIdentifier === 'reject' ? 'reject' : 'approve';
               const resolvedAgent = resolveAgentTarget(agentId, activeRemoteDeviceIdRef.current);
               const remoteRuntimeClient = createRuntimeApiClient({
@@ -1173,29 +1205,37 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
                 return headers;
               };
               const approvalUrl = remoteRuntimeClient.url(
-                RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC,
+                isApproveAll
+                  ? RuntimeApiEndpoint.APPROVE_ALL_TOOLS_PUBLIC
+                  : RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC,
                 {},
                 {
                   query: resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : undefined,
                 }
               );
-              const approvalPayload = {
-                ...buildMobileMcpToolCall({
-                  toolName: 'p1_system',
-                  args: {
-                    action,
-                    toolExecutionId,
-                    ...(sessionId ? { targetSessionId: sessionId } : {}),
-                  },
-                  reason: `UI: ${
-                    action === 'approve' ? 'Approve' : 'Reject'
-                  } pending tool from mobile notification`,
-                  idPrefix: 'mobile-notification-tool-approval',
-                }),
-                context: {
-                  agentId: resolvedAgent.baseAgentId,
-                },
-              };
+              const approvalPayload = isApproveAll
+                ? {
+                    sessionId,
+                    targetSessionId: sessionId,
+                    reason: 'Always approve from mobile notification',
+                  }
+                : {
+                    ...buildMobileMcpToolCall({
+                      toolName: 'p1_system',
+                      args: {
+                        action,
+                        toolExecutionId,
+                        ...(sessionId ? { targetSessionId: sessionId } : {}),
+                      },
+                      reason: `UI: ${
+                        action === 'approve' ? 'Approve' : 'Reject'
+                      } pending tool from mobile notification`,
+                      idPrefix: 'mobile-notification-tool-approval',
+                    }),
+                    context: {
+                      agentId: resolvedAgent.baseAgentId,
+                    },
+                  };
               const signedApprovalRequest = buildSignedRequest('POST', approvalPayload, {
                 encrypt: true,
               });
@@ -1218,7 +1258,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
                 );
                 const agentModePayload = {
                   agentId: resolvedAgent.baseAgentId,
-                  autoApproveTools: false,
+                  autoApproveTools: true,
                 };
                 const signedAgentModeRequest = buildSignedRequest('PATCH', agentModePayload, {
                   encrypt: true,
@@ -1238,7 +1278,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         }
 
         if (deepLink) {
-          handleDeepLink(deepLink);
+          handleDeepLink(deepLink, notificationData);
         }
       }
     );
@@ -1311,7 +1351,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         typeof userText === 'string' ? userText : null
       );
       if (deepLink) {
-        handleDeepLink(deepLink);
+        handleDeepLink(deepLink, notificationData);
       }
     });
 

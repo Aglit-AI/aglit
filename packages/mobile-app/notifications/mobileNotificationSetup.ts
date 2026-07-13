@@ -36,7 +36,7 @@ export function configureMobileNotificationSetup(): void {
     },
     {
       identifier: 'approve_all',
-      buttonTitle: 'Autopilot',
+      buttonTitle: 'Always Approve',
       options: {
         opensAppToForeground: false,
       },

@@ -118,12 +118,10 @@ private object AglitNotificationDecryptor {
     val decryptedImageUrl = decrypted.optString("imageUrl")
     val decryptedProofImageUrl = decrypted.optString("proofImageUrl")
     val decryptedThumbnailUrl = decrypted.optString("thumbnailUrl")
-    val decryptedAppIcon = decrypted.optString("appIcon")
     val imageUrl =
       if (!decryptedImageUrl.isNullOrEmpty()) decryptedImageUrl
       else if (!decryptedProofImageUrl.isNullOrEmpty()) decryptedProofImageUrl
-      else if (!decryptedThumbnailUrl.isNullOrEmpty()) decryptedThumbnailUrl
-      else decryptedAppIcon
+      else decryptedThumbnailUrl
     if (!imageUrl.isNullOrEmpty()) {
       updated["imageUrl"] = imageUrl
     }

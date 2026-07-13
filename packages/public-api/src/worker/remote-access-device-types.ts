@@ -34,6 +34,7 @@ export type DeviceRegistration = {
   appVersion?: string;
   platform?: RegisteredDevicePlatform;
   specs?: RegisteredDeviceSpecs;
+  managedWorkspaces?: Array<Record<string, unknown>>;
   enabled: boolean;
   registeredAt: string;
   lastUpdated: string;

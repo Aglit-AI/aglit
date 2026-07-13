@@ -99,7 +99,9 @@ export async function registerForPushNotificationsAsync(
 
   try {
     await logPushDiagnostic(context, 'checking_permissions');
-    const { status: existingStatus, canAskAgain } = await Notifications.getPermissionsAsync();
+    const permissionState = await Notifications.getPermissionsAsync();
+    const { status: existingStatus, canAskAgain } = permissionState;
+    console.log('[PushNotifications] Permission state', permissionState);
     await logPushDiagnostic(context, 'got_existing_status', { existingStatus, canAskAgain });
     let finalStatus = existingStatus;
 
@@ -198,7 +200,7 @@ export async function registerDeviceWithBackend(
     const deviceLabel =
       registration.platform === 'android' ? 'Android - Aglit Mobile' : 'iPhone - Aglit Mobile';
 
-    await publicApiClient.invoke(
+    const registrationResult = await publicApiClient.invoke(
       '/users/me/push/devices',
       {
         pushToken: registration.token,
@@ -219,6 +221,12 @@ export async function registerDeviceWithBackend(
         },
       }
     );
+    console.log('[PushNotifications] Backend device record', {
+      deviceId:
+        registrationResult && typeof registrationResult.deviceId === 'string'
+          ? registrationResult.deviceId
+          : null,
+    });
     return true;
   } catch (error) {
     console.error('[PushNotifications] Failed to register device:', error);

@@ -3,10 +3,12 @@ import { LogBox } from 'react-native';
 
 import App from './App';
 import { initMobileDatadog, trackMobileError } from './datadog';
+import { configureMobileNotificationSetup } from './notifications/mobileNotificationSetup';
 // Initialize i18n before rendering - must be imported early
 import './i18n';
 
 initMobileDatadog();
+configureMobileNotificationSetup();
 
 if (__DEV__) {
   LogBox.ignoreLogs([

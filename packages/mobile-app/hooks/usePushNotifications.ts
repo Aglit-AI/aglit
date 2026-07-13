@@ -115,6 +115,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           appVersion,
         });
         if (!registration) {
+          console.warn('[PushNotifications] Native registration did not return a device token');
           updateNotificationsEnabled(false);
           return;
         }
@@ -146,6 +147,12 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
         });
         if (success) {
           await SecureStore.setItemAsync(pushTokenStorageKey, JSON.stringify(registration));
+          console.log('[PushNotifications] Device registration active', {
+            platform: registration.platform,
+            service: registration.service,
+            apnsEnvironment: registration.apnsEnvironment ?? null,
+            appVersion,
+          });
           updateNotificationsEnabled(true);
           pushRegistrationStateRef.current.completedKey = registrationKey;
         } else {
@@ -192,6 +199,21 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
 
     void initializeNotifications();
   }, [updateNotificationsEnabled]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      return;
+    }
+    const subscription = Notifications.addNotificationReceivedListener(notification => {
+      console.log('[PushNotifications] Notification received', {
+        requestId: notification.request.identifier,
+        title: notification.request.content.title,
+        hasImageUrl: typeof notification.request.content.data?.imageUrl === 'string',
+        type: notification.request.content.data?.type ?? null,
+      });
+    });
+    return () => subscription.remove();
+  }, []);
 
   return {
     notificationsEnabled,

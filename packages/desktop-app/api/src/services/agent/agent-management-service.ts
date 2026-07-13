@@ -67,6 +67,10 @@ import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import { TerminalProfileService } from '../profile/terminal-profile-service';
 import { PushNotificationService } from '../remote/push-notification-service';
+import {
+  resolveNotificationSessionScope,
+  type NotificationSessionScope,
+} from '../remote/notification-session-scope';
 import { getManagedResourcesSnapshot, isManagedAgentId } from '../workspace/workspace-service';
 import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import type {
@@ -1289,6 +1293,20 @@ export class AgentManagementService {
 
   public setAgentLearningService(service: AgentLearningService): void {
     this.agentLearningService = service;
+  }
+
+  private resolveNotificationSessionScope(
+    agentId: string,
+    sessionId: string
+  ): NotificationSessionScope {
+    return resolveNotificationSessionScope(this.storageManager, agentId, sessionId);
+  }
+
+  private resolveNotificationRecipientEmails(agentId: string, sessionId: string): string[] {
+    const scope = this.resolveNotificationSessionScope(agentId, sessionId);
+    return Array.isArray(scope.allowedNotificationRecipientEmails)
+      ? scope.allowedNotificationRecipientEmails
+      : [];
   }
 
   private getToolApprovalService(): PausedToolService | null {
@@ -9610,6 +9628,16 @@ export class AgentManagementService {
     }
 
     try {
+      const notificationRecipientEmails = this.resolveNotificationRecipientEmails(
+        agentId,
+        sessionId
+      );
+      if (notificationRecipientEmails.length === 0) {
+        console.log(
+          `🔔 [AgentManagementService] Skipping push notification because no authorized recipients were resolved for session: ${sessionId}`
+        );
+        return;
+      }
       const results = await this.pushNotificationService.sendSessionCompletedNotification(
         accessToken,
         agentId,
@@ -9618,6 +9646,8 @@ export class AgentManagementService {
           agentName,
           finalMessage,
           imageUrl,
+          allowedNotificationRecipientEmails: notificationRecipientEmails,
+          ...this.resolveNotificationSessionScope(agentId, sessionId),
         }
       );
 
@@ -9645,12 +9675,23 @@ export class AgentManagementService {
     const accessToken = await this.getCurrentUserAccessToken();
     if (!accessToken) return;
     try {
+      const notificationRecipientEmails = this.resolveNotificationRecipientEmails(
+        agentId,
+        sessionId
+      );
+      if (notificationRecipientEmails.length === 0) {
+        return;
+      }
       await this.pushNotificationService.sendTaskClarificationRequiredNotification(
         accessToken,
         agentId,
         sessionId,
         summary,
-        { agentName }
+        {
+          agentName,
+          allowedNotificationRecipientEmails: notificationRecipientEmails,
+          ...this.resolveNotificationSessionScope(agentId, sessionId),
+        }
       );
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to send clarification push:', error);
@@ -9681,6 +9722,16 @@ export class AgentManagementService {
     }
 
     try {
+      const notificationRecipientEmails = this.resolveNotificationRecipientEmails(
+        agentId,
+        sessionId
+      );
+      if (notificationRecipientEmails.length === 0) {
+        console.log(
+          `🔔 [AgentManagementService] Skipping todo completed push because no authorized recipients were resolved for session: ${sessionId}`
+        );
+        return;
+      }
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
         agentId,
@@ -9690,6 +9741,8 @@ export class AgentManagementService {
           todoContent,
           proofLabel,
           imageUrl,
+          allowedNotificationRecipientEmails: notificationRecipientEmails,
+          ...this.resolveNotificationSessionScope(agentId, sessionId),
         }
       );
 
@@ -9733,6 +9786,9 @@ export class AgentManagementService {
     }
 
     try {
+      const sessionScope = options?.sessionId
+        ? this.resolveNotificationSessionScope(agentId, options.sessionId)
+        : {};
       const results = await this.pushNotificationService.sendTaskCreatedNotification(
         accessToken,
         agentId,
@@ -9741,7 +9797,8 @@ export class AgentManagementService {
           agentName,
           taskName,
           ticketId: options?.ticketId,
-          workspaceId: options?.workspaceId,
+          deviceId: sessionScope.deviceId,
+          workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
           sessionId: options?.sessionId,
         }
       );
@@ -9783,6 +9840,16 @@ export class AgentManagementService {
     }
 
     try {
+      const notificationRecipientEmails = this.resolveNotificationRecipientEmails(
+        agentId,
+        sessionId
+      );
+      if (notificationRecipientEmails.length === 0) {
+        console.log(
+          `🔔 [AgentManagementService] Skipping todo cancelled push because no authorized recipients were resolved for session: ${sessionId}`
+        );
+        return;
+      }
       const results = await this.pushNotificationService.sendTodoCancelledNotification(
         accessToken,
         agentId,
@@ -9792,6 +9859,8 @@ export class AgentManagementService {
           todoContent,
           cancelledReason,
           cancelledType,
+          allowedNotificationRecipientEmails: notificationRecipientEmails,
+          ...this.resolveNotificationSessionScope(agentId, sessionId),
         }
       );
 

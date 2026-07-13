@@ -20,6 +20,18 @@ const createTestApp = (sendAPNsNotification?: SendAPNsNotification) =>
     hashToken: async token => `hash-${token}`,
     generateDeviceId: () => 'generated-device',
     getExistingCreatedAt: async () => null,
+    resolveAuthorizedNotificationRecipients: async (_env, authenticatedUser, recipientEmails) => {
+      const selfRecipient =
+        authenticatedUser?.id && authenticatedUser?.email
+          ? [{ userId: authenticatedUser.id, email: authenticatedUser.email }]
+          : [];
+      if (!recipientEmails || recipientEmails.length === 0) {
+        return selfRecipient;
+      }
+      return recipientEmails.includes('teammate@example.com')
+        ? [...selfRecipient, { userId: 'user-2', email: 'teammate@example.com' }]
+        : [];
+    },
     resolveFcmServiceAccount: () => null,
     resolveWebPushPublicKey: () => null,
     buildAPNsPayload: payload => ({ aps: { alert: { title: payload.title, body: payload.body } } }),
@@ -154,6 +166,97 @@ describe('createPushNotificationManagementWorker', () => {
       'development',
       'production',
     ]);
+  });
+
+  it('lists authorized recipient devices across the resolved allowlist', async () => {
+    const app = createTestApp();
+    await env.PUSH_DEVICES.put('push-user-devices:user-1', JSON.stringify(['device-self']));
+    await env.PUSH_DEVICES.put('push-user-devices:user-2', JSON.stringify(['device-teammate']));
+    await env.PUSH_DEVICES.put(
+      'push-device:user-1:device-self',
+      JSON.stringify({
+        deviceId: 'device-self',
+        userEmail: 'user@example.com',
+        pushToken: 'token-self',
+        platform: 'ios',
+        service: 'apns',
+        deviceLabel: 'Self iPhone',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'active',
+      })
+    );
+    await env.PUSH_DEVICES.put(
+      'push-device:user-2:device-teammate',
+      JSON.stringify({
+        deviceId: 'device-teammate',
+        userEmail: 'teammate@example.com',
+        pushToken: 'token-teammate',
+        platform: 'ios',
+        service: 'apns',
+        deviceLabel: 'Teammate iPhone',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'active',
+      })
+    );
+
+    const response = await app.request(
+      '/me/push/devices?recipientEmail=teammate%40example.com',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      success: true,
+      devices: [
+        expect.objectContaining({ deviceId: 'device-self' }),
+        expect.objectContaining({ deviceId: 'device-teammate' }),
+      ],
+    });
+  });
+
+  it('rejects explicit sends when no authorized recipients resolve', async () => {
+    const app = createPushNotificationManagementWorker({
+      requireAuth: async (c: Context, next: Next) => {
+        c.set('authenticatedUser', { id: 'user-1', email: 'user@example.com' });
+        await next();
+      },
+      hashToken: async token => `hash-${token}`,
+      generateDeviceId: () => 'generated-device',
+      getExistingCreatedAt: async () => null,
+      resolveAuthorizedNotificationRecipients: async () => [],
+      resolveFcmServiceAccount: () => null,
+      resolveWebPushPublicKey: () => null,
+      buildAPNsPayload: payload => ({ aps: { alert: { title: payload.title, body: payload.body } } }),
+      sendAPNsNotification: jest.fn(async () => ({ success: true, statusCode: 200 })),
+      sendFcmNotification: jest.fn(async () => ({ success: false, error: 'not configured' })),
+      sendWebPushNotification: jest.fn(async () => ({ success: false, error: 'not configured' })),
+      pushDevicePrefix: 'push-device:',
+      pushUserDevicesPrefix: 'push-user-devices:',
+      pushTokenToDevicePrefix: 'push-token:',
+      pushLatestNotificationPrefix: 'push-latest-notification:',
+    });
+
+    const response = await app.request(
+      '/me/push/send',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipientEmails: ['outsider@example.com'],
+          payload: { title: 'Hello', body: 'World' },
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({
+      success: false,
+      error: 'No authorized recipients resolved',
+    });
   });
 
   it('sends only once for duplicate records with the same stable installation identity', async () => {

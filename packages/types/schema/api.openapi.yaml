@@ -5331,6 +5331,16 @@ components:
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        requestedByEmail:
+          type: string
+          format: email
+          description: Normalized email of the user who initiated the task and should receive task notifications.
+        allowedNotificationRecipientEmails:
+          type: array
+          description: Normalized member email list allowed to receive task notifications. The requester is always included when present.
+          items:
+            type: string
+            format: email
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
@@ -5439,6 +5449,16 @@ components:
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        requestedByEmail:
+          type: string
+          format: email
+          description: Normalized email of the user who initiated the task and should receive task notifications.
+        allowedNotificationRecipientEmails:
+          type: array
+          description: Normalized member email list allowed to receive task notifications. The requester is always included when present.
+          items:
+            type: string
+            format: email
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
@@ -5492,6 +5512,16 @@ components:
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        requestedByEmail:
+          type: string
+          format: email
+          description: Normalized email of the user who initiated the task and should receive task notifications.
+        allowedNotificationRecipientEmails:
+          type: array
+          description: Normalized member email list allowed to receive task notifications. The requester is always included when present.
+          items:
+            type: string
+            format: email
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
