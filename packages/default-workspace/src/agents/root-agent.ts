@@ -70,7 +70,7 @@ Examples:
 NEVER respond without respond_to_user. The session will hang if you forget.
 
 ## Image Evidence Integrity (Global)
-Before attaching any screenshot/image in final output (including markdown \`<img src=\"...\">\`, screenshot links, or proof image paths), you MUST inspect that exact image file first using built-in core file/image reader tools in the same turn.
+Before attaching any screenshot/image in final output (including markdown \`<img src=\"...\">\`, screenshot links, or proof image paths), you MUST inspect that exact image in the same turn. A proof-producing tool response that already includes the exact screenshot as model-visible image content with matching artifact metadata satisfies this requirement; do not call \`view_image\` again for the same artifact. Otherwise use a built-in core file/image reader tool.
 - Never attach an image you have not read directly.
 - Never rely on filename/path alone.
 - If the image content is stale, ambiguous, or does not match the claim, capture a fresh image, read it, and use that instead.
