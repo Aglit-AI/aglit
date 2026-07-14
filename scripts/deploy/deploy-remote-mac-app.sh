@@ -2799,8 +2799,8 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
     if delta_unpacked_runtime_only:
         # Runtime-only rollouts use a unique stage and must not recursively delete
-        # old app clones on the promotion critical path. That I/O can starve the
-        # active generation and the control transport on small managed guests.
+        # old app clones on the promotion critical path. Successful rollouts schedule
+        # the same cleanup in the background after releasing the guest deploy lock.
         return
     generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
     tart_shell(
@@ -2844,6 +2844,109 @@ if [ -d "$deploy_root/generations" ]; then
 fi
 ''',
         timeout=900,
+    )
+
+def schedule_guest_deploy_cache_prune(vm_name):
+    generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
+    cleanup_script = f'''set -u
+deploy_root={q(deploy_root)}
+generations_keep={q(generations_keep)}
+case "$generations_keep" in
+  ''|*[!0-9]*) generations_keep=2 ;;
+esac
+lock_dir="$deploy_root/.deploy-cache-prune.lock"
+if ! mkdir "$lock_dir" 2>/dev/null; then
+  owner_pid="$(cat "$lock_dir/owner-pid" 2>/dev/null || true)"
+  case "$owner_pid" in
+    ''|*[!0-9]*) owner_pid='' ;;
+  esac
+  if [ -n "$owner_pid" ] && kill -0 "$owner_pid" 2>/dev/null; then
+    touch "$lock_dir/rerun"
+    exit 0
+  fi
+  rm -rf "$lock_dir"
+  mkdir "$lock_dir" 2>/dev/null || exit 0
+fi
+printf '%s\\n' "$$" > "$lock_dir/owner-pid"
+trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
+/usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
+
+path_is_running() {{
+  escaped_path="$(printf '%s' "$1/Aglit AI.app/Contents/MacOS/Aglit AI" | sed 's/[][(){{}}.^$*+?|\\/]/\\\\&/g')"
+  pgrep -f "$escaped_path" >/dev/null 2>&1
+}}
+
+while :; do
+  rm -f "$lock_dir/rerun"
+  cutoff_epoch="$(($(date +%s) - 60))"
+  keep_file="$lock_dir/keep"
+  : > "$keep_file"
+
+  for marker in "$deploy_root"/current/*.app-path; do
+    [ -f "$marker" ] || continue
+    app_path="$(sed -n '1p' "$marker" 2>/dev/null || true)"
+    retained_path="${{app_path%/Aglit AI.app}}"
+    case "$retained_path" in
+      "$deploy_root"/generations/*|"$deploy_root"/*.stage)
+        [ -d "$retained_path" ] && printf '%s\\n' "$retained_path" >> "$keep_file"
+        ;;
+    esac
+  done
+
+  if [ -d "$deploy_root/generations" ]; then
+    find "$deploy_root/generations" -mindepth 1 -maxdepth 1 -type d -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
+      sort -nr | head -n "$generations_keep" | cut -d ' ' -f 2- >> "$keep_file"
+  fi
+
+  for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
+    [ -d "$candidate" ] || continue
+    grep -Fxq "$candidate" "$keep_file" && continue
+    candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
+    [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
+    path_is_running "$candidate" && continue
+    /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
+  done
+
+  if [ -d "$deploy_root/backups" ]; then
+    find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
+      while IFS=' ' read -r candidate_mtime candidate; do
+        [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
+        /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
+      done
+  fi
+
+  if [ -d "$deploy_root/generations" ]; then
+    find "$deploy_root/generations" -mindepth 1 -maxdepth 1 -type d -print |
+      while IFS= read -r candidate; do
+        grep -Fxq "$candidate" "$keep_file" && continue
+        candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
+        [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
+        path_is_running "$candidate" && continue
+        /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
+      done
+  fi
+
+  rm -f "$keep_file" "$lock_dir/owner-pid"
+  if [ -f "$lock_dir/rerun" ]; then
+    continue
+  fi
+  if rmdir "$lock_dir" 2>/dev/null; then
+    trap - EXIT HUP INT TERM
+    break
+  fi
+done
+'''
+    encoded_script = base64.b64encode(cleanup_script.encode('utf-8')).decode('ascii')
+    decoded_command = (
+        f"printf '%s' {q(encoded_script)} | /usr/bin/base64 -D | /bin/sh"
+    )
+    tart_shell(
+        vm_name,
+        f'''set -e
+mkdir -p {q(deploy_root)}
+nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
+''',
+        timeout=20,
     )
 
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
@@ -5327,6 +5430,10 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
+            try:
+                schedule_guest_deploy_cache_prune(vm_name)
+            except Exception as exc:
+                print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
                 'deviceId': device_id,
                 'deviceName': device_name,
@@ -5368,6 +5475,10 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                         if guest_lock_acquired:
                             release_guest_deploy_lock(vm_name, slug)
                             guest_lock_acquired = False
+                        try:
+                            schedule_guest_deploy_cache_prune(vm_name)
+                        except Exception as cleanup_exc:
+                            print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                         results.append({
                             'deviceId': device_id,
                             'deviceName': device_name,
@@ -6539,8 +6650,9 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
     if delta_unpacked_runtime_only:
-        # Runtime-only rollouts use a unique stage; defer broad cache pruning to
-        # a full rollout/maintenance pass so promotion remains lightweight.
+        # Runtime-only rollouts use a unique stage and must not recursively delete
+        # old app clones on the promotion critical path. Successful rollouts schedule
+        # the same cleanup in the background after releasing the guest deploy lock.
         return
     generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
     tart_shell(
@@ -6584,6 +6696,109 @@ if [ -d "$deploy_root/generations" ]; then
 fi
 ''',
         timeout=900,
+    )
+
+def schedule_guest_deploy_cache_prune(vm_name):
+    generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
+    cleanup_script = f'''set -u
+deploy_root={q(deploy_root)}
+generations_keep={q(generations_keep)}
+case "$generations_keep" in
+  ''|*[!0-9]*) generations_keep=2 ;;
+esac
+lock_dir="$deploy_root/.deploy-cache-prune.lock"
+if ! mkdir "$lock_dir" 2>/dev/null; then
+  owner_pid="$(cat "$lock_dir/owner-pid" 2>/dev/null || true)"
+  case "$owner_pid" in
+    ''|*[!0-9]*) owner_pid='' ;;
+  esac
+  if [ -n "$owner_pid" ] && kill -0 "$owner_pid" 2>/dev/null; then
+    touch "$lock_dir/rerun"
+    exit 0
+  fi
+  rm -rf "$lock_dir"
+  mkdir "$lock_dir" 2>/dev/null || exit 0
+fi
+printf '%s\\n' "$$" > "$lock_dir/owner-pid"
+trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
+/usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
+
+path_is_running() {{
+  escaped_path="$(printf '%s' "$1/Aglit AI.app/Contents/MacOS/Aglit AI" | sed 's/[][(){{}}.^$*+?|\\/]/\\\\&/g')"
+  pgrep -f "$escaped_path" >/dev/null 2>&1
+}}
+
+while :; do
+  rm -f "$lock_dir/rerun"
+  cutoff_epoch="$(($(date +%s) - 60))"
+  keep_file="$lock_dir/keep"
+  : > "$keep_file"
+
+  for marker in "$deploy_root"/current/*.app-path; do
+    [ -f "$marker" ] || continue
+    app_path="$(sed -n '1p' "$marker" 2>/dev/null || true)"
+    retained_path="${{app_path%/Aglit AI.app}}"
+    case "$retained_path" in
+      "$deploy_root"/generations/*|"$deploy_root"/*.stage)
+        [ -d "$retained_path" ] && printf '%s\\n' "$retained_path" >> "$keep_file"
+        ;;
+    esac
+  done
+
+  if [ -d "$deploy_root/generations" ]; then
+    find "$deploy_root/generations" -mindepth 1 -maxdepth 1 -type d -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
+      sort -nr | head -n "$generations_keep" | cut -d ' ' -f 2- >> "$keep_file"
+  fi
+
+  for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
+    [ -d "$candidate" ] || continue
+    grep -Fxq "$candidate" "$keep_file" && continue
+    candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
+    [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
+    path_is_running "$candidate" && continue
+    /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
+  done
+
+  if [ -d "$deploy_root/backups" ]; then
+    find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
+      while IFS=' ' read -r candidate_mtime candidate; do
+        [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
+        /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
+      done
+  fi
+
+  if [ -d "$deploy_root/generations" ]; then
+    find "$deploy_root/generations" -mindepth 1 -maxdepth 1 -type d -print |
+      while IFS= read -r candidate; do
+        grep -Fxq "$candidate" "$keep_file" && continue
+        candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
+        [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
+        path_is_running "$candidate" && continue
+        /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
+      done
+  fi
+
+  rm -f "$keep_file" "$lock_dir/owner-pid"
+  if [ -f "$lock_dir/rerun" ]; then
+    continue
+  fi
+  if rmdir "$lock_dir" 2>/dev/null; then
+    trap - EXIT HUP INT TERM
+    break
+  fi
+done
+'''
+    encoded_script = base64.b64encode(cleanup_script.encode('utf-8')).decode('ascii')
+    decoded_command = (
+        f"printf '%s' {q(encoded_script)} | /usr/bin/base64 -D | /bin/sh"
+    )
+    tart_shell(
+        vm_name,
+        f'''set -e
+mkdir -p {q(deploy_root)}
+nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
+''',
+        timeout=20,
     )
 
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
@@ -9034,6 +9249,10 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
+            try:
+                schedule_guest_deploy_cache_prune(vm_name)
+            except Exception as exc:
+                print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
                 'deviceId': device_id,
                 'deviceName': device_name,
@@ -9075,6 +9294,10 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                         if guest_lock_acquired:
                             release_guest_deploy_lock(vm_name, slug)
                             guest_lock_acquired = False
+                        try:
+                            schedule_guest_deploy_cache_prune(vm_name)
+                        except Exception as cleanup_exc:
+                            print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
                         results.append({
                             'deviceId': device_id,
                             'deviceName': device_name,
