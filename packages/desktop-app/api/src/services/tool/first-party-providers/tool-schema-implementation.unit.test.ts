@@ -36,6 +36,7 @@ const EXPECTED_TOOL_IDS = [
   'p1_code', // launch Claude/Codex/Gemini coding CLIs
   'p1_custom', // custom tools runner
   'p1_device', // device control (smart home/tv/printers)
+  'p1_android', // physical Android device control and streams
   'p1_iphone', // physical iPhone device control and streams
   'p1_livestream', // live stream listing, labeling, creation, and expansion
   'p1_mcp', // MCP server management

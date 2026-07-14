@@ -1,0 +1,224 @@
+p1_android:
+  displayName: Android
+  description: Control an ADB-connected Android phone for real-device mobile testing. Supports device discovery, screenshots, a visible scrcpy stream, lock/wake/unlock, app install/launch, touch and text input, hardware-key presses, and accessibility source capture.
+  x_aglit_ai_autoexecute:
+    - status
+    - list
+    - screenshot
+    - stream
+    - wake
+    - source
+  inputSchema:
+    oneOf:
+      - $ref: '#/$defs/P1AndroidStatusInput'
+      - $ref: '#/$defs/P1AndroidScreenshotInput'
+      - $ref: '#/$defs/P1AndroidStreamInput'
+      - $ref: '#/$defs/P1AndroidDeviceActionInput'
+      - $ref: '#/$defs/P1AndroidInstallInput'
+      - $ref: '#/$defs/P1AndroidLaunchInput'
+      - $ref: '#/$defs/P1AndroidTapInput'
+      - $ref: '#/$defs/P1AndroidTypeInput'
+      - $ref: '#/$defs/P1AndroidSwipeInput'
+      - $ref: '#/$defs/P1AndroidPressInput'
+      - $ref: '#/$defs/P1AndroidSourceInput'
+    discriminator:
+      propertyName: action
+      mapping:
+        status: '#/$defs/P1AndroidStatusInput'
+        list: '#/$defs/P1AndroidStatusInput'
+        screenshot: '#/$defs/P1AndroidScreenshotInput'
+        stream: '#/$defs/P1AndroidStreamInput'
+        lock: '#/$defs/P1AndroidDeviceActionInput'
+        wake: '#/$defs/P1AndroidDeviceActionInput'
+        unlock: '#/$defs/P1AndroidDeviceActionInput'
+        install: '#/$defs/P1AndroidInstallInput'
+        launch: '#/$defs/P1AndroidLaunchInput'
+        tap: '#/$defs/P1AndroidTapInput'
+        type: '#/$defs/P1AndroidTypeInput'
+        swipe: '#/$defs/P1AndroidSwipeInput'
+        press: '#/$defs/P1AndroidPressInput'
+        source: '#/$defs/P1AndroidSourceInput'
+  outputSchema:
+    $ref: '#/$defs/P1AndroidResult'
+
+$defs:
+  P1AndroidDeviceSelector:
+    type: object
+    properties:
+      serial:
+        type: string
+        description: Optional ADB serial. Defaults to AGLIT_ANDROID_DEVICE_SERIAL or the only connected device.
+    additionalProperties: true
+  P1AndroidStatusInput:
+    allOf:
+      - $ref: '#/$defs/P1AndroidDeviceSelector'
+      - type: object
+        properties:
+          action:
+            type: string
+            enum: [status, list]
+        required: [action]
+  P1AndroidScreenshotInput:
+    allOf:
+      - $ref: '#/$defs/P1AndroidDeviceSelector'
+      - type: object
+        properties:
+          action:
+            type: string
+            const: screenshot
+          outputPath:
+            type: string
+            description: Optional PNG destination. Defaults to a session-scoped Android proof path.
+        required: [action]
+  P1AndroidStreamInput:
+    allOf:
+      - $ref: '#/$defs/P1AndroidDeviceSelector'
+      - type: object
+        properties:
+          action:
+            type: string
+            const: stream
+          maxFps:
+            type: integer
+            minimum: 1
+            maximum: 30
+            description: Maximum scrcpy frame rate. Defaults to 15 to limit machine load.
+          maxSize:
+            type: integer
+            minimum: 320
+            maximum: 1920
+            description: Maximum scrcpy video dimension. Defaults to 1024 to limit machine load.
+        required: [action]
+  P1AndroidDeviceActionInput:
+    allOf:
+      - $ref: '#/$defs/P1AndroidDeviceSelector'
+      - type: object
+        properties:
+          action:
+            type: string
+            enum: [lock, wake, unlock]
+          passcode:
+            type: string
+            description: Optional Android lock-screen credential for unlock. Defaults to AGLIT_ANDROID_DEVICE_PASSCODE when configured.
+        required: [action]
+  P1AndroidInstallInput:
+    allOf:
+      - $ref: '#/$defs/P1AndroidDeviceSelector'
+      - type: object
+        properties:
+          action:
+            type: string
+            const: install
+          appPath:
+            type: string
+            description: Local APK path.
+          replace:
+            type: boolean
+            description: Replace an existing application. Defaults to true.
+        required: [action, appPath]
+  P1AndroidLaunchInput:
+    allOf:
+      - $ref: '#/$defs/P1AndroidDeviceSelector'
+      - type: object
+        properties:
+          action:
+            type: string
+            const: launch
+          packageName:
+            type: string
+            description: Android application package name.
+          activity:
+            type: string
+            description: Optional explicit activity component, such as ai.aglit.mobile/.MainActivity.
+          url:
+            type: string
+            description: Optional deep link opened with ACTION_VIEW.
+        required: [action, packageName]
+  P1AndroidTapInput:
+    allOf:
+      - $ref: '#/$defs/P1AndroidDeviceSelector'
+      - type: object
+        properties:
+          action:
+            type: string
+            const: tap
+          x: { type: number }
+          y: { type: number }
+        required: [action, x, y]
+  P1AndroidTypeInput:
+    allOf:
+      - $ref: '#/$defs/P1AndroidDeviceSelector'
+      - type: object
+        properties:
+          action:
+            type: string
+            const: type
+          text:
+            type: string
+        required: [action, text]
+  P1AndroidSwipeInput:
+    allOf:
+      - $ref: '#/$defs/P1AndroidDeviceSelector'
+      - type: object
+        properties:
+          action:
+            type: string
+            const: swipe
+          startX: { type: number }
+          startY: { type: number }
+          endX: { type: number }
+          endY: { type: number }
+          duration:
+            type: number
+            description: Swipe duration in seconds. Defaults to 0.3.
+        required: [action, startX, startY, endX, endY]
+  P1AndroidPressInput:
+    allOf:
+      - $ref: '#/$defs/P1AndroidDeviceSelector'
+      - type: object
+        properties:
+          action:
+            type: string
+            const: press
+          button:
+            type: string
+            description: Android key name (home, back, power, enter, menu, volume-up, volume-down, camera) or numeric keycode. Omit for a coordinate press.
+          x: { type: number }
+          y: { type: number }
+          duration:
+            type: number
+            description: Coordinate hold duration in seconds. A button duration of at least 0.5 requests Android's long-press key event.
+        required: [action]
+        anyOf:
+          - required: [button]
+          - required: [x, y]
+  P1AndroidSourceInput:
+    allOf:
+      - $ref: '#/$defs/P1AndroidDeviceSelector'
+      - type: object
+        properties:
+          action:
+            type: string
+            const: source
+          compressed:
+            type: boolean
+            description: Request a compressed UI hierarchy. Defaults to true.
+        required: [action]
+  P1AndroidResult:
+    type: object
+    properties:
+      action: { type: string }
+      success: { type: boolean }
+      serial: { type: string }
+      devices:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+      outputPath: { type: string }
+      source: { type: string }
+      streamType: { type: string }
+      processId: { type: integer }
+      error: { type: string }
+    required: [action, success]
+    additionalProperties: true
