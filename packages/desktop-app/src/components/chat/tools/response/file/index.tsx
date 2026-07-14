@@ -69,9 +69,15 @@ export const FileViewResponse = memo(({ args, isError, result, _meta, sessionId 
     meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
   const contentItems = output?.contentItems ?? output?.content;
   const contentText = extractContentText(contentItems);
+  const directResultText =
+    typeof result === 'string' && result.trim().length > 0 ? result : null;
   const filePath = output?.filePath || metaFilePath || argsPath;
   const displayFilePath = redactSessionPathForDisplay(filePath);
-  const content = output?.content ?? contentText;
+  const structuredContent =
+    typeof output?.content === 'string' && output.content.trim().length > 0
+      ? output.content
+      : null;
+  const content = structuredContent ?? contentText ?? directResultText;
   const totalLines = output?.totalLines;
   const isTruncated = output?.isTruncated;
   const mimeType = output?.mimeType;
@@ -119,17 +125,17 @@ export const FileViewResponse = memo(({ args, isError, result, _meta, sessionId 
         {isTruncated ? <span>truncated</span> : null}
         {mimeType ? <span>{mimeType}</span> : null}
       </div>
-      {sourceUrl && hasSourcePreview && !show3dPreview ? (
+      {content && !show3dPreview ? (
+        <pre className="max-h-[160px] overflow-x-auto rounded-lg border border-black/10 bg-white/55 px-3 py-2 font-mono text-[10px] text-black">
+          {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
+        </pre>
+      ) : sourceUrl && hasSourcePreview && !show3dPreview ? (
         <FilePreviewSurface
           filePath={filePath}
           sourceUrl={sourceUrl}
           mimeType={mimeType}
           maxHeightClassName="max-h-[240px]"
         />
-      ) : content && !show3dPreview ? (
-        <pre className="max-h-[160px] overflow-x-auto rounded-lg border border-black/10 bg-white/55 px-3 py-2 font-mono text-[10px] text-black">
-          {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
-        </pre>
       ) : null}
       {show3dPreview && filePath && (
         <Model3DPreview filePath={filePath} mimeType={mimeType} height={280} />
