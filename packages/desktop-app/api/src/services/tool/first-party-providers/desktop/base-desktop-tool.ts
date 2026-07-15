@@ -1370,23 +1370,38 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       expanded = path.join(os.homedir(), hostPath.slice(1));
     }
     const normalized = path.resolve(expanded);
-    const marker = `${path.sep}agents${path.sep}`;
-    const idx = normalized.indexOf(marker);
-    if (idx === -1) {
-      return undefined;
+    const agentMarker = `${path.sep}agents${path.sep}`;
+    const agentIndex = normalized.indexOf(agentMarker);
+    if (agentIndex !== -1) {
+      const segments = normalized.slice(agentIndex + agentMarker.length).split(path.sep);
+      if (segments.length >= 4 && segments[1] === 'sessions') {
+        const [agentId, , sessionId, ...rest] = segments;
+        if (agentId && sessionId && rest.length > 0) {
+          const encoded = [agentId, sessionId, ...rest]
+            .map(segment => encodeURIComponent(segment))
+            .join('/');
+          return `/session-assets/${encoded}`;
+        }
+      }
     }
-    const segments = normalized.slice(idx + marker.length).split(path.sep);
-    if (segments.length < 3 || segments[1] !== 'sessions') {
-      return undefined;
+
+    // Legacy/global sessions genuinely live under <userData>/sessions/<sessionId>. Preserve
+    // that storage scope in the public URI so remote chat can render desktop proof images.
+    const globalMarker = `${path.sep}sessions${path.sep}`;
+    const globalIndex = normalized.indexOf(globalMarker);
+    if (globalIndex !== -1) {
+      const [sessionId, ...rest] = normalized
+        .slice(globalIndex + globalMarker.length)
+        .split(path.sep);
+      if (sessionId && rest.length > 0) {
+        const encoded = ['sessions', sessionId, ...rest]
+          .map(segment => encodeURIComponent(segment))
+          .join('/');
+        return `/session-assets/${encoded}`;
+      }
     }
-    const [agentId, , sessionId, ...rest] = segments;
-    if (!agentId || !sessionId || rest.length === 0) {
-      return undefined;
-    }
-    const encoded = [agentId, sessionId, ...rest]
-      .map(segment => encodeURIComponent(segment))
-      .join('/');
-    return `/session-assets/${encoded}`;
+
+    return undefined;
   }
 
   /**

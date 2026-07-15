@@ -16,8 +16,17 @@ import { pathToFileURL } from 'node:url';
 import { ToolDetailDialog } from '../../ToolDetailDialog';
 import { resolveToolAppIcon } from '../../shared/toolPresentationModel';
 
-const mockRootReactPath = path.resolve(__dirname, '../../../../../../../node_modules/react');
-jest.mock('react', () => jest.requireActual(mockRootReactPath));
+jest.mock('react', () =>
+  jest.requireActual('../../../../../../../node_modules/react')
+);
+jest.mock('@/i18n', () => ({
+  useTypedTranslation: () => ({
+    t: (key: string, values?: Record<string, unknown>) => {
+      if (!values) return key;
+      return `${key} ${Object.values(values).join(' ')}`;
+    },
+  }),
+}));
 
 jest.mock('@/components/shared/SecureMedia', () => ({
   resolveSessionAssetSrc: (candidates: Array<string | undefined>) =>

@@ -234,6 +234,18 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
 });
 FinalizeMessageRequest.displayName = 'FinalizeMessageRequest';
 
+// p1_system set_chat_title
+export const SetChatTitleRequest = memo(({ args }: ToolRequestProps) => {
+  const title = typeof args.title === 'string' ? args.title.trim() : '';
+  return (
+    <div className="space-y-1.5">
+      <RequestHeader title="Chat title" />
+      {title && <div className="text-[10px] text-slate-400">“{title}”</div>}
+    </div>
+  );
+});
+SetChatTitleRequest.displayName = 'SetChatTitleRequest';
+
 // p1_avatar with action: speak (legacy: p1_system_speak, p1_system with action: speak)
 export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();

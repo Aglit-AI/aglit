@@ -1,6 +1,8 @@
 const { ReadableStream } = require('node:stream/web');
 const { MessageChannel, MessagePort } = require('node:worker_threads');
 
+export {};
+
 if (!global.ReadableStream) {
   global.ReadableStream = ReadableStream;
 }
@@ -24,6 +26,21 @@ const makeWindow = (overrides = {}) => ({
 });
 
 describe('DesktopViewTool', () => {
+  it('maps global and agent-scoped screenshots to remotely renderable session asset URIs', () => {
+    const tool = new DesktopViewTool({});
+
+    expect(
+      tool.toSessionAssetUri(
+        '/Users/test/Library/Application Support/Aglit AI/sessions/session-1/apps/app/frame.webp'
+      )
+    ).toBe('/session-assets/sessions/session-1/apps/app/frame.webp');
+    expect(
+      tool.toSessionAssetUri(
+        '/Users/test/Library/Application Support/Aglit AI/agents/agent-1/sessions/session-2/apps/app/frame.webp'
+      )
+    ).toBe('/session-assets/agent-1/session-2/apps/app/frame.webp');
+  });
+
   it('fails fast on the prioritized window instead of cascading across all app windows', async () => {
     const desktopService = {
       checkPlatformSupported: jest.fn(),
