@@ -107,6 +107,7 @@ import {
   type SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { SessionTodoService } from './session-todo-service';
+import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 
 import {
   DesktopService,
@@ -1395,7 +1396,7 @@ const readJsonObjectFile = (filePath: string): Record<string, unknown> | null =>
   }
 };
 
-const extractLatestCodexSessionIdFromLog = (logPath: string): string | null => {
+export const extractLatestCodexSessionIdFromLog = (logPath: string): string | null => {
   try {
     const stats = fs.statSync(logPath);
     if (!stats.isFile() || stats.size <= 0) {
@@ -4713,6 +4714,20 @@ export class ChatOrchestratorService {
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
     const endTotalTiming = timeStart(`startInvocation (${request.provider})`);
     const { agentId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
+    const resourceDecision = container.resolve(ProviderDispatchResourceGuard).evaluate();
+    if (resourceDecision.shouldAlert) {
+      console.warn(
+        `⚠️ [ProviderDispatchResourceGuard] ${resourceDecision.message} mode=${resourceDecision.mode}; session=${sessionId}; provider=${request.provider}`
+      );
+    }
+    if (resourceDecision.shouldBlock) {
+      const error = new Error(
+        `Provider dispatch blocked by host resource guard: ${resourceDecision.message}`
+      ) as Error & { code?: string; resourcePressure?: typeof resourceDecision };
+      error.code = 'HOST_RESOURCE_PRESSURE';
+      error.resourcePressure = resourceDecision;
+      throw error;
+    }
 
     const endFetchAgent = timeStart('safeFetchAgent');
     const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
