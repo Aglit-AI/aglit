@@ -142,6 +142,7 @@ export default defineConfig(async ({ mode, command }) => {
     env.VITE_PUBLIC_API_BASE_URL ||
     (isBundledBuild ? DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL : localPublicApiTarget);
   const desktopHost = env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
+  const desktopHmrHost = env.VITE_DESKTOP_APP_HMR_HOST || desktopHost;
   const desktopPort = env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
   const remoteAccessServerPort =
     env.VITE_REMOTE_ACCESS_SERVER_PORT ||
@@ -228,7 +229,7 @@ export default defineConfig(async ({ mode, command }) => {
       strictPort: true,
       open: false, // Prevent auto-opening browser since we use Electron
       hmr: {
-        host: desktopHost,
+        host: desktopHmrHost,
         port: parseInt(desktopPort),
         overlay: true,
       },

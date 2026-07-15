@@ -41,10 +41,6 @@ import {
 } from '../utils/tool-action-allowlist';
 import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
 import {
-  buildServerPortCandidates,
-  readActiveRuntimeGenerationPortFromState,
-} from './mcp-stdio-port-discovery';
-import {
   materializeLocalImageResourceLinks,
   McpStdioResponseSizeLimiter,
 } from './mcp-stdio-response-size';
@@ -61,9 +57,12 @@ process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
 process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '1';
 process.env.AGLIT_SDK_TRANSPORT = process.env.AGLIT_SDK_TRANSPORT || 'http';
 
-// Port discovery: try common ports if SERVER_PORT is missing or stale.
-const CANDIDATE_PORTS = ['49117', '49217', '49218'];
-let SERVER_PORT = process.env.SERVER_PORT || '49117';
+// The supervisor is the only MCP/SDK address. Generation ports are private implementation
+// details and must never be inherited from SERVER_PORT/REMOTE_ACCESS_SERVER_PORT or deploy state.
+const STABLE_SUPERVISOR_PORT = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '49118';
+// MCP/SDK clients know exactly one address. Generation ports stay private to the supervisor so a
+// runtime promotion cannot make a long-lived stdio bridge follow stale discovery or session state.
+let SERVER_PORT = STABLE_SUPERVISOR_PORT;
 const portDiscoveryCompleted = false;
 let portRefreshPromise: Promise<void> | null = null;
 
@@ -233,73 +232,25 @@ async function probeServerPort(port: string, timeoutMs = 1000): Promise<boolean>
   });
 }
 
-const readActiveRuntimeGenerationPort = (): string | null => {
-  try {
-    const deployPath = path.join(PathManager.getUserDataPath(), 'deploy.json');
-    return readActiveRuntimeGenerationPortFromState(
-      JSON.parse(fs.readFileSync(deployPath, 'utf8'))
-    );
-  } catch (error) {
-    process.stderr.write(
-      `⚠️ [MCP Stdio] Could not read active runtime generation port: ${
-        error instanceof Error ? error.message : String(error)
-      }\n`
-    );
-    return null;
-  }
-};
-
 /**
- * Discover the actual server port by probing candidate ports.
- * This is needed because Claude CLI invokes the MCP server directly
- * without inheriting the SERVER_PORT from the desktop app, and because
- * persisted session configs can outlive a runtime generation restart.
+ * Discover the stable supervisor port. Generation-specific ports are intentionally not read from
+ * deploy.json: the supervisor owns the atomic current-target switch and keeps this endpoint stable
+ * across generation transitions.
  */
 async function discoverServerPort(): Promise<string> {
-  if (process.env.SERVER_PORT) {
-    if (await probeServerPort(process.env.SERVER_PORT)) {
-      SERVER_PORT = process.env.SERVER_PORT;
-      process.env.AGLIT_SDK_HTTP_BASE_URL =
-        process.env.AGLIT_SDK_HTTP_BASE_URL || `http://${SERVER_HOST}:${SERVER_PORT}`;
-      return SERVER_PORT;
-    }
+  process.stderr.write(`🔍 [MCP Stdio] Checking stable supervisor port...\n`);
+  if (await probeServerPort(STABLE_SUPERVISOR_PORT)) {
     process.stderr.write(
-      `⚠️ [MCP Stdio] SERVER_PORT=${process.env.SERVER_PORT} is not healthy; discovering active port...\n`
+      `✅ [MCP Stdio] Stable supervisor is healthy on port ${STABLE_SUPERVISOR_PORT}\n`
+    );
+  } else {
+    process.stderr.write(
+      `⚠️  [MCP Stdio] Stable supervisor is not healthy on port ${STABLE_SUPERVISOR_PORT}\n`
     );
   }
-
-  process.stderr.write(`🔍 [MCP Stdio] Discovering server port...\n`);
-
-  const activeRuntimePort = readActiveRuntimeGenerationPort();
-  const portsToTry = buildServerPortCandidates({
-    activeRuntimePort,
-    candidatePorts: CANDIDATE_PORTS,
-    explicitPort: process.env.SERVER_PORT,
-    fallbackPort: SERVER_PORT,
-  });
-
-  for (const port of portsToTry) {
-    try {
-      const result = await probeServerPort(port);
-
-      if (result) {
-        process.stderr.write(`✅ [MCP Stdio] Found server on port ${port}\n`);
-        SERVER_PORT = port;
-        process.env.SERVER_PORT = port;
-        process.env.AGLIT_SDK_HTTP_BASE_URL =
-          process.env.AGLIT_SDK_HTTP_BASE_URL || `http://${SERVER_HOST}:${port}`;
-        return port;
-      }
-    } catch {
-      // Continue to next port
-    }
-  }
-
-  process.stderr.write(
-    `⚠️  [MCP Stdio] No server found on candidate ports, using default ${SERVER_PORT}\n`
-  );
-  process.env.AGLIT_SDK_HTTP_BASE_URL =
-    process.env.AGLIT_SDK_HTTP_BASE_URL || `http://${SERVER_HOST}:${SERVER_PORT}`;
+  SERVER_PORT = STABLE_SUPERVISOR_PORT;
+  process.env.SERVER_PORT = STABLE_SUPERVISOR_PORT;
+  process.env.AGLIT_SDK_HTTP_BASE_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
   return SERVER_PORT;
 }
 
@@ -309,23 +260,13 @@ async function refreshActiveServerPort(): Promise<void> {
   }
 
   portRefreshPromise = (async () => {
-    const activeRuntimePort = readActiveRuntimeGenerationPort();
-    if (!activeRuntimePort || activeRuntimePort === SERVER_PORT) {
-      return;
-    }
-    if (!(await probeServerPort(activeRuntimePort))) {
-      process.stderr.write(
-        `⚠️ [MCP Stdio] Active runtime port ${activeRuntimePort} is not healthy; retaining ${SERVER_PORT}\n`
-      );
-      return;
-    }
-
-    SERVER_PORT = activeRuntimePort;
-    process.env.SERVER_PORT = activeRuntimePort;
-    process.env.AGLIT_SDK_HTTP_BASE_URL = `http://${SERVER_HOST}:${activeRuntimePort}`;
+    const stablePort = await discoverServerPort();
+    SERVER_PORT = stablePort;
+    process.env.SERVER_PORT = stablePort;
+    process.env.AGLIT_SDK_HTTP_BASE_URL = `http://${SERVER_HOST}:${stablePort}`;
     updateApiBaseAfterDiscovery();
     process.stderr.write(
-      `🔄 [MCP Stdio] Switched SDK HTTP target to active runtime port ${SERVER_PORT}\n`
+      `🔄 [MCP Stdio] Confirmed stable SDK supervisor target on port ${SERVER_PORT}\n`
     );
   })().finally(() => {
     portRefreshPromise = null;

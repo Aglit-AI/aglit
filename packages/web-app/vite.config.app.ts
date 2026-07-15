@@ -341,6 +341,10 @@ export default defineConfig(({ mode, command }) => ({
   },
   build: {
     outDir: 'dist-app',
+    // The public API worker owns /assets/* for the remote desktop bundle. Keep the
+    // app-shell chunks on a disjoint path so a worker deploy cannot serve its SPA
+    // fallback for a Pages chunk and trigger strict MIME failures.
+    assetsDir: 'app-assets',
     // Use esbuild for faster builds, it strips debug info automatically
     minify: 'esbuild',
     sourcemap: false, // Don't generate source maps in production
