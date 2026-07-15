@@ -183,18 +183,24 @@ export const stripAnySessionAssetScheme = (uri: string): string | undefined => {
 
 const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `/${value}`);
 
-const absoluteSessionPathToSessionAssets = (value: string): string | undefined => {
+export const absoluteSessionPathToSessionAssets = (value: string): string | undefined => {
   const normalized = value.replace(/\\/g, '/');
-  const canonicalMarkerIndex = normalized.indexOf('/sessions/');
+  const hashIndex = normalized.indexOf('#');
+  const pathAndQuery = hashIndex >= 0 ? normalized.slice(0, hashIndex) : normalized;
+  const hash = hashIndex >= 0 ? normalized.slice(hashIndex) : '';
+  const queryIndex = pathAndQuery.indexOf('?');
+  const pathname = queryIndex >= 0 ? pathAndQuery.slice(0, queryIndex) : pathAndQuery;
+  const query = queryIndex >= 0 ? pathAndQuery.slice(queryIndex) : '';
+  const canonicalMarkerIndex = pathname.indexOf('/sessions/');
   if (canonicalMarkerIndex >= 0) {
-    const tail = normalized.slice(canonicalMarkerIndex + 1);
+    const tail = pathname.slice(canonicalMarkerIndex + 1);
     const segments = tail.split('/').filter(Boolean);
     if (segments.length >= 3 && segments[0] === 'sessions') {
       const [, sessionId, ...rest] = segments;
       if (sessionId && rest.length > 0) {
         return `${getRemoteSessionAssetPrefix()}/session-assets/sessions/${encodeURIComponent(
           sessionId
-        )}/${rest.map(part => encodeURIComponent(part)).join('/')}`;
+        )}/${rest.map(part => encodeURIComponent(part)).join('/')}${query}${hash}`;
       }
     }
   }

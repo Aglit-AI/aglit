@@ -1,4 +1,5 @@
 import fs from 'fs';
+import path from 'path';
 import type { paths as DesktopPaths } from '@aglit-ai/types/generated/desktop-api-types';
 import { createDesktopClient, type ClientResult } from './desktop-client';
 import type { FetchLike } from './http';
@@ -55,6 +56,22 @@ export type LocalHttpClientRequestOptions<Op> = {
 
 const DEFAULT_TIMEOUT_MS = 2147483647;
 const SDK_HTTP_AUTH_HEADER = 'x-aglit-sdk-authorization';
+const IDEMPOTENT_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+const isAbortError = (error: unknown): boolean =>
+  error instanceof Error && error.name === 'AbortError';
+
+const isSafePreDispatchConnectionError = (error: unknown): boolean => {
+  const cause =
+    error && typeof error === 'object' && 'cause' in error
+      ? (error as { cause?: unknown }).cause
+      : undefined;
+  const code =
+    cause && typeof cause === 'object' && 'code' in cause
+      ? (cause as { code?: unknown }).code
+      : undefined;
+  return code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EAI_AGAIN';
+};
 
 const normalizeHttpBaseUrl = (raw: string): string | null => {
   try {
@@ -123,9 +140,9 @@ const resolveHttpFallbackBaseUrls = (): string[] => {
   return urls;
 };
 
-const resolveHttpAuthToken = (configPath?: string): string | null => {
+const readHttpAuthToken = (tokenPath: string): string | null => {
   try {
-    const raw = fs.readFileSync(resolveLocalSdkConfigPath(configPath), 'utf8');
+    const raw = fs.readFileSync(tokenPath, 'utf8');
     const parsed = JSON.parse(raw) as { token?: string };
     const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
     return token || null;
@@ -134,47 +151,92 @@ const resolveHttpAuthToken = (configPath?: string): string | null => {
   }
 };
 
+const resolveHttpAuthTokens = (configPath?: string): string[] => {
+  const sdkConfigPath = resolveLocalSdkConfigPath(configPath);
+  const candidates = [
+    // The stable runtime supervisor rotates independently from the active generation socket.
+    // Prefer its credential for stable localhost HTTP, then retain the generation credential
+    // for direct generation endpoints during promotion and recovery.
+    readHttpAuthToken(path.join(path.dirname(sdkConfigPath), 'sdk-token.json')),
+    readHttpAuthToken(sdkConfigPath),
+  ];
+  return candidates.filter((token, index): token is string => {
+    return Boolean(token) && candidates.indexOf(token) === index;
+  });
+};
+
 export async function callLocalSdkHttp(
   request: LocalSdkRequest,
   options: LocalHttpClientOptions = {}
 ): Promise<unknown> {
   const fetchImpl = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const authToken = resolveHttpAuthToken(options.configPath);
+  const authTokens = resolveHttpAuthTokens(options.configPath);
+  const authCandidates: Array<string | null> = authTokens.length > 0 ? authTokens : [null];
   const baseUrls = resolveHttpFallbackBaseUrls();
   if (baseUrls.length === 0) {
     throw new Error('Local SDK HTTP transport has no candidate base URLs.');
   }
 
   let lastError: unknown;
+  const method = request.method.toUpperCase();
+  const isIdempotent = IDEMPOTENT_HTTP_METHODS.has(method);
   for (const baseUrl of baseUrls) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetchImpl(`${baseUrl}${request.path}`, {
-        method: request.method,
-        headers: {
-          'content-type': 'application/json',
-          ...(authToken ? { [SDK_HTTP_AUTH_HEADER]: authToken } : {}),
-          ...(request.headers ?? {}),
-        },
-        body: request.body === undefined ? undefined : JSON.stringify(request.body),
-        signal: controller.signal,
-      });
-      const text = await response.text();
-      const parsed = text ? JSON.parse(text) : null;
-      if (!response.ok) {
-        throw new Error(
-          `Local SDK HTTP transport failed with HTTP ${response.status}: ${
-            typeof parsed?.message === 'string' ? parsed.message : text
-          }`
-        );
+    for (const authToken of authCandidates) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetchImpl(`${baseUrl}${request.path}`, {
+          method: request.method,
+          headers: {
+            'content-type': 'application/json',
+            ...(authToken ? { [SDK_HTTP_AUTH_HEADER]: authToken } : {}),
+            ...(request.headers ?? {}),
+          },
+          body: request.body === undefined ? undefined : JSON.stringify(request.body),
+          signal: controller.signal,
+        });
+        const text = await response.text();
+        const parsed = text ? JSON.parse(text) : null;
+        if (!response.ok) {
+          const responseError = new Error(
+            `Local SDK HTTP transport failed with HTTP ${response.status}: ${
+              typeof parsed?.message === 'string' ? parsed.message : text
+            }`
+          );
+          Object.assign(responseError, { httpResponseReceived: true });
+          // Authentication rejection is definitive proof the handler did not
+          // execute, so trying the next local credential is safe. Any other
+          // HTTP response came from the selected runtime and must not be
+          // replayed against another port.
+          if (response.status === 401 || response.status === 403) {
+            lastError = responseError;
+            continue;
+          }
+          throw responseError;
+        }
+        return parsed;
+      } catch (error) {
+        lastError = error;
+        if (
+          error &&
+          typeof error === 'object' &&
+          'httpResponseReceived' in error
+        ) {
+          throw error;
+        }
+        // A mutating request that timed out or lost its connection may already
+        // have been accepted. Replaying it against fallback localhost ports can
+        // duplicate chat messages, tasks, approvals, and notifications.
+        if (
+          !isIdempotent &&
+          (isAbortError(error) || !isSafePreDispatchConnectionError(error))
+        ) {
+          throw error;
+        }
+      } finally {
+        clearTimeout(timer);
       }
-      return parsed;
-    } catch (error) {
-      lastError = error;
-    } finally {
-      clearTimeout(timer);
     }
   }
 

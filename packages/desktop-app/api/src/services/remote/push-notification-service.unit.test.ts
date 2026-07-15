@@ -7,7 +7,10 @@ import * as os from 'os';
 import * as path from 'path';
 
 import type { PushNotificationDeliveryResult } from '@aglit-ai/types';
-import { PushNotificationService } from './push-notification-service';
+import {
+  PushNotificationService,
+  shouldUseSimulatorPushDelivery,
+} from './push-notification-service';
 import { PathManager } from '../../utils/path-manager';
 
 type SendToUserMock = (
@@ -66,7 +69,17 @@ const decryptNotificationPayloadForTest = (
 };
 
 const createMockStorageManager = (userDataRoot: string) => {
+  const values = new Map<string, unknown>();
   return {
+    async get<T>(namespace: string, key: string): Promise<T | null> {
+      return (values.get(`${namespace}:${key}`) as T | undefined) ?? null;
+    },
+    async put(namespace: string, key: string, value: unknown): Promise<void> {
+      values.set(`${namespace}:${key}`, value);
+    },
+    async delete(namespace: string, key: string): Promise<void> {
+      values.delete(`${namespace}:${key}`);
+    },
     getFullFilePath(pathSegments: string[], options: { ensureParent?: boolean } = {}) {
       const fullPath = path.join(userDataRoot, ...pathSegments.filter(Boolean));
       if (options.ensureParent !== false) {
@@ -116,6 +129,30 @@ const withNotificationDeviceEnv = async <T>(
     }
   }
 };
+
+describe('push notification delivery routing', () => {
+  it('uses the relay by default in macOS development', () => {
+    expect(
+      shouldUseSimulatorPushDelivery({ NODE_ENV: 'development', AGLIT_DEV_MODE: '1' }, 'darwin')
+    ).toBe(false);
+  });
+
+  it.each(['simulator', 'simctl'])('uses simctl for explicit %s delivery', deliveryMode => {
+    expect(
+      shouldUseSimulatorPushDelivery({ AGLIT_PUSH_DELIVERY_MODE: deliveryMode }, 'darwin')
+    ).toBe(true);
+  });
+
+  it('preserves the explicit legacy simctl flag', () => {
+    expect(shouldUseSimulatorPushDelivery({ AGLIT_USE_SIMCTL_PUSH: '1' }, 'darwin')).toBe(true);
+  });
+
+  it('never selects simctl on non-macOS platforms', () => {
+    expect(shouldUseSimulatorPushDelivery({ AGLIT_PUSH_DELIVERY_MODE: 'simulator' }, 'linux')).toBe(
+      false
+    );
+  });
+});
 
 describe('PushNotificationService notification image resolution', () => {
   it('resolves global session asset URLs for encrypted mobile notification images', () => {
@@ -178,6 +215,41 @@ describe('PushNotificationService notification image resolution', () => {
     }
   });
 
+  it('resolves relative agent session assets through the stable device alias route', () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-relative-assets-'));
+    const storageManager = createMockStorageManager(userDataRoot);
+    const service = new PushNotificationService(storageManager as any);
+    const userDataPathSpy = jest
+      .spyOn(PathManager, 'getUserDataPath')
+      .mockReturnValue(userDataRoot);
+    const proofPath = path.join(
+      userDataRoot,
+      'agents',
+      'aglit-agle-agent',
+      'sessions',
+      'session-relative',
+      'proof.png'
+    );
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    fs.writeFileSync(proofPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    try {
+      const resolved = (service as any).resolveLocalImageSource(
+        '/session-assets/aglit-agle-agent/session-relative/proof.png',
+        { deviceId: 'desktop-1', workspaceId: 'workspace-1' }
+      );
+
+      expect(resolved).toMatchObject({
+        localPath: proofPath,
+        notificationAssetBaseUrl: 'https://app.aglit.ai/remote-access/api',
+        notificationAssetRoutingQuery: 'deviceId=desktop-1&workspaceId=workspace-1',
+        mimeType: 'image/png',
+      });
+    } finally {
+      userDataPathSpy.mockRestore();
+    }
+  });
+
   it('preserves the remote-access proxy prefix in encrypted attachment URLs', async () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-rich-prefix-'));
     const storageManager = createMockStorageManager(userDataRoot);
@@ -230,7 +302,13 @@ describe('PushNotificationService tool approval notifications', () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-approval-'));
     const storageManager = createMockStorageManager(userDataRoot);
     const service = new PushNotificationService(storageManager as any);
-    const sendToUser = jest.fn<SendToUserMock>(async () => []);
+    const sendToUser = jest.fn<SendToUserMock>(async () => [
+      {
+        deviceId: 'device-1',
+        success: true,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
     (service as any).sendToUser = sendToUser;
 
     await service.sendToolApprovalNotification(
@@ -244,6 +322,11 @@ describe('PushNotificationService tool approval notifications', () => {
         toolReason: 'Creating the PRD draft',
         actionLabel: 'Create document',
         appIcon: 'https://docs.example/icon.png',
+        taskTicketId: 'AGLE-900',
+        approvalImage: '/session-assets/aglit-agle-agent/session-1/proofs/mobile.png',
+        toolArgs: 'Action: type — Command: pnpm deploy:testflight',
+        deviceId: 'device-1',
+        workspaceId: 'workspace-1',
       }
     );
 
@@ -256,16 +339,19 @@ describe('PushNotificationService tool approval notifications', () => {
 
     expect(payload).toMatchObject({
       type: 'tool_approval_required',
-      title: 'Agle needs approval',
+      title: '⚠️ Agle needs approval (AGLE-900)',
       body: 'Needs your approval',
       category: 'tool_approval',
-      data: {},
+      data: {
+        deviceId: 'device-1',
+        workspaceId: 'workspace-1',
+        deepLink: 'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1',
+      },
     });
     expect(sensitivePayload).toMatchObject({
       type: 'tool_approval_required',
-      title: 'Agle needs approval',
-      subtitle: 'Create document',
-      body: 'Creating the PRD draft',
+      title: '⚠️ Agle needs approval (AGLE-900)',
+      body: 'Creating the PRD draft Action: type — Command: pnpm deploy:testflight',
       agentId: 'aglit-agle-agent',
       sessionId: 'session-1',
       id: 'tool-execution-1',
@@ -274,8 +360,110 @@ describe('PushNotificationService tool approval notifications', () => {
       toolReason: 'Creating the PRD draft',
       actionLabel: 'Create document',
       appIcon: 'https://docs.example/icon.png',
-      deepLink: 'aglit-ai://session/aglit-agle-agent/session-1',
+      taskTicketId: 'AGLE-900',
+      approvalImage: '/session-assets/aglit-agle-agent/session-1/proofs/mobile.png',
+      imageUrl: '/session-assets/aglit-agle-agent/session-1/proofs/mobile.png',
+      proofImageUrl: '/session-assets/aglit-agle-agent/session-1/proofs/mobile.png',
+      toolArgs: 'Action: type — Command: pnpm deploy:testflight',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      deepLink: 'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1',
     });
+  });
+
+  it('sends each pending tool approval only once while it remains unresolved', async () => {
+    const storageManager = createMockStorageManager(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-approval-dedupe-'))
+    );
+    const service = new PushNotificationService(storageManager as any);
+    const sendToUser = jest.fn<SendToUserMock>(async () => [
+      {
+        deviceId: 'device-1',
+        success: true,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    (service as any).sendToUser = sendToUser;
+
+    const args = [
+      'access-token',
+      'aglit-agle-agent',
+      'session-1',
+      'tool-execution-1',
+      { toolName: 'Terminal' },
+    ] as const;
+
+    const first = await service.sendToolApprovalNotification(...args);
+    const duplicate = await service.sendToolApprovalNotification(...args);
+
+    expect(first).toHaveLength(1);
+    expect(duplicate).toEqual([]);
+    expect(sendToUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps approval dedupe durable across service restarts', async () => {
+    const storageManager = createMockStorageManager(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-approval-restart-dedupe-'))
+    );
+    const firstService = new PushNotificationService(storageManager as any);
+    const firstSend = jest.fn<SendToUserMock>(async () => [
+      {
+        deviceId: 'device-1',
+        success: true,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    (firstService as any).sendToUser = firstSend;
+    await firstService.sendToolApprovalNotification(
+      'access-token',
+      'aglit-agle-agent',
+      'session-1',
+      'tool-execution-restart'
+    );
+
+    const restartedService = new PushNotificationService(storageManager as any);
+    const restartedSend = jest.fn<SendToUserMock>(async () => []);
+    (restartedService as any).sendToUser = restartedSend;
+    const duplicate = await restartedService.sendToolApprovalNotification(
+      'access-token',
+      'aglit-agle-agent',
+      'session-1',
+      'tool-execution-restart'
+    );
+
+    expect(duplicate).toEqual([]);
+    expect(restartedSend).not.toHaveBeenCalled();
+  });
+
+  it('allows retry when the prior approval notification did not reach a device', async () => {
+    const storageManager = createMockStorageManager(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-approval-retry-'))
+    );
+    const service = new PushNotificationService(storageManager as any);
+    const sendToUser = jest
+      .fn<SendToUserMock>()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          deviceId: 'device-1',
+          success: true,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    (service as any).sendToUser = sendToUser;
+
+    const args = [
+      'access-token',
+      'aglit-agle-agent',
+      'session-1',
+      'tool-execution-retry',
+      { toolName: 'Terminal' },
+    ] as const;
+
+    await service.sendToolApprovalNotification(...args);
+    await service.sendToolApprovalNotification(...args);
+
+    expect(sendToUser).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -296,8 +484,11 @@ describe('PushNotificationService clarification notifications', () => {
       {
         agentName: 'Agle',
         taskId: 'task-deploy',
+        taskName: 'Deploy the mobile app',
+        taskTicketId: 'AGLE-816',
         deviceId: 'device-1',
         workspaceId: 'workspace-1',
+        imageUrl: '/session-assets/aglit-agle-agent/session-login/proofs/latest.png',
       }
     );
 
@@ -309,15 +500,48 @@ describe('PushNotificationService clarification notifications', () => {
     expect(payload).toMatchObject({
       type: 'task_clarification_required',
       actionable: true,
-      data: { urgent: true, sessionId: 'session-login' },
+      category: 'session_reply',
+      title: '⚠️ Agle needs your input (AGLE-816: Deploy the mobile app)',
+      imageUrl: '/session-assets/aglit-agle-agent/session-login/proofs/latest.png',
+      data: {
+        urgent: true,
+        sessionId: 'session-login',
+        taskId: 'task-deploy',
+        taskName: 'Deploy the mobile app',
+        ticketId: 'AGLE-816',
+      },
     });
     expect(sensitivePayload).toMatchObject({
       type: 'task_clarification_required',
       urgent: true,
       taskId: 'task-deploy',
+      taskName: 'Deploy the mobile app',
+      taskTicketId: 'AGLE-816',
+      proofImageUrl: '/session-assets/aglit-agle-agent/session-login/proofs/latest.png',
       deepLink:
-        'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-login?agentId=aglit-agle-agent&taskId=task-deploy',
+        'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-login?taskId=task-deploy&ticketId=AGLE-816',
     });
+  });
+
+  it('keeps a human-readable fallback title and reply action without task context', async () => {
+    const storageManager = createMockStorageManager(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-clarification-fallback-'))
+    );
+    const service = new PushNotificationService(storageManager as any);
+    const sendToUser = jest.fn<SendToUserMock>(async () => []);
+    (service as any).sendToUser = sendToUser;
+
+    await service.sendTaskClarificationRequiredNotification(
+      'access-token',
+      'aglit-agle-agent',
+      'session-login',
+      'Which account should I use?',
+      { agentName: 'Agle' }
+    );
+
+    const [, payload] = sendToUser.mock.calls[0] as [string, any];
+    expect(payload.title).toBe('⚠️ Agle needs your input');
+    expect(payload.category).toBe('session_reply');
   });
 
   it('deduplicates identical clarification notifications during the cooldown', async () => {
@@ -325,7 +549,13 @@ describe('PushNotificationService clarification notifications', () => {
       fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-clarification-dedupe-'))
     );
     const service = new PushNotificationService(storageManager as any);
-    const sendToUser = jest.fn<SendToUserMock>(async () => []);
+    const sendToUser = jest.fn<SendToUserMock>(async () => [
+      {
+        deviceId: 'device-1',
+        success: true,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
     (service as any).sendToUser = sendToUser;
 
     const args = [
@@ -754,6 +984,76 @@ describe('PushNotificationService recipient authorization fanout', () => {
 });
 
 describe('PushNotificationService todo completed notifications', () => {
+  it('durably suppresses duplicate todo completion deliveries', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-todo-dedupe-'));
+    const storageManager = createMockStorageManager(userDataRoot);
+    const firstService = new PushNotificationService(storageManager as any);
+    const firstSend = jest.fn<SendToUserMock>(async () => [
+      {
+        deviceId: 'device-1',
+        success: true,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    (firstService as any).sendToUser = firstSend;
+
+    const args = [
+      'access-token',
+      'aglit-agle-agent',
+      'session-1',
+      {
+        agentName: 'Agle',
+        todoContent: 'Verify notification formatting',
+        proofLabel: 'Tool: iPhone Screenshot (proof-1)',
+      },
+    ] as const;
+
+    await Promise.all([
+      firstService.sendTodoCompletedNotification(...args),
+      firstService.sendTodoCompletedNotification(...args),
+    ]);
+    expect(firstSend).toHaveBeenCalledTimes(1);
+
+    const restartedService = new PushNotificationService(storageManager as any);
+    const restartedSend = jest.fn<SendToUserMock>(async () => []);
+    (restartedService as any).sendToUser = restartedSend;
+    const duplicate = await restartedService.sendTodoCompletedNotification(...args);
+
+    expect(duplicate).toEqual([]);
+    expect(restartedSend).not.toHaveBeenCalled();
+  });
+
+  it('allows a todo completion retry after delivery fails', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-todo-retry-'));
+    const storageManager = createMockStorageManager(userDataRoot);
+    const service = new PushNotificationService(storageManager as any);
+    const sendToUser = jest
+      .fn<SendToUserMock>()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          deviceId: 'device-1',
+          success: true,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    (service as any).sendToUser = sendToUser;
+
+    const args = [
+      'access-token',
+      'aglit-agle-agent',
+      'session-1',
+      {
+        todoContent: 'Verify notification retry',
+        proofLabel: 'Tool: iPhone Screenshot (proof-2)',
+      },
+    ] as const;
+
+    expect(await service.sendTodoCompletedNotification(...args)).toEqual([]);
+    expect(await service.sendTodoCompletedNotification(...args)).toHaveLength(1);
+    expect(sendToUser).toHaveBeenCalledTimes(2);
+  });
+
   it('uses scoped chat deep links for task-created notifications when session scope is available', async () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-created-'));
     const storageManager = createMockStorageManager(userDataRoot);
@@ -777,16 +1077,22 @@ describe('PushNotificationService todo completed notifications', () => {
       Record<string, unknown>,
     ];
     const expectedDeepLink =
-      'aglit-ai://devices/remote-device-1/workspaces/workspace-1/chats/session-1?agentId=aglit-agle-agent&taskId=task-1&ticketId=AGLE-754';
-    expect(payload.data).toMatchObject({
+      'aglit-ai://devices/remote-device-1/workspaces/workspace-1/chats/session-1?taskId=task-1&ticketId=AGLE-754';
+    expect(payload).toMatchObject({
+      title: 'Finish notification proof',
+      body: 'Agle created this task',
+      data: {
       taskId: 'task-1',
       deviceId: 'remote-device-1',
       workspaceId: 'workspace-1',
       sessionId: 'session-1',
       deepLink: expectedDeepLink,
+      },
     });
     expect(sensitivePayload).toMatchObject({
       type: 'task_created',
+      title: 'Finish notification proof',
+      body: 'Agle created this task',
       taskId: 'task-1',
       deviceId: 'remote-device-1',
       workspaceId: 'workspace-1',
@@ -826,8 +1132,8 @@ describe('PushNotificationService todo completed notifications', () => {
 
         expect(payload).toMatchObject({
           type: 'todo_completed',
-          title: 'Agle finished todo',
-          body: 'Verify desktop stream reconnects\nProof: Tool: Browser Screenshot (tool-1)',
+          title: '✅ Agle finished todo',
+          body: 'Verify desktop stream reconnects',
           imageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           proofImageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           data: {
@@ -839,9 +1145,8 @@ describe('PushNotificationService todo completed notifications', () => {
         });
         expect(sensitivePayload).toMatchObject({
           type: 'todo_completed',
-          title: 'Agle finished todo',
-          subtitle: 'Todo completed',
-          body: 'Verify desktop stream reconnects\nProof: Tool: Browser Screenshot (tool-1)',
+          title: '✅ Agle finished todo',
+          body: 'Verify desktop stream reconnects',
           agentId: 'aglit-agle-agent',
           sessionId: 'session-1',
           deepLink: 'aglit-ai://session/aglit-agle-agent/session-1',
@@ -923,7 +1228,7 @@ describe('PushNotificationService todo completed notifications', () => {
       Record<string, unknown>,
     ];
     const expectedDeepLink =
-      'aglit-ai://devices/remote-device-1/workspaces/workspace-1/chats/session-1?agentId=aglit-agle-agent';
+      'aglit-ai://devices/remote-device-1/workspaces/workspace-1/chats/session-1';
     expect(payload).toMatchObject({
       type: 'todo_completed',
       imageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
@@ -991,7 +1296,6 @@ describe('PushNotificationService todo completed notifications', () => {
         expect(sensitivePayload).toMatchObject({
           type: 'todo_cancelled',
           title: 'Agle cancelled todo',
-          subtitle: 'Todo cancelled',
           body: 'Verify desktop stream reconnects\nReason: No longer needed after the upstream fix',
           agentId: 'aglit-agle-agent',
           sessionId: 'session-1',

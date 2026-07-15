@@ -243,6 +243,32 @@ describe('ToolDetailDialog', () => {
     await cleanup();
   });
 
+  it('renders caller-provided approval context above the normal preview', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={null}
+        pendingApproval={
+          {
+            id: 'pending-image',
+            status: 'pending',
+            approvalImage: '/session-assets/root-agent/session-1/proofs/mobile.png',
+            tool: {
+              name: 'p1_terminal',
+              displayName: 'Terminal',
+              arguments: { action: 'type', text: 'pnpm deploy:testflight' },
+            },
+          } as any
+        }
+        onClose={jest.fn()}
+        onApprove={jest.fn()}
+        onReject={jest.fn()}
+      />
+    );
+
+    expect(host.querySelector('img[alt="Approval context"]')).not.toBeNull();
+    await cleanup();
+  });
+
   it('renders execute_tools child tabs in the shared header instead of inline pills', async () => {
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog

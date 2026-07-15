@@ -2921,6 +2921,18 @@ export class SystemToolsProvider {
         }
       }
 
+      if (context?.sessionId) {
+        await this.taskService
+          .applyChatSessionTaskLifecycleEvent(
+            context.sessionId,
+            'respond_to_user',
+            resolvedFinalMessage.trim()
+          )
+          .catch(error => {
+            console.warn('[SystemTools] Failed to complete linked chat task:', error);
+          });
+      }
+
       if (context?.sessionId && targetAgentId !== 'unknown') {
         const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
         await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
@@ -7144,26 +7156,15 @@ export class SystemToolsProvider {
             return {};
           }
 
-          let proofImageUrl: string | undefined;
-          try {
-            const remoteInfo = await this.remoteAccessService.getUserRemoteAccessInfo();
-            if (remoteInfo.enabled && remoteInfo.tunnelUrl) {
-              const encodedRestPath = restOfPath
-                .split('/')
-                .filter(segment => segment.length > 0)
-                .map(segment => encodeURIComponent(segment))
-                .join('/');
-              const sessionAssetsPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(proofSessionId)}/${encodedRestPath}`;
-              proofImageUrl = `${remoteInfo.tunnelUrl}${sessionAssetsPath}`;
-              console.log(`[SystemTools] Found proof image URL: ${proofImageUrl}`);
-            } else {
-              console.warn(
-                `[SystemTools] Remote tunnel unavailable for proof image URL (enabled=${remoteInfo.enabled}, tunnelUrl=${remoteInfo.tunnelUrl ?? 'null'})`
-              );
-            }
-          } catch (error) {
-            console.warn('[SystemTools] Failed to build proof image URL:', error);
-          }
+          const encodedRestPath = restOfPath
+            .split('/')
+            .filter(segment => segment.length > 0)
+            .map(segment => encodeURIComponent(segment))
+            .join('/');
+          // Preserve the canonical agent/session scope so the push service can
+          // encrypt and serve this proof through the stable remote-access route.
+          const proofImageUrl = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(proofSessionId)}/${encodedRestPath}`;
+          console.log(`[SystemTools] Found proof image URL: ${proofImageUrl}`);
 
           return { path: proofImagePath, url: proofImageUrl };
         }
@@ -7775,24 +7776,6 @@ export class SystemToolsProvider {
       }
     }
 
-    await this.postSlackRelayMessage(
-      sessionId,
-      this.buildSlackClarificationMessage(summary, details)
-    );
-    await this.postEmailRelayMessage(
-      sessionId,
-      this.buildSlackClarificationMessage(summary, details),
-      { agentId: resolvedAgentId, auditLinkLabel: 'Assist' }
-    );
-    await this.maybeSpeakEmailRelayMessage(sessionId, summary, context);
-    const clarificationAgent = await this.agentService.getAgent(resolvedAgentId).catch(() => null);
-    void this.agentService.sendTaskClarificationRequiredPushNotification(
-      resolvedAgentId,
-      clarificationAgent?.name || resolvedAgentId,
-      sessionId,
-      summary
-    );
-
     const cutoffSignal = detectCutoff
       ? this.detectRecentSpeechCutoff()
       : { suspected: false, entries: [] };
@@ -7823,14 +7806,51 @@ export class SystemToolsProvider {
     }
 
     setSessionHiddenUntilUserMessage(sessionId, false);
+    // Establish the in-memory and persisted provider pause before publishing any
+    // notification that can cause the user to act. Otherwise an app restart can
+    // race the durable awaiting-user state and recovery may resume the provider.
+    pauseSessionById(sessionId, { reason: 'awaiting_user_message' });
 
     markSessionAsClarificationRequested(sessionId);
+
+    await this.postSlackRelayMessage(
+      sessionId,
+      this.buildSlackClarificationMessage(summary, details)
+    );
+    await this.postEmailRelayMessage(
+      sessionId,
+      this.buildSlackClarificationMessage(summary, details),
+      { agentId: resolvedAgentId, auditLinkLabel: 'Assist' }
+    );
+    await this.maybeSpeakEmailRelayMessage(sessionId, summary, context);
+    const clarificationAgent = await this.agentService.getAgent(resolvedAgentId).catch(() => null);
+    const clarificationProofImage = await this.resolveRespondToUserProofImage({
+      targetAgentId: resolvedAgentId,
+      sessionId,
+    });
+    void this.agentService.sendTaskClarificationRequiredPushNotification(
+      resolvedAgentId,
+      clarificationAgent?.name || resolvedAgentId,
+      sessionId,
+      summary,
+      clarificationProofImage.url
+    );
 
     const clarificationDisplayMessage = this.buildClarificationDisplayMessage(
       summary,
       details,
       questions
     );
+
+    await this.taskService
+      .applyChatSessionTaskLifecycleEvent(
+        sessionId,
+        'request_clarification',
+        clarificationDisplayMessage || summary
+      )
+      .catch(error => {
+        console.warn('[SystemTools] Failed to pause linked task for clarification:', error);
+      });
 
     if (clarificationDisplayMessage && context?.agentId && context?.sessionId) {
       try {

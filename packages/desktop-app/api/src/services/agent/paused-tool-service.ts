@@ -32,6 +32,7 @@ export interface PendingApprovalEntry {
   approvalRequest?: string;
   /** LLM-provided risk score for Intelligent Approval mode (0-100) */
   riskScore?: number;
+  approvalImage?: string;
   streamId?: string;
   appId?: string;
   appName?: string;
@@ -196,6 +197,7 @@ export class PausedToolService {
       ...(entry.message ? { message: entry.message } : {}),
       ...(entry.approvalRequest ? { approvalRequest: entry.approvalRequest } : {}),
       ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
+      ...(entry.approvalImage ? { approvalImage: entry.approvalImage } : {}),
       ...(entry.appId ? { appId: entry.appId } : {}),
       ...(entry.appName ? { appName: entry.appName } : {}),
       ...(entry.windowId ? { windowId: entry.windowId } : {}),

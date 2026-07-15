@@ -11,7 +11,6 @@ const CHAT_LANDING_SUGGESTION_CARD_GAP = 10;
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
 const APP_SURFACE_BACKGROUND = '#f8fbff';
 const APP_SURFACE_TOP_BACKGROUND = '#ffffff';
-const REMOTE_SURFACE_BACKGROUND = '#000000';
 const TRANSPARENT_BACKGROUND = 'transparent';
 const CHAT_OVERLAY_BACKGROUND = APP_SURFACE_BACKGROUND;
 
@@ -32,11 +31,11 @@ export const mobileAppStyles = StyleSheet.create({
   },
   mobileWebShellDark: {
     flex: 1,
-    backgroundColor: REMOTE_SURFACE_BACKGROUND,
+    backgroundColor: TRANSPARENT_BACKGROUND,
   },
   mobileWebShellWebView: {
     flex: 1,
-    backgroundColor: REMOTE_SURFACE_BACKGROUND,
+    backgroundColor: TRANSPARENT_BACKGROUND,
   },
   mobileWebShellDebugOverlay: {
     position: 'absolute',
@@ -59,7 +58,7 @@ export const mobileAppStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
-    backgroundColor: REMOTE_SURFACE_BACKGROUND,
+    backgroundColor: TRANSPARENT_BACKGROUND,
   },
   mobileWebShellLoadingText: {
     color: '#e2e8f0',
@@ -75,7 +74,14 @@ export const mobileAppStyles = StyleSheet.create({
   },
   authenticatedSafeArea: {
     flex: 1,
-    backgroundColor: REMOTE_SURFACE_BACKGROUND,
+    backgroundColor: APP_SURFACE_TOP_BACKGROUND,
+  },
+  authenticatedSafeAreaProbe: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0,
+  },
+  authenticatedSafeAreaProbeContent: {
+    flex: 1,
   },
   safeAreaInset: {
     flex: 1,

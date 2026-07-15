@@ -1,8 +1,7 @@
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
-  Keyboard,
-  StatusBar as NativeStatusBar,
+  type LayoutChangeEvent,
   Platform,
   SafeAreaView,
   ScrollView,
@@ -220,6 +219,14 @@ function buildMobileWebSessionSyncSource(params: {
   };
 }
 
+function haveSameOrigin(left: string, right: string): boolean {
+  try {
+    return new URL(left).origin === new URL(right).origin;
+  } catch {
+    return false;
+  }
+}
+
 async function requestRemoteAuthenticate(
   targetDeviceId: string | null,
   targetWorkspaceId: string | null,
@@ -253,6 +260,53 @@ async function requestRemoteAuthenticate(
 }
 
 function AppContent(): React.JSX.Element {
+  const [authenticatedSafeAreaLayout, setAuthenticatedSafeAreaLayout] = useState({
+    frameWidth: 0,
+    frameHeight: 0,
+    contentX: 0,
+    contentY: 0,
+    contentWidth: 0,
+    contentHeight: 0,
+  });
+  const authenticatedWebContentInset = useMemo(() => {
+    if (Platform.OS !== 'ios' || authenticatedSafeAreaLayout.frameHeight <= 0) {
+      return undefined;
+    }
+    return {
+      top: authenticatedSafeAreaLayout.contentY,
+      right: Math.max(
+        0,
+        authenticatedSafeAreaLayout.frameWidth -
+          authenticatedSafeAreaLayout.contentX -
+          authenticatedSafeAreaLayout.contentWidth
+      ),
+      bottom: Math.max(
+        0,
+        authenticatedSafeAreaLayout.frameHeight -
+          authenticatedSafeAreaLayout.contentY -
+          authenticatedSafeAreaLayout.contentHeight
+      ),
+      left: authenticatedSafeAreaLayout.contentX,
+    };
+  }, [authenticatedSafeAreaLayout]);
+  const handleAuthenticatedSafeAreaFrameLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setAuthenticatedSafeAreaLayout(current => ({
+      ...current,
+      frameWidth: width,
+      frameHeight: height,
+    }));
+  }, []);
+  const handleAuthenticatedSafeAreaContentLayout = useCallback((event: LayoutChangeEvent) => {
+    const { x, y, width, height } = event.nativeEvent.layout;
+    setAuthenticatedSafeAreaLayout(current => ({
+      ...current,
+      contentX: x,
+      contentY: y,
+      contentWidth: width,
+      contentHeight: height,
+    }));
+  }, []);
   const accessTokenRef = useRef<string | null>(null);
   const refreshTokenRef = useRef<string | null>(null);
   const accessExpiryRef = useRef<number | null>(null);
@@ -592,28 +646,6 @@ function AppContent(): React.JSX.Element {
   const mobileWebChatWorkspaceId = selectedMobileWebChatWorkspaceId;
   const mobileWebRouteAgentId = selectedMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID;
   const shouldShowNativeLogin = !hasSession;
-  useEffect(() => {
-    if (Platform.OS !== 'ios') {
-      return;
-    }
-
-    const applyStatusBarState = () => {
-      // Keep the iOS status-bar safe area active. Hiding it collapses the top
-      // inset and lets the authenticated WebView/header render underneath the
-      // Dynamic Island on physical iPhones.
-      NativeStatusBar.setHidden(false, 'none');
-      NativeStatusBar.setBarStyle(shouldShowNativeLogin ? 'dark-content' : 'light-content', true);
-    };
-
-    applyStatusBarState();
-    const keyboardShowSubscription = Keyboard.addListener('keyboardDidShow', applyStatusBarState);
-    const keyboardHideSubscription = Keyboard.addListener('keyboardDidHide', applyStatusBarState);
-
-    return () => {
-      keyboardShowSubscription.remove();
-      keyboardHideSubscription.remove();
-    };
-  }, [shouldShowNativeLogin]);
 
   useEffect(() => {
     if (!shouldShowNativeLogin) {
@@ -925,14 +957,21 @@ function AppContent(): React.JSX.Element {
       loginToken: routeTarget?.loginToken,
       cacheBust: `${APP_VERSION}-${webViewReloadKey}`,
     });
-    const sessionSyncSource = buildMobileWebSessionSyncSource({
-      targetUrl: uri,
-      publicSessionId: publicSessionIdRef.current,
-      csrfToken: csrfTokenRef.current,
-      accessToken: accessTokenRef.current,
-      refreshToken: refreshTokenRef.current,
-      accessTokenExpiresAt: accessExpiryRef.current,
-    });
+    // A physical-device dev bundle can load its shared UI from the host Vite
+    // proxy while public auth remains on app.aglit.ai. Posting session-sync to
+    // the Vite origin would incorrectly hit the deny-by-default device API.
+    // The bridge already injects the same authenticated headers/cookies for
+    // this local-proxy case, so reserve session-sync for a matching origin.
+    const sessionSyncSource = haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)
+      ? buildMobileWebSessionSyncSource({
+          targetUrl: uri,
+          publicSessionId: publicSessionIdRef.current,
+          csrfToken: csrfTokenRef.current,
+          accessToken: accessTokenRef.current,
+          refreshToken: refreshTokenRef.current,
+          accessTokenExpiresAt: accessExpiryRef.current,
+        })
+      : null;
     if (sessionSyncSource) {
       return sessionSyncSource;
     }
@@ -1566,8 +1605,25 @@ function AppContent(): React.JSX.Element {
   }
 
   return (
-    <SafeAreaView style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}>
-      <StatusBar hidden={false} style="light" backgroundColor="#000000" />
+    <LinearGradient
+      colors={['#ffffff', '#f8fbff', '#eef6ff']}
+      locations={[0, 0.48, 1]}
+      style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}
+    >
+      {/* The native surface paints edge-to-edge while only the WebView content is
+          inset. The invisible probe reads the real device insets, while the
+          full-frame WebView keeps its own background behind iPhone system UI. */}
+      <StatusBar hidden={false} style="dark" backgroundColor="transparent" translucent />
+      <SafeAreaView
+        pointerEvents="none"
+        style={styles.authenticatedSafeAreaProbe}
+        onLayout={handleAuthenticatedSafeAreaFrameLayout}
+      >
+        <View
+          style={styles.authenticatedSafeAreaProbeContent}
+          onLayout={handleAuthenticatedSafeAreaContentLayout}
+        />
+      </SafeAreaView>
       <MobileAuthenticatedWebViewPage
         styles={styles}
         source={mobileWebChatSource}
@@ -1576,6 +1632,7 @@ function AppContent(): React.JSX.Element {
         reloadKey={webViewReloadKey}
         loadingLabel={isRestoringSession || !remoteAuthBootstrapReady ? 'Opening chat' : 'Chat'}
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
+        safeAreaInsets={authenticatedWebContentInset}
         onMessage={handleWebViewMessage}
         onLoadStart={event => {
           if (!SHOW_WEBVIEW_DEBUG_OVERLAY) {
@@ -1623,7 +1680,7 @@ function AppContent(): React.JSX.Element {
           setIsRestoringSession(false);
         }}
       />
-    </SafeAreaView>
+    </LinearGradient>
   );
 }
 

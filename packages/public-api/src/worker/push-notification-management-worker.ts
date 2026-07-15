@@ -55,6 +55,68 @@ type PushDeviceEntry = {
 };
 
 const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
+const PUSH_NOTIFICATION_PREFERENCES_PREFIX = 'push-preferences:';
+
+type PushNotificationPreferences = {
+  taskCreated: boolean;
+  taskCompleted: boolean;
+  taskUpdates: boolean;
+  todoCompleted: boolean;
+  todoCancelled: boolean;
+  approvals: boolean;
+  clarifications: boolean;
+  chatReplies: boolean;
+};
+
+const DEFAULT_PUSH_NOTIFICATION_PREFERENCES: PushNotificationPreferences = {
+  taskCreated: true,
+  taskCompleted: true,
+  taskUpdates: true,
+  todoCompleted: true,
+  todoCancelled: true,
+  approvals: true,
+  clarifications: true,
+  chatReplies: true,
+};
+
+const normalizePushNotificationPreferences = (
+  value: unknown
+): PushNotificationPreferences => {
+  const record = value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+  return Object.fromEntries(
+    Object.entries(DEFAULT_PUSH_NOTIFICATION_PREFERENCES).map(([key, defaultValue]) => [
+      key,
+      typeof record[key] === 'boolean' ? record[key] : defaultValue,
+    ])
+  ) as PushNotificationPreferences;
+};
+
+const resolvePushPreferenceCategory = (
+  payload: PushNotificationPayload
+): keyof PushNotificationPreferences => {
+  const explicit = payload.data?.preferenceCategory;
+  if (explicit && explicit in DEFAULT_PUSH_NOTIFICATION_PREFERENCES) {
+    return explicit as keyof PushNotificationPreferences;
+  }
+  switch (payload.type) {
+    case 'tool_approval_required':
+      return 'approvals';
+    case 'task_clarification_required':
+      return 'clarifications';
+    case 'todo_completed':
+      return 'todoCompleted';
+    case 'todo_cancelled':
+      return 'todoCancelled';
+    case 'task_created':
+      return 'taskCreated';
+    case 'task_updated':
+      return 'taskUpdates';
+    default:
+      return 'chatReplies';
+  }
+};
 
 const getAuthenticatedUser = (c: Context): AuthenticatedUserLike | undefined =>
   c.get('authenticatedUser') as AuthenticatedUserLike | undefined;
@@ -413,6 +475,32 @@ export const createPushNotificationManagementWorker = (
     }
   });
 
+  app.get('/me/push/preferences', deps.requireAuth, async c => {
+    const userId = getAuthenticatedUser(c)?.id;
+    if (!userId) {
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+    const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
+    const stored = await pushDevices.get(`${PUSH_NOTIFICATION_PREFERENCES_PREFIX}${userId}`);
+    const preferences = normalizePushNotificationPreferences(stored ? JSON.parse(stored) : null);
+    return c.json({ success: true, preferences });
+  });
+
+  app.put('/me/push/preferences', deps.requireAuth, async c => {
+    const userId = getAuthenticatedUser(c)?.id;
+    if (!userId) {
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+    const body = await c.req.json<{ preferences?: unknown }>();
+    const preferences = normalizePushNotificationPreferences(body?.preferences);
+    const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
+    await pushDevices.put(
+      `${PUSH_NOTIFICATION_PREFERENCES_PREFIX}${userId}`,
+      JSON.stringify(preferences)
+    );
+    return c.json({ success: true, preferences });
+  });
+
   app.post('/me/push/send', deps.requireAuth, async c => {
     try {
       const authenticatedUser = getAuthenticatedUser(c);
@@ -461,7 +549,12 @@ export const createPushNotificationManagementWorker = (
         return c.json({ success: true, sent: 0, results: [] });
       }
 
-      const results: Array<{ deviceId: string; success: boolean; error?: string }> = [];
+      const results: Array<{
+        deviceId: string;
+        success: boolean;
+        error?: string;
+        suppressed?: boolean;
+      }> = [];
       let successCount = 0;
       const perDevicePayloadMap = new Map<string, PushNotificationPayload>();
       if (body.perDevicePayloads) {
@@ -471,6 +564,19 @@ export const createPushNotificationManagementWorker = (
           }
         }
       }
+      const preferenceCache = new Map<string, PushNotificationPreferences>();
+      const getPreferences = async (recipientUserId: string) => {
+        const cached = preferenceCache.get(recipientUserId);
+        if (cached) return cached;
+        const stored = await env.PUSH_DEVICES.get(
+          `${PUSH_NOTIFICATION_PREFERENCES_PREFIX}${recipientUserId}`
+        );
+        const preferences = normalizePushNotificationPreferences(
+          stored ? JSON.parse(stored) : null
+        );
+        preferenceCache.set(recipientUserId, preferences);
+        return preferences;
+      };
 
       const preferredAPNsDeviceByInstallation = new Map<
         string,
@@ -526,6 +632,12 @@ export const createPushNotificationManagementWorker = (
 
         const payloadForDevice = perDevicePayloadMap.get(deviceId) ?? body.payload;
         if (!payloadForDevice) {
+          continue;
+        }
+        const preferences = await getPreferences(recipientUserId);
+        const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
+        if (!preferences[preferenceCategory]) {
+          results.push({ deviceId, success: true, suppressed: true });
           continue;
         }
 

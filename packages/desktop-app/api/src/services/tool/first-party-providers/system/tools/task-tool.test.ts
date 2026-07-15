@@ -83,7 +83,8 @@ describe('TaskTool', () => {
     );
 
     expect(result.isError).toBe(true);
-    expect(result.content?.[0]?.text).not.toContain('\"task\":{}');
+    const resultContent = result.content as Array<{ text?: string }> | undefined;
+    expect(resultContent?.[0]?.text).not.toContain('\"task\":{}');
   });
 
   it('creates tasks in the current agent workspace when no explicit workspace is provided', async () => {
@@ -120,7 +121,10 @@ describe('TaskTool', () => {
       })),
     };
 
-    const tool = new TaskTool(taskService as any, {} as any);
+    const sendTaskCreatedPushNotification = jest.fn().mockResolvedValue(undefined);
+    const tool = new TaskTool(taskService as any, {} as any, {
+      sendTaskCreatedPushNotification,
+    } as any);
     const result = await tool.execute(
       {
         action: 'create',
@@ -131,6 +135,8 @@ describe('TaskTool', () => {
       },
       {
         agentId: 'workspace-agent',
+        sessionId: 'creating-session',
+        publicApiAccessToken: 'create-request-token',
       } as any
     );
 
@@ -143,6 +149,7 @@ describe('TaskTool', () => {
         name: 'Agent-created task',
         description: 'Continue the mobile QA work.',
         workspaceId: 'workspace-agent-home',
+        chatSessionId: 'creating-session',
         source: 'workspace:workspace-agent-home',
         sequence: expect.objectContaining({
           tool: expect.objectContaining({
@@ -163,6 +170,17 @@ describe('TaskTool', () => {
             }),
           }),
         }),
+      })
+    );
+    expect(sendTaskCreatedPushNotification).toHaveBeenCalledWith(
+      'workspace-agent',
+      'Aglit AI',
+      'task-123',
+      'Agent-created task',
+      expect.objectContaining({
+        workspaceId: 'workspace-agent-home',
+        sessionId: 'creating-session',
+        accessToken: 'create-request-token',
       })
     );
   });
@@ -205,7 +223,10 @@ describe('TaskTool', () => {
       })),
     };
 
-    const tool = new TaskTool(taskService as any, {} as any);
+    const sendTaskUpdatedPushNotification = jest.fn().mockResolvedValue(undefined);
+    const tool = new TaskTool(taskService as any, {} as any, {
+      sendTaskUpdatedPushNotification,
+    } as any);
     const result = await tool.execute(
       {
         action: 'update',
@@ -214,6 +235,7 @@ describe('TaskTool', () => {
       },
       {
         agentId: 'aglit-agle-agent',
+        publicApiAccessToken: 'update-request-token',
       } as any
     );
 
@@ -236,6 +258,17 @@ describe('TaskTool', () => {
             }),
           }),
         }),
+      })
+    );
+    expect(sendTaskUpdatedPushNotification).toHaveBeenCalledWith(
+      'aglit-agle-agent',
+      expect.any(String),
+      'task-legacy-placeholder',
+      'Old placeholder task',
+      expect.objectContaining({
+        workspaceId: 'workspace-agent-home',
+        status: 'active',
+        accessToken: 'update-request-token',
       })
     );
   });

@@ -1302,11 +1302,70 @@ export class AgentManagementService {
     return resolveNotificationSessionScope(this.storageManager, agentId, sessionId);
   }
 
-  private resolveNotificationRecipientEmails(agentId: string, sessionId: string): string[] {
+  private async resolveNotificationRecipientEmails(
+    agentId: string,
+    sessionId: string
+  ): Promise<string[]> {
     const scope = this.resolveNotificationSessionScope(agentId, sessionId);
-    return Array.isArray(scope.allowedNotificationRecipientEmails)
-      ? scope.allowedNotificationRecipientEmails
-      : [];
+    if (
+      Array.isArray(scope.allowedNotificationRecipientEmails) &&
+      scope.allowedNotificationRecipientEmails.length > 0
+    ) {
+      return scope.allowedNotificationRecipientEmails;
+    }
+
+    // Local owner sessions created before notification-recipient metadata was
+    // persisted still have an authenticated public API identity. Target only
+    // that authenticated owner; never infer a recipient from route/session IDs.
+    const currentUserEmail = (await this.getCurrentUserEmail())?.trim().toLowerCase();
+    return currentUserEmail ? [currentUserEmail] : [];
+  }
+
+  private async resolveNotificationTaskContext(sessionId: string): Promise<{
+    taskId?: string;
+    taskName?: string;
+    taskTicketId?: string;
+    isRecurring?: boolean;
+  }> {
+    try {
+      const task = await container.resolve(TaskService).resolveTaskBySessionId(sessionId);
+      if (!task) return {};
+      const taskRecord = task as typeof task & { ticketId?: string };
+      const isRecurring = Array.isArray(task.trigger)
+        ? task.trigger.some(trigger => {
+            const record = trigger as unknown as { type?: string; frequency?: string };
+            return record.type === 'time' && record.frequency !== 'once';
+          })
+        : false;
+      return {
+        taskId: typeof task.id === 'string' ? task.id.trim() || undefined : undefined,
+        taskName: typeof task.name === 'string' ? task.name.trim() || undefined : undefined,
+        taskTicketId:
+          typeof taskRecord.ticketId === 'string'
+            ? taskRecord.ticketId.trim() || undefined
+            : undefined,
+        isRecurring,
+      };
+    } catch (error) {
+      console.warn('[AgentManagementService] Failed to resolve notification task context:', error);
+      return {};
+    }
+  }
+
+  private formatApprovalNotificationToolArgs(
+    resolvedToolId: string,
+    args: Record<string, unknown>
+  ): string | undefined {
+    const normalizedToolId = resolvedToolId.trim().toLowerCase();
+    const action = normalizeOptionalString(args.action);
+    if (normalizedToolId.includes('terminal')) {
+      const command = normalizeOptionalString(args.text) ?? normalizeOptionalString(args.command);
+      if (command) {
+        const compactCommand = command.replace(/\s+/g, ' ').slice(0, 180).trim();
+        return `${action ? `Action: ${action} — ` : ''}Command: ${compactCommand}`;
+      }
+    }
+    return action ? `Action: ${action}` : undefined;
   }
 
   private getToolApprovalService(): PausedToolService | null {
@@ -4234,6 +4293,29 @@ export class AgentManagementService {
         params.arguments = args;
       }
 
+      const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
+      const sessionIdFromParamsContext =
+        typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
+      const sessionIdFromBodyContext =
+        typeof (req.body as any)?.context?.sessionId === 'string'
+          ? (req.body as any).context.sessionId
+          : undefined;
+      requestSessionId =
+        sessionIdFromMeta || sessionIdFromParamsContext || sessionIdFromBodyContext;
+      if (!requestSessionId) {
+        requestSessionId = this.inferSessionIdFromToolArgs(args);
+      }
+      if (!requestSessionId) {
+        const sessionPathHint =
+          typeof _meta.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
+        if (sessionPathHint) {
+          const normalized = path.basename(sessionPathHint);
+          if (normalized && normalized !== '.' && normalized !== '..') {
+            requestSessionId = normalized;
+          }
+        }
+      }
+
       if (rawToolName === 'p1_task') {
         const requestQuery = req.query as Record<string, unknown> | undefined;
         const scopedWorkspaceId =
@@ -4245,7 +4327,12 @@ export class AgentManagementService {
         if (scopedWorkspaceId) {
           const { tryHandleDirectWorkspaceTaskToolExecution } =
             await import('../../routers/remote-access-workspace-task-fast-path');
-          if (await tryHandleDirectWorkspaceTaskToolExecution(req.body, scopedWorkspaceId, res)) {
+          if (
+            await tryHandleDirectWorkspaceTaskToolExecution(req.body, scopedWorkspaceId, res, {
+              agentId,
+              sessionId: requestSessionId,
+            })
+          ) {
             return;
           }
         }
@@ -4278,35 +4365,6 @@ export class AgentManagementService {
           : null;
       let effectiveRequestedToolExecutionId = requestedToolExecutionId;
       let requestToolContext: AgentToolContext = this.extractToolContext(_meta) || {};
-      const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
-      const sessionIdFromParamsContext =
-        typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
-      const sessionIdFromBodyContext =
-        typeof (req.body as any)?.context?.sessionId === 'string'
-          ? (req.body as any).context.sessionId
-          : undefined;
-
-      requestSessionId =
-        sessionIdFromMeta || sessionIdFromParamsContext || sessionIdFromBodyContext;
-
-      if (!requestSessionId) {
-        const sessionIdFromArgs = this.inferSessionIdFromToolArgs(args);
-        if (sessionIdFromArgs) {
-          requestSessionId = sessionIdFromArgs;
-        }
-      }
-
-      if (!requestSessionId) {
-        const sessionPathHint =
-          typeof _meta.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
-        if (sessionPathHint) {
-          const normalized = path.basename(sessionPathHint);
-          if (normalized && normalized !== '.' && normalized !== '..') {
-            requestSessionId = normalized;
-          }
-        }
-      }
-
       // console.log(`🔑 [AgentManagementService] Tool execution session context:`, {
       //   toolName: rawToolName,
       //   extractedSessionId: requestSessionId,
@@ -5311,6 +5369,9 @@ export class AgentManagementService {
           status: 'pending',
           message: normalizedToolReason ?? undefined,
           approvalRequest,
+          ...(normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
+            ? { approvalImage: normalizeOptionalString(args.x_aglit_ai_tool_approval_image)! }
+            : {}),
           ...(typeof normalizedToolRiskScore === 'number'
             ? { riskScore: normalizedToolRiskScore }
             : {}),
@@ -5346,6 +5407,9 @@ export class AgentManagementService {
             ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
             ...(pendingToolWebsite ? { website: pendingToolWebsite } : {}),
             ...(pendingToolPreviewPayload ? { previewPayload: pendingToolPreviewPayload } : {}),
+            ...(normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
+              ? { approvalImage: normalizeOptionalString(args.x_aglit_ai_tool_approval_image)! }
+              : {}),
             hiddenFromConversation: false,
             isExecuting: false,
             ...(typeof normalizedToolRiskScore === 'number'
@@ -5421,7 +5485,9 @@ export class AgentManagementService {
               toolDisplayName,
               normalizedToolReason ?? undefined,
               toolPresentation.actionLabel,
-              pendingToolAppIcon
+              pendingToolAppIcon,
+              this.formatApprovalNotificationToolArgs(resolvedToolId, args),
+              normalizeOptionalString(args.x_aglit_ai_tool_approval_image) ?? undefined
             );
           }
         }
@@ -6111,6 +6177,7 @@ export class AgentManagementService {
         delete cleanedArgs.__userInitiated;
         delete cleanedArgs.__customToolInvokeReadOnly;
         delete cleanedArgs.x_aglit_ai_set_chat_title;
+        delete cleanedArgs.x_aglit_ai_tool_approval_image;
         const executionPromise = toolsProviderService.executeTool(
           toolName, // Use toolName which is the full tool ID
           cleanedArgs,
@@ -9628,7 +9695,7 @@ export class AgentManagementService {
     }
 
     try {
-      const notificationRecipientEmails = this.resolveNotificationRecipientEmails(
+      const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
         agentId,
         sessionId
       );
@@ -9638,6 +9705,7 @@ export class AgentManagementService {
         );
         return;
       }
+      const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const results = await this.pushNotificationService.sendSessionCompletedNotification(
         accessToken,
         agentId,
@@ -9645,6 +9713,7 @@ export class AgentManagementService {
         {
           agentName,
           finalMessage,
+          ...taskContext,
           imageUrl,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           ...this.resolveNotificationSessionScope(agentId, sessionId),
@@ -9669,19 +9738,21 @@ export class AgentManagementService {
     agentId: string,
     agentName: string,
     sessionId: string,
-    summary: string
+    summary: string,
+    imageUrl?: string
   ): Promise<void> {
     if (!this.pushNotificationService) return;
     const accessToken = await this.getCurrentUserAccessToken();
     if (!accessToken) return;
     try {
-      const notificationRecipientEmails = this.resolveNotificationRecipientEmails(
+      const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
         agentId,
         sessionId
       );
       if (notificationRecipientEmails.length === 0) {
         return;
       }
+      const taskContext = await this.resolveNotificationTaskContext(sessionId);
       await this.pushNotificationService.sendTaskClarificationRequiredNotification(
         accessToken,
         agentId,
@@ -9689,6 +9760,8 @@ export class AgentManagementService {
         summary,
         {
           agentName,
+          ...taskContext,
+          imageUrl,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           ...this.resolveNotificationSessionScope(agentId, sessionId),
         }
@@ -9722,7 +9795,7 @@ export class AgentManagementService {
     }
 
     try {
-      const notificationRecipientEmails = this.resolveNotificationRecipientEmails(
+      const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
         agentId,
         sessionId
       );
@@ -9732,6 +9805,7 @@ export class AgentManagementService {
         );
         return;
       }
+      const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
         agentId,
@@ -9741,6 +9815,7 @@ export class AgentManagementService {
           todoContent,
           proofLabel,
           imageUrl,
+          taskTicketId: taskContext.taskTicketId,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           ...this.resolveNotificationSessionScope(agentId, sessionId),
         }
@@ -9768,6 +9843,7 @@ export class AgentManagementService {
       ticketId?: string;
       workspaceId?: string;
       sessionId?: string;
+      accessToken?: string;
     }
   ): Promise<void> {
     console.log(
@@ -9779,7 +9855,7 @@ export class AgentManagementService {
       return;
     }
 
-    const accessToken = await this.getCurrentUserAccessToken();
+    const accessToken = options?.accessToken?.trim() || (await this.getCurrentUserAccessToken());
     if (!accessToken) {
       console.log('🔔 [AgentManagementService] No access token available for task push notification');
       return;
@@ -9816,6 +9892,49 @@ export class AgentManagementService {
     }
   }
 
+  public async sendTaskUpdatedPushNotification(
+    agentId: string,
+    agentName: string,
+    taskId: string,
+    taskName: string,
+    options?: {
+      ticketId?: string;
+      workspaceId?: string;
+      sessionId?: string;
+      status?: string;
+      imageUrl?: string;
+      isRecurring?: boolean;
+      accessToken?: string;
+    }
+  ): Promise<void> {
+    if (!this.pushNotificationService) return;
+    const accessToken = options?.accessToken?.trim() || (await this.getCurrentUserAccessToken());
+    if (!accessToken) return;
+    try {
+      const sessionScope = options?.sessionId
+        ? this.resolveNotificationSessionScope(agentId, options.sessionId)
+        : {};
+      await this.pushNotificationService.sendTaskUpdatedNotification(
+        accessToken,
+        agentId,
+        taskId,
+        {
+          agentName,
+          taskName,
+          ticketId: options?.ticketId,
+          status: options?.status,
+          imageUrl: options?.imageUrl,
+          isRecurring: options?.isRecurring,
+          deviceId: sessionScope.deviceId,
+          workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
+          sessionId: options?.sessionId,
+        }
+      );
+    } catch (error) {
+      console.warn('⚠️ [AgentManagementService] Failed to send task update push:', error);
+    }
+  }
+
   public async sendTodoCancelledPushNotification(
     agentId: string,
     agentName: string,
@@ -9840,7 +9959,7 @@ export class AgentManagementService {
     }
 
     try {
-      const notificationRecipientEmails = this.resolveNotificationRecipientEmails(
+      const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
         agentId,
         sessionId
       );
@@ -9889,7 +10008,8 @@ export class AgentManagementService {
     toolReason?: string,
     actionLabel?: string | null,
     appIcon?: string | null,
-    toolArgs?: string
+    toolArgs?: string,
+    approvalImage?: string
   ): Promise<void> {
     if (!this.pushNotificationService) {
       verboseLog('🔔 [AgentManagementService] Push notification service not available');
@@ -9915,6 +10035,10 @@ export class AgentManagementService {
           toolReason,
           actionLabel,
           appIcon,
+          toolArgs,
+          approvalImage,
+          ...(await this.resolveNotificationTaskContext(sessionId)),
+          ...this.resolveNotificationSessionScope(agentId, sessionId),
         }
       );
 
@@ -10210,6 +10334,7 @@ export class AgentManagementService {
         const cleanedToolArgs = { ...toolArgs };
         delete cleanedToolArgs.__userInitiated;
         delete cleanedToolArgs.__customToolInvokeReadOnly;
+        delete cleanedToolArgs.x_aglit_ai_tool_approval_image;
         const approvedExecutionToolContext: AgentToolContext = { isReadOnly: true };
         if (
           this.isExecuteToolsWrapperAction({
@@ -10626,6 +10751,7 @@ export class AgentManagementService {
         const cleanedToolArgs = { ...toolArgs };
         delete cleanedToolArgs.__userInitiated;
         delete cleanedToolArgs.__customToolInvokeReadOnly;
+        delete cleanedToolArgs.x_aglit_ai_tool_approval_image;
         const fallbackExecutionToolContext: AgentToolContext = { isReadOnly: true };
         if (
           this.isExecuteToolsWrapperAction({

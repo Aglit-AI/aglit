@@ -4,7 +4,6 @@ import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { memo, useEffect, useMemo, useState } from 'react';
 
 import {
-  deriveToolIcon,
   LiveStream,
   P1BrowserInput,
   P1McpInput,
@@ -14,9 +13,10 @@ import {
   TypedToolId,
   VisualFrame,
   deriveStreamTitle,
+  deriveToolIcon,
 } from '@aglit-ai/types';
 
-import { useLiveStreamStore } from '../../stores/liveStreamStore';
+import { isTerminalStream, useLiveStreamStore } from '../../stores/liveStreamStore';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { buildExecuteToolsChildren } from './shared/executeToolsModel';
 import { resolveTodoAction } from './shared/todoActions';
@@ -32,8 +32,8 @@ import {
   BrowserJavaScriptPreview,
   BrowserJavaScriptResponsePreview,
   DesktopClickPreview,
-  DesktopScrollPreview,
   DesktopScreenshotPreview,
+  DesktopScrollPreview,
   DesktopViewPreview,
   FileDeletePreview,
   FileUpdatePreview,
@@ -182,6 +182,8 @@ import {
   MailResponse,
   MarkTodoDoneRequest,
   MarkTodoDoneResponse,
+  MobileDeviceRequest,
+  MobileDeviceResponse,
   NotesRequest,
   NotesResponse,
   // Terminal
@@ -199,6 +201,7 @@ import {
   RemindersResponse,
   SearchMcpServersRequest,
   SearchMcpServersResponse,
+  SetChatTitleRequest,
   SpeakRequest,
   SpeakResponse,
   TerminalTypeRequest,
@@ -273,6 +276,9 @@ const extractScreenshotUrl = (
     const beforeFrame = metadata.beforeFrame as Record<string, unknown> | undefined;
     const afterFrame = metadata.afterFrame as Record<string, unknown> | undefined;
     const latestFrame = metadata.latestFrame as Record<string, unknown> | undefined;
+    const firstWindow = Array.isArray(metadata.windows)
+      ? (metadata.windows[0] as Record<string, unknown> | undefined)
+      : undefined;
     const candidates = [
       afterFrame?.path,
       latestFrame?.path,
@@ -285,6 +291,9 @@ const extractScreenshotUrl = (
       metadataResult?.capturePath,
       metadataResult?.sessionAssetUri,
       metadataResult?.screenshotPath,
+      firstWindow?.screenshotUri,
+      firstWindow?.sessionAssetUri,
+      firstWindow?.screenshotPath,
       (metadata._meta as Record<string, unknown>)?.screenshotPath,
       (metadata._meta as Record<string, unknown>)?.sessionAssetUri,
     ];
@@ -606,6 +615,10 @@ function FormattedToolRequestAndResponseComponent({
     [storeSessionStreams]
   );
   const effectiveLiveStreams = storeLiveStreams;
+  const soleTerminalPreviewStreamId = useMemo(() => {
+    const terminalStreams = effectiveLiveStreams.filter(isTerminalStream);
+    return terminalStreams.length === 1 ? terminalStreams[0]?.streamId ?? null : null;
+  }, [effectiveLiveStreams]);
   const effectiveResolveStreamById = useMemo(() => {
     return (streamId: string): LiveStream | null => {
       const trimmed = streamId.trim();
@@ -668,6 +681,20 @@ function FormattedToolRequestAndResponseComponent({
   }, [hideStreamPreview, resolvedPreviewFrame]);
 
   const previewFrame = resolvedPreviewFrame ?? heldPreviewFrame;
+  const componentPreviewMeta = useMemo(() => {
+    if (!previewFrame) {
+      return previewMeta;
+    }
+    if (previewMeta?.afterFrame || previewMeta?.latestFrame || previewMeta?.frame) {
+      return previewMeta;
+    }
+    return {
+      ...(previewMeta ?? {}),
+      // Populate every action-specific formatted preview with the shared resolver's best
+      // persisted/live frame when the tool response did not carry its own proof frame.
+      latestFrame: previewFrame,
+    };
+  }, [previewFrame, previewMeta]);
   const previewStream = hideStreamPreview ? null : (previewResolution?.stream ?? null);
   const previewStreamId = hideStreamPreview
     ? null
@@ -738,10 +765,14 @@ function FormattedToolRequestAndResponseComponent({
   const previewStreamIcon = hideStreamPreview
     ? null
     : isBrowserToolPreview && hasTabScopedPreview
-      ? (previewStream?.appIcon ?? deriveToolIcon('p1_browser') ?? previewResolution?.streamIcon ?? null)
+      ? (previewStream?.appIcon ??
+        deriveToolIcon('p1_browser') ??
+        previewResolution?.streamIcon ??
+        null)
       : (previewResolution?.streamIcon ?? null);
 
-  const resultRecord = result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
+  const resultRecord =
+    result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
   const resultEnvelopeMeta = (resultRecord?._meta as Record<string, unknown> | undefined) ?? null;
   const resultAssetEventMetadata = (
     resultEnvelopeMeta?.assetEvent as Record<string, unknown> | undefined
@@ -977,7 +1008,7 @@ function FormattedToolRequestAndResponseComponent({
               <FileViewRequest
                 args={args}
                 result={result}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
                 agentId={executionAgentId}
                 sessionId={executionSessionId}
               />
@@ -988,7 +1019,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
               sessionId={executionSessionId}
             />
           );
@@ -999,7 +1030,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1011,7 +1042,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1023,7 +1054,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1037,7 +1068,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1049,7 +1080,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1076,7 +1107,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1085,12 +1116,49 @@ function FormattedToolRequestAndResponseComponent({
         case 'query':
         case 'run_command':
           if (showResponse) {
+            const argsSessionId = toTrimmedString(args.sessionId);
+            // Older terminal calls used the chat session id in `args.sessionId`; newer calls use
+            // that field for the terminal session itself. Never mistake the chat route for a PTY.
+            const terminalSessionIdFromArgs =
+              argsSessionId && argsSessionId !== executionSessionId ? argsSessionId : null;
+            const terminalWindowId =
+              toTrimmedString(args.windowId) ??
+              terminalSessionIdFromArgs ??
+              toTrimmedString(componentPreviewMeta?.terminalSessionId) ??
+              toTrimmedString(componentPreviewMeta?.windowId) ??
+              toTrimmedString(meta?.terminalSessionId) ??
+              toTrimmedString(meta?.windowId) ??
+              previewStreamId ??
+              soleTerminalPreviewStreamId;
+            if (terminalWindowId && action !== 'query') {
+              return (
+                <div className="min-w-0 max-w-full space-y-2 overflow-hidden">
+                  <TerminalTypeResponse
+                    args={args}
+                    result={result}
+                    isError={execution.isError}
+                    _meta={componentPreviewMeta}
+                    renderOutputPreview={false}
+                  />
+                  <TerminalSnapshotPreview
+                    windowId={terminalWindowId}
+                    terminalSessionId={terminalWindowId}
+                    streamLabel={previewStreamLabel}
+                    streamIcon={previewStreamIcon}
+                    streamId={previewStreamId ?? soleTerminalPreviewStreamId ?? terminalWindowId}
+                    streamSessionId={previewStreamSessionId}
+                    resolveStreamById={effectiveResolveStreamById}
+                    resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+                  />
+                </div>
+              );
+            }
             return (
               <TerminalTypeResponse
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1102,7 +1170,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1114,7 +1182,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1146,7 +1214,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1166,7 +1234,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1180,7 +1248,7 @@ function FormattedToolRequestAndResponseComponent({
                   args={args}
                   result={result}
                   isError={execution.isError}
-                  _meta={previewMeta}
+                  _meta={componentPreviewMeta}
                 />
               );
             }
@@ -1192,7 +1260,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1204,7 +1272,7 @@ function FormattedToolRequestAndResponseComponent({
             previewFrame && typeof previewFrame.path === 'string'
               ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
               : undefined;
-          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, execution.metadata);
+          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
           const attachAppId =
             (previewMeta?.appId as string | undefined) ||
             (previewMeta?.desktopAppleBundleId as string | undefined) ||
@@ -1234,7 +1302,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1257,7 +1325,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1269,7 +1337,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1281,7 +1349,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1293,7 +1361,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1305,7 +1373,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1317,7 +1385,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1329,7 +1397,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1338,18 +1406,39 @@ function FormattedToolRequestAndResponseComponent({
           return renderBrowserDownloadPreview();
         case 'check_download_progress':
           return renderBrowserCheckDownloadProgressPreview();
-        default:
+        default: {
+          const frameSrc =
+            previewFrame && typeof previewFrame.path === 'string'
+              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+              : extractScreenshotUrl(result, previewMeta);
+          if (frameSrc) {
+            return (
+              <AppViewPreview
+                appId={(previewMeta?.appId as string | undefined) ?? previewStream?.appId}
+                appName={
+                  previewWebsiteName ??
+                  (previewMeta?.appName as string | undefined) ??
+                  previewStream?.appName ??
+                  'Browser'
+                }
+                reason={args.x_aglit_ai_tool_reason as string | undefined}
+                screenshotUrl={frameSrc}
+                windowTitle={previewTabTitle ?? undefined}
+              />
+            );
+          }
           if (showResponse) {
             return (
               <BrowserViewLogsResponse
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
           return <BrowserViewLogsRequest args={args} />;
+        }
       }
     }
 
@@ -1395,11 +1484,11 @@ function FormattedToolRequestAndResponseComponent({
           const meta =
             (resultRecord?._meta as Record<string, unknown> | undefined) ??
             (execution.metadata as Record<string, unknown> | undefined);
-          const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
           const frameSrc =
             previewFrame && typeof previewFrame.path === 'string'
               ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
               : undefined;
+          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
           const summary = extractTextSummary(result);
           const launchConfirmed = meta?.launchConfirmed as boolean | undefined;
           const frontmost = meta?.frontmost as boolean | null | undefined;
@@ -1447,15 +1536,23 @@ function FormattedToolRequestAndResponseComponent({
 
         case 'view':
         case 'screenshot': {
-          const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-          const meta = (
-            result && typeof result === 'object'
-              ? (result as Record<string, unknown>)._meta
-              : undefined
-          ) as Record<string, unknown> | undefined;
+          const frameSrc =
+            previewFrame && typeof previewFrame.path === 'string'
+              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+              : undefined;
+          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
+          const meta = previewMeta;
           const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
-          const appName = meta?.appName as string | undefined;
-          const windowTitle = meta?.windowTitle as string | undefined;
+          const firstWindow = Array.isArray(meta?.windows)
+            ? (meta.windows[0] as Record<string, unknown> | undefined)
+            : undefined;
+          const appName =
+            (meta?.appName as string | undefined) ?? previewStream?.appName ?? undefined;
+          const windowTitle =
+            (meta?.windowTitle as string | undefined) ??
+            (firstWindow?.title as string | undefined) ??
+            previewStream?.windowName ??
+            undefined;
           if (desktopAction === 'screenshot') {
             return (
               <DesktopScreenshotPreview
@@ -1500,9 +1597,7 @@ function FormattedToolRequestAndResponseComponent({
               ? (resolveSessionAssetSrc([frameForPreview.path]) ?? frameForPreview.path)
               : undefined;
           const overlay = frameForPreview ? computeClickOverlay(argsRecord, frameForPreview) : null;
-          const screenshotUrl = frameSrc
-            ? undefined
-            : extractScreenshotUrl(result, execution.metadata);
+          const screenshotUrl = frameSrc ? undefined : extractScreenshotUrl(result, previewMeta);
           const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
           const appName =
             (meta?.appName as string | undefined) ?? previewStream?.appName ?? undefined;
@@ -1567,7 +1662,7 @@ function FormattedToolRequestAndResponseComponent({
           const frameSrc = frameForPreview?.path
             ? (resolveSessionAssetSrc([frameForPreview.path]) ?? frameForPreview.path)
             : undefined;
-          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, execution.metadata);
+          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
           const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
           const appName = meta?.appName as string | undefined;
           const direction = args.direction as string | undefined;
@@ -1596,7 +1691,11 @@ function FormattedToolRequestAndResponseComponent({
         }
 
         case 'type': {
-          const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
+          const frameSrc =
+            previewFrame && typeof previewFrame.path === 'string'
+              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+              : undefined;
+          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
           const meta = (
             result && typeof result === 'object'
               ? (result as Record<string, unknown>)._meta
@@ -1632,7 +1731,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1640,6 +1739,23 @@ function FormattedToolRequestAndResponseComponent({
       }
     }
 
+    // Physical mobile device tools share one structured renderer per platform.
+    case 'p1_iphone':
+    case 'p1_android': {
+      const platform = toolId === 'p1_iphone' ? 'ios' : 'android';
+      if (showResponse) {
+        return (
+          <MobileDeviceResponse
+            platform={platform}
+            args={args}
+            result={result}
+            isError={execution.isError}
+            _meta={componentPreviewMeta}
+          />
+        );
+      }
+      return <MobileDeviceRequest platform={platform} args={args} />;
+    }
     // Todo Tools (unified) - route by action
     case 'p1_todo': {
       const todoAction = resolveTodoAction(args as P1TodoInput, rawNormalizedToolId);
@@ -1654,7 +1770,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1666,7 +1782,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1678,7 +1794,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1699,7 +1815,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1735,11 +1851,11 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
-          return <ExecuteToolsRequest args={args} _meta={previewMeta} />;
+          return <ExecuteToolsRequest args={args} _meta={componentPreviewMeta} />;
         case 'finalize':
         case 'respond_to_user':
           if (showResponse) {
@@ -1748,11 +1864,13 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
           return <FinalizeMessageRequest args={args} />;
+        case 'set_chat_title':
+          return <SetChatTitleRequest args={args} />;
         case 'speak':
           if (showResponse) {
             return (
@@ -1760,7 +1878,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1772,7 +1890,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1784,14 +1902,14 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
           return (
             <UpdateSystemRequest
               args={args}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
               agentId={executionAgentId}
               sessionId={executionSessionId}
             />
@@ -1803,7 +1921,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1815,7 +1933,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -1835,7 +1953,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -1848,7 +1966,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -1867,7 +1985,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -1880,7 +1998,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -1893,7 +2011,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -1907,7 +2025,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -1920,7 +2038,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -1933,7 +2051,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -1947,7 +2065,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -1960,7 +2078,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -1973,7 +2091,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -2004,7 +2122,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2015,7 +2133,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2026,7 +2144,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2037,7 +2155,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2048,7 +2166,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2059,7 +2177,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2070,7 +2188,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2081,7 +2199,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2092,7 +2210,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2103,7 +2221,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2125,7 +2243,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2136,7 +2254,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2147,7 +2265,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2158,7 +2276,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2169,7 +2287,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2180,7 +2298,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2191,7 +2309,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2202,7 +2320,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2213,7 +2331,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2224,7 +2342,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2246,7 +2364,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2257,7 +2375,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2268,7 +2386,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2279,7 +2397,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2290,7 +2408,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2301,7 +2419,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2312,7 +2430,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2323,7 +2441,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2334,7 +2452,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ),
           },
@@ -2358,7 +2476,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -2370,7 +2488,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             );
           }
@@ -2399,7 +2517,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -2412,7 +2530,7 @@ function FormattedToolRequestAndResponseComponent({
             args={args}
             result={result}
             isError={execution.isError}
-            _meta={previewMeta}
+            _meta={componentPreviewMeta}
           />
         );
       }
@@ -2430,7 +2548,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -2444,7 +2562,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -2458,7 +2576,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -2479,7 +2597,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -2493,7 +2611,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -2507,7 +2625,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -2520,7 +2638,7 @@ function FormattedToolRequestAndResponseComponent({
             args={args}
             result={result}
             isError={execution.isError}
-            _meta={previewMeta}
+            _meta={componentPreviewMeta}
           />
         );
       }
@@ -2544,7 +2662,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ) : (
               <CalendarRequest args={resolvedArgs} />
@@ -2555,7 +2673,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ) : (
               <RemindersRequest args={resolvedArgs} />
@@ -2566,7 +2684,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ) : (
               <NotesRequest args={resolvedArgs} />
@@ -2577,7 +2695,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ) : (
               <MailRequest args={resolvedArgs} />
@@ -2588,7 +2706,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={resolvedArgs}
                 result={result}
                 isError={execution.isError}
-                _meta={previewMeta}
+                _meta={componentPreviewMeta}
               />
             ) : (
               <ContactsRequest args={resolvedArgs} />
@@ -2606,10 +2724,10 @@ function FormattedToolRequestAndResponseComponent({
           args={args}
           result={result}
           isError={execution.isError}
-          _meta={previewMeta}
+          _meta={componentPreviewMeta}
         />
       ) : (
-        <PhotosRequest args={args} result={result} _meta={previewMeta} />
+        <PhotosRequest args={args} result={result} _meta={componentPreviewMeta} />
       );
 
     // Custom tool (describe, invoke, get_schema)
@@ -2621,11 +2739,11 @@ function FormattedToolRequestAndResponseComponent({
             result={result}
             isError={execution.isError}
             preferImageOnly={preferImageOnly}
-            _meta={previewMeta}
+            _meta={componentPreviewMeta}
           />
         );
       }
-      return <CustomToolRequest args={args} _meta={previewMeta} />;
+      return <CustomToolRequest args={args} _meta={componentPreviewMeta} />;
     }
 
     // Avatar tool (speak, etc.)
@@ -2638,7 +2756,7 @@ function FormattedToolRequestAndResponseComponent({
               args={args}
               result={result}
               isError={execution.isError}
-              _meta={previewMeta}
+              _meta={componentPreviewMeta}
             />
           );
         }
@@ -2655,7 +2773,7 @@ function FormattedToolRequestAndResponseComponent({
             args={args}
             result={result}
             isError={execution.isError}
-            _meta={previewMeta}
+            _meta={componentPreviewMeta}
           />
         );
       }

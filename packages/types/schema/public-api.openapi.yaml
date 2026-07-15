@@ -46,8 +46,8 @@ paths:
   /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions:
     post:
       operationId: create_remote_desktop_realtime_session
-      summary: Create a scoped Cloudflare Realtime SFU session
-      description: Authenticates viewers with existing Aglit user auth and publishers with the managed-device request signature, verifies the exact device, workspace, chat session, and agent scope, and creates a Cloudflare Realtime SFU peer session without exposing Cloudflare credentials.
+      summary: Create a device desktop-stream Cloudflare Realtime SFU session
+      description: Authenticates viewers against device access and publishers with the managed-device request signature, then creates a deviceId + streamId Cloudflare Realtime peer session without exposing Cloudflare credentials. Workspace, chat, and agent route values are UI/orchestration context only.
       parameters:
         - name: deviceId
           in: path
@@ -93,7 +93,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
         '403':
-          description: The caller is not authorized for the complete remote desktop scope.
+          description: The caller is not authorized to access the requested device.
           content:
             application/json:
               schema:
@@ -1310,6 +1310,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/push/preferences:
+    get:
+      operationId: get_api_users_me_push_preferences
+      summary: Get user-global push notification preferences
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiPushNotificationPreferencesResponse'
+    put:
+      operationId: put_api_users_me_push_preferences
+      summary: Update user-global push notification preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiPushNotificationPreferencesUpdateRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiPushNotificationPreferencesResponse'
   /api/users/me/push/send:
     post:
       operationId: post_api_users_me_push_send
@@ -1899,6 +1926,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /me/push/preferences:
+    get:
+      operationId: get_me_push_preferences
+      summary: Get user-global push notification preferences
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiPushNotificationPreferencesResponse'
+    put:
+      operationId: put_me_push_preferences
+      summary: Update user-global push notification preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiPushNotificationPreferencesUpdateRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiPushNotificationPreferencesResponse'
   /me/push/send:
     post:
       operationId: post_me_push_send
@@ -2108,17 +2162,17 @@ components:
       type: object
       additionalProperties: false
       required:
-        - agentId
         - participantRole
       properties:
-        agentId:
-          type: string
-          minLength: 1
         participantRole:
           type: string
           enum:
             - publisher
             - viewer
+        streamId:
+          type: string
+          minLength: 1
+          description: Device-local stream identity. Defaults to display-1.
     RemoteDesktopRealtimeCreateSessionResponse:
       type: object
       additionalProperties: false
@@ -2142,12 +2196,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        - agentId
         - tracks
       properties:
-        agentId:
-          type: string
-          minLength: 1
         sessionDescription:
           $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
         tracks:
@@ -2176,12 +2226,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        - agentId
         - sessionDescription
       properties:
-        agentId:
-          type: string
-          minLength: 1
         sessionDescription:
           $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
     RemoteDesktopRealtimeRenegotiateResponse:
@@ -2206,12 +2252,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        - agentId
         - tracks
       properties:
-        agentId:
-          type: string
-          minLength: 1
         sessionDescription:
           $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
         tracks:
@@ -2252,12 +2294,7 @@ components:
     RemoteDesktopRealtimeEstablishDataChannelRequest:
       type: object
       additionalProperties: false
-      required:
-        - agentId
       properties:
-        agentId:
-          type: string
-          minLength: 1
         sessionDescription:
           $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
     RemoteDesktopRealtimeEstablishDataChannelResponse:
@@ -2278,12 +2315,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        - agentId
         - dataChannels
       properties:
-        agentId:
-          type: string
-          minLength: 1
         dataChannels:
           type: array
           minItems: 1
@@ -2314,12 +2347,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        - agentId
         - dataChannels
       properties:
-        agentId:
-          type: string
-          minLength: 1
         dataChannels:
           type: array
           minItems: 1
@@ -2468,6 +2497,43 @@ components:
           type: string
         error:
           type: string
+    PublicApiPushNotificationPreferences:
+      type: object
+      additionalProperties: false
+      required:
+        - taskCreated
+        - taskCompleted
+        - taskUpdates
+        - todoCompleted
+        - todoCancelled
+        - approvals
+        - clarifications
+        - chatReplies
+      properties:
+        taskCreated: { type: boolean, default: true }
+        taskCompleted: { type: boolean, default: true }
+        taskUpdates: { type: boolean, default: true }
+        todoCompleted: { type: boolean, default: true }
+        todoCancelled: { type: boolean, default: true }
+        approvals: { type: boolean, default: true }
+        clarifications: { type: boolean, default: true }
+        chatReplies: { type: boolean, default: true }
+    PublicApiPushNotificationPreferencesUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [preferences]
+      properties:
+        preferences:
+          $ref: '#/components/schemas/PublicApiPushNotificationPreferences'
+    PublicApiPushNotificationPreferencesResponse:
+      type: object
+      additionalProperties: false
+      required: [success, preferences]
+      properties:
+        success:
+          type: boolean
+        preferences:
+          $ref: '#/components/schemas/PublicApiPushNotificationPreferences'
     PublicApiDeviceTunnelTokenResponse:
       type: object
       required:

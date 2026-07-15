@@ -1,7 +1,9 @@
 import * as crypto from 'crypto';
+import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
+import { PathManager } from '../../../../utils/path-manager';
 
 const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
 const TERMINAL_PROOF_RELATIVE_PATH = path.join('proofs', 'pty-proof.png');
@@ -161,7 +163,9 @@ const resolveSessionAssetPathToLocalPath = (
   if (!parsed) {
     return null;
   }
-  if (parsed.agentId !== agentId || parsed.sessionId !== sessionId) {
+  const matchesGlobalSession = parsed.agentId === 'sessions' && parsed.sessionId === sessionId;
+  const matchesAgentSession = parsed.agentId === agentId && parsed.sessionId === sessionId;
+  if (!matchesGlobalSession && !matchesAgentSession) {
     return null;
   }
 
@@ -320,6 +324,53 @@ const NON_IMAGE_TEXT_EXTENSIONS = new Set([
   '.py',
   '.sh',
 ]);
+const VIDEO_PROOF_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.avi', '.mkv']);
+
+const sessionProofAssetPath = (
+  sessionPath: string,
+  agentId: string,
+  sessionId: string,
+  fileName: string
+): string => {
+  const globalSessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
+  const scope = path.resolve(sessionPath) === path.resolve(globalSessionPath) ? 'sessions' : agentId;
+  return `/session-assets/${encodeURIComponent(scope)}/${encodeURIComponent(sessionId)}/proofs/${encodeURIComponent(fileName)}`;
+};
+
+const extractVideoProofFrame = async (
+  sourcePath: string,
+  outputPath: string
+): Promise<boolean> => {
+  try {
+    await new Promise<void>((resolve, reject) => {
+      execFile(
+        PathManager.getFfmpegBinaryPath(),
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-ss',
+          '0.5',
+          '-i',
+          sourcePath,
+          '-frames:v',
+          '1',
+          '-vf',
+          'scale=min(1280\\,iw):-2',
+          '-y',
+          outputPath,
+        ],
+        { timeout: 10_000 },
+        error => (error ? reject(error) : resolve())
+      );
+    });
+    const stats = await fsPromises.stat(outputPath);
+    return stats.isFile() && stats.size > 0;
+  } catch (error) {
+    console.warn('[PTYProofImage] Failed to extract a still frame from video proof:', error);
+    return false;
+  }
+};
 
 const getNonImagePreviewLines = async (localPath: string): Promise<string[]> => {
   const ext = path.extname(localPath).toLowerCase();
@@ -506,7 +557,7 @@ export const ensureSyntheticPtyProofImage = async ({
   try {
     const stats = await fsPromises.stat(outputPath);
     if (stats.isFile() && stats.size > 0) {
-      return `/session-assets/sessions/${encodeURIComponent(sessionId)}/proofs/pty-proof.png`;
+      return sessionProofAssetPath(sessionPath, agentId, sessionId, 'pty-proof.png');
     }
   } catch {
     // File does not exist yet.
@@ -520,7 +571,7 @@ export const ensureSyntheticPtyProofImage = async ({
     const png = await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
     await fsPromises.writeFile(outputPath, png);
     if (fs.existsSync(outputPath)) {
-      return `/session-assets/sessions/${encodeURIComponent(sessionId)}/proofs/pty-proof.png`;
+      return sessionProofAssetPath(sessionPath, agentId, sessionId, 'pty-proof.png');
     }
   } catch (error) {
     console.warn('[PTYProofImage] Failed to create synthetic PTY proof image:', error);
@@ -566,12 +617,16 @@ export const ensureSyntheticNonImageProofImage = async ({
     .digest('hex')
     .slice(0, 12);
   const fileName = `non-image-proof-${hash}.png`;
-  const outputPath = path.join(sessionPath, 'proofs', fileName);
+  const sourceExt = path.extname(localSourcePath).toLowerCase();
+  const resolvedFileName = VIDEO_PROOF_EXTENSIONS.has(sourceExt)
+    ? `video-proof-frame-${hash}.png`
+    : fileName;
+  const outputPath = path.join(sessionPath, 'proofs', resolvedFileName);
 
   try {
     const existing = await fsPromises.stat(outputPath);
     if (existing.isFile() && existing.size > 0) {
-      return `/session-assets/sessions/${encodeURIComponent(sessionId)}/proofs/${encodeURIComponent(fileName)}`;
+      return sessionProofAssetPath(sessionPath, agentId, sessionId, resolvedFileName);
     }
   } catch {
     // Not generated yet.
@@ -579,12 +634,18 @@ export const ensureSyntheticNonImageProofImage = async ({
 
   try {
     await fsPromises.mkdir(path.dirname(outputPath), { recursive: true });
+    if (
+      VIDEO_PROOF_EXTENSIONS.has(sourceExt) &&
+      (await extractVideoProofFrame(localSourcePath, outputPath))
+    ) {
+      return sessionProofAssetPath(sessionPath, agentId, sessionId, resolvedFileName);
+    }
     const previewLines = await getNonImagePreviewLines(localSourcePath);
     const svg = buildNonImageProofSvg(
       agentId,
       sessionId,
       path.basename(localSourcePath),
-      path.extname(localSourcePath).toLowerCase(),
+      sourceExt,
       stats.size,
       previewLines
     );
@@ -592,7 +653,7 @@ export const ensureSyntheticNonImageProofImage = async ({
     const png = await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
     await fsPromises.writeFile(outputPath, png);
     if (fs.existsSync(outputPath)) {
-      return `/session-assets/sessions/${encodeURIComponent(sessionId)}/proofs/${encodeURIComponent(fileName)}`;
+      return sessionProofAssetPath(sessionPath, agentId, sessionId, resolvedFileName);
     }
   } catch (error) {
     console.warn('[PTYProofImage] Failed to create synthetic non-image proof image:', error);

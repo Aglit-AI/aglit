@@ -323,9 +323,9 @@ function ToolDetailDialogComponent({
   const approvalButtonBase =
     'inline-flex flex-1 basis-0 min-w-0 items-center justify-center rounded-full px-4 py-2 text-[11px] font-semibold transition disabled:opacity-60';
   const secondaryFooterButtonClass =
-    'rounded-full border border-white/25 bg-black px-4 py-2 text-[11px] font-medium text-white transition hover:border-white/60 disabled:cursor-not-allowed disabled:opacity-50';
+    'rounded-full border border-neutral-300 bg-white px-4 py-2 text-[11px] font-medium text-neutral-800 transition hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50';
   const primaryFooterButtonClass =
-    'rounded-full border border-white bg-white px-4 py-2 text-[11px] font-semibold text-black shadow-[0_16px_30px_-20px_rgba(255,255,255,0.55)] transition hover:bg-neutral-200 disabled:cursor-not-allowed disabled:opacity-50';
+    'rounded-full border border-neutral-950 bg-neutral-950 px-4 py-2 text-[11px] font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50';
 
   // Extract before/after frames from execution metadata
   // beforeFrame: state before tool executed (for Request tab)
@@ -635,7 +635,7 @@ function ToolDetailDialogComponent({
 
   // Tabs for Request/Response with view mode toggle integrated
   const tabBar = (
-    <div className="flex items-center justify-between border-b border-white/10 px-3">
+    <div className="flex items-center justify-between border-b border-neutral-200 px-3">
       {/* Tabs */}
       <div className="flex">
         {hasRequestTab && (
@@ -644,8 +644,8 @@ function ToolDetailDialogComponent({
             onClick={() => setActiveTab('request')}
             className={`px-2 py-1.5 text-[10px] font-medium border-b-2 -mb-px transition-colors ${
               activeTab === 'request'
-                ? 'border-white text-white'
-                : 'border-transparent text-neutral-500 hover:text-neutral-200'
+                ? 'border-neutral-950 text-neutral-950'
+                : 'border-transparent text-neutral-500 hover:text-neutral-800'
             }`}
           >
             {t('common.toolDetail.tabs.request')}
@@ -657,8 +657,8 @@ function ToolDetailDialogComponent({
             onClick={() => setActiveTab('response')}
             className={`px-2 py-1.5 text-[10px] font-medium border-b-2 -mb-px transition-colors ${
               activeTab === 'response'
-                ? 'border-white text-white'
-                : 'border-transparent text-neutral-500 hover:text-neutral-200'
+                ? 'border-neutral-950 text-neutral-950'
+                : 'border-transparent text-neutral-500 hover:text-neutral-800'
             }`}
           >
             {t('common.toolDetail.tabs.response')}
@@ -674,8 +674,8 @@ function ToolDetailDialogComponent({
             title={t('common.toolDetail.viewModes.liveStream')}
             className={`p-1 rounded transition-colors ${
               viewMode === 'stream'
-                ? 'bg-white/15 text-white'
-                : 'text-neutral-500 hover:bg-white/10 hover:text-neutral-200'
+                ? 'bg-neutral-100 text-neutral-950'
+                : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800'
             }`}
           >
             <Image size={12} />
@@ -687,8 +687,8 @@ function ToolDetailDialogComponent({
           title={t('common.toolDetail.viewModes.formatted')}
           className={`p-1 rounded transition-colors ${
             viewMode === 'formatted'
-              ? 'bg-white/15 text-white'
-              : 'text-neutral-500 hover:bg-white/10 hover:text-neutral-200'
+              ? 'bg-neutral-100 text-neutral-950'
+              : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800'
           }`}
         >
           <FileText size={12} />
@@ -700,8 +700,8 @@ function ToolDetailDialogComponent({
             title={t('common.toolDetail.viewModes.curl')}
             className={`p-1 rounded transition-colors ${
               viewMode === 'curl'
-                ? 'bg-white/15 text-white'
-                : 'text-neutral-500 hover:bg-white/10 hover:text-neutral-200'
+                ? 'bg-neutral-100 text-neutral-950'
+                : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800'
             }`}
           >
             <Code2 size={12} />
@@ -735,8 +735,8 @@ function ToolDetailDialogComponent({
               onClick={() => setSelectedExecuteToolsChildId(childTool.id ?? null)}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                 isSelected
-                  ? 'border-white/70 bg-white text-black'
-                  : 'border-white/20 bg-black text-neutral-300 hover:border-white/50 hover:text-white'
+                  ? 'border-neutral-950 bg-neutral-950 text-white'
+                  : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400 hover:text-neutral-950'
               }`}
               title={resolvePresentation({ execution: childTool }).actionTitle}
             >
@@ -747,6 +747,16 @@ function ToolDetailDialogComponent({
       </div>
     </div>
   ) : null;
+  const rawApprovalImage =
+    (typeof pendingApproval?.approvalImage === 'string' && pendingApproval.approvalImage.trim()) ||
+    (typeof pendingApproval?.tool?.arguments?.x_aglit_ai_tool_approval_image === 'string'
+      ? pendingApproval.tool.arguments.x_aglit_ai_tool_approval_image.trim()
+      : '');
+  const approvalImageSrc = rawApprovalImage
+    ? resolveAssetUrl
+      ? resolveAssetUrl(rawApprovalImage)
+      : rawApprovalImage
+    : null;
 
   const dialogContent = (
     <div
@@ -776,7 +786,7 @@ function ToolDetailDialogComponent({
             description={headerDescription}
             headerExtra={batchHeaderTabs}
             widthClassName="w-[min(92vw,40rem)]"
-            className="flex max-h-[82vh] flex-col"
+            className="flex max-h-[82vh] flex-col bg-white text-neutral-950"
             bodyClassName="flex flex-1 min-h-0 flex-col overflow-hidden px-3 pb-3 pt-2"
             compact={true}
             uniformSurface={true}
@@ -806,8 +816,18 @@ function ToolDetailDialogComponent({
             }
           >
             <div className="flex h-full min-h-0 flex-col">
+              {isApprovalMode && approvalImageSrc ? (
+                <div className="mt-2 shrink-0 overflow-hidden rounded-xl border border-neutral-200 bg-black">
+                  <SecureImage
+                    src={approvalImageSrc}
+                    alt="Approval context"
+                    className="max-h-[28vh] w-full object-contain"
+                    loading="eager"
+                  />
+                </div>
+              ) : null}
               {hasDetailsPanel && (
-                <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/15 bg-black">
+                <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-800">
                   {tabBar}
                   <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
                     {activeTab === 'request' && (
@@ -841,7 +861,7 @@ function ToolDetailDialogComponent({
                             />
                           </div>
                         ) : developerModeEnabled && viewMode === 'curl' ? (
-                          <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-white/10 p-2 font-mono text-[10px] leading-relaxed text-neutral-300">
+                          <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
                             {detailCurlCommand}
                           </pre>
                         ) : detailHasRenderableRequestContent &&
@@ -859,7 +879,7 @@ function ToolDetailDialogComponent({
                           </div>
                         ) : detailHasArguments ? (
                           developerModeEnabled ? (
-                            <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-white/10 p-2 font-mono text-[10px] leading-relaxed text-neutral-300">
+                            <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
                               {memoizedRequestArgsJson ?? '{}'}
                             </pre>
                           ) : null
@@ -872,7 +892,7 @@ function ToolDetailDialogComponent({
                     )}
 
                     {activeTab === 'response' && hasResult ? (
-                      <div className={`pr-1 ${execution?.isError ? 'text-rose-300' : ''}`}>
+                      <div className={`pr-1 ${execution?.isError ? 'text-rose-700' : ''}`}>
                         {viewMode === 'stream' && hasStreamPreview ? (
                           <ToolLiveStreamPreview
                             frameSrc={afterFrameSrc}
@@ -902,7 +922,7 @@ function ToolDetailDialogComponent({
                             />
                           </div>
                         ) : developerModeEnabled && viewMode === 'curl' ? (
-                          <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-white/10 p-2 font-mono text-[10px] leading-relaxed text-neutral-300">
+                          <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
                             {memoizedResultJson ?? '{}'}
                           </pre>
                         ) : showFormattedResponse &&
@@ -971,7 +991,7 @@ const ResultContent = memo(function ResultContent({
             {textItems.map((item: any, idx: number) => (
               <pre
                 key={idx}
-                className="whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-neutral-300"
+                className="whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-neutral-700"
               >
                 {item.text}
               </pre>
@@ -990,7 +1010,7 @@ const ResultContent = memo(function ResultContent({
           : null) ||
         t('common.toolDetail.errorOccurred');
       return (
-        <pre className="whitespace-pre-wrap text-[10px] font-mono text-rose-300 max-h-[35vh] overflow-auto leading-relaxed">
+        <pre className="whitespace-pre-wrap text-[10px] font-mono text-rose-700 max-h-[35vh] overflow-auto leading-relaxed">
           {typeof errorText === 'string'
             ? errorText
             : showRawJson
@@ -1004,7 +1024,7 @@ const ResultContent = memo(function ResultContent({
   // Fallback to stringified result in developer mode only.
   if (typeof result === 'string') {
     return (
-      <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-neutral-300">
+      <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-neutral-700">
         {result}
       </pre>
     );
@@ -1014,7 +1034,7 @@ const ResultContent = memo(function ResultContent({
   }
 
   return (
-    <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-neutral-300">
+    <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-neutral-700">
       {JSON.stringify(result, null, 2)}
     </pre>
   );

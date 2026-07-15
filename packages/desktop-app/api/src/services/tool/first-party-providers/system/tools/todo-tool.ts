@@ -16,6 +16,7 @@ import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
+import { ensureSyntheticNonImageProofImage } from '../../terminal/terminal-proof-image-service';
 
 // All valid actions for p1_todo
 type TodoAction = 'add' | 'mark_done' | 'view';
@@ -54,6 +55,8 @@ const REPAIRABLE_BLOCKER_STATE_PATTERN =
 
 const VAGUE_CANCELLATION_REASON_PATTERN =
   /^(?:because\s+)?(?:placeholder|reason placeholder|cancelled|canceled|cancelled reason|canceled reason|n\/a|na|none|unknown|not applicable|no reason|todo cancelled|todo canceled|other|error)$/i;
+
+const NOTIFICATION_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined => {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -581,12 +584,24 @@ export class TodoTool extends BaseTool {
     }
 
     try {
+      let notificationFramePath = framePath;
+      if (
+        notificationFramePath &&
+        !NOTIFICATION_IMAGE_EXTENSIONS.has(path.extname(notificationFramePath).toLowerCase())
+      ) {
+        notificationFramePath = await ensureSyntheticNonImageProofImage({
+          sessionPath: this.todoService.getSessionPath(agentId, sessionId),
+          agentId,
+          sessionId,
+          sourcePath: notificationFramePath,
+        });
+      }
       await this.notifyTodoCompleted({
         agentId,
         sessionId,
         todoContent,
         proofLabel,
-        imageUrl: this.getNotificationImageUrl(framePath, agentId, sessionId),
+        imageUrl: this.getNotificationImageUrl(notificationFramePath, agentId, sessionId),
       });
     } catch (error) {
       console.warn('[TodoTool] Failed to send todo completion notification:', error);

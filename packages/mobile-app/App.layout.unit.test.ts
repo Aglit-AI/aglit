@@ -2,17 +2,41 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 describe('authenticated mobile shell layout', () => {
-  it('lets the authenticated WebView paint behind iPhone safe-area regions', () => {
+  it('keeps the WebView full-frame while applying measured native content insets', () => {
     const appSource = fs.readFileSync(path.resolve(__dirname, 'App.tsx'), 'utf8');
-    const authenticatedBranch = appSource.slice(appSource.indexOf('return (\n    <View style='));
+    const authenticatedBranch = appSource.slice(appSource.indexOf('return (\n    <LinearGradient'));
 
+    expect(authenticatedBranch).toContain("colors={['#ffffff', '#f8fbff', '#eef6ff']}");
     expect(authenticatedBranch).toContain(
-      '<View style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}>'
+      'style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}'
     );
-    expect(authenticatedBranch).not.toContain(
-      '<SafeAreaView style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}>'
+    expect(authenticatedBranch).toContain(
+      '<StatusBar hidden={false} style="dark" backgroundColor="transparent" translucent />'
     );
+    expect(authenticatedBranch).toContain('style={styles.authenticatedSafeAreaProbe}');
+    expect(authenticatedBranch).toContain('safeAreaInsets={authenticatedWebContentInset}');
+    expect(appSource).not.toContain('NativeStatusBar');
+    expect(appSource).not.toContain('Keyboard.addListener');
     expect(appSource).toContain('<SafeAreaView\n            style={[styles.safeAreaInset');
+
+    const webViewSource = fs.readFileSync(
+      path.resolve(__dirname, 'components/pages/MobileAuthenticatedWebViewPage.tsx'),
+      'utf8'
+    );
+    expect(webViewSource).toContain("--aglit-native-safe-area-bottom', '${safeBottom}px'");
+    expect(webViewSource).toContain(
+      'bottom: calc(var(--aglit-native-safe-area-bottom) + 0.75rem) !important;'
+    );
+    expect(webViewSource).toContain('.aglit-new-chat-surface {');
+    expect(webViewSource).toContain(
+      'padding-top: var(--aglit-native-safe-area-top) !important;'
+    );
+    expect(webViewSource).toContain('.aglit-new-chat-drawer .chat-dialog-footer-theme,');
+    expect(webViewSource).not.toContain(
+      '#root {\n      box-sizing: border-box !important;\n      height: 100dvh !important;\n      min-height: 100dvh !important;\n      padding-top:'
+    );
+    expect(webViewSource).not.toContain('padding-bottom: var(--aglit-native-safe-area-bottom)');
+    expect(webViewSource).toContain('touch-action: manipulation');
   });
 
   it('keeps the internal WebView debug overlay disabled outside explicit dev opt-in', () => {
@@ -21,5 +45,12 @@ describe('authenticated mobile shell layout', () => {
     expect(appSource).toContain(
       "const SHOW_WEBVIEW_DEBUG_OVERLAY =\n  __DEV__ && process.env.EXPO_PUBLIC_MOBILE_WEBVIEW_DEBUG_OVERLAY === '1';"
     );
+  });
+
+  it('does not send local Vite navigation through the protected session-sync API', () => {
+    const appSource = fs.readFileSync(path.resolve(__dirname, 'App.tsx'), 'utf8');
+
+    expect(appSource).toContain('haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)');
+    expect(appSource).toContain('const sessionSyncSource = haveSameOrigin');
   });
 });

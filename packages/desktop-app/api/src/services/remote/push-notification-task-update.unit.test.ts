@@ -1,0 +1,112 @@
+import 'reflect-metadata';
+
+import { PushNotificationService } from './push-notification-service';
+
+const createService = () => {
+  const values = new Map<string, unknown>();
+  const service = new PushNotificationService({
+    get: async (_namespace: string, key: string) => values.get(key) ?? null,
+    put: async (_namespace: string, key: string, value: unknown) => {
+      values.set(key, value);
+    },
+    delete: async (_namespace: string, key: string) => {
+      values.delete(key);
+    },
+  } as any);
+  const calls: unknown[][] = [];
+  (service as any).sendToUser = async (...args: unknown[]) => {
+    calls.push(args);
+    return [];
+  };
+  return { service, calls };
+};
+
+test('task updates preserve rich proof and exact scoped chat deep link', async () => {
+  const { service, calls } = createService();
+  await service.sendTaskUpdatedNotification('token', 'aglit-agle-agent', 'task-1', {
+    agentName: 'Agle',
+    taskName: 'Verify rich mobile notifications',
+    ticketId: 'AGLE-900',
+    status: 'active',
+    deviceId: 'device-1',
+    workspaceId: 'workspace-1',
+    sessionId: 'session-1',
+    imageUrl: '/session-assets/aglit-agle-agent/session-1/proofs/frame.png',
+  });
+
+  expect(calls).toHaveLength(1);
+  const payload = calls[0]?.[1] as any;
+  const sensitivePayload = calls[0]?.[2] as any;
+  const expectedDeepLink =
+    'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1?taskId=task-1&ticketId=AGLE-900';
+  expect(payload.type).toBe('task_updated');
+  expect(payload.title).toBe('Verify rich mobile notifications');
+  expect(payload.body).toBe('Agle updated this task');
+  expect(payload.imageUrl).toBe('/session-assets/aglit-agle-agent/session-1/proofs/frame.png');
+  expect(payload.data.deepLink).toBe(expectedDeepLink);
+  expect(sensitivePayload.deepLink).toBe(expectedDeepLink);
+  expect(sensitivePayload.proofImageUrl).toBe(payload.imageUrl);
+  expect(expectedDeepLink).not.toMatch(/agentId=/);
+});
+
+test('completed tasks use the public ticket once and a human-readable non-empty body', async () => {
+  const { service, calls } = createService();
+  await service.sendTaskUpdatedNotification('token', 'aglit-agle-agent', 'task-1', {
+    agentName: 'Agle',
+    taskName: 'Handoff',
+    ticketId: 'AGLE-900',
+    status: 'completed',
+  });
+
+  const payload = calls[0]?.[1] as any;
+  expect(payload.title).toBe('✨ Agle finished task (AGLE-900)');
+  expect(payload.body).toBe('Handoff');
+  expect(`${payload.title} ${payload.body}`.match(/AGLE-900/g)).toHaveLength(1);
+  expect(`${payload.title} ${payload.body}`).not.toContain('(completed)');
+});
+
+test('recurring completed tasks use the recurring icon and respond-to-user body', async () => {
+  const { service, calls } = createService();
+  await service.sendTaskUpdatedNotification('token', 'aglit-agle-agent', 'task-1', {
+    agentName: 'Agle',
+    taskName: 'Daily handoff',
+    ticketId: 'AGLE-901',
+    status: 'completed',
+    isRecurring: true,
+    finalMessage: 'The daily handoff is ready for review.',
+  });
+
+  const payload = calls[0]?.[1] as any;
+  expect(payload.title).toBe('🔁 Agle finished task (AGLE-901)');
+  expect(payload.body).toBe('The daily handoff is ready for review.');
+});
+
+test('todo completion keeps the todo name in the body even when rich proof is attached', async () => {
+  const { service, calls } = createService();
+  await service.sendTodoCompletedNotification('token', 'aglit-agle-agent', 'session-1', {
+    agentName: 'Agle',
+    todoContent: 'Verify approval on the physical iPhone',
+    taskTicketId: 'AGLE-902',
+    imageUrl: '/session-assets/aglit-agle-agent/session-1/proofs/frame.png',
+  });
+
+  const payload = calls[0]?.[1] as any;
+  expect(payload.title).toBe('✅ Agle finished todo (AGLE-902)');
+  expect(payload.body).toBe('Verify approval on the physical iPhone');
+  expect(payload.imageUrl).toBe('/session-assets/aglit-agle-agent/session-1/proofs/frame.png');
+});
+
+test('approval notifications preserve exact remote session scope', async () => {
+  const { service, calls } = createService();
+  await service.sendToolApprovalNotification('token', 'aglit-agle-agent', 'session-1', 'tool-1', {
+    deviceId: 'device-1',
+    workspaceId: 'workspace-1',
+  });
+
+  const payload = calls[0]?.[1] as any;
+  const sensitivePayload = calls[0]?.[2] as any;
+  const expectedDeepLink =
+    'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1';
+  expect(payload.data.deepLink).toBe(expectedDeepLink);
+  expect(sensitivePayload.deepLink).toBe(expectedDeepLink);
+});

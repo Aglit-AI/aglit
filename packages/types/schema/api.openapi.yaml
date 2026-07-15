@@ -3545,6 +3545,9 @@ components:
                 x_aglit_ai_tool_reason:
                   type: string
                   description: A concise, specific description of what this tool call will accomplish. Describe the actual action and purpose, not just "Using a tool". Examples - "Searching for Journal pages in Notion", "Navigating to news.yahoo.com to find today's headlines", "Reading the user's calendar events for today".
+                x_aglit_ai_tool_approval_image:
+                  type: string
+                  description: Optional session-scoped image or proof asset shown above the normal approval preview and attached to mobile approval notifications. Use it for opaque actions such as a terminal deploy; avoid it when browser or desktop previews already show the action clearly.
         _meta:
           type: object
           description: Optional metadata for the request

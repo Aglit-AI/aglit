@@ -80,6 +80,8 @@ type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
     _defaultWorkspaceId?: string;
     _strictWorkspaceScope?: boolean;
     _contextAgentId?: string;
+    _contextSessionId?: string;
+    _publicApiAccessToken?: string;
   };
 
 const AGLIT_WORKSPACE_ID = '5c380cb04542b8c3a1d56ae108cd7c7d';
@@ -598,6 +600,10 @@ export class TaskTool extends BaseTool {
           ? { _defaultWorkspaceId: workspaceScope.defaultWorkspaceId }
           : {}),
         ...(context?.agentId ? { _contextAgentId: context.agentId } : {}),
+        ...(context?.sessionId ? { _contextSessionId: context.sessionId } : {}),
+        ...(context?.publicApiAccessToken
+          ? { _publicApiAccessToken: context.publicApiAccessToken }
+          : {}),
       };
       const typedAction = action as TaskAction;
 
@@ -817,6 +823,9 @@ export class TaskTool extends BaseTool {
       )?.map(value => value.toLowerCase()),
       categories: normalizedCategories.length > 0 ? normalizedCategories : undefined,
       ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
+      ...(parseOptionalNonEmptyString(args._contextSessionId)
+        ? { chatSessionId: parseOptionalNonEmptyString(args._contextSessionId) }
+        : {}),
       source: workspaceSource || explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
@@ -831,7 +840,7 @@ export class TaskTool extends BaseTool {
     };
 
     const task = materializeTaskForOutput(await this.taskService.createTask(payload));
-    this.notifyTaskCreated(task);
+    this.notifyTaskCreated(task, args._publicApiAccessToken);
     const strongestExisting = continuationCandidates[0];
     const continuationGuidance = strongestExisting
       ? `Existing unfinished work may already cover this: ${
@@ -856,7 +865,7 @@ export class TaskTool extends BaseTool {
     );
   }
 
-  private notifyTaskCreated(task: Task): void {
+  private notifyTaskCreated(task: Task, publicApiAccessToken?: string): void {
     if (!this.agentManagementService?.sendTaskCreatedPushNotification) {
       return;
     }
@@ -876,10 +885,52 @@ export class TaskTool extends BaseTool {
           ticketId: taskRecord.ticketId,
           workspaceId: taskRecord.workspaceId,
           sessionId: taskRecord.chatSessionId,
+          accessToken: publicApiAccessToken,
         }
       )
       .catch(error => {
         console.warn('[TaskTool] Failed to send task created notification:', error);
+      });
+  }
+
+  private notifyTaskUpdated(task: Task, publicApiAccessToken?: string): void {
+    if (!this.agentManagementService?.sendTaskUpdatedPushNotification) return;
+    const taskRecord = task as Task & {
+      ticketId?: string;
+      workspaceId?: string;
+      chatSessionId?: string;
+      preview?: { imageUrl?: string };
+    };
+    // Chat-linked task completion is notified by respond_to_user so its body is
+    // the agent's actual final response. Suppress this intermediate status
+    // notification to avoid a generic duplicate immediately before it.
+    if (task.status === 'completed' && taskRecord.chatSessionId) {
+      return;
+    }
+    const targetAgentId = getTaskSequenceAgentId(task.sequence) ?? 'root-agent';
+    void this.agentManagementService
+      .sendTaskUpdatedPushNotification(
+        targetAgentId,
+        getTaskNotificationAgentName(targetAgentId),
+        task.id,
+        task.name,
+        {
+          ticketId: taskRecord.ticketId,
+          workspaceId: taskRecord.workspaceId,
+          sessionId: taskRecord.chatSessionId,
+          status: task.status,
+          imageUrl: taskRecord.preview?.imageUrl,
+          isRecurring: Array.isArray(task.trigger)
+            ? task.trigger.some(trigger => {
+                const record = trigger as unknown as { type?: string; frequency?: string };
+                return record.type === 'time' && record.frequency !== 'once';
+              })
+            : false,
+          accessToken: publicApiAccessToken,
+        }
+      )
+      .catch(error => {
+        console.warn('[TaskTool] Failed to send task update notification:', error);
       });
   }
 
@@ -1383,6 +1434,7 @@ export class TaskTool extends BaseTool {
     const task = materializeTaskForOutput(
       await this.taskService.updateTask(existingTask.id, updateRequest)
     );
+    this.notifyTaskUpdated(task, args._publicApiAccessToken);
     return this.createSuccessResult(
       { success: true, action: 'update', task },
       `Task updated (${task.status}): ${task.name} [${task.id}]`

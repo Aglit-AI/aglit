@@ -25,7 +25,7 @@ const createStorageMock = (
 ): { storage: StorageMock; store: Map<string, PendingApprovalEntry> } => {
   const store = new Map<string, PendingApprovalEntry>(Object.entries(seed));
   const storage: StorageMock = {
-    list: jest.fn(async () => Array.from(store.keys())),
+    list: jest.fn(async (_prefix: string) => Array.from(store.keys())),
     get: jest.fn(async (_namespace: string, key: string) => store.get(key)),
     put: jest.fn(async (_namespace: string, key: string, value: PendingApprovalEntry) => {
       store.set(key, value);

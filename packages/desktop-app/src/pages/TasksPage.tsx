@@ -4,6 +4,7 @@ import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import {
   CalendarClock,
+  Bell,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -49,6 +50,7 @@ import {
 } from '../components/tasks/taskPresentation';
 import { withTaskProgressReviewTimeout } from '../components/tasks/taskProgressUpdate';
 import { typedApi } from '../api/desktop-api';
+import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
@@ -79,6 +81,45 @@ import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
 import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
+
+type PushNotificationPreferences = {
+  taskCreated: boolean;
+  taskCompleted: boolean;
+  taskUpdates: boolean;
+  todoCompleted: boolean;
+  todoCancelled: boolean;
+  approvals: boolean;
+  clarifications: boolean;
+  chatReplies: boolean;
+};
+
+const DEFAULT_PUSH_NOTIFICATION_PREFERENCES: PushNotificationPreferences = {
+  taskCreated: true,
+  taskCompleted: true,
+  taskUpdates: true,
+  todoCompleted: true,
+  todoCancelled: true,
+  approvals: true,
+  clarifications: true,
+  chatReplies: true,
+};
+
+const PUSH_NOTIFICATION_PREFERENCE_OPTIONS: Array<{
+  key: keyof PushNotificationPreferences;
+  label: string;
+  description: string;
+}> = [
+  { key: 'taskCreated', label: 'Task created', description: 'When a new task is created.' },
+  { key: 'taskCompleted', label: 'Task completed', description: 'Final task responses.' },
+  { key: 'taskUpdates', label: 'Task updates', description: 'Non-final task status changes.' },
+  { key: 'todoCompleted', label: 'Todo completed', description: 'Completed todos and proof.' },
+  { key: 'todoCancelled', label: 'Todo cancelled', description: 'Cancelled todo records.' },
+  { key: 'approvals', label: 'Approvals', description: 'Tool requests waiting for a decision.' },
+  { key: 'clarifications', label: 'Input needed', description: 'Tasks waiting for your input.' },
+  { key: 'chatReplies', label: 'Chat replies', description: 'Completed replies outside tasks.' },
+];
+
+const tasksPublicApiClient = createDesktopPublicApiClient();
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -1924,6 +1965,11 @@ export const TasksPage = React.memo(function TasksPage() {
   const [taskReviewMarkdown, setTaskReviewMarkdown] = React.useState<string | null>(null);
   const [taskReviewUpdatedAt, setTaskReviewUpdatedAt] = React.useState<number | null>(null);
   const [newTaskDialogOpen, setNewTaskDialogOpen] = React.useState(false);
+  const [notificationPreferencesOpen, setNotificationPreferencesOpen] = React.useState(false);
+  const [notificationPreferencesLoading, setNotificationPreferencesLoading] = React.useState(false);
+  const [notificationPreferencesSaving, setNotificationPreferencesSaving] = React.useState(false);
+  const [notificationPreferences, setNotificationPreferences] =
+    React.useState<PushNotificationPreferences>(DEFAULT_PUSH_NOTIFICATION_PREFERENCES);
   const [newTaskDefaultColumnId, setNewTaskDefaultColumnId] =
     React.useState<TaskStatusBucket>('not-started');
   const [creatingTask, setCreatingTask] = React.useState(false);
@@ -1933,6 +1979,53 @@ export const TasksPage = React.memo(function TasksPage() {
   const { success: showSuccess, error: showError } = useToast();
   const tasksAgentName = primaryAgentName?.trim() || 'Aglit AI';
   const currentUserEmail = user?.email?.trim().toLowerCase() || '';
+
+  React.useEffect(() => {
+    if (!notificationPreferencesOpen) return;
+    let cancelled = false;
+    setNotificationPreferencesLoading(true);
+    void tasksPublicApiClient
+      .invoke('/users/me/push/preferences', {})
+      .then(response => {
+        if (!cancelled && response?.preferences) {
+          setNotificationPreferences(response.preferences as PushNotificationPreferences);
+        }
+      })
+      .catch(error => {
+        if (!cancelled) {
+          showError(error instanceof Error ? error.message : 'Unable to load notification settings');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setNotificationPreferencesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [notificationPreferencesOpen, showError]);
+
+  const handleNotificationPreferenceChange = React.useCallback(
+    async (key: keyof PushNotificationPreferences, enabled: boolean) => {
+      const previous = notificationPreferences;
+      const next = { ...previous, [key]: enabled };
+      setNotificationPreferences(next);
+      setNotificationPreferencesSaving(true);
+      try {
+        const response = await tasksPublicApiClient.invoke('/users/me/push/preferences', {
+          preferences: next,
+        });
+        if (response?.preferences) {
+          setNotificationPreferences(response.preferences as PushNotificationPreferences);
+        }
+      } catch (error) {
+        setNotificationPreferences(previous);
+        showError(error instanceof Error ? error.message : 'Unable to save notification settings');
+      } finally {
+        setNotificationPreferencesSaving(false);
+      }
+    },
+    [notificationPreferences, showError]
+  );
 
   React.useEffect(() => {
     let cancelled = false;
@@ -3229,6 +3322,15 @@ export const TasksPage = React.memo(function TasksPage() {
                   <Sparkles className="h-4 w-4" aria-hidden="true" />
                 )}
               </button>
+              <button
+                type="button"
+                onClick={() => setNotificationPreferencesOpen(true)}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:w-10"
+                aria-label="Notification settings"
+                title="Notification settings"
+              >
+                <Bell className="h-4 w-4" aria-hidden="true" />
+              </button>
               <a
                 href={tasksView === 'board' ? tasksListHref : tasksBoardHref}
                 onClick={event => {
@@ -3299,6 +3401,67 @@ export const TasksPage = React.memo(function TasksPage() {
         onClose={() => setNewTaskDialogOpen(false)}
         onSubmit={handleCreateTask}
       />
+      {notificationPreferencesOpen ? (
+        <div className="fixed inset-0 z-[100020] flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="notification-preferences-title"
+            className="w-full max-w-[520px] overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
+              <div>
+                <h2 id="notification-preferences-title" className="text-lg font-semibold">
+                  Notifications
+                </h2>
+                <p className="mt-1 text-sm text-neutral-500">
+                  These settings apply across all of your devices. Everything is enabled by default.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotificationPreferencesOpen(false)}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900"
+                aria-label="Close notification settings"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="max-h-[min(620px,72vh)] overflow-y-auto px-5 py-3">
+              {notificationPreferencesLoading ? (
+                <div className="flex items-center justify-center py-10 text-neutral-500">
+                  <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                </div>
+              ) : (
+                PUSH_NOTIFICATION_PREFERENCE_OPTIONS.map(option => (
+                  <label
+                    key={option.key}
+                    className="flex cursor-pointer items-center justify-between gap-4 border-b border-neutral-100 py-3 last:border-b-0"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-neutral-900">
+                        {option.label}
+                      </span>
+                      <span className="mt-0.5 block text-xs leading-5 text-neutral-500">
+                        {option.description}
+                      </span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={notificationPreferences[option.key]}
+                      disabled={notificationPreferencesSaving}
+                      onChange={event =>
+                        void handleNotificationPreferenceChange(option.key, event.target.checked)
+                      }
+                      className="h-5 w-5 shrink-0 accent-neutral-950"
+                    />
+                  </label>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
       {taskSummaryOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm">
           <div

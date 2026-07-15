@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { type RefObject, useEffect } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import { ActivityIndicator, Text, View } from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
@@ -25,6 +25,7 @@ type MobileAuthenticatedWebViewPageProps = {
   reloadKey: number;
   loadingLabel: string;
   debugLabel?: string | null;
+  safeAreaInsets?: { top: number; right: number; bottom: number; left: number };
   onMessage: (event: WebViewMessageEvent) => void;
   onLoadStart?: (event: WebViewNavigationEvent) => void;
   onLoadEnd?: (event: WebViewNavigationEvent | WebViewErrorEvent) => void;
@@ -40,12 +41,69 @@ export function MobileAuthenticatedWebViewPage({
   reloadKey,
   loadingLabel,
   debugLabel,
+  safeAreaInsets,
   onMessage,
   onLoadStart,
   onLoadEnd,
   onError,
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
+  const safeTop = Math.max(0, safeAreaInsets?.top ?? 0);
+  const safeRight = Math.max(0, safeAreaInsets?.right ?? 0);
+  const safeBottom = Math.max(0, safeAreaInsets?.bottom ?? 0);
+  const safeLeft = Math.max(0, safeAreaInsets?.left ?? 0);
+  const safeAreaCss = `
+    #root {
+      box-sizing: border-box !important;
+      height: 100dvh !important;
+      min-height: 100dvh !important;
+      padding-right: var(--aglit-native-safe-area-right) !important;
+      padding-left: var(--aglit-native-safe-area-left) !important;
+    }
+    .aglit-new-chat-surface {
+      box-sizing: border-box !important;
+      padding-top: var(--aglit-native-safe-area-top) !important;
+    }
+    .aglit-new-chat-composer-dock {
+      bottom: calc(var(--aglit-native-safe-area-bottom) + 0.75rem) !important;
+    }
+    .aglit-remote-chat-layout .chat-dialog-footer-theme,
+    .aglit-remote-chat-layout footer,
+    .aglit-new-chat-drawer .chat-dialog-footer-theme,
+    .aglit-new-chat-drawer footer {
+      padding-bottom: calc(var(--aglit-native-safe-area-bottom) + 0.75rem) !important;
+    }
+    button, a, [role='button'], input, textarea, select, [contenteditable='true'] {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button:active, a:active, [role='button']:active {
+      opacity: 0.82;
+      transform: scale(0.97);
+      transition: opacity 60ms linear, transform 60ms ease-out !important;
+    }
+  `;
+  const safeAreaScript = `(() => {
+    const id = 'aglit-native-safe-area-insets';
+    let style = document.getElementById(id);
+    if (!style) {
+      style = document.createElement('style');
+      style.id = id;
+      (document.head || document.documentElement).appendChild(style);
+    }
+    const root = document.documentElement;
+    root.style.setProperty('--aglit-native-safe-area-top', '${safeTop}px');
+    root.style.setProperty('--aglit-native-safe-area-right', '${safeRight}px');
+    root.style.setProperty('--aglit-native-safe-area-bottom', '${safeBottom}px');
+    root.style.setProperty('--aglit-native-safe-area-left', '${safeLeft}px');
+    style.textContent = ${JSON.stringify(safeAreaCss)};
+    return true;
+  })();`;
+
+  useEffect(() => {
+    webViewRef.current?.injectJavaScript(safeAreaScript);
+  }, [safeAreaScript, webViewRef]);
+
   if (!source) {
     return (
       <View style={styles.mobileWebShellLoading}>
@@ -57,44 +115,44 @@ export function MobileAuthenticatedWebViewPage({
 
   return (
     <View style={styles.mobileWebShellWebView}>
-    <WebView
-      key={`mobile-auth-webview-${reloadKey}`}
-      ref={webViewRef}
-      source={source}
-      style={styles.mobileWebShellWebView}
-      containerStyle={styles.mobileWebShellWebView}
-      injectedJavaScriptBeforeContentLoaded={bridgeScript}
-      injectedJavaScript={"'true';"}
-      javaScriptEnabled
-      domStorageEnabled
-      sharedCookiesEnabled
-      allowsInlineMediaPlayback
-      mediaPlaybackRequiresUserAction={false}
-      mediaCapturePermissionGrantType="grant"
-      cacheEnabled={false}
-      bounces={false}
-      scalesPageToFit={false}
-      originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
-      allowUniversalAccessFromFileURLs={true}
-      allowFileAccess={true}
-      allowFileAccessFromFileURLs={true}
-      mixedContentMode="always"
-      setSupportMultipleWindows={false}
-      overScrollMode="never"
-      contentInsetAdjustmentBehavior="never"
-      automaticallyAdjustContentInsets={false}
-      showsHorizontalScrollIndicator={false}
-      showsVerticalScrollIndicator={false}
-      textZoom={100}
-      pullToRefreshEnabled={false}
-      allowsBackForwardNavigationGestures
-      allowsLinkPreview={false}
-      onMessage={onMessage}
-      onLoadStart={onLoadStart}
-      onLoadEnd={onLoadEnd}
-      onError={onError}
-      onHttpError={onHttpError}
-    />
+      <WebView
+        key={`mobile-auth-webview-${reloadKey}`}
+        ref={webViewRef}
+        source={source}
+        style={styles.mobileWebShellWebView}
+        containerStyle={styles.mobileWebShellWebView}
+        injectedJavaScriptBeforeContentLoaded={`${bridgeScript}\n${safeAreaScript}`}
+        injectedJavaScript={"'true';"}
+        javaScriptEnabled
+        domStorageEnabled
+        sharedCookiesEnabled
+        allowsInlineMediaPlayback
+        mediaPlaybackRequiresUserAction={false}
+        mediaCapturePermissionGrantType="grant"
+        cacheEnabled={false}
+        bounces={false}
+        scalesPageToFit={false}
+        originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
+        allowUniversalAccessFromFileURLs={true}
+        allowFileAccess={true}
+        allowFileAccessFromFileURLs={true}
+        mixedContentMode="always"
+        setSupportMultipleWindows={false}
+        overScrollMode="never"
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
+        showsHorizontalScrollIndicator={false}
+        showsVerticalScrollIndicator={false}
+        textZoom={100}
+        pullToRefreshEnabled={false}
+        allowsBackForwardNavigationGestures
+        allowsLinkPreview={false}
+        onMessage={onMessage}
+        onLoadStart={onLoadStart}
+        onLoadEnd={onLoadEnd}
+        onError={onError}
+        onHttpError={onHttpError}
+      />
       {debugLabel ? (
         <View pointerEvents="none" style={styles.mobileWebShellDebugOverlay}>
           <Text style={styles.mobileWebShellDebugText}>{debugLabel}</Text>

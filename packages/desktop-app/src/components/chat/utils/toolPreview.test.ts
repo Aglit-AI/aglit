@@ -81,6 +81,33 @@ describe('resolveToolPreviewFrame', () => {
     expect(result.metadataLabel).toBe('Meridian');
   });
 
+  it('prefers the execution afterFrame over a newer live stream frame', () => {
+    const proofPath = '/session-assets/sessions/session-1/apps/app/proof.webp';
+    const livePath = '/session-assets/sessions/session-1/apps/app/later.webp';
+    const stream = {
+      streamId: 'window:15080',
+      appId: 'ai.aglit-dev.desktop',
+      windowId: '15080',
+      status: 'running',
+      updatedAt: 500,
+      frames: [{ type: 'visual', path: livePath, timestamp: 500 }],
+    } as any;
+
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'p1_desktop',
+      args: { action: 'click', windowId: '15080' },
+      metadata: {
+        action: 'click',
+        windowId: '15080',
+        afterFrame: { sessionAssetUri: proofPath, timestamp: 400 },
+      },
+      streams: [stream],
+    });
+
+    expect(result.stream?.streamId).toBe('window:15080');
+    expect(result.frame?.path).toBe(proofPath);
+  });
+
   it('uses nested preview frame metadata when present', () => {
     const framePath = 'data:image/webp;base64,preview-frame';
     const result = resolveToolPreviewFrame({

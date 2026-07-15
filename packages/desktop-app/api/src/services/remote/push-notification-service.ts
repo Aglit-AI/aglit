@@ -12,17 +12,20 @@ import * as os from 'os';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 import { APP_SCHEME } from '../../config/app-scheme';
-import { getRemoteInfraConfig } from '../../config/remote-config';
+import { getAppBaseUrl, getRemoteInfraConfig } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PathManager } from '../../utils/path-manager';
 import { createDesktopPublicApiClient } from '../../utils/public-api-client';
 
 const STORAGE_NAMESPACE = 'push-devices';
+const NOTIFICATION_DEDUPE_NAMESPACE = 'push-notification-dedupe';
 const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM' as const;
 const AES_GCM_NONCE_LENGTH = 12;
 const ENCRYPTED_NOTIFICATION_ASSET_TTL_MS = 15 * 60 * 1000;
 const ENCRYPTED_NOTIFICATION_ASSET_MAX_BYTES = 8 * 1024 * 1024;
 const CLARIFICATION_NOTIFICATION_COOLDOWN_MS = 30 * 60 * 1000;
+const APPROVAL_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
+const TODO_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 
 // Bundle ID for the mobile app (must match app.json)
@@ -62,6 +65,10 @@ interface ResolvedLocalImageSource {
   mimeType: string;
 }
 
+interface StoredNotificationDedupe {
+  sentAtMs: number;
+}
+
 /**
  * Check if we're running in development mode
  */
@@ -70,6 +77,20 @@ function isDevMode(): boolean {
     process.env.NODE_ENV === 'development' ||
     process.env.AGLIT_DEV_MODE === '1' ||
     process.env.AGLIT_USE_SIMCTL_PUSH === '1'
+  );
+}
+
+export function shouldUseSimulatorPushDelivery(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = os.platform()
+): boolean {
+  if (platform !== 'darwin') {
+    return false;
+  }
+
+  const deliveryMode = env.AGLIT_PUSH_DELIVERY_MODE?.trim().toLowerCase();
+  return (
+    deliveryMode === 'simulator' || deliveryMode === 'simctl' || env.AGLIT_USE_SIMCTL_PUSH === '1'
   );
 }
 
@@ -110,7 +131,9 @@ function readNotificationString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function normalizeNotificationRecipientEmails(value: readonly string[] | null | undefined): string[] {
+function normalizeNotificationRecipientEmails(
+  value: readonly string[] | null | undefined
+): string[] {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -161,7 +184,7 @@ function buildSessionNotificationDeepLink(
   const ticketId = readNotificationString(options.ticketId);
 
   if (deviceId && workspaceId) {
-    const params = new URLSearchParams({ agentId });
+    const params = new URLSearchParams();
     if (taskId) {
       params.set('taskId', taskId);
     }
@@ -380,9 +403,57 @@ export class PushNotificationService {
     StoredEncryptedNotificationAsset
   >();
   private readonly recentClarificationNotifications = new Map<string, number>();
+  private readonly recentApprovalNotifications = new Map<string, number>();
+  private readonly recentTodoCompletionNotifications = new Map<string, number>();
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     console.log('🔔 [PushNotificationService] Initialized');
+  }
+
+  private notificationDedupeStorageKey(kind: string, value: string): string {
+    return `${kind}-${crypto.createHash('sha256').update(value).digest('hex')}`;
+  }
+
+  private async reserveNotificationDedupe(
+    kind: string,
+    value: string,
+    ttlMs: number,
+    cache: Map<string, number>
+  ): Promise<{ reserved: boolean; storageKey: string }> {
+    const now = Date.now();
+    const storageKey = this.notificationDedupeStorageKey(kind, value);
+    const cachedAt = cache.get(storageKey);
+    if (cachedAt !== undefined && now - cachedAt < ttlMs) {
+      return { reserved: false, storageKey };
+    }
+
+    // Reserve in memory before the persistent read so concurrent callers in this
+    // process cannot both observe an empty durable record and send duplicates.
+    cache.set(storageKey, now);
+    const persisted = await this.storageManager
+      .get<StoredNotificationDedupe>(NOTIFICATION_DEDUPE_NAMESPACE, storageKey)
+      .catch(() => null);
+    if (persisted?.sentAtMs && now - persisted.sentAtMs < ttlMs) {
+      cache.set(storageKey, persisted.sentAtMs);
+      return { reserved: false, storageKey };
+    }
+
+    await this.storageManager
+      .put(NOTIFICATION_DEDUPE_NAMESPACE, storageKey, { sentAtMs: now })
+      .catch(error => {
+        console.warn('[PushNotificationService] Failed to persist notification dedupe:', error);
+      });
+    return { reserved: true, storageKey };
+  }
+
+  private async releaseNotificationDedupe(
+    storageKey: string,
+    cache: Map<string, number>
+  ): Promise<void> {
+    cache.delete(storageKey);
+    await this.storageManager
+      .delete(NOTIFICATION_DEDUPE_NAMESPACE, storageKey)
+      .catch(() => undefined);
   }
 
   private cleanupExpiredEncryptedNotificationAssets(now = Date.now()): void {
@@ -419,9 +490,19 @@ export class PushNotificationService {
     }
   }
 
-  private resolveLocalImageSource(imageUrl: string): ResolvedLocalImageSource | null {
+  private resolveLocalImageSource(
+    imageUrl: string,
+    routing?: { deviceId?: string; workspaceId?: string }
+  ): ResolvedLocalImageSource | null {
     try {
-      const parsed = new URL(imageUrl);
+      const normalizedImageUrl = imageUrl.trim();
+      const parsed = normalizedImageUrl.startsWith('/session-assets/')
+        ? new URL(`/remote-access/api${normalizedImageUrl}`, getAppBaseUrl())
+        : new URL(normalizedImageUrl);
+      if (normalizedImageUrl.startsWith('/session-assets/')) {
+        if (routing?.deviceId) parsed.searchParams.set('deviceId', routing.deviceId);
+        if (routing?.workspaceId) parsed.searchParams.set('workspaceId', routing.workspaceId);
+      }
       const segments = parsed.pathname.split('/').filter(Boolean);
       const sessionAssetsIndex = segments.indexOf('session-assets');
       if (sessionAssetsIndex === -1 || segments.length < sessionAssetsIndex + 4) {
@@ -739,7 +820,7 @@ export class PushNotificationService {
   /**
    * Send a push notification to all of a user's devices
    *
-   * In dev mode on macOS, uses xcrun simctl push to send to booted simulators
+   * When simulator delivery is explicitly enabled on macOS, uses xcrun simctl push
    * instead of the APNs relay (which requires real device tokens).
    *
    * In production, calls the cloud /me/push/send endpoint which authenticates
@@ -766,8 +847,8 @@ export class PushNotificationService {
       options?.recipientEmails ?? sensitiveRecipientEmails ?? payloadRecipientEmails
     );
 
-    // In dev mode, send to all booted simulators via simctl instead of APNs
-    if (isDevMode() && os.platform() === 'darwin') {
+    // Simulator delivery is opt-in. Development otherwise follows the relay path below.
+    if (shouldUseSimulatorPushDelivery()) {
       const simulatorUdids = getBootedSimulatorUdids();
 
       if (simulatorUdids.length === 0) {
@@ -866,7 +947,11 @@ export class PushNotificationService {
         const baseData = payload.data ?? {};
         const resolvedLocalImageSource =
           typeof payload.imageUrl === 'string' && payload.imageUrl.trim().length > 0
-            ? this.resolveLocalImageSource(payload.imageUrl)
+            ? this.resolveLocalImageSource(payload.imageUrl, {
+                deviceId: typeof baseData.deviceId === 'string' ? baseData.deviceId : undefined,
+                workspaceId:
+                  typeof baseData.workspaceId === 'string' ? baseData.workspaceId : undefined,
+              })
             : null;
 
         perDevicePayloads = devices
@@ -1044,36 +1129,72 @@ export class PushNotificationService {
       toolReason?: string;
       actionLabel?: string | null;
       appIcon?: string | null;
+      taskTicketId?: string;
+      approvalImage?: string;
+      toolArgs?: string;
+      deviceId?: string;
+      workspaceId?: string;
     }
   ): Promise<PushNotificationDeliveryResult[]> {
+    const notificationKey = `${sessionId}:${toolExecutionId}`;
+    const approvalDedupe = await this.reserveNotificationDedupe(
+      'approval',
+      notificationKey,
+      APPROVAL_NOTIFICATION_DEDUPE_TTL_MS,
+      this.recentApprovalNotifications
+    );
+    if (!approvalDedupe.reserved) {
+      console.log('🔕 [PushNotificationService] Suppressing duplicate approval notification', {
+        sessionId,
+        toolExecutionId,
+      });
+      return [];
+    }
+
     // Generic title/body for unencrypted envelope (what Apple servers see)
     const agentLabel = notificationFallbackBody(options?.agentName, 'Agent');
-    const genericTitle = `${agentLabel} needs approval`;
+    const taskIdentity = options?.taskTicketId?.trim()
+      ? ` (${options.taskTicketId.trim()})`
+      : '';
+    const genericTitle = `⚠️ ${agentLabel} needs approval${taskIdentity}`;
     const genericBody = 'Needs your approval';
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
     const toolLabel = options?.toolName || 'Tool';
-    const sensitiveTitle = `${agentLabel} needs approval`;
     const actionLabel = notificationFallbackBody(options?.actionLabel ?? undefined, toolLabel);
+    const sensitiveTitle = genericTitle;
     const sensitiveBody = notificationFallbackBody(
-      options?.toolReason,
-      `${actionLabel || toolLabel} needs approval`
+      [options?.toolReason, options?.toolArgs].filter(Boolean).join('\n'),
+      `${agentLabel} requested approval`
     );
 
+    const notificationDeviceId = resolveNotificationRemoteDeviceId(
+      options?.deviceId,
+      options?.workspaceId
+    );
+    const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
+      deviceId: notificationDeviceId,
+      workspaceId: options?.workspaceId,
+    });
     const sensitivePayload = {
       type: 'tool_approval_required',
       title: sensitiveTitle,
-      subtitle: actionLabel || toolLabel,
       body: sensitiveBody,
       agentId,
       sessionId,
+      deviceId: notificationDeviceId,
+      workspaceId: options?.workspaceId,
       id: toolExecutionId,
       displayName: toolLabel,
       toolName: toolLabel,
       ...(options?.toolReason ? { toolReason: options.toolReason } : {}),
       ...(actionLabel ? { actionLabel } : {}),
       ...(options?.appIcon ? { appIcon: options.appIcon } : {}),
-      deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
+      ...(options?.taskTicketId ? { taskTicketId: options.taskTicketId } : {}),
+      ...(options?.approvalImage ? { approvalImage: options.approvalImage } : {}),
+      ...(options?.toolArgs ? { toolArgs: options.toolArgs } : {}),
+      ...notificationProofImagePayload(options?.approvalImage),
+      deepLink,
     };
 
     const payload: PushNotificationPayload = {
@@ -1082,10 +1203,25 @@ export class PushNotificationService {
       body: genericBody,
       actionable: false,
       category: 'tool_approval',
-      data: {},
+      data: {
+        agentId,
+        sessionId,
+        deviceId: notificationDeviceId,
+        workspaceId: options?.workspaceId,
+        deepLink,
+        preferenceCategory: 'approvals',
+      },
+      ...notificationProofImagePayload(options?.approvalImage),
     };
 
-    return this.sendToUser(accessToken, payload, sensitivePayload);
+    const results = await this.sendToUser(accessToken, payload, sensitivePayload);
+    if (!results.some(result => result.success)) {
+      await this.releaseNotificationDedupe(
+        approvalDedupe.storageKey,
+        this.recentApprovalNotifications
+      );
+    }
+    return results;
   }
 
   async sendTaskClarificationRequiredNotification(
@@ -1096,52 +1232,84 @@ export class PushNotificationService {
     options?: {
       agentName?: string;
       taskId?: string;
+      taskName?: string;
+      taskTicketId?: string;
       deviceId?: string;
       workspaceId?: string;
+      imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const normalizedSummary = summary.trim().toLowerCase().replace(/\s+/g, ' ');
     const dedupeKey = [agentId, sessionId, options?.taskId ?? '', normalizedSummary].join(':');
-    const now = Date.now();
-    for (const [key, sentAt] of this.recentClarificationNotifications) {
-      if (now - sentAt >= CLARIFICATION_NOTIFICATION_COOLDOWN_MS) {
-        this.recentClarificationNotifications.delete(key);
-      }
-    }
-    const lastSentAt = this.recentClarificationNotifications.get(dedupeKey);
-    if (lastSentAt !== undefined && now - lastSentAt < CLARIFICATION_NOTIFICATION_COOLDOWN_MS) {
+    const clarificationDedupe = await this.reserveNotificationDedupe(
+      'clarification',
+      dedupeKey,
+      CLARIFICATION_NOTIFICATION_COOLDOWN_MS,
+      this.recentClarificationNotifications
+    );
+    if (!clarificationDedupe.reserved) {
       return [];
     }
-    this.recentClarificationNotifications.set(dedupeKey, now);
     const agentLabel = notificationFallbackBody(options?.agentName, 'Aglit AI');
     const body = notificationFallbackBody(summary, 'Your input is required to continue');
-    const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, options);
+    const taskIdentity = options?.taskTicketId?.trim() || options?.taskId?.trim();
+    const taskName = notificationFallbackBody(options?.taskName, '');
+    const taskContext = taskIdentity
+      ? `${taskIdentity}${taskName ? `: ${taskName}` : ''}`
+      : taskName;
+    const title = `⚠️ ${agentLabel} needs your input${taskContext ? ` (${taskContext})` : ''}`;
+    const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
+      ...options,
+      ticketId: options?.taskTicketId,
+    });
     const sensitivePayload = {
       type: 'task_clarification_required',
-      title: `${agentLabel} needs your input`,
+      title,
       body,
       agentId,
       sessionId,
       taskId: options?.taskId,
+      taskName: options?.taskName,
+      taskTicketId: options?.taskTicketId,
       deviceId: options?.deviceId,
       workspaceId: options?.workspaceId,
       allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
       deepLink,
       urgent: true,
+      ...notificationProofImagePayload(options?.imageUrl),
     };
-    return this.sendToUser(
+    const results = await this.sendToUser(
       accessToken,
       {
         type: 'task_clarification_required',
-        title: `${agentLabel} needs your input`,
+        title,
         body: 'Open Aglit AI to continue this task',
         actionable: true,
-        data: { agentId, sessionId, deepLink, urgent: true },
+        category: 'session_reply',
+        data: {
+          agentId,
+          sessionId,
+          taskId: options?.taskId,
+          taskName: options?.taskName,
+          ticketId: options?.taskTicketId,
+          deepLink,
+          urgent: true,
+          preferenceCategory: 'clarifications',
+          ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
+        },
+        ...notificationProofImagePayload(options?.imageUrl),
       },
       sensitivePayload,
       { recipientEmails: options?.allowedNotificationRecipientEmails }
     );
+    if (!results.some(result => result.success)) {
+      await this.releaseNotificationDedupe(
+        clarificationDedupe.storageKey,
+        this.recentClarificationNotifications
+      );
+    }
+    return results;
   }
 
   async sendTaskCreatedNotification(
@@ -1159,8 +1327,8 @@ export class PushNotificationService {
   ): Promise<PushNotificationDeliveryResult[]> {
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const taskLabel = notificationFallbackBody(options.taskName, 'New task');
-    const title = `${agentLabel} created task`;
-    const body = options.ticketId ? `${options.ticketId}: ${taskLabel}` : taskLabel;
+    const title = taskLabel;
+    const body = `${agentLabel} created this task`;
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options.deviceId,
       options.workspaceId
@@ -1189,7 +1357,6 @@ export class PushNotificationService {
     const sensitivePayload = {
       type: 'task_created',
       title,
-      subtitle: options.ticketId ?? 'Task created',
       body,
       agentId,
       taskId,
@@ -1215,10 +1382,89 @@ export class PushNotificationService {
         workspaceId: options.workspaceId,
         sessionId: options.sessionId,
         deepLink,
+        preferenceCategory: 'taskCreated',
       },
     };
 
     return this.sendToUser(accessToken, payload, sensitivePayload);
+  }
+
+  async sendTaskUpdatedNotification(
+    accessToken: string,
+    agentId: string,
+    taskId: string,
+    options: {
+      agentName?: string;
+      taskName: string;
+      ticketId?: string;
+      status?: string;
+      deviceId?: string;
+      workspaceId?: string;
+      sessionId?: string;
+      imageUrl?: string;
+      finalMessage?: string;
+      isRecurring?: boolean;
+    }
+  ): Promise<PushNotificationDeliveryResult[]> {
+    const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
+    const taskLabel = notificationFallbackBody(options.taskName, 'Task updated');
+    const statusLabel = notificationFallbackBody(options.status, 'updated');
+    const isCompleted = /^(completed|complete|done|finished|succeeded|success)$/i.test(statusLabel);
+    const preferenceCategory: 'taskCompleted' | 'taskUpdates' = isCompleted
+      ? 'taskCompleted'
+      : 'taskUpdates';
+    const taskIdentity = options.ticketId?.trim();
+    const title = isCompleted
+      ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskIdentity ? ` (${taskIdentity})` : ''}`
+      : taskLabel;
+    const body = isCompleted
+      ? notificationFallbackBody(options.finalMessage, taskLabel)
+      : `${agentLabel} updated this task`;
+    const notificationDeviceId = resolveNotificationRemoteDeviceId(
+      options.deviceId,
+      options.workspaceId
+    );
+    const deepLink = options.sessionId
+      ? buildSessionNotificationDeepLink(agentId, options.sessionId, {
+          deviceId: notificationDeviceId,
+          workspaceId: options.workspaceId,
+          taskId,
+          ticketId: options.ticketId,
+        })
+      : `${APP_SCHEME}://dashboard?${new URLSearchParams({
+          ...(notificationDeviceId ? { deviceId: notificationDeviceId } : {}),
+          ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
+          taskId,
+          ...(options.ticketId ? { ticketId: options.ticketId } : {}),
+        }).toString()}`;
+    const commonData = {
+      type: 'task_updated',
+      title,
+      body,
+      agentId,
+      taskId,
+      taskName: options.taskName,
+      ticketId: options.ticketId,
+      status: options.status,
+      deviceId: notificationDeviceId,
+      workspaceId: options.workspaceId,
+      sessionId: options.sessionId,
+      deepLink,
+      preferenceCategory,
+      ...notificationProofImagePayload(options.imageUrl),
+    };
+    return this.sendToUser(
+      accessToken,
+      {
+        type: 'task_updated',
+        title,
+        body,
+        actionable: false,
+        data: commonData,
+        ...notificationProofImagePayload(options.imageUrl),
+      },
+      commonData
+    );
   }
 
   /**
@@ -1231,6 +1477,9 @@ export class PushNotificationService {
     options?: {
       agentName?: string;
       finalMessage?: string;
+      taskName?: string;
+      taskTicketId?: string;
+      isRecurring?: boolean;
       deviceId?: string;
       workspaceId?: string;
       imageUrl?: string;
@@ -1239,7 +1488,10 @@ export class PushNotificationService {
   ): Promise<PushNotificationDeliveryResult[]> {
     // Generic title/body for unencrypted envelope (what Apple servers see)
     const agentLabel = notificationFallbackBody(options?.agentName, 'Aglit AI');
-    const genericTitle = `${agentLabel} replied`;
+    const taskIdentity = options?.taskTicketId?.trim();
+    const genericTitle = options?.taskName
+      ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskIdentity ? ` (${taskIdentity})` : ''}`
+      : `${agentLabel} replied`;
     const genericBody = notificationFallbackBody(options?.finalMessage, 'Your task is complete');
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options?.deviceId,
@@ -1251,7 +1503,7 @@ export class PushNotificationService {
     });
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
-    const sensitiveTitle = `${agentLabel} replied`;
+    const sensitiveTitle = genericTitle;
     const sensitiveBody = notificationFallbackBody(options?.finalMessage, 'Your task is complete');
 
     const sensitivePayload = {
@@ -1262,6 +1514,9 @@ export class PushNotificationService {
       sessionId,
       deviceId: notificationDeviceId,
       workspaceId: options?.workspaceId,
+      taskName: options?.taskName,
+      taskTicketId: options?.taskTicketId,
+      isRecurring: options?.isRecurring,
       allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
       deepLink,
       ...notificationProofImagePayload(options?.imageUrl),
@@ -1278,6 +1533,7 @@ export class PushNotificationService {
         deviceId: notificationDeviceId,
         workspaceId: options?.workspaceId,
         deepLink,
+        preferenceCategory: options?.taskName ? 'taskCompleted' : 'chatReplies',
         ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
       ...notificationProofImagePayload(options?.imageUrl),
@@ -1296,17 +1552,30 @@ export class PushNotificationService {
       agentName?: string;
       todoContent: string;
       proofLabel?: string;
+      taskTicketId?: string;
       deviceId?: string;
       workspaceId?: string;
       imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
+    const normalizedTodoContent = options.todoContent.trim().toLowerCase().replace(/\s+/g, ' ');
+    const normalizedProofLabel = options.proofLabel?.trim().toLowerCase().replace(/\s+/g, ' ') ?? '';
+    const todoCompletionDedupe = await this.reserveNotificationDedupe(
+      'todo-completion',
+      [agentId, sessionId, normalizedTodoContent, normalizedProofLabel].join(':'),
+      TODO_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS,
+      this.recentTodoCompletionNotifications
+    );
+    if (!todoCompletionDedupe.reserved) {
+      return [];
+    }
+
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const todoLabel = notificationFallbackBody(options.todoContent, 'Todo completed');
-    const proofLabel = notificationFallbackBody(options.proofLabel, '');
-    const title = `${agentLabel} finished todo`;
-    const body = proofLabel ? `${todoLabel}\nProof: ${proofLabel}` : todoLabel;
+    const taskIdentity = options.taskTicketId?.trim();
+    const title = `✅ ${agentLabel} finished todo${taskIdentity ? ` (${taskIdentity})` : ''}`;
+    const body = todoLabel;
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options.deviceId,
       options.workspaceId
@@ -1314,17 +1583,18 @@ export class PushNotificationService {
     const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
       deviceId: notificationDeviceId,
       workspaceId: options.workspaceId,
+      ticketId: options.taskTicketId,
     });
 
     const sensitivePayload = {
       type: 'todo_completed',
       title,
-      subtitle: 'Todo completed',
       body,
       agentId,
       sessionId,
       deviceId: notificationDeviceId,
       workspaceId: options.workspaceId,
+      taskTicketId: options.taskTicketId,
       allowedNotificationRecipientEmails: options.allowedNotificationRecipientEmails,
       deepLink,
       ...notificationProofImagePayload(options.imageUrl),
@@ -1341,12 +1611,20 @@ export class PushNotificationService {
         deviceId: notificationDeviceId,
         workspaceId: options.workspaceId,
         deepLink,
+        preferenceCategory: 'todoCompleted',
         ...(options.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
       ...notificationProofImagePayload(options.imageUrl),
     };
 
-    return this.sendToUser(accessToken, payload, sensitivePayload);
+    const results = await this.sendToUser(accessToken, payload, sensitivePayload);
+    if (!results.some(result => result.success)) {
+      await this.releaseNotificationDedupe(
+        todoCompletionDedupe.storageKey,
+        this.recentTodoCompletionNotifications
+      );
+    }
+    return results;
   }
 
   async sendTodoCancelledNotification(
@@ -1382,7 +1660,6 @@ export class PushNotificationService {
     const sensitivePayload = {
       type: 'todo_cancelled',
       title,
-      subtitle: 'Todo cancelled',
       body,
       agentId,
       sessionId,
@@ -1407,6 +1684,7 @@ export class PushNotificationService {
         cancelledType: options.cancelledType,
         cancelledReason: reasonLabel,
         deepLink,
+        preferenceCategory: 'todoCancelled',
       },
     };
 

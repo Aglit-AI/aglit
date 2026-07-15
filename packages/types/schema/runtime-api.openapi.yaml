@@ -1831,6 +1831,14 @@ paths:
           required: false
           schema:
             type: integer
+        - name: waitMs
+          in: query
+          required: false
+          description: Hold an empty signaling response open until an event arrives or this timeout elapses.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 30000
         - name: role
           in: query
           required: false

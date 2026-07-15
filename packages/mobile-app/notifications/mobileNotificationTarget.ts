@@ -150,9 +150,6 @@ export function buildMobileNotificationDeepLink(
   const workspaceId = readNonEmptyString(notificationData, 'workspaceId');
   if (deviceId && workspaceId) {
     const params = new URLSearchParams();
-    if (agentId) {
-      params.set('agentId', agentId);
-    }
     if (hasProofImage(notificationData)) {
       params.set('audit', '1');
     }

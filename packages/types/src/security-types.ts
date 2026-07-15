@@ -183,6 +183,7 @@ export type PushNotificationType =
   | 'tool_approval_required'
   | 'task_clarification_required'
   | 'task_created'
+  | 'task_updated'
   | 'session_completed'
   | 'session_error'
   | 'todo_completed'
@@ -253,6 +254,7 @@ export interface PushNotificationPayload {
     appIcon?: string;
     toolName?: string;
     toolReason?: string;
+    approvalImage?: string;
     /** Tool arguments for display (only sent when actionable is true) */
     toolArgs?: string;
     /** Full final message content (only sent when actionable is true) */
@@ -264,6 +266,16 @@ export interface PushNotificationPayload {
     deepLink?: string;
     /** Marks a notification as requiring prompt user attention. */
     urgent?: boolean;
+    /** User-global preference bucket used by the public push worker. */
+    preferenceCategory?:
+      | 'taskCreated'
+      | 'taskCompleted'
+      | 'taskUpdates'
+      | 'todoCompleted'
+      | 'todoCancelled'
+      | 'approvals'
+      | 'clarifications'
+      | 'chatReplies';
     /** Follow-up suggestion 1 (only sent when actionable is true) */
     followUp1?: string;
     /** Follow-up suggestion 2 (only sent when actionable is true) */

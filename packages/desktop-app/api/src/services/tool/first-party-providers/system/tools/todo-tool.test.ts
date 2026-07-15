@@ -222,6 +222,75 @@ describe('TodoTool', () => {
     });
   });
 
+  it('converts a terminal proof asset to PNG before sending the iPhone notification', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-terminal-proof';
+    const todoId = 'todo-terminal';
+    const toolExecutionId = 'terminal-tool-1';
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-todo-terminal-proof-'));
+    const terminalAssetPath = path.join(sessionPath, 'terminal-assets', 'proof.ansi');
+    fs.mkdirSync(path.dirname(terminalAssetPath), { recursive: true });
+    fs.writeFileSync(terminalAssetPath, '\u001b[32mvalidation passed\u001b[0m\n');
+
+    const completedTodo = {
+      id: todoId,
+      content: 'Validate notification proof',
+      status: 'completed',
+      type: 'todo',
+    };
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(sessionPath),
+      getItem: jest.fn().mockResolvedValue({ ...completedTodo, status: 'pending' }),
+      markTodoDone: jest.fn().mockResolvedValue(completedTodo),
+      list: jest.fn().mockResolvedValue([completedTodo]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 1,
+        pending: 0,
+        inProgress: 0,
+        completed: 1,
+        cancelled: 0,
+      }),
+    } as any;
+    const chatHistoryService = {
+      getConversationById: jest.fn().mockResolvedValue({
+        id: sessionId,
+        toolExecutions: [
+          {
+            id: toolExecutionId,
+            toolName: 'p1_terminal',
+            presentation: { displayName: 'Terminal' },
+            timestamp: new Date(),
+            isError: false,
+            metadata: {
+              sessionAssetUri: `/session-assets/${agentId}/${sessionId}/terminal-assets/proof.ansi`,
+            },
+            toolExecutionContext: { status: 'completed' },
+          },
+        ],
+      }),
+    } as any;
+    const notifyTodoCompleted = jest.fn().mockResolvedValue(undefined);
+
+    try {
+      const tool = new TodoTool(todoService, chatHistoryService, notifyTodoCompleted as any);
+      const result = await tool.execute(
+        { action: 'mark_done', todoId, toolExecutionId } as any,
+        { agentId, sessionId, id: 'exec-terminal' } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(notifyTodoCompleted).toHaveBeenCalledWith(
+        expect.objectContaining({
+          imageUrl: expect.stringMatching(
+            /^\/session-assets\/agent-test\/session-terminal-proof\/proofs\/non-image-proof-[a-f0-9]+\.png$/
+          ),
+        })
+      );
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+
   it('uses nested p1_iphone outputPath as rich notification proof', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-iphone-proof-'));
     const proofPath = path.join(tempDir, 'iphone-proof.png');

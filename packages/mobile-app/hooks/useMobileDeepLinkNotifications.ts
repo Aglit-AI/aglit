@@ -38,7 +38,6 @@ import {
   isEncryptedEnvelope,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { parseDeepLink, type DeepLinkTarget } from '../links/mobileDeepLinks';
-import { buildMobileMcpToolCall } from '../lib/mobileMcpToolCall';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileMainSectionStore } from '../stores/mobile-main-section-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
@@ -1051,236 +1050,202 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       return;
     }
 
-    notificationResponseListenerRef.current = Notifications.addNotificationResponseReceivedListener(
-      async response => {
-        const responseKey = buildMobileNotificationResponseKey(response);
-        const responseHandledAt = responseKey
-          ? handledNotificationResponsesRef.current.get(responseKey)
-          : undefined;
-        if (responseHandledAt && Date.now() - responseHandledAt < 60_000) {
+    const processNotificationResponse = async (response: Notifications.NotificationResponse) => {
+      const responseKey = buildMobileNotificationResponseKey(response);
+      const responseHandledAt = responseKey
+        ? handledNotificationResponsesRef.current.get(responseKey)
+        : undefined;
+      if (responseHandledAt && Date.now() - responseHandledAt < 60_000) {
+        return;
+      }
+      if (responseKey) {
+        handledNotificationResponsesRef.current.set(responseKey, Date.now());
+      }
+      void Notifications.clearLastNotificationResponseAsync();
+      console.log('[Notifications] Response received:', JSON.stringify(response, null, 2));
+
+      const trigger = response.notification.request.trigger as
+        | {
+            payload?: Record<string, unknown>;
+          }
+        | undefined;
+      const contentData = response.notification.request.content.data as
+        | Record<string, unknown>
+        | undefined;
+
+      const rawNotificationData = {
+        ...contentData,
+        ...trigger?.payload,
+      };
+      const decryptedData = await decryptNotificationPayload(rawNotificationData);
+      const notificationData = decryptedData
+        ? { ...rawNotificationData, ...decryptedData }
+        : rawNotificationData;
+      const agentId =
+        typeof notificationData.agentId === 'string' ? notificationData.agentId : undefined;
+      const sessionId =
+        typeof notificationData.sessionId === 'string' ? notificationData.sessionId : undefined;
+      const toolExecutionId =
+        typeof notificationData.id === 'string' ? notificationData.id : undefined;
+      const notificationType =
+        typeof notificationData.type === 'string' ? notificationData.type : undefined;
+      const actionIdentifier = response.actionIdentifier;
+      const userText = (response as any).userText;
+      const deepLink = buildMobileNotificationResponseDeepLink(
+        notificationData,
+        actionIdentifier,
+        typeof userText === 'string' ? userText : null
+      );
+
+      console.log('[Notifications] Action:', actionIdentifier, 'Text:', userText);
+
+      if (actionIdentifier && actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) {
+        if (
+          notificationType === 'tool_approval_required' &&
+          toolExecutionId &&
+          agentId &&
+          (actionIdentifier === 'approve' || actionIdentifier === 'reject')
+        ) {
+          try {
+            const token = await SecureStore.getItemAsync('accessToken');
+            if (!token) {
+              console.warn('[Notifications] No access token for notification action');
+              return;
+            }
+            if (!remoteSessionTokenRef.current) {
+              const storedRemoteSessionToken = await SecureStore.getItemAsync(
+                remoteSessionTokenStorageKey
+              );
+              if (storedRemoteSessionToken) {
+                remoteSessionTokenRef.current = storedRemoteSessionToken;
+              }
+            }
+            if (!signingKeysRef.current?.privateKeyBase64) {
+              const storedSigningKeys = await SecureStore.getItemAsync(signingKeysStorageKey);
+              if (storedSigningKeys) {
+                try {
+                  const parsed = JSON.parse(storedSigningKeys) as {
+                    privateKeyBase64?: string;
+                    publicKeyBase64?: string;
+                    algorithm?: string;
+                  };
+                  if (parsed.privateKeyBase64 && parsed.publicKeyBase64) {
+                    const algorithm =
+                      parsed.algorithm === 'RSA-SHA256'
+                        ? 'RSA-SHA256'
+                        : parsed.algorithm === 'Ed25519'
+                          ? 'Ed25519'
+                          : inferSigningAlgorithm(parsed.publicKeyBase64);
+                    signingKeysRef.current = {
+                      privateKeyBase64: parsed.privateKeyBase64,
+                      publicKeyBase64: parsed.publicKeyBase64,
+                      algorithm,
+                    };
+                  }
+                } catch (parseError) {
+                  console.warn(
+                    '[Notifications] Failed to parse stored signing keys for action:',
+                    parseError
+                  );
+                }
+              }
+            }
+            if (
+              !encryptionKeysRef.current?.privateKeyBase64 ||
+              !encryptionKeysRef.current?.serverPublicKeyBase64
+            ) {
+              const storedEncryptionKeys = await SecureStore.getItemAsync(encryptionKeysStorageKey);
+              if (storedEncryptionKeys) {
+                try {
+                  const parsed = JSON.parse(storedEncryptionKeys) as {
+                    privateKeyBase64?: string;
+                    publicKeyBase64?: string;
+                    serverPublicKeyBase64?: string;
+                  };
+                  if (
+                    parsed.privateKeyBase64 &&
+                    parsed.publicKeyBase64 &&
+                    parsed.serverPublicKeyBase64
+                  ) {
+                    encryptionKeysRef.current = {
+                      privateKeyBase64: parsed.privateKeyBase64,
+                      publicKeyBase64: parsed.publicKeyBase64,
+                      serverPublicKeyBase64: parsed.serverPublicKeyBase64,
+                    };
+                  }
+                } catch (parseError) {
+                  console.warn(
+                    '[Notifications] Failed to parse stored encryption keys for action:',
+                    parseError
+                  );
+                }
+              }
+            }
+
+            const action = actionIdentifier === 'reject' ? 'reject' : 'approve';
+            const resolvedAgent = resolveAgentTarget(agentId, activeRemoteDeviceIdRef.current);
+            const remoteRuntimeClient = createRuntimeApiClient({
+              baseUrl: remoteAccessRootUrl,
+              context: 'remote',
+            });
+            const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+            const withFallbackAuthHeaders = (headers: Record<string, string>) => {
+              if (!headers.Authorization) {
+                headers.Authorization = bearerToken;
+              }
+              if (!headers['X-Aglit-Authorization']) {
+                headers['X-Aglit-Authorization'] = bearerToken;
+              }
+              return headers;
+            };
+            const approvalUrl = remoteRuntimeClient.url(
+              action === 'approve'
+                ? RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC
+                : RuntimeApiEndpoint.REJECT_TOOL_PUBLIC,
+              { toolExecutionId },
+              {
+                query: resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : undefined,
+              }
+            );
+            const approvalPayload = {
+              ...(sessionId ? { targetSessionId: sessionId } : {}),
+              reason: `${action === 'approve' ? 'Approved' : 'Denied'} from mobile notification`,
+            };
+            const signedApprovalRequest = buildSignedRequest('POST', approvalPayload, {
+              encrypt: true,
+            });
+
+            const apiResponse = await fetch(approvalUrl, {
+              method: 'POST',
+              headers: withFallbackAuthHeaders({ ...signedApprovalRequest.headers }),
+              body: signedApprovalRequest.body,
+            });
+
+            if (apiResponse.ok) {
+              await Notifications.dismissNotificationAsync(
+                response.notification.request.identifier
+              ).catch(() => undefined);
+            } else {
+              console.warn('[Notifications] Approval action failed:', {
+                action,
+                status: apiResponse.status,
+                toolExecutionId,
+              });
+            }
+          } catch (error) {
+            console.warn('[Notifications] Failed to handle approval action:', error);
+          }
           return;
         }
-        if (responseKey) {
-          handledNotificationResponsesRef.current.set(responseKey, Date.now());
-        }
-        void Notifications.clearLastNotificationResponseAsync();
-        console.log('[Notifications] Response received:', JSON.stringify(response, null, 2));
-
-        const trigger = response.notification.request.trigger as
-          | {
-              payload?: Record<string, unknown>;
-            }
-          | undefined;
-        const contentData = response.notification.request.content.data as
-          | Record<string, unknown>
-          | undefined;
-
-        const rawNotificationData = {
-          ...contentData,
-          ...trigger?.payload,
-        };
-        const decryptedData = await decryptNotificationPayload(rawNotificationData);
-        const notificationData = decryptedData
-          ? { ...rawNotificationData, ...decryptedData }
-          : rawNotificationData;
-        const agentId =
-          typeof notificationData.agentId === 'string' ? notificationData.agentId : undefined;
-        const sessionId =
-          typeof notificationData.sessionId === 'string' ? notificationData.sessionId : undefined;
-        const toolExecutionId =
-          typeof notificationData.id === 'string' ? notificationData.id : undefined;
-        const notificationType =
-          typeof notificationData.type === 'string' ? notificationData.type : undefined;
-        const actionIdentifier = response.actionIdentifier;
-        const userText = (response as any).userText;
-        const deepLink = buildMobileNotificationResponseDeepLink(
-          notificationData,
-          actionIdentifier,
-          typeof userText === 'string' ? userText : null
-        );
-
-        console.log('[Notifications] Action:', actionIdentifier, 'Text:', userText);
-
-        if (actionIdentifier && actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) {
-          if (
-            notificationType === 'tool_approval_required' &&
-            toolExecutionId &&
-            agentId &&
-            (actionIdentifier === 'approve' ||
-              actionIdentifier === 'approve_all' ||
-              actionIdentifier === 'reject')
-          ) {
-            try {
-              const token = await SecureStore.getItemAsync('accessToken');
-              if (!token) {
-                console.warn('[Notifications] No access token for notification action');
-                return;
-              }
-              if (!remoteSessionTokenRef.current) {
-                const storedRemoteSessionToken = await SecureStore.getItemAsync(
-                  remoteSessionTokenStorageKey
-                );
-                if (storedRemoteSessionToken) {
-                  remoteSessionTokenRef.current = storedRemoteSessionToken;
-                }
-              }
-              if (!signingKeysRef.current?.privateKeyBase64) {
-                const storedSigningKeys = await SecureStore.getItemAsync(signingKeysStorageKey);
-                if (storedSigningKeys) {
-                  try {
-                    const parsed = JSON.parse(storedSigningKeys) as {
-                      privateKeyBase64?: string;
-                      publicKeyBase64?: string;
-                      algorithm?: string;
-                    };
-                    if (parsed.privateKeyBase64 && parsed.publicKeyBase64) {
-                      const algorithm =
-                        parsed.algorithm === 'RSA-SHA256'
-                          ? 'RSA-SHA256'
-                          : parsed.algorithm === 'Ed25519'
-                            ? 'Ed25519'
-                            : inferSigningAlgorithm(parsed.publicKeyBase64);
-                      signingKeysRef.current = {
-                        privateKeyBase64: parsed.privateKeyBase64,
-                        publicKeyBase64: parsed.publicKeyBase64,
-                        algorithm,
-                      };
-                    }
-                  } catch (parseError) {
-                    console.warn(
-                      '[Notifications] Failed to parse stored signing keys for action:',
-                      parseError
-                    );
-                  }
-                }
-              }
-              if (
-                !encryptionKeysRef.current?.privateKeyBase64 ||
-                !encryptionKeysRef.current?.serverPublicKeyBase64
-              ) {
-                const storedEncryptionKeys =
-                  await SecureStore.getItemAsync(encryptionKeysStorageKey);
-                if (storedEncryptionKeys) {
-                  try {
-                    const parsed = JSON.parse(storedEncryptionKeys) as {
-                      privateKeyBase64?: string;
-                      publicKeyBase64?: string;
-                      serverPublicKeyBase64?: string;
-                    };
-                    if (
-                      parsed.privateKeyBase64 &&
-                      parsed.publicKeyBase64 &&
-                      parsed.serverPublicKeyBase64
-                    ) {
-                      encryptionKeysRef.current = {
-                        privateKeyBase64: parsed.privateKeyBase64,
-                        publicKeyBase64: parsed.publicKeyBase64,
-                        serverPublicKeyBase64: parsed.serverPublicKeyBase64,
-                      };
-                    }
-                  } catch (parseError) {
-                    console.warn(
-                      '[Notifications] Failed to parse stored encryption keys for action:',
-                      parseError
-                    );
-                  }
-                }
-              }
-
-              const isApproveAll = actionIdentifier === 'approve_all';
-              const action = actionIdentifier === 'reject' ? 'reject' : 'approve';
-              const resolvedAgent = resolveAgentTarget(agentId, activeRemoteDeviceIdRef.current);
-              const remoteRuntimeClient = createRuntimeApiClient({
-                baseUrl: remoteAccessRootUrl,
-                context: 'remote',
-              });
-              const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-              const withFallbackAuthHeaders = (headers: Record<string, string>) => {
-                if (!headers.Authorization) {
-                  headers.Authorization = bearerToken;
-                }
-                if (!headers['X-Aglit-Authorization']) {
-                  headers['X-Aglit-Authorization'] = bearerToken;
-                }
-                return headers;
-              };
-              const approvalUrl = remoteRuntimeClient.url(
-                isApproveAll
-                  ? RuntimeApiEndpoint.APPROVE_ALL_TOOLS_PUBLIC
-                  : RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC,
-                {},
-                {
-                  query: resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : undefined,
-                }
-              );
-              const approvalPayload = isApproveAll
-                ? {
-                    sessionId,
-                    targetSessionId: sessionId,
-                    reason: 'Always approve from mobile notification',
-                  }
-                : {
-                    ...buildMobileMcpToolCall({
-                      toolName: 'p1_system',
-                      args: {
-                        action,
-                        toolExecutionId,
-                        ...(sessionId ? { targetSessionId: sessionId } : {}),
-                      },
-                      reason: `UI: ${
-                        action === 'approve' ? 'Approve' : 'Reject'
-                      } pending tool from mobile notification`,
-                      idPrefix: 'mobile-notification-tool-approval',
-                    }),
-                    context: {
-                      agentId: resolvedAgent.baseAgentId,
-                    },
-                  };
-              const signedApprovalRequest = buildSignedRequest('POST', approvalPayload, {
-                encrypt: true,
-              });
-
-              const apiResponse = await fetch(approvalUrl, {
-                method: 'POST',
-                headers: withFallbackAuthHeaders({ ...signedApprovalRequest.headers }),
-                body: signedApprovalRequest.body,
-              });
-
-              if (apiResponse.ok && actionIdentifier === 'approve_all' && sessionId) {
-                const agentModeUrl = remoteRuntimeClient.url(
-                  RuntimeApiEndpoint.UPDATE_AGENT_MODE,
-                  { sessionId },
-                  {
-                    query: resolvedAgent.deviceId
-                      ? { deviceId: resolvedAgent.deviceId }
-                      : undefined,
-                  }
-                );
-                const agentModePayload = {
-                  agentId: resolvedAgent.baseAgentId,
-                  autoApproveTools: true,
-                };
-                const signedAgentModeRequest = buildSignedRequest('PATCH', agentModePayload, {
-                  encrypt: true,
-                });
-
-                await fetch(agentModeUrl, {
-                  method: 'PATCH',
-                  headers: withFallbackAuthHeaders({ ...signedAgentModeRequest.headers }),
-                  body: signedAgentModeRequest.body,
-                });
-              }
-            } catch (error) {
-              console.warn('[Notifications] Failed to handle approval action:', error);
-            }
-            return;
-          }
-        }
-
-        if (deepLink) {
-          handleDeepLink(deepLink, notificationData);
-        }
       }
+
+      if (deepLink) {
+        handleDeepLink(deepLink, notificationData);
+      }
+    };
+
+    notificationResponseListenerRef.current = Notifications.addNotificationResponseReceivedListener(
+      processNotificationResponse
     );
 
     linkingListenerRef.current = Linking.addEventListener('url', event => {
@@ -1307,52 +1272,11 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       );
     }
 
-    void Notifications.getLastNotificationResponseAsync().then(async response => {
+    void Notifications.getLastNotificationResponseAsync().then(response => {
       if (!response) {
         return;
       }
-      if (
-        response.actionIdentifier === 'approve' ||
-        response.actionIdentifier === 'approve_all' ||
-        response.actionIdentifier === 'reject'
-      ) {
-        void Notifications.clearLastNotificationResponseAsync();
-        return;
-      }
-      const responseKey = buildMobileNotificationResponseKey(response);
-      const responseHandledAt = responseKey
-        ? handledNotificationResponsesRef.current.get(responseKey)
-        : undefined;
-      if (responseHandledAt && Date.now() - responseHandledAt < 60_000) {
-        return;
-      }
-      if (responseKey) {
-        handledNotificationResponsesRef.current.set(responseKey, Date.now());
-      }
-      void Notifications.clearLastNotificationResponseAsync();
-      const trigger = response.notification.request.trigger as
-        | { payload?: Record<string, unknown> }
-        | undefined;
-      const contentData = response.notification.request.content.data as
-        | Record<string, unknown>
-        | undefined;
-      const rawNotificationData = {
-        ...(contentData ?? {}),
-        ...(trigger?.payload ?? {}),
-      };
-      const decryptedData = await decryptNotificationPayload(rawNotificationData);
-      const notificationData = decryptedData
-        ? { ...rawNotificationData, ...decryptedData }
-        : rawNotificationData;
-      const userText = (response as { userText?: unknown }).userText;
-      const deepLink = buildMobileNotificationResponseDeepLink(
-        notificationData,
-        response.actionIdentifier,
-        typeof userText === 'string' ? userText : null
-      );
-      if (deepLink) {
-        handleDeepLink(deepLink, notificationData);
-      }
+      void processNotificationResponse(response);
     });
 
     return () => {

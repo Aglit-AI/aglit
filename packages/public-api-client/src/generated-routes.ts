@@ -145,6 +145,10 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/users/me/push/preferences': {
+    input: {} | components['schemas']['PublicApiPushNotificationPreferencesUpdateRequest'];
+    output: components['schemas']['PublicApiPushNotificationPreferencesResponse'];
+  };
   '/users/me/push/send': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -261,6 +265,10 @@ export interface GeneratedPublicApiRoutes {
   '/me/push/notifications/latest': {
     input: {};
     output: components['schemas']['GenericObject'];
+  };
+  '/me/push/preferences': {
+    input: {} | components['schemas']['PublicApiPushNotificationPreferencesUpdateRequest'];
+    output: components['schemas']['PublicApiPushNotificationPreferencesResponse'];
   };
   '/me/push/send': {
     input: {};
@@ -612,6 +620,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/users/me/push/preferences': {
+    pathTemplate: '/users/me/push/preferences',
+    method: 'GET',
+    methods: ["GET","PUT"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/users/me/push/send': {
     pathTemplate: '/users/me/push/send',
     method: 'POST',
@@ -804,6 +820,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/me/push/preferences': {
+    pathTemplate: '/me/push/preferences',
+    method: 'GET',
+    methods: ["GET","PUT"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/me/push/send': {
     pathTemplate: '/me/push/send',
     method: 'POST',
@@ -850,7 +874,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["agentId","participantRole"],
+    requestBodyKeys: ["participantRole","streamId"],
   },
   '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels': {
     pathTemplate: '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels',
@@ -858,7 +882,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["agentId","dataChannels"],
+    requestBodyKeys: ["dataChannels"],
   },
   '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/close': {
     pathTemplate: '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/close',
@@ -866,7 +890,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["PUT"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["agentId","dataChannels"],
+    requestBodyKeys: ["dataChannels"],
   },
   '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish': {
     pathTemplate: '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish',
@@ -874,7 +898,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["agentId","sessionDescription"],
+    requestBodyKeys: ["sessionDescription"],
   },
   '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate': {
     pathTemplate: '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate',
@@ -882,7 +906,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["PUT"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["agentId","sessionDescription"],
+    requestBodyKeys: ["sessionDescription"],
   },
   '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks': {
     pathTemplate: '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks',
@@ -890,7 +914,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["agentId","sessionDescription","tracks"],
+    requestBodyKeys: ["sessionDescription","tracks"],
   },
   '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks/close': {
     pathTemplate: '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks/close',
@@ -898,6 +922,6 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["PUT"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["agentId","sessionDescription","tracks","force"],
+    requestBodyKeys: ["sessionDescription","tracks","force"],
   },
 } as const satisfies Record<keyof GeneratedPublicApiRoutes, GeneratedPublicApiRouteSpec>;

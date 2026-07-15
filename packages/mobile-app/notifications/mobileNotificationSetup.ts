@@ -31,14 +31,7 @@ export function configureMobileNotificationSetup(): void {
       identifier: 'approve',
       buttonTitle: 'Approve',
       options: {
-        opensAppToForeground: false,
-      },
-    },
-    {
-      identifier: 'approve_all',
-      buttonTitle: 'Always Approve',
-      options: {
-        opensAppToForeground: false,
+        opensAppToForeground: true,
       },
     },
     {
@@ -46,7 +39,7 @@ export function configureMobileNotificationSetup(): void {
       buttonTitle: 'Reject',
       options: {
         isDestructive: true,
-        opensAppToForeground: false,
+        opensAppToForeground: true,
       },
     },
   ]);

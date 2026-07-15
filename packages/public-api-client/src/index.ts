@@ -853,6 +853,16 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
   path: Path,
   input: NoInfer<PublicApiRouteInput<Path>>
 ): HttpMethod => {
+  const generated = GENERATED_PUBLIC_API_ROUTE_SPECS[path];
+  const hasInputValues = Object.keys(input as Record<string, unknown>).length > 0;
+  if (generated.method === 'GET' && hasInputValues) {
+    const generatedMutationMethod = generated.methods.find(method =>
+      method === 'PUT' || method === 'POST' || method === 'PATCH'
+    );
+    if (generatedMutationMethod) {
+      return generatedMutationMethod;
+    }
+  }
   if (
     path === '/users/me/devices' &&
     'deviceId' in (input as PublicApiRemoteDeviceRegistrationInput)
@@ -919,6 +929,14 @@ export const createPublicApiClient = (config: PublicApiClientConfig) => {
 
     let body: BodyInit | undefined;
     let jsonBody = spec.buildJsonBody?.(input);
+    if (
+      typeof jsonBody === 'undefined' &&
+      method !== 'GET' &&
+      method !== 'HEAD' &&
+      Object.keys(input as Record<string, unknown>).length > 0
+    ) {
+      jsonBody = input;
+    }
     if (typeof jsonBody !== 'undefined') {
       body = JSON.stringify(jsonBody);
       if (!headers.has('Content-Type')) {

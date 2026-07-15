@@ -223,7 +223,14 @@ const coerceVisualFrame = (value: unknown): VisualFrame | null => {
     return null;
   }
   const record = value as Record<string, unknown>;
-  const pathCandidates = [record.path, record.screenshotPath, record.assetPath];
+  const pathCandidates = [
+    record.sessionAssetUri,
+    record.path,
+    record.screenshotPath,
+    record.assetPath,
+    record.url,
+    record.localUri,
+  ];
   const path = pathCandidates.find(candidate => isRenderablePreviewFramePath(candidate)) as
     | string
     | undefined;
@@ -277,9 +284,9 @@ const coerceVisualFrame = (value: unknown): VisualFrame | null => {
 };
 
 const METADATA_FRAME_KEYS = [
-  'beforeFrame',
   'afterFrame',
   'latestFrame',
+  'beforeFrame',
   'frame',
   'visualFrame',
 ] as const;
@@ -728,7 +735,9 @@ export const resolveToolPreviewFrame = ({
     };
   }
 
-  const frame = streamFrame ?? metadataFrame;
+  // The execution-specific proof is authoritative. A live stream may have advanced to a
+  // later action by the time history renders, so use it only when no persisted tool frame exists.
+  const frame = metadataFrame ?? streamFrame;
   return {
     stream: resolvedStream,
     frame,

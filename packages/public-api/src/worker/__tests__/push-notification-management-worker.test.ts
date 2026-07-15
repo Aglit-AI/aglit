@@ -62,6 +62,91 @@ describe('createPushNotificationManagementWorker', () => {
     };
   });
 
+  it('defaults every notification preference on and persists user-global updates', async () => {
+    const app = createTestApp();
+    const initial = await app.request('/me/push/preferences', {}, env);
+    expect(initial.status).toBe(200);
+    await expect(initial.json()).resolves.toMatchObject({
+      success: true,
+      preferences: {
+        taskCreated: true,
+        taskCompleted: true,
+        taskUpdates: true,
+        todoCompleted: true,
+        todoCancelled: true,
+        approvals: true,
+        clarifications: true,
+        chatReplies: true,
+      },
+    });
+
+    const updated = await app.request(
+      '/me/push/preferences',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preferences: { approvals: false } }),
+      },
+      env
+    );
+    expect(updated.status).toBe(200);
+    await expect(updated.json()).resolves.toMatchObject({
+      preferences: { approvals: false, taskCompleted: true, todoCompleted: true },
+    });
+  });
+
+  it('suppresses disabled approval notifications without expiring or retrying the device', async () => {
+    const sendAPNsNotification = jest.fn<SendAPNsNotification>(async () => ({ success: true }));
+    const app = createTestApp(sendAPNsNotification);
+    await env.PUSH_DEVICES.put('push-user-devices:user-1', JSON.stringify(['device-1']));
+    await env.PUSH_DEVICES.put(
+      'push-device:user-1:device-1',
+      JSON.stringify({
+        deviceId: 'device-1',
+        userEmail: 'user@example.com',
+        pushToken: 'token-1',
+        platform: 'ios',
+        service: 'apns',
+        deviceLabel: 'iPhone',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'active',
+      })
+    );
+    await app.request(
+      '/me/push/preferences',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preferences: { approvals: false } }),
+      },
+      env
+    );
+
+    const response = await app.request(
+      '/me/push/send',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payload: {
+            type: 'tool_approval_required',
+            title: 'Agle needs approval',
+            body: 'Deploy the app',
+          },
+        }),
+      },
+      env
+    );
+
+    await expect(response.json()).resolves.toMatchObject({
+      success: true,
+      sent: 0,
+      results: [{ deviceId: 'device-1', success: true, suppressed: true }],
+    });
+    expect(sendAPNsNotification).not.toHaveBeenCalled();
+  });
+
   it('records latest notification proof after successful APNs delivery', async () => {
     const app = createTestApp();
     await env.PUSH_DEVICES.put('push-user-devices:user-1', JSON.stringify(['device-1']));

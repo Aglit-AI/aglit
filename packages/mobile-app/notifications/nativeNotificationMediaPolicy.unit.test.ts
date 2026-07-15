@@ -23,11 +23,14 @@ test('native rich notifications never promote appIcon presentation metadata to m
 
   for (const explicitMediaKey of ['imageUrl', 'proofImageUrl', 'thumbnailUrl']) {
     assert.match(iosSource, new RegExp(`userInfo\\["${explicitMediaKey}"\\]`));
-    assert.match(androidSource, new RegExp(`decrypted${explicitMediaKey[0].toUpperCase()}${explicitMediaKey.slice(1)}`));
+    assert.match(
+      androidSource,
+      new RegExp(`decrypted${explicitMediaKey[0].toUpperCase()}${explicitMediaKey.slice(1)}`)
+    );
   }
 });
 
-test('approval notifications expose approve, always approve, and reject actions', () => {
+test('approval notifications expose only working approve and reject actions', () => {
   const entrySource = fs.readFileSync(path.join(mobileRoot, 'index.js'), 'utf8');
   const setupSource = fs.readFileSync(
     path.join(mobileRoot, 'notifications/mobileNotificationSetup.ts'),
@@ -41,9 +44,33 @@ test('approval notifications expose approve, always approve, and reject actions'
   assert.match(setupSource, /setNotificationCategoryAsync\('tool_approval'/);
   assert.match(entrySource, /configureMobileNotificationSetup\(\)/);
   assert.match(setupSource, /identifier: 'approve'[\s\S]*buttonTitle: 'Approve'/);
-  assert.match(setupSource, /identifier: 'approve_all'[\s\S]*buttonTitle: 'Always Approve'/);
   assert.match(setupSource, /identifier: 'reject'[\s\S]*buttonTitle: 'Reject'/);
-  assert.match(responseSource, /actionIdentifier === 'approve_all'/);
-  assert.match(responseSource, /RuntimeApiEndpoint\.APPROVE_ALL_TOOLS_PUBLIC/);
-  assert.match(responseSource, /autoApproveTools: true/);
+  assert.doesNotMatch(setupSource, /identifier: 'approve_all'/);
+  assert.doesNotMatch(responseSource, /actionIdentifier === 'approve_all'/);
+  assert.match(responseSource, /RuntimeApiEndpoint\.APPROVE_TOOL_PUBLIC/);
+  assert.match(responseSource, /RuntimeApiEndpoint\.REJECT_TOOL_PUBLIC/);
+  assert.match(responseSource, /processNotificationResponse\(response\)/);
+});
+
+test('input-needed notifications support the shared native reply action on iOS and Android', () => {
+  const setupSource = fs.readFileSync(
+    path.join(mobileRoot, 'notifications/mobileNotificationSetup.ts'),
+    'utf8'
+  );
+  const responseSource = fs.readFileSync(
+    path.join(mobileRoot, 'hooks/useMobileDeepLinkNotifications.ts'),
+    'utf8'
+  );
+  const androidSource = fs.readFileSync(
+    path.join(
+      mobileRoot,
+      'android/app/src/main/java/ai/aglit/mobile/AglitFirebaseMessagingService.kt'
+    ),
+    'utf8'
+  );
+
+  assert.match(setupSource, /setNotificationCategoryAsync\('session_reply'/);
+  assert.match(setupSource, /identifier: 'reply'[\s\S]*textInput:/);
+  assert.match(responseSource, /typeof userText === 'string' \? userText : null/);
+  assert.match(androidSource, /override val categoryId: String\? = notificationData\.categoryId/);
 });

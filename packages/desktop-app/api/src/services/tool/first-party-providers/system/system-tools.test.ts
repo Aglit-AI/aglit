@@ -35,6 +35,17 @@ const { PendingUserMessageService } = require('../../../chat/pending-user-messag
     consumeAll: (sessionId: string) => string[];
   };
 };
+const chatOrchestrator = require('../../../chat/chat-orchestrator-service') as {
+  registerProviderInvocation: (
+    streamId: string,
+    entry: Record<string, unknown>,
+    options?: { persist?: boolean }
+  ) => void;
+  getProviderInvocationEntry: (streamId: string) =>
+    | { status?: string; awaitingUserMessage?: boolean }
+    | undefined;
+  unregisterProviderInvocation: (streamId: string, options?: { persist?: boolean }) => void;
+};
 const { TaskEmailRelayService } = require('../../../task/task-email-relay-service') as {
   TaskEmailRelayService: new (...args: any[]) => unknown;
 };
@@ -166,6 +177,7 @@ function createProviderWithStubs(options?: {
     toolRequiresApproval: jest.Mock;
     getToolOperation: jest.Mock;
     isNeverApprovalToolAction: jest.Mock;
+    sendTaskClarificationRequiredPushNotification: jest.Mock;
     systemSettingsService: {
       getToolApprovalMode: jest.Mock;
     };
@@ -192,6 +204,7 @@ function createProviderWithStubs(options?: {
     toolRequiresApproval: jest.fn().mockReturnValue(false),
     getToolOperation: jest.fn().mockReturnValue(null),
     isNeverApprovalToolAction: jest.fn().mockReturnValue(false),
+    sendTaskClarificationRequiredPushNotification: jest.fn().mockResolvedValue(undefined),
     systemSettingsService: {
       getToolApprovalMode: jest.fn().mockResolvedValue('all'),
     },
@@ -202,6 +215,11 @@ function createProviderWithStubs(options?: {
     getSummary: jest.fn().mockResolvedValue({ unresolvedItems: [] }),
     ...(options?.sessionTodoService ?? {}),
   };
+  const taskService = {
+    syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null),
+    applyChatSessionTaskLifecycleEvent: jest.fn().mockResolvedValue(null),
+    ...(options?.taskService ?? {}),
+  };
 
   return new SystemToolsProvider(
     agentService as any, // AgentManagementService
@@ -209,7 +227,7 @@ function createProviderWithStubs(options?: {
     {} as any, // ChatOrchestratorService
     {} as any, // RemoteMcpSessionService
     {} as any, // StreamStateRepository
-    (options?.taskService ?? {}) as any, // TaskService
+    taskService as any, // TaskService
     {} as any, // TaskWebhookService
     {} as any, // ChatHistoryService
     {} as any, // ConversationSearchService
@@ -1258,7 +1276,10 @@ describe('SystemToolsProvider approval gating', () => {
         'utf-8'
       );
 
-      const provider = createProviderWithStubs();
+      const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
+      const provider = createProviderWithStubs({
+        taskService: { syncChatSessionTaskMetadata },
+      });
       const result = await provider.executeTool(
         'p1_system',
         {
@@ -1281,6 +1302,12 @@ describe('SystemToolsProvider approval gating', () => {
       expect(sessionConfig.awaitingUserMessage).toBe(true);
       expect(sessionConfig.hiddenUntilUserMessage).toBe(false);
       expect(sessionConfig.autoApproveTools).toBe(false);
+      expect(syncChatSessionTaskMetadata).toHaveBeenCalledWith(sessionId, {
+        latestUpdate: 'Validation complete.',
+        status: 'completed',
+        resolution: 'completed',
+        resolutionNote: 'Completed when the tracked chat responded to the user.',
+      });
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -1409,11 +1436,36 @@ describe('SystemToolsProvider approval gating', () => {
         },
       ],
     });
+    const sessionId = `session-clarify-${Date.now()}`;
+    const streamId = `test-system-clarify-${Date.now()}`;
+    let stateWhenNotified:
+      | { status?: string; awaitingUserMessage?: boolean }
+      | undefined;
+    const sendTaskClarificationRequiredPushNotification = jest
+      .fn()
+      .mockImplementation(async () => {
+        const entry = chatOrchestrator.getProviderInvocationEntry(streamId);
+        stateWhenNotified = entry
+          ? {
+              status: entry.status,
+              awaitingUserMessage: entry.awaitingUserMessage,
+            }
+          : undefined;
+      });
     const provider = createProviderWithStubs({
+      agentService: { sendTaskClarificationRequiredPushNotification },
       sessionTodoService: { getSummary },
     });
-
-    const sessionId = `session-clarify-${Date.now()}`;
+    chatOrchestrator.registerProviderInvocation(
+      streamId,
+      {
+        agentId: 'agent-clarify-1',
+        sessionId,
+        startTime: Date.now(),
+        status: 'active',
+      },
+      { persist: false }
+    );
     const pendingService = container.resolve(PendingUserMessageService as any) as {
       queue: (id: string, msg: string) => void;
       consumeAll: (id: string) => string[];
@@ -1421,24 +1473,36 @@ describe('SystemToolsProvider approval gating', () => {
     pendingService.consumeAll(sessionId);
     pendingService.queue(sessionId, 'Use WIP base');
 
-    const result = await provider.executeTool(
-      'p1_system',
-      {
-        action: 'request_clarification',
-        inputType: 'external_approval',
-        summary: 'Need one branch-base decision before creating the PR.',
-      },
-      {
-        id: 'exec-request-clarification-1',
-        sessionId,
-        agentId: 'agent-clarify-1',
-      } as any
-    );
+    try {
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'request_clarification',
+          inputType: 'external_approval',
+          summary: 'Need one branch-base decision before creating the PR.',
+        },
+        {
+          id: 'exec-request-clarification-1',
+          sessionId,
+          agentId: 'agent-clarify-1',
+        } as any
+      );
 
-    expect(result.isError).toBe(false);
-    expect(toolText(result)).toContain('Use WIP base');
-    expect(getSummary).toHaveBeenCalledWith('agent-clarify-1', sessionId);
-    pendingService.consumeAll(sessionId);
+      expect(result.isError).toBe(false);
+      expect(toolText(result)).toContain('Use WIP base');
+      expect(getSummary).toHaveBeenCalledWith('agent-clarify-1', sessionId);
+      expect(stateWhenNotified).toMatchObject({
+        status: 'stopped',
+        awaitingUserMessage: true,
+      });
+      expect(chatOrchestrator.getProviderInvocationEntry(streamId)).toMatchObject({
+        status: 'active',
+        awaitingUserMessage: false,
+      });
+    } finally {
+      pendingService.consumeAll(sessionId);
+      chatOrchestrator.unregisterProviderInvocation(streamId, { persist: false });
+    }
   });
 
   it('speaks a concise local acknowledgement for email-backed request_clarification', async () => {
@@ -1817,13 +1881,6 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       const provider = createProviderWithStubs();
-      (provider as any).remoteAccessService = {
-        getUserRemoteAccessInfo: jest.fn().mockResolvedValue({
-          enabled: true,
-          tunnelUrl: 'https://remote.example',
-        }),
-      };
-
       const proofImage = await (provider as any).resolveRespondToUserProofImage({
         targetAgentId: agentId,
         sessionId,
@@ -1832,7 +1889,7 @@ describe('SystemToolsProvider approval gating', () => {
 
       expect(proofImage).toEqual({
         path: proofPath,
-        url: `https://remote.example/session-assets/${agentId}/${sessionId}/proofs/proof%20image.png`,
+        url: `/session-assets/${agentId}/${sessionId}/proofs/proof%20image.png`,
       });
     } finally {
       userDataSpy.mockRestore();

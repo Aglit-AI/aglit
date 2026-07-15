@@ -32,7 +32,7 @@ test('builds a scoped chat deep link from notification context', () => {
       deviceId: 'device 1',
       workspaceId: 'workspace/1',
     }),
-    'aglit-ai://devices/device%201/workspaces/workspace%2F1/chats/session%2F1?agentId=agent+1'
+    'aglit-ai://devices/device%201/workspaces/workspace%2F1/chats/session%2F1'
   );
 });
 
