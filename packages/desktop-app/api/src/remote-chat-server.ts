@@ -16,6 +16,7 @@ import { AgentManagementService } from './services/agent/agent-management-servic
 import { FileStorageManager } from './services/core/file-storage-manager';
 import { resolveDesktopDistDir, resolveDesktopHtmlPath } from './utils/dist-path-resolver';
 import { runWithSessionId } from './utils/logging-context';
+import { isViteDevRuntimeAssetPath } from './utils/vite-dev-proxy-paths';
 
 /**
  * Ensure core DI dependencies are registered before creating routers.
@@ -291,14 +292,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
         if (pathToCheck.startsWith('/devices')) return false;
         if (pathToCheck.startsWith('/agents/')) return false;
         return (
-          pathToCheck.startsWith('/@vite') ||
-          pathToCheck.startsWith('/@vite-plugin-checker-runtime') ||
-          pathToCheck.startsWith('/@id') ||
-          pathToCheck.startsWith('/@fs') ||
-          pathToCheck.startsWith('/@react-refresh') ||
-          pathToCheck.startsWith('/src/') ||
-          pathToCheck.startsWith('/node_modules/') ||
-          pathToCheck.startsWith('/assets/') ||
+          isViteDevRuntimeAssetPath(pathToCheck) ||
           pathToCheck === '/__vite_ping' ||
           pathToCheck === '/favicon.ico'
         );
@@ -309,21 +303,8 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
         pathFilter: (pathname: string) => shouldProxyToVite(pathname),
       });
 
-      const viteRuntimeAssetPrefixes = [
-        '/@vite',
-        '/@vite-plugin-checker-runtime',
-        '/@id',
-        '/@fs',
-        '/@react-refresh',
-        '/src',
-        '/node_modules',
-        '/assets',
-      ] as const;
-
       app.use((req, res, next) => {
-        const shouldProxyRuntimeAsset = viteRuntimeAssetPrefixes.some(prefix => {
-          return req.path === prefix || req.path.startsWith(`${prefix}/`);
-        });
+        const shouldProxyRuntimeAsset = isViteDevRuntimeAssetPath(req.path);
         if (shouldProxyRuntimeAsset) {
           return remoteChatProxy(req, res, next);
         }

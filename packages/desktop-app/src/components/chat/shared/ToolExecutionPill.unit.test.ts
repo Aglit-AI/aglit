@@ -192,4 +192,30 @@ describe('isToolExecutionHiddenFromPill', () => {
 
     expect(isToolExecutionPendingOrExecuting(tool)).toBe(false);
   });
+
+  it('lets canonical completion override stale executing metadata', () => {
+    const tool = {
+      id: 'desktop-view-completed-stale',
+      toolName: 'p1_desktop',
+      toolId: 'p1_desktop',
+      arguments: { action: 'view' },
+      metadata: { isExecuting: true, status: 'executing' },
+      toolExecutionContext: { status: 'completed' },
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionPendingOrExecuting(tool)).toBe(false);
+  });
+
+  it('lets a persisted completed status override stale executing metadata', () => {
+    const tool = {
+      id: 'browser-view-completed-stale',
+      toolName: 'p1_browser',
+      toolId: 'p1_browser',
+      arguments: { action: 'view' },
+      status: 'completed',
+      metadata: { isExecuting: true },
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionPendingOrExecuting(tool)).toBe(false);
+  });
 });

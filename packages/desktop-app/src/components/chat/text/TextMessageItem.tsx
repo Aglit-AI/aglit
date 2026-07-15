@@ -44,6 +44,7 @@ import { stripPastedTags } from '../PastedContentInput';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
 import { ToolIcon } from '../shared/ToolIcon';
 import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
+import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import {
   buildToolPillExecutions,
   filterExecuteToolsChildExecutions,
@@ -829,14 +830,7 @@ export const MessageItem = memo(function MessageItem({
       if (finalMessage) {
         return false;
       }
-      const executionStatus = tool.toolExecutionContext?.status;
-      const rawExecuting = (tool as any).metadata?.isExecuting === true;
-      return (
-        rawExecuting ||
-        executionStatus === 'executing' ||
-        executionStatus === 'pending' ||
-        tool.approvalStatus === 'pending'
-      );
+      return isToolExecutionPendingOrExecuting(tool);
     });
   }, [isAssistantMessage, message.tools]);
   const isFinalMessage =
@@ -1220,14 +1214,26 @@ export const MessageItem = memo(function MessageItem({
                 {completedTodoProofItems.map(item => (
                   <li key={item.id} className="flex items-start gap-2">
                     <CheckCircle2 size={12} className="mt-0.5 shrink-0 text-emerald-600" />
-                    <span className="min-w-0 flex-1">
-                      <span>{item.content}</span>
+                    <div className="min-w-0 flex-1">
+                      <div>
+                        <span>{item.content}</span>
                       {item.proofLabel ? (
                         <span className="ml-1 text-[11px] text-emerald-700">
                           Proof: {item.proofLabel}
                         </span>
                       ) : null}
-                    </span>
+                      </div>
+                      {item.proofImagePath && resolveSessionAssetSrc([item.proofImagePath]) ? (
+                        <div className="mt-2 overflow-hidden rounded-md border border-emerald-200 bg-white/70">
+                          <SecureImage
+                            src={resolveSessionAssetSrc([item.proofImagePath])}
+                            alt={`Proof of completion: ${item.content}`}
+                            className="max-h-48 w-full object-contain"
+                            loading="lazy"
+                          />
+                        </div>
+                      ) : null}
+                    </div>
                   </li>
                 ))}
               </ul>

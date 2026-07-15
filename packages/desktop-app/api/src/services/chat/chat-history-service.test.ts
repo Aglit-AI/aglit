@@ -18,7 +18,8 @@ import { MessageChannel, MessagePort } from 'worker_threads';
 
 const createService = async (
   tmpRoot: string,
-  liveStreamControllerOverride?: { getStreamState: (agentId: string, sessionId: string) => any }
+  liveStreamControllerOverride?: { getStreamState: (agentId: string, sessionId: string) => any },
+  taskServiceOverride?: { syncChatSessionTaskMetadata: jest.Mock }
 ) => {
   jest.resetModules();
   // Avoid pulling in the full default agent configuration stack (which drags in undici/web APIs).
@@ -46,7 +47,15 @@ const createService = async (
   const pausedToolService = {
     getSessionPausedAction: () => null,
   } as any;
-  return new ChatHistoryService(storageManager, liveStreamController, pausedToolService);
+  const taskService =
+    taskServiceOverride ??
+    ({ syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null) } as any);
+  return new ChatHistoryService(
+    storageManager,
+    liveStreamController,
+    pausedToolService,
+    taskService as any
+  );
 };
 
 describe('ChatHistoryService', () => {
@@ -582,7 +591,10 @@ describe('ChatHistoryService', () => {
     const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
     fs.mkdirSync(sessionPath, { recursive: true });
 
-    const service = await createService(tmpRoot);
+    const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
+    const service = await createService(tmpRoot, undefined, {
+      syncChatSessionTaskMetadata,
+    });
     await service.logUserMessage(sessionId, agentId, {
       content: 'Please continue with the bug fixes.',
       timestamp: new Date('2026-02-13T03:00:00.000Z'),
@@ -599,6 +611,12 @@ describe('ChatHistoryService', () => {
     expect(lastEntry.role).toBe('user');
     expect(lastEntry.metadata?.source).toBe('resume_user_message');
     expect(lastEntry.metadata?.excludeFromLLM).toBe(false);
+    expect(syncChatSessionTaskMetadata).toHaveBeenCalledWith(sessionId, {
+      latestUpdate: 'Please continue with the bug fixes.',
+      status: 'active',
+      resolution: null,
+      resolutionNote: null,
+    });
   });
 
   it('excludes recent sessions that only have lastDialogContent and hidden timeline entries', async () => {

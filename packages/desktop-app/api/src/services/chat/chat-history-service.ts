@@ -92,10 +92,6 @@ const LIGHTWEIGHT_TIMELINE_SCAN_LIMIT = Number.parseInt(
   process.env.AGLIT_LIGHTWEIGHT_TIMELINE_SCAN_LIMIT || '240',
   10
 );
-const PRESSURE_TOOL_USE_PREVIEW_SCAN_LIMIT = Number.parseInt(
-  process.env.AGLIT_PRESSURE_TOOL_USE_PREVIEW_SCAN_LIMIT || '8',
-  10
-);
 const PREVIEW_IMAGE_EXTENSION_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i;
 const PREVIEW_NON_IMAGE_HINTS = [
   '/terminal-assets/',
@@ -293,6 +289,50 @@ const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
   return undefined;
 };
 
+const extractToolProofFramePath = (
+  record: Record<string, unknown> | null | undefined
+): string | undefined => {
+  if (!record) {
+    return undefined;
+  }
+  const afterFrame = asRecord(record.afterFrame);
+  const latestFrame = asRecord(record.latestFrame);
+  const frame = asRecord(record.frame);
+  const visualFrame = asRecord(record.visualFrame);
+  const screenshot = asRecord(record.screenshot);
+  const screenshotMetadata = asRecord(screenshot?.metadata);
+
+  return pickNonEmptyString(
+    afterFrame?.path,
+    afterFrame?.sessionAssetUri,
+    afterFrame?.url,
+    afterFrame?.localUri,
+    latestFrame?.path,
+    latestFrame?.sessionAssetUri,
+    latestFrame?.url,
+    latestFrame?.localUri,
+    frame?.path,
+    frame?.sessionAssetUri,
+    visualFrame?.path,
+    visualFrame?.sessionAssetUri,
+    screenshot?.screenshotPath,
+    screenshot?.sessionAssetUri,
+    screenshotMetadata?.screenshotPath,
+    screenshotMetadata?.sessionAssetUri,
+    record.latestFramePath,
+    record.framePath,
+    record.previewFramePath,
+    record.recentPreviewFramePath,
+    record.screenshotPath,
+    record.capturePath,
+    record.proofFramePath,
+    record.proofThumbnailPath,
+    record.thumbnailPath,
+    record.screenshotSessionAssetUri,
+    record.sessionAssetUri
+  );
+};
+
 const resolveSessionPathBaseRoot = (sessionPath: string): string | undefined => {
   const normalized = path.resolve(sessionPath).split(path.sep).join('/');
   const legacyMatch = normalized.match(/^(.*)\/agents\/[^/]+\/sessions\/[^/]+$/);
@@ -356,6 +396,34 @@ const resolvePreviewCandidateToLocalPath = (
   }
 
   if (trimmed.startsWith('/session-assets/')) {
+    const sessionScopedMatch = trimmed.match(/^\/session-assets\/sessions\/([^/]+)\/(.+)$/);
+    if (sessionScopedMatch) {
+      const [, encodedSessionId, encodedRestWithQuery] = sessionScopedMatch;
+      const baseRoot = resolveSessionPathBaseRoot(sessionPath);
+      if (!baseRoot) {
+        return undefined;
+      }
+      if (encodedRestWithQuery.startsWith('host-file?')) {
+        try {
+          const parsed = new URL(trimmed, 'http://aglit.local');
+          const hostPath = parsed.searchParams.get('path');
+          return hostPath && path.isAbsolute(hostPath) ? hostPath : undefined;
+        } catch {
+          return undefined;
+        }
+      }
+      const restSegments = encodedRestWithQuery
+        .split('?')[0]
+        .split('/')
+        .filter(Boolean)
+        .map(segment => decodeUriComponentSafe(segment));
+      return path.join(
+        baseRoot,
+        'sessions',
+        decodeUriComponentSafe(encodedSessionId),
+        ...restSegments
+      );
+    }
     const sessionAssetsMatch = trimmed.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
     if (!sessionAssetsMatch) {
       return undefined;
@@ -383,6 +451,24 @@ const resolvePreviewCandidateToLocalPath = (
     const stripped = stripAnySessionAssetScheme(trimmed);
     if (!stripped) {
       return undefined;
+    }
+    const sessionScopedMatch = stripped.match(/^sessions\/([^/]+)\/(.+)$/);
+    if (sessionScopedMatch) {
+      const [, encodedSessionId, encodedRest] = sessionScopedMatch;
+      const baseRoot = resolveSessionPathBaseRoot(sessionPath);
+      if (!baseRoot) {
+        return undefined;
+      }
+      const restSegments = encodedRest
+        .split('/')
+        .filter(Boolean)
+        .map(segment => decodeUriComponentSafe(segment));
+      return path.join(
+        baseRoot,
+        'sessions',
+        decodeUriComponentSafe(encodedSessionId),
+        ...restSegments
+      );
     }
     const uriMatch = stripped.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
     if (!uriMatch) {
@@ -2514,10 +2600,7 @@ export class ChatHistoryService {
       const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
       const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
         liveStreamSnapshots,
-        sessionPath,
-        {
-          allowToolUseFallback: false,
-        }
+        sessionPath
       );
       if (
         RECENT_CHAT_HISTORY_DEBUG &&
@@ -3756,6 +3839,12 @@ ${toolsList}
     sessionPath: string,
     options?: { allowToolUseFallback?: boolean }
   ): Promise<string | undefined> {
+    if (options?.allowToolUseFallback !== false) {
+      const toolProofFramePath = await this.resolveRecentPreviewFramePathFromToolUse(sessionPath);
+      if (toolProofFramePath) {
+        return toolProofFramePath;
+      }
+    }
     const streams = Object.values(liveStreamSnapshots);
     for (let index = streams.length - 1; index >= 0; index -= 1) {
       const rawFramePath = getLatestVisualFramePathFromLiveStream(streams[index]) ?? undefined;
@@ -3767,10 +3856,7 @@ ${toolsList}
         return validatedFramePath;
       }
     }
-    if (options?.allowToolUseFallback === false) {
-      return undefined;
-    }
-    return await this.resolveRecentPreviewFramePathFromToolUse(sessionPath);
+    return undefined;
   }
 
   private async resolveRecentPreviewFramePathFromToolUse(
@@ -3790,35 +3876,81 @@ ${toolsList}
       .reverse()
       .slice(0, this.getToolUsePreviewScanLimit());
 
+    const parsedEntries: Array<{ entry: string; parsed: Record<string, unknown> }> = [];
     for (const entry of jsonEntries) {
       const filePath = path.join(toolUsePath, entry);
       try {
         const raw = await fsPromises.readFile(filePath, 'utf-8');
         const parsed = JSON.parse(raw) as Record<string, unknown>;
+        parsedEntries.push({ entry, parsed });
+      } catch {
+        continue;
+      }
+    }
 
-        const sessionContext = asRecord(parsed.sessionContext);
-        const response = asRecord(parsed.response);
-        const responseMeta = asRecord(response?._meta);
-        const afterFrame = asRecord(responseMeta?.afterFrame);
-        const latestFrame = asRecord(responseMeta?.latestFrame);
+    const getCandidatePath = (parsed: Record<string, unknown>): string | undefined => {
+      const response = asRecord(parsed.response);
+      const responseMeta = asRecord(response?._meta);
+      const responseMetaResult = asRecord(responseMeta?.result);
+      const responseMetadata = asRecord(response?.metadata);
+      const responseResult = asRecord(response?.result);
+      const responseData = asRecord(response?.data);
+      const result = asRecord(parsed.result);
 
-        const candidatePath = pickNonEmptyString(
-          sessionContext?.recentPreviewFramePath,
-          sessionContext?.latestFramePath,
-          sessionContext?.previewFramePath,
-          afterFrame?.path,
-          afterFrame?.sessionAssetUri,
-          afterFrame?.url,
-          afterFrame?.localUri,
-          latestFrame?.path,
-          latestFrame?.sessionAssetUri,
-          latestFrame?.url,
-          latestFrame?.localUri,
-          responseMeta?.latestFramePath,
-          responseMeta?.framePath,
-          responseMeta?.previewFramePath,
-          responseMeta?.recentPreviewFramePath
+      return (
+        extractToolProofFramePath(responseMeta) ??
+        extractToolProofFramePath(responseMetaResult) ??
+        extractToolProofFramePath(responseMetadata) ??
+        extractToolProofFramePath(responseResult) ??
+        extractToolProofFramePath(responseData) ??
+        extractToolProofFramePath(response) ??
+        extractToolProofFramePath(asRecord(result?._meta)) ??
+        extractToolProofFramePath(asRecord(result?.metadata)) ??
+        extractToolProofFramePath(asRecord(result?.result)) ??
+        extractToolProofFramePath(asRecord(result?.data)) ??
+        extractToolProofFramePath(result)
+      );
+    };
+
+    const referencedProofExecutionId = parsedEntries
+      .map(({ parsed }) => {
+        const request = asRecord(parsed.request);
+        const requestArguments = asRecord(request?.arguments);
+        const toolName = pickNonEmptyString(request?.toolName);
+        const action = pickNonEmptyString(requestArguments?.action);
+        if (toolName !== 'p1_system' || action !== 'respond_to_user') {
+          return undefined;
+        }
+        return pickNonEmptyString(
+          requestArguments?.toolExecutionId,
+          requestArguments?.tool_execution_id
         );
+      })
+      .find(Boolean);
+
+    if (referencedProofExecutionId) {
+      const referencedEntry = parsedEntries.find(({ entry, parsed }) => {
+        if (entry.includes(referencedProofExecutionId)) {
+          return true;
+        }
+        const responseMeta = asRecord(asRecord(parsed.response)?._meta);
+        return pickNonEmptyString(responseMeta?.executionId) === referencedProofExecutionId;
+      });
+      if (referencedEntry) {
+        const validatedFramePath = await this.resolveValidatedRecentPreviewFramePath(
+          getCandidatePath(referencedEntry.parsed),
+          sessionPath
+        );
+        if (validatedFramePath) {
+          return validatedFramePath;
+        }
+      }
+    }
+
+    for (const { parsed } of parsedEntries) {
+      try {
+        const candidatePath = getCandidatePath(parsed);
+
         const validatedFramePath = await this.resolveValidatedRecentPreviewFramePath(
           candidatePath,
           sessionPath
@@ -3834,14 +3966,7 @@ ${toolsList}
   }
 
   private getToolUsePreviewScanLimit(): number {
-    const configuredDefault = Math.max(1, positiveNumberOr(TOOL_USE_PREVIEW_SCAN_LIMIT, 40));
-    if (!this.isUnderUplPressure()) {
-      return configuredDefault;
-    }
-    return Math.max(
-      1,
-      Math.min(configuredDefault, positiveNumberOr(PRESSURE_TOOL_USE_PREVIEW_SCAN_LIMIT, 8))
-    );
+    return Math.max(1, positiveNumberOr(TOOL_USE_PREVIEW_SCAN_LIMIT, 40));
   }
 
   /**
@@ -5659,9 +5784,7 @@ ${toolsList}
       )}...`
     );
     void this.taskService
-      .syncChatSessionTaskMetadata(sessionId, {
-        latestUpdate: message.content,
-      })
+      .applyChatSessionTaskLifecycleEvent(sessionId, 'user_message', message.content)
       .catch(error => {
         console.warn('[ChatHistoryService] Failed to sync chat task latest update:', error);
       });

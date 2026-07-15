@@ -14,6 +14,7 @@ import {
   decryptBody as decryptSymmetricBody,
   isEncryptedPayload as isSymmetricEncryptedPayload,
 } from '../../utils/symmetricCrypto';
+import { AsyncSubscriptionClaims } from './asyncSubscriptionClaims';
 
 const shouldEnableSessionEventsDebugLogging = (): boolean => {
   if (typeof window !== 'undefined') {
@@ -230,6 +231,7 @@ const isRemoteSessionEventsContext = (): boolean => {
 class SessionEventsManager {
   private sessions: Map<string, SessionEventsStore> = new Map();
   private subscriptions: Map<string, AbortController> = new Map();
+  private pendingSubscriptions = new AsyncSubscriptionClaims();
   private electronUnsubscribes: Map<string, () => void> = new Map();
   private listeners: Set<(sessionId: string) => void> = new Set();
   private connectionStateListeners: Set<
@@ -392,7 +394,11 @@ class SessionEventsManager {
    * Check if a session has an active SSE subscription
    */
   isSubscribed(sessionId: string): boolean {
-    return this.subscriptions.has(sessionId) || this.electronUnsubscribes.has(sessionId);
+    return (
+      this.pendingSubscriptions.has(sessionId) ||
+      this.subscriptions.has(sessionId) ||
+      this.electronUnsubscribes.has(sessionId)
+    );
   }
 
   /**
@@ -515,12 +521,15 @@ class SessionEventsManager {
     }
 
     // Already subscribed
-    if (this.subscriptions.has(sessionId) || this.electronUnsubscribes.has(sessionId)) {
+    if (this.isSubscribed(sessionId)) {
       sessionEventsDebugLog(
         `📡 [SessionEventsManager] Already subscribed to session: ${sessionId}`
       );
       return;
     }
+
+    const subscriptionClaim = this.pendingSubscriptions.claim(sessionId);
+    if (!subscriptionClaim) return;
 
     // Initialize store if not exists, or reset if session was previously ended
     const existingStore = this.sessions.get(sessionId);
@@ -571,26 +580,38 @@ class SessionEventsManager {
       typeof window !== 'undefined' &&
       getRemoteRuntime().enabled &&
       !isUserRemoteRuntime(getRemoteRuntime());
-    if (isPublicRemoteContext && !this.primedPublicSessions.has(sessionId)) {
-      try {
-        await getRuntimeAPI().checkAuth(
-          isRemoteAccessPagePath(window.location.pathname) ? undefined : sessionId
-        );
-        this.primedPublicSessions.add(sessionId);
-      } catch (error) {
-        sessionEventsDebugWarn(
-          '⚠️ [SessionEventsManager] Failed to prime public session auth before subscribe:',
-          error
-        );
+    try {
+      if (isPublicRemoteContext && !this.primedPublicSessions.has(sessionId)) {
+        try {
+          await getRuntimeAPI().checkAuth(
+            isRemoteAccessPagePath(window.location.pathname) ? undefined : sessionId
+          );
+          this.primedPublicSessions.add(sessionId);
+        } catch (error) {
+          sessionEventsDebugWarn(
+            '⚠️ [SessionEventsManager] Failed to prime public session auth before subscribe:',
+            error
+          );
+        }
       }
-    }
 
-    this.startToolWatchdog(sessionId, agentId);
+      // The session may have been removed while auth setup was in flight.
+      if (
+        !this.pendingSubscriptions.owns(sessionId, subscriptionClaim) ||
+        !this.sessions.has(sessionId)
+      ) {
+        return;
+      }
 
-    if (this.isElectron) {
-      this.subscribeElectron(sessionId, agentId);
-    } else {
-      this.subscribeHTTP(sessionId, agentId);
+      this.startToolWatchdog(sessionId, agentId);
+
+      if (this.isElectron) {
+        this.subscribeElectron(sessionId, agentId);
+      } else {
+        this.subscribeHTTP(sessionId, agentId);
+      }
+    } finally {
+      this.pendingSubscriptions.release(sessionId, subscriptionClaim);
     }
   }
 
@@ -1594,6 +1615,9 @@ class SessionEventsManager {
   unsubscribeFromSession(sessionId: string): void {
     sessionEventsDebugLog(`🔌 [SessionEventsManager] Unsubscribing from session: ${sessionId}`);
 
+    // Cancel async auth/setup work before it can install a late subscription.
+    this.pendingSubscriptions.cancel(sessionId);
+
     // Clear any pending retry timer
     const retryTimer = this.retryTimers.get(sessionId);
     if (retryTimer) {
@@ -1738,6 +1762,7 @@ class SessionEventsManager {
       clearTimeout(timer);
     }
     this.retryTimers.clear();
+    this.pendingSubscriptions.clear();
 
     for (const sessionId of Array.from(this.sessions.keys())) {
       this.unsubscribeFromSession(sessionId);

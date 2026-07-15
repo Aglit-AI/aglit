@@ -22,7 +22,6 @@ import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
-import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
@@ -757,7 +756,10 @@ function AppShell({
       }
       return;
     }
-    if ((currentView !== 'new-chat' && currentView !== 'home') || hasMountedNewChatOnce) {
+    if (
+      (currentView !== 'new-chat' && currentView !== 'home' && currentView !== 'chat') ||
+      hasMountedNewChatOnce
+    ) {
       return;
     }
 
@@ -1174,6 +1176,20 @@ function AppShell({
         });
         return;
       }
+      if (mode === 'text') {
+        console.log('[App] Opening chat timeline deep link:', { agentId, sessionId });
+        useRemoteRouteStore.getState().replaceRoute({
+          deviceId: null,
+          workspaceId: null,
+          view: 'chat',
+          sessionId,
+          mode: 'text',
+          agentId,
+          sessionInitAgentId: agentId,
+        });
+        setCurrentView('chat');
+        return;
+      }
       if (!electronAPI.avatarMode?.enable) {
         console.warn('[App] avatarMode.enable not available; cannot open chat deep link:', data);
         return;
@@ -1190,7 +1206,7 @@ function AppShell({
     });
 
     return cleanup;
-  }, [isDesktop, isOverlayWindow]);
+  }, [isDesktop, isOverlayWindow, setCurrentView]);
 
   useEffect(() => {
     if (!isDesktop || isOverlayWindow) return;
@@ -2824,7 +2840,6 @@ function AppShell({
   }, [setCurrentView, skipSetupFlag]);
 
   return (
-    <RemoteDesktopWebRtcHostProvider sessionId={null}>
       <div
         className={`relative h-screen text-slate-900 dark:text-slate-100 overflow-hidden ${
           isMockChatSurface ? 'aglit-mock-app-background' : 'app-background'
@@ -2962,6 +2977,7 @@ function AppShell({
                     {!isTasksSurface &&
                       (effectiveView === 'new-chat' ||
                         effectiveView === 'home' ||
+                        effectiveView === 'chat' ||
                         isMockChatSurface) && (
                         <div
                           className={`absolute inset-0 ${
@@ -3212,6 +3228,5 @@ function AppShell({
           <div className="fixed inset-0 z-[2000] bg-white" aria-hidden="true" />
         ) : null}
       </div>
-    </RemoteDesktopWebRtcHostProvider>
   );
 }

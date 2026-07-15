@@ -482,6 +482,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         const nextEnded = { ...currentState.endedSessions };
         const snapshotSessionIds = Object.keys(nextActiveSessions);
         const currentSessionIds = Object.keys(currentState.activeSessions);
+        const recentlyEndedSessionIds = new Set(recentlyEnded);
         const decisions: Array<Record<string, unknown>> = [];
 
         for (const [sessionId, entry] of Object.entries(nextActiveSessions)) {
@@ -519,6 +520,15 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           const sseLastActivity = sseEntry?.lastActivity ?? 0;
           const isSseStaleInactive =
             !!sseEntry && !isSseActive && localLastActivity > sseLastActivity;
+          const isRecentLocalDispatch = localEntry.isStreaming === true && isLocalRecent;
+          const isStaleTerminalSnapshot =
+            isRecentLocalDispatch &&
+            isSseStoppedOrEnded &&
+            localLastActivity > sseLastActivity;
+          const isStaleRecentlyEnded =
+            isRecentLocalDispatch &&
+            recentlyEndedSessionIds.has(sessionId) &&
+            (!sseEntry || localLastActivity > sseLastActivity);
 
           const isSseStaleWeaker =
             !!sseEntry &&
@@ -530,7 +540,21 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               (localEntry.showInRecentConversations === true &&
                 sseEntry.showInRecentConversations !== true));
 
-          if (
+          if (isStaleTerminalSnapshot || isStaleRecentlyEnded) {
+            // A send marks the session streaming before the backend round trip. An older
+            // terminal snapshot can still be queued at that point, so keep the newer local
+            // dispatch. Equal/newer backend terminal timestamps continue to win below.
+            delete nextEnded[sessionId];
+            mergedActiveSessions[sessionId] = localEntry;
+            decisions.push({
+              sessionId,
+              decision: 'preserve-newer-local-dispatch',
+              isStaleTerminalSnapshot,
+              isStaleRecentlyEnded,
+              local: summarizeSessionEntryForDebug(localEntry),
+              sse: summarizeSessionEntryForDebug(sseEntry),
+            });
+          } else if (
             (isLocalActive || localEntry.awaitingUserMessage === true) &&
             isLocalRecent &&
             !nextEnded[sessionId] &&

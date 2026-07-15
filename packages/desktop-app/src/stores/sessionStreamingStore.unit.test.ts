@@ -133,6 +133,78 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
   });
 
+  it('keeps a newer local send active when an older stopped snapshot arrives', () => {
+    const sessionId = 'session-stale-stopped';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      startedAt: now,
+      lastActivity: now,
+      isStreaming: true,
+    });
+
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: {
+        startedAt: now - 10_000,
+        lastActivity: now - 1_000,
+        streamId: 'stream-stale-stopped',
+        status: 'stopped',
+        isStreaming: false,
+        hasPendingApproval: false,
+      },
+    });
+
+    const current = useSessionStreamingStore.getState().activeSessions[sessionId];
+    expect(current.status).toBe('active');
+    expect(current.isStreaming).toBe(true);
+    expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBeUndefined();
+  });
+
+  it('does not let stale recently-ended state clear a newer local send', () => {
+    const sessionId = 'session-stale-recently-ended';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      startedAt: now,
+      lastActivity: now,
+      isStreaming: true,
+    });
+
+    useSessionStreamingStore.getState().applySseSnapshot({}, [sessionId]);
+
+    const current = useSessionStreamingStore.getState().activeSessions[sessionId];
+    expect(current.status).toBe('active');
+    expect(current.isStreaming).toBe(true);
+    expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBeUndefined();
+  });
+
+  it('accepts an equal or newer backend stop after a local send', () => {
+    const sessionId = 'session-current-stopped';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      startedAt: now,
+      lastActivity: now,
+      isStreaming: true,
+    });
+
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: {
+        startedAt: now,
+        lastActivity: now,
+        streamId: 'stream-current-stopped',
+        status: 'stopped',
+        isStreaming: false,
+        hasPendingApproval: false,
+      },
+    });
+
+    const current = useSessionStreamingStore.getState().activeSessions[sessionId];
+    expect(current.status).toBe('stopped');
+    expect(current.isStreaming).toBe(false);
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
+  });
+
   it('preserves locally launched session visibility through stale snapshots', () => {
     const sessionId = 'session-new-chat';
     const now = Date.now();
@@ -275,10 +347,22 @@ describe('sessionStreamingStore', () => {
       isStreaming: true,
     });
 
-    useSessionStreamingStore.getState().applySseSnapshot({}, [sessionId]);
+    useSessionStreamingStore.getState().applySseSnapshot(
+      {
+        [sessionId]: {
+          startedAt: now,
+          lastActivity: now,
+          streamId: 'stream-ended',
+          status: 'ended',
+          isStreaming: false,
+          hasPendingApproval: false,
+        },
+      },
+      [sessionId]
+    );
 
     expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBe(true);
-    expect(useSessionStreamingStore.getState().activeSessions[sessionId]).toBeUndefined();
+    expect(useSessionStreamingStore.getState().activeSessions[sessionId]?.status).toBe('ended');
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
   });
 

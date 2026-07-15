@@ -75,6 +75,7 @@ import {
   writeRemoteSseData,
 } from './remote-access-sse';
 import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter';
+import { createSessionEventsSseLifecycle } from './session-events-sse-lifecycle';
 
 type DesktopDisplayBounds = { x?: number; y?: number; width: number; height: number };
 type DesktopStartInteractiveResult = Awaited<ReturnType<DesktopService['startInteractiveCapture']>> & {
@@ -716,10 +717,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         session = await waitForActivation();
       }
 
-      // Track consecutive write failures
-      let consecutiveWriteFailures = 0;
       const MAX_CONSECUTIVE_FAILURES = 3;
-      let clientDisconnected = false;
       let currentStreamId: string | null = session?.streamId ?? null;
       let globalEventHandler: GlobalSessionEventSubscriber | null = null;
       let idleSnapshotInterval: ReturnType<typeof setInterval> | null = null;
@@ -733,34 +731,55 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         Boolean((req as { socket?: { destroyed?: boolean } }).socket?.destroyed);
 
       const sessionEventSubscriber = (event: Record<string, unknown>) => {
-        if (isClientConnectionClosed()) {
-          handleDisconnect();
-          return;
-        }
-        try {
-          const ok = writeRemoteSseData(remoteReq, res, event);
-          if (!ok) {
-            if (isClientConnectionClosed()) {
-              handleDisconnect();
-              return;
-            }
-            throw new Error('Failed to write SSE payload');
+        sseLifecycle.writeEvent(event);
+      };
+
+      const sseLifecycle = createSessionEventsSseLifecycle<Record<string, unknown>>({
+        isConnectionClosed: isClientConnectionClosed,
+        writeEvent: event => writeRemoteSseData(remoteReq, res, event),
+        writeComment: () => writeRemoteSseComment(remoteReq, res),
+        cleanup: () => {
+          if (keepAliveInterval) {
+            clearInterval(keepAliveInterval);
+            keepAliveInterval = null;
           }
-          consecutiveWriteFailures = 0;
-        } catch (error) {
-          consecutiveWriteFailures++;
+          if (idleSnapshotInterval) {
+            clearInterval(idleSnapshotInterval);
+            idleSnapshotInterval = null;
+          }
+          if (currentStreamId) {
+            removeSubscriber(currentStreamId, sessionEventSubscriber);
+          }
+          if (sessionEventSubscribed) {
+            removeSessionEventSubscriber(sessionId, sessionEventSubscriber);
+            sessionEventSubscribed = false;
+          }
+          if (globalEventHandler) {
+            unsubscribeFromGlobalSessionEvents(globalEventHandler);
+            globalEventHandler = null;
+          }
+        },
+        closeResponse: () => {
+          if (res.writableEnded || res.destroyed) return;
+          try {
+            res.end();
+          } catch {
+            res.destroy();
+          }
+        },
+        onWriteFailure: (error, consecutiveWriteFailures, maxFailures) => {
           console.error(
-            `❌ [SessionEventsStream] Write failed (${consecutiveWriteFailures}/${MAX_CONSECUTIVE_FAILURES}) for session ${sessionId}:`,
+            `❌ [SessionEventsStream] Write failed (${consecutiveWriteFailures}/${maxFailures}) for session ${sessionId}:`,
             error
           );
-          if (consecutiveWriteFailures >= MAX_CONSECUTIVE_FAILURES) {
-            console.error(
-              `❌ [SessionEventsStream] Too many write failures, disconnecting session ${sessionId}`
-            );
-            handleDisconnect();
-          }
-        }
-      };
+        },
+        onFailureLimit: () => {
+          console.error(
+            `❌ [SessionEventsStream] Too many write failures, disconnecting session ${sessionId}`
+          );
+        },
+        maxConsecutiveFailures: MAX_CONSECUTIVE_FAILURES,
+      });
 
       // Always keep a session-level subscriber registered for the lifetime of the
       // SSE connection. Provider stream subscriptions are an optimization for active
@@ -770,26 +789,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       sessionEventSubscribed = addSessionEventSubscriber(sessionId, sessionEventSubscriber);
 
       function handleDisconnect() {
-        if (clientDisconnected) return;
-        clientDisconnected = true;
-        if (keepAliveInterval) {
-          clearInterval(keepAliveInterval);
-          keepAliveInterval = null;
-        }
-        if (idleSnapshotInterval) {
-          clearInterval(idleSnapshotInterval);
-          idleSnapshotInterval = null;
-        }
-        if (currentStreamId) {
-          removeSubscriber(currentStreamId, sessionEventSubscriber);
-        }
-        if (sessionEventSubscribed) {
-          removeSessionEventSubscriber(sessionId, sessionEventSubscriber);
-          sessionEventSubscribed = false;
-        }
-        if (globalEventHandler) {
-          unsubscribeFromGlobalSessionEvents(globalEventHandler);
-        }
+        sseLifecycle.disconnect();
       }
 
       // If no active invocation, check if the session exists on disk (idle session)
@@ -1044,13 +1044,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       // Keep-alive mechanism to prevent Cloudflare 100-second timeout (30s interval)
       keepAliveInterval = setInterval(() => {
-        if (isClientConnectionClosed()) {
-          handleDisconnect();
-          return;
-        }
-        if (!writeRemoteSseComment(remoteReq, res)) {
-          handleDisconnect();
-        }
+        sseLifecycle.writeKeepAlive();
       }, 30000);
 
       req.on('close', handleDisconnect);
@@ -1721,6 +1715,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+
+
+
   baseRouter.registerRoutes([
     {
       path: '/init',
@@ -2129,9 +2126,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
-
-
-
   baseRouter.registerRoutes([
     {
       path: '/:sessionId/remote-camera/start',
@@ -2160,7 +2154,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     },
   ]);
 
-  addRemoteDesktopWebRtcRoutes(baseRouter.getRouter(), {
+  addRemoteDesktopWebRtcRoutes(baseRouter.getRawRouter(), {
     securityMiddleware: [],
     logPrefix: 'ChatsRouter',
     routePrefix: '',

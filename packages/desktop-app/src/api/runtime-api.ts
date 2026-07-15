@@ -877,11 +877,23 @@ const shouldUseDesktopLocalApiBaseForBrowserRuntime = (context: ChatContext): bo
   if (context !== 'desktop' || typeof window === 'undefined') {
     return false;
   }
-  if ((window as any).electronAPI && typeof (window as any).electronAPI === 'object') {
+  const desktopDirectUrl = (window as any).__AGLIT_DESKTOP_DIRECT_URL__;
+  const hasExplicitDesktopDirectUrl =
+    typeof desktopDirectUrl === 'string' && desktopDirectUrl.trim().length > 0;
+  if (
+    (window as any).electronAPI &&
+    typeof (window as any).electronAPI === 'object' &&
+    !hasExplicitDesktopDirectUrl
+  ) {
     return false;
   }
   const hostname = window.location?.hostname?.trim().toLowerCase() || '';
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
+  return (
+    hasExplicitDesktopDirectUrl ||
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname.endsWith('.localhost')
+  );
 };
 
 const isDesktopBrowserToolExecutionPath = (path: string): boolean => {
@@ -1697,7 +1709,12 @@ const makeRequest = async <T>(
   retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
   // In desktop context, use IPC if available
-  if (context === 'desktop' && options?.transport !== 'http' && typeof window !== 'undefined') {
+  if (
+    context === 'desktop' &&
+    options?.transport !== 'http' &&
+    typeof window !== 'undefined' &&
+    !shouldUseDesktopLocalApiBaseForBrowserRuntime(context)
+  ) {
     const electronAPI = (window as any).electronAPI;
     if (electronAPI?.invoke) {
       try {
@@ -2716,11 +2733,9 @@ export class RuntimeAPI {
     appendNumberParam('messageOffset', options?.messageOffset);
     appendNumberParam('toolExecutionLimit', options?.toolExecutionLimit);
     appendNumberParam('toolExecutionOffset', options?.toolExecutionOffset);
-    if (isScopedRemoteAccessRoute) {
-      const normalizedAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
-      if (normalizedAgentId) {
-        queryParams.set('agentId', normalizedAgentId);
-      }
+    const normalizedAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
+    if (normalizedAgentId) {
+      queryParams.set('agentId', normalizedAgentId);
     }
 
     const queryString = queryParams.toString();

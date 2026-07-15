@@ -45,6 +45,7 @@ import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { ToolIcon } from '../shared/ToolIcon';
 import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
+import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import {
   compareToolsByTimelineAsc,
   compareToolsByTimelineDesc,
@@ -115,10 +116,26 @@ const isSystemMetadataUpdateTool = (
     return false;
   }
   const action = resolveSystemToolAction(toolId, args, metadata);
+  return action === 'view_action_input_schema' || action === 'view_tool_result';
+};
+
+const isActionableTimelineTool = (tool: ToolExecutionRecord): boolean => {
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const toolId =
+    (typeof tool.toolId === 'string' && tool.toolId.trim().length > 0
+      ? tool.toolId
+      : typeof tool.toolName === 'string'
+        ? tool.toolName
+        : typeof metadata?.resolvedToolId === 'string'
+          ? (metadata.resolvedToolId as string)
+          : '') ?? '';
+  const args = (tool.arguments as Record<string, unknown> | undefined) ?? null;
   return (
-    action === 'set_chat_title' ||
-    action === 'view_action_input_schema' ||
-    action === 'view_tool_result'
+    !isFinalizationSystemTool(toolId, args, metadata) &&
+    !isSystemMetadataUpdateTool(toolId, args, metadata)
   );
 };
 
@@ -147,29 +164,7 @@ const isChatSendMessageExecution = (tool: ToolExecutionRecord | null | undefined
   return action === 'send_message' || action === 'send_messages';
 };
 
-const isToolExecutionInProgress = (tool: ToolExecutionRecord | null | undefined): boolean => {
-  if (!tool || typeof tool !== 'object') {
-    return false;
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  const executionStatus =
-    typeof tool.toolExecutionContext?.status === 'string'
-      ? tool.toolExecutionContext.status.trim().toLowerCase()
-      : '';
-  const metadataStatus =
-    typeof metadata?.status === 'string' ? metadata.status.trim().toLowerCase() : '';
-  return (
-    metadata?.isExecuting === true ||
-    executionStatus === 'pending' ||
-    executionStatus === 'executing' ||
-    metadataStatus === 'pending' ||
-    metadataStatus === 'executing' ||
-    tool.approvalStatus === 'pending'
-  );
-};
+const isToolExecutionInProgress = isToolExecutionPendingOrExecuting;
 
 // ==================== Message Sanitization Helpers ====================
 
@@ -824,6 +819,7 @@ export function buildTimelineItems(
   const filteredTools = hidePrewarmGreeting
     ? visibleTools.filter(tool => !shouldSuppressPrewarmTool(tool))
     : visibleTools;
+  const actionableTools = filteredTools.filter(isActionableTimelineTool);
   const userItems = items
     .filter(
       item =>
@@ -842,7 +838,7 @@ export function buildTimelineItems(
       attachedToolKeys.add(resolveToolExecutionKey(tool, `attached-${toolIndex}`));
     });
   });
-  const detachedTools = filteredTools.filter(
+  const detachedTools = actionableTools.filter(
     (tool, toolIndex) => !attachedToolKeys.has(resolveToolExecutionKey(tool, `detached-${toolIndex}`))
   );
   if (detachedTools.length > 0 && sortedUserItems.length > 0) {
@@ -920,32 +916,6 @@ export function buildTimelineItems(
       return latest;
     }, null) ?? null;
   const lastAssistantTimestamp = lastAssistantEntry?.timestamp.getTime() ?? null;
-  const actionableTools = filteredTools.filter(tool => {
-    const metadata =
-      tool.metadata && typeof tool.metadata === 'object'
-        ? (tool.metadata as Record<string, unknown>)
-        : null;
-    const toolId =
-      (typeof tool.toolId === 'string' && tool.toolId.trim().length > 0
-        ? tool.toolId
-        : typeof tool.toolName === 'string'
-          ? tool.toolName
-          : typeof metadata?.resolvedToolId === 'string'
-            ? (metadata.resolvedToolId as string)
-            : '') ?? '';
-    return (
-      !isFinalizationSystemTool(
-        toolId,
-        (tool.arguments as Record<string, unknown> | undefined) ?? null,
-        metadata
-      ) &&
-      !isSystemMetadataUpdateTool(
-        toolId,
-        (tool.arguments as Record<string, unknown> | undefined) ?? null,
-        metadata
-      )
-    );
-  });
   const pendingTools = actionableTools.filter(isToolExecutionInProgress);
   const pendingToolsAfterLastAssistant =
     lastAssistantTimestamp !== null
@@ -968,7 +938,7 @@ export function buildTimelineItems(
   const shouldShowPendingToolThought =
     pendingToolsAfterLastAssistant.length > 0 && !hidePrewarmAssistant && !lastAssistantIsFinal;
   const needsFollowUpAssistant =
-    filteredTools.length > 0 &&
+    actionableTools.length > 0 &&
     !hidePrewarmAssistant &&
     lastUserTimestamp !== null &&
     (lastAssistantTimestamp === null || lastAssistantTimestamp < lastUserTimestamp) &&
@@ -977,7 +947,7 @@ export function buildTimelineItems(
     needsFollowUpAssistant ||
     shouldShowPendingToolThought ||
     shouldAppendToolReasonAfterAssistant ||
-    (!hasAssistantMessage && filteredTools.length > 0)
+    (!hasAssistantMessage && actionableTools.length > 0)
   ) {
     const fallbackTools = shouldShowPendingToolThought
       ? pendingToolsAfterLastAssistant
@@ -1311,19 +1281,19 @@ const SubtasksDialog = memo(function SubtasksDialog({
       showCloseButton={false}
       headerContent={null}
       contentClassName="p-0"
-      className="overflow-hidden rounded-[22px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.42),rgba(15,23,42,0.22))] shadow-[0_24px_60px_-34px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[20px]"
+      className="overflow-hidden rounded-[22px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_24px_60px_-34px_rgba(15,23,42,0.35)]"
     >
-      <div className="flex items-center gap-2 border-b border-white/10 bg-slate-950/50 px-4 py-3">
-        <ListChecks size={16} className="text-sky-200" />
+      <div className="flex items-center gap-2 border-b border-neutral-200 bg-white px-4 py-3">
+        <ListChecks size={16} className="text-neutral-600" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-slate-50">
+          <p className="truncate text-sm font-semibold text-neutral-950">
             {subtasks.length} {subtasks.length === 1 ? 'subtask' : 'subtasks'}
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="rounded-full border border-white/10 bg-white/[0.05] p-1.5 text-slate-300 transition hover:bg-white/[0.1] hover:text-slate-100"
+          className="rounded-full border border-neutral-200 bg-white p-1.5 text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950"
           aria-label="Close subtasks"
         >
           <X size={15} />
@@ -1338,9 +1308,9 @@ const SubtasksDialog = memo(function SubtasksDialog({
               key={`${subtask.childAgentId}:${subtask.childSessionId}`}
               type="button"
               onClick={() => void openSubtask(subtask)}
-              className="flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left transition hover:bg-white/[0.06] focus:outline-none focus:ring-2 focus:ring-sky-400/45"
+              className="flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left transition hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-neutral-300"
             >
-              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-400/20 bg-sky-400/10 text-sky-100">
+              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-neutral-50 text-neutral-700">
                 {isLoading ? (
                   <Loader2 size={15} className="animate-spin" />
                 ) : (
@@ -1351,15 +1321,15 @@ const SubtasksDialog = memo(function SubtasksDialog({
                 )}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-slate-100">
+                <span className="block truncate text-sm font-medium text-neutral-950">
                   {subtask.title}
                 </span>
                 {subtask.preview ? (
-                  <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-slate-400">
+                  <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-neutral-600">
                     {subtask.preview}
                   </span>
                 ) : null}
-                <span className="mt-1.5 block text-[11px] text-slate-500">
+                <span className="mt-1.5 block text-[11px] text-neutral-500">
                   {formatSubtaskStatus(subtask.status)} · {subtask.messageCount} messages ·{' '}
                   {subtask.toolExecutionCount} tools
                 </span>
@@ -1368,7 +1338,7 @@ const SubtasksDialog = memo(function SubtasksDialog({
           );
         })}
         {loadError ? (
-          <div className="m-3 flex items-start gap-2 rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-xs text-rose-100">
+          <div className="m-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
             <AlertCircle size={14} className="mt-0.5 shrink-0" />
             <span>{loadError}</span>
           </div>
@@ -1435,6 +1405,37 @@ const createToolKey = (tool: ToolExecutionRecord | null | undefined, fallback: s
     return `id:${tool.id.trim()}`;
   }
   return resolveToolExecutionKey(tool, fallback);
+};
+
+export const mergeTimelineToolExecutions = (
+  previous: ToolExecutionRecord[],
+  current: ToolExecutionRecord[]
+): ToolExecutionRecord[] => {
+  if (previous.length === 0) {
+    return current;
+  }
+  if (current.length === 0) {
+    return previous;
+  }
+
+  const currentByKey = new Map<string, ToolExecutionRecord>();
+  current.forEach((tool, index) => {
+    currentByKey.set(createToolKey(tool, `timeline-tool-${index}`), tool);
+  });
+  const seen = new Set<string>();
+  const merged = previous.map((tool, index) => {
+    const key = createToolKey(tool, `timeline-tool-${index}`);
+    seen.add(key);
+    return currentByKey.get(key) ?? tool;
+  });
+  current.forEach((tool, index) => {
+    const key = createToolKey(tool, `timeline-tool-${index}`);
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(tool);
+    }
+  });
+  return merged;
 };
 
 export const areAssistantChainsEqual = (
@@ -2012,14 +2013,41 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const shouldHidePrewarmGreeting =
     hidePrewarmGreeting || (effectiveIsAwaitingUserMessage && !hasVisibleUserMessage);
 
+  // Tool executions are append-only timeline events. During incremental hydration the
+  // conversation payload can briefly omit an execution that was already rendered; retain it
+  // for this session and replace it when a newer record with the same identity arrives.
+  const timelineToolCacheRef = useRef<{
+    sessionId: string;
+    tools: ToolExecutionRecord[];
+  }>({ sessionId: '', tools: [] });
+  const timelineSessionId = session.id ?? sessionId ?? '';
+  if (timelineToolCacheRef.current.sessionId !== timelineSessionId) {
+    timelineToolCacheRef.current = { sessionId: timelineSessionId, tools: [] };
+  }
+  const stableToolExecutions = useMemo(() => {
+    const tools = mergeTimelineToolExecutions(
+      timelineToolCacheRef.current.tools,
+      session.toolExecutions ?? []
+    );
+    timelineToolCacheRef.current = { sessionId: timelineSessionId, tools };
+    return tools;
+  }, [session.toolExecutions, timelineSessionId]);
+  const timelineSession = useMemo(
+    () =>
+      stableToolExecutions === session.toolExecutions
+        ? session
+        : { ...session, toolExecutions: stableToolExecutions },
+    [session, stableToolExecutions]
+  );
+
   // Build timeline items internally from session
   const items = useMemo(
     () =>
-      buildTimelineItems(session, {
+      buildTimelineItems(timelineSession, {
         includeHiddenMessages: effectiveShowHiddenMessages,
         hidePrewarmGreeting: shouldHidePrewarmGreeting,
       }),
-    [effectiveShowHiddenMessages, session, shouldHidePrewarmGreeting]
+    [effectiveShowHiddenMessages, shouldHidePrewarmGreeting, timelineSession]
   );
 
   // Derive latest assistant message from timeline items
@@ -2059,8 +2087,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (!items.length) {
       return items;
     }
-    return collapseAssistantTimelineItems(items, session.toolExecutions ?? []);
-  }, [items, session.toolExecutions]);
+    return collapseAssistantTimelineItems(items, stableToolExecutions);
+  }, [items, stableToolExecutions]);
   useEffect(() => {
     if (
       typeof window === 'undefined' ||

@@ -9,6 +9,7 @@ import {
   type TextChatTimelineItem,
   buildTimelineItems,
   collapseAssistantTimelineItems,
+  mergeTimelineToolExecutions,
 } from './text/TextChatTimeline';
 
 Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
@@ -173,6 +174,12 @@ const renderTimeline = async (element: ReactElement) => {
 
   return {
     host,
+    rerender: async (nextElement: ReactElement) => {
+      flushSync(() => {
+        root.render(nextElement);
+      });
+      await flush();
+    },
     cleanup: async () => {
       flushSync(() => {
         root.unmount();
@@ -664,6 +671,97 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('creates a visible assistant preview for a lone set-chat-title execution', () => {
+    const session = {
+      id: 'session-title-only',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:52:30.000Z'),
+      title: 'Greeting',
+      messages: [
+        {
+          role: 'user',
+          content: 'Hi',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'title-only-1',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'set_chat_title',
+            title: 'Greeting',
+            x_aglit_ai_tool_reason: 'Set a concise chat title',
+          },
+          timestamp: new Date('2026-02-25T16:52:20.000Z'),
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const items = buildTimelineItems(session as any);
+    const assistantItems = items.filter(
+      item => item.type === 'message' && item.data?.role === 'assistant'
+    );
+    expect(assistantItems).toHaveLength(1);
+    expect(assistantItems[0]?.data?.tools?.[0]?.arguments).toMatchObject({
+      action: 'set_chat_title',
+      title: 'Greeting',
+    });
+  });
+
+  it('retains tool pills across partial hydration and replaces them on completion', async () => {
+    const pendingTool = {
+      id: 'browser-view-1',
+      toolName: 'p1_browser',
+      toolId: 'p1_browser',
+      arguments: { action: 'view' },
+      status: 'running',
+      timestamp: new Date('2026-02-25T16:52:20.000Z'),
+    };
+    const createSession = (toolExecutions: any[]) => ({
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:52:30.000Z'),
+      title: 'Stable tools',
+      messages: [
+        {
+          role: 'user',
+          content: 'Show the page',
+          timestamp: new Date('2026-02-25T16:52:15.000Z'),
+        },
+      ],
+      toolExecutions,
+      sessionContext: {},
+    });
+
+    const { host, rerender, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={createSession([pendingTool]) as any} />
+    );
+    expect(host.textContent).toContain('p1_browser');
+
+    await rerender(<ChatTimeline {...baseProps()} sessionProp={createSession([]) as any} />);
+    expect(host.textContent).toContain('p1_browser');
+
+    const completedTool = { ...pendingTool, status: 'completed', result: { success: true } };
+    await rerender(
+      <ChatTimeline {...baseProps()} sessionProp={createSession([completedTool]) as any} />
+    );
+    expect(host.textContent).toContain('p1_browser');
+    expect(mergeTimelineToolExecutions([pendingTool] as any, [completedTool] as any)[0]).toBe(
+      completedTool
+    );
+
+    await cleanup();
+  });
+
   it('renders completed todo proof items as a checklist on final responses', async () => {
     const session = {
       id: 'session-1',
@@ -697,6 +795,7 @@ describe('ChatTimeline', () => {
               id: 'proof-1',
               toolName: 'browser',
               displayName: 'Rendered chat screenshot',
+              framePath: 'data:image/png;base64,iVBORw0KGgo=',
             },
           },
           timestamp: new Date('2026-02-25T16:52:25.000Z'),
@@ -723,6 +822,9 @@ describe('ChatTimeline', () => {
     expect(host.textContent).toContain('Completed');
     expect(host.textContent).toContain('Validate final checklist rendering');
     expect(host.textContent).toContain('Proof: Rendered chat screenshot');
+    expect(
+      host.querySelector('img[alt="Proof of completion: Validate final checklist rendering"]')
+    ).not.toBeNull();
 
     await cleanup();
   });

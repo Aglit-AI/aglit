@@ -6,6 +6,9 @@ import { AlertCircle, Clock, Loader2 } from 'lucide-react';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { ToolPillDisplay } from './ToolPillDisplay';
 import { useToolPillStoreModel } from './toolPillStoreSelectors';
+import { isToolExecutionPendingOrExecuting } from './toolExecutionStatus';
+
+export { isToolExecutionPendingOrExecuting } from './toolExecutionStatus';
 
 type ToolExecutionPillVisualState = {
   isError?: boolean;
@@ -124,32 +127,6 @@ export const isToolExecutionHiddenFromPill = (
     return true;
   }
   return false;
-};
-
-export const isToolExecutionPendingOrExecuting = (
-  tool: ToolExecutionRecord | null | undefined
-): boolean => {
-  if (!tool || typeof tool !== 'object') {
-    return false;
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  const executionStatus =
-    typeof tool.toolExecutionContext?.status === 'string'
-      ? tool.toolExecutionContext.status.trim().toLowerCase()
-      : '';
-  const metadataStatus =
-    typeof metadata?.status === 'string' ? metadata.status.trim().toLowerCase() : '';
-  return (
-    metadata?.isExecuting === true ||
-    executionStatus === 'pending' ||
-    executionStatus === 'executing' ||
-    metadataStatus === 'pending' ||
-    metadataStatus === 'executing' ||
-    tool.approvalStatus === 'pending'
-  );
 };
 
 export const ToolExecutionPill = memo(function ToolExecutionPill({

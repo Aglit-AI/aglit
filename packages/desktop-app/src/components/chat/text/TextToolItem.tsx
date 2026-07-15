@@ -11,6 +11,7 @@ import {
 } from '../../../utils/annotationMetadata';
 import { maybeRecoverMacOSPermissionFromToolError } from '../../../utils/desktopPermissionRecovery';
 import { SecureImage } from '../../shared/SecureMedia';
+import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import { doesExecutionMatchPendingApproval } from '../shared/toolPresentationModel';
 import { canonicalizeToolIdentifier } from '../toolIdentifiers';
 import { flattenStructuredData } from '../utils/flattenStructuredData';
@@ -271,9 +272,7 @@ export const ToolItem = memo(function ToolItem({
     return false;
   })();
 
-  const rawExecuting = (execution as any).metadata?.isExecuting;
-  const isExecutingFlag = rawExecuting === true;
-  const isExecuting = Boolean(isExecutingFlag && !isRejected);
+  const isExecuting = Boolean(isToolExecutionPendingOrExecuting(execution) && !isRejected);
   const awaitingApproval = Boolean(
     pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
   );
