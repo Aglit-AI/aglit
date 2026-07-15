@@ -178,6 +178,7 @@ jest.mock('fs', () => {
 
 // Mock the invokeSessionHidden function
 const mockInvokeSessionHidden = jest.fn();
+const mockResolveCodexNativeSessionId = jest.fn().mockReturnValue(null);
 const mockHasSessionTimelineEntries = jest.fn().mockReturnValue(false);
 const globalSessionSubscribers = new Set<
   (sessionId: string, agentId: string | undefined, event: Record<string, unknown>) => void
@@ -198,6 +199,8 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   hasLiveInvocationForSession: jest.fn().mockReturnValue(false),
   emitEventToSession: (sessionId: string, event: Record<string, unknown>) =>
     emitGlobalSessionEvent(sessionId, undefined, event),
+  extractLatestCodexSessionIdFromLog: (...args: unknown[]) =>
+    mockResolveCodexNativeSessionId(...args),
   markSessionAsFinalized: jest.fn(),
   wasSessionFinalized: jest.fn().mockReturnValue(false),
   wasSessionClarificationRequested: jest.fn().mockReturnValue(false),
@@ -370,6 +373,8 @@ describe('ChatTool', () => {
     globalSessionSubscribers.clear();
     mockHasSessionTimelineEntries.mockReset();
     mockHasSessionTimelineEntries.mockReturnValue(false);
+    mockResolveCodexNativeSessionId.mockReset();
+    mockResolveCodexNativeSessionId.mockReturnValue(null);
     mockSystemSettingsService.getSettings.mockResolvedValue({});
     mockSessionTodoService.checkCanFinalize.mockResolvedValue({ canFinalize: true });
     mockEmailRelayService.getSessionRelayTarget.mockReset();
@@ -1136,6 +1141,60 @@ describe('ChatTool', () => {
       expect(result.isError).toBe(false);
 
       loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('resumes the native Codex thread without replaying synthetic conversation history', async () => {
+      mockAgentService.getAgent.mockResolvedValue({
+        ...mockAgentConfig,
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5' },
+      });
+      mockResolveCodexNativeSessionId.mockReturnValue(
+        '11111111-2222-3333-4444-555555555555'
+      );
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('codex-followup-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('codex-followup-session')
+      );
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Continue the actual task.',
+          session_id: 'codex-followup-session',
+          agent_id: 'test-agent',
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(mockResolveCodexNativeSessionId).toHaveBeenCalledWith(
+        expect.stringContaining('codex-followup-session')
+      );
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'codex-followup-session',
+          provider: 'codex',
+          prompt: 'Continue the actual task.',
+          codexResumeSessionId: '11111111-2222-3333-4444-555555555555',
+        })
+      );
+      expect(result.isError).toBe(false);
+
+      scheduleSpy.mockRestore();
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
@@ -2541,6 +2600,52 @@ describe('ChatTool', () => {
       expect(mockPendingUserMessageService.queue).not.toHaveBeenCalledWith(
         'chat-mrasc5yr-4cy8nbuy',
         'Continue the existing QA task.'
+      );
+      expect(result._meta?.resumedInactiveSession).toBe(true);
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('uses native Codex resume when restarting an inactive queued session', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      (invokeSession as jest.Mock).mockResolvedValueOnce(true);
+      mockAgentService.getAgent.mockResolvedValueOnce({
+        ...mockAgentConfig,
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5' },
+      });
+      mockResolveCodexNativeSessionId.mockReturnValueOnce(
+        'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+      );
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('codex-queued-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('codex-queued-session')
+      );
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          agent_id: 'test-agent',
+          session_id: 'codex-queued-session',
+          message: 'Continue natively.',
+        } as any,
+        { agentId: 'root-agent', sessionId: 'codex-queued-session' }
+      );
+
+      expect(invokeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: 'Continue natively.',
+          provider: 'codex',
+          codexResumeSessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+        })
       );
       expect(result._meta?.resumedInactiveSession).toBe(true);
 

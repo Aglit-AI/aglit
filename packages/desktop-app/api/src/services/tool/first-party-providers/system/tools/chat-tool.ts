@@ -186,6 +186,7 @@ import { PendingUserMessageService } from '../../../../chat/pending-user-message
 import {
   ChatOrchestratorService,
   emitEventToSession,
+  extractLatestCodexSessionIdFromLog,
   getActiveProviderInvocations,
   hasLiveInvocationForSession,
   isSessionActive,
@@ -392,6 +393,10 @@ export class ChatTool extends ChatInvocationTool {
               resolvedAgentProviderSettings.chatModel ??
               systemDefaults.model ??
               null;
+            const codexResumeSessionId =
+              provider === 'codex'
+                ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
+                : null;
             if (!hasConversationHistory) {
               console.log(
                 `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
@@ -407,6 +412,7 @@ export class ChatTool extends ChatInvocationTool {
                 suppressUserMessageLog: true,
                 recordUserMessage: false,
                 isSubInvocation: true,
+                codexResumeSessionId,
               }).catch(error => {
                 console.warn(
                   `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
@@ -1266,29 +1272,13 @@ export class ChatTool extends ChatInvocationTool {
     const awaitFinalMessage = completionMode === 'finalized';
     const awaitResponse = completionMode !== 'queued';
     const reasoningEffort = this.resolveReasoningEffort(args, agentConfig, sessionPath);
-    const historyLimit =
-      typeof args.history_limit === 'number' && Number.isFinite(args.history_limit)
-        ? Math.min(Math.max(Math.trunc(args.history_limit), 1), 200)
-        : DEFAULT_FOLLOW_UP_HISTORY_LIMIT;
-
-    const history = loadConversationHistory({ agentId, sessionId, limit: historyLimit });
-    const filteredHistory = history.filter(entry => {
-      if (entry.role !== 'tool') return true;
-      const metadata =
-        entry.metadata && typeof entry.metadata === 'object'
-          ? (entry.metadata as Record<string, unknown>)
-          : {};
-      // Placeholder tool rows are UI/runtime state, not semantic conversation.
-      // Including them in follow-up prompts can trap providers in a fake "still waiting" loop.
-      if (entry.content.trim() === 'PENDING_EXECUTION' || metadata.isExecuting === true) {
-        return false;
-      }
-      const toolName = entry.toolName?.toLowerCase();
-      if (!toolName) return true;
-      return !['p1_system_chat', 'p1_system_wait'].includes(toolName);
-    });
-    const historyBlock = this.boundFollowUpHistoryBlock(formatConversationHistory(filteredHistory));
-    const prompt = this.buildFollowUpPrompt(historyBlock, message, attachments);
+    const codexResumeSessionId =
+      provider === 'codex'
+        ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
+        : null;
+    const prompt = codexResumeSessionId
+      ? this.buildNativeFollowUpPrompt(message, attachments)
+      : this.buildHistoryReplayFollowUpPrompt(args, agentId, sessionId, message, attachments);
 
     // Process image attachment if provided explicitly, otherwise use the first image attachment.
     let imageAttachment: { path: string; mimeType: string } | undefined =
@@ -1349,6 +1339,7 @@ export class ChatTool extends ChatInvocationTool {
             suppressUserMessageLog: true,
             recordUserMessage: false,
             imageAttachment,
+            codexResumeSessionId,
           });
           return success;
         },
@@ -1418,6 +1409,7 @@ export class ChatTool extends ChatInvocationTool {
         context,
         imageAttachment,
         reasoningEffort,
+        codexResumeSessionId,
       });
 
       return {
@@ -1467,6 +1459,7 @@ export class ChatTool extends ChatInvocationTool {
           suppressUserMessageLog: true,
           recordUserMessage: false,
           imageAttachment,
+          codexResumeSessionId,
         });
         return success;
       },
@@ -3540,6 +3533,42 @@ export class ChatTool extends ChatInvocationTool {
     return sections.join('\n\n');
   }
 
+  private buildNativeFollowUpPrompt(
+    message: string,
+    attachments: ProcessedAttachment[]
+  ): string {
+    return [message.trim(), ...this.buildAttachmentSection(attachments)].join('\n\n');
+  }
+
+  private buildHistoryReplayFollowUpPrompt(
+    args: SendMessageTextInput,
+    agentId: string,
+    sessionId: string,
+    message: string,
+    attachments: ProcessedAttachment[]
+  ): string {
+    const historyLimit =
+      typeof args.history_limit === 'number' && Number.isFinite(args.history_limit)
+        ? Math.min(Math.max(Math.trunc(args.history_limit), 1), 200)
+        : DEFAULT_FOLLOW_UP_HISTORY_LIMIT;
+    const history = loadConversationHistory({ agentId, sessionId, limit: historyLimit });
+    const filteredHistory = history.filter(entry => {
+      if (entry.role !== 'tool') return true;
+      const metadata =
+        entry.metadata && typeof entry.metadata === 'object'
+          ? (entry.metadata as Record<string, unknown>)
+          : {};
+      if (entry.content.trim() === 'PENDING_EXECUTION' || metadata.isExecuting === true) {
+        return false;
+      }
+      const toolName = entry.toolName?.toLowerCase();
+      if (!toolName) return true;
+      return !['p1_system_chat', 'p1_system_wait'].includes(toolName);
+    });
+    const historyBlock = this.boundFollowUpHistoryBlock(formatConversationHistory(filteredHistory));
+    return this.buildFollowUpPrompt(historyBlock, message, attachments);
+  }
+
   private boundFollowUpHistoryBlock(historyBlock: string): string {
     if (historyBlock.length <= MAX_FOLLOW_UP_HISTORY_BLOCK_CHARS) {
       return historyBlock;
@@ -3635,6 +3664,7 @@ export class ChatTool extends ChatInvocationTool {
     agentConfig?: AgentConfig | null;
     context?: ToolExecutionContext;
     imageAttachment?: { path: string; mimeType: string };
+    codexResumeSessionId?: string | null;
   }): void {
     void (async () => {
       try {
@@ -3649,6 +3679,7 @@ export class ChatTool extends ChatInvocationTool {
           suppressUserMessageLog: true,
           recordUserMessage: false,
           imageAttachment: params.imageAttachment,
+          codexResumeSessionId: params.codexResumeSessionId,
         });
         if (!success) {
           throw new Error('invokeSession returned false');

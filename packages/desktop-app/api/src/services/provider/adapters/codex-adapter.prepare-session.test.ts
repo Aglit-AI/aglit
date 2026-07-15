@@ -20,6 +20,7 @@ describe('CodexAdapter prepareSession', () => {
     AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL,
     AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER,
     AGLIT_CODEX_SERVICE_TIER: process.env.AGLIT_CODEX_SERVICE_TIER,
+    NODE_PATH: process.env.NODE_PATH,
   };
 
   beforeEach(() => {
@@ -30,6 +31,7 @@ describe('CodexAdapter prepareSession', () => {
     delete process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
     delete process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
     delete process.env.AGLIT_CODEX_SERVICE_TIER;
+    delete process.env.NODE_PATH;
   });
 
   afterEach(() => {
@@ -961,6 +963,33 @@ describe('CodexAdapter prepareSession', () => {
     );
     expect(Object.values(env).join('\n')).not.toContain('default');
     expect(Object.values(env).join('\n')).not.toContain('filesystem');
+  });
+
+  it('forwards packaged Node module roots to the Codex MCP server environment', () => {
+    const adapter = new CodexAdapter();
+    const sessionPath = path.join(tempRoot, 'session');
+    const packagedNodePath = [
+      '/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules',
+      '/Applications/Aglit AI.app/Contents/Resources/app/node_modules',
+    ].join(path.delimiter);
+    process.env.NODE_PATH = packagedNodePath;
+
+    const env = adapter.buildEnvironment({
+      agentId: 'aglit-agle-agent',
+      sessionId: 'task-session',
+      sessionPath,
+      workingDirectory: '/tmp/project',
+    });
+
+    expect(env.NODE_PATH).toBe(packagedNodePath);
+    const config = adapter.buildConfig({
+      agentId: 'aglit-agle-agent',
+      sessionId: 'task-session',
+      commandPath: '/Applications/Aglit AI.app/Contents/Resources/mcp-stdio-server.js',
+      projectPath: sessionPath,
+      env,
+    });
+    expect(config).toContain(`NODE_PATH = ${JSON.stringify(packagedNodePath)}`);
   });
 
   it('returns the final direct assistant message on clean exit', () => {

@@ -1091,6 +1091,7 @@ trust_level = "trusted"
     const codexXdgHome = path.join(codexHomeDir, '.config');
     const codexXdgConfigDir = path.join(codexXdgHome, 'codex');
     const hostHomeDir = os.homedir();
+    const nodePath = process.env.NODE_PATH?.trim();
 
     try {
       fs.mkdirSync(codexConfigDir, { recursive: true, mode: 0o700 });
@@ -1108,6 +1109,10 @@ trust_level = "trusted"
       CODEX_HOME_DIR: codexConfigDir,
       CODEX_XDG_CONFIG_DIR: codexXdgConfigDir,
       XDG_CONFIG_HOME: codexXdgHome,
+      // Codex starts MCP servers with the explicit config environment. Preserve the packaged
+      // runtime module roots so native dependencies (notably sharp) resolve when environment
+      // inheritance is disabled.
+      ...(nodePath ? { NODE_PATH: nodePath } : {}),
       // Enable MCP stdio server file logging to help diagnose process spawning issues
       AGLIT_ENABLE_MCP_FILE_LOG: '1',
       // Also suppress any stdout logging from shared utilities so Codex always
