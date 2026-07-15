@@ -4516,6 +4516,35 @@ describe('TaskSchedulerService chat task session routing', () => {
     await Promise.resolve();
   });
 
+  it('replaces a stale persisted chat binding when the agent session is missing', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-stale-chat-binding',
+      name: 'Recover stale chat binding',
+      chatSessionId: 'missing-session',
+      trigger: [],
+      nextRunAt: null,
+      sequence: {
+        tool: {
+          id: 'node-stale-chat-binding',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: { action: 'send_message', message: 'Continue' },
+          },
+        },
+      },
+    } as any;
+    service.taskService.getTask.mockResolvedValue(task);
+    jest.spyOn(service as any, 'executeTask').mockResolvedValue(undefined);
+
+    const run = await service.runTaskNow(task.id, { triggerSource: 'manual' });
+
+    expect(run.sessionId).toMatch(/^task-task-stale-chat-binding-/);
+    expect(run.sessionId).not.toBe('missing-session');
+  });
+
   it('starts manual create-chat tasks with fresh run sessions instead of stale task chat sessions', async () => {
     const service = createService();
     const task = {

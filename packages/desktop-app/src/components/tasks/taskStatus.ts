@@ -1,6 +1,6 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 
-export type TaskStatusBucket = 'not-started' | 'in-progress' | 'blocked' | 'done' | 'recurring';
+export type TaskStatusBucket = 'draft' | 'active' | 'paused' | 'completed';
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -124,10 +124,8 @@ const getTaskRecordStatus = (summary: P1ChatConversationSummary): string => {
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   const status =
-    getFailedGraphNodeStatus(task?.sequence) ||
-    getFailedGraphNodeStatus(task?.graph) ||
-    getFailedGraphNodeStatus(context?.sequence) ||
-    getFailedGraphNodeStatus(context?.graph) ||
+    normalizeText(task?.status) ||
+    normalizeText(context?.status) ||
     normalizeText(task?.latestRunStatus) ||
     normalizeText(task?.lastRunStatus) ||
     getNestedRunStatus(task?.latestRun) ||
@@ -140,8 +138,10 @@ const getTaskRecordStatus = (summary: P1ChatConversationSummary): string => {
     getNestedRunStatus(context?.lastRun) ||
     getNestedRunStatus(context?.taskRun) ||
     getNestedRunStatus(context?.latestTaskRun) ||
-    normalizeText(task?.status) ||
-    normalizeText(context?.status) ||
+    getFailedGraphNodeStatus(task?.sequence) ||
+    getFailedGraphNodeStatus(task?.graph) ||
+    getFailedGraphNodeStatus(context?.sequence) ||
+    getFailedGraphNodeStatus(context?.graph) ||
     normalizeText(summary.status);
   return status;
 };
@@ -397,20 +397,23 @@ export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): bool
   if (hasTerminalTaskResolution(summary)) {
     return true;
   }
-  if (hasUnresolvedTodos(summary)) {
-    return false;
+  if (isTaskDefinitionSummary(summary)) {
+    return taskStatus === 'completed';
   }
-  if (!hasReplyToUser(summary)) {
+  if (hasUnresolvedTodos(summary)) {
     return false;
   }
   if (BLOCKED_STATUSES.has(status) || BLOCKED_STATUSES.has(contextStatus)) {
     return false;
   }
+  if (COMPLETED_STATUSES.has(status) || COMPLETED_STATUSES.has(contextStatus)) {
+    return true;
+  }
   if (ACTIVE_STATUSES.has(taskStatus) || taskStatus === 'draft' || taskStatus === 'pending') {
     return false;
   }
-  if (COMPLETED_STATUSES.has(status) || COMPLETED_STATUSES.has(contextStatus)) {
-    return true;
+  if (!hasReplyToUser(summary)) {
+    return false;
   }
   const record = summary as unknown as Record<string, unknown>;
   return Boolean(
@@ -513,11 +516,26 @@ export const getTaskStatusBucket = (
 ): TaskStatusBucket => {
   const isRecurringTask = isRecurringTaskSummary(summary);
   const isTaskDefinition = isTaskDefinitionSummary(summary);
-  if (isBlockedByIncompleteDependency(summary, options)) {
-    return 'blocked';
-  }
   if (hasTerminalTaskResolution(summary)) {
-    return 'done';
+    return 'completed';
+  }
+  if (isTaskDefinition) {
+    const persistedStatus = normalizeText(getTaskRecord(summary)?.status);
+    if (persistedStatus === 'completed') {
+      return 'completed';
+    }
+    if (persistedStatus === 'paused') {
+      return 'paused';
+    }
+    if (persistedStatus === 'draft' || persistedStatus === 'pending') {
+      return 'draft';
+    }
+    if (ACTIVE_STATUSES.has(persistedStatus)) {
+      return 'active';
+    }
+  }
+  if (isBlockedByIncompleteDependency(summary, options)) {
+    return 'paused';
   }
   const status = getSummaryStatus(summary);
   const contextStatus = getTaskRecordStatus(summary);
@@ -529,24 +547,24 @@ export const getTaskStatusBucket = (
     BLOCKED_STATUSES.has(status) ||
     BLOCKED_STATUSES.has(contextStatus)
   ) {
-    return 'blocked';
+    return 'paused';
   }
   if (hasUnresolvedTodos(summary)) {
-    return 'in-progress';
+    return 'active';
   }
   if (hasReplyToUser(summary) || isCompletedTaskSummary(summary)) {
-    return 'done';
+    return 'completed';
   }
   if (isRecurringTask && isTaskDefinition) {
-    return 'not-started';
+    return 'draft';
   }
   if (isNotStartedTaskSummary(summary)) {
-    return 'not-started';
+    return 'draft';
   }
   if (isActiveTaskSummary(summary)) {
-    return 'in-progress';
+    return 'active';
   }
-  return 'in-progress';
+  return 'active';
 };
 
 export const isUnfinishedTaskSummary = (
@@ -555,4 +573,4 @@ export const isUnfinishedTaskSummary = (
     summaries?: P1ChatConversationSummary[];
     issueKeyBySummaryId?: Map<string, string>;
   }
-): boolean => getTaskStatusBucket(summary, options) !== 'done';
+): boolean => getTaskStatusBucket(summary, options) !== 'completed';

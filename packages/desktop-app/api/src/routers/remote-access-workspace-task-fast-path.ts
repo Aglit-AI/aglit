@@ -3,12 +3,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { Response } from 'express';
 import { container } from 'tsyringe';
-import type { CreateTaskRequest, Task, TaskRun, TaskStatus } from '@aglit-ai/types';
+import type { CreateTaskRequest, Task, TaskStatus } from '@aglit-ai/types';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { TaskService } from '../services/task/task-service';
-import { enrichTasksWithRecentPreviews } from '../services/task/task-preview-enrichment';
 import {
   getConfiguredTaskAgentId,
   TaskSchedulerService,
@@ -289,64 +287,12 @@ const extractTaskPreview = (task: Task): Record<string, string> | undefined => {
   return Object.keys(normalized).length > 0 ? normalized : undefined;
 };
 
-type TaskWithLatestRun = Task & {
-  latestTaskRun?: TaskRun;
-  latestRun?: TaskRun;
-  lastRun?: TaskRun;
-  latestRunStatus?: string;
-  lastRunStatus?: string;
-};
-
 const materializeTaskForOutput = (task: Task): Task => {
   const preview = extractTaskPreview(task);
   return preview ? ({ ...task, preview } as Task) : task;
 };
 
 const materializeTasksForOutput = (tasks: Task[]): Task[] => tasks.map(materializeTaskForOutput);
-
-const readLatestRun = async (
-  taskService: TaskService,
-  task: Task
-): Promise<TaskRun | undefined> => {
-  try {
-    const result = await taskService.getTaskRunList(task.id);
-    return result.runs?.[0];
-  } catch (error) {
-    console.warn('[WorkspaceTaskFastPath] Failed to load latest task run:', {
-      taskId: task.id,
-      error,
-    });
-    return undefined;
-  }
-};
-
-const enrichTasksWithLatestRuns = async (
-  taskService: TaskService,
-  tasks: Task[]
-): Promise<Task[]> => {
-  if (tasks.length === 0) {
-    return tasks;
-  }
-
-  const latestRuns = await Promise.all(tasks.map(task => readLatestRun(taskService, task)));
-
-  return tasks.map((task, index) => {
-    const latestRun = latestRuns[index];
-    if (!latestRun) {
-      return task;
-    }
-    const existing = task as TaskWithLatestRun;
-    const next: TaskWithLatestRun = {
-      ...existing,
-      latestTaskRun: existing.latestTaskRun ?? latestRun,
-      latestRun: existing.latestRun ?? latestRun,
-      lastRun: existing.lastRun ?? latestRun,
-      latestRunStatus: existing.latestRunStatus ?? latestRun.status,
-      lastRunStatus: existing.lastRunStatus ?? latestRun.status,
-    };
-    return next;
-  });
-};
 
 const buildDirectJsonRpcResponse = (
   requestBody: unknown,
@@ -369,7 +315,8 @@ const writeWorkspaceTaskFastPathTrace = (event: string, payload?: Record<string,
 export const tryHandleDirectWorkspaceTaskToolExecution = async (
   requestBody: Record<string, unknown>,
   scopedReferenceId: string | undefined,
-  res: Response
+  res: Response,
+  origin?: { agentId?: string; sessionId?: string }
 ): Promise<boolean> => {
   const paramsRecord = asRecord(requestBody.params);
   if (!paramsRecord || paramsRecord.name !== 'p1_task') {
@@ -435,13 +382,23 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
 
       const description =
         parseOptionalNonEmptyString(args.description) ?? parseOptionalNonEmptyString(args.objective);
-      const agentId = parseOptionalNonEmptyString(args.agentId) ?? parseOptionalNonEmptyString(args._agentId);
+      const agentId =
+        parseOptionalNonEmptyString(args.agentId) ??
+        parseOptionalNonEmptyString(args._agentId) ??
+        parseOptionalNonEmptyString(origin?.agentId);
       const payload: CreateTaskRequest = {
         name,
         description,
         categories: parseStringList(args.categories),
         status: parseTaskStatus(args.status) ?? 'draft',
         ...(defaultWorkspaceId ? { workspaceId: defaultWorkspaceId } : {}),
+        ...(parseOptionalNonEmptyString(origin?.sessionId)
+          ? { chatSessionId: parseOptionalNonEmptyString(origin?.sessionId) }
+          : {}),
+        requestedByEmail: parseOptionalNonEmptyString(args.requestedByEmail)?.toLowerCase(),
+        allowedNotificationRecipientEmails: (
+          parseStringList(args.allowedNotificationRecipientEmails) ?? []
+        ).map(value => value.toLowerCase()),
         source: parseOptionalNonEmptyString(args.source) ?? 'workspace-task-fast-path',
         parentTaskId: parseOptionalNonEmptyString(args.parentTaskId),
         blockedByTaskIds: parseStringList(args.blockedByTaskIds),
@@ -501,7 +458,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
           ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
           ...(defaultWorkspaceId && !scopedReferenceId ? { defaultWorkspaceId } : {}),
           includeLatestRuns: false,
-          includeFastRunState: true,
+          includeFastRunState: false,
         })
       ).filter(task => {
         if (!isWorkspaceTaskAccessible(task, scopedReferenceId, defaultWorkspaceId)) {
@@ -520,16 +477,6 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             .includes(search)
         );
       });
-      const tasksWithLatestRuns = await enrichTasksWithLatestRuns(taskService, tasks);
-      const enrichedTasks = scopedReferenceId
-        ? await enrichTasksWithRecentPreviews(tasksWithLatestRuns, {
-            chatHistoryService: container.resolve(ChatHistoryService),
-            workspaceId: scopedReferenceId,
-            agentId:
-              parseOptionalNonEmptyString(args.agentId) ??
-              parseOptionalNonEmptyString(args._agentId),
-          })
-        : tasksWithLatestRuns;
       res.status(200).json(
         buildDirectJsonRpcResponse(
           requestBody,
@@ -537,7 +484,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             {
               success: true,
               action: 'list',
-              tasks: materializeTasksForOutput(enrichedTasks),
+              tasks: materializeTasksForOutput(tasks),
             },
             'Listed tasks'
           )

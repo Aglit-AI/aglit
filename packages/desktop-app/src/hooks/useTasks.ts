@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
-import { getRuntimeAPI, runtimeAPI } from '../api/runtime-api';
+import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteDeviceId } from '../config/api';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -416,7 +416,6 @@ export function useTasks(options?: {
         if (remoteWorkspaceContext || devId || wsId) {
           if (devId || wsId) {
             persistRemoteTasks(devId, wsId, tasks);
-            void persistRemoteTaskboardSnapshot(devId, wsId, tasks);
           }
         }
 
@@ -451,37 +450,6 @@ export function useTasks(options?: {
             });
         }
         return remoteTasksPersisted.tasks;
-      }
-
-      const cloudSnapshot = await loadRemoteTaskboardSnapshot(
-        requestDeviceId || getRemoteDeviceId() || null,
-        workspaceId || null
-      );
-      if (cloudSnapshot && cloudSnapshot.tasks.length > 0) {
-        const refreshKey = [workspaceId || '', agentId || '', requestDeviceId || ''].join(':');
-        if (!remoteTaskRefreshInFlight.has(refreshKey)) {
-          remoteTaskRefreshInFlight.add(refreshKey);
-          void loadFreshTasks()
-            .then(tasks => {
-              queryClient.setQueryData<Task[]>(taskListQueryKey, tasks);
-            })
-            .catch(error => {
-              if (shouldLogTaskTiming) {
-                console.info('[desktop useTasks] background refresh after cloud snapshot failed', {
-                  requestId,
-                  workspaceId,
-                  agentId,
-                  deviceId: requestDeviceId,
-                  error: error instanceof Error ? error.message : String(error),
-                });
-              }
-            })
-            .finally(() => {
-              remoteTaskRefreshInFlight.delete(refreshKey);
-            });
-        }
-        persistRemoteTasks(requestDeviceId || getRemoteDeviceId() || null, workspaceId || null, cloudSnapshot.tasks);
-        return cloudSnapshot.tasks;
       }
 
       return await loadFreshTasks();
@@ -793,103 +761,6 @@ export function useRecordTaskRun() {
 }
 
 
-type RemoteTaskboardSnapshotPayload = {
-  tasks?: unknown;
-  savedAt?: number;
-};
-
-type RemoteSnapshotResponse<T> = {
-  success?: boolean;
-  snapshot?: T | null;
-  savedAt?: number | null;
-};
-
-const REMOTE_TASKBOARD_SNAPSHOT_TIMEOUT_MS = 1500;
-
-const encodeSnapshotSegment = (value: string | null, fallback: string): string =>
-  encodeURIComponent((value && value.trim()) || fallback);
-
-const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(() => {
-          reject(new Error('Remote taskboard snapshot timed out.'));
-        }, timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timeoutId) {
-      clearTimeout(timeoutId);
-    }
-  }
-};
-
-const buildRemoteSnapshotPath = (
-  deviceId: string | null,
-  workspaceId: string | null,
-  kind: 'taskboard' | 'chat'
-): string =>
-  `/snapshots/${encodeSnapshotSegment(deviceId, 'device')}/${encodeSnapshotSegment(
-    workspaceId,
-    'workspace'
-  )}/${kind}`;
-
-async function loadRemoteTaskboardSnapshot(
-  deviceId: string | null,
-  workspaceId: string | null
-): Promise<{ tasks: Task[]; savedAt: number } | null> {
-  if (typeof window === 'undefined' || (!deviceId && !workspaceId)) {
-    return null;
-  }
-  try {
-    const response = await withTimeout(
-      getRuntimeAPI().fetchJson<RemoteSnapshotResponse<RemoteTaskboardSnapshotPayload>>(
-        'GET',
-        buildRemoteSnapshotPath(deviceId, workspaceId, 'taskboard')
-      ),
-      REMOTE_TASKBOARD_SNAPSHOT_TIMEOUT_MS
-    );
-    const rawTasks = response?.snapshot?.tasks;
-    if (!Array.isArray(rawTasks) || rawTasks.length === 0) {
-      return null;
-    }
-    return {
-      tasks: sortTasksByActivity(dedupeTasks((rawTasks as ApiTask[]).map(normalizeTask))),
-      savedAt: Number(response.snapshot?.savedAt ?? response.savedAt) || Date.now(),
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function persistRemoteTaskboardSnapshot(
-  deviceId: string | null,
-  workspaceId: string | null,
-  tasks: Task[]
-): Promise<void> {
-  if (typeof window === 'undefined' || (!deviceId && !workspaceId) || tasks.length === 0) {
-    return;
-  }
-  try {
-    await getRuntimeAPI().fetchJson(
-      'PUT',
-      buildRemoteSnapshotPath(deviceId, workspaceId, 'taskboard'),
-      {
-        snapshot: {
-          tasks,
-          savedAt: Date.now(),
-        },
-      },
-      { skipRemoteEncryption: true }
-    );
-  } catch {
-    // Cloud snapshot is an acceleration layer; never fail task loading because it missed.
-  }
-}
-
 // --- Remote workspace tasks caching (localStorage) ---
 // Mirrors the recents pattern: persist successful task lists per (device,workspace) so that
 // on remote web/mobile refresh the last known tasks are shown immediately (via initialData),
@@ -908,6 +779,18 @@ function persistRemoteTasks(deviceId: string | null, workspaceId: string | null,
   if (!deviceId && !workspaceId) return;
   const key = getRemoteTasksStorageKey(deviceId, workspaceId);
   try {
+    if (tasks.length === 0) {
+      const existing = localStorage.getItem(key);
+      if (!existing) return;
+      const parsed = JSON.parse(existing) as { tasks?: unknown } | null;
+      if (Array.isArray(parsed?.tasks) && parsed.tasks.length > 0) {
+        // A remote empty response can be a transient proxy/runtime failure. Keep the last known
+        // non-empty board; a later successful non-empty response will replace it normally.
+        return;
+      }
+      localStorage.removeItem(key);
+      return;
+    }
     localStorage.setItem(
       key,
       JSON.stringify({
@@ -931,6 +814,10 @@ function loadPersistedRemoteTasks(
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.tasks)) return null;
+    if (parsed.tasks.length === 0) {
+      localStorage.removeItem(key);
+      return null;
+    }
     if (parsed.savedAt && Date.now() - parsed.savedAt > 24 * 60 * 60 * 1000) return null; // 1 day expiry
     // tasks are already normalized Task shape from prior successful query
     return { tasks: parsed.tasks as Task[], savedAt: Number(parsed.savedAt) || Date.now() };

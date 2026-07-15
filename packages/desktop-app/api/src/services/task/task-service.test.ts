@@ -367,7 +367,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(persisted?.status).toBe('active');
   });
 
-it('normalizes and persists the task notification recipient', async () => {
+  it('normalizes and persists the task notification recipient', async () => {
     const task = await taskService.createTask({
       name: 'Validate tax certificate portals',
       status: 'active',
@@ -376,7 +376,7 @@ it('normalizes and persists the task notification recipient', async () => {
     } as any);
 
     expect((task as any).requestedByEmail).toBe('allen@aglit.ai');
-    expect((await taskService.getTask(task.id) as any)?.requestedByEmail).toBe('allen@aglit.ai');
+    expect(((await taskService.getTask(task.id)) as any)?.requestedByEmail).toBe('allen@aglit.ai');
   });
   it('normalizes and persists allowed notification recipients with the requester locked in', async () => {
     const task = await taskService.createTask({
@@ -395,10 +395,9 @@ it('normalizes and persists the task notification recipient', async () => {
       'allen@aglit.ai',
       'allen@aglit.ai',
     ]);
-    expect((await taskService.getTask(task.id) as any)?.allowedNotificationRecipientEmails).toEqual([
-      'allen@aglit.ai',
-      'allen@aglit.ai',
-    ]);
+    expect(
+      ((await taskService.getTask(task.id)) as any)?.allowedNotificationRecipientEmails
+    ).toEqual(['allen@aglit.ai', 'allen@aglit.ai']);
   });
   it('rejects explicit notification recipients when the requester is missing', async () => {
     await expect(
@@ -476,6 +475,23 @@ it('normalizes and persists the task notification recipient', async () => {
     ).toBeUndefined();
   });
 
+  it('keeps a chat-session task sequence scoped to the owning agent', async () => {
+    await taskService.ensureTaskForChatSession({
+      sessionId: 'agle-owned-chat-session',
+      agentId: 'aglit-agle-agent',
+      agentName: 'Agle',
+      workspaceId: 'ws_aglit',
+      title: 'Restore mobile new-chat stream',
+    });
+
+    const task = (await taskService.resolveTaskBySessionId('agle-owned-chat-session')) as any;
+    expect(task.sequence.tool.config.agentId).toBe('aglit-agle-agent');
+    expect(task.sequence.tool.config.arguments.message).toBe('Restore mobile new-chat stream');
+    expect(task.sequence.tool.config.arguments.message).not.toBe(
+      'Describe the task that should be performed.'
+    );
+  });
+
   it('links scheduler-created chat sessions to the source task instead of creating a duplicate task', async () => {
     const sourceTask = await taskService.createTask({
       name: 'Fix focused live stream selection',
@@ -501,10 +517,67 @@ it('normalizes and persists the task notification recipient', async () => {
 
     const updatedTask = await taskService.getTask(sourceTask.id);
     expect((updatedTask as any)?.chatSessionId).toBe('scheduled-chat-session');
+    expect((updatedTask as any)?.sequence.tool.config.agentId).toBe('aglit-agle-agent');
+    expect((updatedTask as any)?.sequence.tool.config.arguments.message).toBe(
+      'Fix focused live stream selection'
+    );
     const tasks = await taskService.listTasks();
     expect(
       tasks.filter(task => (task as any).chatSessionId === 'scheduled-chat-session')
     ).toHaveLength(1);
+  });
+
+  it('completes a linked chat task on final response and reopens it on new user input', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Fix tracked chat lifecycle',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'tracked-chat-lifecycle-session',
+      agentId: 'root-agent',
+      workspaceId: 'ws_aglit',
+      title: 'Fix tracked chat lifecycle',
+    });
+
+    const completed = await taskService.syncChatSessionTaskMetadata(
+      'tracked-chat-lifecycle-session',
+      {
+        latestUpdate: 'The fix is deployed and verified.',
+        status: 'completed',
+        resolution: 'completed',
+        resolutionNote: 'Completed when the tracked chat responded to the user.',
+      }
+    );
+
+    expect(completed).toEqual(
+      expect.objectContaining({
+        status: 'completed',
+        resolution: 'completed',
+        resolutionNote: 'Completed when the tracked chat responded to the user.',
+        description: 'The fix is deployed and verified.',
+      })
+    );
+
+    const reopened = await taskService.syncChatSessionTaskMetadata(
+      'tracked-chat-lifecycle-session',
+      {
+        latestUpdate: 'Please make one follow-up adjustment.',
+        status: 'active',
+        resolution: null,
+        resolutionNote: null,
+      }
+    );
+
+    expect(reopened).toEqual(
+      expect.objectContaining({
+        status: 'active',
+        description: 'Please make one follow-up adjustment.',
+      })
+    );
+    expect((reopened as any)?.resolution).toBeUndefined();
+    expect((reopened as any)?.resolutionNote).toBeUndefined();
   });
 
   it('reissues stale default tickets when a chat task is repaired into a workspace scope', async () => {

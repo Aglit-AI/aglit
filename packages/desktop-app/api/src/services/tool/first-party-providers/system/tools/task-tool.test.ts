@@ -1016,7 +1016,7 @@ describe('TaskTool', () => {
     expect(taskService.listTasks).toHaveBeenCalledWith(
       expect.objectContaining({
         includeLatestRuns: false,
-        includeFastRunState: true,
+        includeFastRunState: false,
       })
     );
   });

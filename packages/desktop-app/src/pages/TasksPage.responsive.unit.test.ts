@@ -42,6 +42,15 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).not.toContain('aria-label="List view"');
   });
 
+  it('keeps notification settings on the compact Tasks toolbar row', () => {
+    expect(tasksPageSource).toContain(
+      'aglit-tasks-actions flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2'
+    );
+    expect(tasksPageSource).toMatch(
+      /className="inline-flex h-9 w-8 shrink-0[^\"]+sm:h-10 sm:w-10"\s+aria-label="Notification settings"/
+    );
+  });
+
   it('uses an unambiguous account icon instead of a derived text initial', () => {
     expect(remoteHeaderSource).toContain('<User className="h-4 w-4" aria-hidden="true" />');
     expect(remoteHeaderSource).not.toContain('getInitials');

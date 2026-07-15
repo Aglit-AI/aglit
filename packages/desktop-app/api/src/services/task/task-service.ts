@@ -122,7 +122,15 @@ type ChatSessionTaskMetadataUpdate = {
   title?: string | null;
   latestUpdate?: string | null;
   requestedByEmail?: string | null;
+  status?: TaskStatus;
+  resolution?: Task['resolution'] | null;
+  resolutionNote?: string | null;
 };
+
+export type ChatSessionTaskLifecycleEvent =
+  | 'user_message'
+  | 'request_clarification'
+  | 'respond_to_user';
 
 type TodoFileItem = { id?: string; type?: string; status?: string };
 
@@ -136,6 +144,18 @@ const PLACEHOLDER_TASK_PROMPTS = new Set([
 
 const isPlaceholderTaskPrompt = (value: unknown): boolean =>
   typeof value === 'string' && PLACEHOLDER_TASK_PROMPTS.has(value.trim().toLowerCase());
+
+const isPlaceholderChatTaskSequence = (sequence: unknown): boolean => {
+  const root = asRecord(sequence);
+  const tool = asRecord(root?.tool);
+  const config = asRecord(tool?.config);
+  const args = asRecord(config?.arguments);
+  return (
+    tool?.type === 'call-tool' &&
+    config?.toolId === TOOL_IDS.chat &&
+    isPlaceholderTaskPrompt(args?.message)
+  );
+};
 
 const getLatestRunToolResult = (
   run: TaskRunDetail | null | undefined
@@ -353,57 +373,6 @@ const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unkn
     }
     return null;
   }
-};
-
-const taskTodoSummaryHasUnresolvedWork = (todoSummary: Record<string, unknown> | null): boolean => {
-  if (!todoSummary) {
-    return false;
-  }
-  if (todoSummary.allResolved === false) {
-    return true;
-  }
-  const toCount = (value: unknown): number =>
-    typeof value === 'number' && Number.isFinite(value) ? value : 0;
-  const unresolvedIds = todoSummary.unresolvedIds;
-  if (Array.isArray(unresolvedIds) && unresolvedIds.length > 0) {
-    return true;
-  }
-  const total = toCount(todoSummary.total);
-  const resolved = toCount(todoSummary.completed) + toCount(todoSummary.cancelled);
-  return (
-    toCount(todoSummary.pending) > 0 ||
-    toCount(todoSummary.inProgress) > 0 ||
-    toCount(todoSummary.processing) > 0 ||
-    (total > 0 && resolved < total)
-  );
-};
-
-const taskTodoSummaryAllResolved = (todoSummary: Record<string, unknown> | null): boolean => {
-  if (!todoSummary) {
-    return false;
-  }
-  const total =
-    typeof todoSummary.total === 'number' && Number.isFinite(todoSummary.total)
-      ? todoSummary.total
-      : 0;
-  if (total <= 0 || todoSummary.allResolved === false) {
-    return false;
-  }
-  return !taskTodoSummaryHasUnresolvedWork(todoSummary);
-};
-
-const taskHasProgressEvidence = (task: Task): boolean => {
-  const taskRecord = task as Record<string, unknown>;
-  return Boolean(
-    task.lastRunAt ||
-    task.nextRunAt ||
-    getTaskChatSessionId(task) ||
-    taskRecord.latestRunStatus ||
-    taskRecord.latestRunStartedAt ||
-    taskRecord.latestRunFinishedAt ||
-    taskRecord.latestRunChatSessionId ||
-    taskRecord.todoSummary
-  );
 };
 
 export type EnsureTaskForChatSessionParams = {
@@ -884,21 +853,20 @@ export class TaskService {
       this.taskListComputations.set(cacheKey, computation);
     }
 
-    const promise = this.withTaskListTimeout(computation, cacheKey)
-      .catch(error => {
-        const current = this.taskListCache.get(cacheKey);
-        if (current?.promise === promise) {
-          if (current.tasks.length > 0) {
-            this.taskListCache.set(cacheKey, {
-              tasks: current.tasks,
-              expiresAt: Date.now() + Math.min(TASK_LIST_CACHE_TTL_MS, 2_000),
-            });
-          } else {
-            this.taskListCache.delete(cacheKey);
-          }
+    const promise = this.withTaskListTimeout(computation, cacheKey).catch(error => {
+      const current = this.taskListCache.get(cacheKey);
+      if (current?.promise === promise) {
+        if (current.tasks.length > 0) {
+          this.taskListCache.set(cacheKey, {
+            tasks: current.tasks,
+            expiresAt: Date.now() + Math.min(TASK_LIST_CACHE_TTL_MS, 2_000),
+          });
+        } else {
+          this.taskListCache.delete(cacheKey);
         }
-        throw error;
-      });
+      }
+      throw error;
+    });
 
     this.taskListCache.set(cacheKey, {
       tasks: cached?.tasks ?? [],
@@ -1194,7 +1162,9 @@ export class TaskService {
       resolvedExistingTicketNumber ?? (await this.getNextTicketNumber(workspaceId));
     const prefix = await this.resolveWorkspaceTicketPrefix(workspaceId);
     const ticketId =
-      existingTicketId && resolvedExistingTicketNumber ? existingTicketId : `${prefix}-${ticketNumber}`;
+      existingTicketId && resolvedExistingTicketNumber
+        ? existingTicketId
+        : `${prefix}-${ticketNumber}`;
     return {
       ...task,
       ...(workspaceId ? { workspaceId } : {}),
@@ -1574,6 +1544,7 @@ export class TaskService {
     const title = toTrimmedString(updates.title);
     const latestUpdate = toTrimmedString(updates.latestUpdate);
     const requestedByEmail = toTrimmedString(updates.requestedByEmail)?.toLowerCase();
+    const resolutionNote = toTrimmedString(updates.resolutionNote);
     const currentName = toTrimmedString(task.name);
     const currentDescription = toTrimmedString(task.description);
     const taskRecord = task as Record<string, unknown>;
@@ -1595,10 +1566,22 @@ export class TaskService {
       requestedByEmail && requestedByEmail !== currentRequestedByEmail
         ? requestedByEmail
         : currentRequestedByEmail;
+    const nextStatus = updates.status ?? task.status;
+    const nextResolution =
+      nextStatus === 'completed'
+        ? (updates.resolution ?? task.resolution ?? 'completed')
+        : undefined;
+    const nextResolutionNote =
+      nextStatus === 'completed'
+        ? (resolutionNote ?? toTrimmedString(task.resolutionNote))
+        : undefined;
     if (
       nextName === task.name &&
       nextDescription === task.description &&
-      nextRequestedByEmail === currentRequestedByEmail
+      nextRequestedByEmail === currentRequestedByEmail &&
+      nextStatus === task.status &&
+      nextResolution === task.resolution &&
+      nextResolutionNote === toTrimmedString(task.resolutionNote)
     ) {
       return task;
     }
@@ -1608,12 +1591,45 @@ export class TaskService {
       name: nextName,
       description: nextDescription,
       ...(nextRequestedByEmail ? { requestedByEmail: nextRequestedByEmail } : {}),
+      status: nextStatus,
+      resolution: nextResolution,
+      resolutionNote: nextResolutionNote,
       updatedAt: new Date().toISOString(),
     } as Task;
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), nextTask);
     this.clearTaskListCache();
     return nextTask;
+  }
+
+  async applyChatSessionTaskLifecycleEvent(
+    sessionId: string,
+    event: ChatSessionTaskLifecycleEvent,
+    latestUpdate?: string | null
+  ): Promise<Task | null> {
+    switch (event) {
+      case 'user_message':
+        return this.syncChatSessionTaskMetadata(sessionId, {
+          latestUpdate,
+          status: 'active',
+          resolution: null,
+          resolutionNote: null,
+        });
+      case 'request_clarification':
+        return this.syncChatSessionTaskMetadata(sessionId, {
+          latestUpdate,
+          status: 'paused',
+          resolution: null,
+          resolutionNote: null,
+        });
+      case 'respond_to_user':
+        return this.syncChatSessionTaskMetadata(sessionId, {
+          latestUpdate,
+          status: 'completed',
+          resolution: 'completed',
+          resolutionNote: 'Completed when the tracked chat responded to the user.',
+        });
+    }
   }
 
   async resolveTaskByTicketId(ticketId: string, workspaceId?: string | null): Promise<Task | null> {
@@ -1703,12 +1719,12 @@ export class TaskService {
 
   private async attachLatestRun(task: Task): Promise<Task> {
     if (!this.shouldAttachLatestRun(task)) {
-      return this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null);
+      return this.attachSessionTodoSummary(task);
     }
     const runs = await this.listTaskRunsForCanonicalTaskId(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
-      return this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null);
+      return this.attachSessionTodoSummary(task);
     }
     const effectiveLatestRun = this.getEffectiveLatestRun(latestRun as TaskRunDetail);
     const latestRunRecord = effectiveLatestRun as Record<string, unknown>;
@@ -1737,7 +1753,7 @@ export class TaskService {
         ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
         : {}),
     } as Task);
-    return this.normalizeAndBackfillTaskLifecycle(attached, effectiveLatestRun);
+    return attached;
   }
 
   private async attachFastRunState(task: Task): Promise<Task> {
@@ -1747,7 +1763,7 @@ export class TaskService {
     const runs = await this.listTaskRunsForCanonicalTaskId(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
-      return task;
+      return this.attachSessionTodoSummary(task);
     }
     // The fast list path must remain bounded. Only succeeded runs need a bounded timeline check:
     // a later user/assistant turn means the native session resumed and the old success record is
@@ -1785,39 +1801,7 @@ export class TaskService {
         ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
         : {}),
     } as Task;
-    const fastNormalized = this.normalizeTaskLifecycleForFastList(attached, effectiveLatestRun);
-    // Avoid deep session reconciliation for the common row whose durable run does not change its
-    // lifecycle. When a status transition is required, or a real session exists that can contain
-    // completion/resume evidence, reconcile and persist it so the Tasks page does not regress on
-    // the next refresh.
-    if (
-      fastNormalized.status !== task.status ||
-      hasRunSessionState ||
-      didTaskRunReceiveFinalResponse(effectiveLatestRun)
-    ) {
-      return this.normalizeAndBackfillTaskLifecycle(attached, effectiveLatestRun);
-    }
-    return fastNormalized;
-  }
-
-  private normalizeTaskLifecycleForFastList(task: Task, latestRun: TaskRunDetail): Task {
-    const taskRecord = task as Record<string, unknown>;
-    const todoSummary = asRecord(taskRecord.todoSummary);
-    const hasUnresolvedTodos = taskTodoSummaryHasUnresolvedWork(todoSummary);
-    let status = task.status;
-
-    if (
-      latestRun.status === 'running' ||
-      latestRun.status === 'failed' ||
-      latestRun.status === 'cancelled' ||
-      hasUnresolvedTodos
-    ) {
-      status = 'active';
-    } else if (latestRun.status === 'succeeded' && taskTodoSummaryAllResolved(todoSummary)) {
-      status = 'completed';
-    }
-
-    return status === task.status ? task : ({ ...task, status } as Task);
+    return attached;
   }
 
   private async attachFastRunStates(tasks: Task[]): Promise<Task[]> {
@@ -1837,7 +1821,8 @@ export class TaskService {
           if ((results[index] as Record<string, unknown>).latestRunStatus) {
             tasksWithRuns += 1;
           }
-          const taskFinishedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          const taskFinishedAt =
+            typeof performance !== 'undefined' ? performance.now() : Date.now();
           const elapsedMs = Math.round(taskFinishedAt - taskStartedAt);
           if (elapsedMs >= 250) {
             slowTasks.push({ taskId: tasks[index].id, elapsedMs });
@@ -1978,14 +1963,16 @@ export class TaskService {
             limit: 80,
             newestFirst: true,
           });
-          if (recentEntries.some(entry => {
-            const timestamp = Date.parse(entry.timestamp ?? '');
-            return (
-              (entry.role === 'user' || entry.role === 'assistant') &&
-              Number.isFinite(timestamp) &&
-              timestamp > finishedAtMs
-            );
-          })) {
+          if (
+            recentEntries.some(entry => {
+              const timestamp = Date.parse(entry.timestamp ?? '');
+              return (
+                (entry.role === 'user' || entry.role === 'assistant') &&
+                Number.isFinite(timestamp) &&
+                timestamp > finishedAtMs
+              );
+            })
+          ) {
             return true;
           }
           const timelineDir = path.join(sessionPath, 'timeline');
@@ -2031,190 +2018,6 @@ export class TaskService {
       finishedAt: undefined,
       summary: 'Task session resumed after the previously completed run.',
     };
-  }
-
-  private taskHasProgressEvidence(task: Task, latestRun: TaskRunDetail | null): boolean {
-    const taskRecord = task as Record<string, unknown>;
-    const sessionIds = dedupeSessionIds([
-      getTaskChatSessionId(task) ?? undefined,
-      toTrimmedString(taskRecord.latestRunChatSessionId) ?? undefined,
-      latestRun ? getLatestRunSessionId(latestRun) : undefined,
-    ]);
-    const hasTimelineActivity =
-      sessionIds.length === 0 ||
-      sessionIds.some(sessionId => this.hasSessionTimelineActivity(sessionId));
-    return Boolean(
-      task.lastRunAt ||
-      task.nextRunAt ||
-      (getTaskChatSessionId(task) && hasTimelineActivity) ||
-      taskRecord.latestRunStatus ||
-      taskRecord.latestRunStartedAt ||
-      taskRecord.latestRunFinishedAt ||
-      (taskRecord.latestRunChatSessionId && hasTimelineActivity) ||
-      taskRecord.todoSummary
-    );
-  }
-
-  private didTaskRunReachUserHandoff(run: TaskRunDetail | null): boolean {
-    if (!run || run.status !== 'succeeded') {
-      return false;
-    }
-    if (didTaskRunReceiveFinalResponse(run)) {
-      return true;
-    }
-    for (const sessionId of this.getTaskRunSessionIds(run)) {
-      for (const sessionPath of this.getCandidateSessionPaths(sessionId)) {
-        try {
-          const entries = readRecentSessionTimelineEntries(sessionPath, {
-            limit: 120,
-            newestFirst: true,
-            predicate: entry => entry.role === 'tool' && entry.tool_name === 'p1_system',
-          });
-          for (const entry of entries) {
-            const record = entry as unknown as Record<string, unknown>;
-            if (
-              record.role !== 'tool' ||
-              record.tool_name !== 'p1_system' ||
-              record.is_error === true ||
-              record.content === 'PENDING_EXECUTION'
-            ) {
-              continue;
-            }
-            const args = asRecord(record.arguments);
-            const action = toTrimmedString(args?.action);
-            if (action === 'respond_to_user' || action === 'request_clarification') {
-              return true;
-            }
-          }
-        } catch {
-          // Fall through to the legacy chunk scan below.
-        }
-        const timelineDir = path.join(sessionPath, 'timeline');
-        let fileNames: string[];
-        try {
-          fileNames = fs.readdirSync(timelineDir).filter(fileName => fileName.endsWith('.jsonl'));
-        } catch {
-          continue;
-        }
-        for (const fileName of fileNames.sort().reverse()) {
-          const filePath = path.join(timelineDir, fileName);
-          let content: string;
-          try {
-            content = fs.readFileSync(filePath, 'utf8');
-          } catch {
-            continue;
-          }
-          const lines = content.split(/\r?\n/).filter(line => line.trim());
-          for (const line of lines.reverse()) {
-            let event: Record<string, unknown>;
-            try {
-              event = JSON.parse(line) as Record<string, unknown>;
-            } catch {
-              continue;
-            }
-            if (
-              event.role !== 'tool' ||
-              event.tool_name !== 'p1_system' ||
-              event.is_error === true ||
-              event.content === 'PENDING_EXECUTION'
-            ) {
-              continue;
-            }
-            const args = asRecord(event.arguments);
-            const action = toTrimmedString(args?.action);
-            if (action === 'respond_to_user' || action === 'request_clarification') {
-              return true;
-            }
-          }
-        }
-      }
-    }
-    return false;
-  }
-
-  private deriveDurableTaskLifecycleStatus(
-    task: Task,
-    latestRun: TaskRunDetail | null
-  ): TaskStatus {
-    const taskRecord = task as Record<string, unknown>;
-    const currentStatus = toTrimmedString(task.status)?.toLowerCase();
-    const latestRunStatus =
-      latestRun?.status ?? toTrimmedString(taskRecord.latestRunStatus)?.toLowerCase();
-    const todoSummary = asRecord(taskRecord.todoSummary);
-    const hasUnresolvedTodos = taskTodoSummaryHasUnresolvedWork(todoSummary);
-
-    if (
-      latestRunStatus === 'succeeded' &&
-      !hasUnresolvedTodos &&
-      (this.didTaskRunReachUserHandoff(latestRun) || taskTodoSummaryAllResolved(todoSummary))
-    ) {
-      return 'completed' as TaskStatus;
-    }
-
-    if (
-      latestRunStatus === 'running' ||
-      latestRunStatus === 'failed' ||
-      latestRunStatus === 'cancelled' ||
-      hasUnresolvedTodos ||
-      this.taskHasProgressEvidence(task, latestRun)
-    ) {
-      return 'active';
-    }
-
-    if (currentStatus === 'active' || currentStatus === 'paused') {
-      return currentStatus as TaskStatus;
-    }
-
-    return 'draft';
-  }
-
-  private async normalizeAndBackfillTaskLifecycle(
-    task: Task,
-    latestRun: TaskRunDetail | null
-  ): Promise<Task> {
-    const nextStatus = this.deriveDurableTaskLifecycleStatus(task, latestRun);
-    if (task.status === nextStatus) {
-      return task;
-    }
-
-    const normalizedTask = {
-      ...task,
-      status: nextStatus,
-    } as Task;
-
-    await this.backfillTaskLifecycleStatus(task.id, nextStatus).catch(error => {
-      console.warn('[TaskService] Failed to backfill task lifecycle status:', error);
-    });
-    return normalizedTask;
-  }
-
-  private async backfillTaskLifecycleStatus(taskId: string, status: TaskStatus): Promise<void> {
-    const localKey = this.getTaskKey(taskId);
-    const localTask = await this.storageManager.get<Task>(TASK_DATABASE, localKey);
-    if (localTask) {
-      if (localTask.status !== status) {
-        await this.storageManager.put(TASK_DATABASE, localKey, {
-          ...localTask,
-          status,
-          updatedAt: new Date().toISOString(),
-        });
-        this.clearTaskListCache();
-      }
-      return;
-    }
-
-    if (await isManagedTaskId(this.storageManager, taskId)) {
-      const now = new Date().toISOString();
-      const runtime = (await this.getManagedTaskRuntimeState(taskId)) ?? { updatedAt: now };
-      if (runtime.status !== status) {
-        await this.putManagedTaskRuntimeState(taskId, {
-          ...runtime,
-          status,
-          updatedAt: now,
-        });
-        this.clearTaskListCache();
-      }
-    }
   }
 
   private sortTasks(tasks: Task[]): Task[] {
@@ -2587,11 +2390,7 @@ export class TaskService {
       ? await Promise.all(deduped.map(task => this.attachLatestRun(task)))
       : includeFastRunState
         ? await this.attachFastRunStates(deduped)
-        : await Promise.all(
-            deduped.map(task =>
-              this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null)
-            )
-          );
+        : deduped.map(task => this.attachSessionTodoSummary(task));
     const enrichedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     appendTaskServiceDebugLog('list_tasks.phase.end', {
@@ -2746,8 +2545,14 @@ export class TaskService {
     ];
   }
 
-  private createDefaultSequence(): CreateTaskRequest['sequence'] {
+  private createDefaultSequence(options?: {
+    agentId?: string | null;
+    message?: string | null;
+  }): CreateTaskRequest['sequence'] {
     const nodeId = randomUUID();
+    const agentId = toTrimmedString(options?.agentId) ?? 'root-agent';
+    const message =
+      toTrimmedString(options?.message) ?? 'Describe the task that should be performed.';
     return {
       tool: {
         id: nodeId,
@@ -2756,10 +2561,10 @@ export class TaskService {
         description: 'Send a message to an agent',
         config: {
           toolId: TOOL_IDS.chat,
-          agentId: 'root-agent',
+          agentId,
           arguments: {
             action: 'send_message',
-            message: 'Describe the task that should be performed.',
+            message,
             create_session_id: '{{workflow.sessionId}}',
           },
           metadata: {
@@ -2853,8 +2658,10 @@ export class TaskService {
       const sourceRecord = sourceTask as Record<string, unknown>;
       const existingSourceChatSessionId = getTaskChatSessionId(sourceTask);
       const canonicalChatSessionId = existingSourceChatSessionId ?? sessionId;
+      const shouldRepairSequence = isPlaceholderChatTaskSequence(sourceTask.sequence);
       const shouldPatch =
         !existingSourceChatSessionId ||
+        shouldRepairSequence ||
         (workspaceId && getTaskWorkspaceId(sourceTask) !== workspaceId) ||
         (requestedByEmail && toTrimmedString(sourceRecord.requestedByEmail) !== requestedByEmail) ||
         (parentTaskId && sourceRecord.parentTaskId !== parentTaskId) ||
@@ -2866,6 +2673,14 @@ export class TaskService {
             {
               ...sourceTask,
               chatSessionId: canonicalChatSessionId,
+              ...(shouldRepairSequence
+                ? {
+                    sequence: this.createDefaultSequence({
+                      agentId,
+                      message: toTrimmedString(params.title) ?? 'Resume this chat session.',
+                    }),
+                  }
+                : {}),
               ...(workspaceId ? { workspaceId } : {}),
               ...(requestedByEmail ? { requestedByEmail } : {}),
               ...(parentTaskId ? { parentTaskId } : {}),
@@ -2906,9 +2721,11 @@ export class TaskService {
 
     if (existing) {
       const existingRecord = existing as Record<string, unknown>;
+      const shouldRepairSequence = isPlaceholderChatTaskSequence(existing.sequence);
       const shouldPatch =
         !getTaskTicketId(existing) ||
         !getTaskTicketNumber(existing) ||
+        shouldRepairSequence ||
         (workspaceId && getTaskWorkspaceId(existing) !== workspaceId) ||
         (requestedByEmail &&
           toTrimmedString((existingRecord as Record<string, unknown>).requestedByEmail) !==
@@ -2922,6 +2739,14 @@ export class TaskService {
         ? await this.assignTaskTicketFields(
             {
               ...existing,
+              ...(shouldRepairSequence
+                ? {
+                    sequence: this.createDefaultSequence({
+                      agentId,
+                      message: toTrimmedString(params.title) ?? 'Resume this chat session.',
+                    }),
+                  }
+                : {}),
               ...(workspaceId ? { workspaceId } : {}),
               ...(requestedByEmail ? { requestedByEmail } : {}),
               ...(parentTaskId ? { parentTaskId } : {}),
@@ -2977,7 +2802,10 @@ export class TaskService {
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds !== undefined ? { blockedByTaskIds } : {}),
       trigger: [],
-      sequence: this.createDefaultSequence(),
+      sequence: this.createDefaultSequence({
+        agentId,
+        message: title ?? 'Resume this chat session.',
+      }),
       createdAt: now,
       updatedAt: now,
       lastRunAt: undefined,
@@ -3044,16 +2872,21 @@ export class TaskService {
       const runtime = (await this.getManagedTaskRuntimeState(canonicalTaskId)) ?? {
         updatedAt: now,
       };
+      const requestedResolution =
+        updateRecord.resolution === undefined
+          ? undefined
+          : toOptionalTaskResolution(updateRecord.resolution);
+      const nextStatus = (requestedResolution
+        ? 'completed'
+        : (updates.status ?? runtime.status ?? existing.status)) as TaskStatus;
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
-        ...(updates.status !== undefined ? { status: updates.status as TaskStatus } : {}),
+        status: nextStatus,
         ...(updates.nextRunAt !== undefined ? { nextRunAt: updates.nextRunAt ?? undefined } : {}),
         ...(updateRecord.priority !== undefined
           ? { priority: toOptionalTaskPriority(updateRecord.priority) }
           : {}),
-        ...(updateRecord.resolution !== undefined
-          ? { resolution: toOptionalTaskResolution(updateRecord.resolution) }
-          : {}),
+        ...(updateRecord.resolution !== undefined ? { resolution: requestedResolution } : {}),
         ...(updateRecord.resolutionNote !== undefined
           ? { resolutionNote: toOptionalResolutionNote(updateRecord.resolutionNote) }
           : {}),
@@ -3063,8 +2896,7 @@ export class TaskService {
         updatedAt: now,
       };
       if (
-        updates.status !== undefined &&
-        updates.status !== 'completed' &&
+        nextStatus !== 'completed' &&
         updateRecord.resolution === undefined
       ) {
         delete nextRuntime.resolution;
@@ -3078,6 +2910,9 @@ export class TaskService {
       }
       if (updateRecord.resolution === null || updateRecord.resolution === '') {
         delete nextRuntime.resolution;
+      }
+      if (!nextRuntime.resolution) {
+        delete nextRuntime.resolutionNote;
       }
       if (updateRecord.resolutionNote === null || updateRecord.resolutionNote === '') {
         delete nextRuntime.resolutionNote;
@@ -3129,20 +2964,22 @@ export class TaskService {
       updateRecord.priority === undefined
         ? toOptionalTaskPriority((existing as Record<string, unknown>).priority)
         : toOptionalTaskPriority(updateRecord.priority);
-    const clearsResolutionForReopen =
-      updates.status !== undefined &&
-      updates.status !== 'completed' &&
-      updateRecord.resolution === undefined;
-    const resolution =
-      clearsResolutionForReopen
+    const requestedResolution =
+      updateRecord.resolution === undefined
         ? undefined
-        : updateRecord.resolution === undefined
-        ? toOptionalTaskResolution((existing as Record<string, unknown>).resolution)
         : toOptionalTaskResolution(updateRecord.resolution);
-    const resolutionNote =
-      clearsResolutionForReopen
-        ? undefined
-        : updateRecord.resolutionNote === undefined
+    const resolvedStatus = (requestedResolution
+      ? 'completed'
+      : (updates.status ?? existing.status)) as TaskStatus;
+    const clearsResolutionForReopen = resolvedStatus !== 'completed';
+    const resolution = clearsResolutionForReopen
+      ? undefined
+      : updateRecord.resolution === undefined
+        ? toOptionalTaskResolution((existing as Record<string, unknown>).resolution)
+        : requestedResolution;
+    const resolutionNote = !resolution
+      ? undefined
+      : updateRecord.resolutionNote === undefined
         ? toOptionalResolutionNote((existing as Record<string, unknown>).resolutionNote)
         : toOptionalResolutionNote(updateRecord.resolutionNote);
 
@@ -3178,7 +3015,7 @@ export class TaskService {
       sequence: updates.sequence
         ? withDefaultTaskExecutionMetadata(updates.sequence)
         : existing.sequence,
-      status: (updates.status ?? existing.status) as TaskStatus,
+      status: resolvedStatus,
       updatedAt: now,
     };
     if (!priority) {
@@ -3395,9 +3232,7 @@ export class TaskService {
     partialRun: Partial<TaskRunDetail> & Pick<TaskRunDetail, 'status'> & { chatSessionId?: string }
   ): Promise<TaskRunDetail> {
     const directBundledTask = this.readBundledTaskForExecution(taskId);
-    const canonicalTaskId = directBundledTask
-      ? taskId
-      : await this.resolveCanonicalTaskId(taskId);
+    const canonicalTaskId = directBundledTask ? taskId : await this.resolveCanonicalTaskId(taskId);
     const task = await this.getTask(canonicalTaskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);

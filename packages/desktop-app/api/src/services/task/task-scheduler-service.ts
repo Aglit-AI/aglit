@@ -2929,13 +2929,22 @@ export class TaskSchedulerService {
         (Number.isFinite(taskNextRunAt) && taskNextRunAt <= startedAt.getTime()));
     const latestRunNodeSessionId = this.getTaskRunNodeSessionId(latestRun);
     const newTaskSessionId = `task-${task.id}-${runId}`;
-    const taskSessionId =
+    const reusableTaskSessionId =
       (shouldPreferLatestRunSession ? latestRunNodeSessionId : null) ??
       (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(persistedTask)) ??
       (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(task)) ??
       (shouldUseFreshRunSession || shouldPreferLatestRunSession
         ? null
-        : this.getTaskRunResumeSessionId(latestRun)) ??
+        : this.getTaskRunResumeSessionId(latestRun));
+    const configuredAgentId = getConfiguredTaskAgentId(task);
+    const isChatTask = task.sequence?.tool?.config?.toolId === TOOL_IDS.chat;
+    const reusableChatSessionExists =
+      !reusableTaskSessionId ||
+      !isChatTask ||
+      !configuredAgentId ||
+      readPersistedChatDispatchEvidence(configuredAgentId, reusableTaskSessionId).sessionPresent;
+    const taskSessionId =
+      (reusableChatSessionExists ? reusableTaskSessionId : null) ??
       (shouldUseFreshRunSession ? runId : newTaskSessionId);
     appendTaskSchedulerDebugLog('task.session.resolve', {
       taskId: task.id,
@@ -2943,8 +2952,9 @@ export class TaskSchedulerService {
       runId,
       sessionId: taskSessionId,
       resumedExisting: taskSessionId !== runId,
+      discardedMissingChatSession:
+        Boolean(reusableTaskSessionId) && !reusableChatSessionExists,
     });
-    const configuredAgentId = getConfiguredTaskAgentId(task);
     const workflowContext: WorkflowContext = {
       taskId: task.id,
       taskName: task.name,

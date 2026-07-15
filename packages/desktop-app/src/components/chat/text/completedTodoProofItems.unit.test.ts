@@ -33,6 +33,8 @@ describe('completedTodoProofItems', () => {
             id: 'proof-1',
             toolName: 'browser',
             displayName: 'Workspace screenshot',
+            framePath:
+              '/session-assets/test-agent/session-1/browsers/window/screenshots/proof.png',
           },
         },
         timestamp: new Date('2026-02-25T16:52:25.000Z'),
@@ -68,6 +70,8 @@ describe('completedTodoProofItems', () => {
         id: 'todo-1',
         content: 'Capture final layout proof',
         proofLabel: 'Workspace screenshot',
+        proofImagePath:
+          '/session-assets/test-agent/session-1/browsers/window/screenshots/proof.png',
       },
     ]);
   });
@@ -76,11 +80,37 @@ describe('completedTodoProofItems', () => {
     expect(
       resolveCompletedTodoProofItemsFromMetadata({
         completedTodoProofItems: [
-          { id: 'todo-1', content: 'Validate rendering', proofLabel: 'Screenshot' },
+          {
+            id: 'todo-1',
+            content: 'Validate rendering',
+            proofLabel: 'Screenshot',
+            proofImagePath:
+              '/session-assets/test-agent/session-1/browsers/window/screenshots/proof.png',
+          },
           { id: ' ', content: 'missing id' },
           { id: 'todo-2', content: ' ' },
         ],
       })
-    ).toEqual([{ id: 'todo-1', content: 'Validate rendering', proofLabel: 'Screenshot' }]);
+    ).toEqual([
+      {
+        id: 'todo-1',
+        content: 'Validate rendering',
+        proofLabel: 'Screenshot',
+        proofImagePath:
+          '/session-assets/test-agent/session-1/browsers/window/screenshots/proof.png',
+      },
+    ]);
+  });
+
+  it('preserves an agent/session-scoped proof asset without rescoping it', () => {
+    const scopedAsset =
+      '/session-assets/my-agent/my-session/desktop/display-1/screenshots/proof.webp';
+    expect(
+      resolveCompletedTodoProofItemsFromMetadata({
+        completedTodoProofItems: [
+          { id: 'todo-1', content: 'Verify production', proofImagePath: scopedAsset },
+        ],
+      })[0]?.proofImagePath
+    ).toBe(scopedAsset);
   });
 });

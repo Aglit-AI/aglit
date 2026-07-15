@@ -6,7 +6,12 @@ export type CompletedTodoProofItem = {
   id: string;
   content: string;
   proofLabel?: string;
+  /** Original scoped proof asset reference. Do not rewrite it while storing message metadata. */
+  proofImagePath?: string;
 };
+
+const readTrimmedString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 
 const resolveToolAction = (tool: ToolExecutionRecord): string => {
   const rawArgs =
@@ -73,7 +78,16 @@ export const resolveCompletedTodoProofItem = (
       : typeof proof?.toolName === 'string' && proof.toolName.trim().length > 0
         ? proof.toolName.trim()
         : undefined;
-  return proofLabel ? { id, content, proofLabel } : { id, content };
+  const proofImagePath =
+    readTrimmedString(proof?.framePath) ??
+    readTrimmedString(proof?.sessionAssetUri) ??
+    readTrimmedString(proof?.screenshotPath);
+  return {
+    id,
+    content,
+    ...(proofLabel ? { proofLabel } : {}),
+    ...(proofImagePath ? { proofImagePath } : {}),
+  };
 };
 
 export const collectCompletedTodoProofItems = (
@@ -118,10 +132,16 @@ export const resolveCompletedTodoProofItemsFromMetadata = (
         typeof record.proofLabel === 'string' && record.proofLabel.trim().length > 0
           ? record.proofLabel.trim()
           : undefined;
+      const proofImagePath = readTrimmedString(record.proofImagePath);
       if (!id || !content) {
         return null;
       }
-      return proofLabel ? { id, content, proofLabel } : { id, content };
+      return {
+        id,
+        content,
+        ...(proofLabel ? { proofLabel } : {}),
+        ...(proofImagePath ? { proofImagePath } : {}),
+      };
     })
     .filter((item): item is CompletedTodoProofItem => item !== null);
 };

@@ -50,6 +50,7 @@ import {
   isOnDemandTaskSummary,
 } from './taskStatus';
 import { sanitizeTaskPresentationText } from './taskPresentation';
+import { resolvePreviewFramePathFromToolExecutions } from './taskProofPreview';
 
 type TaskBoardPanelProps = {
   issuePrefix?: string;
@@ -81,7 +82,7 @@ type TaskBoardColumn = {
 };
 
 const TASK_BOARD_RICH_CONVERSATION_LIMIT = 12;
-const ADD_TASK_COLUMN_IDS = new Set<TaskStatusBucket>(['not-started']);
+const ADD_TASK_COLUMN_IDS = new Set<TaskStatusBucket>(['draft']);
 
 type TaskColumnSortMode = 'updated-desc' | 'updated-asc' | 'title-asc';
 
@@ -380,130 +381,6 @@ const isVisibleToolExecutionRecord = (
   return !(
     metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true
   );
-};
-
-const extractPreviewFramePathFromMeta = (
-  metadata?: Record<string, unknown> | null
-): string | undefined => {
-  if (!metadata) {
-    return undefined;
-  }
-  const afterFrame = asRecord(metadata.afterFrame);
-  const latestFrame = asRecord(metadata.latestFrame);
-  const frame = asRecord(metadata.frame);
-  const visualFrame = asRecord(metadata.visualFrame);
-  return pickNonEmptyString(
-    afterFrame?.path,
-    latestFrame?.path,
-    frame?.path,
-    visualFrame?.path,
-    metadata.latestFramePath,
-    metadata.framePath,
-    metadata.screenshotPath,
-    metadata.thumbnailPath,
-    metadata.sessionAssetUri
-  );
-};
-
-const parseToolExecutionPreviewMetadata = (
-  execution: ToolExecutionRecord
-): {
-  framePath?: string;
-  isRespondToUser: boolean;
-  respondToUserProofExecutionId?: string;
-} => {
-  const executionArgs = asRecord(execution.arguments);
-  const fullToolData = asRecord(execution.fullToolData);
-  const request = asRecord(fullToolData?.request);
-  const requestArguments = asRecord(request?.arguments);
-
-  const toolName = pickNonEmptyString(execution.toolName, request?.toolName);
-  const action = pickNonEmptyString(executionArgs?.action, requestArguments?.action);
-  const hasFinalMessage =
-    typeof executionArgs?.finalMessage === 'string' ||
-    typeof requestArguments?.finalMessage === 'string';
-  const isRespondToUser =
-    toolName === 'p1_system' && (action === 'respond_to_user' || hasFinalMessage);
-
-  const result = asRecord(execution.result);
-  const resultMeta = asRecord(result?._meta);
-  const fullResponse = asRecord(fullToolData?.response);
-  const fullResponseMeta = asRecord(fullResponse?._meta);
-  const metadata = asRecord(execution.metadata);
-  const rawFramePath =
-    extractPreviewFramePathFromMeta(resultMeta) ??
-    extractPreviewFramePathFromMeta(fullResponseMeta) ??
-    extractPreviewFramePathFromMeta(metadata);
-  const framePath = isRenderablePreviewFramePath(rawFramePath) ? rawFramePath : undefined;
-
-  const respondToUserProofExecutionId = isRespondToUser
-    ? pickNonEmptyString(
-        executionArgs?.toolExecutionId,
-        executionArgs?.tool_execution_id,
-        requestArguments?.toolExecutionId,
-        requestArguments?.tool_execution_id
-      )
-    : undefined;
-
-  return {
-    framePath,
-    isRespondToUser,
-    respondToUserProofExecutionId,
-  };
-};
-
-const resolvePreviewFramePathFromToolExecutions = (
-  toolExecutions?: ToolExecutionRecord[]
-): string | undefined => {
-  if (!toolExecutions || toolExecutions.length === 0) {
-    return undefined;
-  }
-
-  let latestFramePath: string | undefined;
-  let latestRespondFramePath: string | undefined;
-  let respondToUserProofExecutionId: string | undefined;
-  const framePathByExecutionId = new Map<string, string>();
-
-  for (
-    let i = toolExecutions.length - 1, scanned = 0;
-    i >= 0 && scanned < TOOL_EXECUTION_PREVIEW_SCAN_LIMIT;
-    i -= 1, scanned += 1
-  ) {
-    const execution = toolExecutions[i];
-    if (!isVisibleToolExecutionRecord(execution)) {
-      continue;
-    }
-
-    const metadata = parseToolExecutionPreviewMetadata(execution);
-    if (metadata.framePath) {
-      if (!latestFramePath) {
-        latestFramePath = metadata.framePath;
-      }
-      framePathByExecutionId.set(execution.id, metadata.framePath);
-    }
-
-    if (!metadata.isRespondToUser) {
-      continue;
-    }
-    if (!latestRespondFramePath && metadata.framePath) {
-      latestRespondFramePath = metadata.framePath;
-    }
-    if (!respondToUserProofExecutionId && metadata.respondToUserProofExecutionId) {
-      respondToUserProofExecutionId = metadata.respondToUserProofExecutionId;
-    }
-    if (latestRespondFramePath && respondToUserProofExecutionId) {
-      break;
-    }
-  }
-
-  if (respondToUserProofExecutionId) {
-    const proofFramePath = framePathByExecutionId.get(respondToUserProofExecutionId);
-    if (proofFramePath) {
-      return proofFramePath;
-    }
-  }
-
-  return latestRespondFramePath ?? latestFramePath;
 };
 
 const resolveLatestVisibleToolReason = (
@@ -863,17 +740,16 @@ const buildColumns = (
 
   for (const summary of sorted) {
     switch (getTaskStatusBucket(summary, { summaries: dependencySummaries, issueKeyBySummaryId })) {
-      case 'not-started':
-      case 'recurring':
+      case 'draft':
         notStarted.push(summary);
         break;
-      case 'blocked':
+      case 'paused':
         blocked.push(summary);
         break;
-      case 'done':
+      case 'completed':
         done.push(summary);
         break;
-      case 'in-progress':
+      case 'active':
       default:
         inProgress.push(summary);
         break;
@@ -900,28 +776,28 @@ const buildColumns = (
 
   return [
     {
-      id: 'not-started',
+      id: 'draft',
       title: 'Backlog',
       icon: <Clock3 className="h-4 w-4" />,
-      items: sortItems(notStarted, 'not-started'),
+      items: sortItems(notStarted, 'draft'),
     },
     {
-      id: 'in-progress',
+      id: 'active',
       title: 'In Progress',
       icon: <Loader2 className="h-4 w-4" />,
-      items: sortItems(inProgress, 'in-progress'),
+      items: sortItems(inProgress, 'active'),
     },
     {
-      id: 'blocked',
+      id: 'paused',
       title: 'Needs attention',
       icon: <AlertCircle className="h-4 w-4" />,
-      items: sortItems(blocked, 'blocked'),
+      items: sortItems(blocked, 'paused'),
     },
     {
-      id: 'done',
+      id: 'completed',
       title: 'Completed',
       icon: <CheckCircle2 className="h-4 w-4" />,
-      items: sortItems(done, 'done'),
+      items: sortItems(done, 'completed'),
     },
   ];
 };
@@ -1009,12 +885,12 @@ export function TaskBoardPanel({
     [columns, visibleColumnIdSet]
   );
   const [activeMobileColumnId, setActiveMobileColumnId] =
-    React.useState<TaskStatusBucket>('in-progress');
+    React.useState<TaskStatusBucket>('active');
   React.useEffect(() => {
     if (visibleColumns.some(column => column.id === activeMobileColumnId)) {
       return;
     }
-    setActiveMobileColumnId(visibleColumns[0]?.id ?? 'in-progress');
+    setActiveMobileColumnId(visibleColumns[0]?.id ?? 'active');
   }, [activeMobileColumnId, visibleColumns]);
 
   React.useEffect(() => {
@@ -1504,9 +1380,9 @@ export function TaskBoardPanel({
                     const displayTitle = getTaskCardTitle(summary, previewParts);
                     const fallbackPreview = getSummaryPreview(summary);
                     const blockedReason =
-                      column.id === 'blocked' ? getBlockedReason(summary) : null;
+                      column.id === 'paused' ? getBlockedReason(summary) : null;
                     const pendingApprovalId =
-                      column.id === 'blocked' ? getPendingApprovalId(summary) : null;
+                      column.id === 'paused' ? getPendingApprovalId(summary) : null;
                     const previewFrameSrc = getPreviewFrameSrc(summary, conversation);
                     const issueKey = issueKeyBySummaryId.get(summary.id) ?? `${issuePrefix}-?`;
                     const blockedByTaskIds = formatTaskReferences(
@@ -1524,7 +1400,7 @@ export function TaskBoardPanel({
                     );
                     const todoProgress = getTaskTodoProgress(summary, conversation);
                     const canRunTask = Boolean(
-                      onRunTask && taskActionId && column.id === 'not-started'
+                      onRunTask && taskActionId && column.id === 'draft'
                     );
                     const isRunningTask = Boolean(taskActionId && runningTaskId === taskActionId);
                     return (

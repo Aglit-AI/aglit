@@ -1652,10 +1652,13 @@ export class TaskTool extends BaseTool {
     const defaultWorkspaceId = getDefaultWorkspaceId(args);
     const strictWorkspaceScope = shouldUseStrictWorkspaceScope(args);
     const fastList = shouldUseFastTaskList(args);
+    // Task status is durable state. The board's hot list path must not inspect every task run or
+    // session timeline: large task stores can otherwise exceed the remote generation proxy
+    // deadline and render the board empty. Detail/run requests hydrate that evidence on demand.
     const tasks = await this.taskService.listTasks({
       ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
       ...(defaultWorkspaceId && !strictWorkspaceScope ? { defaultWorkspaceId } : {}),
-      ...(fastList ? { includeLatestRuns: false, includeFastRunState: true } : {}),
+      ...(fastList ? { includeLatestRuns: false, includeFastRunState: false } : {}),
     });
     const filtered = tasks.filter(task => {
       if (

@@ -217,7 +217,7 @@ describe('getTaskStatusBucket', () => {
     ).toBe('in-progress');
   });
 
-  it('keeps completed task metadata in progress until the agent hands off to the user', () => {
+  it('trusts completed task lifecycle metadata even when preview enrichment is stale', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -234,7 +234,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('in-progress');
+    ).toBe('done');
   });
 
   it('treats completed task metadata as done after the agent responds to the user', () => {

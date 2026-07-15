@@ -15,9 +15,11 @@ if (!(globalThis as any).MessageChannel) {
 }
 
 import 'reflect-metadata';
+import { container } from 'tsyringe';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 import type { PendingApprovalEntry } from './paused-tool-service';
+import { TaskService } from '../task/task-service';
 
 describe('AgentManagementService approval resume handling', () => {
   const originalDisableTaskResumption = process.env.AGLIT_DISABLE_TASK_RESUMPTION;
@@ -76,6 +78,54 @@ describe('AgentManagementService approval resume handling', () => {
         sessionPath: pendingEntry.sessionPath,
         toolName: 'p1_memory',
       })
+    );
+  });
+
+  it('reactivates the linked task when a pending tool approval is resolved', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const taskService = new TaskService(harness.storage as any);
+    const applyLifecycleSpy = jest
+      .spyOn(taskService, 'applyChatSessionTaskLifecycleEvent')
+      .mockResolvedValue(null);
+    const originalResolve = container.resolve.bind(container);
+    jest.spyOn(container, 'resolve').mockImplementation((token: any) => {
+      if (token === TaskService) {
+        return taskService;
+      }
+      return originalResolve(token);
+    });
+    jest.spyOn(service, 'isSessionProviderActive').mockReturnValue(true);
+    jest.spyOn(service, 'logToolExecution').mockResolvedValue(undefined);
+    jest.spyOn(service, 'triggerSessionResume').mockResolvedValue(undefined);
+
+    const pendingEntry: PendingApprovalEntry = {
+      id: 'approval-reactivates-task',
+      agentId: 'root-agent',
+      toolName: 'p1_memory',
+      presentation: {
+        resolvedToolId: 'p1_memory',
+        displayName: 'Memory',
+      },
+      arguments: {
+        action: 'search',
+        query: 'task lifecycle approval',
+      },
+      sessionId: 'task-approval-lifecycle-test',
+      sessionPath: '/tmp/task-approval-lifecycle-test',
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+      message: 'Continue after approval',
+    };
+    service.toolApprovalService.registerPendingApproval(pendingEntry);
+
+    await service.approvePendingTool('root-agent', pendingEntry.id);
+    await new Promise(resolve => setTimeout(resolve, 25));
+
+    expect(applyLifecycleSpy).toHaveBeenCalledWith(
+      pendingEntry.sessionId,
+      'user_message',
+      'Tool approval resolved; task execution is continuing.'
     );
   });
 

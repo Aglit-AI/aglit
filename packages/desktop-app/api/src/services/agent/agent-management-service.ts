@@ -10133,6 +10133,7 @@ export class AgentManagementService {
     // If entry not found but we have fallback info from UI, use that instead
     if (!entry || entry.agentId !== agentId) {
       if (fallbackToolInfo && fallbackToolInfo.toolName && fallbackToolInfo.sessionId) {
+        this.reactivateChatTaskAfterApproval(fallbackToolInfo.sessionId);
         // If an active poller exists, it will handle the execution - don't double execute via fallback
         if (hasExecutionOwnerPollerBeforeConsume) {
           console.log(
@@ -10173,6 +10174,9 @@ export class AgentManagementService {
     void this.maybeResumeDeferredAutoContinue(entry.sessionId);
 
     const { arguments: toolArgs, sessionId, sessionPath } = entry;
+    if (sessionId) {
+      this.reactivateChatTaskAfterApproval(sessionId);
+    }
     const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
     const toolsProviderService = this.requireToolsProviderService();
 
@@ -10660,6 +10664,25 @@ export class AgentManagementService {
     return {
       content: [{ type: 'text' as const, text: 'Tool execution started in background...' }],
     };
+  }
+
+  private reactivateChatTaskAfterApproval(sessionId: string): void {
+    try {
+      void container
+        .resolve(TaskService)
+        .applyChatSessionTaskLifecycleEvent(
+          sessionId,
+          'user_message',
+          'Tool approval resolved; task execution is continuing.'
+        )
+        .catch(error => {
+          console.warn('[AgentManagementService] Failed to reactivate approved task:', error);
+        });
+    } catch (error) {
+      // Some lightweight execution/test containers do not register task storage. Approval and
+      // provider resumption must remain available even when no linked Tasks surface exists.
+      console.warn('[AgentManagementService] Task lifecycle service unavailable after approval:', error);
+    }
   }
 
   /**

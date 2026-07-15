@@ -209,11 +209,11 @@ const getTaskEffectiveStatus = (task: UITask): string => {
   const taskRecord = task as Record<string, unknown>;
   const runStatus = getTaskRunRecords(taskRecord).map(getRecordStatus).find(Boolean);
   return (
+    getRecordStatus(taskRecord) ??
+    readTrimmedString(taskRecord.status) ??
     runStatus ??
     readTrimmedString(taskRecord.latestRunStatus) ??
     readTrimmedString(taskRecord.lastRunStatus) ??
-    getRecordStatus(taskRecord) ??
-    readTrimmedString(taskRecord.status) ??
     task.status ??
     ''
   );
@@ -697,9 +697,9 @@ const getSummaryActivityMs = (summary: P1ChatConversationSummary): number => {
   if (runActivityMs > 0) {
     return runActivityMs;
   }
+  // Metadata edits and lifecycle reconciliation must not move old tasks into the current week.
+  // Real chat/run activity is handled above; definition-only cards belong to their creation week.
   const definitionActivityMs = Math.max(
-    parseSummaryTimeMs(context?.updatedAt),
-    parseSummaryTimeMs(task?.updatedAt),
     parseSummaryTimeMs(context?.createdAt),
     parseSummaryTimeMs(task?.createdAt)
   );
@@ -805,10 +805,10 @@ const formatTaskReviewUpdatedAgo = (timestamp: number | null): string => {
 };
 
 const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
-  { id: 'not-started', label: 'Backlog' },
-  { id: 'in-progress', label: 'In Progress' },
-  { id: 'blocked', label: 'Needs Attention' },
-  { id: 'done', label: 'Done' },
+  { id: 'draft', label: 'Backlog' },
+  { id: 'active', label: 'In Progress' },
+  { id: 'paused', label: 'Needs Attention' },
+  { id: 'completed', label: 'Done' },
 ];
 
 const TASK_SESSION_HISTORY_LIMIT = INITIAL_SESSION_HISTORY_PAGE_SIZE;
@@ -869,8 +869,7 @@ const NEW_TASK_FREQUENCY_OPTIONS: Array<{ id: NewTaskFrequency; label: string }>
   { id: 'custom', label: 'Custom cron' },
 ];
 
-const getDefaultNewTaskCategoriesText = (columnId?: TaskStatusBucket | null): string =>
-  columnId === 'recurring' ? 'on-demand' : '';
+const getDefaultNewTaskCategoriesText = (_columnId?: TaskStatusBucket | null): string => '';
 
 const getNewTaskColumnLabel = (columnId?: TaskStatusBucket | null): string =>
   TASK_STATUS_COLUMN_OPTIONS.find(option => option.id === columnId)?.label ?? 'Backlog';
@@ -1971,7 +1970,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const [notificationPreferences, setNotificationPreferences] =
     React.useState<PushNotificationPreferences>(DEFAULT_PUSH_NOTIFICATION_PREFERENCES);
   const [newTaskDefaultColumnId, setNewTaskDefaultColumnId] =
-    React.useState<TaskStatusBucket>('not-started');
+    React.useState<TaskStatusBucket>('draft');
   const [creatingTask, setCreatingTask] = React.useState(false);
   const [runningTaskId, setRunningTaskId] = React.useState<string | null>(null);
   const createTaskMutation = useCreateTask();
@@ -2240,8 +2239,6 @@ export const TasksPage = React.memo(function TasksPage() {
     const endedEntries = Object.keys(state.endedSessions).map(sessionId => `ended:${sessionId}`);
     return [...activeEntries, ...endedEntries].sort().join('|');
   });
-  const streamingActiveSessions = useSessionStreamingStore(state => state.activeSessions);
-  const streamingEndedSessions = useSessionStreamingStore(state => state.endedSessions);
   const taskSessionHistoryLoadKeyRef = React.useRef<string | null>(null);
   const taskLoadingScopeKey = React.useMemo(() => {
     const workspaceKey = selectedWorkspaceTaskScopeId?.trim() || 'default-workspace';
@@ -2329,80 +2326,6 @@ export const TasksPage = React.memo(function TasksPage() {
       ),
     [taskDefinitionSummaries]
   );
-  const liveActiveSessionSummaries = React.useMemo<P1ChatConversationSummary[]>(() => {
-    if (!shouldLoadTasks) {
-      return [];
-    }
-    const workspaceId = selectedWorkspaceTaskScopeId?.trim();
-    return Object.entries(streamingActiveSessions).flatMap(([sessionId, entry]) => {
-      const normalizedSessionId = sessionId.trim();
-      if (!normalizedSessionId || streamingEndedSessions[normalizedSessionId]) {
-        return [];
-      }
-      const status = entry.status ?? 'active';
-      if (status === 'stopped' || status === 'ended') {
-        return [];
-      }
-      const entryAgentId = entry.agentId?.trim() || taskAgentId || '';
-      if (taskAgentId && entryAgentId && entryAgentId !== taskAgentId) {
-        return [];
-      }
-      const hasActiveSignal =
-        status === 'active' ||
-        entry.isStreaming === true ||
-        entry.hasPendingApproval === true ||
-        entry.awaitingUserMessage === true ||
-        entry.pausedAction != null;
-      if (!hasActiveSignal) {
-        return [];
-      }
-      const activityMs =
-        entry.lastActivity ?? entry.streamingUpdatedAt ?? entry.startedAt ?? Date.now();
-      const preview =
-        typeof entry.streamingOutput === 'string' && entry.streamingOutput.trim()
-          ? entry.streamingOutput.trim()
-          : undefined;
-      const recentPreviewFramePath =
-        typeof entry.recentPreviewFramePath === 'string' && entry.recentPreviewFramePath.trim()
-          ? entry.recentPreviewFramePath.trim()
-          : typeof entry.previewFramePath === 'string' && entry.previewFramePath.trim()
-            ? entry.previewFramePath.trim()
-            : typeof entry.screenshotPath === 'string' && entry.screenshotPath.trim()
-              ? entry.screenshotPath.trim()
-              : undefined;
-      const summary: P1ChatConversationSummary = {
-        id: normalizedSessionId,
-        agentId: entryAgentId || taskAgentId || 'root-agent',
-        agentName: entry.agentName || primaryAgentName,
-        title: entry.title || 'Active session',
-        lastActivity: new Date(activityMs).toISOString(),
-        messageCount: 0,
-        toolExecutionCount: 0,
-        hasErrors: false,
-        hasPendingApproval: entry.hasPendingApproval === true,
-        ...(preview ? { preview } : {}),
-        status:
-          entry.hasPendingApproval === true || entry.awaitingUserMessage === true
-            ? 'paused'
-            : 'active',
-        sessionContext: {
-          ...(workspaceId ? { workspaceId } : {}),
-          chatSessionId: normalizedSessionId,
-          status: 'active',
-          ...(preview ? { recentPreviewLatestMessage: preview } : {}),
-          ...(recentPreviewFramePath ? { recentPreviewFramePath } : {}),
-        } as P1ChatConversationSummary['sessionContext'] & Record<string, unknown>,
-      };
-      return [summary];
-    });
-  }, [
-    primaryAgentName,
-    selectedWorkspaceTaskScopeId,
-    shouldLoadTasks,
-    streamingActiveSessions,
-    streamingEndedSessions,
-    taskAgentId,
-  ]);
   const workspaceSessionSummaries = React.useMemo(
     () =>
       taskSummaries.filter(summary => {
@@ -2426,8 +2349,6 @@ export const TasksPage = React.memo(function TasksPage() {
     [workspaceSessionSummaries]
   );
   const combinedTaskSummaries = React.useMemo(() => {
-    const taskIdsWithDefinitions = new Set(taskDefinitionSummaries.map(summary => summary.id));
-    const consumedSessionIds = new Set<string>();
     const mergedTaskDefinitionSummaries = taskDefinitionSummaries.map(taskSummary => {
       const chatSessionId = getSummaryChatSessionId(taskSummary);
       const matchingSession =
@@ -2436,36 +2357,13 @@ export const TasksPage = React.memo(function TasksPage() {
       if (!matchingSession) {
         return taskSummary;
       }
-      consumedSessionIds.add(matchingSession.id);
       return mergeTaskDefinitionWithSessionSummary(taskSummary, matchingSession);
     });
-    const sessionSummaries = workspaceSessionSummaries.filter(summary => {
-      if (consumedSessionIds.has(summary.id)) {
-        return false;
-      }
-      const taskId = getSummaryTaskId(summary);
-      return !taskId || !taskIdsWithDefinitions.has(taskId);
-    });
-    const existingSessionIds = new Set<string>();
-    for (const summary of [...mergedTaskDefinitionSummaries, ...sessionSummaries]) {
-      existingSessionIds.add(summary.id);
-      const chatSessionId = getSummaryChatSessionId(summary);
-      if (chatSessionId) {
-        existingSessionIds.add(chatSessionId);
-      }
-    }
-    const liveSessionSummaries = liveActiveSessionSummaries.filter(
-      summary => !existingSessionIds.has(summary.id)
-    );
-    return [...mergedTaskDefinitionSummaries, ...sessionSummaries, ...liveSessionSummaries].sort(
-      compareSummariesByActivityDesc
-    );
+    return mergedTaskDefinitionSummaries.sort(compareSummariesByActivityDesc);
   }, [
-    liveActiveSessionSummaries,
     sessionSummaryById,
     sessionSummaryByTaskId,
     taskDefinitionSummaries,
-    workspaceSessionSummaries,
   ]);
   const issueKeyBySummaryId = React.useMemo(
     () => buildTaskIssueKeyMap(combinedTaskSummaries, taskIssuePrefix),
@@ -2559,7 +2457,7 @@ export const TasksPage = React.memo(function TasksPage() {
   }, [replaceRemoteRoute, setCurrentView]);
 
   const handleNewTask = React.useCallback((columnId?: TaskStatusBucket) => {
-    setNewTaskDefaultColumnId(columnId ?? 'not-started');
+    setNewTaskDefaultColumnId(columnId ?? 'draft');
     setNewTaskDialogOpen(true);
   }, []);
   const handleTasksChanged = React.useCallback(async () => {
@@ -2589,18 +2487,7 @@ export const TasksPage = React.memo(function TasksPage() {
     const rangeEndMs = addWeeks(new Date(selectedWeekStartMs), 1).getTime();
     const rangeSummaries = combinedTaskSummaries.filter(summary => {
       const activityMs = getSummaryActivityMs(summary);
-      if (activityMs >= selectedWeekStartMs && activityMs < rangeEndMs) {
-        return true;
-      }
-      return (
-        selectedWeekStartMs === currentWeekStartMs &&
-        activityMs > 0 &&
-        activityMs < selectedWeekStartMs &&
-        isUnfinishedTaskSummary(summary, {
-          summaries: combinedTaskSummaries,
-          issueKeyBySummaryId,
-        })
-      );
+      return activityMs >= selectedWeekStartMs && activityMs < rangeEndMs;
     });
     const activeTaskInventoryForReview = rangeSummaries
       .filter(summary =>
@@ -2627,9 +2514,9 @@ export const TasksPage = React.memo(function TasksPage() {
         counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
         return { summary, bucket };
       });
-      const active = rows.filter(row => row.bucket !== 'done');
-      const blocked = rows.filter(row => row.bucket === 'blocked');
-      const done = rows.filter(row => row.bucket === 'done');
+      const active = rows.filter(row => row.bucket !== 'completed');
+      const blocked = rows.filter(row => row.bucket === 'paused');
+      const done = rows.filter(row => row.bucket === 'completed');
       const status = `${active.length} active, ${blocked.length} blocked, and ${done.length} completed across ${rows.length} tasks in ${formatWeekRange(selectedWeekStartMs)}.`;
       const markdown = [
         `Status: ${status}`,
@@ -2730,7 +2617,6 @@ export const TasksPage = React.memo(function TasksPage() {
     }
   }, [
     combinedTaskSummaries,
-    currentWeekStartMs,
     handleTasksChanged,
     issueKeyBySummaryId,
     refreshingTaskSummary,
@@ -2896,30 +2782,15 @@ export const TasksPage = React.memo(function TasksPage() {
     () => addWeeks(new Date(selectedWeekStartMs), 1).getTime(),
     [selectedWeekStartMs]
   );
-  const selectedWeekIsCurrent = selectedWeekStartMs === currentWeekStartMs;
   const selectedWeekTaskSummaries = React.useMemo(
     () =>
       filteredTaskSummaries.filter(summary => {
         const activityMs = getSummaryActivityMs(summary);
-        if (activityMs >= selectedWeekStartMs && activityMs < selectedWeekEndMs) {
-          return true;
-        }
-        return (
-          selectedWeekIsCurrent &&
-          activityMs > 0 &&
-          activityMs < selectedWeekStartMs &&
-          isUnfinishedTaskSummary(summary, {
-            summaries: combinedTaskSummaries,
-            issueKeyBySummaryId,
-          })
-        );
+        return activityMs >= selectedWeekStartMs && activityMs < selectedWeekEndMs;
       }),
     [
-      combinedTaskSummaries,
       filteredTaskSummaries,
-      issueKeyBySummaryId,
       selectedWeekEndMs,
-      selectedWeekIsCurrent,
       selectedWeekStartMs,
     ]
   );
@@ -2983,15 +2854,15 @@ export const TasksPage = React.memo(function TasksPage() {
       visible: statusFilteredTaskSummaries.length,
       counts,
       active: rows
-        .filter(row => row.bucket !== 'done')
+        .filter(row => row.bucket !== 'completed')
         .sort((a, b) => b.item.activityMs - a.item.activityMs)
         .map(row => row.item),
       needsReview: rows
-        .filter(row => row.bucket === 'blocked')
+        .filter(row => row.bucket === 'paused')
         .sort((a, b) => b.item.activityMs - a.item.activityMs)
         .map(row => row.item),
       completed: rows
-        .filter(row => row.bucket === 'done')
+        .filter(row => row.bucket === 'completed')
         .sort((a, b) => b.item.activityMs - a.item.activityMs)
         .slice(0, 5)
         .map(row => row.item),
@@ -3233,7 +3104,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 hoc work.
               </p>
             </div>
-            <div className="aglit-tasks-actions flex min-w-0 flex-wrap items-center gap-2">
+            <div className="aglit-tasks-actions flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => handleSelectWeek(previousTaskWeekStart)}
@@ -3325,7 +3196,7 @@ export const TasksPage = React.memo(function TasksPage() {
               <button
                 type="button"
                 onClick={() => setNotificationPreferencesOpen(true)}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:w-10"
+                className="inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:w-10"
                 aria-label="Notification settings"
                 title="Notification settings"
               >

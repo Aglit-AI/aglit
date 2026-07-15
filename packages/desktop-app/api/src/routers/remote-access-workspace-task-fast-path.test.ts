@@ -27,6 +27,13 @@ if (typeof globalThis.MessageChannel === 'undefined' && workerThreads.MessageCha
 }
 
 const mockTaskService = {
+  createTask: jest.fn(async (payload: any) => ({
+    id: 'task-created',
+    ticketId: 'AGLE-900',
+    createdAt: '2026-07-14T17:00:00.000Z',
+    updatedAt: '2026-07-14T17:00:00.000Z',
+    ...payload,
+  })),
   getTaskForExecution: jest.fn(async (taskId: string, workspaceId?: string) => ({
     id: taskId,
     name: 'SOTA Basic Eval',
@@ -79,6 +86,10 @@ const mockTaskSchedulerService = {
   })),
 };
 
+const mockAgentManagementService = {
+  sendTaskCreatedPushNotification: jest.fn(async () => undefined),
+};
+
 jest.mock('../middleware/remote-api-access-security-middleware.js', () => ({
   remoteAccessSecurity: jest.fn(),
 }));
@@ -119,6 +130,9 @@ jest.mock('tsyringe', () => ({
       if (token?.name === 'TaskSchedulerService' || token === 'TaskSchedulerService') {
         return mockTaskSchedulerService;
       }
+      if (token?.name === 'AgentManagementService' || token === 'AgentManagementService') {
+        return mockAgentManagementService;
+      }
       return {};
     }),
     isRegistered: jest.fn(() => false),
@@ -137,6 +151,60 @@ import { __testOnly__ } from './remote-access-workspace-task-fast-path';
 describe('remote-access-workspace-task-fast-path', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('persists authenticated origin scope and notifies the exact creating session', async () => {
+    const payload = {
+      jsonrpc: '2.0',
+      id: 'tool:create',
+      params: {
+        name: 'p1_task',
+        arguments: {
+          action: 'create',
+          name: 'Verify rich notification routing',
+          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+          requestedByEmail: 'Allen@aglit.ai',
+          allowedNotificationRecipientEmails: ['Allen@aglit.ai'],
+          status: 'active',
+        },
+      },
+    };
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as any;
+
+    const handled = await __testOnly__.tryHandleDirectWorkspaceTaskToolExecution(
+      payload as any,
+      '5c380cb04542b8c3a1d56ae108cd7c7d',
+      response,
+      { agentId: 'aglit-agle-agent', sessionId: 'creating-session' }
+    );
+
+    expect(handled).toBe(true);
+    expect(mockTaskService.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+        chatSessionId: 'creating-session',
+        requestedByEmail: 'allen@aglit.ai',
+        allowedNotificationRecipientEmails: ['allen@aglit.ai'],
+        sequence: expect.objectContaining({
+          tool: expect.objectContaining({
+            config: expect.objectContaining({ agentId: 'aglit-agle-agent' }),
+          }),
+        }),
+      })
+    );
+    expect(mockAgentManagementService.sendTaskCreatedPushNotification).toHaveBeenCalledWith(
+      'aglit-agle-agent',
+      'Agle',
+      'task-created',
+      'Verify rich notification routing',
+      expect.objectContaining({
+        workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+        sessionId: 'creating-session',
+      })
+    );
   });
 
   it('returns a direct JSON-RPC success payload for workspace task runs', async () => {
@@ -207,7 +275,7 @@ describe('remote-access-workspace-task-fast-path', () => {
     );
   });
 
-  it('attaches latest task run state to task list output', async () => {
+  it('returns durable task state without hydrating runs on the list hot path', async () => {
     mockTaskService.listTasks.mockResolvedValueOnce([
       {
         id: 'xai-sample-benchmark-on-demand',
@@ -218,19 +286,6 @@ describe('remote-access-workspace-task-fast-path', () => {
         sequence: {},
       },
     ]);
-    mockTaskService.getTaskRunList.mockResolvedValueOnce({
-      success: true,
-      taskId: 'xai-sample-benchmark-on-demand',
-      runs: [
-        {
-          id: 'run-1',
-          taskId: 'xai-sample-benchmark-on-demand',
-          status: 'running',
-          startedAt: '2026-06-24T09:58:04.016Z',
-        } as any,
-      ],
-    });
-
     const payload = {
       jsonrpc: '2.0',
       id: 'tool:list',
@@ -259,8 +314,9 @@ describe('remote-access-workspace-task-fast-path', () => {
     expect(mockTaskService.listTasks).toHaveBeenCalledWith({
       workspaceId: '46fb942c6f30c888a746928b04a33b7a',
       includeLatestRuns: false,
-      includeFastRunState: true,
+      includeFastRunState: false,
     });
+    expect(mockTaskService.getTaskRunList).not.toHaveBeenCalled();
     expect(response.status).toHaveBeenCalledWith(200);
     expect(response.json).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -271,11 +327,6 @@ describe('remote-access-workspace-task-fast-path', () => {
                 expect.objectContaining({
                   id: 'xai-sample-benchmark-on-demand',
                   status: 'draft',
-                  latestRunStatus: 'running',
-                  latestTaskRun: expect.objectContaining({
-                    id: 'run-1',
-                    status: 'running',
-                  }),
                 }),
               ],
             }),

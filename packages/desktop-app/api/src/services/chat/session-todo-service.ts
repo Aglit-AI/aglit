@@ -60,8 +60,12 @@ export interface TodoCompletionCheck {
 export class SessionTodoService {
   constructor(@inject('SessionManager') private sessionManager: SessionManager) {}
 
+  getSessionPath(agentId: string, sessionId: string): string {
+    return this.sessionManager.getSessionPath(agentId, sessionId);
+  }
+
   private getTodoPath(agentId: string, sessionId: string): string {
-    const sessionPath = this.sessionManager.getSessionPath(agentId, sessionId);
+    const sessionPath = this.getSessionPath(agentId, sessionId);
     return path.join(sessionPath, TODO_FILENAME);
   }
 
