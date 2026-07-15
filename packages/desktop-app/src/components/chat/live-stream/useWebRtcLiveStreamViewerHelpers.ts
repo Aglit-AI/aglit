@@ -1,5 +1,6 @@
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
+import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 
 export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
 
@@ -29,8 +30,8 @@ export type UseWebRtcLiveStreamViewerOptions = {
   webRtcClientActive: boolean;
   webRtcConnected: boolean;
   webRtcConnectedRef: React.MutableRefObject<boolean>;
-  webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
-  webRtcInputVolatileChannelRef: React.MutableRefObject<RTCDataChannel | null>;
+  webRtcInputReliableChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
+  webRtcInputVolatileChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
   webRtcInstanceTokenRef: React.MutableRefObject<number>;
   webRtcPeerRef: React.MutableRefObject<RTCPeerConnection | null>;
   webRtcPollTimerRef: React.MutableRefObject<number | null>;
@@ -85,6 +86,40 @@ export const getWebRtcViewerStopDelay = (reason: string): number => {
   }
 };
 
+export const shouldRunWebRtcViewerReconnect = ({
+  visibilityState,
+}: {
+  visibilityState: DocumentVisibilityState | undefined;
+}): boolean => visibilityState !== 'hidden';
+
+export const shouldReconnectWebRtcAfterMediaStall = ({
+  connectionState,
+  mediaTrackReadyState,
+}: {
+  connectionState: RTCPeerConnectionState | null | undefined;
+  mediaTrackReadyState: MediaStreamTrackState | null | undefined;
+}): boolean => connectionState !== 'connected' || mediaTrackReadyState !== 'live';
+
+export const shouldUseCloudflareRealtimeDesktopFanout = ({
+  captureSpeakerAudio,
+  deviceId,
+  streamId,
+  streamType,
+  viewerMicrophoneEnabled,
+  workspaceId,
+}: {
+  captureSpeakerAudio: boolean;
+  deviceId?: string | null;
+  streamId?: string | null;
+  streamType: VisualStreamType;
+  viewerMicrophoneEnabled: boolean;
+  workspaceId?: string | null;
+}): boolean =>
+  Boolean(deviceId?.trim() && workspaceId?.trim() && streamId?.trim()) &&
+  streamType === 'desktop' &&
+  !captureSpeakerAudio &&
+  !viewerMicrophoneEnabled;
+
 export const buildWebRtcViewerTargetKey = ({
   browserInteractionWindowId,
   browserTabId,
@@ -119,6 +154,7 @@ export const buildWebRtcViewerTargetKey = ({
   // tear down an in-flight viewer for the same stream.
   void browserInteractionWindowId;
   void browserTabId;
+  void speakerAudioEnabled;
   void windowId;
   return [
     deviceId ?? '',
@@ -126,7 +162,6 @@ export const buildWebRtcViewerTargetKey = ({
     streamId,
     streamType,
     desktopDisplayId != null ? String(desktopDisplayId) : '',
-    speakerAudioEnabled ? 'speaker:on' : 'speaker:off',
     viewerMicrophoneEnabled ? 'viewer-mic:on' : 'viewer-mic:off',
   ].join('::');
 };

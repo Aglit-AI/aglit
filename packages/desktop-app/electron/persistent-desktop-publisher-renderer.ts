@@ -4,6 +4,7 @@ import {
   replacePersistentCloudflareRealtimeCapture,
   stopPersistentCloudflareRealtimePublisher,
 } from '../src/components/chat/live-stream/persistentCloudflareRealtimePublisher';
+import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from '../src/components/chat/live-stream/cloudflareRealtimeProtocol';
 import type { PersistentDesktopPublisherBridge } from './persistent-desktop-publisher-contract';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 
@@ -21,11 +22,14 @@ let publisherSessionId: string | null = null;
 let operationTail = Promise.resolve();
 const orchestrationScopes = new Map<string, PersistentDesktopPublisherOrchestration>();
 const attachedViewers = new Set<string>();
+const CAPTURE_START_TIMEOUT_MS = 15_000;
 
 const publisherSourceKey = (value: PersistentDesktopPublisherOrchestration): string =>
-  [value.deviceId, value.workspaceId, value.agentId, value.streamId].join('\u001f');
+  [value.deviceId, value.streamId].join('\u001f');
 const orchestrationScopeKey = (value: PersistentDesktopPublisherOrchestration): string =>
-  [value.deviceId, value.workspaceId, value.sessionId, value.agentId, value.streamId].join('\u001f');
+  [value.deviceId, value.workspaceId, value.sessionId, value.agentId, value.streamId].join(
+    '\u001f'
+  );
 const captureKey = (value: PersistentDesktopPublisherOrchestration): string =>
   [value.streamId, value.streamType, value.displayId, value.appId, value.windowId].join('\u001f');
 
@@ -81,10 +85,32 @@ const startHeartbeat = (
 
 const captureTarget = async (request: PersistentDesktopPublisherOrchestration) => {
   await window.persistentDesktopPublisher.prepareCapture(request);
-  return navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+  const capturePromise = navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+  let timeoutId: number | null = null;
+  try {
+    return await Promise.race([
+      capturePromise,
+      new Promise<never>((_, reject) => {
+        timeoutId = window.setTimeout(
+          () => reject(new Error('Persistent desktop capture timed out before publishing')),
+          CAPTURE_START_TIMEOUT_MS
+        );
+      }),
+    ]);
+  } catch (error) {
+    // A browser capture request can settle after our retry timeout. Stop that
+    // late stream so an abandoned attempt cannot keep capture resources alive.
+    void capturePromise
+      .then(lateCapture => lateCapture.getTracks().forEach(track => track.stop()))
+      .catch(() => undefined);
+    throw error;
+  } finally {
+    if (timeoutId != null) window.clearTimeout(timeoutId);
+  }
 };
 
 const pollOrchestration = async () => {
+  if (!CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) return;
   if (orchestrationScopes.size === 0) return;
   try {
     for (const request of orchestrationScopes.values()) {
@@ -115,12 +141,17 @@ const pollOrchestration = async () => {
   } catch (error) {
     console.warn('[PersistentDesktopPublisher] orchestration poll failed', error);
   } finally {
-    pollTimer = window.setTimeout(pollOrchestration, 1_000);
+    if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
+      pollTimer = window.setTimeout(pollOrchestration, 1_000);
+    }
   }
 };
 
 const applyOrchestration = async (request: PersistentDesktopPublisherOrchestration) => {
-  if (active && publisherSourceKey(active) === publisherSourceKey(request)) {
+  // A matching scope is reusable only after the publisher actually registered.
+  // Failed or hung bootstrap attempts set `active` before publishing; treating
+  // that state as live permanently wedged every same-scope retry.
+  if (active && publisherSessionId && publisherSourceKey(active) === publisherSourceKey(request)) {
     orchestrationScopes.set(orchestrationScopeKey(request), request);
     if (captureKey(active) !== captureKey(request)) {
       const nextCapture = await captureTarget(request);
@@ -134,6 +165,11 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
       });
     }
     active = request;
+    window.persistentDesktopPublisher.reportStatus({
+      state: 'ready',
+      publisherSessionId,
+      sessionId: request.sessionId,
+    });
     logPublisherEvent('orchestration-scope-updated', {
       sessionId: request.sessionId,
       sourceScopes: orchestrationScopes.size,
@@ -168,15 +204,22 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
     managedDeviceTransport: requestPayload =>
       window.persistentDesktopPublisher.invokeManagedDevice(requestPayload),
     onInput: packet => window.persistentDesktopPublisher.dispatchInput(request, packet),
+    onDisconnectDiagnostic: diagnostic => {
+      logPublisherEvent('disconnect-diagnostic', {
+        ...publisherScopeDetails(request),
+        reason: diagnostic.reason,
+        reconnectAttempt: diagnostic.reconnectAttempt,
+      });
+      window.persistentDesktopPublisher.reportStatus({
+        state: 'reconnecting',
+        sessionId: request.sessionId,
+        disconnectDiagnostic: diagnostic,
+      });
+    },
     onStateChange: state => {
       logPublisherEvent('publisher-state', { ...publisherScopeDetails(request), state });
       window.persistentDesktopPublisher.reportStatus({
-        state:
-          state === 'connected'
-            ? 'ready'
-            : state === 'reconnecting'
-              ? 'reconnecting'
-              : 'publishing',
+        state: state === 'reconnecting' ? 'reconnecting' : 'publishing',
         sessionId: request.sessionId,
       });
     },
@@ -206,5 +249,23 @@ window.persistentDesktopPublisher.onOrchestrate(request => {
         message: error instanceof Error ? error.message : String(error),
       })
     );
+});
+window.persistentDesktopPublisher.onSuspend(() => {
+  operationTail = operationTail
+    .catch(() => undefined)
+    .then(async () => {
+      if (pollTimer != null) {
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      stopHeartbeat('managed-promotion');
+      await stopPersistentCloudflareRealtimePublisher();
+      capture?.getTracks().forEach(track => track.stop());
+      capture = null;
+      active = null;
+      orchestrationScopes.clear();
+      attachedViewers.clear();
+      window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
+    });
 });
 window.persistentDesktopPublisher.reportStatus({ state: 'booted' });

@@ -130,12 +130,26 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     await this.prewarmForDirectInput('click');
     try {
       if (holdMs <= 0) {
-        await this.dispatchNativeInput({
-          type: 'click',
+        const command = {
+          type: 'click' as const,
           x: Math.round(x),
           y: Math.round(y),
-          clickType: clickType === 'double' ? 'double' : clickType === 'right' ? 'right' : 'left',
-        });
+          clickType:
+            clickType === 'double' ? ('double' as const) : clickType === 'right' ? ('right' as const) : ('left' as const),
+        };
+        try {
+          // A coordinate click is an explicit pointer action. Prefer real mouse down/up events;
+          // AXPress can report success while activating the wrong shadow-DOM ancestor.
+          await this.dispatchNativeInput({ ...command, forceHid: true });
+        } catch (hidError) {
+          // Some managed macOS hosts reject HID injection even though their signed helper still
+          // has Accessibility access. Preserve the established AX/CGEvent fallback there.
+          console.warn(
+            `⚠️ [MacOSDesktopAutomation] HID click failed at ${x},${y}; falling back:`,
+            hidError instanceof Error ? hidError.message : hidError
+          );
+          await this.dispatchNativeInput(command);
+        }
         return;
       }
       await this.runJxaMouseClick(x, y, clickType, holdMs);

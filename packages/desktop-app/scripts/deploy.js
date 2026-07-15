@@ -3692,7 +3692,10 @@ function buildManagedMacBundleArtifacts({
   } else {
     runManagedNxWorkspaceBuilds({ files: changedFiles, env });
   }
-  const managedMacSigning = ensureManagedMacSigningPrivateKeyReady();
+  const skipManagedHelperCodesign = process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN === '1';
+  const managedMacSigning = skipManagedHelperCodesign
+    ? { keychainPath: '' }
+    : ensureManagedMacSigningPrivateKeyReady();
 
   const helperBuildEnv = {
     ...env,
@@ -3703,8 +3706,10 @@ function buildManagedMacBundleArtifacts({
     CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
     CSC_KEYCHAIN: managedMacSigning.keychainPath || process.env.CSC_KEYCHAIN,
   };
-  if (process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN !== '1') {
+  if (!skipManagedHelperCodesign) {
     delete helperBuildEnv.SKIP_CODE_SIGNING;
+  } else {
+    helperBuildEnv.SKIP_CODE_SIGNING = '1';
   }
   delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
   if (reuseManagedFastPathArtifacts) {
@@ -4384,7 +4389,10 @@ function buildManagedFastPathArtifacts({
   log(
     'Building screen capture helper for managed fast path so native helper bundles survive clean:dist and TCC identities stay current.'
   );
-  const managedMacSigning = ensureManagedMacSigningPrivateKeyReady();
+  const skipManagedHelperCodesign = process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN === '1';
+  const managedMacSigning = skipManagedHelperCodesign
+    ? { keychainPath: '' }
+    : ensureManagedMacSigningPrivateKeyReady();
   const helperBuildEnv = {
     ...env,
     CSC_NAME: process.env.CSC_NAME,
@@ -4394,8 +4402,10 @@ function buildManagedFastPathArtifacts({
     CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
     CSC_KEYCHAIN: managedMacSigning.keychainPath || process.env.CSC_KEYCHAIN,
   };
-  if (process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN !== '1') {
+  if (!skipManagedHelperCodesign) {
     delete helperBuildEnv.SKIP_CODE_SIGNING;
+  } else {
+    helperBuildEnv.SKIP_CODE_SIGNING = '1';
   }
   delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
   run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
@@ -7371,6 +7381,16 @@ function ensureNoPhysicalMacInstallForManagedRollout({ sourceApps = [] } = {}) {
     return;
   }
 
+  const tartGuestAgentPaths = [
+    '/opt/homebrew/bin/tart-guest-agent',
+    '/usr/local/bin/tart-guest-agent',
+  ];
+  if (tartGuestAgentPaths.some(agentPath => fs.existsSync(agentPath))) {
+    log(
+      'Skipping physical Mac host app cleanup because the Tart guest agent is installed in this guest.'
+    );
+    return;
+  }
   const tartGuestProbe = spawnSync('pgrep', ['-f', '[t]art-guest-agent'], { stdio: 'ignore' });
   if (tartGuestProbe.status === 0) {
     log(

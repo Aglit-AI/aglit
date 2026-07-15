@@ -74,6 +74,7 @@ import {
   getVerifiedRemoteWorkerEmail,
 } from './routers/remote-worker-api-gate';
 import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator';
+import { isViteDevRuntimeAssetPath } from './utils/vite-dev-proxy-paths';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
 import { getDesktopBuildInfo } from './build-info';
@@ -2261,6 +2262,53 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
   };
+  // Encrypted notification image blobs fetched by mobile notification extensions.
+  // The canonical remote route is registered immediately after the consolidated
+  // worker-identity gate below, before any interactive-session middleware. The
+  // opaque token still authorizes only this exact per-device encrypted blob.
+  const encryptedNotificationAssetHandler = async (req: any, res: any) => {
+    try {
+      const assetIdRaw = typeof req.params?.assetId === 'string' ? req.params.assetId : '';
+      const tokenRaw = req.query?.token;
+      const token =
+        typeof tokenRaw === 'string'
+          ? tokenRaw
+          : Array.isArray(tokenRaw)
+            ? tokenRaw.find(value => typeof value === 'string')
+            : null;
+      const assetId = assetIdRaw.trim();
+      const tokenValue = (token ?? '').trim();
+      if (!assetId || !tokenValue) {
+        return res.status(400).json({
+          error: 'bad_request',
+          message: 'assetId and token are required',
+        });
+      }
+      const pushNotificationService = container.resolve(PushNotificationService);
+      const encryptedAsset = pushNotificationService.getEncryptedNotificationAsset(
+        assetId,
+        tokenValue
+      );
+      if (!encryptedAsset) {
+        return res.status(404).json({
+          error: 'not_found',
+          message: 'Encrypted notification asset not found',
+        });
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('X-Aglit-Encrypted-Blob', '1');
+      return res.status(200).json(encryptedAsset);
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to serve encrypted notification asset:', error);
+      return res.status(500).json({
+        error: 'server_error',
+        message:
+          error instanceof Error ? error.message : 'Failed to serve encrypted notification asset',
+      });
+    }
+  };
+
   app.use('/chats', requireLoopbackHost, loopbackChatsRouter);
   app.use('/chats', requireLoopbackHost, proxyLoopbackChatsRoute);
   app.use('/workspaces', workspaceRouter);
@@ -2268,6 +2316,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // route. Route-local gates are insufficient because Express resolves earlier
   // workspace/runtime mounts first.
   app.use(REMOTE_ACCESS_API_PREFIX, requireRemoteWorkerIdentity);
+  app.get(
+    `${REMOTE_ACCESS_API_PREFIX}/notification-assets/:assetId`,
+    encryptedNotificationAssetHandler
+  );
   app.use(`${REMOTE_ACCESS_API_PREFIX}/workspaces`, workspaceRouter);
   app.get(
     `${REMOTE_ACCESS_API_PREFIX}/snapshots/:deviceId/:workspaceId/:kind`,
@@ -2805,14 +2857,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       const shouldProxyToVite = (path: string): boolean => {
         const isViteRuntimeAssetPath =
-          path.startsWith('/@vite') ||
-          path.startsWith('/@vite-plugin-checker-runtime') ||
-          path.startsWith('/@id') ||
-          path.startsWith('/@fs') ||
-          path.startsWith('/@react-refresh') ||
-          path.startsWith('/src/') ||
-          path.startsWith('/node_modules/') ||
-          path.startsWith('/assets/') ||
+          isViteDevRuntimeAssetPath(path) ||
           path === '/__vite_ping' ||
           path === '/vite.svg' ||
           path === '/favicon.ico';
@@ -2847,21 +2892,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         pathFilter: (pathname: string) => shouldProxyToVite(pathname),
       });
 
-      const viteRuntimeAssetPrefixes = [
-        '/@vite',
-        '/@vite-plugin-checker-runtime',
-        '/@id',
-        '/@fs',
-        '/@react-refresh',
-        '/src',
-        '/node_modules',
-        '/assets',
-      ] as const;
-
       app.use((req, res, next) => {
-        const shouldProxyRuntimeAsset = viteRuntimeAssetPrefixes.some(prefix => {
-          return req.path === prefix || req.path.startsWith(`${prefix}/`);
-        });
+        const shouldProxyRuntimeAsset = isViteDevRuntimeAssetPath(req.path);
         if (shouldProxyRuntimeAsset) {
           return remoteChatProxy(req, res, next);
         }
@@ -3206,56 +3238,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Encrypted notification image blobs fetched by mobile notification extensions.
   // These blobs are already E2E encrypted per device and are unlocked client-side only.
-  const encryptedNotificationAssetHandler = async (req: any, res: any) => {
-    try {
-      const assetIdRaw = typeof req.params?.assetId === 'string' ? req.params.assetId : '';
-      const tokenRaw = req.query?.token;
-      const token =
-        typeof tokenRaw === 'string'
-          ? tokenRaw
-          : Array.isArray(tokenRaw)
-            ? tokenRaw.find(value => typeof value === 'string')
-            : null;
-
-      const assetId = assetIdRaw.trim();
-      const tokenValue = (token ?? '').trim();
-      if (!assetId || !tokenValue) {
-        return res.status(400).json({
-          error: 'bad_request',
-          message: 'assetId and token are required',
-        });
-      }
-
-      const pushNotificationService = container.resolve(PushNotificationService);
-      const encryptedAsset = pushNotificationService.getEncryptedNotificationAsset(
-        assetId,
-        tokenValue
-      );
-      if (!encryptedAsset) {
-        return res.status(404).json({
-          error: 'not_found',
-          message: 'Encrypted notification asset not found',
-        });
-      }
-
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Content-Type', 'application/json');
-      res.setHeader('X-Aglit-Encrypted-Blob', '1');
-      return res.status(200).json(encryptedAsset);
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to serve encrypted notification asset:', error);
-      return res.status(500).json({
-        error: 'server_error',
-        message:
-          error instanceof Error ? error.message : 'Failed to serve encrypted notification asset',
-      });
-    }
-  };
   app.get('/notification-assets/:assetId', encryptedNotificationAssetHandler);
-  app.get(
-    `${REMOTE_ACCESS_API_PREFIX}/notification-assets/:assetId`,
-    encryptedNotificationAssetHandler
-  );
 
   // Proxy root-level /session-assets requests (requires API key)
   app.use('/session-assets', requireApiKey, async (req: any, res: any) => {

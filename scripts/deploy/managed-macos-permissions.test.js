@@ -20,6 +20,13 @@ const electronMain = fs.readFileSync(
   path.join(repoRoot, 'packages/desktop-app/electron/main.ts'),
   'utf8'
 );
+const generationSupervisor = fs.readFileSync(
+  path.join(
+    repoRoot,
+    'packages/desktop-app/api/src/services/deploy/runtime-generation-supervisor.ts'
+  ),
+  'utf8'
+);
 
 test('permissions-only bootstrap seeds TCC before any VM sizing or restart work', () => {
   assert.match(bootstrapScript, /--permissions-only\)[\s\S]*PERMISSIONS_ONLY=1/);
@@ -29,7 +36,7 @@ test('permissions-only bootstrap seeds TCC before any VM sizing or restart work'
   );
 });
 
-test('managed permission setup is canonical, signed, reloads user tccd, and is verified', () => {
+test('managed permission setup is canonical, signed, idempotent, and verified', () => {
   const permissionScript = fs.readFileSync(
     path.join(repoRoot, 'scripts/deploy/managed-macos-tcc.py'),
     'utf8'
@@ -38,8 +45,15 @@ test('managed permission setup is canonical, signed, reloads user tccd, and is v
   assert.match(permissionScript, /HELPER_BUNDLE_ID = "ai\.aglit\.desktop\.screen-capture-helper"/);
   assert.match(permissionScript, /"kTCCServiceScreenCapture"/);
   assert.match(permissionScript, /"kTCCServiceAudioCapture"/);
+  assert.match(
+    permissionScript,
+    /values \(\?, \?, 0, 2, 3, 1, \?, NULL, 0, 'UNUSED'/
+  );
+  assert.match(permissionScript, /row\[1\] != 3/);
   assert.match(permissionScript, /Path\("\/Applications\/Aglit AI\.app"\)/);
   assert.match(permissionScript, /TeamIdentifier=/);
+  assert.match(permissionScript, /bytes\(existing\[2\] or b""\) == csreq/);
+  assert.match(permissionScript, /reloaded_user_tccd = permissions_changed and not args\.no_reload_tccd/);
   assert.match(permissionScript, /"\/usr\/bin\/pkill", "-TERM", "-u", str\(uid\), "-x", "tccd"/);
   assert.match(
     permissionScript,
@@ -49,7 +63,7 @@ test('managed permission setup is canonical, signed, reloads user tccd, and is v
   assert.match(permissionScript, /os\.kill\(pid, 9\)/);
   assert.match(
     permissionScript,
-    /verify_permissions\(tcc_db, grants\)[\s\S]*dismiss_stale_permission_dialogs\(\)/
+    /verify_permissions\(tcc_db, grants\)[\s\S]*dismiss_stale_permission_dialogs\(ignore_pids=permission_dialog_baseline\)/
   );
 });
 
@@ -68,6 +82,15 @@ test('managed LaunchAgent repair writes the canonical supervisor identity withou
   assert.match(repairBody, /canonical_app = os\.path\.join\(os\.sep, 'Applications', 'Aglit AI\.app'\)/);
   assert.match(repairBody, /'ProgramArguments': \[\s*expected_executable,/);
   assert.doesNotMatch(repairBody, /launchctl bootout|kickstart -k/);
+});
+
+test('managed app bundle copies preserve nested framework symlinks with ditto', () => {
+  assert.match(
+    generationSupervisor,
+    /runProcess\('\/usr\/bin\/ditto', \[sourcePath, tempPath\]/
+  );
+  assert.doesNotMatch(macDeployScript, /\/bin\/cp -cR \{q\(target_app\)\} \{q\(stage_app_path\)\}/);
+  assert.doesNotMatch(macDeployScript, /\/bin\/cp -cR \{q\(stage_app\)\} \{q\(target_app\)\}/);
 });
 
 test('managed screen permission requests never invoke interactive Electron permission UI', () => {

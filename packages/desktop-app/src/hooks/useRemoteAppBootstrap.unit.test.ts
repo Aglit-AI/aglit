@@ -1,0 +1,42 @@
+import fs from 'fs';
+import path from 'path';
+
+const source = fs.readFileSync(path.resolve(__dirname, 'useRemoteAppBootstrap.tsx'), 'utf8');
+
+describe('useRemoteAppBootstrap authorization request lifecycle', () => {
+  it('deduplicates only the same full remote scope while an auth check is in flight', () => {
+    expect(source).toContain('const authCheckInFlightScopeRef = useRef<string | null>(null)');
+    expect(source).toContain("const authScopeKey = [");
+    expect(source).toContain("effectiveDeviceId ?? ''");
+    expect(source).toContain("workspaceReferenceId ?? ''");
+    expect(source).toContain("requestedSessionId ?? ''");
+    expect(source).toContain('routeView,');
+    expect(source).toContain("].join(':')");
+    expect(source).toContain('authCheckInFlightScopeRef.current === authScopeKey');
+    expect(source).toContain("logHydrationPhase('auth-check-skipped-in-flight'");
+  });
+
+  it('releases the scope lock in finally so retries remain possible', () => {
+    const finallyIndex = source.indexOf('} finally {');
+    const releaseIndex = source.indexOf(
+      'authCheckInFlightScopeRef.current = null;',
+      finallyIndex
+    );
+    expect(finallyIndex).toBeGreaterThanOrEqual(0);
+    expect(releaseIndex).toBeGreaterThan(finallyIndex);
+  });
+
+  it('does not rewrite an explicit scoped route to the same device and workspace', () => {
+    expect(source).toContain("'[RemoteSurface] Skipped no-op accessible-device route'");
+    expect(source).toContain('liveRoute?.deviceId === selectedDevice.deviceId');
+    expect(source).toContain('liveRoute.workspaceId === selectedWorkspaceId');
+  });
+
+  it('keeps explicit device and workspace routes authoritative during recovery', () => {
+    expect(source).toContain('const hasExplicitScopedRoute = Boolean(');
+    expect(source).toContain(
+      "!hasExplicitScopedRoute &&\n            (await routeToFirstAccessibleUserDevice('missing-runtime-bootstrap-material'))"
+    );
+    expect(source).not.toContain("routeToFirstAccessibleUserDevice('auth-401')");
+  });
+});

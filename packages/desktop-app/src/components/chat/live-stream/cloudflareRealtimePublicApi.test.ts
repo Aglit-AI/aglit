@@ -63,7 +63,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]).toEqual(
       expect.objectContaining({
-        body: { agentId: 'agent-1', participantRole: 'viewer', streamId: 'stream-1' },
+        body: { participantRole: 'viewer', streamId: 'stream-1' },
         method: 'POST',
         url: 'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
       })
@@ -96,7 +96,12 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       streamId: 'stream-1',
       workspaceId: 'workspace-1',
     };
-    const bindings = createCloudflareRealtimeViewerBindings(client, scope);
+    const bindings = createCloudflareRealtimeViewerBindings(
+      client,
+      scope,
+      undefined,
+      'https://app.aglit.ai'
+    );
 
     try {
       await expect(bindings.getViewerSource(scope)).resolves.toEqual({
@@ -114,7 +119,7 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
 });
 
 describe('createDefaultCloudflareRealtimeViewerBindings', () => {
-  it('uses the injected scoped API host for session creation and viewer source discovery', async () => {
+  it('uses the configured API host for session creation and viewer source discovery', async () => {
     const originalFetch = globalThis.fetch;
     const originalApiBaseUrl = (window as Window & { __API_BASE_URL__?: string }).__API_BASE_URL__;
     const originalRemoteRuntime = (window as Window & { __REMOTE_RUNTIME__?: unknown })
@@ -125,7 +130,7 @@ describe('createDefaultCloudflareRealtimeViewerBindings', () => {
     window.history.replaceState(
       {},
       '',
-      'https://app.aglit.ai/devices/device-1/workspaces/workspace-1/chats/chat-1'
+      '/devices/device-1/workspaces/workspace-1/chats/chat-1'
     );
     (window as Window & { __API_BASE_URL__?: string }).__API_BASE_URL__ =
       'https://dedicated-http-host.example/remote-access/api';
@@ -176,11 +181,11 @@ describe('createDefaultCloudflareRealtimeViewerBindings', () => {
       expect(requests).toEqual([
         {
           method: 'POST',
-          url: 'https://dedicated-http-host.example/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
+          url: 'http://localhost:49117/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
         },
         {
           method: undefined,
-          url: 'https://dedicated-http-host.example/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/agents/agent-1/viewer-source?streamId=stream-1',
+          url: 'http://localhost:49117/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/agents/agent-1/viewer-source?streamId=stream-1',
         },
       ]);
     } finally {

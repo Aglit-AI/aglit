@@ -82,6 +82,18 @@ export type CloudflareRealtimeOrchestrationInvoker = (
 
 const encodePathPart = (value: string): string => encodeURIComponent(value);
 
+// Browser RTCSessionDescription instances expose `type` and `sdp` through the
+// platform object rather than as ordinary enumerable fields. Electron's
+// contextBridge/IPC structured clone can therefore turn the instance into `{}`.
+// Normalize it at the managed-device request boundary so Cloudflare receives
+// the publisher offer and can return its answer.
+const serializeSessionDescription = (
+  description: RTCSessionDescriptionInit
+): RTCSessionDescriptionInit => ({
+  type: description.type,
+  ...(typeof description.sdp === 'string' ? { sdp: description.sdp } : {}),
+});
+
 export const buildCloudflareRealtimePublicApiRequest = (
   request: CloudflareRealtimeOrchestrationRequest
 ): Pick<CloudflareRealtimeManagedDeviceTransportRequest, 'body' | 'method' | 'path'> => {
@@ -90,7 +102,7 @@ export const buildCloudflareRealtimePublicApiRequest = (
     return {
       method: 'POST',
       path: `${scopePath}/sessions`,
-      body: { agentId: request.agentId, participantRole: request.role, streamId: request.streamId },
+      body: { participantRole: request.role, streamId: request.streamId },
     };
   }
   const sessionPath = `${scopePath}/sessions/${encodePathPart(request.realtimeSessionId)}`;
@@ -100,9 +112,10 @@ export const buildCloudflareRealtimePublicApiRequest = (
         method: 'POST',
         path: `${sessionPath}/tracks`,
         body: {
-          agentId: request.agentId,
           tracks: request.tracks,
-          ...(request.sessionDescription ? { sessionDescription: request.sessionDescription } : {}),
+          ...(request.sessionDescription
+            ? { sessionDescription: serializeSessionDescription(request.sessionDescription) }
+            : {}),
         },
       };
     case 'renegotiate':
@@ -110,8 +123,7 @@ export const buildCloudflareRealtimePublicApiRequest = (
         method: 'PUT',
         path: `${sessionPath}/renegotiate`,
         body: {
-          agentId: request.agentId,
-          sessionDescription: request.sessionDescription,
+          sessionDescription: serializeSessionDescription(request.sessionDescription),
         },
       };
     case 'establish-data-transport':
@@ -119,15 +131,14 @@ export const buildCloudflareRealtimePublicApiRequest = (
         method: 'POST',
         path: `${sessionPath}/datachannels/establish`,
         body: {
-          agentId: request.agentId,
-          sessionDescription: request.sessionDescription,
+          sessionDescription: serializeSessionDescription(request.sessionDescription),
         },
       };
     case 'add-data-channels':
       return {
         method: 'POST',
         path: `${sessionPath}/datachannels`,
-        body: { agentId: request.agentId, dataChannels: request.dataChannels },
+        body: { dataChannels: request.dataChannels },
       };
   }
 };

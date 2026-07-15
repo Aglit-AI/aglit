@@ -1,8 +1,5 @@
 import { CloudflareRealtimePublisher } from './cloudflareRealtimePublisher';
-import {
-  CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
-  type CloudflareRealtimeSessionApi,
-} from './cloudflareRealtimeProtocol';
+import { type CloudflareRealtimeSessionApi } from './cloudflareRealtimeProtocol';
 import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
 
 type Listener = (event: any) => void;
@@ -156,7 +153,7 @@ describe('Cloudflare Realtime remote desktop client', () => {
     expect(onInput).toHaveBeenCalledWith({ type: 'click', x: 10, y: 20 }, 'viewer-1');
   });
 
-  it('uses an ordered reliable data channel for viewer input', async () => {
+  it('keeps media independent from the disabled Cloudflare control plane', async () => {
     const api = makeApi();
     const peer = new FakePeer();
     const viewer = new CloudflareRealtimeViewer({
@@ -170,15 +167,41 @@ describe('Cloudflare Realtime remote desktop client', () => {
     });
 
     await viewer.connect();
-    viewer.inputTransport.send(JSON.stringify({ type: 'key', key: 'Enter' }));
 
-    const inputChannel = peer.channels.find(
-      channel => channel.label === CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL
-    )!;
-    expect(inputChannel.options).toEqual(
-      expect.objectContaining({ negotiated: true, ordered: true })
-    );
-    expect(inputChannel.sent).toEqual([JSON.stringify({ type: 'key', key: 'Enter' })]);
+    expect(api.addTracks).toHaveBeenCalledTimes(1);
+    expect(api.establishDataChannelTransport).not.toHaveBeenCalled();
+    expect(api.addDataChannels).not.toHaveBeenCalled();
+    expect(viewer.inputTransport.readyState).toBe('connecting');
+  });
+
+  it('rejects a missing publisher track instead of remaining stuck connecting', async () => {
+    const api = makeApi();
+    const peer = new FakePeer();
+    api.addTracks.mockResolvedValueOnce({
+      requiresImmediateRenegotiation: true,
+      sessionDescription: { type: 'offer', sdp: 'cloudflare-sdp' },
+      tracks: [
+        {
+          location: 'remote',
+          trackName: 'desktop-video',
+          errorCode: 'not_found_track_error',
+          errorDescription: 'Track not found on remote peer',
+        },
+      ],
+    });
+    const viewer = new CloudflareRealtimeViewer({
+      api,
+      correlationId: 'viewer-device-1',
+      createPeer: () => peer as unknown as RTCPeerConnection,
+      getSource: async () => ({
+        publisherSessionId: 'publisher-1',
+        videoTrackName: 'desktop-video',
+      }),
+    });
+
+    await expect(viewer.connect()).rejects.toThrow('Track not found on remote peer');
+    expect(api.closeSession).toHaveBeenCalledWith('session-1');
+    expect(peer.connectionState).toBe('closed');
   });
 
   it('creates the viewer session before resolving the publisher source', async () => {
@@ -214,6 +237,7 @@ describe('Cloudflare Realtime remote desktop client', () => {
       const api = makeApi();
       const peers: FakePeer[] = [];
       const states: string[] = [];
+      const diagnostics: Array<{ reason: string; connectionState: string | null }> = [];
       const viewer = new CloudflareRealtimeViewer({
         api,
         correlationId: 'viewer-device-1',
@@ -226,6 +250,7 @@ describe('Cloudflare Realtime remote desktop client', () => {
           publisherSessionId: 'publisher-1',
           videoTrackName: 'desktop-video',
         }),
+        onDisconnectDiagnostic: diagnostic => diagnostics.push(diagnostic),
         onStateChange: state => states.push(state),
       });
       await viewer.connect();
@@ -237,6 +262,12 @@ describe('Cloudflare Realtime remote desktop client', () => {
 
       expect(api.createSession).toHaveBeenCalledTimes(2);
       expect(states).toContain('reconnecting');
+      expect(diagnostics).toContainEqual(
+        expect.objectContaining({
+          reason: 'peer-connection-failed',
+          connectionState: 'failed',
+        })
+      );
     } finally {
       jest.useRealTimers();
     }
@@ -248,6 +279,7 @@ describe('Cloudflare Realtime remote desktop client', () => {
       const api = makeApi();
       const peers: FakePeer[] = [];
       const onPublished = jest.fn();
+      const diagnostics: Array<{ reason: string; connectionState: string | null }> = [];
       const publisher = new CloudflareRealtimePublisher({
         api,
         correlationId: 'publisher-device-1',
@@ -257,6 +289,7 @@ describe('Cloudflare Realtime remote desktop client', () => {
           return peer as unknown as RTCPeerConnection;
         },
         onInput: jest.fn().mockResolvedValue(undefined),
+        onDisconnectDiagnostic: diagnostic => diagnostics.push(diagnostic),
         onPublished,
       });
       await publisher.connect(makeMediaStream());
@@ -269,6 +302,12 @@ describe('Cloudflare Realtime remote desktop client', () => {
 
       expect(api.createSession).toHaveBeenCalledTimes(2);
       expect(onPublished).toHaveBeenCalledTimes(2);
+      expect(diagnostics).toContainEqual(
+        expect.objectContaining({
+          reason: 'peer-connection-failed',
+          connectionState: 'failed',
+        })
+      );
     } finally {
       jest.useRealTimers();
     }

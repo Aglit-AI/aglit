@@ -110,6 +110,7 @@ def access_columns(connection):
 
 def grant_permissions(tcc_db, grants):
     connection = sqlite3.connect(str(tcc_db), timeout=10)
+    changed = False
     try:
         columns = access_columns(connection)
         required = {
@@ -132,6 +133,19 @@ def grant_permissions(tcc_db, grants):
         now = int(time.time())
         connection.execute("begin immediate")
         for service, client, csreq in grants:
+            existing = connection.execute(
+                "select auth_value, auth_reason, csreq from access where service=? and client=? "
+                "and client_type=0 and indirect_object_identifier='UNUSED'",
+                (service, client),
+            ).fetchone()
+            if (
+                existing is not None
+                and existing[0] == 2
+                and existing[1] == 4
+                and bytes(existing[2] or b"") == csreq
+            ):
+                continue
+            changed = True
             connection.execute(
                 "delete from access where service=? and client=? and client_type=0 "
                 "and indirect_object_identifier='UNUSED'",
@@ -151,6 +165,7 @@ def grant_permissions(tcc_db, grants):
         connection.commit()
     finally:
         connection.close()
+    return changed
 
 
 def reload_user_tccd():
@@ -203,19 +218,20 @@ def wait_for_permission_dialog_exit(uid, pids, timeout):
     return remaining
 
 
-def dismiss_stale_permission_dialogs(settle_seconds=2.0, term_timeout=2.0):
+def dismiss_stale_permission_dialogs(ignore_pids=None, settle_seconds=2.0, term_timeout=2.0):
     """Terminate only Apple's stale warning process after managed grants verify.
 
     This never interacts with dialog controls, so it cannot select Deny. A short
     settle window catches a warning launched asynchronously by the tccd reload.
     """
     uid = os.getuid()
+    ignored = set(ignore_pids or ())
     settle_deadline = time.monotonic() + settle_seconds
     terminated = set()
     force_killed = set()
 
     while True:
-        pids = permission_dialog_pids(uid)
+        pids = permission_dialog_pids(uid) - ignored
         new_pids = pids - terminated
         for pid in sorted(new_pids):
             try:
@@ -243,7 +259,7 @@ def dismiss_stale_permission_dialogs(settle_seconds=2.0, term_timeout=2.0):
                 )
 
         if time.monotonic() >= settle_deadline:
-            late_pids = permission_dialog_pids(uid) - terminated
+            late_pids = permission_dialog_pids(uid) - terminated - ignored
             if not late_pids:
                 break
             continue
@@ -278,6 +294,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", default="/Applications/Aglit AI.app")
     parser.add_argument(
+        "--signing-app",
+        help="Optional staged app whose code requirements should be granted before canonical promotion.",
+    )
+    parser.add_argument(
         "--tcc-db",
         default=str(Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"),
     )
@@ -289,18 +309,21 @@ def main():
     args = parser.parse_args()
 
     app_path = Path(args.app)
+    signing_app_path = Path(args.signing_app) if args.signing_app else app_path
     tcc_db = Path(args.tcc_db)
     launch_agent_plist = Path(args.launch_agent_plist)
     if app_path != Path("/Applications/Aglit AI.app"):
         raise RuntimeError(f"managed TCC grants require the canonical app path: {app_path}")
     if not app_path.is_dir():
         raise RuntimeError(f"canonical managed app is missing: {app_path}")
+    if not signing_app_path.is_dir():
+        raise RuntimeError(f"managed signing app is missing: {signing_app_path}")
     if not tcc_db.is_file():
         raise RuntimeError(f"user TCC database is missing: {tcc_db}")
 
-    team_id, app_csreq = signing_details(app_path, APP_BUNDLE_ID)
+    team_id, app_csreq = signing_details(signing_app_path, APP_BUNDLE_ID)
     helper_requirements = set()
-    for helper_path in find_capture_helpers(app_path):
+    for helper_path in find_capture_helpers(signing_app_path):
         _, helper_csreq = signing_details(helper_path, HELPER_BUNDLE_ID, team_id)
         helper_requirements.add(helper_csreq)
     if len(helper_requirements) != 1:
@@ -313,20 +336,28 @@ def main():
         grants.append((service, APP_BUNDLE_ID, app_csreq))
         grants.append((service, HELPER_BUNDLE_ID, helper_csreq))
 
-    grant_permissions(tcc_db, grants)
-    if not args.no_reload_tccd:
+    permission_dialog_baseline = permission_dialog_pids(os.getuid())
+    permissions_changed = grant_permissions(tcc_db, grants)
+    reloaded_user_tccd = permissions_changed and not args.no_reload_tccd
+    if reloaded_user_tccd:
         reload_user_tccd()
     verify_permissions(tcc_db, grants)
-    stale_permission_dialog_cleanup = dismiss_stale_permission_dialogs()
+    stale_permission_dialog_cleanup = (
+        dismiss_stale_permission_dialogs(ignore_pids=permission_dialog_baseline)
+        if reloaded_user_tccd
+        else {"dismissed": False, "terminatedPids": [], "forceKilledPids": []}
+    )
     print(
         json.dumps(
             {
                 "success": True,
                 "app": str(app_path),
+                "signingApp": str(signing_app_path),
                 "teamId": team_id,
                 "services": list(CAPTURE_SERVICES),
                 "clients": [APP_BUNDLE_ID, HELPER_BUNDLE_ID],
-                "reloadedUserTccd": not args.no_reload_tccd,
+                "permissionsChanged": permissions_changed,
+                "reloadedUserTccd": reloaded_user_tccd,
                 "dismissedStalePermissionDialog": stale_permission_dialog_cleanup["dismissed"],
                 "stalePermissionDialogCleanup": stale_permission_dialog_cleanup,
                 "repairedSupervisorIdentity": repaired_supervisor_identity,

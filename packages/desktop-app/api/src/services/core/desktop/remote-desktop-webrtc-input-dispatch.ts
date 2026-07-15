@@ -30,6 +30,9 @@ type PersistedWebRtcUserAction = {
   type: string;
   transport: 'direct-desktop' | 'standard';
   target: WebRtcInputTarget;
+  clientSentAtEpochMs?: number;
+  inputDebugId?: string;
+  viewerToHostDispatchMs?: number;
   details?: Record<string, unknown>;
 };
 
@@ -179,6 +182,17 @@ const buildPersistedWebRtcUserAction = (
   const transport: PersistedWebRtcUserAction['transport'] = options.directDesktop
     ? 'direct-desktop'
     : 'standard';
+  const timingMessage = message as WebRtcInputMessage & {
+    clientSentAtEpochMs?: number;
+    sentAt?: number;
+    inputDebugId?: string;
+  };
+  const clientSentAtEpochMs =
+    typeof timingMessage.clientSentAtEpochMs === 'number'
+      ? timingMessage.clientSentAtEpochMs
+      : typeof timingMessage.sentAt === 'number'
+        ? timingMessage.sentAt
+        : undefined;
   const base: Omit<PersistedWebRtcUserAction, 'details'> = {
     timestamp: new Date(timestampMs).toISOString(),
     timestampMs,
@@ -186,6 +200,15 @@ const buildPersistedWebRtcUserAction = (
     type: message.type,
     transport,
     target: message.target,
+    ...(clientSentAtEpochMs !== undefined
+      ? {
+          clientSentAtEpochMs,
+          viewerToHostDispatchMs: Math.max(0, timestampMs - clientSentAtEpochMs),
+        }
+      : {}),
+    ...(typeof timingMessage.inputDebugId === 'string' && timingMessage.inputDebugId.length > 0
+      ? { inputDebugId: timingMessage.inputDebugId }
+      : {}),
   };
 
   switch (message.type) {
@@ -1409,11 +1432,15 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'key') {
     try {
-      await dispatchMacWebRtcInput({
-        type: 'key',
-        key: message.key,
-        modifiers: message.modifiers,
-      });
+      await dispatchMacWebRtcInput(
+        {
+          type: 'key',
+          key: message.key,
+          modifiers: message.modifiers,
+        },
+        undefined,
+        { waitForResponse: false }
+      );
       return true;
     } catch (error) {
       console.warn(

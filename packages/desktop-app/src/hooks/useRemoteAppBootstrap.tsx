@@ -237,6 +237,31 @@ const deviceSupportsWorkspace = (
   );
 };
 
+const resolveManagedWorkspaceId = (
+  device: RemoteHeaderDeviceOption | null | undefined,
+  preferredWorkspaceId?: string | null
+): string | null => {
+  const managedWorkspaces = Array.isArray(device?.managedWorkspaces)
+    ? device.managedWorkspaces
+    : [];
+  const preferred = readTrimmedString(preferredWorkspaceId);
+  if (preferred) {
+    const preferredMatch = managedWorkspaces.find(
+      workspace => readTrimmedString(workspace.workspaceId) === preferred
+    );
+    if (preferredMatch) {
+      return preferred;
+    }
+  }
+  for (const workspace of managedWorkspaces) {
+    const workspaceId = readTrimmedString(workspace.workspaceId);
+    if (workspaceId) {
+      return workspaceId;
+    }
+  }
+  return null;
+};
+
 const selectFirstOnlineDevice = (
   devices: readonly RemoteHeaderDeviceOption[],
   options: {
@@ -1301,6 +1326,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [requestedSessionId, routeDeviceId, routeView, routeWorkspaceId]);
   const effectiveRouteDeviceId = routeDeviceId ?? routeFromLocation?.deviceId ?? null;
   const effectiveRouteWorkspaceId = routeWorkspaceId ?? routeFromLocation?.workspaceId ?? null;
+  const hasExplicitScopedRoute = Boolean(
+    routeFromLocation?.matched && routeFromLocation.deviceId && routeFromLocation.workspaceId
+  );
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const clearRemoteResolvedContext = useRemoteResolvedContextStore(state => state.clearContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
@@ -1457,6 +1485,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   } | null>(null);
   const rootPublicDevicesAuthMissingRef = useRef(false);
   const latestAuthCheckIdRef = useRef(0);
+  const authCheckInFlightScopeRef = useRef<string | null>(null);
 
   const getCurrentRouteDeviceId = useCallback((): string | null => {
     if (typeof window !== 'undefined') {
@@ -1722,7 +1751,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           continue;
         }
         seenDeviceIds.add(userDevice.deviceId);
-        const fallbackWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(userDevice.deviceId);
+        const fallbackWorkspaceId =
+          resolveManagedWorkspaceId(userDevice, workspaceReferenceId) ??
+          (await loadFirstRemoteWorkspaceReferenceId(userDevice.deviceId));
         if (!fallbackWorkspaceId) {
           continue;
         }
@@ -1818,10 +1849,25 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
 
       const selectedWorkspaceId =
-        workspaceReferenceId && deviceSupportsWorkspace(selectedDevice, workspaceReferenceId)
+        resolveManagedWorkspaceId(selectedDevice, workspaceReferenceId) ??
+        (workspaceReferenceId && deviceSupportsWorkspace(selectedDevice, workspaceReferenceId)
           ? workspaceReferenceId
-          : await loadFirstRemoteWorkspaceReferenceId(selectedDevice.deviceId);
+          : await loadFirstRemoteWorkspaceReferenceId(selectedDevice.deviceId));
       if (!selectedWorkspaceId) {
+        return false;
+      }
+
+      const liveRoute =
+        typeof window !== 'undefined' ? matchRemoteRoute(window.location.pathname ?? '') : null;
+      if (
+        liveRoute?.deviceId === selectedDevice.deviceId &&
+        liveRoute.workspaceId === selectedWorkspaceId
+      ) {
+        console.info('[RemoteSurface] Skipped no-op accessible-device route', {
+          reason,
+          deviceId: selectedDevice.deviceId,
+          workspaceId: selectedWorkspaceId,
+        });
         return false;
       }
 
@@ -1950,7 +1996,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
 
     if (!workspaceReferenceId && effectiveDeviceId && !isConcreteChatSessionWithoutWorkspace) {
-      const fallbackWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(effectiveDeviceId);
+      const effectiveDevice = remoteHeaderDevices.find(
+        candidate => candidate.deviceId === effectiveDeviceId
+      );
+      const fallbackWorkspaceId =
+        resolveManagedWorkspaceId(effectiveDevice) ??
+        (await loadFirstRemoteWorkspaceReferenceId(effectiveDeviceId));
       if (fallbackWorkspaceId) {
         const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
         replaceRoute({
@@ -2084,6 +2135,18 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
     }
+
+    const authScopeKey = [
+      effectiveDeviceId ?? '',
+      workspaceReferenceId ?? '',
+      requestedSessionId ?? '',
+      routeView,
+    ].join(':');
+    if (authCheckInFlightScopeRef.current === authScopeKey) {
+      logHydrationPhase('auth-check-skipped-in-flight', { authScopeKey });
+      return;
+    }
+    authCheckInFlightScopeRef.current = authScopeKey;
 
     try {
       setIsInitializing(true);
@@ -2450,7 +2513,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             hasSessionId: Boolean(finalRemoteSessionId),
             hasSessionToken: Boolean(finalRemoteSessionToken),
           });
-          if (await routeToFirstAccessibleUserDevice('missing-runtime-bootstrap-material')) {
+          if (
+            !hasExplicitScopedRoute &&
+            (await routeToFirstAccessibleUserDevice('missing-runtime-bootstrap-material'))
+          ) {
             return;
           }
           lastAuthenticatedScopeRef.current = null;
@@ -2558,9 +2624,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const requiresEmail = payload?.requiresEmail === true;
 
       if (status === 401) {
-        if (await routeToFirstAccessibleUserDevice('auth-401')) {
-          return;
-        }
         rootPublicDevicesAuthMissingRef.current = false;
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteWorkspaceSessionState();
@@ -2592,6 +2655,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       if (isTransientRemoteDeviceTransportFailure(status, payload)) {
         if (
+          !hasExplicitScopedRoute &&
           await routeToFirstAccessibleUserDevice('transient-device-transport-failure', {
             excludeCurrentDevice: true,
           })
@@ -2607,6 +2671,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       if (effectiveDeviceId && status >= 500) {
         if (
+          !hasExplicitScopedRoute &&
           await routeToFirstAccessibleUserDevice('device-server-error', {
             excludeCurrentDevice: true,
           })
@@ -2664,6 +2729,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setShowTwoFactorPage(false);
       setError('Unable to validate remote access. Please sign in again.');
     } finally {
+      if (authCheckInFlightScopeRef.current === authScopeKey) {
+        authCheckInFlightScopeRef.current = null;
+      }
       setIsRemoteScopeSwitching(false);
       setIsInitializing(false);
     }
@@ -2674,6 +2742,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     localVanityRemoteWorkspaceHost,
     localRemoteDevHost,
     getCurrentRouteDeviceId,
+    hasExplicitScopedRoute,
     publicApiClient,
     refreshRemoteUserDeviceNames,
     remoteHeaderSelectedDeviceId,
@@ -2971,11 +3040,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       persistPinnedRemoteDeviceId(normalized);
       setRemoteHeaderSelectedDeviceId(normalized);
       const targetDevice = remoteHeaderDevices.find(device => device.deviceId === normalized);
-      const targetWorkspaceId = hasManagedWorkspaceOptions(targetDevice)
-        ? targetDevice?.managedWorkspaces
-            ?.find(workspace => workspace.workspaceId?.trim())
-            ?.workspaceId?.trim() || null
-        : null;
+      const targetWorkspaceId = resolveManagedWorkspaceId(targetDevice);
       if (targetWorkspaceId) {
         replaceRoute({
           deviceId: normalized,

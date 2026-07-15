@@ -364,4 +364,20 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     authz: 'Authenticated user may send only to push devices stored under their own user id.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
+  {
+    worker: 'push-notification-management-worker',
+    method: 'GET',
+    path: '/me/push/preferences',
+    authn: 'Session cookie or bearer token via requireAuth.',
+    authz: 'Authenticated user may read only preferences stored under their own user id.',
+    coveredBy: ['push-notification-management-worker.test.ts'],
+  },
+  {
+    worker: 'push-notification-management-worker',
+    method: 'PUT',
+    path: '/me/push/preferences',
+    authn: 'Session cookie or bearer token via requireAuth.',
+    authz: 'Authenticated user may update only preferences stored under their own user id.',
+    coveredBy: ['push-notification-management-worker.test.ts'],
+  },
 ];

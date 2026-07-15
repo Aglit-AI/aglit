@@ -72,6 +72,79 @@ const EMPLOYEE_SELECTION_PENDING_TIMEOUT_MS = 6000;
 const PERSONAL_DEVICE_NAME_RE =
   /^[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,2}['’]s\s+(?:MacBook|Mac|iMac|Windows|PC|Computer|Laptop|Desktop)\b/i;
 
+const mergeCanonicalDeviceOptions = (
+  devices: readonly RemoteHeaderDeviceOption[]
+): RemoteHeaderDeviceOption[] => {
+  const devicesById = new Map<string, RemoteHeaderDeviceOption>();
+
+  devices.forEach(device => {
+    const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
+    if (!deviceId) {
+      return;
+    }
+
+    const existing = devicesById.get(deviceId);
+    if (!existing) {
+      devicesById.set(deviceId, { ...device, deviceId });
+      return;
+    }
+
+    const managedWorkspaces = [...(existing.managedWorkspaces ?? [])];
+    const workspaceKeys = new Set(
+      managedWorkspaces.map(workspace => workspace.workspaceId?.trim() || workspace.slug?.trim() || '')
+    );
+    for (const workspace of device.managedWorkspaces ?? []) {
+      const workspaceKey = workspace.workspaceId?.trim() || workspace.slug?.trim() || '';
+      if (!workspaceKey || workspaceKeys.has(workspaceKey)) {
+        continue;
+      }
+      workspaceKeys.add(workspaceKey);
+      managedWorkspaces.push(workspace);
+    }
+
+    const agentEmailBoxes = [...(existing.agentEmailBoxes ?? [])];
+    const emailBoxKeys = new Set(
+      agentEmailBoxes.map(box => box.agentId?.trim() || box.actualEmail?.trim() || box.emailAlias?.trim() || '')
+    );
+    for (const box of device.agentEmailBoxes ?? []) {
+      const boxKey = box.agentId?.trim() || box.actualEmail?.trim() || box.emailAlias?.trim() || '';
+      if (!boxKey || emailBoxKeys.has(boxKey)) {
+        continue;
+      }
+      emailBoxKeys.add(boxKey);
+      agentEmailBoxes.push(box);
+    }
+
+    const existingFrameUpdatedAt = Date.parse(existing.lastDesktopFrameUpdatedAt ?? '');
+    const incomingFrameUpdatedAt = Date.parse(device.lastDesktopFrameUpdatedAt ?? '');
+    const shouldUseIncomingFrame =
+      Number.isFinite(incomingFrameUpdatedAt) &&
+      (!Number.isFinite(existingFrameUpdatedAt) || incomingFrameUpdatedAt > existingFrameUpdatedAt);
+
+    devicesById.set(deviceId, {
+      ...device,
+      ...existing,
+      deviceId,
+      managedWorkspaces,
+      agentEmailBoxes,
+      tags: Array.from(new Set([...(existing.tags ?? []), ...(device.tags ?? [])])),
+      ...(shouldUseIncomingFrame
+        ? {
+            lastDesktopFrameUrl: device.lastDesktopFrameUrl,
+            lastDesktopFrameUpdatedAt: device.lastDesktopFrameUpdatedAt,
+          }
+        : {}),
+      isHealthy: existing.isHealthy === true || device.isHealthy === true,
+      lastSeen:
+        Date.parse(device.lastSeen ?? '') > Date.parse(existing.lastSeen ?? '')
+          ? device.lastSeen
+          : existing.lastSeen,
+    });
+  });
+
+  return Array.from(devicesById.values());
+};
+
 const isDefaultScopePlaceholder = (value: string | undefined): boolean => {
   const normalized = value?.trim().toLowerCase() || '';
   return (
@@ -749,11 +822,7 @@ export function RemoteWorkspaceDeviceSelector({
   }, []);
 
   const normalizedDevices = useMemo(
-    () =>
-      devices.filter(
-        (device): device is RemoteHeaderDeviceOption =>
-          typeof device.deviceId === 'string' && device.deviceId.trim().length > 0
-      ),
+    () => mergeCanonicalDeviceOptions(devices),
     [devices]
   );
 
@@ -821,6 +890,7 @@ export function RemoteWorkspaceDeviceSelector({
   const flattenedWorkspaceOptions = useMemo(() => {
     const options: Array<{
       workspace: AglitWorkspace;
+      workspaceChoices: AglitWorkspace[];
       device: RemoteHeaderDeviceOption;
       label: string;
       description: string;
@@ -850,7 +920,11 @@ export function RemoteWorkspaceDeviceSelector({
     normalizedDevices.forEach(device => {
       const isEnterpriseDevice = isManagedWorkspaceDevice(device);
       const optionWorkspaces = getOptionWorkspaces(device);
-      optionWorkspaces.forEach(workspace => {
+      const workspace =
+        (device.deviceId === selectedDeviceId
+          ? optionWorkspaces.find(candidate => candidate.id === selectedWorkspaceId)
+          : undefined) ?? optionWorkspaces[0];
+      if (workspace) {
         const managedWorkspace = getManagedWorkspaceEntry(device, workspace);
         const employeeName = toEmployeeNameFromDevice(device);
         const hasMultipleDevicesForWorkspace =
@@ -865,6 +939,7 @@ export function RemoteWorkspaceDeviceSelector({
           : toEmailLocalPart(employeeName);
         options.push({
           workspace,
+          workspaceChoices: optionWorkspaces,
           device,
           label: employeeName,
           description:
@@ -877,11 +952,13 @@ export function RemoteWorkspaceDeviceSelector({
             workspaceDeviceEmails?.[workspace.id]?.trim() ||
             '',
         });
-      });
+      }
     });
     return options;
   }, [
     normalizedDevices,
+    selectedDeviceId,
+    selectedWorkspaceId,
     workspaceDeviceDescriptions,
     workspaceDeviceEmails,
     workspaceDeviceLabels,
@@ -1067,7 +1144,7 @@ export function RemoteWorkspaceDeviceSelector({
           }`}
           aria-haspopup="dialog"
           aria-expanded={isOpen}
-          aria-label={`Select employee, current selection ${visibleSelectedLabel}`}
+          aria-label="Select employee"
           title={selectedTooltip}
         >
           {pendingEmployeeSelection ? (
@@ -1249,6 +1326,40 @@ export function RemoteWorkspaceDeviceSelector({
                           ) : null}
                         </span>
                       </a>
+                      {option.workspaceChoices.length > 1 ? (
+                        <div
+                          className="flex flex-wrap gap-1 px-3 pb-2"
+                          aria-label={`${option.label} workspaces`}
+                        >
+                          {option.workspaceChoices.map(choice => (
+                            <button
+                              key={choice.id}
+                              type="button"
+                              className={`rounded-full border px-2 py-1 text-[10px] font-medium transition ${
+                                choice.id === workspace.id
+                                  ? 'border-neutral-400 bg-neutral-100 text-neutral-900'
+                                  : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300 hover:text-neutral-900'
+                              }`}
+                              onClick={() => {
+                                beginPendingEmployeeSelection({
+                                  deviceId: device.deviceId,
+                                  workspaceId: choice.id,
+                                  label: option.label,
+                                });
+                                if (onSelectDeviceWorkspace) {
+                                  onSelectDeviceWorkspace(device.deviceId, choice.id);
+                                } else {
+                                  onSelectDevice(device.deviceId);
+                                  onSelectWorkspace(choice.id);
+                                }
+                                setIsOpen(false);
+                              }}
+                            >
+                              {toPrimaryWorkspaceName(choice)}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
                       {onDeleteDevice && isDeletable ? (
                         <button
                           type="button"

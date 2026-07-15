@@ -298,10 +298,13 @@ describe('WindowRecordingService constructor environment detection', () => {
       displayId: 1,
       width: 320,
       height: 200,
-      timeoutMs: 8000,
+      timeoutMs: expect.any(Number),
       sessionKey: expect.stringMatching(/^readiness:\d+$/),
       keepAlive: true,
     });
+    const captureArgs = (capture.mock.calls as unknown as Array<[{ timeoutMs: number }]>)[0]?.[0];
+    expect(captureArgs?.timeoutMs).toBeGreaterThanOrEqual(6900);
+    expect(captureArgs?.timeoutMs).toBeLessThanOrEqual(7000);
     expect(release).toHaveBeenCalledWith(expect.stringMatching(/^readiness:\d+$/));
   });
 

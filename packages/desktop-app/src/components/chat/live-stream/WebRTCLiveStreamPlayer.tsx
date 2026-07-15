@@ -1530,11 +1530,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : null}
         <div
           ref={surfaceViewportRef}
-          className={`relative flex h-full w-full items-center justify-center ${
-            shouldUseMobileDesktopFullBleed || shouldUseFullBleedDesktopSurface
-              ? 'bg-transparent'
-              : 'bg-black'
-          } ${
+          className={`relative flex h-full w-full items-center justify-center bg-black ${
             useStableDesktopMediaSurface ||
             shouldUseMobileDesktopFullBleed ||
             shouldUseFullBleedDesktopSurface ||
@@ -1547,11 +1543,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         >
           <div
             data-testid="webrtc-live-stream-surface"
-            className={`relative z-10 flex items-center justify-center overflow-hidden ${
-              shouldUseMobileDesktopFullBleed || shouldUseFullBleedDesktopSurface
-                ? 'bg-transparent'
-                : 'bg-black'
-            } ${streamSurfaceRadiusClass}`}
+            className={`relative z-10 flex items-center justify-center overflow-hidden bg-black ${streamSurfaceRadiusClass}`}
             style={{
               ...(isInteractive ? { touchAction: 'none' as const } : null),
               cursor: shouldRenderSyntheticCursorOverlay ? 'none' : (nativeCursor ?? 'default'),

@@ -35,6 +35,44 @@ test('fast canary aliases target only the Agle device ID', () => {
   }
 });
 
+test('managed watchdog does not kill a LaunchAgent that launchd already scheduled to spawn', () => {
+  const guardedStates = macDeployScript.match(/running\|xpcproxy\|"spawn scheduled"/g);
+  assert.equal(guardedStates?.length, 2);
+  assert.doesNotMatch(
+    macDeployScript,
+    /if \[ "\$service_state" != "running" \] && \[ "\$service_state" != "xpcproxy" \]/
+  );
+});
+
+test('managed rollout never removes the packaged app from a Tart guest when process probing is restricted', () => {
+  const deploySource = fs.readFileSync(
+    path.join(repoRoot, 'packages/desktop-app/scripts/deploy.js'),
+    'utf8'
+  );
+  const guestAgentGuard = deploySource.indexOf(
+    "tartGuestAgentPaths.some(agentPath => fs.existsSync(agentPath))"
+  );
+  const physicalCleanup = deploySource.indexOf(
+    "fs.rmSync(appPath, { recursive: true, force: true })"
+  );
+  assert.ok(guestAgentGuard >= 0, 'Tart guest agent file guard must exist');
+  assert.ok(
+    guestAgentGuard < physicalCleanup,
+    'Tart guest detection must run before physical app cleanup'
+  );
+  const shellGuestGuard = macDeployScript.indexOf(
+    '[[ -x /opt/homebrew/bin/tart-guest-agent || -x /usr/local/bin/tart-guest-agent ]]'
+  );
+  const shellPhysicalCleanup = macDeployScript.indexOf(
+    'rm -rf "/Applications/Aglit AI.app" "$home_app"'
+  );
+  assert.ok(shellGuestGuard >= 0, 'shell deploy must detect Tart guest agent files');
+  assert.ok(
+    shellGuestGuard < shellPhysicalCleanup,
+    'shell Tart guest detection must run before physical app cleanup'
+  );
+});
+
 test('windows directory baselines are archived before host-to-guest transfer', () => {
   assert.match(
     windowsInstallScript,
@@ -107,15 +145,15 @@ test('mac runtime-only payload remains a delta and restores the Developer ID bun
   assert.equal(keychainUnlocks?.length, 2);
 });
 
-test('mac delta stages with APFS clone-on-write without stopping the live supervisor', () => {
+test('mac delta stages from a complete canonical bundle without stopping the live supervisor', () => {
   const stagedPatchDefinitions = macDeployScript.match(
     /def patch_guest_staged_app\(vm_name, app_path, http_port, deploy_id\):/g
   );
   assert.equal(stagedPatchDefinitions?.length, 2);
-  const cloneFirstStages = macDeployScript.match(
-    /if ! \/bin\/cp -cR \{q\(target_app\)\} \{q\(stage_app_path\)\}; then[\s\S]*?\/usr\/bin\/ditto \{q\(target_app\)\} \{q\(stage_app_path\)\}/g
+  const completeBundleStages = macDeployScript.match(
+    /\/usr\/bin\/ditto \{q\(target_app\)\} \{q\(stage_app_path\)\}/g
   );
-  assert.equal(cloneFirstStages?.length, 2);
+  assert.equal(completeBundleStages?.length, 2);
   const stagedPatchBodies = macDeployScript.match(
     /def patch_guest_staged_app[\s\S]*?(?=\ndef finalize_guest_asar_patch)/g
   );
@@ -132,10 +170,10 @@ test('mac delta stages with APFS clone-on-write without stopping the live superv
 test('successful promotion recovers state and updates the supervisor only when its code changed', () => {
   assert.match(macDeployScript, /"promotionResponseRecovered": True/);
   assert.match(macDeployScript, /snapshot\.get\("activeGenerationId"\) == requested_id/);
-  const runtimeSupervisorGuards = macDeployScript.match(
-    /if delta_unpacked_runtime_only:\s*raise RuntimeError\(\s*'runtime-only deploy requires a safe-promotion supervisor;/g
+  const prePromotionSupervisorVersionChecks = macDeployScript.match(
+    /supervisor_fingerprint_changed = bool\(pre_promotion_handoff\.get\('updateRequired'\)\)/g
   );
-  assert.equal(runtimeSupervisorGuards?.length, 2);
+  assert.equal(prePromotionSupervisorVersionChecks?.length, 2);
   const postPromotionSections = macDeployScript.match(
     /result = promote_supervised_generation\([\s\S]*?supervised_promote_attempted = False/g
   );
@@ -207,6 +245,19 @@ test('post-deploy guest verification uses SSH before Tart control transport', ()
   assert.doesNotMatch(verification, /run_host_shell .*tart exec/);
 });
 
+test('post-deploy readiness accepts healthy stable alias when guest shell is saturated', () => {
+  const readiness = macDeployScript.match(
+    /verify_managed_guest_anywhere_access\(\)[\s\S]*?(?=\nrun_host_shell ")/
+  )?.[0];
+  assert.ok(readiness);
+  assert.match(readiness, /if check_external_alias; then/);
+  assert.match(readiness, /guest-shell ownership probe was unavailable/);
+  assert.ok(
+    readiness.indexOf('if check_external_alias; then') >
+      readiness.indexOf('if check_status; then')
+  );
+});
+
 test('runtime-only rollout skips recursive cache pruning on its critical path', () => {
   const pruneDefinitions = macDeployScript.match(
     /def prune_guest_deploy_cache[\s\S]*?(?=\ndef sync_host_app_to_guest)/g
@@ -241,34 +292,101 @@ test('runtime-only rollout can recover a loaded but unhealthy canonical supervis
     assert.match(recovery, /install_staged_app_for_supervised_promotion/);
     assert.match(recovery, /launchctl bootstrap/);
     assert.match(recovery, /\/Applications\/\[A\]glit AI\.app/);
+    assert.match(recovery, /\.aglit-deploys\/generations\/\.\*\/\[A\]glit AI\.app/);
     assert.doesNotMatch(recovery, /pkill -(?:TERM|KILL) -f '\/Applications\/Aglit AI\.app/);
     assert.match(recovery, /supervisor_available\(vm_name, remote_port, wait_seconds=120\)/);
   }
-  const canonicalCloneInstalls = macDeployScript.match(
-    /if ! \/bin\/cp -cR \{q\(stage_app\)\} \{q\(target_app\)\}; then[\s\S]*?\/usr\/bin\/ditto \{q\(stage_app\)\} \{q\(target_app\)\}/g
+  const canonicalBundleInstalls = macDeployScript.match(
+    /mv \{q\(target_app\)\} \{q\(backup_app\)\}[\s\S]*?\/usr\/bin\/ditto \{q\(stage_app\)\} \{q\(target_app\)\}/g
   );
-  assert.equal(canonicalCloneInstalls?.length, 2);
+  assert.equal(canonicalBundleInstalls?.length, 2);
   const postStageRecoveryChecks = macDeployScript.match(
     /if supervisor_recovery_required or not supervisor_available\(\s*vm_name, supervisor_port, wait_seconds=8\s*\):/g
   );
   assert.equal(postStageRecoveryChecks?.length, 2);
 });
 
-test('supervisor handoff preflights standby state and verifies capture-ready continuity', () => {
+test('supervisor handoff preflight is deterministic and defers launch verification to canonical handoff', () => {
   const preflights = macDeployScript.match(
     /def preflight_managed_supervisor_handoff\(vm_name, candidate_app_path, remote_port, expected_active_id\):[\s\S]*?(?=\ndef reload_managed_supervisor_launch_agent)/g
   );
   assert.equal(preflights?.length, 2);
   for (const preflight of preflights) {
-    assert.match(preflight, /import socket/);
-    assert.match(preflight, /ai\.aglit\.desktop\.managed-supervisor-candidate/);
-    assert.match(preflight, /--aglit-runtime-supervisor-standby/);
     assert.match(
       preflight,
       /current_build\['supervisorFingerprint'\] == candidate_build\['supervisorFingerprint'\]/
     );
-    assert.match(preflight, /candidate_process\.get\('standby'\) is not True/);
-    assert.match(preflight, /candidate_active\.get\('desktopCaptureReady'\) is not True/);
+    assert.match(preflight, /perform the one real launch from the canonical path/);
+    assert.ok(
+      preflight.indexOf('raise SystemExit(0)\n\nwith open(main_plist') >= 0,
+      'the staged Electron launch must be unreachable after deterministic fingerprint preflight'
+    );
+  }
+});
+
+test('managed mac rollout upgrades changed supervisor code before candidate promotion', () => {
+  const fingerprintPreflights = macDeployScript.match(
+    /pre_promotion_handoff = preflight_managed_supervisor_handoff\([\s\S]*?supervisor_fingerprint_changed = bool\(pre_promotion_handoff\.get\('updateRequired'\)\)/g
+  );
+  assert.equal(fingerprintPreflights?.length, 2);
+
+  const guardedPromotions = macDeployScript.match(
+    /if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:[\s\S]*?verify_managed_supervisor_handoff\([\s\S]*?if not supervisor_supports_safe_promotion\(vm_name, supervisor_port\):/g
+  );
+  assert.equal(guardedPromotions?.length, 2);
+  for (const promotion of guardedPromotions) {
+    assert.match(promotion, /install_staged_app_for_supervised_promotion/);
+    assert.match(promotion, /restore_supervised_canonical_app/);
+    assert.match(promotion, /pre-promotion supervisor update failed and was rolled back/);
+  }
+});
+
+test('managed mac rollout skips a duplicate healthy build promotion', () => {
+  const matchingBuildChecks = macDeployScript.match(
+    /def matching_active_generation\(\):[\s\S]*?promotionSkippedMatchingBuild[\s\S]*?attempts = range\(1, 3\) if not success else \(\)/g
+  );
+  assert.equal(matchingBuildChecks?.length, 2);
+  for (const check of matchingBuildChecks) {
+    assert.match(check, /active\.get\("desktopCaptureReady"\) is not True/);
+    assert.match(check, /main_health\.get\("generationId"\) != active_id/);
+    assert.match(check, /remote_health\.get\("generationId"\) != active_id/);
+    assert.match(check, /active_fingerprint != requested_fingerprint/);
+  }
+
+  const activeGenerationReuse = macDeployScript.match(
+    /generation_id = \(result or \{\}\)\.get\('activeGenerationId'\) or generation_id/g
+  );
+  assert.equal(activeGenerationReuse?.length, 2);
+});
+
+test('uncertain canonical promotion verifies restarted supervisor before rollback', () => {
+  const recoveryBranches = macDeployScript.match(
+    /if supervised_promote_attempted:[\s\S]*?if recovered_canonical_generation_is_ready\([\s\S]*?if supervised_canonical_replaced:[\s\S]*?restore_supervised_canonical_app\(vm_name, target_app, backup_app\)/g
+  );
+  assert.equal(recoveryBranches?.length, 2);
+  const boundedRecoveryWindows = macDeployScript.match(
+    /def recovered_canonical_generation_is_ready\(vm_name, remote_port, target_app, staged_app, wait_seconds=180\):/g
+  );
+  assert.equal(boundedRecoveryWindows?.length, 2);
+  for (const branch of recoveryBranches) {
+    assert.ok(
+      branch.indexOf('recovered_canonical_generation_is_ready') <
+        branch.indexOf('restore_supervised_canonical_app'),
+      'the new canonical build must be verified before any rollback restores the old app'
+    );
+  }
+});
+
+test('managed promotion installs canonical once and promotes that installed path', () => {
+  const canonicalPromotions = macDeployScript.match(
+    /else:\n\s+# API\/UI-only deltas[\s\S]*?install_staged_app_for_supervised_promotion\([\s\S]*?restart_supervisor\(vm_name, supervisor_port\)[\s\S]*?result = promote_supervised_generation\(\s*vm_name,\s*target_app,/g
+  );
+  assert.equal(canonicalPromotions?.length, 2);
+  for (const promotion of canonicalPromotions) {
+    assert.doesNotMatch(
+      promotion,
+      /result = promote_supervised_generation\(\s*vm_name,\s*stage_app,/
+    );
   }
 });
 
@@ -297,4 +415,26 @@ test('replacement supervisor restores the publisher from the active immutable ge
     supervisorSource,
     /const activeOnStart = this\.getActiveGeneration\(\);[\s\S]*resolvePersistentPublisherRelease\([\s\S]*activeOnStart\?\.appPath \?\? this\.appPath[\s\S]*persistentPublisherLifecycle\.reconcile/
   );
+});
+
+test('managed mac rollout persists the public-worker trust grant on every guest repair', () => {
+  assert.match(
+    macDeployScript,
+    /derive-remote-worker-public-key\.mjs[\s\S]*Managed deploy requires AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY/
+  );
+  const repairDefinitions = macDeployScript.match(
+    /def repair_guest_managed_launch_agent_plist_if_needed[\s\S]*?(?=\ndef )/g
+  );
+  assert.equal(repairDefinitions?.length, 2);
+  for (const repair of repairDefinitions) {
+    assert.match(repair, /expected_worker_public_key/);
+    assert.match(
+      repair,
+      /env\.get\('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY'\) != expected_worker_public_key/
+    );
+    assert.match(
+      repair,
+      /'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY': expected_worker_public_key/
+    );
+  }
 });

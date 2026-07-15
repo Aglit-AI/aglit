@@ -68,6 +68,56 @@ describe('Cloudflare Realtime SFU adapter', () => {
     });
   }
 
+  it('aborts a stalled SFU request at the configured deadline', async () => {
+    const fetchMock = jest.fn<typeof fetch>(
+      async (_input, init) =>
+        await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(init.signal?.reason ?? new Error('aborted')),
+            { once: true }
+          );
+        })
+    );
+
+    await expect(
+      callCloudflareRealtime(
+        createEnv(),
+        { action: 'add-tracks', realtimeSessionId: 'session-id', body: { tracks: [] } },
+        fetchMock,
+        5
+      )
+    ).rejects.toThrow('Cloudflare Realtime request timed out after 5ms');
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/sessions/session-id/tracks/new'),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+  });
+
+  it('keeps the deadline active while reading a stalled SFU response body', async () => {
+    const fetchMock = jest.fn<typeof fetch>(async (_input, init) =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () =>
+          await new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              'abort',
+              () => reject(init.signal?.reason ?? new Error('aborted')),
+              { once: true }
+            );
+          }),
+      }) as Response
+    );
+    await expect(
+      callCloudflareRealtime(
+        createEnv(),
+        { action: 'add-tracks', realtimeSessionId: 'session-id', body: { tracks: [] } },
+        fetchMock,
+        5
+      )
+    ).rejects.toThrow('Cloudflare Realtime request timed out after 5ms');
+  });
   it('fails closed without both app bindings', async () => {
     await expect(
       callCloudflareRealtime(

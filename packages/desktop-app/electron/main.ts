@@ -4299,7 +4299,58 @@ let quitForUpdateInProgress = false;
 
 const buildRemoteDesktopHostUrl = (baseUrl: string): string => {
   const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  return `${normalizedBase}/remote-desktop-host`;
+  // The dev Vite proxy reserves `/remote-desktop-host` for remote-access API routing.
+  // Keep the hidden renderer on the SPA root and select its dedicated surface by query.
+  return `${normalizedBase}/?aglitRemoteDesktopHost=1`;
+};
+
+const REMOTE_DESKTOP_HOST_RENDERER_BOOT_TIMEOUT_MS = 5_000;
+const REMOTE_DESKTOP_HOST_RENDERER_LOAD_ATTEMPTS = 2;
+
+type RemoteDesktopHostRendererBootProbe = {
+  pathname: string;
+  hasElectronInvoke: boolean;
+  hostEligible: boolean;
+  pendingPollScheduled: boolean;
+};
+
+const waitForRemoteDesktopHostRendererBoot = async (
+  hostWindow: NonNullable<typeof remoteDesktopHostWindow>
+): Promise<RemoteDesktopHostRendererBootProbe> => {
+  const result = (await hostWindow.webContents.executeJavaScript(
+    `(() => new Promise(resolve => {
+      const deadline = Date.now() + ${REMOTE_DESKTOP_HOST_RENDERER_BOOT_TIMEOUT_MS};
+      const readProbe = () => {
+        const node = document.getElementById('aglit-remote-desktop-host-debug');
+        let state = null;
+        try {
+          state = node?.textContent ? JSON.parse(node.textContent) : null;
+        } catch {
+          state = null;
+        }
+        const probe = {
+          pathname: window.location.pathname || '',
+          hasElectronInvoke: Boolean(window.electronAPI?.invoke),
+          hostEligible: state?.hostEligible === true,
+          pendingPollScheduled: state?.pendingPollScheduled === true,
+        };
+        if ((probe.hostEligible && probe.pendingPollScheduled) || Date.now() >= deadline) {
+          resolve(probe);
+          return;
+        }
+        window.setTimeout(readProbe, 100);
+      };
+      readProbe();
+    }))()`,
+    true
+  )) as Partial<RemoteDesktopHostRendererBootProbe> | null;
+
+  return {
+    pathname: typeof result?.pathname === 'string' ? result.pathname : '',
+    hasElectronInvoke: result?.hasElectronInvoke === true,
+    hostEligible: result?.hostEligible === true,
+    pendingPollScheduled: result?.pendingPollScheduled === true,
+  };
 };
 
 /**
@@ -4337,8 +4388,29 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
     console.warn('[RemoteDesktopWebRtc] Failed to configure isolated host renderer:', error);
   }
   const hostUrl = buildRemoteDesktopHostUrl(baseUrl);
-  console.log('[RemoteDesktopWebRtc] Loading isolated host renderer', { hostUrl });
-  await remoteDesktopHostWindow.loadURL(hostUrl);
+  let lastProbe: RemoteDesktopHostRendererBootProbe | null = null;
+  for (let attempt = 1; attempt <= REMOTE_DESKTOP_HOST_RENDERER_LOAD_ATTEMPTS; attempt += 1) {
+    console.log('[RemoteDesktopWebRtc] Loading isolated host renderer', { hostUrl, attempt });
+    await remoteDesktopHostWindow.loadURL(hostUrl);
+    lastProbe = await waitForRemoteDesktopHostRendererBoot(remoteDesktopHostWindow);
+    if (lastProbe.hostEligible && lastProbe.pendingPollScheduled) {
+      console.log('[RemoteDesktopWebRtc] Isolated host renderer ready', {
+        attempt,
+        ...lastProbe,
+      });
+      return;
+    }
+    console.warn('[RemoteDesktopWebRtc] Isolated host renderer failed readiness probe', {
+      attempt,
+      ...lastProbe,
+    });
+  }
+
+  remoteDesktopHostWindow.destroy();
+  remoteDesktopHostWindow = null;
+  throw new Error(
+    `Isolated WebRTC host renderer did not become ready: ${JSON.stringify(lastProbe)}`
+  );
 };
 
 let gracefulQuitRequestedFromSignal = false;
@@ -10000,8 +10072,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     show: !startHidden,
     width: 900,
     height: 700,
-    // Use dark background to match app theme
-    backgroundColor: '#0f172a',
+    // Match the light application shell so native rounded window corners never
+    // reveal a dark backing layer before or around the renderer surface.
+    backgroundColor: '#fbfbfc',
     title: windowTitle,
     // On Windows, use hidden title bar with native overlay controls for a modern look.
     // On macOS, use hiddenInset with traffic light positioning.
@@ -11345,11 +11418,10 @@ async function handleDeepLink(url: string): Promise<void> {
 
       if (await ensureMainWindowForDeepLink()) {
         if (isMacDemoModeHidden()) {
-          sendToRendererWhenReady(channel, payload);
-          return;
+          console.log('[DeepLink] Revealing Demo Mode for focused deep-link dispatch.');
+          await restoreFromMacDemoMode();
         }
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.focus();
+        focusMainApplicationWindow();
         sendToRendererWhenReady(channel, payload);
       }
     };

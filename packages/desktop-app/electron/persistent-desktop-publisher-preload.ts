@@ -11,6 +11,11 @@ const bridge: PersistentDesktopPublisherBridge = {
     ipcRenderer.on(channels.orchestrate, handler);
     return () => ipcRenderer.removeListener(channels.orchestrate, handler);
   },
+  onSuspend(listener) {
+    const handler = () => listener();
+    ipcRenderer.on(channels.suspend, handler);
+    return () => ipcRenderer.removeListener(channels.suspend, handler);
+  },
   prepareCapture: request => ipcRenderer.invoke(channels.prepareCapture, request),
   getManagedDeviceIdentity: () => ipcRenderer.invoke(channels.identity),
   invokeManagedDevice: request => ipcRenderer.invoke(channels.invokeManagedDevice, request),

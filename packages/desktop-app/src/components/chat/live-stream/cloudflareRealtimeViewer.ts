@@ -3,15 +3,22 @@ import {
   establishCloudflareDataChannelTransport,
 } from './cloudflareRealtimePeer';
 import {
+  CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
   CLOUDFLARE_REMOTE_DESKTOP_CURSOR_CHANNEL,
   CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
   type CloudflareRealtimeSessionApi,
   type CloudflareRealtimeSource,
   type CloudflareRealtimeState,
+  type CloudflareRealtimeDisconnectDiagnostic,
   type RemoteDesktopInputTransport,
 } from './cloudflareRealtimeProtocol';
+import {
+  collectCloudflareRealtimePeerStats,
+  createCloudflareRealtimeDisconnectDiagnostic,
+} from './cloudflareRealtimeDiagnostics';
 
 const RECONNECT_DELAY_MS = 1_500;
+const RECONNECT_MAX_DELAY_MS = 15_000;
 const SOURCE_RETRY_DELAYS_MS = [0, 300, 750, 1_500, 3_000] as const;
 
 export type CloudflareRealtimeViewerOptions = {
@@ -20,6 +27,8 @@ export type CloudflareRealtimeViewerOptions = {
   createPeer?: (configuration: RTCConfiguration) => RTCPeerConnection;
   getSource: () => Promise<CloudflareRealtimeSource>;
   onCursor?: (cursor: unknown) => void;
+  onDisconnectDiagnostic?: (diagnostic: CloudflareRealtimeDisconnectDiagnostic) => void;
+  onPeer?: (peer: RTCPeerConnection | null) => void;
   onSession?: (sessionId: string) => void;
   onStateChange?: (state: CloudflareRealtimeState) => void;
   onStream?: (stream: MediaStream | null) => void;
@@ -34,7 +43,38 @@ export class CloudflareRealtimeViewer {
   private sessionId: string | null = null;
   private reconnectTimer: number | null = null;
   private connectPromise: Promise<void> | null = null;
+  private reconnectAttempt = 0;
   private closed = false;
+
+  private emitDisconnectDiagnostic(
+    reason: string,
+    options: { delayMs?: number; error?: unknown; peer?: RTCPeerConnection | null } = {}
+  ): void {
+    const peer = options.peer === undefined ? this.peer : options.peer;
+    const diagnostic = createCloudflareRealtimeDisconnectDiagnostic({
+      component: 'viewer',
+      correlationId: this.options.correlationId,
+      reason,
+      sessionId: this.sessionId,
+      reconnectAttempt: this.reconnectAttempt,
+      reconnectDelayMs: options.delayMs,
+      peer,
+      inputChannel: this.inputChannel,
+      error: options.error,
+    });
+    console.warn('[CloudflareRealtimeViewer] disconnect-diagnostic', diagnostic);
+    this.options.onDisconnectDiagnostic?.(diagnostic);
+    void collectCloudflareRealtimePeerStats(peer)
+      .then(stats => {
+        if (Object.keys(stats).length === 0) return;
+        const enriched = { ...diagnostic, reason: `${reason}:stats`, stats };
+        console.warn('[CloudflareRealtimeViewer] disconnect-diagnostic', enriched);
+        this.options.onDisconnectDiagnostic?.(enriched);
+      })
+      .catch(error =>
+        console.warn('[CloudflareRealtimeViewer] disconnect stats collection failed', error)
+      );
+  }
 
   readonly inputTransport: RemoteDesktopInputTransport;
 
@@ -70,10 +110,29 @@ export class CloudflareRealtimeViewer {
       return this.connectPromise;
     }
     this.closed = false;
-    this.connectPromise = this.connectInternal(false).finally(() => {
+    this.connectPromise = this.attemptConnect(false).finally(() => {
       this.connectPromise = null;
     });
     return this.connectPromise;
+  }
+
+  private async attemptConnect(reconnecting: boolean): Promise<void> {
+    try {
+      await this.connectInternal(reconnecting);
+    } catch (error) {
+      this.emitDisconnectDiagnostic(reconnecting ? 'reconnect-attempt-failed' : 'connect-failed', {
+        error,
+      });
+      const failedSessionId = this.sessionId;
+      this.sessionId = null;
+      this.disposePeer();
+      if (failedSessionId) {
+        await this.options.api.closeSession?.(failedSessionId).catch(closeError => {
+          console.warn('[CloudflareRealtimeViewer] Failed to close failed viewer session', closeError);
+        });
+      }
+      throw error;
+    }
   }
 
   private async connectInternal(reconnecting: boolean): Promise<void> {
@@ -102,14 +161,21 @@ export class CloudflareRealtimeViewer {
       iceServers: session.iceServers ?? [{ urls: 'stun:stun.cloudflare.com:3478' }],
     });
     this.peer = peer;
+    this.options.onPeer?.(peer);
     this.watchConnection(peer);
     peer.addEventListener('track', event => {
       if (peer === this.peer) {
-        event.track.addEventListener('ended', () => this.scheduleReconnect(0), { once: true });
+        event.track.addEventListener(
+          'ended',
+          () => {
+            this.emitDisconnectDiagnostic('remote-video-track-ended', { delayMs: 0 });
+            this.scheduleReconnect(0, 'remote-video-track-ended');
+          },
+          { once: true }
+        );
         this.options.onStream?.(event.streams[0] ?? new MediaStream([event.track]));
       }
     });
-    await establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId);
     const tracksResponse = await this.options.api.addTracks({
       sessionId: session.sessionId,
       tracks: [
@@ -125,9 +191,41 @@ export class CloudflareRealtimeViewer {
         },
       ],
     });
+    const failedTrack = tracksResponse.tracks.find(track => track.errorCode || track.errorDescription);
+    if (failedTrack) {
+      throw new Error(
+        failedTrack.errorDescription ||
+          failedTrack.errorCode ||
+          'Cloudflare Realtime could not subscribe to the publisher video track'
+      );
+    }
     await applyCloudflareRemoteOffer(this.options.api, peer, session.sessionId, tracksResponse);
+    this.options.onStateChange?.('connected');
+    this.reconnectAttempt = 0;
+
+    // Video is the viewer readiness boundary. Input and cursor channels are an
+    // optional control plane and Cloudflare can reject their negotiation while
+    // the subscribed media track remains healthy. Keep that video connected and
+    // surface controls when negotiation succeeds instead of tearing down the
+    // whole viewer and starting another reconnect loop.
+    if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
+      void this.establishControlPlane(peer, session.sessionId, source).catch(error => {
+        if (peer === this.peer && !this.closed) {
+          console.warn('[CloudflareRealtimeViewer] Control plane setup failed', error);
+        }
+      });
+    }
+  }
+
+  private async establishControlPlane(
+    peer: RTCPeerConnection,
+    sessionId: string,
+    source: CloudflareRealtimeSource
+  ): Promise<void> {
+    await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId);
+    if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
     const dataResponse = await this.options.api.addDataChannels({
-      sessionId: session.sessionId,
+      sessionId,
       dataChannels: [
         { location: 'local', dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL },
         {
@@ -138,6 +236,7 @@ export class CloudflareRealtimeViewer {
         },
       ],
     });
+    if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
     const input = dataResponse.dataChannels.find(channel => channel.location === 'local');
     const cursor = dataResponse.dataChannels.find(channel => channel.location === 'remote');
     if (!input || !cursor) {
@@ -162,7 +261,6 @@ export class CloudflareRealtimeViewer {
         console.warn('[CloudflareRealtimeViewer] Invalid cursor packet', error);
       }
     });
-    this.options.onStateChange?.('connected');
   }
 
   private async resolveSourceAfterSession(): Promise<CloudflareRealtimeSource> {
@@ -197,25 +295,37 @@ export class CloudflareRealtimeViewer {
       if (peer.connectionState === 'connected') {
         this.options.onStateChange?.('connected');
       } else if (peer.connectionState === 'failed') {
-        this.scheduleReconnect(0);
+        this.emitDisconnectDiagnostic('peer-connection-failed', { delayMs: 0, peer });
+        this.scheduleReconnect(0, 'peer-connection-failed');
       } else if (peer.connectionState === 'disconnected') {
-        this.scheduleReconnect(RECONNECT_DELAY_MS);
+        this.emitDisconnectDiagnostic('peer-connection-disconnected', {
+          delayMs: RECONNECT_DELAY_MS,
+          peer,
+        });
+        this.scheduleReconnect(RECONNECT_DELAY_MS, 'peer-connection-disconnected');
       }
     });
   }
 
-  private scheduleReconnect(delayMs: number): void {
+  private scheduleReconnect(delayMs?: number, reason = 'reconnect-retry'): void {
     if (this.reconnectTimer != null || this.closed) {
       return;
     }
     this.options.onStateChange?.('reconnecting');
+    const retryDelayMs =
+      delayMs ??
+      Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_DELAY_MS * 2 ** this.reconnectAttempt);
+    if (reason === 'reconnect-retry') {
+      this.emitDisconnectDiagnostic(reason, { delayMs: retryDelayMs });
+    }
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
-      void this.connectInternal(true).catch(error => {
+      void this.attemptConnect(true).catch(error => {
         console.warn('[CloudflareRealtimeViewer] Reconnect failed', error);
-        this.scheduleReconnect(RECONNECT_DELAY_MS);
+        this.reconnectAttempt += 1;
+        this.scheduleReconnect(undefined, 'reconnect-retry');
       });
-    }, delayMs);
+    }, retryDelayMs);
   }
 
   private disposePeer(): void {
@@ -225,11 +335,13 @@ export class CloudflareRealtimeViewer {
     this.cursorChannel = null;
     this.peer?.close();
     this.peer = null;
+    this.options.onPeer?.(null);
     this.options.onStream?.(null);
   }
 
   async close(): Promise<void> {
     this.closed = true;
+    this.reconnectAttempt = 0;
     if (this.reconnectTimer != null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

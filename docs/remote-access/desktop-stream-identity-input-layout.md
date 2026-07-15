@@ -1,0 +1,197 @@
+# Desktop stream identity, input, and narrow layout
+
+## Employee identity
+
+The employee selector is keyed by canonical `deviceId`, never by display name and never by
+`deviceId + workspaceId`. A device with several managed workspaces renders once and exposes its
+workspace choices beneath that employee row. This prevents duplicate employees such as Milly while
+preserving navigation to each legitimate workspace. Distinct devices that happen to share a label
+remain distinct.
+
+Registry entries with `runtimeTarget: "host"` are orchestration transports, not employee desktops.
+They must not be presented as healthy app/stream targets. A user-facing employee needs a guest/app
+device identity with its own managed keypair, runtime registration, last frame, and stream health.
+
+## Low-latency desktop typing
+
+Browser key events are coalesced for at most 16 ms and sent through the existing authenticated
+runtime interaction API. Cloudflare Realtime is video fanout only: a failed SFU data-channel
+renegotiation must never mutate or close the media peer. The host coalesces input for at most
+another 8 ms. macOS type and key packets are written to the
+persistent native helper without waiting for an acknowledgement; stdin ordering preserves key/type
+order while preventing a delayed helper acknowledgement from blocking the reliable-input queue for
+seconds.
+
+```mermaid
+sequenceDiagram
+  participant UI as Stream viewer
+  participant API as Authenticated runtime API
+  participant Host as Desktop WebRTC host
+  participant Helper as Native input helper
+  participant App as Focused remote app
+  UI->>API: type(text, clientSentAtEpochMs)
+  API->>Host: authorized input packet
+  Host->>Helper: ordered fire-and-forget type/key packet
+  Helper->>App: native keyboard events
+  App-->>UI: next WebRTC video frame
+```
+
+Latency investigations should keep other automation idle and record both the packet timestamp and
+the first video frame that visibly contains the marker. Dispatch logs alone are not visible-render
+proof.
+
+Persisted input actions include `clientSentAtEpochMs`, `viewerToHostDispatchMs`, and
+`inputDebugId`. Those fields let an investigation separate viewer/network delay from host-to-frame
+delay without adding another input transport. A healthy run should pair the persisted action with
+the first decoded video frame containing the same unique marker.
+
+## Viewer and transport lifecycle
+
+The Cloudflare Realtime transport is keyed only by `deviceId + streamId`. Workspace, chat session,
+and agent values may accompany the request so the UI can navigate and the desktop can route legacy
+input fallbacks, but they are not stream identity and are never authorization evidence. Viewers pass
+the consolidated user-to-device authorization boundary; publishers pass the managed-device
+signature boundary. After those checks, one persistent publisher can fan out to every authorized
+viewer of that device stream, including viewers opened from different chats or workspace pages.
+
+```mermaid
+flowchart LR
+  D[Signed device publisher] --> S[Cloudflare SFU\ndeviceId + streamId]
+  V1[Authorized viewer A] --> S
+  V2[Authorized viewer B] --> S
+  S --> V1
+  S --> V2
+  C[Chat / workspace / agent context] -. UI and input context only .-> V1
+  C -. never stream identity .-> V2
+```
+
+Creating a viewer must not probe or hydrate a chat. Publisher discovery compares only device and
+stream identity; each viewer's control commands use its authorized runtime API scope. This keeps
+new-chat, existing-chat, and multi-tab
+viewers on the same transport and removes chat lifecycle failures from desktop connectivity.
+
+Viewer creation asks the device runtime to orchestrate the persistent publisher with a full
+body-bound and path-bound public-worker signature. That internal control request is authenticated
+by the consolidated remote middleware and must bypass viewer remote-session/2FA binding; it never
+borrows a browser cookie. The same verified request object then reaches the remote-worker route
+gate, which reuses the cached verification. Managed deployment derives the matching public key
+from the worker signing key (or accepts an explicit public key), persists it in the managed
+LaunchAgent, and treats a missing/mismatched grant as a plist repair condition on every rollout.
+
+The supervisor-owned publisher is considered alive only when its renderer has a positive OS PID
+and has answered its latest orchestration request. A renderer crash can leave an Electron
+`BrowserWindow` object behind with PID `0`; that state is dead and the next orchestration replaces
+it through one serialized lifecycle operation. The replacement must publish successfully before
+the stale window is discarded. Every managed generation promotion scopes the publisher release
+fingerprint to that generation. This forces an overlapping publisher replacement even when a
+source fingerprint already matches a locally built candidate while the live renderer still has
+the previous canonical bundle in memory.
+
+Canonical macOS promotion stages and validates the complete replacement bundle before changing
+`/Applications/Aglit AI.app`. Commit uses the same-volume `renameatx_np(RENAME_SWAP)` operation so
+the canonical path is never absent. Moving the live bundle to backup and then copying the new app
+is prohibited: if Chromium restarts its GPU or network helper during that gap, helper resolution
+fails and tears down the otherwise healthy generation and desktop stream.
+
+Managed TCC repair is idempotent. If the app and helper grants already contain the expected signed
+designated requirements, deployment does not rewrite the rows and does not reload `tccd`. When a
+grant genuinely changes, dialog cleanup is limited to permission-warning processes created after
+that reload; pre-existing dialogs are never terminated. Publisher readiness, rather than helper
+startup alone, is the final capture proof.
+
+A browser tab owns a local WebRTC media peer only while it is visible. When the document becomes
+hidden, the viewer closes its peer but preserves the last decoded frame and does not
+terminate the remote signaling session. Returning to the tab performs one foreground reconnect.
+Reconnect timers, startup loops, and focus retries must remain idle while the document is hidden.
+
+Every publisher/viewer disconnect records a reason-coded diagnostic. It includes the peer, ICE,
+signaling, and gathering states; reconnect delay and attempt; online/visibility state; capture-track
+and input-channel state; selected candidate-pair RTT and available bitrate; RTP frame, packet, and
+QP counters; and any thrown provider error. Publisher diagnostics cross the internal status IPC
+boundary into the managed process log. Renderer termination separately records Chromium's exit
+reason and code. This distinguishes transport loss, capture loss, renderer crashes, and deliberate
+promotion cleanup without inferring a cause from memory pressure alone.
+
+This boundary is important because each retained hidden peer allocates host-side ICE and DTLS,
+capture, and renderer resources. Unbounded hidden peers can make input delivery progressively slow
+and eventually take down the desktop generation, which simultaneously disconnects live streams,
+terminal tools, and the MCP/SDK transport.
+
+Remote signaling uses the typed runtime API over HTTP. An empty legacy WebRTC event read is held by
+the authenticated device runtime for up to 25–30 seconds and returns immediately when an event
+arrives. This retains the existing deny-by-default route middleware while avoiding a fresh public
+auth/KV read every 250 ms. Cloudflare Realtime remains the primary media path; long polling is the
+bounded compatibility path, not a second stream identity or automation stack.
+
+The MCP stdio bridge and task-launched Codex
+processes likewise use the supervisor-owned stable HTTP endpoint. The supervisor starts and health
+checks a candidate on private ports, atomically changes its in-memory current target, gives
+already-proxied requests a fixed 15-second overlap, and then stops the old generation regardless of
+drain telemetry. New localhost SDK requests never follow chat/session routing pins and never
+discover generation-specific ports from `deploy.json`.
+IPC remains an explicitly requested compatibility mode only.
+
+```mermaid
+sequenceDiagram
+  participant SDK as MCP / SDK client
+  participant S as Stable supervisor :49118
+  participant A as Active generation
+  participant C as Candidate private ports
+  S->>S: stage complete app beside live canonical app
+  S->>C: start and health-check
+  SDK->>S: request before swap
+  S->>A: proxy
+  S->>S: atomically swap app directories
+  S->>S: atomic currentTarget = candidate
+  SDK->>S: request after swap (same URL)
+  S->>C: proxy
+  S->>A: stop after fixed 15s grace
+```
+
+Remote bootstrap deduplicates an in-flight authorization check by the full
+`deviceId:workspaceId:sessionId:view` scope. A second render for the same scope waits for the existing
+check instead of creating duplicate auth, workspace, chat, frame, and stream requests. A different
+scope is never collapsed into that request.
+
+## Narrow stream layout
+
+The page measures the actual stream-stage content width. At widths of `640px` or less it initially
+shows stream thumbnails only; viewport height alone does not force thumbnail mode. Normal desktop
+windows, including a 900×700 window whose stream stage is wider than 640px, keep the large primary
+stream. Selecting a compact thumbnail explicitly opens that stream in the large/fullscreen view;
+exiting returns to the thumbnail grid. The rule applies equally to local and remote-scoped routes.
+
+Thumbnail media uses `object-fit: contain` on a black surface. Any aspect-ratio letterboxing is
+therefore black, never inherited white page chrome.
+
+## Chat visual system
+
+Remote and embedded chat panels are monochrome. Legacy timeline or approval components that still
+emit slate utility classes are normalized only inside `.aglit-new-chat-embedded-panel` and
+`.aglit-remote-chat-light-theme`; the normalization must not leak into unrelated dark application
+surfaces.
+
+## Verification
+
+- Employee rows: verify one row per `deviceId`, workspace buttons remain navigable, and same-name
+  distinct device IDs are not collapsed.
+- Health: pair selector screenshots with a current JSON health response and a current last-frame
+  timestamp for the exact device.
+- Input: record dispatch-to-visible-frame latency with a unique marker in a harmless app.
+- Lifecycle: background and foreground the existing tab, confirm the hidden peer is closed without
+  a remote terminate request, then confirm exactly one fresh live track after foregrounding.
+- Publisher recovery: terminate the hidden publisher renderer, confirm status does not report PID
+  `0` as alive, and verify the next orchestration creates one replacement and returns advancing
+  video.
+- Publisher authorization: send a signed orchestration POST without a viewer remote-session
+  cookie, verify the consolidated middleware accepts it, and verify an unsigned request still
+  receives `401`/`403` before the supervisor handler.
+- Media/control isolation: force Cloudflare's data-channel endpoint to return `502`, verify no
+  data-channel request is made by the production media path, video continues advancing, and an
+  authenticated runtime-API click still reaches the device.
+- Signaling load: with no pending events, verify one 25–30 second request replaces the previous
+  250 ms polling loop and that a new answer/ICE event releases the request immediately.
+- Layout: verify a 900×700 desktop window keeps the large stream, then constrain the actual stream
+  stage to 640px or less, select a thumbnail, and verify the large view appears only after selection.
+- Styling: verify legacy cards and approval surfaces are black/white in the real chat while stream
+  letterboxing and compact thumbnail padding remain black.

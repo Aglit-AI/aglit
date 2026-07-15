@@ -34,6 +34,7 @@ describe('createCloudflareRealtimeSessionApi', () => {
         deviceId: 'device-1',
         role: 'publisher',
         sessionId: 'chat-1',
+        streamId: 'stream-1',
         workspaceId: 'workspace-1',
       },
     ]);
@@ -53,16 +54,57 @@ describe('createCloudflareRealtimeSessionApi', () => {
       deviceId: 'device-1',
       role: 'publisher',
       sessionId: 'chat-1',
+      streamId: 'stream-1',
       workspaceId: 'workspace-1',
     });
 
     expect(transport).toHaveBeenCalledWith({
-      body: { agentId: 'agent-1', participantRole: 'publisher' },
+      body: {
+        participantRole: 'publisher',
+        streamId: 'stream-1',
+      },
       deviceId: 'device-1',
       keyFingerprint: 'fingerprint-1',
       method: 'POST',
       path: '/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
     });
+  });
+
+  it('serializes browser session descriptions before crossing Electron IPC', async () => {
+    const transport = jest.fn(async () => ({
+      sessionDescription: { type: 'answer' as const, sdp: 'ok' },
+    }));
+    const invoke = createManagedDeviceCloudflareRealtimeInvoker({
+      identity: { deviceId: 'device-1', keyFingerprint: 'fingerprint-1' },
+      transport,
+    });
+    const browserDescription = Object.create(null) as RTCSessionDescriptionInit;
+    Object.defineProperties(browserDescription, {
+      type: { value: 'offer', enumerable: false },
+      sdp: { value: 'publisher-offer', enumerable: false },
+    });
+
+    await invoke({
+      action: 'add-tracks',
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      realtimeSessionId: 'publisher-session',
+      role: 'publisher',
+      sessionDescription: browserDescription,
+      sessionId: 'chat-1',
+      streamId: 'stream-1',
+      tracks: [{ location: 'local', mid: '0', trackName: 'desktop-video' }],
+      workspaceId: 'workspace-1',
+    });
+
+    expect(transport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: {
+          sessionDescription: { type: 'offer', sdp: 'publisher-offer' },
+          tracks: [{ location: 'local', mid: '0', trackName: 'desktop-video' }],
+        },
+      })
+    );
   });
 
   it('rejects a managed-device signer with a different device scope', async () => {
@@ -77,6 +119,7 @@ describe('createCloudflareRealtimeSessionApi', () => {
         deviceId: 'device-1',
         role: 'publisher',
         sessionId: 'chat-1',
+        streamId: 'stream-1',
         workspaceId: 'workspace-1',
       })
     ).rejects.toThrow('signer scope');
@@ -112,6 +155,7 @@ describe('createCloudflareRealtimeSessionApi', () => {
       realtimeSessionId: 'viewer-session',
       role: 'viewer',
       sessionId: 'chat-1',
+      streamId: 'stream-1',
       workspaceId: 'workspace-1',
     });
   });

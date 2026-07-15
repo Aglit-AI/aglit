@@ -343,13 +343,17 @@ export class WindowRecordingService {
     }
     const worker = this.getScreenCaptureKitWorker();
     const sessionKey = `readiness:${process.pid}`;
-    const probe = async (): Promise<void> => {
+    const deadline = Date.now() + Math.max(1, timeoutMs);
+    const probe = async (remainingMs: number): Promise<void> => {
       const result = await worker.capture({
         target: 'display',
         displayId: 1,
         width: 320,
         height: 200,
-        timeoutMs: Math.min(15000, Math.max(4000, timeoutMs)),
+        // A cold ScreenCaptureKit discovery on a managed VM can exceed 30 seconds.
+        // Keep one bounded attempt alive for the caller's actual readiness budget
+        // instead of repeatedly killing the helper just before it can return.
+        timeoutMs: Math.max(4000, remainingMs - 1000),
         sessionKey,
         keepAlive: true,
       });
@@ -358,19 +362,19 @@ export class WindowRecordingService {
       }
     };
 
-    const runWithTimeout = (): Promise<void> => {
+    const runWithTimeout = (remainingMs: number): Promise<void> => {
       let timer: NodeJS.Timeout | null = null;
       return Promise.race([
-        probe(),
+        probe(remainingMs),
         new Promise<never>((_, reject) => {
           timer = setTimeout(
             () =>
               reject(
                 new Error(
-                  `Screen capture helper display readiness probe timed out after ${timeoutMs}ms`
+                  `Screen capture helper display readiness probe timed out after ${remainingMs}ms`
                 )
               ),
-            Math.max(1, timeoutMs)
+            Math.max(1, remainingMs)
           );
           timer.unref?.();
         }),
@@ -382,7 +386,7 @@ export class WindowRecordingService {
     };
 
     try {
-      await runWithTimeout();
+      await runWithTimeout(Math.max(1, deadline - Date.now()));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/declined TCCs|Screen Recording permission/i.test(message)) {
@@ -390,8 +394,16 @@ export class WindowRecordingService {
           `${message}. Screen capture permission is not recoverable by restarting the helper.`
         );
       }
+      const remainingBeforeRestart = deadline - Date.now();
+      if (remainingBeforeRestart <= 5000) {
+        throw error;
+      }
       await worker.restart();
-      await runWithTimeout();
+      const remainingAfterRestart = deadline - Date.now();
+      if (remainingAfterRestart <= 1000) {
+        throw error;
+      }
+      await runWithTimeout(remainingAfterRestart);
     } finally {
       await worker.release(sessionKey).catch(() => undefined);
     }

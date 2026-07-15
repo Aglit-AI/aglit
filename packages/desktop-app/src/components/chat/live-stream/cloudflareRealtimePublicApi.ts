@@ -67,6 +67,8 @@ const normalizeTracks = (
         sessionId?: string;
         trackName?: string;
         kind?: string;
+        errorCode?: string;
+        errorDescription?: string;
       }>
     | undefined
 ): CloudflareRealtimeTrack[] =>
@@ -75,6 +77,8 @@ const normalizeTracks = (
       ? [
           {
             location: track.location,
+            errorCode: track.errorCode,
+            errorDescription: track.errorDescription,
             mid: track.mid,
             sessionId: track.sessionId,
             trackName: track.trackName,
@@ -131,7 +135,6 @@ export const createCloudflareRealtimeViewerInvoker =
   (client: PublicApiClient): CloudflareRealtimeOrchestrationInvoker =>
   async request => {
     const scopedSession = {
-      agentId: request.agentId,
       deviceId: request.deviceId,
       sessionId: request.sessionId,
       workspaceId: request.workspaceId,

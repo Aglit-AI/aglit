@@ -3,16 +3,19 @@ import type {
   CloudflareRealtimeOrchestrationResponse,
 } from '../src/components/chat/live-stream/cloudflareRealtimeSessionApi';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
+import type { CloudflareRealtimeDisconnectDiagnostic } from '../src/components/chat/live-stream/cloudflareRealtimeProtocol';
 
 export type PersistentDesktopPublisherStatus = {
   state: 'booted' | 'publishing' | 'ready' | 'reconnecting' | 'failed' | 'closed';
   message?: string;
   publisherSessionId?: string;
   sessionId?: string;
+  disconnectDiagnostic?: CloudflareRealtimeDisconnectDiagnostic;
 };
 
 export type PersistentDesktopPublisherBridge = {
   onOrchestrate(listener: (request: PersistentDesktopPublisherOrchestration) => void): () => void;
+  onSuspend(listener: () => void): () => void;
   prepareCapture(request: PersistentDesktopPublisherOrchestration): Promise<void>;
   getManagedDeviceIdentity(): Promise<{ deviceId: string; keyFingerprint: string }>;
   invokeManagedDevice(
@@ -30,6 +33,7 @@ export type PersistentDesktopPublisherBridge = {
 
 export const PERSISTENT_DESKTOP_PUBLISHER_CHANNELS = {
   orchestrate: 'persistent-desktop-publisher:orchestrate',
+  suspend: 'persistent-desktop-publisher:suspend',
   prepareCapture: 'persistent-desktop-publisher:prepare-capture',
   identity: 'persistent-desktop-publisher:identity',
   invokeManagedDevice: 'persistent-desktop-publisher:invoke-managed-device',

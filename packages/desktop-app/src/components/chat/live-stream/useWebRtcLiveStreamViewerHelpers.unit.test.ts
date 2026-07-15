@@ -4,6 +4,9 @@ import {
   buildWebRtcViewerTargetKey,
   WEBRTC_IDLE_STOP_GRACE_MS,
   getWebRtcViewerStopDelay,
+  shouldReconnectWebRtcAfterMediaStall,
+  shouldRunWebRtcViewerReconnect,
+  shouldUseCloudflareRealtimeDesktopFanout,
 } from './useWebRtcLiveStreamViewerHelpers';
 
 describe('getWebRtcViewerStopDelay', () => {
@@ -17,6 +20,70 @@ describe('getWebRtcViewerStopDelay', () => {
 
   it('stops immediately for explicit target switches', () => {
     expect(getWebRtcViewerStopDelay('viewer-target-changed')).toBe(0);
+  });
+});
+
+describe('WebRTC viewer visibility lifecycle', () => {
+  it('does not run reconnect work while hidden', () => {
+    expect(shouldRunWebRtcViewerReconnect({ visibilityState: 'hidden' })).toBe(false);
+  });
+
+  it('allows the foreground lifecycle to recover only when needed', () => {
+    expect(shouldRunWebRtcViewerReconnect({ visibilityState: 'visible' })).toBe(true);
+  });
+});
+
+describe('WebRTC media-stall recovery', () => {
+  it('keeps a connected live screen track instead of reconnecting a static desktop', () => {
+    expect(
+      shouldReconnectWebRtcAfterMediaStall({
+        connectionState: 'connected',
+        mediaTrackReadyState: 'live',
+      })
+    ).toBe(false);
+  });
+
+  it('reconnects when the peer or media track is no longer healthy', () => {
+    expect(
+      shouldReconnectWebRtcAfterMediaStall({
+        connectionState: 'disconnected',
+        mediaTrackReadyState: 'live',
+      })
+    ).toBe(true);
+    expect(
+      shouldReconnectWebRtcAfterMediaStall({
+        connectionState: 'connected',
+        mediaTrackReadyState: 'ended',
+      })
+    ).toBe(true);
+  });
+});
+
+describe('Cloudflare desktop fanout selection', () => {
+  it('uses explicit device and workspace scope without relying on hydrated browser state', () => {
+    expect(
+      shouldUseCloudflareRealtimeDesktopFanout({
+        captureSpeakerAudio: false,
+        deviceId: 'device_demo',
+        streamId: 'display-1',
+        streamType: 'desktop',
+        viewerMicrophoneEnabled: false,
+        workspaceId: 'workspace_demo',
+      })
+    ).toBe(true);
+  });
+
+  it('keeps bidirectional audio on the direct transport until fanout supports it', () => {
+    expect(
+      shouldUseCloudflareRealtimeDesktopFanout({
+        captureSpeakerAudio: true,
+        deviceId: 'device_demo',
+        streamId: 'display-1',
+        streamType: 'desktop',
+        viewerMicrophoneEnabled: false,
+        workspaceId: 'workspace_demo',
+      })
+    ).toBe(false);
   });
 });
 

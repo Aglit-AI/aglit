@@ -14,7 +14,10 @@ import {
   RemoteSessionService,
 } from '../services/remote/remote-session-service';
 import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service';
-import { verifyRemoteWorkerEmailIdentity } from '../utils/remote-worker-identity';
+import {
+  verifyRemoteWorkerEmailIdentity,
+  verifyRemoteWorkerIdentity,
+} from '../utils/remote-worker-identity';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 
 /**
@@ -527,6 +530,21 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     // When false we still enforce E2E but return requiresTwoFactor:false.
 
     if (isAuthGetRequest || isAuthPostRequest) {
+      return next();
+    }
+
+    // Internal public-worker control calls already carry a body-bound, path-bound
+    // worker identity. They do not (and must not need to) borrow a viewer's
+    // remote-session cookie. Verify the stronger request identity here so the
+    // consolidated auth boundary can pass the same cached verification to the
+    // route-level remote-worker gate without accidentally diverting the request
+    // into viewer 2FA/session bootstrap.
+    const workerIdentityVerification = verifyRemoteWorkerIdentity(remoteReq, {
+      email: remoteUserEmail,
+      userId: null,
+      authMode: 'email',
+    });
+    if (workerIdentityVerification.ok) {
       return next();
     }
 

@@ -6,6 +6,7 @@ const REALTIME_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-scope:';
 const REALTIME_SOURCE_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-source-scope:';
 const REALTIME_SESSION_TTL_SECONDS = 86_400;
 const DEFAULT_REALTIME_STREAM_ID = 'display-1';
+const CLOUDFLARE_REALTIME_REQUEST_TIMEOUT_MS = 15_000;
 
 export type CloudflareRealtimeParticipantRole = 'publisher' | 'viewer';
 
@@ -44,12 +45,12 @@ export type CloudflareRealtimeSessionRecord = {
 
 export type CloudflareRealtimeScope = Pick<
   CloudflareRealtimeSessionRecord,
-  'deviceId' | 'workspaceId' | 'chatSessionId' | 'agentId'
+  'deviceId' | 'streamId'
 >;
 
 export type CloudflareRealtimeSourceScope = Pick<
   CloudflareRealtimeSessionRecord,
-  'deviceId' | 'workspaceId' | 'agentId' | 'streamId'
+  'deviceId' | 'streamId'
 >;
 
 export class CloudflareRealtimeConfigurationError extends Error {
@@ -85,9 +86,7 @@ export const getCloudflareRealtimeHealth = (env: CloudflareRealtimeConfigEnv) =>
 
 export const buildCloudflareRealtimeParticipantId = (input: {
   deviceId: string;
-  workspaceId: string;
-  chatSessionId: string;
-  agentId: string;
+  streamId?: string;
   participantRole: CloudflareRealtimeParticipantRole;
   participantSubject: string;
 }): string => {
@@ -95,9 +94,7 @@ export const buildCloudflareRealtimeParticipantId = (input: {
     .update(
       [
         input.deviceId,
-        input.workspaceId,
-        input.chatSessionId,
-        input.agentId,
+        input.streamId || DEFAULT_REALTIME_STREAM_ID,
         input.participantRole,
         input.participantSubject,
       ].join('\u001f')
@@ -115,23 +112,20 @@ const scopeMatches = (
   scope: CloudflareRealtimeScope
 ): boolean =>
   record.deviceId === scope.deviceId &&
-  record.workspaceId === scope.workspaceId &&
-  record.chatSessionId === scope.chatSessionId &&
-  record.agentId === scope.agentId;
+  (record.streamId || DEFAULT_REALTIME_STREAM_ID) ===
+    (scope.streamId || DEFAULT_REALTIME_STREAM_ID);
 
 const sourceScopeMatches = (
   record: CloudflareRealtimeSessionRecord,
   scope: CloudflareRealtimeSourceScope
 ): boolean =>
   record.deviceId === scope.deviceId &&
-  record.workspaceId === scope.workspaceId &&
-  record.agentId === scope.agentId &&
   (record.streamId || DEFAULT_REALTIME_STREAM_ID) ===
     (scope.streamId || DEFAULT_REALTIME_STREAM_ID);
 
 export const buildCloudflareRealtimeScopePrefix = (scope: CloudflareRealtimeScope): string => {
   const digest = createHash('sha256')
-    .update([scope.deviceId, scope.workspaceId, scope.chatSessionId, scope.agentId].join('\u001f'))
+    .update([scope.deviceId, scope.streamId || DEFAULT_REALTIME_STREAM_ID].join('\u001f'))
     .digest('hex');
   return `${REALTIME_SCOPE_KEY_PREFIX}${digest}:`;
 };
@@ -143,8 +137,6 @@ export const buildCloudflareRealtimeSourceScopePrefix = (
     .update(
       [
         scope.deviceId,
-        scope.workspaceId,
-        scope.agentId,
         scope.streamId || DEFAULT_REALTIME_STREAM_ID,
       ].join('\u001f')
     )
@@ -311,7 +303,8 @@ type RealtimeOperation =
 export const callCloudflareRealtime = async (
   env: CloudflareRealtimeEnv,
   operation: RealtimeOperation,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = CLOUDFLARE_REALTIME_REQUEST_TIMEOUT_MS
 ): Promise<Record<string, unknown>> => {
   const appId = configuredValue(env.CLOUDFLARE_REALTIME_APP_ID);
   const apiToken = configuredValue(env.CLOUDFLARE_REALTIME_API_TOKEN);
@@ -358,13 +351,28 @@ export const callCloudflareRealtime = async (
     };
     requestInit.body = JSON.stringify(operation.body);
   }
-  const response = await fetchImpl(`${CLOUDFLARE_REALTIME_API_ORIGIN}${path}`, requestInit);
-  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) {
-    throw new CloudflareRealtimeApiError(
-      response.status,
-      typeof payload.errorCode === 'string' ? payload.errorCode : null
-    );
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(new Error(`Cloudflare Realtime request timed out after ${timeoutMs}ms`)),
+    timeoutMs
+  );
+  try {
+    const response = await fetchImpl(`${CLOUDFLARE_REALTIME_API_ORIGIN}${path}`, {
+      ...requestInit,
+      signal: controller.signal,
+    });
+    const payload = (await response.json().catch(error => {
+      if (controller.signal.aborted) throw controller.signal.reason ?? error;
+      return {};
+    })) as Record<string, unknown>;
+    if (!response.ok) {
+      throw new CloudflareRealtimeApiError(
+        response.status,
+        typeof payload.errorCode === 'string' ? payload.errorCode : null
+      );
+    }
+    return payload;
+  } finally {
+    clearTimeout(timeout);
   }
-  return payload;
 };

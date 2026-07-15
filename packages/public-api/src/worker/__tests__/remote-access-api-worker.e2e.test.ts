@@ -122,16 +122,11 @@ const createApp = () => {
 describe('encrypted notification attachment capability', () => {
   it('proxies the exact token-gated route without requiring user auth or exposing metadata', async () => {
     const app = createApp();
-    const env = createProdEnv();
+    const env = { ...(await createEnvWithRemoteWorkerIdentity()), ENVIRONMENT: 'production' };
     const originalFetch = globalThis.fetch;
+    let forwardedRequest: Request | null = null;
     const upstreamFetch = jest.fn(async (request: RequestInfo | URL) => {
-      const requestUrl = new URL(request instanceof Request ? request.url : String(request));
-      expect(requestUrl.origin).toBe('https://6274c588cc041450-api.aglit.ai');
-      expect(requestUrl.pathname).toBe(
-        '/remote-access/api/notification-assets/asset_capability_1'
-      );
-      expect(requestUrl.searchParams.get('token')).toBe('opaque-token-at-least-twenty-four');
-      expect(requestUrl.searchParams.get('workspaceId')).toBe('workspace-1');
+      forwardedRequest = request instanceof Request ? request : new Request(request);
       return new Response(JSON.stringify({ _aglitEncryptedBlob: true, envelope: {} }), {
         status: 200,
         headers: {
@@ -151,6 +146,22 @@ describe('encrypted notification attachment capability', () => {
       expect(response.headers.get('x-aglit-encrypted-blob')).toBe('1');
       expect(await response.json()).toEqual({ _aglitEncryptedBlob: true, envelope: {} });
       expect(upstreamFetch).toHaveBeenCalledTimes(1);
+      expect(forwardedRequest).not.toBeNull();
+      const requestUrl = new URL(forwardedRequest!.url);
+      expect(requestUrl.origin).toBe('https://6274c588cc041450-api.aglit.ai');
+      expect(requestUrl.pathname).toBe(
+        '/remote-access/api/notification-assets/asset_capability_1'
+      );
+      expect(requestUrl.searchParams.get('token')).toBe('opaque-token-at-least-twenty-four');
+      expect(requestUrl.searchParams.get('workspaceId')).toBe('workspace-1');
+      expect(forwardedRequest!.headers.get('x-aglit-user-email')).toBe(
+        'notification-assets@aglit.ai'
+      );
+      expect(forwardedRequest!.headers.get('x-aglit-worker-identity-path')).toBe(
+        `${requestUrl.pathname}${requestUrl.search}`
+      );
+      expect(forwardedRequest!.headers.get('x-aglit-worker-identity-signature')).toBeTruthy();
+      expect(forwardedRequest!.headers.get('x-aglit-worker-email-signature')).toBeTruthy();
     } finally {
       globalThis.fetch = originalFetch;
     }

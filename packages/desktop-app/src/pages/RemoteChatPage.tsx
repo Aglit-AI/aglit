@@ -61,6 +61,7 @@ import {
   setPublicRuntimeApiKey,
   setRemoteSessionId,
 } from '../config/api';
+import { isElectronDesktopContext } from '../config/app-execution-context';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import {
   getRemoteRuntime,
@@ -233,6 +234,21 @@ const shouldBypassWorkspaceSessionValidation = (): boolean => {
     return false;
   }
 
+  const hostname = window.location.hostname.trim().toLowerCase();
+  const isLoopbackHost =
+    hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
+  const localRoute = useRemoteRouteStore.getState();
+  if (
+    isElectronDesktopContext() &&
+    isLoopbackHost &&
+    localRoute.view === 'chat' &&
+    Boolean(localRoute.sessionId?.trim())
+  ) {
+    // The local Electron renderer and localhost API share the same trusted desktop
+    // runtime. Do not require the remote-browser session gate for a local chat route.
+    return true;
+  }
+
   if (!isScopedRemoteChatRoute()) {
     return false;
   }
@@ -240,11 +256,7 @@ const shouldBypassWorkspaceSessionValidation = (): boolean => {
   const matchedRemoteRoute = matchRemoteRoute(window.location.pathname ?? '');
   const hasConcreteSessionRoute = Boolean(matchedRemoteRoute.sessionId);
 
-  const hostname = window.location.hostname.trim().toLowerCase();
-  if (
-    hasConcreteSessionRoute &&
-    (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost'))
-  ) {
+  if (hasConcreteSessionRoute && isLoopbackHost) {
     return true;
   }
 
@@ -2237,18 +2249,16 @@ export function RemoteChatPage({
       }
     }
     const pathParams = extractChatRouteParams(window.location.pathname);
-    const routeSessionId = isRemoteAccessPagePath(window.location.pathname)
-      ? remoteRouteSessionId
-      : null;
+    const shouldUseRemoteRouteSessionId =
+      remoteRouteView === 'chat' || isRemoteAccessPagePath(window.location.pathname);
+    const routeSessionId = shouldUseRemoteRouteSessionId ? remoteRouteSessionId : null;
     const forkParam = params.get('forkSession');
     const normalizedForkParam = forkParam && forkParam.trim().length > 0 ? forkParam.trim() : null;
     if (normalizedForkParam) {
       hasExplicitForkParamRef.current = true;
     }
     setForkSessionId(normalizedForkParam);
-    const sessionParam = isRemoteAccessPagePath(window.location.pathname)
-      ? null
-      : params.get('sessionId');
+    const sessionParam = shouldUseRemoteRouteSessionId ? null : params.get('sessionId');
     const normalizedSessionParam =
       sessionParam && sessionParam.trim().length > 0
         ? sessionParam.trim()
@@ -2319,7 +2329,7 @@ export function RemoteChatPage({
       console.log('[RemoteChatPage] Normalized example phrase filters:', normalized);
     }
     hasParsedInitialUrlParamsRef.current = true;
-  }, [remoteRouteSessionId, rewriteCurrentRemoteUrl]);
+  }, [remoteRouteSessionId, remoteRouteView, rewriteCurrentRemoteUrl]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -4966,7 +4976,7 @@ export function RemoteChatPage({
             sessionAgentId ?? undefined,
             {
               includeMessages: true,
-              includeToolExecutions: false,
+              includeToolExecutions: true,
               includeFullToolData: false,
               messageLimit: REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
               messageOffset: 0,
@@ -5101,7 +5111,7 @@ export function RemoteChatPage({
           sessionAgentId ?? undefined,
           {
             includeMessages: true,
-            includeToolExecutions: false,
+            includeToolExecutions: true,
             includeFullToolData: false,
             messageLimit: REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
             messageOffset: 0,
@@ -5213,7 +5223,10 @@ export function RemoteChatPage({
         attemptedAgentId = effectiveId;
 
         if (!effectiveId) {
-          if (isRemoteAccessPagePath(window.location.pathname)) {
+          if (
+            isRemoteAccessPagePath(window.location.pathname) ||
+            shouldBypassWorkspaceSessionValidation()
+          ) {
             setError(null);
             setIsInitializing(false);
             return;
@@ -5282,7 +5295,11 @@ export function RemoteChatPage({
         if (attemptedAgentId) {
           fetchedAgentIdsRef.current.delete(attemptedAgentId);
         }
-        if (isRemoteAccessPagePath(window.location.pathname) && attemptedAgentId) {
+        if (
+          (isRemoteAccessPagePath(window.location.pathname) ||
+            shouldBypassWorkspaceSessionValidation()) &&
+          attemptedAgentId
+        ) {
           console.log('Using remote chat fallback agent metadata:', {
             agentId: attemptedAgentId,
             error: error instanceof Error ? error.message : String(error),

@@ -1094,6 +1094,10 @@ export function addRemoteDesktopWebRtcRoutes(
         toTrimmedString(req.query?.agentId) ??
         (typeof req.resolvedAgent?.agentId === 'string' ? req.resolvedAgent.agentId.trim() : '');
       const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
+      const requestedWaitMs = Number.parseInt(String(req.query?.waitMs ?? '0'), 10);
+      const waitMs = Number.isFinite(requestedWaitMs)
+        ? Math.max(0, Math.min(30_000, requestedWaitMs))
+        : 0;
       const role = req.query?.role === 'host' ? 'host' : 'viewer';
 
       if (!chatSessionId || !webrtcSessionId || !requestAgentId) {
@@ -1106,11 +1110,18 @@ export function addRemoteDesktopWebRtcRoutes(
       }
 
       const webrtc = getRemoteDesktopWebRtcService();
-      const result = webrtc.getEventsSince(
-        webrtcSessionId,
-        Number.isFinite(since) ? since : 0,
-        role
-      );
+      const cursor = Number.isFinite(since) ? since : 0;
+      const deadline = Date.now() + waitMs;
+      let result = webrtc.getEventsSince(webrtcSessionId, cursor, role);
+      while (
+        result &&
+        result.events.length === 0 &&
+        Date.now() < deadline &&
+        !req.destroyed
+      ) {
+        await new Promise(resolve => setTimeout(resolve, Math.min(200, deadline - Date.now())));
+        result = webrtc.getEventsSince(webrtcSessionId, cursor, role);
+      }
       if (!result || result.session.chatSessionId !== chatSessionId) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });
       }

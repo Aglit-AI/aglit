@@ -117,6 +117,9 @@ const InteractionHarness = ({
   videoNaturalSize = { width: 100, height: 100 },
   videoObjectFit = 'fill',
   currentFrame = frame,
+  directInputReady = true,
+  deviceId,
+  workspaceId,
 }: {
   payloads: SentInputPayload[];
   remotePlatform?: string;
@@ -125,8 +128,13 @@ const InteractionHarness = ({
   videoNaturalSize?: { width: number; height: number };
   videoObjectFit?: string;
   currentFrame?: VisualFrame | null;
+  directInputReady?: boolean;
+  deviceId?: string;
+  workspaceId?: string;
 }) => {
-  const reliableChannelRef = useRef<RTCDataChannel | null>(makeDataChannel(payloads));
+  const reliableChannelRef = useRef<RTCDataChannel | null>(
+    directInputReady ? makeDataChannel(payloads) : null
+  );
   const volatileChannelRef = useRef<RTCDataChannel | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -135,6 +143,7 @@ const InteractionHarness = ({
     appId: 'desktop',
     currentFrame,
     desktopDisplayId: 1,
+    deviceId,
     hasInteractionContext: true,
     isInteractive: true,
     isPreview: false,
@@ -144,6 +153,7 @@ const InteractionHarness = ({
     webRtcInputReliableChannelRef: reliableChannelRef,
     webRtcInputVolatileChannelRef: volatileChannelRef,
     webRtcVideoRef: videoRef,
+    workspaceId,
   });
 
   return createElement(
@@ -205,6 +215,44 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(runtimeAPI.requestEndpoint).mockResolvedValue({} as never);
+  });
+
+  it('falls back to the authenticated runtime input route when the media input channel is unavailable', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        directInputReady: false,
+        deviceId: 'device-1',
+        workspaceId: 'workspace-1',
+      })
+    );
+
+    fireEvent.click(screen.getByTestId('stream'), { button: 0, clientX: 50, clientY: 60 });
+
+    await waitFor(() => {
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
+        expect.objectContaining({
+          input: {
+            sessionId: 'session-1',
+            body: expect.objectContaining({
+              agentId: 'agent-1',
+              type: 'click',
+              x: 50,
+              y: 60,
+            }),
+          },
+          query: {
+            agentId: 'agent-1',
+            workspaceId: 'workspace-1',
+            deviceId: 'device-1',
+          },
+          transport: 'http',
+        })
+      );
+    });
+    expect(payloads).toHaveLength(0);
   });
 
   it('sends exactly one remote click for a stationary mouse click', () => {

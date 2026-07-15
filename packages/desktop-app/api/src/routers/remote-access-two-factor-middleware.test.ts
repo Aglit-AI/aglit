@@ -64,6 +64,11 @@ jest.mock('./remote-access-assets-server', () => ({
 }));
 
 jest.mock('../utils/remote-worker-identity', () => ({
+  verifyRemoteWorkerIdentity: jest.fn(() => ({
+    ok: false,
+    code: 'REMOTE_WORKER_IDENTITY_MISSING',
+    message: 'Missing signed worker identity headers',
+  })),
   verifyRemoteWorkerEmailIdentity: jest.fn(() => ({
     ok: false,
     code: 'REMOTE_WORKER_IDENTITY_MISSING',
@@ -71,8 +76,11 @@ jest.mock('../utils/remote-worker-identity', () => ({
   })),
 }));
 
-const { verifyRemoteWorkerEmailIdentity } = jest.requireMock('../utils/remote-worker-identity') as {
+const { verifyRemoteWorkerEmailIdentity, verifyRemoteWorkerIdentity } = jest.requireMock(
+  '../utils/remote-worker-identity'
+) as {
   verifyRemoteWorkerEmailIdentity: jest.Mock;
+  verifyRemoteWorkerIdentity: jest.Mock;
 };
 
 const invoke = async (handler: RequestHandler, req: any) => {
@@ -260,6 +268,34 @@ describe('requireTwoFactorSession (security)', () => {
       headers: {
         'x-aglit-public-chat-session': 'scoped-session-1',
       },
+      ip: '1.2.3.4',
+      socket: { remoteAddress: '1.2.3.4' },
+    });
+
+    expect(next).toHaveBeenCalled();
+    expect(res.body).toBeUndefined();
+    expect(mockRemoteSessionService.validateSessionToken).not.toHaveBeenCalled();
+    expect(mockRemoteSessionService.findActiveSessionForDevice).not.toHaveBeenCalled();
+  });
+
+  it('bypasses viewer session binding for a fully signed internal control request', async () => {
+    verifyRemoteWorkerIdentity.mockReturnValue({
+      ok: true,
+      claims: { email: 'user@example.com', userId: null, authMode: 'email' },
+    });
+
+    const { res, next } = await invoke(requireTwoFactorSession, {
+      method: 'POST',
+      path: '/system/remote-desktop/realtime/publisher/orchestrate',
+      originalUrl: '/system/remote-desktop/realtime/publisher/orchestrate',
+      remoteUser: { email: 'user@example.com' },
+      body: {
+        deviceId: 'device-1',
+        streamId: 'display-1',
+      },
+      get: () => undefined,
+      query: {},
+      headers: {},
       ip: '1.2.3.4',
       socket: { remoteAddress: '1.2.3.4' },
     });

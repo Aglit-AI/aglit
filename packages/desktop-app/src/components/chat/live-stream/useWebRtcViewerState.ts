@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import { WEBRTC_RETRY_EVENT, getWebRtcLiveStreamKey } from './webRtcLiveStreamState';
 
 type UseWebRtcViewerStateOptions = {
@@ -41,8 +42,8 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   const [restartNonce, setRestartNonce] = useState(0);
 
   const webRtcPeerRef = useRef<RTCPeerConnection | null>(null);
-  const webRtcInputReliableChannelRef = useRef<RTCDataChannel | null>(null);
-  const webRtcInputVolatileChannelRef = useRef<RTCDataChannel | null>(null);
+  const webRtcInputReliableChannelRef = useRef<RemoteDesktopInputTransport | null>(null);
+  const webRtcInputVolatileChannelRef = useRef<RemoteDesktopInputTransport | null>(null);
   const webRtcPollTimerRef = useRef<number | null>(null);
   const webRtcSessionIdRef = useRef<string | null>(null);
   const webRtcSinceRef = useRef(0);

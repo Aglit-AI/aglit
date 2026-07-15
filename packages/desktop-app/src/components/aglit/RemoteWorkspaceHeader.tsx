@@ -1,4 +1,5 @@
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
+import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 import React from 'react';
@@ -54,6 +55,8 @@ export function RemoteWorkspaceHeader({
   const openSettings = useSettingsStore(state => state.openSettings);
   const closeSettings = useSettingsStore(state => state.closeSettings);
   const showSettingsDialog = useSettingsStore(state => state.isOpen && state.defaultTab !== 'menu');
+  const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
+  const onRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
   const newChatActive = chatMode === 'new' && !tasksOpen;
 
   return (
@@ -196,7 +199,12 @@ export function RemoteWorkspaceHeader({
         </div>
       </header>
       {mobileReviewSummary ? <div className="mt-3 lg:hidden">{mobileReviewSummary}</div> : null}
-      <SettingsDialog isOpen={showSettingsDialog} onClose={closeSettings} />
+      <SettingsDialog
+        isOpen={showSettingsDialog}
+        onClose={closeSettings}
+        remoteAccountLabel={remoteAccountLabel}
+        onRemoteAccountLogout={onRemoteAccountLogout}
+      />
       {agentConfigTarget ? (
         <AgentMemoryDialog
           isOpen={agentConfigOpen}

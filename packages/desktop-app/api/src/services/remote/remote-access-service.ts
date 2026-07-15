@@ -564,6 +564,9 @@ const USER_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS = readPositiveIntegerEnv(
   'AGLIT_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS',
   10_000
 );
+const USER_REMOTE_ACCESS_REGISTRATION_REFRESH_MS = 60 * 60 * 1000;
+const USER_REMOTE_ACCESS_REGISTRATION_RETRY_BASE_MS = 15_000;
+const USER_REMOTE_ACCESS_REGISTRATION_RETRY_MAX_MS = 60 * 60 * 1000;
 const USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED =
   process.env.AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS === '1' ||
   process.env.AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS === 'true';
@@ -833,6 +836,8 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessUserId: string | null = null;
   private userRemoteAccessHeartbeat: NodeJS.Timeout | null = null;
   private userRemoteAccessRegistrationAt: number | null = null;
+  private userRemoteAccessRegistrationRetryAt: number | null = null;
+  private userRemoteAccessRegistrationFailureCount = 0;
   private userRemoteAccessMonitorRunning = false;
   private userRemoteAccessFailureCount = 0;
   private userRemoteAccessPendingReachabilityVerification = false;
@@ -7639,7 +7644,6 @@ export class RemoteAccessService extends EventEmitter {
           tunnelEntry = this.userRemoteAccessTunnel;
           this.userRemoteAccessFailureCount = 0;
           verboseLog(`✅ [UserRemoteAccess] Restarted tunnel for user ${userId}: ${tunnelUrl}`);
-          this.userRemoteAccessRegistrationAt = null; // Force re-registration after tunnel restart
           await this.saveUserTunnelState(userId, {
             tunnelUrl: info.url,
             pid: tunnelEntry?.process?.pid ?? undefined,
@@ -7678,9 +7682,11 @@ export class RemoteAccessService extends EventEmitter {
 
       const shouldRegister =
         !tunnelHealthCheckFailed &&
-        (needsNewTunnel ||
-          !this.userRemoteAccessRegistrationAt ||
-          Date.now() - this.userRemoteAccessRegistrationAt > 5 * 60 * 1000);
+        (!this.userRemoteAccessRegistrationRetryAt ||
+          Date.now() >= this.userRemoteAccessRegistrationRetryAt) &&
+        (!this.userRemoteAccessRegistrationAt ||
+          Date.now() - this.userRemoteAccessRegistrationAt >
+            USER_REMOTE_ACCESS_REGISTRATION_REFRESH_MS);
 
       if (shouldRegister) {
         this.logUserTunnelDiagnostics('monitor-registering-device', {
@@ -8189,16 +8195,26 @@ export class RemoteAccessService extends EventEmitter {
           `✅ Successfully registered device with public API (total devices: ${response.totalDevices ?? 'unknown'})`
         );
         this.userRemoteAccessRegistrationAt = Date.now();
+        this.userRemoteAccessRegistrationRetryAt = null;
+        this.userRemoteAccessRegistrationFailureCount = 0;
       }
     } catch (error) {
       if (
         error instanceof RegistrationError &&
         error.message.includes('Remote access auth not ready')
       ) {
+        this.userRemoteAccessRegistrationRetryAt = Date.now() + 60_000;
         return;
       }
+      this.userRemoteAccessRegistrationFailureCount += 1;
+      const retryDelayMs = Math.min(
+        USER_REMOTE_ACCESS_REGISTRATION_RETRY_MAX_MS,
+        USER_REMOTE_ACCESS_REGISTRATION_RETRY_BASE_MS *
+          2 ** Math.max(0, this.userRemoteAccessRegistrationFailureCount - 1)
+      );
+      this.userRemoteAccessRegistrationRetryAt = Date.now() + retryDelayMs;
       this.log(
-        `⚠️ Failed to register device with public API (non-critical): ${error instanceof Error ? error.message : 'Unknown error'}`
+        `⚠️ Failed to register device with public API (non-critical; retry in ${retryDelayMs}ms): ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }
   }

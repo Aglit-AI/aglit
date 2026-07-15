@@ -325,11 +325,15 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       modifiers: { shift: true },
     });
 
-    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
-      type: 'key',
-      key: 'enter',
-      modifiers: { shift: true },
-    });
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      {
+        type: 'key',
+        key: 'enter',
+        modifiers: { shift: true },
+      },
+      undefined,
+      { waitForResponse: false }
+    );
   });
 
   it('does not direct-dispatch critical macOS input from preflight callers', async () => {
@@ -551,6 +555,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     });
 
     try {
+      const clientSentAtEpochMs = Date.now() - 25;
       await dispatchWebRtcInput('agent-1', 'session-1', {
         type: 'click',
         target: {
@@ -561,7 +566,9 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         x: 120,
         y: 240,
         clickType: 'left',
-      });
+        clientSentAtEpochMs,
+        inputDebugId: 'click-latency-proof-1',
+      } as any);
 
       await new Promise(resolve => setTimeout(resolve, 1800));
 
@@ -581,6 +588,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         source: 'webrtc',
         type: 'click',
         transport: 'standard',
+        clientSentAtEpochMs,
+        inputDebugId: 'click-latency-proof-1',
         target: {
           streamType: 'browser',
           tabId: 42,
@@ -592,6 +601,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
           clickType: 'left',
         },
       });
+      expect(payload.actions[0].viewerToHostDispatchMs).toBeGreaterThanOrEqual(25);
       expect(fs.existsSync(legacyUserActionsPath)).toBe(false);
     } finally {
       process.env.AGLIT_USER_DATA_PATH = priorUserDataPath;

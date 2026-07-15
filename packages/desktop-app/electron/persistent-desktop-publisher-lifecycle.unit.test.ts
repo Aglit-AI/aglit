@@ -14,7 +14,9 @@ const makeProcess = (pid: number, events: string[]): PersistentDesktopPublisherP
   return {
     pid,
     isAlive: () => alive,
-    updateRelease: next => events.push(`update:${pid}:${next.appPath}`),
+    updateRelease: next => {
+      events.push(`update:${pid}:${next.appPath}`);
+    },
     waitUntilReady: async () => {
       events.push(`ready:${pid}`);
     },
@@ -62,7 +64,9 @@ describe('PersistentDesktopPublisherLifecycle', () => {
     let nextPid = 500;
     const lifecycle = new PersistentDesktopPublisherLifecycle(() => {
       const process = makeProcess(nextPid++, events);
-      process.orchestrate = async request => events.push(`orchestrate:${process.pid}:${request.sessionId}`);
+      process.orchestrate = async request => {
+        events.push(`orchestrate:${process.pid}:${request.sessionId}`);
+      };
       return process;
     });
     const request = {
@@ -81,6 +85,7 @@ describe('PersistentDesktopPublisherLifecycle', () => {
     expect(events).toEqual([
       'ready:500',
       'orchestrate:500:chat-1',
+      'ready:500',
       'orchestrate:501:chat-1',
       'ready:501',
       'stop:500',
@@ -109,6 +114,26 @@ describe('PersistentDesktopPublisherLifecycle', () => {
     expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 300, alive: true });
   });
 
+  it('bounds publisher readiness so a hung bootstrap cannot block later orchestration forever', async () => {
+    const events: string[] = [];
+    const current = makeProcess(350, events);
+    const hung = makeProcess(351, events);
+    hung.waitUntilReady = () => new Promise<void>(() => undefined);
+    let attempt = 0;
+    const lifecycle = new PersistentDesktopPublisherLifecycle(
+      () => (attempt++ === 0 ? current : hung),
+      5
+    );
+
+    await lifecycle.reconcile(release('publisher-v1'));
+    await expect(lifecycle.reconcile(release('publisher-v2'))).rejects.toThrow(
+      'Persistent desktop publisher readiness timed out after 5ms'
+    );
+
+    expect(events).toEqual(['ready:350', 'stop:351']);
+    expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 350, alive: true });
+  });
+
   it('restarts a dead publisher even when the release fingerprint is unchanged', async () => {
     const events: string[] = [];
     const first = makeProcess(400, events);
@@ -124,5 +149,78 @@ describe('PersistentDesktopPublisherLifecycle', () => {
 
     expect(events).toEqual(['ready:400', 'stop:400', 'ready:401', 'stop:400']);
     expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 401, alive: true });
+  });
+
+  it('replaces a publisher that fails while answering an orchestration request', async () => {
+    const events: string[] = [];
+    const failed = makeProcess(600, events);
+    failed.orchestrate = async request => {
+      events.push(`orchestrate:600:${request.streamId}`);
+    };
+    failed.waitUntilReady = async () => {
+      if (events.includes('orchestrate:600:display-1')) throw new Error('capture denied');
+      events.push('ready:600');
+    };
+    const replacement = makeProcess(601, events);
+    replacement.orchestrate = async request => {
+      events.push(`orchestrate:601:${request.streamId}`);
+    };
+    let attempt = 0;
+    const lifecycle = new PersistentDesktopPublisherLifecycle(() =>
+      attempt++ === 0 ? failed : replacement
+    );
+
+    await lifecycle.reconcile(release('publisher-v1'));
+    await lifecycle.orchestrate({
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      streamId: 'display-1',
+      streamType: 'desktop',
+      sessionId: 'chat-1',
+      workspaceId: 'workspace-1',
+    });
+
+    expect(events).toEqual([
+      'ready:600',
+      'orchestrate:600:display-1',
+      'orchestrate:601:display-1',
+      'ready:601',
+      'stop:600',
+    ]);
+    expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 601, alive: true });
+  });
+
+  it('suspends capture and restores the same release after a failed promotion', async () => {
+    const events: string[] = [];
+    let nextPid = 700;
+    const lifecycle = new PersistentDesktopPublisherLifecycle(() =>
+      makeProcess(nextPid++, events)
+    );
+
+    await lifecycle.reconcile(release('publisher-v1', '/apps/generation-a'));
+    await lifecycle.suspend();
+
+    expect(lifecycle.getStatus()).toBeNull();
+
+    await lifecycle.resume();
+
+    expect(events).toEqual(['ready:700', 'stop:700', 'ready:701']);
+    expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 701, alive: true });
+  });
+
+  it('starts only the promoted release when reconcile follows suspension', async () => {
+    const events: string[] = [];
+    let nextPid = 800;
+    const lifecycle = new PersistentDesktopPublisherLifecycle(() =>
+      makeProcess(nextPid++, events)
+    );
+
+    await lifecycle.reconcile(release('publisher-v1', '/apps/generation-a'));
+    await lifecycle.suspend();
+    await lifecycle.reconcile(release('publisher-v2', '/apps/generation-b'));
+    await lifecycle.resume();
+
+    expect(events).toEqual(['ready:800', 'stop:800', 'ready:801']);
+    expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v2', pid: 801, alive: true });
   });
 });

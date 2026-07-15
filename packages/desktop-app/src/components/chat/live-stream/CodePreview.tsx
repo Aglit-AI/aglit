@@ -341,7 +341,7 @@ export const CodePreview = memo(function CodePreview({
           className={`flex-1 min-h-0 ${scrollable ? 'overflow-auto' : ''}`}
         >
           <pre
-            className={`hljs m-0 ${paddingClass} whitespace-pre-wrap break-words leading-relaxed font-mono text-slate-100 text-left ${textSizeClass} w-full h-full flex-1`}
+            className={`hljs m-0 ${paddingClass} whitespace-pre-wrap break-words leading-relaxed font-mono !text-slate-100 text-left ${textSizeClass} w-full h-full flex-1`}
           >
             <code className={codeClassName}>{renderedCodeLines}</code>
           </pre>

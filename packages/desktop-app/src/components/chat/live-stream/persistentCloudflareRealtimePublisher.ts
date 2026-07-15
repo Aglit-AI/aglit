@@ -62,6 +62,7 @@ export const bootstrapPersistentCloudflareRealtimePublisher = async (input: {
   launch: PersistentCloudflareRealtimePublisherLaunchInput;
   managedDeviceTransport: CloudflareRealtimeManagedDeviceTransport;
   onInput: CloudflareRealtimePublisherOptions['onInput'];
+  onDisconnectDiagnostic?: CloudflareRealtimePublisherOptions['onDisconnectDiagnostic'];
   onPublished?: CloudflareRealtimePublisherOptions['onPublished'];
   onStateChange?: CloudflareRealtimePublisherOptions['onStateChange'];
 }): Promise<PersistentCloudflareRealtimePublisherReady> => {
@@ -83,8 +84,9 @@ export const bootstrapPersistentCloudflareRealtimePublisher = async (input: {
       scope: launch.scope,
     }),
     capture: input.capture,
-    correlationId: `publisher:${launch.scope.deviceId}:${launch.scope.sessionId}:${launch.scope.streamId}`,
+    correlationId: `publisher:${launch.scope.deviceId}:${launch.scope.streamId}`,
     onInput: input.onInput,
+    onDisconnectDiagnostic: input.onDisconnectDiagnostic,
     onPublished: input.onPublished,
     onStateChange: input.onStateChange,
   });

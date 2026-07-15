@@ -1,5 +1,7 @@
 /// <reference types="jest" />
 
+import 'reflect-metadata';
+
 jest.mock('../../../../../core/desktop/macos-webrtc-input-worker', () => ({
   dispatchMacWebRtcInput: jest.fn(async () => undefined),
   getMacWebRtcCursorSnapshot: jest.fn(async () => ({
@@ -43,11 +45,32 @@ describe('MacOSDesktopAutomation native input helper routing', () => {
     await automation.click(12.4, 33.6, 'left');
 
     expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
-      { type: 'click', x: 12, y: 34, clickType: 'left' },
+      { type: 'click', x: 12, y: 34, clickType: 'left', forceHid: true },
       undefined,
       undefined
     );
     expect(automation.getAutomationMethod()).toBe('macos_input_helper');
+  });
+
+  it('falls back to the accessibility-backed click when HID injection is rejected', async () => {
+    const mockedDispatch = jest.mocked(dispatchMacWebRtcInput);
+    mockedDispatch.mockRejectedValueOnce(new Error('HID unavailable')).mockResolvedValue(undefined);
+    const automation = new MacOSDesktopAutomation();
+
+    await automation.click(12.4, 33.6, 'left');
+
+    expect(mockedDispatch).toHaveBeenNthCalledWith(
+      1,
+      { type: 'click', x: 12, y: 34, clickType: 'left', forceHid: true },
+      undefined,
+      undefined
+    );
+    expect(mockedDispatch).toHaveBeenNthCalledWith(
+      2,
+      { type: 'click', x: 12, y: 34, clickType: 'left' },
+      undefined,
+      undefined
+    );
   });
 
   it('routes live mouse drag updates fire-and-forget through the native input helper', async () => {
@@ -106,3 +129,4 @@ describe('MacOSDesktopAutomation native input helper routing', () => {
     }
   });
 });
+import 'reflect-metadata';

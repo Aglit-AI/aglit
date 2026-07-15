@@ -12,6 +12,27 @@ import {
   PERSISTENT_DESKTOP_PUBLISHER_CHANNELS as channels,
   type PersistentDesktopPublisherStatus,
 } from './persistent-desktop-publisher-contract';
+
+export const isPersistentDesktopPublisherReadyStatus = (
+  status: PersistentDesktopPublisherStatus
+): boolean =>
+  status.state === 'ready' &&
+  typeof status.publisherSessionId === 'string' &&
+  status.publisherSessionId.trim().length > 0;
+
+export const canReusePersistentDesktopPublisher = (
+  current: PersistentDesktopPublisherOrchestration | null,
+  next: PersistentDesktopPublisherOrchestration
+): boolean =>
+  Boolean(
+    current &&
+    current.deviceId === next.deviceId &&
+    current.streamId === next.streamId &&
+    current.streamType === next.streamType &&
+    current.displayId === next.displayId &&
+    current.appId === next.appId &&
+    current.windowId === next.windowId
+  );
 import {
   readManagedDeviceIdentity,
   signedManagedDeviceRequest,
@@ -68,15 +89,24 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
 
   constructor(readonly window: ElectronBrowserWindow) {}
   get pid() {
-    return this.window.webContents.getOSProcessId();
+    if (this.window.isDestroyed() || this.window.webContents.isDestroyed()) return undefined;
+    const pid = this.window.webContents.getOSProcessId();
+    return Number.isFinite(pid) && pid > 0 ? pid : undefined;
   }
   isAlive() {
-    return !this.window.isDestroyed() && !this.window.webContents.isDestroyed();
+    return (
+      !this.window.isDestroyed() &&
+      !this.window.webContents.isDestroyed() &&
+      this.window.webContents.isCrashed?.() !== true &&
+      this.pid !== undefined
+    );
   }
   updateRelease() {}
   async orchestrate(request: PersistentDesktopPublisherOrchestration) {
+    const reusesPublishedCapture =
+      this.published && canReusePersistentDesktopPublisher(this.desired, request);
     this.desired = request;
-    this.published = false;
+    if (!reusesPublishedCapture) this.published = false;
     console.info('[PersistentDesktopPublisher] orchestrate-process', {
       pid: this.pid,
       agentId: request.agentId,
@@ -102,13 +132,18 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
       state: status.state,
       sessionId: status.sessionId,
       publisherSessionId: status.publisherSessionId,
+      message: status.message,
+      disconnectDiagnostic: status.disconnectDiagnostic,
       timestamp: new Date().toISOString(),
     });
     if (status.state === 'booted') {
       this.booted = true;
       if (this.desired) this.window.webContents.send(channels.orchestrate, this.desired);
     }
-    if (status.state === 'ready') this.published = true;
+    // A connected peer is not yet a usable publisher. Only the final bootstrap
+    // status carries the Cloudflare publisher session whose local video track
+    // has been added and persisted for viewer discovery.
+    if (isPersistentDesktopPublisherReadyStatus(status)) this.published = true;
     if (status.state === 'failed') {
       const error = new Error(status.message || 'Persistent publisher failed');
       for (const waiter of this.waiters) waiter.reject(error);
@@ -122,6 +157,12 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
   }
   async stop() {
     if (!this.window.isDestroyed()) this.window.destroy();
+  }
+  async suspend() {
+    this.published = false;
+    if (!this.window.isDestroyed() && !this.window.webContents.isDestroyed()) {
+      this.window.webContents.send(channels.suspend);
+    }
   }
 }
 
@@ -175,7 +216,7 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
   });
   options.ipcMain.handle(channels.discoverOrchestration, async (event, request) => {
     current(event);
-    const scopePath = `/remote-access/api/devices/${encodeURIComponent(request.deviceId)}/workspaces/${encodeURIComponent(request.workspaceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.agentId)}/orchestration`;
+    const scopePath = `/remote-access/api/devices/${encodeURIComponent(request.deviceId)}/workspaces/${encodeURIComponent(request.workspaceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.agentId)}/orchestration?streamId=${encodeURIComponent(request.streamId)}`;
     return signedManagedDeviceRequest({
       baseUrl,
       deviceId: identity.deviceId,
@@ -212,6 +253,16 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     const webContentsId = window.webContents.id;
     processes.set(webContentsId, process);
     window.on('closed', () => processes.delete(webContentsId));
+    window.webContents.on('render-process-gone', (_event, details) => {
+      console.error('[PersistentDesktopPublisher] renderer-process-gone', {
+        pid: process.pid,
+        reason: details.reason,
+        exitCode: details.exitCode,
+        timestamp: new Date().toISOString(),
+      });
+      processes.delete(webContentsId);
+      if (!window.isDestroyed()) window.destroy();
+    });
     await window.loadFile(publisherArtifact(release, 'persistent-desktop-publisher.html'));
     return process;
   });

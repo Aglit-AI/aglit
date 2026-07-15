@@ -12,6 +12,7 @@ import { RuntimeApiEndpoint, type VisualFrame } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../../../api/runtime-api';
 import { type LiveStreamInteractionMode } from './live-stream-props';
+import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
 import {
   type MediaContentRect,
@@ -35,14 +36,15 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   browserTabId?: string | number | null;
   currentFrame: VisualFrame | null;
   desktopDisplayId?: number | null;
+  deviceId?: string | null;
   hasInteractionContext: boolean;
   isInteractive: boolean;
   isPreview: boolean;
   sessionId?: string | null;
   streamType: ReturnType<typeof getVisualStreamType>;
   remotePlatform?: string | null;
-  webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
-  webRtcInputVolatileChannelRef: React.MutableRefObject<RTCDataChannel | null>;
+  webRtcInputReliableChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
+  webRtcInputVolatileChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
   webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
   workspaceId?: string | null;
 };
@@ -64,9 +66,9 @@ const FOUR_FINGER_SPREAD_THRESHOLD_PX = 28;
 const FOUR_FINGER_SWIPE_THRESHOLD_PX = 44;
 const TOUCH_DRAG_THRESHOLD_PX = 4;
 const TOUCH_HOLD_DRAG_DELAY_MS = 320;
-const KEYBOARD_TYPE_BATCH_DELAY_MS = 24;
-const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 64;
-const KEYBOARD_TYPE_BATCH_MAX_CHARS = 32;
+const KEYBOARD_TYPE_BATCH_DELAY_MS = 8;
+const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 16;
+const KEYBOARD_TYPE_BATCH_MAX_CHARS = 24;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
 const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 16 * 1024;
@@ -304,6 +306,7 @@ export const useWebRtcLiveStreamInteractions = ({
   browserTabId,
   currentFrame,
   desktopDisplayId,
+  deviceId,
   hasInteractionContext,
   isInteractive,
   isPreview,
@@ -456,6 +459,26 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame?.captureHeight ??
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
+    directInputFallback: async payload => {
+      if (!sessionId || !agentId) {
+        throw new Error('Remote desktop input fallback requires a chat session and agent');
+      }
+      await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
+        input: {
+          sessionId,
+          body: {
+            ...payload,
+            agentId,
+          },
+        },
+        query: {
+          agentId,
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(deviceId ? { deviceId } : {}),
+        },
+        transport: 'http',
+      });
+    },
     directInputTransport: {
       isReady: transport => {
         if (transport === 'volatile') {
