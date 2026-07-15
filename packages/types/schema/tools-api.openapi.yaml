@@ -399,6 +399,23 @@ paths:
                     agentId: "root-agent"
                   _meta:
                     sessionId: "docs-session"
+              terminalApprovalWithImage:
+                summary: Request approval for an opaque terminal deployment with visual context
+                value:
+                  jsonrpc: "2.0"
+                  id: "deploy-mobile"
+                  params:
+                    name: "p1_terminal"
+                    arguments:
+                      action: "type"
+                      text: "pnpm --filter @aglit-ai/mobile-app run deploy:testflight"
+                      submit_command: true
+                      x_aglit_ai_tool_reason: "Deploy the new mobile app to TestFlight"
+                      x_aglit_ai_approval_request: "Can I deploy the new mobile app?"
+                      x_aglit_ai_tool_approval_image: "/session-assets/root-agent/docs-session/proofs/mobile-current.png"
+                  context:
+                    sessionId: "docs-session"
+                    agentId: "root-agent"
               createChat:
                 summary: Create a chat session via tool execution
                 value:
@@ -982,6 +999,9 @@ components:
                 x_aglit_ai_tool_reason:
                   type: string
                   description: A concise, specific description of what this tool call will accomplish. Describe the actual action and purpose, not just "Using a tool". Examples - "Searching for Journal pages in Notion", "Navigating to news.yahoo.com to find today's headlines", "Reading the user's calendar events for today".
+                x_aglit_ai_tool_approval_image:
+                  type: string
+                  description: Optional session-scoped image or proof asset shown above the normal approval preview and attached to mobile approval notifications. Best for opaque actions such as a terminal deployment; omit it for browser or desktop actions whose existing preview already explains the request.
               required: [x_aglit_ai_tool_reason]
               additionalProperties: true
           required: [name, arguments]

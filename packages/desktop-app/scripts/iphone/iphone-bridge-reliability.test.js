@@ -3,10 +3,27 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
+  assertBoundedKeyedResourceCapacity,
   createDeadline,
   createKeyedOperationGate,
   isDisconnectedOutput,
+  isSafeWdaRetryAction,
+  isWdaTransportFailure,
 } = require('./iphone-bridge-reliability');
+
+test('bounded keyed resources allow reuse but reject an unbounded new listener', () => {
+  const resources = new Map([
+    ['0.0.0.0:8081', {}],
+    ['0.0.0.0:5174', {}],
+  ]);
+  assert.doesNotThrow(() =>
+    assertBoundedKeyedResourceCapacity(resources, '0.0.0.0:8081', 2, 'proxy listener')
+  );
+  assert.throws(
+    () => assertBoundedKeyedResourceCapacity(resources, '0.0.0.0:9999', 2, 'proxy listener'),
+    /more than 2 proxy listener entries/
+  );
+});
 
 test('deadline shares one budget across fallback attempts', () => {
   let now = 1000;
@@ -44,4 +61,18 @@ test('recognizes tunnel and physical disconnect failures', () => {
   assert.equal(isDisconnectedOutput('Device was disconnected'), true);
   assert.equal(isDisconnectedOutput('Unable to connect to Tunneld'), true);
   assert.equal(isDisconnectedOutput('DeviceLocked'), false);
+});
+
+test('recognizes incomplete and timed-out WDA responses as transport failures', () => {
+  assert.equal(isWdaTransportFailure('WDA response did not contain headers terminator'), true);
+  assert.equal(isWdaTransportFailure('Transport closed'), true);
+  assert.equal(isWdaTransportFailure('Timed out after 6000ms'), true);
+  assert.equal(isWdaTransportFailure('unable to find an element'), false);
+});
+
+test('only retries read-only WDA actions after an ambiguous transport failure', () => {
+  assert.equal(isSafeWdaRetryAction('screenshot'), true);
+  assert.equal(isSafeWdaRetryAction('source'), true);
+  assert.equal(isSafeWdaRetryAction('tap'), false);
+  assert.equal(isSafeWdaRetryAction('type'), false);
 });

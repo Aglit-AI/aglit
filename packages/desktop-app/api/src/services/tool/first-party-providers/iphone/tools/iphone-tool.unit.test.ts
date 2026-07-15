@@ -286,6 +286,45 @@ describe('IphoneTool device access', () => {
     });
   });
 
+  it('forwards a coordinate press with duration as one serialized bridge action', async () => {
+    let actionPayload: Record<string, unknown> | null = null;
+    global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({
+          ok: true,
+          devices: [{ udid: 'connected-udid', name: 'Aglit iPhone' }],
+        });
+      }
+      if (rawUrl.endsWith('/mobile-action')) {
+        actionPayload = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        return textResponse({ ok: true });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({
+      action: 'press',
+      udid: 'connected-udid',
+      x: 196,
+      y: 350,
+      duration: 1.5,
+      bundleId: 'com.apple.springboard',
+      systemUi: true,
+    });
+
+    expect(result.isError).toBe(false);
+    expect(actionPayload).toMatchObject({
+      action: 'press',
+      udid: 'connected-udid',
+      x: 196,
+      y: 350,
+      duration: 1.5,
+      bundleId: 'com.apple.springboard',
+      systemUi: true,
+    });
+  });
+
   it('returns a tool error when the host bridge request times out', async () => {
     global.fetch = jest.fn(async (url: string | URL | Request) => {
       const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;

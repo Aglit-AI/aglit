@@ -44,6 +44,9 @@ const DEFAULT_STREAM_FPS = 2;
 const DEFAULT_REQUEST_TIMEOUT_MS = 120000;
 const STATUS_REQUEST_TIMEOUT_MS = 30000;
 const WATCH_REQUEST_TIMEOUT_MS = 120000;
+// Interactive calls must fail promptly if XCTest/WDA becomes unhealthy. A wedged
+// accessibility request should never occupy the small dev VM for two minutes.
+const INTERACTIVE_REQUEST_TIMEOUT_MS = 30000;
 
 const normalizeBridgeUrl = (value: unknown): string =>
   (typeof value === 'string' && value.trim().length > 0
@@ -353,11 +356,17 @@ export class IphoneTool extends BaseTool {
       action === 'source'
     ) {
       const udid = await this.resolveUdid(bridgeUrl, args.udid);
-      return await this.request(bridgeUrl, 'POST', '/mobile-action', {
-        ...args,
-        action,
-        udid,
-      });
+      return await this.request(
+        bridgeUrl,
+        'POST',
+        '/mobile-action',
+        {
+          ...args,
+          action,
+          udid,
+        },
+        { timeoutMs: INTERACTIVE_REQUEST_TIMEOUT_MS }
+      );
     }
 
     throw new Error(`Unsupported iPhone action: ${action}`);
@@ -581,7 +590,7 @@ export class IphoneTool extends BaseTool {
       bridgeUrl,
       'POST',
       '/screenshot',
-      { udid },
+      { udid, allowWda: true, systemUi: true },
       { timeoutMs: WATCH_REQUEST_TIMEOUT_MS }
     );
     const resolvedOutputPath =

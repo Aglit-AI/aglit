@@ -38,4 +38,28 @@ function isDisconnectedOutput(value) {
   );
 }
 
-module.exports = { createDeadline, createKeyedOperationGate, isDisconnectedOutput };
+function isWdaTransportFailure(value) {
+  return /ConnectionFailedError|transport closed|connection reset|broken pipe|response did not contain headers terminator|timed out after|asyncio\.exceptions\.TimeoutError|Number['"]?:\s*3/i.test(
+    String(value || '')
+  );
+}
+
+function isSafeWdaRetryAction(action) {
+  return ['screenshot', 'source'].includes(String(action || ''));
+}
+
+function assertBoundedKeyedResourceCapacity(resources, key, maxEntries, label = 'resource') {
+  if (resources.has(key)) return;
+  if (resources.size >= maxEntries) {
+    throw new Error(`Refusing to create more than ${maxEntries} ${label} entries`);
+  }
+}
+
+module.exports = {
+  assertBoundedKeyedResourceCapacity,
+  createDeadline,
+  createKeyedOperationGate,
+  isDisconnectedOutput,
+  isSafeWdaRetryAction,
+  isWdaTransportFailure,
+};

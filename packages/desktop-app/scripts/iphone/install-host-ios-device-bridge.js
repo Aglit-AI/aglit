@@ -23,8 +23,15 @@ const watchdogBundleId = process.env.AGLIT_HOST_IOS_WATCHDOG_BUNDLE_ID || '';
 const iosDevicePasscode = process.env.AGLIT_IOS_DEVICE_PASSCODE || '';
 const allowNonPreservingInstallFallback =
   process.env.AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK === '1';
-const iosWdaTimeoutMs = process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '30000';
-const iosWdaRunnerTimeoutMs = process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '60000';
+// XCTest startup uses iosWdaRunnerTimeoutMs. Individual actions should fail and
+// recycle their WDA session promptly so one bad request cannot monopolize the
+// physical iPhone action gate or exceed the user-facing tool soft-timeout.
+const iosWdaTimeoutMs = process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '12000';
+// The XCTest process is intentionally persistent and is reaped by the bridge's
+// five-minute idle timer. Keep the XCTest launch-test timeout comfortably above
+// that TTL so normal mobile QA does not pay repeated cold-start costs.
+const iosWdaRunnerTimeoutMs = process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '900000';
+const iosHidTimeoutMs = process.env.AGLIT_IOS_HID_TIMEOUT_MS || '6000';
 const iosFallbackInstallTimeoutMs = process.env.AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS || '180000';
 const homeDir = os.homedir();
 const supportDir = path.join(
@@ -157,6 +164,10 @@ function main() {
     <string>${xmlEscape(iosWdaTimeoutMs)}</string>
     <key>AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS</key>
     <string>${xmlEscape(iosWdaRunnerTimeoutMs)}</string>
+    <key>AGLIT_IOS_WDA_RUNNER_IDLE_TTL_MS</key>
+    <string>300000</string>
+    <key>AGLIT_IOS_HID_TIMEOUT_MS</key>
+    <string>${xmlEscape(iosHidTimeoutMs)}</string>
     <key>AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS</key>
     <string>${xmlEscape(iosFallbackInstallTimeoutMs)}</string>${tokenEntry}${passcodeEntry}${installFallbackEntry}
   </dict>

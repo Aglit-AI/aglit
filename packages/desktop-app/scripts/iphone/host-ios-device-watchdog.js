@@ -158,15 +158,10 @@ async function warmDevice(device) {
   lockedNoticeByUdid.delete(udid);
   unlockAttemptByUdid.delete(udid);
 
-  const screenshot = await request('POST', '/screenshot', { udid }, 30000);
-  if (!screenshot.ok) {
-    console.warn(
-      `[host-ios-watchdog] warm screenshot failed for ${udid}: ${
-        screenshot.error || JSON.stringify(screenshot).slice(0, 500)
-      }`
-    );
-    return;
-  }
+  // The /devices tick above is the lightweight USB liveness probe. Do not use
+  // screenshots as a keepalive: CoreDevice capture can occupy the serialized
+  // per-phone action gate for 30 seconds and starve real taps/presses while also
+  // creating unnecessary device/host load.
   const shouldLaunchOnWarm = config.launchOnWarm === true || config.keepAppLaunched === true;
   const targetBundleId = shouldLaunchOnWarm ? String(config.bundleId || bundleId || '').trim() : '';
   if (targetBundleId) {

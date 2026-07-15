@@ -9,10 +9,33 @@ $defs:
         type: string
       button:
         type: string
-        description: home, lock, volume-up, volume-down, mute, or siri.
+        description: Hardware button to press, such as home, lock, volume-up, volume-down, mute, or siri. Omit when x/y are provided.
+      x:
+        type: number
+        description: Screen x coordinate for a touch-and-hold press.
+      y:
+        type: number
+        description: Screen y coordinate for a touch-and-hold press.
+      duration:
+        type: number
+        description: Touch hold duration in seconds. Defaults to 1.25 when x/y are provided.
+      coordinateSpaceWidth:
+        type: number
+        description: Width of the screenshot or preview coordinate space used for x/y.
+      coordinateSpaceHeight:
+        type: number
+        description: Height of the screenshot or preview coordinate space used for x/y.
+      bundleId:
+        type: string
+        description: Use com.apple.springboard for lock-screen and Notification Center presses.
+      systemUi:
+        type: boolean
       bridgeUrl:
         type: string
-    required: [action, button]
+    required: [action]
+    anyOf:
+      - required: [button]
+      - required: [x, y]
     additionalProperties: true
   P1IphonePressOutput:
     type: object

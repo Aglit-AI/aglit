@@ -17,9 +17,12 @@ const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
 const { URL } = require('node:url');
 const {
+  assertBoundedKeyedResourceCapacity,
   createDeadline,
   createKeyedOperationGate,
   isDisconnectedOutput,
+  isSafeWdaRetryAction,
+  isWdaTransportFailure,
 } = require('./iphone-bridge-reliability');
 
 const DEFAULT_PORT = 51873;
@@ -40,9 +43,16 @@ const ideviceinstallerBin =
   (fs.existsSync('/opt/homebrew/bin/ideviceinstaller')
     ? '/opt/homebrew/bin/ideviceinstaller'
     : 'ideviceinstaller');
-const WDA_TIMEOUT_MS = Number.parseInt(process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '8000', 10);
+// Keep interactive WDA requests below the tool foreground soft-timeout. XCTest
+// startup has its own larger budget; a wedged tap must not hold the per-phone
+// action gate for tens of seconds.
+const WDA_TIMEOUT_MS = Number.parseInt(process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '12000', 10);
 const WDA_RUNNER_TIMEOUT_MS = Number.parseInt(
-  process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '30000',
+  process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '900000',
+  10
+);
+const WDA_RUNNER_IDLE_TTL_MS = Number.parseInt(
+  process.env.AGLIT_IOS_WDA_RUNNER_IDLE_TTL_MS || '300000',
   10
 );
 const WDA_XCTRUNNER_BUNDLE_ID =
@@ -51,7 +61,10 @@ const CORE_DEVICE_TIMEOUT_MS = Number.parseInt(
   process.env.AGLIT_IOS_CORE_DEVICE_TIMEOUT_MS || '6000',
   10
 );
-const HID_TIMEOUT_MS = Number.parseInt(process.env.AGLIT_IOS_HID_TIMEOUT_MS || '2500', 10);
+// CoreDevice HID delivery on a physical USB phone routinely completes just over
+// 2.5s. Keep this bounded, but do not abort a successfully delivered Home/Lock
+// press at the old deadline and force callers into ambiguous retries.
+const HID_TIMEOUT_MS = Number.parseInt(process.env.AGLIT_IOS_HID_TIMEOUT_MS || '6000', 10);
 const CHILD_KILL_GRACE_MS = Number.parseInt(
   process.env.AGLIT_IOS_CHILD_KILL_GRACE_MS || '1500',
   10
@@ -93,8 +106,18 @@ const LISTEN_RETRY_MS = Number.parseInt(
 
 const screenshotCacheByUdid = new Map();
 const screenshotRefreshByUdid = new Map();
+const wdaRunnerByUdid = new Map();
+const activeMobileActionUdids = new Set();
 const runDeviceOperation = createKeyedOperationGate();
-let metroProxyState = null;
+const runMobileActionOperation = createKeyedOperationGate();
+const metroProxyStates = new Map();
+const MAX_METRO_PROXY_LISTENERS = Math.max(
+  1,
+  Math.min(
+    8,
+    Number.parseInt(process.env.AGLIT_IOS_METRO_PROXY_MAX_LISTENERS || '4', 10) || 4
+  )
+);
 
 const isLoopbackBind = host => ['127.0.0.1', '::1', 'localhost'].includes(host);
 const isTartHostOnlyBind = host => host === '192.168.64.1';
@@ -116,13 +139,22 @@ function writeCorsHeaders(res) {
 }
 
 function sendJson(res, statusCode, payload) {
+  if (res.destroyed || res.writableEnded) {
+    return false;
+  }
   const body = JSON.stringify(payload, null, 2);
-  writeCorsHeaders(res);
-  res.writeHead(statusCode, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': Buffer.byteLength(body),
-  });
-  res.end(body);
+  try {
+    writeCorsHeaders(res);
+    res.writeHead(statusCode, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-length': Buffer.byteLength(body),
+    });
+    res.end(body);
+    return true;
+  } catch (error) {
+    if (error?.code !== 'ECONNRESET' && error?.code !== 'EPIPE') throw error;
+    return false;
+  }
 }
 
 function sendHtml(res, statusCode, body) {
@@ -462,6 +494,7 @@ function getProxyUpstreamLocalAddress(targetHost) {
 
 function proxyHttpRequest(req, res, targetHost, targetPort) {
   const localAddress = getProxyUpstreamLocalAddress(targetHost);
+  const forwardedHost = req.headers.host || `${targetHost}:${targetPort}`;
   const upstreamReq = http.request(
     {
       host: targetHost,
@@ -471,7 +504,13 @@ function proxyHttpRequest(req, res, targetHost, targetPort) {
       path: req.url,
       headers: {
         ...req.headers,
-        host: `${targetHost}:${targetPort}`,
+        // Metro derives the bundle and HMR URLs from Host. Preserve the
+        // phone-visible USB/LAN endpoint while only routing the TCP connection
+        // to the VM; otherwise Metro leaks an unreachable VM/Tailscale address
+        // back to the physical iPhone.
+        host: forwardedHost,
+        'x-forwarded-host': forwardedHost,
+        'x-forwarded-proto': 'http',
       },
     },
     upstreamRes => {
@@ -490,6 +529,7 @@ function proxyHttpRequest(req, res, targetHost, targetPort) {
 
 function proxyUpgrade(req, socket, head, targetHost, targetPort) {
   const localAddress = getProxyUpstreamLocalAddress(targetHost);
+  const forwardedHost = req.headers.host || `${targetHost}:${targetPort}`;
   const upstream = net.connect(
     {
       host: targetHost,
@@ -501,7 +541,9 @@ function proxyUpgrade(req, socket, head, targetHost, targetPort) {
         `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n` +
           Object.entries({
             ...req.headers,
-            host: `${targetHost}:${targetPort}`,
+            host: forwardedHost,
+            'x-forwarded-host': forwardedHost,
+            'x-forwarded-proto': 'http',
           })
             .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`)
             .join('\r\n') +
@@ -544,34 +586,54 @@ async function startMetroProxy(payload) {
     throw new Error('Invalid listenPort');
   }
 
-  if (
-    metroProxyState &&
-    metroProxyState.targetHost === targetHost &&
-    metroProxyState.targetPort === targetPort &&
-    metroProxyState.listenHost === bindAddress &&
-    metroProxyState.listenPort === listenPort
-  ) {
+  const proxyKey = `${bindAddress}:${listenPort}`;
+  const existingState = metroProxyStates.get(proxyKey);
+  if (existingState) {
+    const retargeted =
+      existingState.targetHost !== targetHost || existingState.targetPort !== targetPort;
     const url = `http://${advertisedHost}:${listenPort}`;
-    metroProxyState.advertisedHost = advertisedHost;
-    metroProxyState.url = url;
+    existingState.targetHost = targetHost;
+    existingState.targetPort = targetPort;
+    existingState.advertisedHost = advertisedHost;
+    existingState.url = url;
     return {
       ok: true,
       reused: true,
+      retargeted,
       url,
-      ...metroProxyState,
+      targetHost: existingState.targetHost,
+      targetPort: existingState.targetPort,
+      listenHost: existingState.listenHost,
+      listenPort: existingState.listenPort,
+      advertisedHost: existingState.advertisedHost,
+      startedAt: existingState.startedAt,
+      activeProxyCount: metroProxyStates.size,
+      maxProxyCount: MAX_METRO_PROXY_LISTENERS,
     };
   }
 
-  if (metroProxyState?.server) {
-    await new Promise(resolve => metroProxyState.server.close(resolve));
-    metroProxyState = null;
-  }
+  assertBoundedKeyedResourceCapacity(
+    metroProxyStates,
+    proxyKey,
+    MAX_METRO_PROXY_LISTENERS,
+    'Metro proxy listener'
+  );
 
+  const state = {
+    server: null,
+    targetHost,
+    targetPort,
+    listenHost: bindAddress,
+    listenPort,
+    advertisedHost,
+    url: `http://${advertisedHost}:${listenPort}`,
+    startedAt: new Date().toISOString(),
+  };
   const proxyServer = http.createServer((req, res) =>
-    proxyHttpRequest(req, res, targetHost, targetPort)
+    proxyHttpRequest(req, res, state.targetHost, state.targetPort)
   );
   proxyServer.on('upgrade', (req, socket, head) =>
-    proxyUpgrade(req, socket, head, targetHost, targetPort)
+    proxyUpgrade(req, socket, head, state.targetHost, state.targetPort)
   );
 
   await new Promise((resolve, reject) => {
@@ -582,17 +644,12 @@ async function startMetroProxy(payload) {
     });
   });
 
-  const url = `http://${advertisedHost}:${listenPort}`;
-  metroProxyState = {
-    server: proxyServer,
-    targetHost,
-    targetPort,
-    listenHost: bindAddress,
-    listenPort,
-    advertisedHost,
-    url,
-    startedAt: new Date().toISOString(),
-  };
+  const url = state.url;
+  state.server = proxyServer;
+  metroProxyStates.set(proxyKey, state);
+  proxyServer.once('close', () => {
+    if (metroProxyStates.get(proxyKey) === state) metroProxyStates.delete(proxyKey);
+  });
   console.log(
     `[host-ios-device-bridge] Metro proxy listening on ${url} -> http://${targetHost}:${targetPort}`
   );
@@ -604,6 +661,8 @@ async function startMetroProxy(payload) {
     listenHost: bindAddress,
     listenPort,
     advertisedHost,
+    activeProxyCount: metroProxyStates.size,
+    maxProxyCount: MAX_METRO_PROXY_LISTENERS,
   };
 }
 
@@ -850,6 +909,38 @@ function sourceLooksLocked(source) {
   );
 }
 
+function compactUnlockDiagnostic(value, depth = 0) {
+  if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'number') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    return value.length > 1200 ? `${value.slice(0, 1200)}… [truncated ${value.length - 1200} chars]` : value;
+  }
+  if (depth >= 4) {
+    return '[nested diagnostic omitted]';
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 20).map(item => compactUnlockDiagnostic(item, depth + 1));
+  }
+  if (typeof value !== 'object') {
+    return String(value);
+  }
+
+  const compact = {};
+  for (const [key, nestedValue] of Object.entries(value)) {
+    if (key === 'pngBase64' || key === 'info') continue;
+    if (key === 'source') {
+      compact.sourceSummary = {
+        present: nestedValue !== null && nestedValue !== undefined,
+        looksLocked: sourceLooksLocked(nestedValue),
+      };
+      continue;
+    }
+    compact[key] = compactUnlockDiagnostic(nestedValue, depth + 1);
+  }
+  return compact;
+}
+
 async function unlockWithPasscode(udid, passcode) {
   const effectivePasscode = passcode || process.env.AGLIT_IOS_DEVICE_PASSCODE || '';
   if (!effectivePasscode) {
@@ -964,10 +1055,10 @@ async function unlockWithPasscode(udid, passcode) {
       hardFailures.length === 0 &&
       postUnlockProbe.ok === true &&
       !stillOnLockScreen,
-    steps,
-    display,
-    postUnlockProbe,
-    postUnlockSourceProbe,
+    steps: compactUnlockDiagnostic(steps),
+    display: compactUnlockDiagnostic(display),
+    postUnlockProbe: compactUnlockDiagnostic(postUnlockProbe),
+    postUnlockSourceProbe: compactUnlockDiagnostic(postUnlockSourceProbe),
     verification: stillOnLockScreen
       ? 'post-unlock-source-still-locked'
       : postUnlockSourceProbe?.ok
@@ -1070,7 +1161,10 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
   };
   while (Date.now() - startedAt < WDA_RUNNER_TIMEOUT_MS) {
     const rawStatus = await runPymobiledevice3(['developer', 'wda', 'status', '--udid', udid], {
-      timeoutMs: Math.min(3000, WDA_TIMEOUT_MS),
+      // A healthy physical USB status probe takes ~3.4s on this host. The old
+      // 3s deadline killed every successful probe and left this loop running for
+      // the full 15-minute runner budget.
+      timeoutMs: Math.min(6000, WDA_TIMEOUT_MS),
     });
     const status = resultPayload(rawStatus);
     try {
@@ -1090,6 +1184,13 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
     if (status.ok) {
       return { ok: true, status, passcodeAttempt };
     }
+    if (Date.now() - startedAt > 5000 && isRunnerReadyFromLogs()) {
+      return {
+        ok: true,
+        status: { ...status, ok: true, readyFromRunnerLog: true },
+        passcodeAttempt,
+      };
+    }
     if (!passcodeAttempt && Date.now() - startedAt > 2500 && passcode) {
       passcodeAttempt = await enterPasscodeWithHidKeyboard(udid, passcode);
     }
@@ -1104,7 +1205,29 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
   };
 }
 
-async function withWdaRunner(udid, fn, passcode) {
+function stopWdaRunner(udid, expectedState) {
+  const state = wdaRunnerByUdid.get(udid);
+  if (!state || (expectedState && state !== expectedState)) return;
+  wdaRunnerByUdid.delete(udid);
+  if (state.idleTimer) clearTimeout(state.idleTimer);
+  signalChildTree(state.child, 'SIGTERM');
+  setTimeout(() => signalChildTree(state.child, 'SIGKILL'), CHILD_KILL_GRACE_MS).unref?.();
+}
+
+function scheduleWdaRunnerIdleStop(udid, state) {
+  if (wdaRunnerByUdid.get(udid) !== state) return;
+  if (state.idleTimer) clearTimeout(state.idleTimer);
+  state.idleTimer = setTimeout(() => {
+    if (state.inUse === 0 && Date.now() - state.lastUsedAt >= WDA_RUNNER_IDLE_TTL_MS) {
+      stopWdaRunner(udid, state);
+    } else {
+      scheduleWdaRunnerIdleStop(udid, state);
+    }
+  }, WDA_RUNNER_IDLE_TTL_MS);
+  state.idleTimer.unref?.();
+}
+
+function startWdaRunner(udid, passcode) {
   const outputLog = path.join(
     os.tmpdir(),
     `aglit-wda-${Date.now()}-${Math.random().toString(36).slice(2)}.log`
@@ -1128,37 +1251,75 @@ async function withWdaRunner(udid, fn, passcode) {
       stdio: ['ignore', 'pipe', 'pipe'],
     }
   );
-  let stdout = '';
-  let stderr = '';
+  const state = {
+    child,
+    outputLog,
+    stdout: '',
+    stderr: '',
+    startedAt: Date.now(),
+    lastUsedAt: Date.now(),
+    inUse: 0,
+    idleTimer: null,
+    readyPromise: null,
+    sessionId: null,
+    sessionTarget: null,
+  };
+  const appendBounded = (current, chunk) => `${current}${chunk.toString()}`.slice(-65536);
   child.stdout?.on('data', chunk => {
-    stdout += chunk.toString();
+    state.stdout = appendBounded(state.stdout, chunk);
   });
   child.stderr?.on('data', chunk => {
-    stderr += chunk.toString();
+    state.stderr = appendBounded(state.stderr, chunk);
   });
-
-  const startedAt = Date.now();
-  try {
-    const ready = await waitForWda(udid, startedAt, passcode, () =>
-      [stdout, stderr, fs.existsSync(outputLog) ? fs.readFileSync(outputLog, 'utf8') : ''].join(
-        '\n'
-      )
-    );
-    if (!ready.ok) {
-      return { ...ready, stdout, stderr, outputLog };
+  child.once('exit', () => {
+    if (wdaRunnerByUdid.get(udid) === state) {
+      wdaRunnerByUdid.delete(udid);
     }
-    const result = await fn();
+    if (state.idleTimer) clearTimeout(state.idleTimer);
+  });
+  state.readyPromise = waitForWda(udid, state.startedAt, passcode, () =>
+    [
+      state.stdout,
+      state.stderr,
+      fs.existsSync(outputLog) ? fs.readFileSync(outputLog, 'utf8') : '',
+    ].join('\n')
+  );
+  wdaRunnerByUdid.set(udid, state);
+  scheduleWdaRunnerIdleStop(udid, state);
+  return state;
+}
+
+async function withWdaRunner(udid, fn, passcode) {
+  let state = wdaRunnerByUdid.get(udid);
+  const reused = Boolean(state && state.child.exitCode === null && !state.child.killed);
+  if (!reused) {
+    if (state) stopWdaRunner(udid, state);
+    state = startWdaRunner(udid, passcode);
+  }
+  state.inUse += 1;
+  state.lastUsedAt = Date.now();
+
+  try {
+    const ready = await state.readyPromise;
+    if (!ready.ok) {
+      stopWdaRunner(udid, state);
+      return { ...ready, stdout: state.stdout, stderr: state.stderr, outputLog: state.outputLog };
+    }
+    const result = await fn(state);
     return {
       ...result,
       wdaRunner: {
         ok: true,
-        outputLog,
+        reused,
+        outputLog: state.outputLog,
+        runnerAgeMs: Date.now() - state.startedAt,
         passcodeAttempt: ready.passcodeAttempt,
       },
     };
   } finally {
-    signalChildTree(child, 'SIGTERM');
-    setTimeout(() => signalChildTree(child, 'SIGKILL'), CHILD_KILL_GRACE_MS).unref?.();
+    state.inUse = Math.max(0, state.inUse - 1);
+    state.lastUsedAt = Date.now();
+    if (wdaRunnerByUdid.get(udid) === state) scheduleWdaRunnerIdleStop(udid, state);
   }
 }
 
@@ -1225,7 +1386,18 @@ async def main():
     payload = json.loads(sys.argv[2])
     service_provider = await create_using_usbmux(sys.argv[1])
     client = WdaServiceClient(service_provider, timeout=float(payload.get("timeout", 10)))
+    async def close_service_provider():
+        try:
+            await asyncio.wait_for(service_provider.close(), timeout=1.0)
+        except Exception:
+            pass
     action = payload["action"]
+    stale_session_id = payload.get("staleSessionId")
+    if stale_session_id:
+        try:
+            await client._request_json("DELETE", f"/session/{stale_session_id}")
+        except Exception:
+            pass
     async def run_action(session_id):
         if action == "tap":
             if "selector" in payload and payload["selector"]:
@@ -1233,6 +1405,50 @@ async def main():
                 await client.click(element_id, session_id=session_id)
             else:
                 await client._request_json("POST", f"/session/{session_id}/wda/tap", {"x": int(payload["x"]), "y": int(payload["y"])})
+        elif action == "longPress":
+            x = int(payload["x"])
+            y = int(payload["y"])
+            duration_ms = max(1, int(float(payload.get("duration", 1.25)) * 1000))
+            if payload.get("openNotificationCenter"):
+                await client._request_json(
+                    "POST",
+                    f"/session/{session_id}/wda/dragfromtoforduration",
+                    {
+                        "fromX": int(payload.get("notificationCenterStartX", 196)),
+                        "fromY": int(payload.get("notificationCenterStartY", 5)),
+                        "toX": int(payload.get("notificationCenterEndX", 196)),
+                        "toY": int(payload.get("notificationCenterEndY", 720)),
+                        "duration": float(payload.get("notificationCenterDuration", 0.8)),
+                    },
+                )
+                await asyncio.sleep(float(payload.get("notificationCenterSettle", 1.0)))
+            # Prefer WDA's native extension: it returns promptly and, with a real
+            # com.apple.springboard session, targets the physical system UI.
+            # Retain W3C actions for WDA builds that omit the extension.
+            try:
+                await client._request_json(
+                    "POST",
+                    f"/session/{session_id}/wda/touchAndHold",
+                    {"x": x, "y": y, "duration": duration_ms / 1000.0},
+                )
+            except Exception:
+                await client._request_json(
+                    "POST",
+                    f"/session/{session_id}/actions",
+                    {
+                        "actions": [{
+                            "type": "pointer",
+                            "id": "finger1",
+                            "parameters": {"pointerType": "touch"},
+                            "actions": [
+                                {"type": "pointerMove", "duration": 0, "x": x, "y": y},
+                                {"type": "pointerDown", "button": 0},
+                                {"type": "pause", "duration": duration_ms},
+                                {"type": "pointerUp", "button": 0},
+                            ],
+                        }],
+                    },
+                )
         elif action == "setValue":
             selector = payload.get("selector")
             using = payload.get("using") or "class name"
@@ -1344,7 +1560,17 @@ async def main():
         elif action == "type":
             await client.send_keys(payload.get("text", ""), session_id=session_id)
         elif action in ("swipe", "drag"):
-            await client.swipe(int(payload["startX"]), int(payload["startY"]), int(payload["endX"]), int(payload["endY"]), session_id=session_id)
+            await client._request_json(
+                "POST",
+                f"/session/{session_id}/wda/dragfromtoforduration",
+                {
+                    "fromX": int(payload["startX"]),
+                    "fromY": int(payload["startY"]),
+                    "toX": int(payload["endX"]),
+                    "toY": int(payload["endY"]),
+                    "duration": float(payload.get("duration", 0.2)),
+                },
+            )
         elif action == "screenshot":
             output_path = payload.get("outputPath")
             if not output_path:
@@ -1372,23 +1598,22 @@ async def main():
     last_error = None
     for attempt in range(2):
         bundle_id = payload.get("bundleId") or None
-        if payload.get("systemUi") or bundle_id == "com.apple.springboard":
-            caps = {"defaultActiveApplication": "com.apple.springboard"}
-            session = await client._request_json("POST", "/session", {
-                "capabilities": {"alwaysMatch": caps},
-                "desiredCapabilities": caps,
-            })
-            session_id = session.get("sessionId")
-            if not session_id and isinstance(session.get("value"), dict):
-                session_id = session["value"].get("sessionId")
-            if not session_id:
-                raise RuntimeError("WDA did not return a SpringBoard session id")
+        provided_session_id = payload.get("sessionId") if attempt == 0 else None
+        if provided_session_id:
+            session_id = provided_session_id
+        elif payload.get("systemUi") or bundle_id == "com.apple.springboard":
+            # Match pymobiledevice3's working wda --bundle-id
+            # com.apple.springboard path. defaultActiveApplication can read the
+            # SpringBoard tree but returns non-hittable elements and silently
+            # discards synthesized input on physical iOS 26 devices.
+            session_id = await client.start_session(bundle_id="com.apple.springboard")
         else:
             session_id = await client.start_session(bundle_id=bundle_id)
         try:
             returned = await run_action(session_id)
             if not returned:
-                print(json.dumps({"ok": True, "sessionId": session_id, "attempt": attempt + 1}))
+                print(json.dumps({"ok": True, "sessionId": session_id, "attempt": attempt + 1}), flush=True)
+            await close_service_provider()
             return
         except Exception as error:
             last_error = error
@@ -1396,7 +1621,15 @@ async def main():
             if attempt == 0 and ("Session does not exist" in message or "invalid session" in message.lower()):
                 await asyncio.sleep(0.5)
                 continue
+            await close_service_provider()
             raise
+        finally:
+            if not payload.get("keepSession"):
+                try:
+                    await client._request_json("DELETE", f"/session/{session_id}")
+                except Exception:
+                    pass
+    await close_service_provider()
     raise last_error
 
 asyncio.run(main())
@@ -1413,7 +1646,7 @@ asyncio.run(main())
         udid,
         JSON.stringify({ ...payload, timeout: Math.max(1, effectiveTimeoutMs / 1000) }),
       ],
-      { timeoutMs: effectiveTimeoutMs + 5000 }
+      { timeoutMs: effectiveTimeoutMs + 1000 }
     )
   );
   let parsed = null;
@@ -1431,11 +1664,77 @@ asyncio.run(main())
 async function runWdaAction(udid, payload) {
   const passcodeForRunner =
     typeof payload.passcode === 'string' && payload.passcode.length > 0 ? payload.passcode : '';
-  return await withWdaRunner(
-    udid,
-    async () => await runWdaPythonAction(udid, payload, payload.passcode),
-    payload.authorizeXCTest === false ? '' : passcodeForRunner
-  );
+  const execute = async () =>
+    await withWdaRunner(
+      udid,
+      async runnerState => {
+      const sessionTarget =
+        payload.systemUi || payload.bundleId === 'com.apple.springboard'
+          ? 'com.apple.springboard'
+          : payload.bundleId || '__active_application__';
+      const canReuseSession =
+        runnerState.sessionId && runnerState.sessionTarget === sessionTarget;
+      const result = await runWdaPythonAction(
+        udid,
+        {
+          ...payload,
+          keepSession: true,
+          ...(canReuseSession ? { sessionId: runnerState.sessionId } : {}),
+          ...(!canReuseSession && runnerState.sessionId
+            ? { staleSessionId: runnerState.sessionId }
+            : {}),
+        },
+        payload.passcode
+      );
+      if (result.ok && result.sessionId) {
+        runnerState.sessionId = result.sessionId;
+        runnerState.sessionTarget = sessionTarget;
+      } else if (
+        /session does not exist|invalid session/i.test(String(result.error || result.stderr))
+      ) {
+        runnerState.sessionId = null;
+        runnerState.sessionTarget = null;
+      }
+      return result;
+      },
+      payload.authorizeXCTest === false ? '' : passcodeForRunner
+    );
+
+  const firstResult = await execute();
+  const firstError = String(firstResult.error || firstResult.stderr || '');
+  if (firstResult.ok || !isWdaTransportFailure(firstError)) {
+    return firstResult;
+  }
+
+  const staleRunner = wdaRunnerByUdid.get(udid);
+  if (staleRunner) {
+    // Each action creates a fresh usbmux service provider, so an incomplete HTTP
+    // response usually invalidates only that WDA session—not the healthy XCTest
+    // runner. Preserve the runner to keep the next physical-device action fast.
+    staleRunner.sessionId = null;
+    staleRunner.sessionTarget = null;
+  }
+  if (!isSafeWdaRetryAction(payload.action)) {
+    return {
+      ...firstResult,
+      wdaRecovery: {
+        sessionInvalidated: true,
+        actionMayHaveCompleted: true,
+        automaticRetrySkipped: true,
+        firstError: firstError.slice(0, 2000),
+      },
+    };
+  }
+
+  await sleep(150);
+  const recoveredResult = await execute();
+  return {
+    ...recoveredResult,
+    wdaRecovery: {
+      refreshedSession: true,
+      firstError: firstError.slice(0, 2000),
+    },
+  };
 }
 
 async function readDeviceKey(udid, key) {
@@ -1558,6 +1857,22 @@ async function screenshot(payload) {
   if (!udid) {
     throw new Error('Missing udid');
   }
+  if (activeMobileActionUdids.has(udid)) {
+    const cached = loadScreenshotCache(udid);
+    if (cached?.pngBase64) {
+      return {
+        ok: true,
+        backend: `${cached.backend || 'cached'}-during-mobile-action`,
+        cached: true,
+        pngBase64: cached.pngBase64,
+      };
+    }
+    return {
+      ok: false,
+      busy: true,
+      error: 'Physical iPhone action is in progress; retry screenshot after it completes',
+    };
+  }
   const requestedTimeoutMs = Number.parseInt(String(payload.timeoutMs || ''), 10);
   const screenshotTimeoutMs =
     Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0
@@ -1565,15 +1880,8 @@ async function screenshot(payload) {
       : SCREENSHOT_TIMEOUT_MS;
   return await runDeviceOperation(udid, async () => {
     const deadline = createDeadline(screenshotTimeoutMs);
-    const passwordProtected = await readDeviceKey(udid, 'PasswordProtected');
-    if (String(passwordProtected).toLowerCase() === 'true') {
-      return {
-        ok: false,
-        error: 'Device is password protected. Please unlock and retry',
-        passwordProtected: true,
-        attempts: [],
-      };
-    }
+    const passwordProtected =
+      String(await readDeviceKey(udid, 'PasswordProtected')).toLowerCase() === 'true';
     const outputPath =
       payload.outputPath || path.join(os.tmpdir(), `aglit-iphone-${Date.now()}-screenshot.png`);
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
@@ -1600,7 +1908,10 @@ async function screenshot(payload) {
     const screenshotBin = fs.existsSync('/opt/homebrew/bin/idevicescreenshot')
       ? '/opt/homebrew/bin/idevicescreenshot'
       : 'idevicescreenshot';
-    if (commandExists(screenshotBin)) {
+    // App-bound capture services cannot attach while the phone is locked. In
+    // that state go directly through a SpringBoard WDA session, which is also
+    // the proof surface needed for lock-screen notification validation.
+    if (!passwordProtected && commandExists(screenshotBin)) {
       const result = await run(screenshotBin, ['-u', udid, outputPath], {
         timeoutMs: Math.min(deadline.remaining(), 30000),
       });
@@ -1623,10 +1934,12 @@ async function screenshot(payload) {
           attempts,
         };
       }
-      const coreDeviceResult = await runPymobiledevice3(
-        ['developer', 'core-device', 'screen-capture', 'screenshot', '--tunnel', udid, outputPath],
-        { timeoutMs: Math.min(deadline.remaining(), 30000) }
-      );
+      const coreDeviceResult = passwordProtected
+        ? { code: 1, stdout: '', stderr: 'Skipped app-bound capture while device is locked' }
+        : await runPymobiledevice3(
+            ['developer', 'core-device', 'screen-capture', 'screenshot', '--tunnel', udid, outputPath],
+            { timeoutMs: Math.min(deadline.remaining(), 30000) }
+          );
       attempts.push({
         backend: 'pymobiledevice3-core-device-screen-capture',
         code: coreDeviceResult.code,
@@ -1652,13 +1965,17 @@ async function screenshot(payload) {
           attempts,
         };
       }
-      await mountDeveloperImage(udid, deadline.remaining());
-      const pmdResult = await runPymobiledevice3(
-        ['developer', 'dvt', 'screenshot', outputPath, '--udid', udid],
-        {
-          timeoutMs: deadline.remaining(),
-        }
-      );
+      if (!passwordProtected) {
+        await mountDeveloperImage(udid, deadline.remaining());
+      }
+      const pmdResult = passwordProtected
+        ? { code: 1, stdout: '', stderr: 'Skipped DVT capture while device is locked' }
+        : await runPymobiledevice3(
+            ['developer', 'dvt', 'screenshot', outputPath, '--udid', udid],
+            {
+              timeoutMs: deadline.remaining(),
+            }
+          );
       attempts.push({
         backend: 'pymobiledevice3-dvt-screenshot',
         code: pmdResult.code,
@@ -1668,20 +1985,27 @@ async function screenshot(payload) {
         return cacheAndReturnScreenshot('pymobiledevice3-dvt-screenshot');
       }
 
-      if (payload.allowWda === true) {
+      if (payload.allowWda === true || passwordProtected) {
         const wdaResult = await runWdaAction(udid, {
           action: 'screenshot',
           outputPath,
+          systemUi: payload.systemUi === true || passwordProtected,
           authorizeXCTest: false,
           timeoutMs: screenshotTimeoutMs,
         });
         attempts.push({
-          backend: 'pymobiledevice3-wda-python-screenshot',
+          backend: passwordProtected
+            ? 'pymobiledevice3-wda-springboard-screenshot'
+            : 'pymobiledevice3-wda-python-screenshot',
           code: wdaResult.code,
           stderr: wdaResult.stderr?.trim?.() || '',
         });
         if (wdaResult.ok && fs.existsSync(outputPath)) {
-          return cacheAndReturnScreenshot('pymobiledevice3-wda-python-screenshot');
+          return cacheAndReturnScreenshot(
+            passwordProtected
+              ? 'pymobiledevice3-wda-springboard-screenshot'
+              : 'pymobiledevice3-wda-python-screenshot'
+          );
         }
       }
 
@@ -2279,7 +2603,7 @@ async function launchApp(payload) {
   );
 }
 
-async function mobileAction(payload) {
+async function mobileActionUnlocked(payload) {
   const { udid, action } = payload;
   if (!udid) throw new Error('Missing udid');
   if (!action) throw new Error('Missing action');
@@ -2302,6 +2626,32 @@ async function mobileAction(payload) {
   }
 
   await mountDeveloperImage(udid);
+
+  if (action === 'wda-screenshot' || action === 'wda_screenshot') {
+    const outputPath =
+      typeof payload.outputPath === 'string' && payload.outputPath.trim()
+        ? payload.outputPath.trim()
+        : path.join(os.tmpdir(), `aglit-iphone-${Date.now()}-wda-screenshot.png`);
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    const result = await runWdaAction(udid, {
+      action: 'screenshot',
+      outputPath,
+      bundleId: payload.bundleId,
+      systemUi: payload.systemUi,
+      authorizeXCTest: payload.authorizeXCTest,
+      passcode: payload.passcode,
+      timeoutMs: payload.timeoutMs,
+    });
+    if (!result.ok || !fs.existsSync(outputPath)) {
+      return result;
+    }
+    return {
+      ...result,
+      outputPath,
+      backend: 'pymobiledevice3-wda-current-session-screenshot',
+      pngBase64: fs.readFileSync(outputPath).toString('base64'),
+    };
+  }
 
   if (action === 'tap') {
     const selector = payload.selector;
@@ -2326,6 +2676,34 @@ async function mobileAction(payload) {
       action: 'tap',
       x: point.x,
       y: point.y,
+      bundleId: payload.bundleId,
+      systemUi: payload.systemUi,
+      authorizeXCTest: payload.authorizeXCTest,
+      passcode: payload.passcode,
+      coordinateConversion: point,
+    });
+  }
+
+  if (action === 'press' && payload.x !== undefined && payload.y !== undefined) {
+    const point = await toWdaPointCoordinates(
+      udid,
+      payload.x,
+      payload.y,
+      payload.coordinateSpaceWidth,
+      payload.coordinateSpaceHeight
+    );
+    return await runWdaAction(udid, {
+      action: 'longPress',
+      x: point.x,
+      y: point.y,
+      duration: Number.parseFloat(String(payload.duration || '1.25')),
+      openNotificationCenter: payload.openNotificationCenter === true,
+      notificationCenterStartX: payload.notificationCenterStartX,
+      notificationCenterStartY: payload.notificationCenterStartY,
+      notificationCenterEndX: payload.notificationCenterEndX,
+      notificationCenterEndY: payload.notificationCenterEndY,
+      notificationCenterDuration: payload.notificationCenterDuration,
+      notificationCenterSettle: payload.notificationCenterSettle,
       bundleId: payload.bundleId,
       systemUi: payload.systemUi,
       authorizeXCTest: payload.authorizeXCTest,
@@ -2390,6 +2768,7 @@ async function mobileAction(payload) {
     let proof;
     try {
       proof = await screenshot({ udid, outputPath: proofPath, timeoutMs: SCREENSHOT_TIMEOUT_MS });
+      delete proof.pngBase64;
     } catch (error) {
       proof = { ok: false, error: error.message || String(error), outputPath: proofPath };
     }
@@ -2416,6 +2795,7 @@ async function mobileAction(payload) {
       endX: end.x,
       endY: end.y,
       bundleId: payload.bundleId,
+      systemUi: payload.systemUi,
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,
       coordinateConversion: { start, end },
@@ -2462,6 +2842,7 @@ async function mobileAction(payload) {
     return await runWdaAction(udid, {
       action: 'source',
       bundleId: payload.bundleId,
+      systemUi: payload.systemUi,
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,
       timeoutMs: payload.timeoutMs,
@@ -2480,6 +2861,22 @@ async function mobileAction(payload) {
   }
 
   return { ok: false, error: `Unsupported mobile action: ${action}` };
+}
+
+async function mobileAction(payload) {
+  if (!payload.udid) throw new Error('Missing udid');
+  return await runMobileActionOperation(payload.udid, async () => {
+    activeMobileActionUdids.add(payload.udid);
+    try {
+      return await withTimeout(
+        mobileActionUnlocked(payload),
+        45_000,
+        `physical iPhone ${payload.action || 'action'}`
+      );
+    } finally {
+      activeMobileActionUdids.delete(payload.udid);
+    }
+  });
 }
 
 function checkAuth(req) {
@@ -2521,6 +2918,15 @@ function mcpManifest() {
 }
 
 const server = http.createServer(async (req, res) => {
+  // A tool soft-timeout may close its socket while a bounded physical-device
+  // operation is still finishing. Never let that expected disconnect crash the
+  // LaunchAgent or discard the persistent WDA/XCTest session.
+  req.on('error', () => {});
+  res.on('error', error => {
+    if (error?.code !== 'ECONNRESET' && error?.code !== 'EPIPE') {
+      console.warn('[host-ios-device-bridge] Response socket error:', error);
+    }
+  });
   try {
     if (req.method === 'OPTIONS') {
       writeCorsHeaders(res);
@@ -2606,6 +3012,10 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     sendJson(res, 500, { ok: false, error: error.message || String(error) });
   }
+});
+
+server.on('clientError', (_error, socket) => {
+  if (!socket.destroyed) socket.destroy();
 });
 
 let listenStarted = false;
