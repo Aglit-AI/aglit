@@ -1407,7 +1407,12 @@ export const Sidebar = memo(function Sidebar({
         onAppleSignIn={handleAppleSignIn}
         onMicrosoftSignIn={handleMicrosoftSignIn}
       />
-      <SettingsDialog isOpen={showSettingsDialog} onClose={closeSettings} />
+      <SettingsDialog
+        isOpen={showSettingsDialog}
+        onClose={closeSettings}
+        remoteAccountLabel={normalizedRemoteAccountLabel || null}
+        onRemoteAccountLogout={onRemoteAccountLogout}
+      />
     </>
   );
 });

@@ -261,7 +261,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
           widthClassName="w-full"
           hideHeader
           bodyClassName="relative h-full overflow-hidden p-0"
-          className={`h-full border-slate-800 bg-[radial-gradient(circle_at_top,rgba(56,189,248,0.08),transparent_36%),linear-gradient(180deg,rgba(2,6,23,0.92),rgba(2,6,23,0.98))] shadow-[0_36px_100px_-40px_rgba(0,0,0,0.92)] ${
+          className={`h-full !border-slate-800 !bg-black text-slate-100 shadow-[0_36px_100px_-40px_rgba(0,0,0,0.92)] ${
             useUniversalWindowedSizing && !isPublicLayout ? 'rounded-none border-0 shadow-none' : ''
           }`}
         >
@@ -282,7 +282,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
               availableVisualStreams={visualStreams}
             />
           ) : (
-            <div className="flex h-full w-full items-center justify-center bg-slate-950 text-slate-200">
+            <div className="flex h-full w-full items-center justify-center bg-black text-slate-200">
               <div className="flex flex-col items-center gap-3 text-center px-6">
                 <div className="h-10 w-10 rounded-full border border-slate-700/70 bg-slate-900/70 animate-pulse" />
                 <div className="text-sm font-medium">

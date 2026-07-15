@@ -1227,7 +1227,7 @@ html.aglit-mobile-webview-embed.remote-chat-mode,
 body.aglit-mobile-webview-embed.remote-chat-mode,
 html.aglit-mobile-webview-embed.remote-chat-mode #root,
 body.aglit-mobile-webview-embed.remote-chat-mode #root {
-  background: #ffffff !important;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 48%, #eef6ff 100%) !important;
 }
 
 html.remote-chat-mode .startup-screen,
@@ -2129,6 +2129,51 @@ h6 {
   flex: 0 0 auto;
 }
 
+.aglit-new-chat-stream-preview-rail.is-compact-thumbnail-grid {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 220px));
+  justify-content: start;
+  align-content: start;
+  gap: 10px;
+  overflow: auto;
+  padding: 10px;
+}
+
+.aglit-new-chat-stream-preview-rail.is-compact-thumbnail-grid > button {
+  width: 100%;
+  max-width: 220px;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #000;
+}
+
+.aglit-new-chat-stream-preview-rail.is-compact-thumbnail-grid
+  > button
+  :is(
+    .stream-window-shell,
+    .stream-window-shell-borderless,
+    [data-testid='webrtc-live-stream-player'],
+    [data-testid='webrtc-live-stream-surface']
+  ) {
+  background: #000 !important;
+}
+
+.aglit-new-chat-stream-preview-rail.is-compact-thumbnail-grid
+  > button
+  :is(
+    img,
+    video,
+    [data-aglit-remote-stream-media='true'],
+    [data-aglit-remote-stream-fallback-media='true']
+  ) {
+  object-fit: contain !important;
+  background: #000 !important;
+}
+
 @container (max-width: 860px) {
   .aglit-new-chat-stream-focused-layout.has-preview-rail {
     grid-template-columns: minmax(0, 1fr);
@@ -2334,6 +2379,14 @@ h6 {
   border-radius: inherit;
 }
 
+@media (min-width: 961px) {
+  .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-stream-primary {
+    /* The stream and chat are one split surface. Keep the outside curve only;
+       rounding the shared edge exposes a bright wedge between the panes. */
+    border-radius: 20px 0 0 20px;
+  }
+}
+
 .aglit-new-chat-desktop-frame.is-stream-fullscreen {
   min-height: 100% !important;
   height: 100% !important;
@@ -2431,8 +2484,8 @@ h6 {
   right: 0 !important;
   width: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
   overflow: visible;
-  /* Use the same radius on every corner, including the page-facing right edge. */
-  border-radius: 20px !important;
+  /* Keep the stream-facing edge square so the split panes join cleanly. */
+  border-radius: 0 12px 12px 0 !important;
   background: #fff !important;
 }
 
@@ -2550,7 +2603,7 @@ h6 {
 .aglit-new-chat-panel-resize-handle:hover::before,
 .aglit-new-chat-panel-resize-handle:focus-visible::before {
   background: rgb(38 38 38 / 0.58);
-  box-shadow: 0 0 0 4px rgb(255 255 255 / 0.74);
+  box-shadow: none;
 }
 
 @media (max-width: 960px) {
@@ -2617,17 +2670,17 @@ h6 {
   }
 
   .aglit-new-chat-composer {
-    min-height: 60px !important;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 84px !important;
     border-radius: 22px !important;
-    padding: 6px 8px !important;
+    padding: 8px !important;
   }
 
   .aglit-new-chat-composer-actions {
-    bottom: 10px !important;
-  }
-
-  .aglit-new-chat-composer-actions {
-    right: 10px !important;
+    position: static !important;
+    justify-self: end;
+    margin-top: 4px;
     gap: 6px !important;
   }
   .aglit-new-chat-composer-actions > button:not(.aglit-new-chat-speak-action),
@@ -2655,17 +2708,17 @@ h6 {
   }
 
   .aglit-new-chat-composer-dock .aglit-new-chat-composer-input {
-    min-height: 40px !important;
-    padding-top: 8px !important;
-    padding-bottom: 8px !important;
-    padding-left: 2.75rem !important;
-    padding-right: 9.5rem !important;
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100% !important;
+    min-height: 48px !important;
+    padding: 12px !important;
   }
 
   .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
-    height: 40px !important;
-    min-height: 40px !important;
-    max-height: 40px !important;
+    height: 48px !important;
+    min-height: 48px !important;
+    max-height: 48px !important;
     overflow: hidden !important;
   }
 
@@ -3318,6 +3371,64 @@ h6 {
 .aglit-new-chat-embedded-panel [class*='bg-blue-'],
 .aglit-new-chat-embedded-panel [class*='bg-cyan-'] {
   background: rgb(245 245 245 / 0.9) !important;
+}
+
+/* The remote chat shell is intentionally monochrome. Legacy timeline and
+   approval components still carry slate utility classes, so normalize them
+   only inside the light chat surfaces instead of leaking the old ink-blue
+   palette back into the product. */
+.aglit-new-chat-embedded-panel [class*='bg-slate-950'],
+.aglit-new-chat-embedded-panel [class*='bg-slate-900'],
+.aglit-new-chat-embedded-panel [class*='bg-slate-800'],
+.aglit-remote-chat-light-theme [class*='bg-slate-950'],
+.aglit-remote-chat-light-theme [class*='bg-slate-900'],
+.aglit-remote-chat-light-theme [class*='bg-slate-800'] {
+  background: #ffffff !important;
+}
+
+/* Keep the stream surface and split gutter dark. They live inside the light chat shell, but
+   belong visually to the remote desktop rather than the white timeline. */
+.aglit-remote-chat-light-theme .aglit-public-stream-resize-handle,
+.aglit-remote-chat-light-theme .aglit-public-stream-pane [class*='bg-slate-950'] {
+  background: #020617 !important;
+}
+
+.aglit-remote-chat-light-theme .aglit-public-stream-pane [class*='bg-slate-900'] {
+  background: #0f172a !important;
+}
+
+.aglit-remote-chat-light-theme .aglit-public-stream-pane [class*='bg-slate-800'] {
+  background: #1e293b !important;
+}
+
+.aglit-new-chat-embedded-panel [class*='bg-slate-700'],
+.aglit-new-chat-embedded-panel [class*='bg-slate-600'],
+.aglit-remote-chat-light-theme [class*='bg-slate-700'],
+.aglit-remote-chat-light-theme [class*='bg-slate-600'] {
+  background: #e5e5e5 !important;
+}
+
+.aglit-new-chat-embedded-panel [class*='text-slate-100'],
+.aglit-new-chat-embedded-panel [class*='text-slate-200'],
+.aglit-new-chat-embedded-panel [class*='text-slate-300'],
+.aglit-remote-chat-light-theme [class*='text-slate-100'],
+.aglit-remote-chat-light-theme [class*='text-slate-200'],
+.aglit-remote-chat-light-theme [class*='text-slate-300'],
+.aglit-new-chat-embedded-panel [class*='bg-slate-'][class*='text-white'],
+.aglit-remote-chat-light-theme [class*='bg-slate-'][class*='text-white'] {
+  color: #171717 !important;
+}
+
+.aglit-new-chat-embedded-panel [class*='text-slate-400'],
+.aglit-new-chat-embedded-panel [class*='text-slate-500'],
+.aglit-remote-chat-light-theme [class*='text-slate-400'],
+.aglit-remote-chat-light-theme [class*='text-slate-500'] {
+  color: #525252 !important;
+}
+
+.aglit-new-chat-embedded-panel [class*='border-slate-'],
+.aglit-remote-chat-light-theme [class*='border-slate-'] {
+  border-color: rgb(212 212 212 / 0.9) !important;
 }
 
 .aglit-new-chat-drawer {

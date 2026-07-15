@@ -6933,14 +6933,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showAppPickerControl={false}
         />
       ) : (
-        <div
-          className={`flex h-full w-full items-center justify-center px-6 text-slate-200 ${
-            workspaceThemeActive ? '' : 'bg-slate-950'
-          }`}
-          style={
-            workspaceThemeActive ? { background: 'var(--aglit-theme-app-bg, #020617)' } : undefined
-          }
-        >
+        <div className="flex h-full w-full items-center justify-center bg-black px-6 text-slate-200">
           <div className="flex max-w-sm flex-col items-center gap-3 text-center">
             <Loader2
               className={`h-8 w-8 text-slate-300 ${startingPublicDesktopStream ? 'animate-spin' : ''}`}
@@ -7113,7 +7106,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               type="button"
               aria-label="Resize stream and chat panes"
               onPointerDown={handleMobileSplitResizePointerDown}
-              className="relative z-20 flex w-7 flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-slate-950 text-neutral-400 outline-none transition hover:bg-slate-900 focus-visible:ring-2 focus-visible:ring-neutral-300/70"
+              className="aglit-public-stream-resize-handle relative z-20 flex w-7 flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-slate-950 text-neutral-400 outline-none transition hover:bg-slate-900 focus-visible:ring-2 focus-visible:ring-neutral-300/70"
             >
               <span className="h-12 w-1 rounded-full bg-neutral-400/45" />
             </button>
@@ -7122,7 +7115,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               type="button"
               aria-label="Resize stream and chat panes"
               onPointerDown={handleDesktopSplitResizePointerDown}
-              className="relative z-20 hidden w-7 flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-slate-950 text-neutral-400 outline-none transition hover:bg-slate-900 focus-visible:ring-2 focus-visible:ring-neutral-300/70 md:flex"
+              className="aglit-public-stream-resize-handle relative z-20 hidden w-7 flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-slate-950 text-neutral-400 outline-none transition hover:bg-slate-900 focus-visible:ring-2 focus-visible:ring-neutral-300/70 md:flex"
             >
               <span className="h-14 w-1 rounded-full bg-neutral-400/45" />
             </button>

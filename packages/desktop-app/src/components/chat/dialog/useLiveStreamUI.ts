@@ -102,6 +102,7 @@ interface UseLiveStreamUIResult {
   publicSelectedVisualStream: LiveStream | null;
   publicPaneStream: LiveStream | null;
   activeStream: LiveStream | null;
+  desktopStreamPinned: boolean;
   startingPublicDesktopStream: boolean;
   publicDesktopStreamError: string | null;
   terminalDialogOpen: boolean;
@@ -2041,6 +2042,7 @@ export function useLiveStreamUI({
     publicSelectedVisualStream,
     publicPaneStream,
     activeStream,
+    desktopStreamPinned,
     startingPublicDesktopStream,
     publicDesktopStreamError,
     terminalDialogOpen,

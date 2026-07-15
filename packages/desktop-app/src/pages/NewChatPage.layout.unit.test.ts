@@ -7,6 +7,10 @@ const webRtcPlayerSource = fs.readFileSync(
   'utf8'
 );
 const newChatPageSource = fs.readFileSync(path.resolve(__dirname, './NewChatPage.tsx'), 'utf8');
+const chatDialogSource = fs.readFileSync(
+  path.resolve(__dirname, '../components/chat/dialog/ChatDialog.tsx'),
+  'utf8'
+);
 
 const readBlock = (source: string, marker: string, useLastMatch = false): string => {
   const markerIndex = useLastMatch ? source.lastIndexOf(marker) : source.indexOf(marker);
@@ -35,6 +39,63 @@ const readLastRule = (selector: string): string => readBlock(indexCss, selector,
 const narrowLayoutCss = readBlock(indexCss, '@media (max-width: 720px), (max-height: 560px)');
 
 describe('NewChatPage stream and composer layout', () => {
+  it('keeps the primary desktop live on compact and mobile surfaces', () => {
+    expect(newChatPageSource).toContain('const shouldUseCompactStreamStage = false;');
+    expect(newChatPageSource).toContain(
+      'expandedLiveStream ?? (shouldUseCompactStreamStage ? null : embeddedLiveStream)'
+    );
+    expect(newChatPageSource).toContain(
+      'attachmentSessionId === PENDING_NEW_CHAT_SESSION_KEY && !primaryStream.sessionId'
+    );
+    expect(newChatPageSource).toMatch(
+      /import\s*\{[\s\S]*?\bdetectMobileEmbed\b[\s\S]*?\}\s*from ['"](?:@\/|\.\.\/)utils\/mobileEmbed['"];/
+    );
+    expect(newChatPageSource).toContain(
+      'liveStreams.find(isDesktopLiveStream) ?? liveStreams[0] ?? null'
+    );
+    expect(newChatPageSource).toContain('isRemoteScopedRoute || isMobileEmbeddedNewChat');
+    expect(newChatPageSource).not.toContain('compactThumbnailsOnly');
+    expect(newChatPageSource).not.toContain('new-chat-compact-stream-thumbnails');
+  });
+
+  it('marks the desktop stream session active as soon as autostart resolves it', () => {
+    expect(newChatPageSource).toContain(
+      'markOptimisticRemoteSessionActive(sessionId, targetAgentId, agentDisplayName);'
+    );
+  });
+
+  it('normalizes legacy slate chat cards to the monochrome remote theme', () => {
+    expect(indexCss).toContain(".aglit-remote-chat-light-theme [class*='bg-slate-900']");
+    expect(indexCss).toContain(".aglit-new-chat-embedded-panel [class*='bg-slate-900']");
+    expect(indexCss).toContain(
+      ".aglit-remote-chat-light-theme [class*='bg-slate-'][class*='text-white']"
+    );
+    expect(indexCss).toContain('background: #ffffff !important');
+    expect(indexCss).toContain('color: #171717 !important');
+  });
+
+  it('keeps the split stream gutter black inside the light chat shell', () => {
+    expect(chatDialogSource).toContain(
+      'aglit-public-stream-resize-handle relative z-20 flex w-7'
+    );
+    expect(chatDialogSource).toContain(
+      'aglit-public-stream-resize-handle relative z-20 hidden w-7'
+    );
+    const gutterRule = readRule(
+      '.aglit-remote-chat-light-theme .aglit-public-stream-resize-handle,'
+    );
+    expect(gutterRule).toContain('background: #020617 !important');
+  });
+
+  it('keeps compact thumbnail letterboxing black', () => {
+    const compactThumbnailRule = readRule(
+      '.aglit-new-chat-stream-preview-rail.is-compact-thumbnail-grid > button {'
+    );
+    expect(compactThumbnailRule).toContain('background: #000');
+    expect(indexCss).toContain('object-fit: contain !important');
+    expect(indexCss).toContain("[data-aglit-remote-stream-media='true']");
+  });
+
   it('keeps standard shell padding until fullscreen stream mode takes over', () => {
     const shellMatches =
       newChatPageSource.match(/aglit-new-chat-main-shell[^\n]+px-5 pb-5 pt-4 sm:px-7 sm:pb-7/g) ??
@@ -61,7 +122,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(composerRule).toContain('bottom: max(0.5rem, env(safe-area-inset-bottom))');
     expect(indexCss).not.toContain('--aglit-new-chat-composer-height');
     expect(newChatPageSource).not.toContain('setComposerDockElement');
-    expect(newChatPageSource).not.toContain('ResizeObserver');
+    expect(stageRule).not.toContain('ResizeObserver');
   });
 
   it('overlays the composer on the tall stream at narrow and mobile sizes', () => {
@@ -109,8 +170,8 @@ describe('NewChatPage stream and composer layout', () => {
     expect(placeholderRule).toContain('-webkit-line-clamp: 1');
     expect(placeholderRule).toContain('white-space: nowrap');
     expect(placeholderRule).toContain('text-overflow: ellipsis');
-    expect(emptyInputRule).toContain('height: 40px !important');
-    expect(emptyInputRule).toContain('max-height: 40px !important');
+    expect(emptyInputRule).toContain('height: 48px !important');
+    expect(emptyInputRule).toContain('max-height: 48px !important');
     expect(emptyInputRule).toContain('overflow: hidden !important');
   });
 
@@ -129,10 +190,21 @@ describe('NewChatPage stream and composer layout', () => {
 
   it('shrinks composer chrome without changing its overlay positioning', () => {
     const composerChromeRule = readBlock(narrowLayoutCss, '.aglit-new-chat-composer {');
+    const composerActionsRule = readBlock(narrowLayoutCss, '.aglit-new-chat-composer-actions {');
+    const composerInputRule = readBlock(
+      narrowLayoutCss,
+      '.aglit-new-chat-composer-dock .aglit-new-chat-composer-input {'
+    );
     const composerDockRule = readBlock(narrowLayoutCss, '.aglit-new-chat-composer-dock {');
 
-    expect(composerChromeRule).toContain('min-height: 60px !important');
+    expect(composerChromeRule).toContain('min-height: 84px !important');
     expect(composerChromeRule).toContain('border-radius: 22px !important');
+    expect(composerChromeRule).toContain('grid-template-columns: minmax(0, 1fr)');
+    expect(composerActionsRule).toContain('position: static !important');
+    expect(composerActionsRule).toContain('justify-self: end');
+    expect(composerInputRule).toContain('width: 100% !important');
+    expect(composerInputRule).toContain('padding: 12px !important');
+    expect(composerInputRule).not.toContain('padding-right: 9.5rem');
     expect(composerDockRule).toContain('position: absolute');
     expect(composerDockRule).toContain('z-index: 20');
   });
@@ -145,6 +217,9 @@ describe('NewChatPage stream and composer layout', () => {
   it('prefers the stream session for webrtc signaling on new chat streams', () => {
     expect(newChatPageSource).toContain(
       'signalingSessionId={primaryStream.sessionId ?? attachmentSessionId ?? undefined}'
+    );
+    expect(newChatPageSource).toContain(
+      'attachmentSessionId === PENDING_NEW_CHAT_SESSION_KEY && !primaryStream.sessionId'
     );
     expect(newChatPageSource).not.toContain(
       'signalingSessionId={attachmentSessionId ?? primaryStream.sessionId ?? undefined}'
@@ -159,6 +234,12 @@ describe('NewChatPage stream and composer layout', () => {
       'desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? ('
     );
     expect(newChatPageSource).not.toContain('desktopBrowserShortcutKey ? (');
+    const hintIndex = newChatPageSource.indexOf(
+      'desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? ('
+    );
+    const composerIndex = newChatPageSource.indexOf('<NewChatComposer', hintIndex);
+    expect(hintIndex).toBeGreaterThanOrEqual(0);
+    expect(composerIndex).toBeGreaterThan(hintIndex);
   });
 
   it('keeps fullscreen stream-only and signaling stable when chat state changes', () => {
@@ -182,8 +263,27 @@ describe('NewChatPage stream and composer layout', () => {
     expect(drawerSource).not.toContain('embeddedPanel={false}');
   });
 
+  it('opens the visible chat panel from the current-path session fallback', () => {
+    expect(newChatPageSource).toContain(
+      'const concreteRouteSessionId = activeRouteSessionId ?? getCurrentPathChatSessionId()'
+    );
+    expect(newChatPageSource).toContain(
+      'const localChatPathMatch = /^\\/chats\\/([^/]+)\\/?$/.exec(pathname);'
+    );
+    expect(newChatPageSource).toContain('sessionId = decodeURIComponent(encodedSessionId);');
+    expect(newChatPageSource).toContain('const activeChatSessionId = concreteRouteSessionId;');
+    expect(newChatPageSource).not.toContain('const activeChatSessionId = activeRouteSessionId;');
+  });
+
   it('keeps the chat resizable while the desktop stream remains fullscreen', () => {
-    const openStageRule = readRule('.aglit-new-chat-stream-stage.is-chat-open {');
+    const standaloneOpenStageIndex = indexCss.search(
+      /^\.aglit-new-chat-stream-stage\.is-chat-open \{/m
+    );
+    expect(standaloneOpenStageIndex).toBeGreaterThanOrEqual(0);
+    const openStageRule = readBlock(
+      indexCss.slice(standaloneOpenStageIndex),
+      '.aglit-new-chat-stream-stage.is-chat-open {'
+    );
     const fullscreenOpenStageRule = readRule(
       '.aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open\n  .aglit-new-chat-stream-stage.is-chat-open {'
     );
@@ -196,7 +296,10 @@ describe('NewChatPage stream and composer layout', () => {
       'right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem))'
     );
     expect(fullscreenOpenStageRule).toContain('width: auto');
-    expect(drawerRule).toContain('border-radius: 20px !important');
+    expect(drawerRule).toContain('border-radius: 0 12px 12px 0 !important');
+    expect(indexCss).toContain(
+      '.aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-stream-primary'
+    );
     expect(newChatPageSource).toContain("rightChatPanelOpen\n                    ? 'translate-x-0");
     expect(newChatPageSource).toContain('aria-hidden={!rightChatPanelOpen}');
     expect(newChatPageSource).not.toContain('rightChatPanelOpen && !fullscreenLiveStreamId');

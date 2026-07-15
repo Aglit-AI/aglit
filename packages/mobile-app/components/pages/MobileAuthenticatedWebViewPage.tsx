@@ -129,7 +129,8 @@ export function MobileAuthenticatedWebViewPage({
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType="grant"
-        cacheEnabled={false}
+        cacheEnabled
+        cacheMode="LOAD_DEFAULT"
         bounces={false}
         scalesPageToFit={false}
         originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}

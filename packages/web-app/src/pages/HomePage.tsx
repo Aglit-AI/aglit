@@ -45,6 +45,11 @@ import { useWebPushNotifications } from '../hooks/useWebPushNotifications';
 import { useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
 import { trackEvent } from '../utils/analytics';
+import {
+  clearAuthenticatedLoginIntent,
+  selectFirstBackendOrderedDeviceWorkspace,
+  shouldAutoNavigateAuthenticatedAppRoot,
+} from '../utils/appRootNavigation';
 import { fetchWithAuth } from '../utils/fetchWithAuth';
 import {
   extractPostLoginRedirectFromSearch,
@@ -387,40 +392,6 @@ const selectRemoteDeviceCandidates = (
     .map(entry => entry.device);
 };
 
-type AppRootWorkspaceRedirectTarget = {
-  deviceId: string;
-  workspaceId: string;
-};
-
-const selectFirstBackendOrderedDeviceWorkspace = (
-  devices: RemoteDesktopDevice[] | null | undefined
-): AppRootWorkspaceRedirectTarget | null => {
-  if (!Array.isArray(devices) || devices.length === 0) {
-    return null;
-  }
-
-  for (const device of devices) {
-    if (device.enabled === false) {
-      continue;
-    }
-
-    const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
-    if (!deviceId || !Array.isArray(device.managedWorkspaces)) {
-      continue;
-    }
-
-    const workspace = device.managedWorkspaces.find(
-      item => typeof item.workspaceId === 'string' && item.workspaceId.trim().length > 0
-    );
-    const workspaceId = workspace?.workspaceId?.trim() ?? '';
-    if (workspaceId) {
-      return { deviceId, workspaceId };
-    }
-  }
-
-  return null;
-};
-
 const getDemoDeviceOrder = (
   device: Pick<RemoteDesktopDevice, 'deviceName' | 'platform'>
 ): number => {
@@ -525,6 +496,26 @@ const mergeRemoteWorkspaceReferences = (
     merged.push(reference);
   }
   return merged;
+};
+
+const resolveWithin = async <T,>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T
+): Promise<T> => {
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>(resolve => {
+        timeoutId = setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
+  }
 };
 
 const loadRemoteWorkspaceReferences = async (
@@ -1338,8 +1329,20 @@ function MarketingHomePage() {
       return;
     }
     setIsLoginDialogOpen(false);
+    setIsDemoModalOpen(false);
     setLoginAuthError(null);
     setLoginAuthProvider(null);
+
+    if (typeof window !== 'undefined') {
+      const nextSearch = clearAuthenticatedLoginIntent(window.location.search);
+      if (nextSearch !== window.location.search) {
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${nextSearch}${window.location.hash || ''}`
+        );
+      }
+    }
   }, [authLoading, user]);
 
   const getCurrentSessionTransferPayload = useCallback((): SessionTransferPayload | null => {
@@ -1920,10 +1923,11 @@ function MarketingHomePage() {
       const requestedCompanyId = vanityCompanyId || inferredCompanyId || null;
       let devicesPayload: PublicApiDeviceListResponse | null = null;
       try {
-        devicesPayload = (await webPublicApiClient.invoke(
-          '/users/me/devices',
-          {}
-        )) as PublicApiDeviceListResponse | null;
+        devicesPayload = await resolveWithin(
+          webPublicApiClient.invoke('/users/me/devices', {}) as Promise<PublicApiDeviceListResponse>,
+          5_000,
+          null as PublicApiDeviceListResponse | null
+        );
       } catch (error) {
         console.warn('Failed to load remote devices after login; opening chat home.', error);
       }
@@ -1966,14 +1970,29 @@ function MarketingHomePage() {
               ? appRootRedirectTarget.workspaceId
               : null),
         });
-        const candidateReferences = await loadRemoteWorkspaceReferences(candidateDeviceId, {
-          companyId: requestedCompanyId,
-          workspaceId:
-            vanityWorkspaceId ||
-            (appRootRedirectTarget?.deviceId === candidateDeviceId
-              ? appRootRedirectTarget.workspaceId
-              : null),
-        });
+        const preferredWorkspaceId =
+          vanityWorkspaceId ||
+          (appRootRedirectTarget?.deviceId === candidateDeviceId
+            ? appRootRedirectTarget.workspaceId
+            : null);
+        const managedWorkspaceIsSufficient = Boolean(
+          selectPreferredWorkspaceReference(managedWorkspaceReferences, {
+            preferredWorkspaceId,
+          })
+        );
+        const candidateReferences = managedWorkspaceIsSufficient
+          ? []
+          : await resolveWithin(
+              loadRemoteWorkspaceReferences(candidateDeviceId, {
+                companyId: requestedCompanyId,
+                workspaceId: preferredWorkspaceId,
+              }).catch(error => {
+                console.warn('Remote workspace lookup failed; using public device metadata.', error);
+                return [];
+              }),
+              3_000,
+              []
+            );
         const resolvedCandidateReferences = mergeRemoteWorkspaceReferences(
           candidateReferences,
           managedWorkspaceReferences
@@ -2091,18 +2110,20 @@ function MarketingHomePage() {
       isCompletingPostLoginRedirect ||
       rootAutoRedirectStartedRef.current ||
       typeof window === 'undefined' ||
-      window.location.hostname !== 'app.aglit.ai'
+      !isAuthenticatedWebAppHost(window.location.hostname)
     ) {
       return;
     }
 
-    const pathname = window.location.pathname || '/';
-    const params = new URLSearchParams(window.location.search || '');
+    const hasPendingRedirect = Boolean(
+      normalizePostLoginRedirect(pendingPostLoginRedirect) ?? readStoredPostLoginRedirect()
+    );
     if (
-      pathname !== '/' ||
-      params.get('login') === '1' ||
-      params.has('redirectTo') ||
-      hasOAuthCallbackParams(window.location.search)
+      !shouldAutoNavigateAuthenticatedAppRoot({
+        pathname: window.location.pathname || '/',
+        search: window.location.search || '',
+        hasPendingPostLoginRedirect: hasPendingRedirect,
+      })
     ) {
       return;
     }
@@ -2112,7 +2133,13 @@ function MarketingHomePage() {
       rootAutoRedirectStartedRef.current = false;
       console.error('Failed to auto-open remote workspace from app root:', error);
     });
-  }, [authLoading, isCompletingPostLoginRedirect, navigateToWorkspace, user]);
+  }, [
+    authLoading,
+    isCompletingPostLoginRedirect,
+    navigateToWorkspace,
+    pendingPostLoginRedirect,
+    user,
+  ]);
 
   const startLoginSignIn = useCallback(
     async (provider: 'google' | 'apple' | 'facebook' | 'x') => {

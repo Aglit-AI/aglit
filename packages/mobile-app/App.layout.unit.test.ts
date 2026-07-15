@@ -47,6 +47,17 @@ describe('authenticated mobile shell layout', () => {
     );
   });
 
+  it('keeps the authenticated web shell cache enabled for fast cold restores', () => {
+    const source = fs.readFileSync(
+      path.resolve(__dirname, 'components/pages/MobileAuthenticatedWebViewPage.tsx'),
+      'utf8'
+    );
+
+    expect(source).toContain('cacheEnabled');
+    expect(source).toContain('cacheMode="LOAD_DEFAULT"');
+    expect(source).not.toContain('cacheEnabled={false}');
+  });
+
   it('does not send local Vite navigation through the protected session-sync API', () => {
     const appSource = fs.readFileSync(path.resolve(__dirname, 'App.tsx'), 'utf8');
 

@@ -54,7 +54,6 @@ import {
   resolveManagedTaskSource,
 } from '@/utils/aglitWorkspace';
 import { resolveRemoteWorkspaceScopeId } from '@/utils/remoteWorkspaceScope';
-
 import React from 'react';
 
 import type {
@@ -158,11 +157,21 @@ const getCurrentPathChatSessionId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  const route = matchRemoteRoute(window.location.pathname || '');
-  if (route.page !== 'chat' || !route.sessionId) {
+  const pathname = window.location.pathname || '';
+  const route = matchRemoteRoute(pathname);
+  const localChatPathMatch = /^\/chats\/([^/]+)\/?$/.exec(pathname);
+  const encodedSessionId =
+    route.page === 'chat' && route.sessionId ? route.sessionId : localChatPathMatch?.[1];
+  if (!encodedSessionId) {
     return null;
   }
-  const trimmed = route.sessionId.trim();
+  let sessionId = encodedSessionId;
+  try {
+    sessionId = decodeURIComponent(encodedSessionId);
+  } catch {
+    // Preserve the raw path segment if it is not valid percent-encoding.
+  }
+  const trimmed = sessionId.trim();
   return trimmed.length > 0 ? trimmed : null;
 };
 
@@ -1016,21 +1025,35 @@ const normalizeDesktopDisplayBounds = (value: unknown): DesktopDisplayBounds | u
   };
 };
 
-const useCompactStreamViewport = (): boolean => {
+const COMPACT_STREAM_STAGE_MAX_WIDTH_PX = 640;
+
+const useCompactStreamViewport = (
+  targetRef: React.RefObject<HTMLElement | null>
+): boolean => {
   const [isCompact, setIsCompact] = React.useState(false);
 
   React.useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    if (typeof window === 'undefined') {
       return;
     }
-    const media = window.matchMedia('(max-width: 720px), (max-height: 560px)');
-    const update = () => setIsCompact(media.matches);
-    update();
-    media.addEventListener?.('change', update);
-    return () => {
-      media.removeEventListener?.('change', update);
+    const update = () => {
+      const width = targetRef.current?.getBoundingClientRect().width;
+      setIsCompact(
+        typeof width === 'number' && width > 0 && width <= COMPACT_STREAM_STAGE_MAX_WIDTH_PX
+      );
     };
-  }, []);
+    update();
+    const observer =
+      typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+    if (targetRef.current) {
+      observer?.observe(targetRef.current);
+    }
+    window.addEventListener('resize', update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [targetRef]);
 
   return isCompact;
 };
@@ -1112,7 +1135,9 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             event={primaryStream}
             attachmentSessionId={attachmentSessionId ?? undefined}
             signalingSessionId={primaryStream.sessionId ?? attachmentSessionId ?? undefined}
-            deferWebRtc={attachmentSessionId === PENDING_NEW_CHAT_SESSION_KEY}
+            deferWebRtc={
+              attachmentSessionId === PENDING_NEW_CHAT_SESSION_KEY && !primaryStream.sessionId
+            }
             variant="full"
             showControls={true}
             borderless={true}
@@ -3342,12 +3367,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return null;
   }, [configuredFocusedStreams, liveStreams]);
   const hasConfiguredWorkspaceStreams = visibleConfiguredStreams.length > 0;
+  const isMobileEmbeddedNewChat = detectMobileEmbed();
   const embeddedLiveStream = React.useMemo(
     () =>
       focusedLiveStream ??
       configuredPrimaryLiveStream ??
       configuredDesktopLiveStream ??
       desktopLiveStream ??
+      (isMobileEmbeddedNewChat
+        ? (liveStreams.find(isDesktopLiveStream) ?? liveStreams[0] ?? null)
+        : null) ??
       (!hasConfiguredWorkspaceStreams ? liveStreams[0] : null) ??
       null,
     [
@@ -3356,6 +3385,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       desktopLiveStream,
       focusedLiveStream,
       hasConfiguredWorkspaceStreams,
+      isMobileEmbeddedNewChat,
       liveStreams,
     ]
   );
@@ -3396,47 +3426,45 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => liveStreams.find(stream => stream.streamId === fullscreenLiveStreamId) ?? null,
     [fullscreenLiveStreamId, liveStreams]
   );
-  const isCompactStreamViewport = useCompactStreamViewport();
-  const shouldFullscreenStreamOnSelect = React.useCallback(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return false;
-    }
-    return window.matchMedia('(max-width: 720px), (max-height: 560px)').matches;
-  }, []);
+  const streamStageElementRef = React.useRef<HTMLDivElement | null>(null);
+  const isCompactStreamViewport = useCompactStreamViewport(streamStageElementRef);
   const handleSelectLiveStreamTile = React.useCallback(
     (streamId: string) => {
       setFocusedLiveStreamId(streamId);
       if (streamSessionId) {
         setSelectedLiveStream({ sessionId: streamSessionId, streamId });
       }
-      if (shouldFullscreenStreamOnSelect()) {
+      if (isCompactStreamViewport) {
         setFullscreenLiveStreamId(streamId);
       }
     },
-    [setSelectedLiveStream, shouldFullscreenStreamOnSelect, streamSessionId]
+    [isCompactStreamViewport, setSelectedLiveStream, streamSessionId]
   );
   const embeddedLiveStreamExpanded = Boolean(expandedLiveStream);
-  const remoteScopedDesktopPlaceholderStream = React.useMemo<WorkspaceConfiguredStream | null>(
+  const initialDesktopPlaceholderStream = React.useMemo<WorkspaceConfiguredStream | null>(
     () =>
-      isRemoteScopedRoute
+      isRemoteScopedRoute || isMobileEmbeddedNewChat
         ? ({
-            id: 'remote-scoped-desktop',
+            id: 'initial-desktop',
             displayName: 'Desktop',
             type: 'desktop',
             alias: 'desktop',
             layout: 'focused',
           } as WorkspaceConfiguredStream)
         : null,
-    [isRemoteScopedRoute]
+    [isMobileEmbeddedNewChat, isRemoteScopedRoute]
   );
-  const shouldUseCompactStreamStage = isCompactStreamViewport && !isRemoteScopedRoute;
+  // The new-chat desktop is the primary live surface at every viewport size. Compact/mobile
+  // layouts must not downgrade it to a deferred thumbnail because that prevents WebRTC startup
+  // and hides the active desktop session until the user taps it.
+  const shouldUseCompactStreamStage = false;
   const streamStagePrimaryStream =
     expandedLiveStream ?? (shouldUseCompactStreamStage ? null : embeddedLiveStream);
   const streamStagePrimaryConfiguredStream =
     !shouldUseCompactStreamStage && !expandedLiveStream && !streamStagePrimaryStream
       ? (configuredDesktopStream ??
         configuredFocusedStreams[0] ??
-        remoteScopedDesktopPlaceholderStream)
+        initialDesktopPlaceholderStream)
       : null;
   const hasPrimaryStreamStageSurface = Boolean(
     streamStagePrimaryStream || streamStagePrimaryConfiguredStream
@@ -5136,6 +5164,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           routeChatAgentId ||
           sessionLaunchAgentId ||
           agentId;
+        markOptimisticRemoteSessionActive(sessionId, targetAgentId, agentDisplayName);
         const desktopStreamLabel = configuredDesktopStream
           ? getConfiguredStreamLabel(configuredDesktopStream)
           : 'Desktop';
@@ -5312,6 +5341,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [
     activeRouteSessionId,
     agentId,
+    agentDisplayName,
     canUseWindowedOverlay,
     configuredDesktopStream,
     desktopAutostartLeaseRetryVersion,
@@ -7457,7 +7487,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
-  const activeChatSessionId = activeRouteSessionId;
+  const activeChatSessionId = concreteRouteSessionId;
   const activeChatAgentId = activeChatSessionId
     ? getCreatedSessionAgentId(activeChatSessionId, routeChatAgentId || sessionLaunchAgentId) ||
       routeChatAgentId ||
@@ -7753,7 +7783,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             isRemoteLaunchedDesktopView || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
           }`}
         >
-          {activeChatSessionId && !hasPrimaryStreamStageSurface ? (
+          {activeChatSessionId && (routeMode === 'text' || !hasPrimaryStreamStageSurface) ? (
             <section
               className={`relative h-full min-h-[420px] overflow-hidden rounded-[20px] border-0 bg-white ${
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
@@ -7783,6 +7813,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               }
             >
               <div
+                ref={streamStageElementRef}
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
                 data-stream-count={streamStageStreams.length}
               >
@@ -7837,6 +7868,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
               {!activeChatSessionId && !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none absolute inset-x-0 z-20 flex flex-col items-center gap-2 px-4">
+                  {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
+                    <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
+                      For OS-level keyboard shortcuts, hold{' '}
+                      <kbd className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-semibold text-neutral-700 shadow-sm">
+                        {desktopBrowserShortcutKey.passthroughKey === 'fn' ? (
+                          <Globe2 className="h-3 w-3" aria-hidden="true" />
+                        ) : null}
+                        {desktopBrowserShortcutKey.passthroughKey}
+                      </kbd>{' '}
+                      while using the shortcut.
+                    </p>
+                  ) : null}
                   <div className="pointer-events-auto w-full max-w-[960px]">
                     <NewChatComposer
                       agentDisplayName={agentDisplayName}
@@ -7862,18 +7905,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       autoFocus
                     />
                   </div>
-                  {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
-                    <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
-                      For OS-level keyboard shortcuts, hold{' '}
-                      <kbd className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-semibold text-neutral-700 shadow-sm">
-                        {desktopBrowserShortcutKey.passthroughKey === 'fn' ? (
-                          <Globe2 className="h-3 w-3" aria-hidden="true" />
-                        ) : null}
-                        {desktopBrowserShortcutKey.passthroughKey}
-                      </kbd>{' '}
-                      while using the shortcut.
-                    </p>
-                  ) : null}
                 </div>
               ) : null}
 

@@ -67,6 +67,8 @@ type SystemBugReportRow = AggregatedBugReport;
 interface SettingsDialogProps {
   isOpen: boolean;
   onClose: () => void;
+  remoteAccountLabel?: string | null;
+  onRemoteAccountLogout?: (() => void | Promise<void>) | null;
 }
 
 type SettingsSidebarTab =
@@ -313,6 +315,8 @@ const getUserCompanyAssociation = (user: unknown): UserCompanyAssociation | null
 export const SettingsDialog = memo(function SettingsDialog({
   isOpen,
   onClose,
+  remoteAccountLabel,
+  onRemoteAccountLogout,
 }: SettingsDialogProps) {
   const { t } = useTypedTranslation();
   const { defaultTab, defaultSection } = useSettingsStore();
@@ -328,6 +332,9 @@ export const SettingsDialog = memo(function SettingsDialog({
     signOut,
     checkAuth,
   } = useAuth();
+  const normalizedRemoteAccountLabel = remoteAccountLabel?.trim() || '';
+  const effectiveAccountEmail = user?.email || normalizedRemoteAccountLabel;
+  const hasEffectiveAccount = Boolean(effectiveAccountEmail);
 
   const {
     toolApprovalMode,
@@ -1168,7 +1175,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             label: 'Account Management',
             description: 'Signed-in identity, sign-out, and account deletion safeguards.',
             Icon: Crown,
-            status: user?.email ? 'Signed in' : 'Signed out',
+            status: hasEffectiveAccount ? 'Signed in' : 'Signed out',
           },
           {
             id: 'emergency-kill-switch',
@@ -2116,15 +2123,19 @@ export const SettingsDialog = memo(function SettingsDialog({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-neutral-950">Account Management</p>
                   <p className="mt-1 truncate text-[11px] leading-5 text-neutral-600">
-                    {user?.email || 'Not signed in'}
+                    {effectiveAccountEmail || 'Not signed in'}
                   </p>
                 </div>
               </div>
-              {user ? (
+              {hasEffectiveAccount ? (
                 <button
                   type="button"
                   onClick={async () => {
-                    await signOut();
+                    if (normalizedRemoteAccountLabel && onRemoteAccountLogout) {
+                      await onRemoteAccountLogout();
+                    } else {
+                      await signOut();
+                    }
                     onClose();
                   }}
                   className="mt-5 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-800 transition-colors hover:bg-neutral-50"
@@ -2479,14 +2490,18 @@ export const SettingsDialog = memo(function SettingsDialog({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-neutral-950">Account</p>
                   <p className="mt-1 truncate text-[11px] leading-5 text-neutral-600">
-                    {user?.email || 'Signed in'}
+                    {effectiveAccountEmail || 'Not signed in'}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={async () => {
-                  await signOut();
+                  if (normalizedRemoteAccountLabel && onRemoteAccountLogout) {
+                    await onRemoteAccountLogout();
+                  } else {
+                    await signOut();
+                  }
                   onClose();
                 }}
                 className="mt-5 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-800 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"

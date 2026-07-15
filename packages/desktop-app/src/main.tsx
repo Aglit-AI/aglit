@@ -42,10 +42,13 @@ if (typeof window !== 'undefined') {
 
 const isTwoFactorMode = window.location.pathname.includes('/two-factor');
 const startupPathname = window.location.pathname || '';
+const startupSearchParams = new URLSearchParams(window.location.search);
 const isRemoteAccessPath =
   startupPathname === '/remote-access' || startupPathname.startsWith('/remote-access/');
 const isLegacyLocalRemoteDesktopHostPath = startupPathname === '/host-remote-desktop';
-const isDedicatedLocalRemoteDesktopHostPath = startupPathname === '/remote-desktop-host';
+const isDedicatedLocalRemoteDesktopHostPath =
+  startupPathname === '/remote-desktop-host' ||
+  startupSearchParams.get('aglitRemoteDesktopHost') === '1';
 const isInjectedRemoteSurface =
   typeof window !== 'undefined' && readMetaContent('aglit-app-surface') === 'remote';
 const isRemotePageMode =

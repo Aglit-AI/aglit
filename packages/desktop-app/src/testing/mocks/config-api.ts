@@ -103,6 +103,10 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   return {};
 };
 
+export const getRemotePublicApiAuthHeaders = (): Record<string, string> => {
+  return {};
+};
+
 export const setRemoteSessionToken = (token: string | null | undefined): void => {
   stored.remoteSessionToken = token?.trim() || null;
 };

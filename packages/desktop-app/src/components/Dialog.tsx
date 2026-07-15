@@ -149,7 +149,7 @@ export const Dialog = memo(function Dialog({
     <button
       type="button"
       onClick={onClose}
-      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-slate-500 hover:text-white pointer-events-auto"
+      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950 pointer-events-auto"
       aria-label={t('dialogs.closeDialog')}
     >
       <X className="h-4 w-4" />
@@ -165,22 +165,22 @@ export const Dialog = memo(function Dialog({
         </div>
       ) : null
     ) : title ? (
-      <div className="flex flex-shrink-0 items-center justify-between border-b border-slate-800/80 px-4 py-4 sm:px-6 sm:py-5">
+      <div className="flex flex-shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-4 py-4 sm:px-6 sm:py-5">
         <div className="flex items-center gap-3">
           {showHeaderIcon ? (
-            <span className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-xl border border-slate-700/70 bg-slate-900/85 text-cyan-200">
+            <span className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700">
               {headerIcon ?? <Sparkles className="h-[18px] w-[18px]" />}
             </span>
           ) : null}
           <div className="flex flex-col gap-1">
             <h2
-              className={`${liquidGlassTextClassName} text-sm sm:text-lg font-semibold leading-tight text-slate-50`}
+              className={`${liquidGlassTextClassName} text-sm sm:text-lg font-semibold leading-tight text-neutral-950`}
             >
               {title}
             </h2>
             {description ? (
               <p
-                className={`${liquidGlassTextClassName} text-xs sm:text-sm text-slate-100/90 leading-relaxed`}
+                className={`${liquidGlassTextClassName} text-xs sm:text-sm text-neutral-600 leading-relaxed`}
               >
                 {description}
               </p>
@@ -193,9 +193,9 @@ export const Dialog = memo(function Dialog({
 
   const containerBaseClasses =
     variant === 'default'
-      ? 'overflow-hidden rounded-[28px] border border-slate-700/80 bg-slate-900 shadow-[0_28px_84px_-38px_rgba(0,0,0,0.82)]'
+      ? 'overflow-hidden rounded-[28px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_28px_84px_-38px_rgba(15,23,42,0.35)]'
       : variant === 'floating-window'
-        ? 'bg-slate-900 border-2 border-slate-600/80 rounded-xl shadow-[0_25px_80px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.1)]'
+        ? 'bg-white text-neutral-950 border-2 border-neutral-200 rounded-xl shadow-[0_25px_80px_rgba(15,23,42,0.24)]'
         : 'bg-transparent border-none shadow-none rounded-none';
 
   const overlayBaseClasses =
@@ -209,7 +209,10 @@ export const Dialog = memo(function Dialog({
     overlayPaddingClassName ??
     'px-2 sm:px-4 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]';
 
-  const compactFullscreen = fullScreenOnCompact && isCompact;
+  // Native WebViews should behave like a mobile app, not a desktop window
+  // squeezed into a phone viewport. Keep the explicit opt-in for compact web
+  // layouts while making dialogs edge-to-edge by default in the mobile shell.
+  const compactFullscreen = isCompact && (fullScreenOnCompact || isMobileWebViewEmbed());
   const dialogContent = (
     <DialogLayoutContext.Provider value={dialogLayoutContextValue}>
       <div
@@ -253,7 +256,7 @@ export const Dialog = memo(function Dialog({
             </div>
             {footer ? (
               <div
-                className={`flex-shrink-0 border-t border-slate-700/70 bg-slate-900/95 ${
+                className={`flex-shrink-0 border-t border-neutral-200 bg-white ${
                   footerClassName ?? ''
                 }`.trim()}
               >
