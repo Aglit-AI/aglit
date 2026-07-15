@@ -16,6 +16,7 @@ const IGNORED_SEGMENTS = new Set([
   'dist-dev-electron',
   'build',
   'coverage',
+  'generated',
   '.cache',
   '.expo',
   '.next',
