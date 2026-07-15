@@ -688,6 +688,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
       expect.objectContaining({
         type: 'navigateTab',
         tabId: 321,
+        waitForLoad: true,
       }),
       expect.any(Number)
     );

@@ -2788,6 +2788,9 @@ export class ChromeExtensionService {
       url,
       ...controllerMetadata,
       ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
+      // A successful chrome.tabs.update only means navigation was scheduled. Wait for the
+      // destination commit so the tool result and its proof never describe the previous page.
+      waitForLoad: true,
       timeoutMs,
     };
     const response = await this.sendNativeMessage(navigateMessage, roundtripTimeoutMs);

@@ -450,19 +450,11 @@ export class BrowserProvider {
       }
       return `profile:${browserProfileId}:global`;
     }
-    const agentId =
-      typeof params.context?.agentId === 'string' && params.context.agentId.trim().length > 0
-        ? params.context.agentId.trim()
-        : 'unknown-agent';
-    const sessionIdCandidate =
-      typeof params.resolvedSessionId === 'string' && params.resolvedSessionId.trim().length > 0
-        ? params.resolvedSessionId.trim()
-        : typeof params.context?.sessionId === 'string' &&
-            params.context.sessionId.trim().length > 0
-          ? params.context.sessionId.trim()
-          : 'unknown-session';
     if (typeof params.resolvedTabId === 'number' && Number.isFinite(params.resolvedTabId)) {
-      return `${agentId}:${sessionIdCandidate}:tab:${Math.trunc(params.resolvedTabId)}`;
+      // Chrome debugger ownership is per tab, not per agent/session. A session-scoped key lets
+      // two agents issue overlapping debugger operations against the same tab while needlessly
+      // blocking unrelated tabs within each session. Key the shared provider lane by tab only.
+      return `tab:${Math.trunc(params.resolvedTabId)}`;
     }
     return null;
   }

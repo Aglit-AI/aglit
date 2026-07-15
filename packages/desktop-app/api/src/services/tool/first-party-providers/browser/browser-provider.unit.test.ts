@@ -1872,7 +1872,7 @@ describe('BrowserProvider operation queue keying', () => {
       resolvedTabId: 42,
     });
 
-    expect(key).toBe('agent-1:session-1:tab:42');
+    expect(key).toBe('tab:42');
     resolveSpy.mockRestore();
   });
 
