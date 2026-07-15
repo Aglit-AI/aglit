@@ -1,34 +1,43 @@
 import {
   DOCUMENTATION_PROGRESS_HINT,
+  PROOF_QUALITY_HINT,
   TODO_PROGRESS_HINT,
   appendTodoProgressHint,
 } from './todo-progress-hint';
 
 describe('appendTodoProgressHint', () => {
   it('adds the todo progress reminder for the 20 percent branch', () => {
-    expect(appendTodoProgressHint(undefined, 0.19, 0.9)).toBe(TODO_PROGRESS_HINT);
+    expect(appendTodoProgressHint(undefined, 0.19, 0.9, 0.9)).toBe(TODO_PROGRESS_HINT);
   });
 
   it('independently adds the documentation and diagram reminder for its randomized branch', () => {
-    expect(appendTodoProgressHint(undefined, 0.9, 0.19)).toBe(DOCUMENTATION_PROGRESS_HINT);
+    expect(appendTodoProgressHint(undefined, 0.9, 0.19, 0.9)).toBe(
+      DOCUMENTATION_PROGRESS_HINT
+    );
     expect(DOCUMENTATION_PROGRESS_HINT).toContain('durable documentation');
     expect(DOCUMENTATION_PROGRESS_HINT).toMatch(/architecture, sequence, or flow diagrams/i);
   });
 
   it('can append both independent reminders without replacing an existing hint', () => {
-    expect(appendTodoProgressHint('Existing hint', 0, 0)).toBe(
-      `Existing hint\n\n${TODO_PROGRESS_HINT}\n\n${DOCUMENTATION_PROGRESS_HINT}`
+    expect(appendTodoProgressHint('Existing hint', 0, 0, 0)).toBe(
+      `Existing hint\n\n${TODO_PROGRESS_HINT}\n\n${DOCUMENTATION_PROGRESS_HINT}\n\n${PROOF_QUALITY_HINT}`
     );
   });
 
   it('preserves and appends to an existing runtime hint', () => {
-    expect(appendTodoProgressHint('Existing hint', 0, 0.9)).toBe(
+    expect(appendTodoProgressHint('Existing hint', 0, 0.9, 0.9)).toBe(
       `Existing hint\n\n${TODO_PROGRESS_HINT}`
     );
   });
 
+  it('randomly reminds the model to inspect proof and provide a normalized crop', () => {
+    expect(appendTodoProgressHint(undefined, 0.9, 0.9, 0.19)).toBe(PROOF_QUALITY_HINT);
+    expect(PROOF_QUALITY_HINT).toMatch(/black, blank, stale, ambiguous, or unrelated/i);
+    expect(PROOF_QUALITY_HINT).toContain('proofBoundingBox');
+  });
+
   it('leaves existing metadata unchanged outside the reminder branch', () => {
-    expect(appendTodoProgressHint('Existing hint', 0.2, 0.2)).toBe('Existing hint');
-    expect(appendTodoProgressHint(undefined, 0.9, 0.9)).toBeUndefined();
+    expect(appendTodoProgressHint('Existing hint', 0.2, 0.2, 0.2)).toBe('Existing hint');
+    expect(appendTodoProgressHint(undefined, 0.9, 0.9, 0.9)).toBeUndefined();
   });
 });

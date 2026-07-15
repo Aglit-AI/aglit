@@ -19,6 +19,32 @@ $defs:
       tool_execution_id:
         type: string
         description: Snake_case alias for toolExecutionId.
+      proofBoundingBox:
+        type: object
+        description: Optional normalized crop for the selected proof image. Use this when a smaller region provides clearer evidence; x, y, width, and height are fractions from 0 to 1 relative to the full image.
+        required:
+          - x
+          - y
+          - width
+          - height
+        properties:
+          x:
+            type: number
+            minimum: 0
+            maximum: 1
+          y:
+            type: number
+            minimum: 0
+            maximum: 1
+          width:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1
+          height:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1
+        additionalProperties: false
       summary:
         type: string
         description: Brief summary.

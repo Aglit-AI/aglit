@@ -49,6 +49,12 @@ import {
   findDeferredToolExecutionHints,
 } from '../../deferred-tool-execution-hints';
 import {
+  cropProofImage,
+  isEffectivelyBlackProofImage,
+  normalizeProofBoundingBox,
+  type NormalizedProofBoundingBox,
+} from '../../proof-image-quality';
+import {
   ensureSyntheticNonImageProofImage,
   ensureSyntheticPtyProofImage,
 } from '../terminal/terminal-proof-image-service';
@@ -2503,6 +2509,13 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
+      const requestedProofBoundingBox = args.proofBoundingBox;
+      const proofBoundingBox = normalizeProofBoundingBox(requestedProofBoundingBox);
+      if (requestedProofBoundingBox !== undefined && !proofBoundingBox) {
+        return this.createErrorResult(
+          'proofBoundingBox must contain normalized x, y, width, and height values within 0..1, define a positive area, and remain inside the source image.'
+        );
+      }
       const targetAgentId = (context?.agentId || 'unknown').toString();
       const sessionId = context?.sessionId?.toString();
       if (sessionId && wasSessionFinalized(sessionId)) {
@@ -2823,11 +2836,12 @@ export class SystemToolsProvider {
             : undefined;
         proofImageForRelays =
           targetAgentId !== 'unknown'
-            ? await this.resolveRespondToUserProofImage({
-                targetAgentId,
-                sessionId: context.sessionId,
-                explicitProofExecutionId,
-              })
+              ? await this.resolveRespondToUserProofImage({
+                  targetAgentId,
+                  sessionId: context.sessionId,
+                  explicitProofExecutionId,
+                  proofBoundingBox,
+                })
             : {};
         const emailAttachments = this.buildEmailRelayAttachmentsWithProof(
           normalizedAttachments.emailAttachments,
@@ -6673,8 +6687,9 @@ export class SystemToolsProvider {
     targetAgentId: string;
     sessionId: string;
     explicitProofExecutionId?: string;
+    proofBoundingBox?: NormalizedProofBoundingBox;
   }): Promise<{ path?: string; url?: string }> {
-    const { targetAgentId, sessionId, explicitProofExecutionId } = options;
+    const { targetAgentId, sessionId, explicitProofExecutionId, proofBoundingBox } = options;
 
     try {
       const parseSessionAssetPath = (
@@ -7068,7 +7083,7 @@ export class SystemToolsProvider {
         }
       }
 
-      if (!selectedFramePath) {
+      if (!selectedFramePath && proofExecutionIds.length === 0) {
         const preferredStreamTypes = ['browser', 'desktop', 'app', 'image', 'video'] as const;
         for (const streamType of preferredStreamTypes) {
           selectedFramePath = await getLatestFramePathForStreamType(streamType);
@@ -7079,7 +7094,7 @@ export class SystemToolsProvider {
         }
       }
 
-      if (!selectedFramePath) {
+      if (!selectedFramePath && proofExecutionIds.length === 0) {
         const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
           agentId: targetAgentId,
           sessionId,
@@ -7119,7 +7134,7 @@ export class SystemToolsProvider {
         }
       }
 
-      if (!selectedFramePath) {
+      if (!selectedFramePath && proofExecutionIds.length === 0) {
         const sessionPath = path.join(
           PathManager.getUserDataPath(),
           'agents',
@@ -7138,10 +7153,10 @@ export class SystemToolsProvider {
       }
 
       if (selectedFramePath) {
-        const parsedPath = parseSessionAssetPath(selectedFramePath);
+        let parsedPath = parseSessionAssetPath(selectedFramePath);
         if (parsedPath) {
-          const { agentId, sessionId: proofSessionId, restOfPath } = parsedPath;
-          const proofImagePath = path.join(
+          let { agentId, sessionId: proofSessionId, restOfPath } = parsedPath;
+          let proofImagePath = path.join(
             PathManager.getUserDataPath(),
             'agents',
             agentId,
@@ -7154,6 +7169,43 @@ export class SystemToolsProvider {
           if (!fs.existsSync(proofImagePath)) {
             console.warn(`[SystemTools] Proof image file not found: ${proofImagePath}`);
             return {};
+          }
+
+          try {
+            if (await isEffectivelyBlackProofImage(proofImagePath)) {
+              console.warn(`[SystemTools] Rejecting effectively black proof image: ${proofImagePath}`);
+              return {};
+            }
+          } catch (error) {
+            console.warn(`[SystemTools] Failed to inspect proof image quality: ${proofImagePath}`, error);
+            return {};
+          }
+
+          if (proofBoundingBox) {
+            try {
+              const proofSessionPath = path.join(
+                PathManager.getUserDataPath(),
+                'agents',
+                agentId,
+                'sessions',
+                proofSessionId
+              );
+              proofImagePath = await cropProofImage({
+                sourcePath: proofImagePath,
+                sessionPath: proofSessionPath,
+                boundingBox: proofBoundingBox,
+              });
+              parsedPath = parseSessionAssetPath(proofImagePath);
+              if (!parsedPath) {
+                console.warn(`[SystemTools] Could not scope cropped proof image: ${proofImagePath}`);
+                return {};
+              }
+              ({ agentId, sessionId: proofSessionId, restOfPath } = parsedPath);
+              console.log(`[SystemTools] Cropped proof image to requested bounding box: ${proofImagePath}`);
+            } catch (error) {
+              console.warn('[SystemTools] Failed to crop proof image to requested bounding box:', error);
+              return {};
+            }
           }
 
           const encodedRestPath = restOfPath
