@@ -6,7 +6,7 @@ const source = fs.readFileSync(path.resolve(__dirname, 'useRemoteAppBootstrap.ts
 describe('useRemoteAppBootstrap authorization request lifecycle', () => {
   it('deduplicates only the same full remote scope while an auth check is in flight', () => {
     expect(source).toContain('const authCheckInFlightScopeRef = useRef<string | null>(null)');
-    expect(source).toContain("const authScopeKey = [");
+    expect(source).toContain('const authScopeKey = [');
     expect(source).toContain("effectiveDeviceId ?? ''");
     expect(source).toContain("workspaceReferenceId ?? ''");
     expect(source).toContain("requestedSessionId ?? ''");
@@ -18,10 +18,7 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
 
   it('releases the scope lock in finally so retries remain possible', () => {
     const finallyIndex = source.indexOf('} finally {');
-    const releaseIndex = source.indexOf(
-      'authCheckInFlightScopeRef.current = null;',
-      finallyIndex
-    );
+    const releaseIndex = source.indexOf('authCheckInFlightScopeRef.current = null;', finallyIndex);
     expect(finallyIndex).toBeGreaterThanOrEqual(0);
     expect(releaseIndex).toBeGreaterThan(finallyIndex);
   });
@@ -38,5 +35,15 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
       "!hasExplicitScopedRoute &&\n            (await routeToFirstAccessibleUserDevice('missing-runtime-bootstrap-material'))"
     );
     expect(source).not.toContain("routeToFirstAccessibleUserDevice('auth-401')");
+  });
+
+  it('keeps an authorized workspace shell mounted while device runtime auth recovers', () => {
+    expect(source).toContain(
+      'const [hasAuthorizedWorkspaceShell, setHasAuthorizedWorkspaceShell] = useState(false)'
+    );
+    expect(source).toContain('if (ok && payload?.authenticated === true) {');
+    expect(source).toContain('setHasAuthorizedWorkspaceShell(true);');
+    expect(source).toContain('hasAuthorizedWorkspaceShell ||\n              isAuthenticated ||');
+    expect(source).toContain('setHasAuthorizedWorkspaceShell(false);');
   });
 });

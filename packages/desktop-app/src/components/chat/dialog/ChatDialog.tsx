@@ -98,7 +98,6 @@ import { ChatToolApprovalDialog } from './ChatToolApprovalDialog';
 import { DesktopChatHeader } from './DesktopChatHeader';
 import { ProviderQuotaDialog } from './ProviderQuotaDialog';
 import { TerminalMirroringDialog } from './TerminalMirroringDialog';
-import { resolveDesktopStreamPanePercent } from './publicStreamLayout';
 import {
   LIVE_STREAM_HYDRATION_TAIL,
   OLDER_SESSION_HISTORY_PAGE_SIZE,
@@ -136,6 +135,7 @@ import {
   publishChatStreamEvent,
   useChatStreamEventSubscription,
 } from './chatStreamEventBusStore';
+import { resolveDesktopStreamPanePercent } from './publicStreamLayout';
 import type {
   AttachmentPayload,
   ChatAgentSummary,
@@ -914,6 +914,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     FILLER_ROTATION_INTERVAL_MS,
     streamHealthTick,
     setStreamHealthTick,
+    activeSessionsConnectionState,
     isConnectionDegraded,
     pendingToolApproval,
     setPendingToolApproval,
@@ -2460,12 +2461,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     };
 
     maybeHydrate();
+    // SSE is the steady-state source of live-stream updates. Full snapshot hydration is
+    // only a recovery mechanism while that subscription is degraded or disconnected.
+    if (activeSessionsConnectionState === 'connected') {
+      return;
+    }
     const interval = window.setInterval(maybeHydrate, 15_000);
 
     return () => {
       window.clearInterval(interval);
     };
   }, [
+    activeSessionsConnectionState,
     agentId,
     currentSession?.agentId,
     currentSession?.id,

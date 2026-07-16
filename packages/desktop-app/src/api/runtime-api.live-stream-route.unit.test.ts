@@ -17,4 +17,13 @@ describe('runtime live-stream state route contract', () => {
     );
     expect(methodSource).not.toContain("appendQueryParamIfMissing(path, 'agentId'");
   });
+
+  it('single-flights scoped state hydration and reuses it for snapshot callers', () => {
+    expect(runtimeApiSource).toContain('const LIVE_STREAM_STATE_REQUEST_CACHE_MS = 3_000;');
+    expect(runtimeApiSource).toContain('liveStreamStateRequestCache.get(cacheKey)');
+    expect(runtimeApiSource).toContain('getRemoteDeviceId() ??');
+    expect(runtimeApiSource).toContain(
+      'const state = await this.getLiveStreamState(sessionId, targetAgentId, targetWorkspaceId);'
+    );
+  });
 });

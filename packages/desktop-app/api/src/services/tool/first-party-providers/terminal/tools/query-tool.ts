@@ -188,6 +188,7 @@ const DANGEROUS_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
 
 const BACKLOG_FALLBACK_MAX_LINES = 180;
 const BACKLOG_FALLBACK_MAX_CHARS = 8000;
+const QUERY_RESPONSE_MAX_CHARS = 16_000;
 const BACKLOG_FALLBACK_RETRY_ATTEMPTS = 12;
 const BACKLOG_FALLBACK_RETRY_DELAY_MS = 250;
 const SEND_INPUT_STALL_TIMEOUT_MS = 4000;
@@ -454,6 +455,28 @@ function trimBacklogForFallback(
   return {
     output: tail,
     truncated,
+  };
+}
+
+export function trimQueryOutputForResponse(value: string): {
+  output: string;
+  truncated: boolean;
+  originalLength: number;
+} {
+  if (value.length <= QUERY_RESPONSE_MAX_CHARS) {
+    return { output: value, truncated: false, originalLength: value.length };
+  }
+
+  // Preserve context at the beginning and summaries/errors at the end. The complete
+  // output remains in terminal history/backlog instead of being duplicated into chat.
+  const marker = `\n\n… [${(value.length - QUERY_RESPONSE_MAX_CHARS).toLocaleString()} characters omitted from chat; open terminal history for the complete output] …\n\n`;
+  const available = Math.max(0, QUERY_RESPONSE_MAX_CHARS - marker.length);
+  const headLength = Math.ceil(available * 0.6);
+  const tailLength = available - headLength;
+  return {
+    output: `${value.slice(0, headLength)}${marker}${value.slice(-tailLength)}`,
+    truncated: true,
+    originalLength: value.length,
   };
 }
 
@@ -1406,8 +1429,10 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
         !outputFromExecutionResult &&
         !outputFromCommandHistoryFallback &&
         backlogFallbackOutput.length > 0;
-      const resolvedOutput =
+      const completeResolvedOutput =
         outputFromExecutionResult || historyFallbackOutput || backlogFallbackOutput;
+      const responseOutput = trimQueryOutputForResponse(completeResolvedOutput);
+      const resolvedOutput = responseOutput.output;
 
       // Re-fetch session to get updated state
       const updatedSession = terminalService.getSession(resolvedTerminalId);
@@ -1482,11 +1507,15 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
           outputFromCommandHistoryFallback,
           outputFromBacklogFallback,
           backlogFallbackTrimmed,
+          outputTruncatedForChat: responseOutput.truncated,
+          originalOutputLength: responseOutput.originalLength,
           processStatus,
           isProcessRunning,
           result: {
             windowId: resolvedTerminalId,
             output: resolvedOutput || undefined,
+            outputTruncatedForChat: responseOutput.truncated,
+            originalOutputLength: responseOutput.originalLength,
             processStatus,
             isProcessRunning,
           },

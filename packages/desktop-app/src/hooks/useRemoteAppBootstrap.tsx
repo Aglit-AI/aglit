@@ -1436,6 +1436,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const [isInitializing, setIsInitializing] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  // Public workspace authorization and selected-device runtime readiness are separate.
+  // Preserve the authorized shell while runtime keys or a device recover.
+  const [hasAuthorizedWorkspaceShell, setHasAuthorizedWorkspaceShell] = useState(false);
   const [remoteRuntimeAuthReady, setRemoteRuntimeAuthReady] = useState(false);
   const [isRemoteScopeSwitching, setIsRemoteScopeSwitching] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
@@ -2247,6 +2250,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
 
       if (ok && payload?.authenticated === true) {
+        setHasAuthorizedWorkspaceShell(true);
         if (payload?.aglitAccess) {
           applyWorkspaceAccessPayload(payload.aglitAccess);
         }
@@ -2624,6 +2628,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const requiresEmail = payload?.requiresEmail === true;
 
       if (status === 401) {
+        setHasAuthorizedWorkspaceShell(false);
         rootPublicDevicesAuthMissingRef.current = false;
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteWorkspaceSessionState();
@@ -2656,9 +2661,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (isTransientRemoteDeviceTransportFailure(status, payload)) {
         if (
           !hasExplicitScopedRoute &&
-          await routeToFirstAccessibleUserDevice('transient-device-transport-failure', {
+          (await routeToFirstAccessibleUserDevice('transient-device-transport-failure', {
             excludeCurrentDevice: true,
-          })
+          }))
         ) {
           return;
         }
@@ -2672,9 +2677,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (effectiveDeviceId && status >= 500) {
         if (
           !hasExplicitScopedRoute &&
-          await routeToFirstAccessibleUserDevice('device-server-error', {
+          (await routeToFirstAccessibleUserDevice('device-server-error', {
             excludeCurrentDevice: true,
-          })
+          }))
         ) {
           return;
         }
@@ -2702,6 +2707,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     } catch (authError) {
       console.error('[RemoteSurface] Auth check failed:', authError);
       if (isAuthenticationRequiredError(authError)) {
+        setHasAuthorizedWorkspaceShell(false);
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteWorkspaceSessionState();
         setAuthenticatedAccountLabel(null);
@@ -2877,16 +2883,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         ? 'error'
         : requiresWorkspaceBootstrap
           ? 'booting'
-          : isRemoteScopeSwitching
-            ? 'booting'
-            : isAuthenticated ||
-                canOptimisticallyRenderMobileRemoteApp ||
-                hasOptimisticRemoteShellContext ||
-                canRenderShellForSelectedDeviceError
-              ? 'authenticated'
-              : isInitializing
-                ? 'booting'
-                : 'needs_email';
+          : hasAuthorizedWorkspaceShell ||
+              isAuthenticated ||
+              canOptimisticallyRenderMobileRemoteApp ||
+              hasOptimisticRemoteShellContext ||
+              canRenderShellForSelectedDeviceError
+            ? 'authenticated'
+            : isRemoteScopeSwitching || isInitializing
+              ? 'booting'
+              : 'needs_email';
 
   useEffect(() => {
     console.info('[RemoteSurface] bootstrapStatus', {
@@ -3014,6 +3019,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     setAuthenticatedAccountLabel(null);
     setAuthenticatedAccountSecondaryLabel(null);
     setAuthenticatedAccountUsesUserOauth(false);
+    setHasAuthorizedWorkspaceShell(false);
     setIsAuthenticated(false);
     setRemoteRuntimeAuthReady(false);
     setError(null);
@@ -3285,11 +3291,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       showShell: true,
       initialView,
       remoteAuthenticated:
-        !isRemoteScopeSwitching &&
-        (isAuthenticated ||
-          canOptimisticallyRenderMobileRemoteApp ||
-          hasOptimisticRemoteShellContext ||
-          canRenderShellForSelectedDeviceError),
+        hasAuthorizedWorkspaceShell ||
+        (!isRemoteScopeSwitching &&
+          (isAuthenticated ||
+            canOptimisticallyRenderMobileRemoteApp ||
+            hasOptimisticRemoteShellContext ||
+            canRenderShellForSelectedDeviceError)),
       remoteAuthResolved: status === 'authenticated',
       remoteRuntimeAuthReady:
         !isRemoteScopeSwitching &&
@@ -3328,6 +3335,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     handleRemoteHeaderWorkspaceSelect,
     refreshRemoteHeaderDevices,
     handleTwoFactorComplete,
+    hasAuthorizedWorkspaceShell,
     hasOptimisticRemoteShellContext,
     initialView,
     isInitializing,
@@ -3346,11 +3354,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     showShell: true,
     initialView,
     remoteAuthenticated:
-      !isRemoteScopeSwitching &&
-      (isAuthenticated ||
-        canOptimisticallyRenderMobileRemoteApp ||
-        hasOptimisticRemoteShellContext ||
-        canRenderShellForSelectedDeviceError),
+      hasAuthorizedWorkspaceShell ||
+      (!isRemoteScopeSwitching &&
+        (isAuthenticated ||
+          canOptimisticallyRenderMobileRemoteApp ||
+          hasOptimisticRemoteShellContext ||
+          canRenderShellForSelectedDeviceError)),
     remoteAuthResolved: status === 'authenticated',
     remoteRuntimeAuthReady:
       !isRemoteScopeSwitching &&

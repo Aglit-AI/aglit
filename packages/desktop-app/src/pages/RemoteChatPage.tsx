@@ -4918,16 +4918,13 @@ export function RemoteChatPage({
       );
     };
 
-    const shouldBlockOnInitialPreload = !isRemoteAccessPagePath(pathname);
+    // A concrete chat has one explicit hydration owner. Hosted /devices routes used to
+    // skip this preload and silently rely on ChatDialog to recover, leaving a blank
+    // surface for older or slower conversations.
+    const shouldBlockOnInitialPreload = true;
     setInitialSessionSnapshot(preloadSnapshot);
     setIsInitialSessionSnapshotReady(!shouldBlockOnInitialPreload);
     setIsInitialSessionSnapshotLoading(shouldBlockOnInitialPreload);
-
-    if (isRemoteAccessPagePath(pathname)) {
-      setIsInitialSessionSnapshotLoading(false);
-      setIsInitialSessionSnapshotReady(true);
-      return;
-    }
 
     if (useRemoteNewChatLaunchStore.getState().peekLaunch(sessionIdParam.trim())) {
       logRemoteChatDebug('preload:deferred-for-pending-launch', {
@@ -5502,8 +5499,7 @@ export function RemoteChatPage({
     (initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
   const currentPathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
   const hasHostedExistingChatRoute = Boolean(
-    sessionIdParam &&
-    isRemoteAccessPagePath(currentPathname)
+    sessionIdParam && isRemoteAccessPagePath(currentPathname)
   );
   const resolvedAgentId =
     normalizePrimaryAssistantAgentId(agentId) ??
@@ -5526,9 +5522,7 @@ export function RemoteChatPage({
     sessionIdParam &&
     explicitSessionIdsRef.current.has(sessionIdParam) &&
     (isInitialSessionSnapshotLoading || isWaitingForSessionHydration) &&
-    !hasInitialSessionData &&
-    !hasChatShellContent &&
-    !isRemoteAccessPagePath(typeof window !== 'undefined' ? window.location.pathname : '')
+    !hasInitialSessionData
   );
   const suppressEmbeddedLoadingChrome = embeddedPanel || isMobileEmbed || detectMobileEmbed();
   const canUseEmbeddedInitialContent = Boolean(
@@ -5847,10 +5841,10 @@ export function RemoteChatPage({
         onSuccess={handleLoginSuccess}
       />
       {showSessionLoading ? (
-        shouldUseStartupSplashLoader || suppressEmbeddedLoadingChrome ? (
+        shouldUseStartupSplashLoader && !suppressEmbeddedLoadingChrome ? (
           <div className="flex flex-1" aria-hidden="true" />
         ) : (
-          <div className="flex flex-1 items-center justify-center">
+          <div className="flex flex-1 items-center justify-center" role="status" aria-live="polite">
             <div
               className="aglit-remote-loading-mark"
               aria-label={t('webApp.loadingConversations')}

@@ -324,7 +324,9 @@ export const useLiveStreams = ({
           snapshotSummaries: snapshotEntries.map(summarizeHydratedLiveStream),
         });
 
-        const stateAgentIds = requestedAgentIds;
+        // Scoped getLiveStreamSnapshots already returns state snapshots. Only use the
+        // separate state recovery path when the primary hydration returned none.
+        const stateAgentIds = snapshotEntries.length > 0 ? [] : requestedAgentIds;
         if (discoveredAgentIds.size > requestedAgentIds.length) {
           debugLogToMain('hydrateSessionLiveStreams:ignoring-expanded-source-agent-ids', {
             sessionId: targetSessionId,

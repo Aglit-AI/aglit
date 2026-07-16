@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const remoteChatPageSource = fs.readFileSync(path.resolve(__dirname, './RemoteChatPage.tsx'), 'utf8');
+const remoteChatPageSource = fs.readFileSync(
+  path.resolve(__dirname, './RemoteChatPage.tsx'),
+  'utf8'
+);
 const chatDialogSource = fs.readFileSync(
   path.resolve(__dirname, '../components/chat/dialog/ChatDialog.tsx'),
   'utf8'
@@ -17,5 +20,23 @@ describe('remote chat page header', () => {
     expect(remoteChatPageSource).toContain('hideHeader={embeddedPanel || Boolean(sessionIdParam)}');
     expect(remoteChatPageSource).toContain('allowSessionActions={true}');
     expect(remoteChatPageSource).toContain('layout="public"');
+  });
+
+  it('hydrates hosted concrete chats behind an accessible in-page loading state', () => {
+    expect(remoteChatPageSource).toContain('const shouldBlockOnInitialPreload = true;');
+    expect(remoteChatPageSource).not.toContain(
+      'if (isRemoteAccessPagePath(pathname)) {\n      setIsInitialSessionSnapshotLoading(false);'
+    );
+    expect(remoteChatPageSource).toContain('role="status"');
+    expect(remoteChatPageSource).toContain('aria-live="polite"');
+    expect(remoteChatPageSource).toContain("t('webApp.loadingConversations')");
+  });
+
+  it('uses full live-stream hydration polling only while SSE is unavailable', () => {
+    expect(chatDialogSource).toContain('activeSessionsConnectionState,');
+    expect(chatDialogSource).toContain(
+      "if (activeSessionsConnectionState === 'connected') {\n      return;"
+    );
+    expect(chatDialogSource).toContain('window.setInterval(maybeHydrate, 15_000)');
   });
 });

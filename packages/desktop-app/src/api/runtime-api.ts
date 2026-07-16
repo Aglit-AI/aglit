@@ -78,6 +78,12 @@ import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileE
 
 const { buildRemoteSessionHeaders } = publicApiClient;
 
+const LIVE_STREAM_STATE_REQUEST_CACHE_MS = 3_000;
+const liveStreamStateRequestCache = new Map<
+  string,
+  { expiresAt: number; request: Promise<Record<string, any> | null> }
+>();
+
 function getScopedAglitReferenceId(): string | null {
   const state = useRemoteScopeStore.getState();
   return (
@@ -3014,47 +3020,70 @@ export class RuntimeAPI {
     const fallbackPath = this.getRoutePath(RuntimeApiEndpoint.GET_SESSION_LIVE_STREAMS, {
       sessionId,
     });
-
-    try {
-      if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
-        console.log('[RuntimeAPI] getLiveStreamState scoped request', {
-          sessionId,
-          agentId: targetAgentId,
-          workspaceId: targetWorkspaceId ?? null,
-          path: appendWorkspaceIdIfProvided(path, targetWorkspaceId),
-        });
-      }
-      return await makeRequest<Record<string, any>>(
-        this.context,
-        'GET',
-        appendWorkspaceIdIfProvided(path, targetWorkspaceId),
-        undefined,
-        {
-          sessionId,
-        }
-      );
-    } catch {
-      if (!isScopedRemoteAccessRoute && !this.isSharedRemoteContext()) {
-        return null;
-      }
-      try {
-        const params = new URLSearchParams();
-        params.set('agentId', targetAgentId);
-        const fallbackRequestPath = appendWorkspaceIdIfProvided(
-          `${fallbackPath}?${params.toString()}`,
-          targetWorkspaceId
-        );
-        const fallbackResponse = await makeRequest<{
-          snapshots?: Record<string, any>;
-          events?: any[];
-        }>(this.context, 'GET', fallbackRequestPath, undefined, {
-          sessionId,
-        });
-        return fallbackResponse?.snapshots ?? null;
-      } catch {
-        return null;
-      }
+    const cacheKey = [
+      this.context,
+      getRemoteDeviceId() ?? '',
+      targetWorkspaceId ?? '',
+      targetAgentId,
+      sessionId,
+    ].join(':');
+    const cachedRequest = liveStreamStateRequestCache.get(cacheKey);
+    if (cachedRequest && cachedRequest.expiresAt > Date.now()) {
+      return cachedRequest.request;
     }
+
+    const request = (async (): Promise<Record<string, any> | null> => {
+      try {
+        if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
+          console.log('[RuntimeAPI] getLiveStreamState scoped request', {
+            sessionId,
+            agentId: targetAgentId,
+            workspaceId: targetWorkspaceId ?? null,
+            path: appendWorkspaceIdIfProvided(path, targetWorkspaceId),
+          });
+        }
+        return await makeRequest<Record<string, any>>(
+          this.context,
+          'GET',
+          appendWorkspaceIdIfProvided(path, targetWorkspaceId),
+          undefined,
+          {
+            sessionId,
+          }
+        );
+      } catch {
+        if (!isScopedRemoteAccessRoute && !this.isSharedRemoteContext()) {
+          return null;
+        }
+        try {
+          const params = new URLSearchParams();
+          params.set('agentId', targetAgentId);
+          const fallbackRequestPath = appendWorkspaceIdIfProvided(
+            `${fallbackPath}?${params.toString()}`,
+            targetWorkspaceId
+          );
+          const fallbackResponse = await makeRequest<{
+            snapshots?: Record<string, any>;
+            events?: any[];
+          }>(this.context, 'GET', fallbackRequestPath, undefined, {
+            sessionId,
+          });
+          return fallbackResponse?.snapshots ?? null;
+        } catch {
+          return null;
+        }
+      }
+    })();
+    liveStreamStateRequestCache.set(cacheKey, {
+      expiresAt: Date.now() + LIVE_STREAM_STATE_REQUEST_CACHE_MS,
+      request,
+    });
+    window.setTimeout(() => {
+      if (liveStreamStateRequestCache.get(cacheKey)?.request === request) {
+        liveStreamStateRequestCache.delete(cacheKey);
+      }
+    }, LIVE_STREAM_STATE_REQUEST_CACHE_MS);
+    return request;
   }
 
   /**
@@ -3080,66 +3109,8 @@ export class RuntimeAPI {
       throw new Error('Agent ID is required');
     }
     if (this.isSharedRemoteContext() || isScopedRemoteAccessRoute) {
-      const statePath = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE, {
-        agentId: targetAgentId,
-        sessionId,
-      });
-      const fallbackPath = this.getRoutePath(RuntimeApiEndpoint.GET_SESSION_LIVE_STREAMS, {
-        sessionId,
-      });
-
-      try {
-        if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
-          console.log('[RuntimeAPI] getLiveStreamSnapshots scoped request', {
-            sessionId,
-            agentId: targetAgentId,
-            workspaceId: targetWorkspaceId ?? null,
-            path: appendWorkspaceIdIfProvided(statePath, targetWorkspaceId),
-          });
-        }
-        const state = await makeRequest<Record<string, any>>(
-          this.context,
-          'GET',
-          appendWorkspaceIdIfProvided(statePath, targetWorkspaceId),
-          undefined,
-          {
-            sessionId,
-          }
-        );
-        return { events: [], snapshots: state };
-      } catch {
-        try {
-          const params = new URLSearchParams();
-          params.set('agentId', targetAgentId);
-          const eventTail =
-            typeof options?.tail === 'number' && Number.isFinite(options.tail) && options.tail > 0
-              ? Math.floor(options.tail)
-              : DEFAULT_LIVE_STREAM_EVENT_TAIL;
-          params.set('tail', String(eventTail));
-          if (
-            typeof options?.since === 'number' &&
-            Number.isFinite(options.since) &&
-            options.since > 0
-          ) {
-            params.set('since', String(Math.floor(options.since)));
-          }
-          const fallbackRequestPath = appendWorkspaceIdIfProvided(
-            `${fallbackPath}?${params.toString()}`,
-            targetWorkspaceId
-          );
-          return await makeRequest<{ events?: any[]; snapshots?: Record<string, any> }>(
-            this.context,
-            'GET',
-            fallbackRequestPath,
-            undefined,
-            {
-              sessionId,
-            }
-          );
-        } catch {
-          return null;
-        }
-      }
+      const state = await this.getLiveStreamState(sessionId, targetAgentId, targetWorkspaceId);
+      return state ? { events: [], snapshots: state } : null;
     } else {
       // Desktop and agent-bound remote sessions: use full snapshots endpoint.
       if (!targetAgentId) {

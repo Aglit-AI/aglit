@@ -11,7 +11,7 @@ if (!(global as any).MessageChannel) {
   (global as any).MessageChannel = MessageChannel;
 }
 
-import { QueryTool, validateReadOnlyCommand } from './query-tool';
+import { QueryTool, trimQueryOutputForResponse, validateReadOnlyCommand } from './query-tool';
 
 async function withPatchedPlatform<T>(platform: NodeJS.Platform, fn: () => Promise<T>): Promise<T> {
   const originalPlatform = process.platform;
@@ -169,6 +169,28 @@ describe('validateReadOnlyCommand', () => {
     const result = validateReadOnlyCommand('sed -i "" "s/foo/bar/g" package.json');
     expect(result.valid).toBe(false);
     expect(result.reason).toContain('sed with -i');
+  });
+});
+
+describe('trimQueryOutputForResponse', () => {
+  it('keeps small query results unchanged', () => {
+    expect(trimQueryOutputForResponse('small output')).toEqual({
+      output: 'small output',
+      truncated: false,
+      originalLength: 12,
+    });
+  });
+
+  it('bounds large query results while preserving their head and tail', () => {
+    const input = `HEADER\n${'x'.repeat(24_000)}\nTRAILER`;
+    const result = trimQueryOutputForResponse(input);
+
+    expect(result.truncated).toBe(true);
+    expect(result.originalLength).toBe(input.length);
+    expect(result.output.length).toBeLessThanOrEqual(16_000);
+    expect(result.output).toContain('HEADER');
+    expect(result.output).toContain('TRAILER');
+    expect(result.output).toContain('open terminal history for the complete output');
   });
 });
 

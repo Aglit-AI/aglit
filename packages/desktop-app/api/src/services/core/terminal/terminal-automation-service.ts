@@ -274,8 +274,10 @@ export class TerminalService {
   private sessionIdByTerminal: Map<string, string> = new Map();
   private terminalDisplayNames: Map<string, string> = new Map();
   // Command history constants
-  private static readonly MAX_COMMAND_HISTORY = 1000;
-  private static readonly MAX_EVENT_HISTORY = 4000;
+  // Backlog/assets remain the auditable terminal surface. Keep these indexes compact:
+  // they are rewritten as one JSON document and restored during session hydration.
+  private static readonly MAX_COMMAND_HISTORY = 200;
+  private static readonly MAX_EVENT_HISTORY = 800;
   private static readonly MAX_RAW_PTY_BACKLOG_CHARS = 200000;
 
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
