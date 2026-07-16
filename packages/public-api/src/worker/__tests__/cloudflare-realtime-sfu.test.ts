@@ -240,6 +240,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
 
     await expect(listCloudflareRealtimeSessionsForScope(env, scope)).resolves.toEqual([
       expect.objectContaining({ realtimeSessionId: 'scope-session', chatSessionId: 'chat-a' }),
+      expect.objectContaining({ realtimeSessionId: 'other-session', chatSessionId: 'chat-b' }),
     ]);
     expect(listSpy).toHaveBeenCalledWith(expect.objectContaining({ prefix: scopePrefix }));
     expect(listSpy.mock.calls.every(([options]) => Boolean(options?.prefix))).toBe(true);
