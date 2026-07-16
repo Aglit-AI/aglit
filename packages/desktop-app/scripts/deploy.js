@@ -39,11 +39,25 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
   if (!managedRollout) {
     return;
   }
-  if (process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE === '0') {
+  // The live managed runtime and every tool/provider process it spawns must
+  // outrank deployment work. Keep this policy independent from the optional
+  // low-resource governor: normal fast deploys should stay fast, but never at
+  // the expense of the live action path.
+  process.env.AGLIT_MANAGED_GENERATION_NICE =
+    process.env.AGLIT_MANAGED_GENERATION_NICE_OVERRIDE ||
+    process.env.AGLIT_MANAGED_GENERATION_NICE ||
+    '-20';
+  process.env.AGLIT_DEPLOY_LOWER_PRIORITY = process.env.AGLIT_DEPLOY_LOWER_PRIORITY || '1';
+  lowerDeployProcessPriority();
+
+  // Low-resource mode can starve the replacement build when the currently
+  // installed generation is itself unhealthy. Keep it available as an
+  // explicit opt-in, but do not make managed process rotation depend on the
+  // old generation becoming idle or healthy first.
+  if (process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE !== '1') {
     return;
   }
 
-  process.env.AGLIT_DEPLOY_LOWER_PRIORITY = process.env.AGLIT_DEPLOY_LOWER_PRIORITY || '1';
   process.env.AGLIT_DEPLOY_CPU_GOVERNOR = process.env.AGLIT_DEPLOY_CPU_GOVERNOR || '1';
   process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB = process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || '2048';
   process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD =
@@ -51,9 +65,11 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
   process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS =
     process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS || String(8 * 60 * 1000);
   process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO =
-    process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO || '3.5';
+    process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO || '0.75';
   process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD = process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD || '1';
-  process.env.AGLIT_LOW_RESOURCE_THROTTLE = process.env.AGLIT_LOW_RESOURCE_THROTTLE || '0';
+  process.env.AGLIT_LOW_RESOURCE_THROTTLE = process.env.AGLIT_LOW_RESOURCE_THROTTLE || '1';
+  process.env.AGLIT_LOW_RESOURCE_HEALTH_URL =
+    process.env.AGLIT_LOW_RESOURCE_HEALTH_URL || 'http://127.0.0.1:49118/health';
   process.env.AGLIT_LOW_RESOURCE_NICE = process.env.AGLIT_LOW_RESOURCE_NICE || '18';
   process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS = process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS || '350';
   process.env.AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS =
@@ -72,9 +88,6 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
     process.env.ROLLUP_MAX_PARALLEL_FILE_OPS || process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS;
   process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY =
     process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY || '1';
-  process.env.AGLIT_MANAGED_GENERATION_NICE =
-    process.env.AGLIT_MANAGED_GENERATION_NICE_OVERRIDE || '0';
-  lowerDeployProcessPriority();
   log(
     `Managed fast deploy low-resource mode enabled (background build priority, host pressure guard, CPU governor, NX_DAEMON=false, limited Vite/Rollup file parallelism, release upload concurrency ${process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY}, managed generation nice ${process.env.AGLIT_MANAGED_GENERATION_NICE}).`
   );
@@ -159,7 +172,7 @@ function waitForSafeHostPressure(commandLabel) {
     return;
   }
 
-  const maxLoadRatio = parseDeployNumber(process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO, 3.5);
+  const maxLoadRatio = parseDeployNumber(process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO, 0.75);
   const maxWaitMs = Math.max(
     0,
     Math.floor(parseDeployNumber(process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS, 8 * 60 * 1000))
@@ -476,7 +489,9 @@ const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
 const DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS = Math.max(
   1,
-  Math.floor(parseDeployNumber(process.env.AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 8 * 60 * 1000))
+  Math.floor(
+    parseDeployNumber(process.env.AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 20 * 60 * 1000)
+  )
 );
 const DEFAULT_DEPLOY_PREFLIGHT_TIMEOUT_MS = 60 * 1000;
 const DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;

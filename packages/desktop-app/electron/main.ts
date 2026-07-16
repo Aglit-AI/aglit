@@ -11134,22 +11134,24 @@ if (shouldRunRuntimeSupervisor) {
       servicesInitialized = true;
       ensureSupervisedGenerationKeepAlive();
       startStaleRestartResourceReaper();
-      void recoverStaleCodexProviderInvocations()
-        .then(result => {
-          console.log('[Startup] Codex native recovery result:', result);
-        })
-        .catch(error => {
-          console.warn('⚠️ [Startup] Codex native recovery failed:', error);
-        });
-      setTimeout(() => {
+      if (process.env.AGLIT_DISABLE_STALE_CODEX_RECOVERY !== '1') {
         void recoverStaleCodexProviderInvocations()
           .then(result => {
-            console.log('[Startup] Delayed Codex native recovery result:', result);
+            console.log('[Startup] Codex native recovery result:', result);
           })
           .catch(error => {
-            console.warn('⚠️ [Startup] Delayed Codex native recovery failed:', error);
+            console.warn('⚠️ [Startup] Codex native recovery failed:', error);
           });
-      }, 10_000).unref?.();
+        setTimeout(() => {
+          void recoverStaleCodexProviderInvocations()
+            .then(result => {
+              console.log('[Startup] Delayed Codex native recovery result:', result);
+            })
+            .catch(error => {
+              console.warn('⚠️ [Startup] Delayed Codex native recovery failed:', error);
+            });
+        }, 10_000).unref?.();
+      }
 
       const demoModeState = await syncMacDemoModeForStartup();
       if (!demoModeState.success) {
@@ -11270,22 +11272,24 @@ if (shouldRunRuntimeSupervisor) {
     try {
       await initializeServices();
       servicesInitialized = true; // Mark as initialized
-      void recoverStaleCodexProviderInvocations()
-        .then(result => {
-          console.log('[Startup] Codex native recovery result:', result);
-        })
-        .catch(error => {
-          console.warn('⚠️ [Startup] Codex native recovery failed:', error);
-        });
-      setTimeout(() => {
+      if (process.env.AGLIT_DISABLE_STALE_CODEX_RECOVERY !== '1') {
         void recoverStaleCodexProviderInvocations()
           .then(result => {
-            console.log('[Startup] Delayed Codex native recovery result:', result);
+            console.log('[Startup] Codex native recovery result:', result);
           })
           .catch(error => {
-            console.warn('⚠️ [Startup] Delayed Codex native recovery failed:', error);
+            console.warn('⚠️ [Startup] Codex native recovery failed:', error);
           });
-      }, 10_000).unref?.();
+        setTimeout(() => {
+          void recoverStaleCodexProviderInvocations()
+            .then(result => {
+              console.log('[Startup] Delayed Codex native recovery result:', result);
+            })
+            .catch(error => {
+              console.warn('⚠️ [Startup] Delayed Codex native recovery failed:', error);
+            });
+        }, 10_000).unref?.();
+      }
       console.log('✅ MCP Server started successfully in Node.js mode');
       // Keep process running for Claude Desktop stdio communication
     } catch (error) {

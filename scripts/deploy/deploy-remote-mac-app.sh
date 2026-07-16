@@ -1004,9 +1004,7 @@ else
     host_payload_executable_q="$(shell_quote "$host_payload_app/Contents/MacOS/Aglit AI")"
     if ! run_host_shell "test -f $host_payload_executable_q" >/dev/null 2>&1; then
       if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
-        echo "ERROR: Host payload cache is missing the full app skeleton required by an unpacked-runtime delta." >&2
-        echo "Run a full managed canary deployment to restore the host baseline before retrying the fast runtime-only rollout." >&2
-        exit 1
+        echo "Host payload cache contains a runtime delta only; the guest will clone its canonical app before applying it."
       else
         echo "Host payload cache is missing the full app skeleton; copying the full bundle so guest fallback installs have an executable."
         copy_full_bundle_to_host_cache "full app skeleton"
@@ -2934,7 +2932,7 @@ while :; do
       sort -nr | head -n "$generations_keep" | cut -d ' ' -f 2- >> "$keep_file"
   fi
 
-  for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
+  for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/deploy-*.canonical-incoming.app "$deploy_root"/.deploy-*.canonical-incoming.app.*.tmp "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
     [ -d "$candidate" ] || continue
     grep -Fxq "$candidate" "$keep_file" && continue
     candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
@@ -2993,7 +2991,10 @@ def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
             f'''set -e
 rm -rf {q(stage_app_path)}
 mkdir -p {q(guest_stage_dir)}
-/usr/bin/ditto {q(target_app)} {q(stage_app_path)}''',
+if ! /bin/cp -cR {q(target_app)} {q(stage_app_path)}; then
+  rm -rf {q(stage_app_path)}
+  /usr/bin/ditto {q(target_app)} {q(stage_app_path)}
+fi''',
             timeout=60 * 30,
         )
         patch_guest_staged_app(vm_name, stage_app_path, http_port, deploy_id)
@@ -3318,7 +3319,7 @@ import urllib.request
 
 remote_port = int(sys.argv[1])
 req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
-with urllib.request.urlopen(req, timeout=5) as response:
+with urllib.request.urlopen(req, timeout=30) as response:
     body = response.read().decode()
     if response.status != 200:
         raise RuntimeError(f"status={response.status} body={body[:200]!r}")
@@ -3329,7 +3330,7 @@ with urllib.request.urlopen(req, timeout=5) as response:
             vm_name,
             [str(remote_port)],
             script,
-            timeout=10,
+            timeout=40,
             # A saturated guest can stop accepting loopback-over-SSH probes even
             # while the supervisor is healthy. The managed host still has a
             # direct Tart control path, so use it before declaring the safety
@@ -3828,7 +3829,11 @@ active_remote_port = int(sys.argv[3])
 active_main_port = int(sys.argv[4])
 
 def read_build(path):
-    build_info = os.path.join(path, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json")
+    candidates = [
+        os.path.join(path, "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
+        os.path.join(path, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
+    ]
+    build_info = next((candidate for candidate in candidates if os.path.isfile(candidate)), candidates[0])
     with open(build_info, "rb") as handle:
         raw = handle.read()
     parsed = json.loads(raw.decode("utf-8"))
@@ -3904,7 +3909,7 @@ req = urllib.request.Request(
     headers={"Content-Type": "application/json"},
     method="POST",
 )
-with urllib.request.urlopen(req, timeout=5) as response:
+with urllib.request.urlopen(req, timeout=30) as response:
     text = response.read().decode()
     if response.status != 200:
         raise RuntimeError(f"status={response.status} body={text[:400]!r}")
@@ -4567,10 +4572,35 @@ def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, 
         f'''
 set -e
 rm -rf {q(backup_app)}
-if [ -d {q(target_app)} ]; then
-  mv {q(target_app)} {q(backup_app)}
-fi
-/usr/bin/ditto {q(stage_app)} {q(target_app)}
+/usr/bin/python3 - {q(stage_app)} {q(target_app)} {q(backup_app)} <<'AGLIT_ATOMIC_SWAP_PY'
+import ctypes
+import os
+import sys
+
+stage_app, target_app, backup_app = sys.argv[1:4]
+if not os.path.isdir(stage_app):
+    raise RuntimeError(f'managed deploy stage is missing: {stage_app}')
+if not os.path.isdir(target_app):
+    os.replace(stage_app, target_app)
+    raise SystemExit(0)
+
+AT_FDCWD = -2
+RENAME_SWAP = 0x00000002
+libc = ctypes.CDLL(None, use_errno=True)
+renameatx_np = libc.renameatx_np
+renameatx_np.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+renameatx_np.restype = ctypes.c_int
+if renameatx_np(
+    AT_FDCWD,
+    os.fsencode(stage_app),
+    AT_FDCWD,
+    os.fsencode(target_app),
+    RENAME_SWAP,
+) != 0:
+    error_number = ctypes.get_errno()
+    raise OSError(error_number, os.strerror(error_number), stage_app, target_app)
+os.replace(stage_app, backup_app)
+AGLIT_ATOMIC_SWAP_PY
 ''',
         timeout=600,
     )
@@ -4581,8 +4611,30 @@ def restore_supervised_canonical_app(vm_name, target_app, backup_app):
         f'''
 set -e
 if [ -d {q(backup_app)} ]; then
-  rm -rf {q(target_app)}
-  mv {q(backup_app)} {q(target_app)}
+  /usr/bin/python3 - {q(target_app)} {q(backup_app)} <<'AGLIT_ATOMIC_SWAP_PY'
+import ctypes
+import os
+import shutil
+import sys
+
+target_app, backup_app = sys.argv[1:3]
+AT_FDCWD = -2
+RENAME_SWAP = 0x00000002
+libc = ctypes.CDLL(None, use_errno=True)
+renameatx_np = libc.renameatx_np
+renameatx_np.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+renameatx_np.restype = ctypes.c_int
+if renameatx_np(
+    AT_FDCWD,
+    os.fsencode(target_app),
+    AT_FDCWD,
+    os.fsencode(backup_app),
+    RENAME_SWAP,
+) != 0:
+    error_number = ctypes.get_errno()
+    raise OSError(error_number, os.strerror(error_number), target_app, backup_app)
+shutil.rmtree(backup_app)
+AGLIT_ATOMIC_SWAP_PY
 fi
 ''',
         timeout=600,
@@ -5494,6 +5546,7 @@ codesign --verify --deep --strict {q(stage_app)}''',
                 supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(
                     vm_name, supervisor_port
                 )
+                promotion_app_path = stage_app
                 if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:
                     previous_supervisor_app = pre_promotion_handoff['currentAppPath']
                     previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
@@ -5502,6 +5555,7 @@ codesign --verify --deep --strict {q(stage_app)}''',
                         vm_name, stage_app, target_app, backup_app
                     )
                     supervised_canonical_replaced = True
+                    promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
                         restart_supervisor(vm_name, supervisor_port)
@@ -5527,25 +5581,14 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
                         raise RuntimeError('upgraded supervisor did not report safe-promotion capabilities')
                 else:
-                    # API/UI-only deltas still need to become the canonical source before the
-                    # replacement generation starts. Install once and restart the supervisor once;
-                    # promoting the staged path afterward would perform a second canonical swap and
-                    # unnecessarily disconnect the supervisor response.
-                    install_staged_app_for_supervised_promotion(
-                        vm_name, stage_app, target_app, backup_app
-                    )
-                    supervised_canonical_replaced = True
-                    restart_supervisor(vm_name, supervisor_port)
-                    verify_managed_supervisor_handoff(
-                        vm_name,
-                        supervisor_port,
-                        active_before_handoff,
-                        (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint'),
-                    )
+                    # Keep the stable supervisor and active generation untouched. The supervisor
+                    # validates the isolated stage, atomically swaps it into the canonical path,
+                    # and only then moves routing to the healthy replacement generation.
+                    print('supervisor build is unchanged; promoting the isolated stage without restart')
                 supervised_promote_attempted = True
                 result = promote_supervised_generation(
                     vm_name,
-                    target_app,
+                    promotion_app_path,
                     supervisor_port,
                     generation_id,
                 )
@@ -5588,9 +5631,14 @@ codesign --verify --deep --strict {q(stage_app)}''',
                             f'supervisor update failed and was rolled back: {handoff_error}'
                         ) from handoff_error
                 else:
+                    current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                    # The supervisor owns the stable localhost listener used by native provider
+                    # invocations. Restarting it after an otherwise successful UI/API generation
+                    # promotion severs those live sessions. TCC belongs to the capture generation;
+                    # it is not a reason to rotate an unchanged session-owning supervisor.
                     print(
                         'supervisor build is unchanged; preserving the current supervisor process '
-                        f'{(handoff.get("currentBuild") or {}).get("supervisorFingerprint")}'
+                        f'{current_fingerprint}'
                     )
                 supervised_promote_attempted = False
                 if os.path.normpath(generation_app_path) == os.path.normpath(target_app):
@@ -6938,7 +6986,7 @@ while :; do
       sort -nr | head -n "$generations_keep" | cut -d ' ' -f 2- >> "$keep_file"
   fi
 
-  for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
+  for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/deploy-*.canonical-incoming.app "$deploy_root"/.deploy-*.canonical-incoming.app.*.tmp "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
     [ -d "$candidate" ] || continue
     grep -Fxq "$candidate" "$keep_file" && continue
     candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
@@ -6997,7 +7045,10 @@ def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
             f'''set -e
 rm -rf {q(stage_app_path)}
 mkdir -p {q(guest_stage_dir)}
-/usr/bin/ditto {q(target_app)} {q(stage_app_path)}''',
+if ! /bin/cp -cR {q(target_app)} {q(stage_app_path)}; then
+  rm -rf {q(stage_app_path)}
+  /usr/bin/ditto {q(target_app)} {q(stage_app_path)}
+fi''',
             timeout=60 * 30,
         )
         patch_guest_staged_app(vm_name, stage_app_path, http_port, deploy_id)
@@ -7333,7 +7384,7 @@ with urllib.request.urlopen(req, timeout=5) as response:
             vm_name,
             [str(remote_port)],
             script,
-            timeout=10,
+            timeout=40,
             # Preserve the safe-promotion gate when guest SSH is degraded by
             # probing the same localhost endpoint through Tart host control.
             allow_tart_fallback=True,
@@ -7813,7 +7864,11 @@ active_remote_port = int(sys.argv[3])
 active_main_port = int(sys.argv[4])
 
 def read_build(path):
-    build_info = os.path.join(path, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json")
+    candidates = [
+        os.path.join(path, "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
+        os.path.join(path, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
+    ]
+    build_info = next((candidate for candidate in candidates if os.path.isfile(candidate)), candidates[0])
     with open(build_info, "rb") as handle:
         raw = handle.read()
     parsed = json.loads(raw.decode("utf-8"))
@@ -8551,10 +8606,35 @@ def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, 
         f'''
 set -e
 rm -rf {q(backup_app)}
-if [ -d {q(target_app)} ]; then
-  mv {q(target_app)} {q(backup_app)}
-fi
-/usr/bin/ditto {q(stage_app)} {q(target_app)}
+/usr/bin/python3 - {q(stage_app)} {q(target_app)} {q(backup_app)} <<'AGLIT_ATOMIC_SWAP_PY'
+import ctypes
+import os
+import sys
+
+stage_app, target_app, backup_app = sys.argv[1:4]
+if not os.path.isdir(stage_app):
+    raise RuntimeError(f'managed deploy stage is missing: {stage_app}')
+if not os.path.isdir(target_app):
+    os.replace(stage_app, target_app)
+    raise SystemExit(0)
+
+AT_FDCWD = -2
+RENAME_SWAP = 0x00000002
+libc = ctypes.CDLL(None, use_errno=True)
+renameatx_np = libc.renameatx_np
+renameatx_np.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+renameatx_np.restype = ctypes.c_int
+if renameatx_np(
+    AT_FDCWD,
+    os.fsencode(stage_app),
+    AT_FDCWD,
+    os.fsencode(target_app),
+    RENAME_SWAP,
+) != 0:
+    error_number = ctypes.get_errno()
+    raise OSError(error_number, os.strerror(error_number), stage_app, target_app)
+os.replace(stage_app, backup_app)
+AGLIT_ATOMIC_SWAP_PY
 ''',
         timeout=600,
     )
@@ -8565,8 +8645,30 @@ def restore_supervised_canonical_app(vm_name, target_app, backup_app):
         f'''
 set -e
 if [ -d {q(backup_app)} ]; then
-  rm -rf {q(target_app)}
-  mv {q(backup_app)} {q(target_app)}
+  /usr/bin/python3 - {q(target_app)} {q(backup_app)} <<'AGLIT_ATOMIC_SWAP_PY'
+import ctypes
+import os
+import shutil
+import sys
+
+target_app, backup_app = sys.argv[1:3]
+AT_FDCWD = -2
+RENAME_SWAP = 0x00000002
+libc = ctypes.CDLL(None, use_errno=True)
+renameatx_np = libc.renameatx_np
+renameatx_np.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+renameatx_np.restype = ctypes.c_int
+if renameatx_np(
+    AT_FDCWD,
+    os.fsencode(target_app),
+    AT_FDCWD,
+    os.fsencode(backup_app),
+    RENAME_SWAP,
+) != 0:
+    error_number = ctypes.get_errno()
+    raise OSError(error_number, os.strerror(error_number), target_app, backup_app)
+shutil.rmtree(backup_app)
+AGLIT_ATOMIC_SWAP_PY
 fi
 ''',
         timeout=600,
@@ -9465,6 +9567,7 @@ codesign --verify --deep --strict {q(stage_app)}''',
                 supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(
                     vm_name, supervisor_port
                 )
+                promotion_app_path = stage_app
                 if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:
                     previous_supervisor_app = pre_promotion_handoff['currentAppPath']
                     previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
@@ -9473,6 +9576,7 @@ codesign --verify --deep --strict {q(stage_app)}''',
                         vm_name, stage_app, target_app, backup_app
                     )
                     supervised_canonical_replaced = True
+                    promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
                         restart_supervisor(vm_name, supervisor_port)
@@ -9498,25 +9602,14 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
                         raise RuntimeError('upgraded supervisor did not report safe-promotion capabilities')
                 else:
-                    # API/UI-only deltas still need to become the canonical source before the
-                    # replacement generation starts. Install once and restart the supervisor once;
-                    # promoting the staged path afterward would perform a second canonical swap and
-                    # unnecessarily disconnect the supervisor response.
-                    install_staged_app_for_supervised_promotion(
-                        vm_name, stage_app, target_app, backup_app
-                    )
-                    supervised_canonical_replaced = True
-                    restart_supervisor(vm_name, supervisor_port)
-                    verify_managed_supervisor_handoff(
-                        vm_name,
-                        supervisor_port,
-                        active_before_handoff,
-                        (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint'),
-                    )
+                    # Keep the stable supervisor and active generation untouched. The supervisor
+                    # validates the isolated stage, atomically swaps it into the canonical path,
+                    # and only then moves routing to the healthy replacement generation.
+                    print('supervisor build is unchanged; promoting the isolated stage without restart')
                 supervised_promote_attempted = True
                 result = promote_supervised_generation(
                     vm_name,
-                    target_app,
+                    promotion_app_path,
                     supervisor_port,
                     generation_id,
                 )
@@ -9559,9 +9652,14 @@ codesign --verify --deep --strict {q(stage_app)}''',
                             f'supervisor update failed and was rolled back: {handoff_error}'
                         ) from handoff_error
                 else:
+                    current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                    # The supervisor owns the stable localhost listener used by native provider
+                    # invocations. Restarting it after an otherwise successful UI/API generation
+                    # promotion severs those live sessions. TCC belongs to the capture generation;
+                    # it is not a reason to rotate an unchanged session-owning supervisor.
                     print(
                         'supervisor build is unchanged; preserving the current supervisor process '
-                        f'{(handoff.get("currentBuild") or {}).get("supervisorFingerprint")}'
+                        f'{current_fingerprint}'
                     )
                 supervised_promote_attempted = False
                 if os.path.normpath(generation_app_path) == os.path.normpath(target_app):

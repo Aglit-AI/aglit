@@ -54,7 +54,8 @@ const SDK_TRANSPORT_WATCHDOG_MS =
 const SDK_HANDOFF_GRACE_MS =
   Number.parseInt(process.env.AGLIT_MCP_SDK_HANDOFF_GRACE_MS || '', 10) || 2_000;
 process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
-process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '1';
+process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK =
+  process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '0';
 process.env.AGLIT_SDK_TRANSPORT = process.env.AGLIT_SDK_TRANSPORT || 'http';
 
 // The supervisor is the only MCP/SDK address. Generation ports are private implementation

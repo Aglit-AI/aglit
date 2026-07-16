@@ -131,6 +131,17 @@ const resolveConflictRecoveryEndpoint = (
 };
 
 const shouldRotateTokenOnStart = (): boolean => {
+  // The stable deploy supervisor owns the shared localhost SDK credential. A
+  // supervised generation may listen on a different internal port/socket, but
+  // it must inherit that credential instead of rotating the shared token file.
+  // Otherwise merely starting a candidate generation invalidates sdk-ipc.json
+  // before promotion and every existing MCP/SDK client starts receiving 401s.
+  if (
+    process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
+    process.argv.includes('--aglit-supervised-generation')
+  ) {
+    return false;
+  }
   const raw = process.env.AGLIT_SDK_ROTATE_TOKEN_ON_START?.trim().toLowerCase();
   if (!raw) {
     return process.env.NODE_ENV !== 'production';

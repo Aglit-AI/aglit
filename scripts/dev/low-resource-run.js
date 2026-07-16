@@ -2,6 +2,8 @@
 
 const { spawn } = require('child_process');
 const { execFile } = require('child_process');
+const http = require('http');
+const https = require('https');
 const os = require('os');
 
 const separatorIndex = process.argv.indexOf('--');
@@ -18,6 +20,39 @@ if (commandArgs.length === 0) {
 const isWin = process.platform === 'win32';
 const niceLevel = parseInt(process.env.AGLIT_LOW_RESOURCE_NICE || '18', 10);
 const alreadyActive = process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1';
+const throttleEnabled =
+  !isWin && !alreadyActive && process.env.AGLIT_LOW_RESOURCE_THROTTLE === '1';
+const alwaysYield = process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD === '1';
+const highRunMs = Math.max(50, parseInt(process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS || '350', 10));
+const highPauseMs = Math.max(
+  50,
+  parseInt(process.env.AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS || '1400', 10)
+);
+const extremeRunMs = Math.max(
+  50,
+  parseInt(process.env.AGLIT_LOW_RESOURCE_EXTREME_RUN_MS || '200', 10)
+);
+const extremePauseMs = Math.max(
+  50,
+  parseInt(process.env.AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS || '2200', 10)
+);
+const highLoadRatio = Math.max(
+  0.1,
+  Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_HIGH_LOAD_RATIO || '0.75')
+);
+const extremeLoadRatio = Math.max(
+  highLoadRatio,
+  Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_EXTREME_LOAD_RATIO || '1')
+);
+const healthUrl = String(process.env.AGLIT_LOW_RESOURCE_HEALTH_URL || '').trim();
+const healthPollMs = Math.max(
+  500,
+  parseInt(process.env.AGLIT_LOW_RESOURCE_HEALTH_POLL_MS || '2000', 10)
+);
+const healthTimeoutMs = Math.max(
+  250,
+  parseInt(process.env.AGLIT_LOW_RESOURCE_HEALTH_TIMEOUT_MS || '1500', 10)
+);
 function quoteForShell(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
@@ -40,7 +75,10 @@ let childArgs = commandArgs.slice(1);
 
 if (!isWin && !alreadyActive) {
   const commandLine = commandArgs.map(quoteForShell).join(' ');
-  const priorityPrefix = `exec nice -n ${niceLevel} sh -c ${quoteForShell(commandLine)}`;
+  const priorityPrefix =
+    process.platform === 'darwin'
+      ? `exec taskpolicy -b nice -n ${niceLevel} sh -c ${quoteForShell(commandLine)}`
+      : `exec nice -n ${niceLevel} sh -c ${quoteForShell(commandLine)}`;
   childCommand = 'sh';
   childArgs = ['-c', priorityPrefix];
 }
@@ -60,9 +98,130 @@ if (!alreadyActive) {
 }
 
 let childExited = false;
+let governorTimer = null;
+let childStopped = false;
+let healthBlocked = false;
+let healthGuardArmed = false;
+let healthProbeTimer = null;
+
+function signalChildGroup(signal) {
+  if (isWin || alreadyActive || !child.pid) {
+    return;
+  }
+  try {
+    process.kill(-child.pid, signal);
+  } catch (error) {
+    if (error?.code !== 'ESRCH' && process.env.AGLIT_LOW_RESOURCE_DEBUG === '1') {
+      console.error(
+        `[low-resource-run] Failed to send ${signal} to process group ${child.pid}: ${error.message}`
+      );
+    }
+  }
+}
+
+function scheduleGovernorRun() {
+  if (!throttleEnabled || childExited) {
+    return;
+  }
+  if (healthBlocked) {
+    // Degraded app health must throttle background work, never freeze it forever. The previous
+    // branch left the process group in SIGSTOP until health recovered; if the health endpoint
+    // depended on the pending deploy, that formed a permanent deadlock. Give the low-priority
+    // group a short execution pulse, then yield again while the health guard remains blocked.
+    if (childStopped) {
+      signalChildGroup('SIGCONT');
+      childStopped = false;
+    }
+    governorTimer = setTimeout(() => {
+      if (childExited) {
+        return;
+      }
+      signalChildGroup('SIGSTOP');
+      childStopped = true;
+      governorTimer = setTimeout(scheduleGovernorRun, extremePauseMs);
+      governorTimer.unref?.();
+    }, extremeRunMs);
+    governorTimer.unref?.();
+    return;
+  }
+  const cpuCount = Math.max(1, os.cpus().length);
+  const loadRatio = os.loadavg()[0] / cpuCount;
+  const extreme = loadRatio >= extremeLoadRatio;
+  const shouldYield = alwaysYield || loadRatio >= highLoadRatio;
+  if (!shouldYield) {
+    governorTimer = setTimeout(scheduleGovernorRun, 500);
+    governorTimer.unref?.();
+    return;
+  }
+  if (childStopped) {
+    signalChildGroup('SIGCONT');
+    childStopped = false;
+  }
+  const runMs = extreme ? extremeRunMs : highRunMs;
+  const pauseMs = extreme ? extremePauseMs : highPauseMs;
+  governorTimer = setTimeout(() => {
+    if (childExited) {
+      return;
+    }
+    signalChildGroup('SIGSTOP');
+    childStopped = true;
+    governorTimer = setTimeout(scheduleGovernorRun, pauseMs);
+    governorTimer.unref?.();
+  }, runMs);
+  governorTimer.unref?.();
+}
+
+scheduleGovernorRun();
+
+function scheduleHealthProbe(delayMs = healthPollMs) {
+  if (!healthUrl || childExited) {
+    return;
+  }
+  healthProbeTimer = setTimeout(() => {
+    let parsed;
+    try {
+      parsed = new URL(healthUrl);
+    } catch {
+      return;
+    }
+    const transport = parsed.protocol === 'https:' ? https : http;
+    const request = transport.get(parsed, response => {
+      response.resume();
+      const healthy = response.statusCode >= 200 && response.statusCode < 300;
+      if (healthy) {
+        healthGuardArmed = true;
+        healthBlocked = false;
+      } else if (healthGuardArmed) {
+        healthBlocked = true;
+      }
+      scheduleHealthProbe();
+    });
+    request.setTimeout(healthTimeoutMs, () => request.destroy(new Error('health timeout')));
+    request.on('error', () => {
+      if (healthGuardArmed) {
+        healthBlocked = true;
+      }
+      scheduleHealthProbe();
+    });
+  }, delayMs);
+  healthProbeTimer.unref?.();
+}
+
+scheduleHealthProbe(0);
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
+    if (governorTimer) {
+      clearTimeout(governorTimer);
+    }
+    if (healthProbeTimer) {
+      clearTimeout(healthProbeTimer);
+    }
+    if (childStopped) {
+      signalChildGroup('SIGCONT');
+      childStopped = false;
+    }
+    signalChildGroup(signal);
     const signalNumber = os.constants.signals?.[signal] || 1;
     process.exit(128 + signalNumber);
   });
@@ -70,6 +229,16 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 
 child.on('exit', (code, signal) => {
   childExited = true;
+  if (governorTimer) {
+    clearTimeout(governorTimer);
+  }
+  if (healthProbeTimer) {
+    clearTimeout(healthProbeTimer);
+  }
+  if (childStopped) {
+    signalChildGroup('SIGCONT');
+    childStopped = false;
+  }
   if (signal) {
     const signalNumber = os.constants.signals?.[signal] || 1;
     process.exit(128 + signalNumber);

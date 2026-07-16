@@ -69,11 +69,18 @@ describe('local SDK server config publication', () => {
     fs.writeFileSync(configPath, JSON.stringify(existing, null, 2));
 
     process.env.AGLIT_SUPERVISED_GENERATION = '1';
+    process.env.AGLIT_SDK_ROTATE_TOKEN_ON_START = '1';
     process.env.AGLIT_DEPLOY_GENERATION_ID = 'candidate-gen';
     const handle = startLocalSdkServer();
     try {
       const published = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      const persistedToken = JSON.parse(
+        fs.readFileSync(path.join(ipcDir, 'sdk-token.json'), 'utf8')
+      );
       expect(published.endpoint).toBe(existing.endpoint);
+      expect(published.token).toBe('token-1');
+      expect(persistedToken.token).toBe('token-1');
+      expect(handle?.config.token).toBe('token-1');
       expect(handle?.config.endpoint).toBe(path.join(ipcDir, 'sdk-candidate-gen.sock'));
     } finally {
       stopLocalSdkServer(handle?.server ?? null);

@@ -36,14 +36,7 @@ const trackedPublisherSourceFiles = publisherSourceRoots
   .filter(relativePath => !/\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(relativePath))
   .sort();
 
-const trackedRuntimeFiles = [
-  'api/src/server.js',
-  'api/src/remote-access-server.js',
-  'api/src/services/remote/remote-session-service.js',
-  'api/src/routers/remote-access-two-factor-middleware.js',
-  'electron/main.js',
-  'electron/preload.js',
-];
+const trackedRuntimeRoots = ['api', 'electron'];
 
 const trackedUiRootFiles = [
   'index.html',
@@ -121,7 +114,29 @@ const collectUiBuildFiles = () => {
   return files;
 };
 
-const runtimeFiles = trackedRuntimeFiles
+const collectRuntimeBuildFiles = () => {
+  const files = [];
+  const visit = relativePath => {
+    const absolutePath = path.join(distDesktopDir, relativePath);
+    if (!fs.existsSync(absolutePath)) {
+      return;
+    }
+    for (const entry of fs.readdirSync(absolutePath, { withFileTypes: true })) {
+      const childPath = path.join(relativePath, entry.name);
+      if (entry.isDirectory()) {
+        visit(childPath);
+      } else if (entry.isFile()) {
+        files.push(childPath);
+      }
+    }
+  };
+  for (const root of trackedRuntimeRoots) {
+    visit(root);
+  }
+  return files.sort();
+};
+
+const runtimeFiles = collectRuntimeBuildFiles()
   .map(relativePath => ({
     root: distDesktopDir,
     relativePath,

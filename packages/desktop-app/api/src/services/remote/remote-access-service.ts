@@ -520,6 +520,7 @@ const PUBLIC_CHAT_SESSIONS_PERSISTENCE_RELATIVE_PATH = path.join(
   'remote-access',
   'public-chat-sessions.json'
 );
+const PUBLIC_CHAT_SESSIONS_RELOAD_MIN_INTERVAL_MS = 1000;
 const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
 const AGENT_HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000; // 15 seconds jitter
@@ -748,6 +749,8 @@ interface SharedRemoteAccessRuntimeState {
   publicChatSessionOwners: Map<string, Map<string, PublicChatSessionOwner>>;
   publicChatEmailChallenges: Map<string, Map<string, PublicChatEmailChallenge>>;
   publicChatLoginLinks: Map<string, Map<string, PublicChatLoginLink>>;
+  publicChatSessionsLoadedFromDiskAt: number;
+  publicChatSessionsPersistenceMtimeMs: number | null;
 }
 
 const SHARED_REMOTE_ACCESS_RUNTIME_STATE_KEY = '__aglitRemoteAccessRuntimeState';
@@ -763,6 +766,8 @@ const getSharedRemoteAccessRuntimeState = (): SharedRemoteAccessRuntimeState => 
       publicChatSessionOwners: new Map<string, Map<string, PublicChatSessionOwner>>(),
       publicChatEmailChallenges: new Map<string, Map<string, PublicChatEmailChallenge>>(),
       publicChatLoginLinks: new Map<string, Map<string, PublicChatLoginLink>>(),
+      publicChatSessionsLoadedFromDiskAt: 0,
+      publicChatSessionsPersistenceMtimeMs: null,
     };
   }
 
@@ -2963,8 +2968,25 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private loadPersistedPublicChatSessionsFromDisk(): void {
+    const loadedAt = this.sharedRuntimeState.publicChatSessionsLoadedFromDiskAt;
+    const currentTime = Date.now();
+    if (
+      loadedAt > 0 &&
+      currentTime - loadedAt < PUBLIC_CHAT_SESSIONS_RELOAD_MIN_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.sharedRuntimeState.publicChatSessionsLoadedFromDiskAt = currentTime;
+
     try {
       if (!fs.existsSync(this.publicChatSessionsPersistencePath)) {
+        this.sharedRuntimeState.publicChatSessionsPersistenceMtimeMs = null;
+        return;
+      }
+      const persistenceMtimeMs = fs.statSync(this.publicChatSessionsPersistencePath).mtimeMs;
+      if (
+        this.sharedRuntimeState.publicChatSessionsPersistenceMtimeMs === persistenceMtimeMs
+      ) {
         return;
       }
       const raw = fs.readFileSync(this.publicChatSessionsPersistencePath, 'utf8');
@@ -2992,6 +3014,7 @@ export class RemoteAccessService extends EventEmitter {
           this.publicChatSessions.set(agentId, sessionMap);
         }
       }
+      this.sharedRuntimeState.publicChatSessionsPersistenceMtimeMs = persistenceMtimeMs;
     } catch (error) {
       console.warn('[RemoteAccessService] Failed to load persisted public chat sessions:', error);
     }
@@ -3015,6 +3038,10 @@ export class RemoteAccessService extends EventEmitter {
         JSON.stringify(serialized, null, 2),
         'utf8'
       );
+      this.sharedRuntimeState.publicChatSessionsLoadedFromDiskAt = Date.now();
+      this.sharedRuntimeState.publicChatSessionsPersistenceMtimeMs = fs.statSync(
+        this.publicChatSessionsPersistencePath
+      ).mtimeMs;
     } catch (error) {
       console.warn('[RemoteAccessService] Failed to persist public chat sessions:', error);
     }

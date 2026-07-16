@@ -588,6 +588,68 @@ describe('public chat session TTLs', () => {
       'root-agent'
     );
   });
+
+  test('reloads persisted sessions only after the minimum interval and an mtime change', () => {
+    jest.useFakeTimers();
+    const currentTime = new Date('2026-04-01T12:00:00.000Z');
+    jest.setSystemTime(currentTime);
+
+    const service = remoteAccessService as any;
+    const sharedRuntimeState = service.sharedRuntimeState;
+    const persistencePath = service.publicChatSessionsPersistencePath as string;
+    const writePersistedSession = (sessionId: string, mtimeOffsetMs: number) => {
+      fs.mkdirSync(path.dirname(persistencePath), { recursive: true });
+      fs.writeFileSync(
+        persistencePath,
+        JSON.stringify({
+          'workspace-agent': [
+            {
+              sessionId,
+              authMode: 'api_key',
+              expiresAt: Date.now() + PUBLIC_CHAT_SESSION_TTL_MS,
+            },
+          ],
+        }),
+        'utf8'
+      );
+      const mtime = new Date(currentTime.getTime() + mtimeOffsetMs);
+      fs.utimesSync(persistencePath, mtime, mtime);
+    };
+
+    try {
+      sharedRuntimeState.publicChatSessionsLoadedFromDiskAt = 0;
+      sharedRuntimeState.publicChatSessionsPersistenceMtimeMs = null;
+      service.publicChatSessions.clear();
+
+      writePersistedSession('session-before-ttl', 1000);
+      service.loadPersistedPublicChatSessionsFromDisk();
+      expect(service.publicChatSessions.get('workspace-agent')?.has('session-before-ttl')).toBe(
+        true
+      );
+
+      writePersistedSession('session-after-ttl', 2000);
+      service.loadPersistedPublicChatSessionsFromDisk();
+      expect(service.publicChatSessions.get('workspace-agent')?.has('session-before-ttl')).toBe(
+        true
+      );
+      expect(service.publicChatSessions.get('workspace-agent')?.has('session-after-ttl')).toBe(
+        false
+      );
+
+      jest.advanceTimersByTime(1001);
+      service.loadPersistedPublicChatSessionsFromDisk();
+      expect(service.publicChatSessions.get('workspace-agent')?.has('session-before-ttl')).toBe(
+        false
+      );
+      expect(service.publicChatSessions.get('workspace-agent')?.has('session-after-ttl')).toBe(
+        true
+      );
+    } finally {
+      service.publicChatSessions.clear();
+      sharedRuntimeState.publicChatSessionsLoadedFromDiskAt = 0;
+      sharedRuntimeState.publicChatSessionsPersistenceMtimeMs = null;
+    }
+  });
 });
 
 describe('extractTunnelUrlFromOutput', () => {

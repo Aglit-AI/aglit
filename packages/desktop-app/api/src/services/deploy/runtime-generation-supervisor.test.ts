@@ -26,10 +26,9 @@ const restoreEnv = () => {
 
 let RuntimeGenerationSupervisor: RuntimeGenerationSupervisorModule['RuntimeGenerationSupervisor'];
 let isLongLivedRemoteProxyRequest: RuntimeGenerationSupervisorModule['isLongLivedRemoteProxyRequest'];
+let requiresLocalSdkAuthorization: RuntimeGenerationSupervisorModule['requiresLocalSdkAuthorization'];
 let shouldInstallManagedAppViaCanonicalPath:
   RuntimeGenerationSupervisorModule['shouldInstallManagedAppViaCanonicalPath'];
-let scopePersistentPublisherReleaseToGeneration:
-  RuntimeGenerationSupervisorModule['scopePersistentPublisherReleaseToGeneration'];
 let tempSdkRoot = '';
 
 beforeEach(async () => {
@@ -46,7 +45,7 @@ beforeEach(async () => {
   ({
     RuntimeGenerationSupervisor,
     isLongLivedRemoteProxyRequest,
-    scopePersistentPublisherReleaseToGeneration,
+    requiresLocalSdkAuthorization,
     shouldInstallManagedAppViaCanonicalPath,
   } = await import('./runtime-generation-supervisor'));
 });
@@ -61,16 +60,6 @@ afterEach(() => {
 });
 
 describe('RuntimeGenerationSupervisor managed app paths', () => {
-  it('forces a fresh persistent publisher for every promoted generation', () => {
-    const release = { appPath: '/Applications/Aglit AI.app', fingerprint: 'publisher-v1' };
-
-    expect(scopePersistentPublisherReleaseToGeneration(release, 'deploy-2')).toEqual({
-      appPath: release.appPath,
-      fingerprint: 'publisher-v1:deploy-2',
-    });
-    expect(release.fingerprint).toBe('publisher-v1');
-  });
-
   it('does not treat staged mac app bundles as the canonical app path', () => {
     expect(
       shouldInstallManagedAppViaCanonicalPath(
@@ -334,6 +323,11 @@ describe('RuntimeGenerationSupervisor process handoff', () => {
       }
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
+  });
+
+  it('routes the MCP tool catalog through the authenticated local SDK boundary', () => {
+    expect(requiresLocalSdkAuthorization('/user/tools')).toBe(true);
+    expect(requiresLocalSdkAuthorization('/user/tools?minimalSchema=true')).toBe(true);
   });
 
   it('starts standby supervisors without generation, tunnel, or reaper side effects', async () => {
@@ -681,12 +675,12 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
   });
 
-  it('clears old routing pins when the active generation pointer swaps', async () => {
+  it('keeps active native provider sessions routed to their owning generation during a swap', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'old',
       updatedAt: Date.now(),
-      sessionPins: { 'sessionId:chat-old': 'old', 'streamId:stream-old': 'old' },
+      sessionPins: {},
       generations: {
         old: {
           id: 'old',
@@ -720,6 +714,11 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         },
       },
     };
+    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
+      activeProviderInvocations: 1,
+      activeProviderSessionIds: ['chat-old'],
+      activeSessionIds: ['chat-old'],
+    });
     await supervisor.promoteGeneration('next');
 
     expect(supervisor.state.activeGenerationId).toBe('next');
@@ -727,7 +726,13 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.sessionPins).toEqual({});
     await expect(
       supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old'))
-    ).resolves.toMatchObject({ id: 'next' });
+    ).resolves.toMatchObject({ id: 'old' });
+    expect(supervisor.state.sessionPins).toMatchObject({
+      'sessionId:chat-old': 'old',
+      'streamId:chat-old': 'old',
+      'terminalId:chat-old': 'old',
+      'windowId:chat-old': 'old',
+    });
     expect(
       await supervisor.selectGeneration(request('/remote-access/api/sessions/stream-old'))
     ).toMatchObject({ id: 'next' });
@@ -826,7 +831,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       '127.0.0.1:49118',
     ]);
     expect(old.status).toBe('draining');
-    expect(supervisor.state.sessionPins).toEqual({});
+    expect(supervisor.state.sessionPins).toEqual({ 'sessionId:stable-client': 'old' });
   });
 
   it('preserves the persistent desktop media owner PID across UI/API generation promotion', async () => {

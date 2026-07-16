@@ -12,6 +12,10 @@ const macDeployScript = fs.readFileSync(
   path.join(repoRoot, 'scripts/deploy/deploy-remote-mac-app.sh'),
   'utf8'
 );
+const lowResourceRunner = fs.readFileSync(
+  path.join(repoRoot, 'scripts/dev/low-resource-run.js'),
+  'utf8'
+);
 const windowsInstallScript = fs.readFileSync(
   path.join(repoRoot, 'scripts/deploy/install-managed-windows-app.ps1'),
   'utf8'
@@ -33,6 +37,76 @@ test('fast canary aliases target only the Agle device ID', () => {
     assert.match(command, new RegExp(`--managed-device ${AGLE_DEVICE_ID}(?:$|\\s)`));
     assert.doesNotMatch(command, /--tags\s+canary/);
   }
+});
+
+test('managed fast deploys protect a serving VM from build CPU starvation', () => {
+  assert.match(
+    deployScript,
+    /AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO\s*=\s*\n\s*process\.env\.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO \|\| '0\.75'/
+  );
+  assert.match(
+    deployScript,
+    /AGLIT_LOW_RESOURCE_THROTTLE = process\.env\.AGLIT_LOW_RESOURCE_THROTTLE \|\| '1'/
+  );
+  assert.match(lowResourceRunner, /process\.kill\(-child\.pid, signal\)/);
+  assert.match(lowResourceRunner, /exec taskpolicy -b nice -n/);
+  assert.match(lowResourceRunner, /healthGuardArmed/);
+  assert.match(deployScript, /AGLIT_LOW_RESOURCE_HEALTH_URL/);
+  assert.match(lowResourceRunner, /signalChildGroup\('SIGSTOP'\)/);
+  assert.match(lowResourceRunner, /signalChildGroup\('SIGCONT'\)/);
+  assert.match(lowResourceRunner, /const loadRatio = os\.loadavg\(\)\[0\] \/ cpuCount/);
+  assert.match(
+    deployScript,
+    /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 20 \* 60 \* 1000/
+  );
+});
+
+test('managed guest cache pruning removes abandoned canonical promotion bundles', () => {
+  const abandonedIncomingPatterns = macDeployScript.match(
+    /"\$deploy_root"\/deploy-\*\.canonical-incoming\.app/g
+  );
+  const abandonedTempPatterns = macDeployScript.match(
+    /"\$deploy_root"\/\.deploy-\*\.canonical-incoming\.app\.\*\.tmp/g
+  );
+  assert.equal(abandonedIncomingPatterns?.length, 2);
+  assert.equal(abandonedTempPatterns?.length, 2);
+});
+
+test('runtime-only mac staging uses an APFS clone instead of copying the full serving app', () => {
+  const cloneStages = macDeployScript.match(
+    /\/bin\/cp -cR \{q\(target_app\)\} \{q\(stage_app_path\)\}[\s\S]*?\/usr\/bin\/ditto \{q\(target_app\)\} \{q\(stage_app_path\)\}/g
+  );
+  assert.equal(cloneStages?.length, 2);
+});
+
+test('runtime-only host payload does not require a redundant full app skeleton', () => {
+  assert.match(
+    macDeployScript,
+    /Host payload cache contains a runtime delta only; the guest will clone its canonical app/
+  );
+  assert.doesNotMatch(
+    macDeployScript,
+    /ERROR: Host payload cache is missing the full app skeleton required by an unpacked-runtime delta/
+  );
+});
+
+test('supervisor canonical staging uses APFS clone-copy with bundle-aware fallback', () => {
+  const supervisorSource = fs.readFileSync(
+    path.join(
+      repoRoot,
+      'packages/desktop-app/api/src/services/deploy/runtime-generation-supervisor.ts'
+    ),
+    'utf8'
+  );
+  assert.match(
+    supervisorSource,
+    /runProcess\(cpPath, \['-cR', sourcePath, tempPath\]/
+  );
+  assert.match(
+    supervisorSource,
+    /runProcess\('\/usr\/bin\/ditto', \[sourcePath, tempPath\]/
+  );
+  assert.doesNotMatch(supervisorSource, /--cloned/);
 });
 
 test('managed watchdog does not kill a LaunchAgent that launchd already scheduled to spawn', () => {
@@ -151,7 +225,7 @@ test('mac delta stages from a complete canonical bundle without stopping the liv
   );
   assert.equal(stagedPatchDefinitions?.length, 2);
   const completeBundleStages = macDeployScript.match(
-    /\/usr\/bin\/ditto \{q\(target_app\)\} \{q\(stage_app_path\)\}/g
+    /\/bin\/cp -cR \{q\(target_app\)\} \{q\(stage_app_path\)\}/g
   );
   assert.equal(completeBundleStages?.length, 2);
   const stagedPatchBodies = macDeployScript.match(
@@ -297,7 +371,7 @@ test('runtime-only rollout can recover a loaded but unhealthy canonical supervis
     assert.match(recovery, /supervisor_available\(vm_name, remote_port, wait_seconds=120\)/);
   }
   const canonicalBundleInstalls = macDeployScript.match(
-    /mv \{q\(target_app\)\} \{q\(backup_app\)\}[\s\S]*?\/usr\/bin\/ditto \{q\(stage_app\)\} \{q\(target_app\)\}/g
+    /renameatx_np\([\s\S]*?os\.fsencode\(stage_app\)[\s\S]*?os\.fsencode\(target_app\)[\s\S]*?RENAME_SWAP[\s\S]*?os\.replace\(stage_app, backup_app\)/g
   );
   assert.equal(canonicalBundleInstalls?.length, 2);
   const postStageRecoveryChecks = macDeployScript.match(
@@ -377,16 +451,28 @@ test('uncertain canonical promotion verifies restarted supervisor before rollbac
   }
 });
 
-test('managed promotion installs canonical once and promotes that installed path', () => {
-  const canonicalPromotions = macDeployScript.match(
-    /else:\n\s+# API\/UI-only deltas[\s\S]*?install_staged_app_for_supervised_promotion\([\s\S]*?restart_supervisor\(vm_name, supervisor_port\)[\s\S]*?result = promote_supervised_generation\(\s*vm_name,\s*target_app,/g
+test('unchanged supervisor promotes the isolated stage without restarting the stable listener', () => {
+  const zeroDowntimePromotions = macDeployScript.match(
+    /promotion_app_path = stage_app[\s\S]*?if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:[\s\S]*?promotion_app_path = target_app[\s\S]*?else:[\s\S]*?promoting the isolated stage without restart[\s\S]*?result = promote_supervised_generation\(\s*vm_name,\s*promotion_app_path,/g
   );
-  assert.equal(canonicalPromotions?.length, 2);
-  for (const promotion of canonicalPromotions) {
-    assert.doesNotMatch(
-      promotion,
-      /result = promote_supervised_generation\(\s*vm_name,\s*stage_app,/
-    );
+  assert.equal(zeroDowntimePromotions?.length, 2);
+  for (const promotion of zeroDowntimePromotions) {
+    const unchangedBranch = promotion.slice(promotion.lastIndexOf('else:'));
+    assert.doesNotMatch(unchangedBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
+    assert.doesNotMatch(unchangedBranch, /install_staged_app_for_supervised_promotion/);
+  }
+});
+
+test('canonical promotion never restarts an unchanged session-owning supervisor', () => {
+  assert.doesNotMatch(macDeployScript, /relaunching from the canonical app/);
+  const postPromotionSections = macDeployScript.match(
+    /result = promote_supervised_generation\([\s\S]*?supervised_promote_attempted = False/g
+  );
+  assert.equal(postPromotionSections?.length, 2);
+  for (const section of postPromotionSections) {
+    const unchangedBranch = section.slice(section.lastIndexOf('else:'));
+    assert.match(unchangedBranch, /supervisor build is unchanged; preserving the current supervisor process/);
+    assert.doesNotMatch(unchangedBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
   }
 });
 
@@ -404,6 +490,14 @@ test('supervisor updates are keyed independently from UI and API build fingerpri
     deployScript,
     /node scripts\/write-build-info\.js[\s\S]*prepareManagedMacFastPayload/
   );
+});
+
+test('managed build identity fingerprints the complete packaged API and Electron runtime', () => {
+  assert.match(buildInfoScript, /const trackedRuntimeRoots = \['api', 'electron'\]/);
+  assert.match(buildInfoScript, /const collectRuntimeBuildFiles = \(\) =>/);
+  assert.match(buildInfoScript, /entry\.isDirectory\(\)/);
+  assert.match(buildInfoScript, /const runtimeFiles = collectRuntimeBuildFiles\(\)/);
+  assert.doesNotMatch(buildInfoScript, /const trackedRuntimeFiles = \[/);
 });
 
 test('replacement supervisor restores the publisher from the active immutable generation', () => {

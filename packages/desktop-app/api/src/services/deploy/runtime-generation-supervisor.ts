@@ -19,6 +19,12 @@ import { getDesktopBuildInfo } from '../../build-info';
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 
+type RuntimeDrainStatus = {
+  activeProviderInvocations: number;
+  activeProviderSessionIds?: string[];
+  activeSessionIds?: string[];
+};
+
 type RuntimeGeneration = {
   id: string;
   appPath: string;
@@ -80,8 +86,11 @@ const isDesktopCaptureRequest = (req: http.IncomingMessage): boolean => {
   );
 };
 
-const requiresLocalSdkAuthorization = (pathname: string): boolean =>
-  pathname.startsWith('/agents/') || pathname.startsWith('/tools/') || pathname.startsWith('/system/');
+export const requiresLocalSdkAuthorization = (pathname: string): boolean =>
+  pathname.startsWith('/agents/') ||
+  pathname.startsWith('/tools/') ||
+  pathname.startsWith('/system/') ||
+  pathname.startsWith('/user/');
 
 const readLocalSdkAuthorizationToken = (): string | null => {
   try {
@@ -186,6 +195,7 @@ const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
 const PUBLIC_CANARY_VERIFY_TIMEOUT_MS = 120_000;
 const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
 const GENERATION_SWAP_GRACE_MS = 15_000;
+const UNREADABLE_DRAIN_STATUS_TTL_MS = 30 * 60_000;
 const STALE_STARTING_GENERATION_REAP_MS = 2 * 60_000;
 const ORPHAN_GENERATION_PROFILE_MIN_AGE_MS = 30 * 60_000;
 const ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT = 64;
@@ -930,6 +940,9 @@ const runProcess = async (
     });
   });
 
+const ORPHAN_GENERATION_PROFILE_REAP_INTERVAL_MS = 15 * 60 * 1000;
+let lastOrphanGenerationProfileReapAt = 0;
+
 const removePathRecursive = async (targetPath: string): Promise<void> => {
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -966,10 +979,15 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
   const cpPath = fs.existsSync('/bin/cp') ? '/bin/cp' : 'cp';
   try {
     if (process.platform === 'darwin') {
-      // `ditto` is bundle-aware and preserves framework symlinks and nested bundle
-      // metadata. APFS clone copies have intermittently produced launchable-looking
-      // Electron bundles with missing framework links during canonical promotion.
-      await runProcess('/usr/bin/ditto', [sourcePath, tempPath], { timeoutMs: 300_000 });
+      // APFS clone-copy keeps generation staging fast without relying on unsupported
+      // `ditto` flags. Fall back to ordinary bundle-aware ditto when clone-copy is
+      // unavailable (for example, across filesystems).
+      try {
+        await runProcess(cpPath, ['-cR', sourcePath, tempPath], { timeoutMs: 300_000 });
+      } catch {
+        await removePathRecursive(tempPath).catch(() => undefined);
+        await runProcess('/usr/bin/ditto', [sourcePath, tempPath], { timeoutMs: 300_000 });
+      }
     } else {
       await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
     }
@@ -1321,18 +1339,6 @@ export const resolvePersistentPublisherRelease = (
   const fingerprint = buildInfo?.publisherFingerprint?.trim();
   return fingerprint ? { appPath, fingerprint } : null;
 };
-
-export const scopePersistentPublisherReleaseToGeneration = (
-  release: { appPath: string; fingerprint: string },
-  generationId: string
-): { appPath: string; fingerprint: string } => ({
-  ...release,
-  // The canonical app path is atomically replaced during managed rollout. A
-  // source-only fingerprint can already match a locally built candidate while
-  // the live publisher still has the previous bundle in memory. Generation
-  // scope guarantees that each promotion overlaps and replaces that process.
-  fingerprint: `${release.fingerprint}:${generationId}`,
-});
 
 type CloudflareTunnelSupervisorState = {
   pid: number | null;
@@ -1707,7 +1713,6 @@ export class RuntimeGenerationSupervisor {
           return;
         }
         const normalized = this.normalizeLoadedGenerationState();
-        this.clearLegacyRoutingPinsOnLoad();
         if (normalized) {
           this.persistState();
         }
@@ -1752,8 +1757,6 @@ export class RuntimeGenerationSupervisor {
         return;
       }
       this.normalizeLoadedGenerationState();
-      this.clearLegacyRoutingPinsOnLoad();
-
       // Migrate legacy plaintext file into unified storage (same path used by remote-session-service
       // and E2E remote-access middleware flows). Unlink the ad-hoc runtime-generations.json so disk
       // no longer contains separate plaintext supervisor state.
@@ -1827,18 +1830,6 @@ export class RuntimeGenerationSupervisor {
     const beforePruneCount = Object.keys(this.state.generations).length;
     this.pruneTerminalGenerations();
     return changed || Object.keys(this.state.generations).length !== beforePruneCount;
-  }
-
-  private clearLegacyRoutingPinsOnLoad(): void {
-    const clearedPinsOnLoad = Object.keys(this.state.sessionPins).length;
-    if (clearedPinsOnLoad === 0) {
-      return;
-    }
-    this.state.sessionPins = {};
-    console.log(
-      `[DeploySupervisor] Cleared ${clearedPinsOnLoad} legacy routing pin(s) on load. Runtime sessions are portable across generations.`
-    );
-    this.persistState();
   }
 
   private persistState(): void {
@@ -2913,7 +2904,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       previous.status = 'draining';
       previous.drainingSince = now();
       previous.requiresReplacementWebRtcPeer = false;
-      this.clearRoutingPinsForGeneration(previous.id);
     }
     next.status = 'ready';
     next.promotedAt = now();
@@ -3770,6 +3760,35 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
     }
 
+    // Native provider ownership stays with the generation that launched the process. A
+    // supervisor handoff may occur after promotion, so persisted pins alone are insufficient:
+    // rediscover ownership from each draining generation's loopback-only drain status and cache
+    // the resulting routing hints. Authentication remains enforced by the selected generation.
+    const routeIds = extractRuntimeRouteIds(req);
+    if (routeIds.length > 0) {
+      const drainingGenerations = Object.values(this.state.generations)
+        .filter(generation => generation.status === 'draining' && this.isGenerationRoutable(generation))
+        .sort((a, b) => (b.drainingSince ?? 0) - (a.drainingSince ?? 0));
+      for (const generation of drainingGenerations) {
+        const drainStatus = await this.getDrainStatus(generation, ROUTING_HEALTH_TIMEOUT_MS).catch(
+          () => null
+        );
+        const ownedSessionIds = new Set([
+          ...(drainStatus?.activeProviderSessionIds ?? []),
+          ...(drainStatus?.activeSessionIds ?? []),
+        ]);
+        const matchedId = routeIds.find(routeId => ownedSessionIds.has(routeId));
+        if (!matchedId) {
+          continue;
+        }
+        for (const key of buildRoutingPinKeysForId(matchedId)) {
+          this.state.sessionPins[key] = generation.id;
+        }
+        this.persistState();
+        return generation;
+      }
+    }
+
     const active = this.getActiveGeneration();
     if (active && this.isGenerationRoutable(active)) {
       if (isDesktopCaptureRequest(req)) {
@@ -3946,7 +3965,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         now() + PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS
       );
       try {
-        const allowActiveWebRtcPromotion = body.allowActiveWebRtcPromotion === true;
         const generationId =
           typeof body.generationId === 'string' && body.generationId.trim()
             ? body.generationId.trim()
@@ -3992,17 +4010,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           // stage as another Electron runtime adds a second macOS TCC identity, another full app
           // copy, and recovery fan-out under pressure. Install it once and gate the replacement
           // from the canonical executable instead.
-          if (
-            allowActiveWebRtcPromotion &&
-            this.options.persistentPublisherLifecycle?.suspend &&
-            this.options.persistentPublisherLifecycle.getStatus()?.alive === true
-          ) {
-            console.warn(
-              `[DeploySupervisor] Explicit active-work promotion requested; releasing the current desktop publisher before validating ${generationId}.`
-            );
-            await this.options.persistentPublisherLifecycle.suspend();
-            persistentPublisherSuspended = true;
-          }
           await preparedGenerationApp.commit();
           generation = await this.spawnGeneration({
             id: generationId,
@@ -4063,9 +4070,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         }
         const publisherRelease = resolvePersistentPublisherRelease(generation.appPath);
         if (publisherRelease && this.options.persistentPublisherLifecycle) {
-          await this.options.persistentPublisherLifecycle.reconcile(
-            scopePersistentPublisherReleaseToGeneration(publisherRelease, generation.id)
-          );
+          await this.options.persistentPublisherLifecycle.reconcile(publisherRelease);
           persistentPublisherSuspended = false;
         } else if (persistentPublisherSuspended) {
           await this.options.persistentPublisherLifecycle?.resume?.();
@@ -4316,7 +4321,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     upstream.on('response', () => {
       responded = true;
     });
-    if (!isLongLivedRemoteProxyRequest(req.url || '')) {
+    // Authenticated localhost SDK tool calls may legitimately remain open while a provider
+    // session starts, waits for approval, or completes a long-running tool. The SDK caller owns
+    // that operation timeout. Cutting the supervisor socket off after 30 seconds makes healthy
+    // task launches appear to fail and causes callers to retry them.
+    if (
+      !requiresLocalSdkAuthorization(url.pathname) &&
+      !isLongLivedRemoteProxyRequest(req.url || '')
+    ) {
       upstream.setTimeout(PROXY_REQUEST_TIMEOUT_MS, () => {
         proxyTimedOut = true;
         upstream.destroy(new Error('generation proxy timed out'));
@@ -4410,6 +4422,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async reapOrphanGenerationProfiles(): Promise<number> {
+    const currentTime = now();
+    if (
+      lastOrphanGenerationProfileReapAt > 0 &&
+      currentTime - lastOrphanGenerationProfileReapAt <
+        ORPHAN_GENERATION_PROFILE_REAP_INTERVAL_MS
+    ) {
+      return 0;
+    }
+    lastOrphanGenerationProfileReapAt = currentTime;
+
     const profileRoot = path.join(
       PathManager.getUserDataPath(),
       'deploy',
@@ -4431,7 +4453,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         .filter(generation => generation.status !== 'stopped' && generation.status !== 'failed')
         .map(generation => generation.id)
     );
-    const cutoff = now() - ORPHAN_GENERATION_PROFILE_MIN_AGE_MS;
+    const cutoff = currentTime - ORPHAN_GENERATION_PROFILE_MIN_AGE_MS;
     let removed = 0;
     for (const entry of entries) {
       if (
@@ -4508,14 +4530,26 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return this.reapPromise;
   }
 
+  private async getDrainStatus(
+    generation: RuntimeGeneration,
+    timeoutMs = HEALTH_TIMEOUT_MS
+  ): Promise<RuntimeDrainStatus | null> {
+    return fetchJson<RuntimeDrainStatus>(
+      `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/drain-status`,
+      timeoutMs
+    );
+  }
+
   private async reapDrainedGenerationsOnce(force = false): Promise<void> {
     const activeId = this.state.activeGenerationId;
+    let shouldRetryDrain = false;
     await this.reapUntrackedAglitAppRoots('generation-reap');
     await this.reapOrphanGenerationProfiles();
 
-    // Promotion is an atomic pointer swap at the stable supervisor listener. Existing proxy
-    // requests get one fixed grace window; neither route pins nor drain telemetry may retain the
-    // old Electron generation after that window.
+    // Promotion is an atomic pointer swap at the stable supervisor listener. After the short
+    // request grace, retire a generation only when its runtime confirms that no provider
+    // invocation is still executing. An unreadable status is unknown, not idle, so preserve it
+    // for a bounded safety window and retry instead of killing Codex work during a deploy.
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) {
         continue;
@@ -4543,6 +4577,25 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (!force && !alreadyTerminal && !graceElapsed) {
         continue;
       }
+      if (!force && isDraining && !alreadyTerminal) {
+        const drainStatus = await this.getDrainStatus(generation).catch(() => null);
+        if ((drainStatus?.activeProviderInvocations ?? 0) > 0) {
+          shouldRetryDrain = true;
+          console.log(
+            `[DeploySupervisor] Preserving draining generation ${generation.id}; ` +
+              `${drainStatus?.activeProviderInvocations} provider invocation(s) are still active.`
+          );
+          continue;
+        }
+        if (!drainStatus && now() - retiredAt < UNREADABLE_DRAIN_STATUS_TTL_MS) {
+          shouldRetryDrain = true;
+          console.warn(
+            `[DeploySupervisor] Drain status is unreadable for ${generation.id}; ` +
+              'preserving the generation because unknown provider state is not idle.'
+          );
+          continue;
+        }
+      }
       await terminateCloudflaredDescendants(child?.pid || generation.pid);
       await terminateProcessTree(child?.pid || generation.pid);
       this.children.delete(generation.id);
@@ -4555,10 +4608,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         }
       }
       console.log(
-        `[DeploySupervisor] Stopped retired generation ${generation.id} after fixed ${GENERATION_SWAP_GRACE_MS}ms swap grace.`
+        `[DeploySupervisor] Stopped retired generation ${generation.id} after its swap grace and provider drain.`
       );
     }
     this.persistState();
+    if (shouldRetryDrain) {
+      setTimeout(() => {
+        void this.reapDrainedGenerations();
+      }, GENERATION_SWAP_GRACE_MS).unref?.();
+    }
   }
 }
 
