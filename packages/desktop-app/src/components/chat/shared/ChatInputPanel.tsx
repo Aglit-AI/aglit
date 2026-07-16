@@ -14,7 +14,7 @@ import {
 import { flushSync } from 'react-dom';
 
 import type { Provider, SessionTodoItem } from '@aglit-ai/types';
-import { ListChecks, Loader2, Plus, Send } from 'lucide-react';
+import { ListChecks, Loader2, Send } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -37,6 +37,7 @@ import {
   getFilesFromFileList,
   resolveAttachmentPreview,
 } from './chatInputAttachmentUtils';
+import { resolveChatInputPrimaryActionMode } from './chatInputPrimaryAction';
 
 type MobileChatLaunchIntentPayload = {
   type?: unknown;
@@ -430,6 +431,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const hasAttachment = pendingAttachments.length > 0;
   const shouldShowSpeakAction =
     !hasContent && !hasAttachment && !onAbort && !activeSessionCanShowRunControls;
+  const primaryActionMode = resolveChatInputPrimaryActionMode({
+    hasAbortAction: Boolean(onAbort),
+    canEnqueueMessage: shouldShowEnqueueButton,
+    showSpeakAction: shouldShowSpeakAction,
+  });
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
   const actionButtonSizeClass = isInlineLayout
     ? 'h-[34px] w-[34px] min-h-[34px] min-w-[34px] shrink-0 overflow-visible'
@@ -726,25 +732,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           </div>
           {/* Right buttons */}
           <div className="chat-input-mobile-actions flex items-center gap-1">
-            {/* + button to enqueue message during active session */}
-            {shouldShowEnqueueButton && (
-              <button
-                onClick={() => {
-                  analyticsService.trackEvent('chat_enqueue_button_clicked', {
-                    session_id: sessionId,
-                    message_length: trimmedMessage.length,
-                  });
-                  void enqueuePendingMessage?.();
-                }}
-                disabled={todo?.queueDisabled}
-                className={`aglit-accent-icon-button inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-all`}
-                type="button"
-                aria-label={t('chat.addToQueue')}
-                title={t('chat.addMessageToQueue')}
-              >
-                <Plus size={actionIconSize} />
-              </button>
-            )}
             {/* Todo list button (always visible) */}
             {todo?.onQueueClick && (
               <button
@@ -773,13 +760,13 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               </button>
             )}
             {/* Stop button or Send button */}
-            {onAbort ? (
+            {primaryActionMode === 'stop' ? (
               <button
                 onClick={() => {
                   analyticsService.trackEvent('chat_stop_button_clicked', {
                     session_id: sessionId,
                   });
-                  onAbort();
+                  onAbort?.();
                 }}
                 className={`inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all`}
                 type="button"
@@ -791,7 +778,24 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               </button>
             ) : (
               <>
-                {shouldShowSpeakAction ? (
+                {primaryActionMode === 'enqueue' ? (
+                  <button
+                    onClick={() => {
+                      analyticsService.trackEvent('chat_enqueue_button_clicked', {
+                        session_id: sessionId,
+                        message_length: trimmedMessage.length,
+                      });
+                      void enqueuePendingMessage?.();
+                    }}
+                    disabled={todo?.queueDisabled}
+                    className={`aglit-accent-primary-button inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60`}
+                    type="button"
+                    aria-label={t('chat.sendFollowUp')}
+                    title={t('chat.addMessageToQueue')}
+                  >
+                    <Send className="shrink-0" size={actionIconSize} />
+                  </button>
+                ) : primaryActionMode === 'speak' ? (
                   <VoiceWaveButton
                     onClick={handlePrimaryActionClick}
                     disabled={false}
