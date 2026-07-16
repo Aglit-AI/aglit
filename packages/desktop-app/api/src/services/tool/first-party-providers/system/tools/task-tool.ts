@@ -1568,7 +1568,9 @@ export class TaskTool extends BaseTool {
     }
 
     const continuedTask =
-      decision === 'continued' && top ? await this.resolveAccessibleTask(top.taskId, args) : null;
+      decision === 'continued' && top && sendFollowUp
+        ? await this.resolveAccessibleTask(top.taskId, args)
+        : null;
     const continuationProviderSettings = continuedTask
       ? getTaskContinuationProviderSettings(continuedTask)
       : {};
