@@ -1358,6 +1358,41 @@ export class AgentManagementService {
     }
   }
 
+  private resolveNotificationSessionOwner(sessionId: string): {
+    agentId?: string;
+    agentName?: string;
+  } {
+    try {
+      const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+      const readObject = (fileName: string): Record<string, unknown> => {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(path.join(sessionPath, fileName), 'utf-8'));
+          return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : {};
+        } catch {
+          return {};
+        }
+      };
+      const sessionConfig = readObject('session-config.json');
+      const agentSnapshot = readObject('agent.json');
+      return {
+        agentId:
+          normalizeOptionalString(sessionConfig.agentId) ??
+          normalizeOptionalString(agentSnapshot.agentId) ??
+          normalizeOptionalString(agentSnapshot.id) ??
+          undefined,
+        agentName:
+          normalizeOptionalString(sessionConfig.agentName) ??
+          normalizeOptionalString(agentSnapshot.agentName) ??
+          normalizeOptionalString(agentSnapshot.name) ??
+          undefined,
+      };
+    } catch {
+      return {};
+    }
+  }
+
   private formatApprovalNotificationToolArgs(
     resolvedToolId: string,
     args: Record<string, unknown>
@@ -9748,7 +9783,9 @@ export class AgentManagementService {
 
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
-      const notificationAgentId = taskContext.assignedAgentId || agentId;
+      const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
+      const notificationAgentId =
+        taskContext.assignedAgentId || sessionOwner.agentId || agentId;
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
         notificationAgentId,
         sessionId
@@ -9759,7 +9796,6 @@ export class AgentManagementService {
         );
         return;
       }
-      const taskContext = await this.resolveNotificationTaskContext(sessionId);
       if (taskContext.taskId) {
         // A task completion notification is the persisted respond_to_user handoff itself.
         // Never manufacture one from task metadata: the final response and its validated
@@ -9844,11 +9880,10 @@ export class AgentManagementService {
     sessionId: string,
     todoContent: string,
     completionSummary: string,
-    proofLabel?: string,
     imageUrl?: string
   ): Promise<void> {
     console.log(
-      `🔔 [AgentManagementService] sendTodoCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasProof=${!!proofLabel}, hasImageUrl=${!!imageUrl}`
+      `🔔 [AgentManagementService] sendTodoCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasImageUrl=${!!imageUrl}`
     );
 
     if (!this.pushNotificationService) {
@@ -9865,8 +9900,18 @@ export class AgentManagementService {
     }
 
     try {
+      const taskContext = await this.resolveNotificationTaskContext(sessionId);
+      const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
+      const notificationAgentId =
+        taskContext.assignedAgentId || sessionOwner.agentId || agentId;
+      if (!taskContext.taskTicketId || !taskContext.taskName) {
+        console.warn(
+          `⚠️ [AgentManagementService] Skipping todo completion notification without owning task identity: ${sessionId}`
+        );
+        return;
+      }
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
-        agentId,
+        notificationAgentId,
         sessionId
       );
       if (notificationRecipientEmails.length === 0) {
@@ -9879,15 +9924,18 @@ export class AgentManagementService {
         notificationAgentId === agentId
           ? null
           : await this.getAgent(notificationAgentId).catch(() => null);
+      const notificationAgentName =
+        (sessionOwner.agentId === notificationAgentId ? sessionOwner.agentName : undefined) ||
+        notificationAgent?.name ||
+        (notificationAgentId === agentId ? agentName : notificationAgentId);
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
         notificationAgentId,
         sessionId,
         {
-          agentName: notificationAgent?.name || agentName,
+          agentName: notificationAgentName,
           todoContent,
           completionSummary,
-          proofLabel,
           imageUrl,
           taskTicketId: taskContext.taskTicketId,
           taskName: taskContext.taskName,

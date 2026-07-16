@@ -498,7 +498,6 @@ export class SystemToolsProvider {
           sessionId,
           todoContent,
           completionSummary,
-          undefined,
           imageUrl
         );
       },
