@@ -17,9 +17,10 @@ describe('TerminalTypeResponse mobile preview layout', () => {
     expect(source).toContain('bg-slate-950 text-slate-100');
   });
 
-  it('uses a black status label while keeping terminal content readable', () => {
-    expect(source).toContain('overflow-hidden text-black');
-    expect(source).toContain("commandSuccess ? 'text-black' : 'text-rose-700'");
+  it('uses the shared semantic header while keeping terminal content readable', () => {
+    expect(source).toContain('overflow-hidden text-foreground');
+    expect(source).toContain('<ToolPreviewHeader');
+    expect(source).toContain("tone={commandSuccess ? 'success' : 'error'}");
     expect(source).toContain('bg-slate-950 text-slate-100');
     expect(source).toContain('renderOutputPreview && hasOutput');
   });

@@ -1,6 +1,7 @@
 import { memo, useState } from 'react';
 
 import { SecureImage } from '../../shared/SecureMedia';
+import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
 
 interface ScreenshotPreviewProps {
   screenshotUrl?: string;
@@ -16,15 +17,12 @@ export const ScreenshotPreview = memo(
     const [imageError, setImageError] = useState(false);
 
     return (
-      <div className="space-y-3 text-black">
-        <div className="flex items-center gap-2 text-black">
-          {icon}
-          <span className="font-medium">{title}</span>
-        </div>
-        {reason && <div className="text-[10px] text-black/55 italic">{reason}</div>}
-        {description && <div className="text-sm text-black/70">{description}</div>}
+      <div className="space-y-2 text-foreground">
+        <ToolPreviewHeader icon={icon} title={title} />
+        {reason && <div className="text-[10px] text-muted-foreground italic">{reason}</div>}
+        {description && <div className="text-xs text-muted-foreground">{description}</div>}
         {screenshotUrl && !imageError && (
-          <div className="overflow-hidden rounded-lg border border-black/10 bg-white">
+          <div className="overflow-hidden rounded-lg border border-border bg-background">
             <SecureImage
               src={screenshotUrl}
               alt={title}

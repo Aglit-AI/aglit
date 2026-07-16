@@ -6,6 +6,7 @@ import { P1TerminalTypeOutput } from '@aglit-ai/types';
 import { CheckCircle2, XCircle } from 'lucide-react';
 
 import { CodePreview } from '../../../live-stream/CodePreview';
+import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput, normalizeTerminalOutput } from '../../shared';
 
 interface TerminalTypeResponseProps extends ToolResponseProps {
@@ -45,17 +46,16 @@ export const TerminalTypeResponse = memo(
     const commandSuccess = !isError && (exitCode === undefined || exitCode === 0);
 
     return (
-      <div className="min-w-0 max-w-full space-y-1 overflow-hidden text-black">
-        <div
-          className={`flex items-center gap-1.5 ${commandSuccess ? 'text-black' : 'text-rose-700'}`}
-        >
-          {commandSuccess ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
-          <span className="font-medium text-[11px]">
-            {commandSuccess
+      <div className="min-w-0 max-w-full space-y-1 overflow-hidden text-foreground">
+        <ToolPreviewHeader
+          icon={commandSuccess ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+          title={
+            commandSuccess
               ? t('toolResponse.commandExecuted')
-              : t('toolResponse.commandFailed', { exitCode: exitCode ?? '?' })}
-          </span>
-        </div>
+              : t('toolResponse.commandFailed', { exitCode: exitCode ?? '?' })
+          }
+          tone={commandSuccess ? 'success' : 'error'}
+        />
         {normalizedCommand && (
           <CodePreview
             value={`$ ${normalizedCommand}`}

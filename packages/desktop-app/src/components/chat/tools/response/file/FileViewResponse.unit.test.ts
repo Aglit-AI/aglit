@@ -36,4 +36,17 @@ describe('FileViewResponse', () => {
 
     expect(markup).toContain('const viewedContent = true;');
   });
+
+  it('renders an asset preview from the canonical path argument', () => {
+    const markup = renderToStaticMarkup(
+      createElement(FileViewResponse, {
+        args: { action: 'view', path: '/tmp/example.png' },
+        result: { success: true },
+        sessionId: 'session-123',
+      })
+    );
+
+    expect(markup).toContain('<img');
+    expect(markup).toContain('/assets/example.ts');
+  });
 });

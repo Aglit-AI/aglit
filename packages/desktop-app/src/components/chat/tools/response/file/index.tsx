@@ -50,99 +50,105 @@ function extractContentText(content: unknown): string | null {
 }
 
 // p1_file_view
-export const FileViewResponse = memo(({ args, isError, result, _meta, sessionId }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const output = extractTypedOutput<{
-    success?: boolean;
-    filePath?: string;
-    content?: string;
-    totalLines?: number;
-    isTruncated?: boolean;
-    mimeType?: string;
-    isError?: boolean;
-    _meta?: Record<string, unknown>;
-    contentItems?: unknown[];
-  }>(result, _meta);
-  const meta = output?._meta;
-  const metaFilePath =
-    meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
-  const contentItems = output?.contentItems ?? output?.content;
-  const contentText = extractContentText(contentItems);
-  const directResultText =
-    typeof result === 'string' && result.trim().length > 0 ? result : null;
-  const filePath = output?.filePath || metaFilePath || argsPath;
-  const displayFilePath = redactSessionPathForDisplay(filePath);
-  const structuredContent =
-    typeof output?.content === 'string' && output.content.trim().length > 0
-      ? output.content
+export const FileViewResponse = memo(
+  ({ args, isError, result, _meta, sessionId }: ToolResponseProps) => {
+    const { t } = useTypedTranslation();
+    const argsPath =
+      typeof args.path === 'string'
+        ? args.path
+        : typeof args.file_path === 'string'
+          ? args.file_path
+          : undefined;
+    const output = extractTypedOutput<{
+      success?: boolean;
+      filePath?: string;
+      content?: string;
+      totalLines?: number;
+      isTruncated?: boolean;
+      mimeType?: string;
+      isError?: boolean;
+      _meta?: Record<string, unknown>;
+      contentItems?: unknown[];
+    }>(result, _meta);
+    const meta = output?._meta;
+    const metaFilePath =
+      meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
+    const contentItems = output?.contentItems ?? output?.content;
+    const contentText = extractContentText(contentItems);
+    const directResultText = typeof result === 'string' && result.trim().length > 0 ? result : null;
+    const filePath = output?.filePath || metaFilePath || argsPath;
+    const displayFilePath = redactSessionPathForDisplay(filePath);
+    const structuredContent =
+      typeof output?.content === 'string' && output.content.trim().length > 0
+        ? output.content
+        : null;
+    const content = structuredContent ?? contentText ?? directResultText;
+    const totalLines = output?.totalLines;
+    const isTruncated = output?.isTruncated;
+    const mimeType = output?.mimeType;
+    const hasError = output?.success === false || output?.isError === true || isError;
+    const lowerPath = typeof filePath === 'string' ? filePath.toLowerCase() : '';
+    const show3dPreview =
+      Boolean(filePath) &&
+      (lowerPath.endsWith('.glb') ||
+        lowerPath.endsWith('.gltf') ||
+        lowerPath.endsWith('.stl') ||
+        lowerPath.endsWith('.fbx') ||
+        (typeof mimeType === 'string' &&
+          (mimeType.toLowerCase().includes('gltf') ||
+            mimeType.toLowerCase().includes('stl') ||
+            mimeType.toLowerCase().includes('fbx'))));
+    const sourceUrl = filePath
+      ? resolveSessionAssetSrc(
+          [filePath],
+          sessionId ? { hostFileContext: { sessionId } } : undefined
+        )
       : null;
-  const content = structuredContent ?? contentText ?? directResultText;
-  const totalLines = output?.totalLines;
-  const isTruncated = output?.isTruncated;
-  const mimeType = output?.mimeType;
-  const hasError = output?.success === false || output?.isError === true || isError;
-  const lowerPath = typeof filePath === 'string' ? filePath.toLowerCase() : '';
-  const show3dPreview =
-    Boolean(filePath) &&
-    (lowerPath.endsWith('.glb') ||
-      lowerPath.endsWith('.gltf') ||
-      lowerPath.endsWith('.stl') ||
-      lowerPath.endsWith('.fbx') ||
-      (typeof mimeType === 'string' &&
-        (mimeType.toLowerCase().includes('gltf') ||
-          mimeType.toLowerCase().includes('stl') ||
-          mimeType.toLowerCase().includes('fbx'))));
-  const sourceUrl = filePath
-    ? resolveSessionAssetSrc(
-        [filePath],
-        sessionId ? { hostFileContext: { sessionId } } : undefined
-      )
-    : null;
-  const sourcePreviewKind = sourceUrl ? inferPreviewKind(filePath, mimeType) : 'unknown';
-  const hasSourcePreview =
-    Boolean(sourceUrl) && sourcePreviewKind !== 'unknown' && sourcePreviewKind !== 'model3d';
-  const hasInlineTextPreview = Boolean(content && !show3dPreview);
-  const hasRenderablePreview =
-    hasError || show3dPreview || hasSourcePreview || hasInlineTextPreview;
+    const sourcePreviewKind = sourceUrl ? inferPreviewKind(filePath, mimeType) : 'unknown';
+    const hasSourcePreview =
+      Boolean(sourceUrl) && sourcePreviewKind !== 'unknown' && sourcePreviewKind !== 'model3d';
+    const hasInlineTextPreview = Boolean(content && !show3dPreview);
+    const hasRenderablePreview =
+      hasError || show3dPreview || hasSourcePreview || hasInlineTextPreview;
 
-  if (!hasRenderablePreview) {
-    return null;
+    if (!hasRenderablePreview) {
+      return null;
+    }
+
+    return (
+      <div className="space-y-2 rounded-lg border border-black/10 bg-white/55 p-2 text-black">
+        <div className="flex items-center gap-1.5 text-black">
+          {hasError ? <XCircle size={12} /> : <Eye size={12} />}
+          <span className="font-medium text-xs">
+            {displayFilePath
+              ? t('toolResponse.fileViewPath', { path: formatPath(displayFilePath) })
+              : t('toolResponse.fileView')}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2 text-[10px] text-black/60">
+          {typeof totalLines === 'number' ? <span>{totalLines} lines</span> : null}
+          {isTruncated ? <span>truncated</span> : null}
+          {mimeType ? <span>{mimeType}</span> : null}
+        </div>
+        {content && !show3dPreview ? (
+          <pre className="max-h-[160px] overflow-x-auto rounded-lg border border-black/10 bg-white/55 px-3 py-2 font-mono text-[10px] text-black">
+            {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
+          </pre>
+        ) : sourceUrl && hasSourcePreview && !show3dPreview ? (
+          <FilePreviewSurface
+            filePath={filePath}
+            sourceUrl={sourceUrl}
+            mimeType={mimeType}
+            maxHeightClassName="max-h-[240px]"
+          />
+        ) : null}
+        {show3dPreview && filePath && (
+          <Model3DPreview filePath={filePath} mimeType={mimeType} height={280} />
+        )}
+      </div>
+    );
   }
-
-  return (
-    <div className="space-y-2 rounded-lg border border-black/10 bg-white/55 p-2 text-black">
-      <div className="flex items-center gap-1.5 text-black">
-        {hasError ? <XCircle size={12} /> : <Eye size={12} />}
-        <span className="font-medium text-xs">
-          {displayFilePath
-            ? t('toolResponse.fileViewPath', { path: formatPath(displayFilePath) })
-            : t('toolResponse.fileView')}
-        </span>
-      </div>
-      <div className="flex flex-wrap gap-2 text-[10px] text-black/60">
-        {typeof totalLines === 'number' ? <span>{totalLines} lines</span> : null}
-        {isTruncated ? <span>truncated</span> : null}
-        {mimeType ? <span>{mimeType}</span> : null}
-      </div>
-      {content && !show3dPreview ? (
-        <pre className="max-h-[160px] overflow-x-auto rounded-lg border border-black/10 bg-white/55 px-3 py-2 font-mono text-[10px] text-black">
-          {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
-        </pre>
-      ) : sourceUrl && hasSourcePreview && !show3dPreview ? (
-        <FilePreviewSurface
-          filePath={filePath}
-          sourceUrl={sourceUrl}
-          mimeType={mimeType}
-          maxHeightClassName="max-h-[240px]"
-        />
-      ) : null}
-      {show3dPreview && filePath && (
-        <Model3DPreview filePath={filePath} mimeType={mimeType} height={280} />
-      )}
-    </div>
-  );
-});
+);
 FileViewResponse.displayName = 'FileViewResponse';
 
 // p1_file action="write"
@@ -547,11 +553,7 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
       data-testid="file-search-response-card"
     >
       <div className={`flex items-center gap-1.5 ${success ? 'text-black' : 'text-rose-600'}`}>
-        {hasError ? (
-          <XCircle size={12} />
-        ) : (
-          <File size={12} />
-        )}
+        {hasError ? <XCircle size={12} /> : <File size={12} />}
         <span className="font-medium text-xs">{searchTitle}</span>
       </div>
       {displaySearchPath && (

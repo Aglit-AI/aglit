@@ -8,6 +8,9 @@ import { memo } from 'react';
 import { CheckCircle2, Clock, Loader2, Play, XCircle } from 'lucide-react';
 
 import { SecureImage } from '../../../shared/SecureMedia';
+import { ToolPreviewHeader } from './ToolPreviewHeader';
+
+export { ToolPreviewHeader } from './ToolPreviewHeader';
 
 interface BaseRequestProps {
   icon: React.ReactNode;
@@ -17,19 +20,20 @@ interface BaseRequestProps {
 }
 
 interface RequestHeaderProps {
+  icon?: React.ReactNode;
   title?: string | null;
   reason?: string | null;
 }
 
-export const RequestHeader = memo(({ title, reason }: RequestHeaderProps) => {
+export const RequestHeader = memo(({ icon, title, reason }: RequestHeaderProps) => {
   if (!title && !reason) {
     return null;
   }
 
   return (
     <div className="space-y-0.5">
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
-      {title && <div className="text-[10px] text-slate-400">{title}</div>}
+      {title ? <ToolPreviewHeader icon={icon} title={title} /> : null}
+      {reason && <div className="text-[10px] text-muted-foreground italic">{reason}</div>}
     </div>
   );
 });
@@ -37,9 +41,9 @@ RequestHeader.displayName = 'RequestHeader';
 
 /** Base request preview - simplified request content without redundant glyph chrome */
 export const BaseRequestPreview = memo(
-  ({ icon: _icon, title, reason, children }: BaseRequestProps) => (
+  ({ icon, title, reason, children }: BaseRequestProps) => (
     <div className="space-y-1.5">
-      <RequestHeader title={title} reason={reason} />
+      <RequestHeader icon={icon} title={title} reason={reason} />
       {children}
     </div>
   )
@@ -62,12 +66,11 @@ export const BaseResponsePreview = memo(
 
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
-          {icon ?? defaultIcon}
-          <span className="font-medium text-xs">{title}</span>
-        </div>
+        <ToolPreviewHeader
+          icon={icon ?? defaultIcon}
+          title={title}
+          tone={isError ? 'error' : 'success'}
+        />
         {children}
         {frameUrl && (
           <div className="rounded overflow-hidden border border-slate-700/60">
@@ -152,10 +155,7 @@ interface LoadingResponseProps {
 /** Loading response - shows spinner */
 export const LoadingResponse = memo(({ title, message }: LoadingResponseProps) => (
   <div className="space-y-1.5">
-    <div className="flex items-center gap-1.5 text-blue-300">
-      <Loader2 size={12} className="animate-spin" />
-      <span className="font-medium text-xs">{title}</span>
-    </div>
+    <ToolPreviewHeader icon={<Loader2 size={12} className="animate-spin" />} title={title} tone="info" />
     {message && <div className="text-[10px] text-slate-400">{message}</div>}
   </div>
 ));

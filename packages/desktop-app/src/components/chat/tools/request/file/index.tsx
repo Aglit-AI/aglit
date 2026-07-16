@@ -75,7 +75,12 @@ function resolvePreviewImageUrl(candidates: Array<string | undefined>): string |
 // p1_file_view
 export const FileViewRequest = memo(
   ({ args, result, _meta, agentId, sessionId }: ToolRequestProps) => {
-    const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
+    const filePath =
+      typeof args.path === 'string'
+        ? args.path
+        : typeof args.file_path === 'string'
+          ? args.file_path
+          : undefined;
     const displayFilePath = redactSessionPathForDisplay(filePath);
     const lineRangeStart =
       typeof args.line_range_start === 'number' ? args.line_range_start : undefined;

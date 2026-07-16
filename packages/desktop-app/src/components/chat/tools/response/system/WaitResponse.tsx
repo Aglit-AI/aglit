@@ -2,19 +2,28 @@ import { memo } from 'react';
 
 import { CheckCircle2, Clock } from 'lucide-react';
 
+import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 /** Actual tool output format from wait-tool.ts */
 interface WaitToolOutput {
   actualSeconds?: number;
+  waitedSeconds?: number;
   requestedSeconds?: number;
   effectiveSeconds?: number;
+  isExecuting?: boolean;
+  timedOut?: boolean;
 }
 
 /** Response preview for p1_system_wait - shows how long the agent waited */
 export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const typedResult = extractTypedOutput<WaitToolOutput>(undefined, _meta);
-  const actualSeconds = typeof typedResult?.actualSeconds === 'number' ? typedResult.actualSeconds : null;
+  const actualSeconds =
+    typeof typedResult?.actualSeconds === 'number'
+      ? typedResult.actualSeconds
+      : typeof typedResult?.waitedSeconds === 'number'
+        ? typedResult.waitedSeconds
+        : null;
   const requestedSeconds =
     typeof typedResult?.effectiveSeconds === 'number'
       ? typedResult.effectiveSeconds
@@ -23,9 +32,12 @@ export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
         : typeof args.seconds === 'number'
           ? args.seconds
           : null;
-  const success = !isError && actualSeconds !== null;
+  const stillWaiting = !isError && typedResult?.isExecuting === true;
+  const success = !isError && !stillWaiting && actualSeconds !== null;
   const label = isError
     ? 'Wait did not complete'
+    : stillWaiting
+      ? 'Still waiting'
     : success
       ? `Waited ${actualSeconds.toFixed(1)}s`
       : requestedSeconds !== null
@@ -33,16 +45,11 @@ export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
         : 'Waiting';
 
   return (
-    <div className="flex items-center gap-1.5 text-black">
-      {success ? (
-        <CheckCircle2 size={12} className="text-black" />
-      ) : (
-        <Clock size={12} className="text-black" />
-      )}
-      <span className="font-medium text-[11px] text-black">
-        {label}
-      </span>
-    </div>
+    <ToolPreviewHeader
+      icon={success ? <CheckCircle2 size={12} /> : <Clock size={12} />}
+      title={label}
+      tone={isError ? 'error' : success ? 'success' : 'warning'}
+    />
   );
 });
 WaitResponse.displayName = 'WaitResponse';

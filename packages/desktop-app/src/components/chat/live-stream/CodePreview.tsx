@@ -137,10 +137,15 @@ export const CodePreview = memo(function CodePreview({
   }, [scrollToBottom, value]);
   // Ensure value is a string to prevent hljs errors
   const safeValue = typeof value === 'string' ? value : '';
+  const isPlainTextLanguage =
+    typeof language === 'string' && ['plain', 'text', 'plaintext'].includes(language.toLowerCase());
   const codeLines = useMemo(() => safeValue.split('\n'), [safeValue]);
   const highlighted = useMemo(() => {
     if (!safeValue) {
       return '';
+    }
+    if (isPlainTextLanguage) {
+      return escapeHtml(safeValue);
     }
     try {
       if (resolvedLanguage) {
@@ -150,7 +155,7 @@ export const CodePreview = memo(function CodePreview({
     } catch {
       return hljs.highlightAuto(safeValue).value;
     }
-  }, [safeValue, resolvedLanguage]);
+  }, [isPlainTextLanguage, safeValue, resolvedLanguage]);
 
   const lineHighlightMap = useMemo(() => {
     if (!lineHighlights || lineHighlights.length === 0) {

@@ -26,6 +26,30 @@ describe('WaitResponse', () => {
     expect(markup).toContain('Waited 2.5s');
   });
 
+  it('renders tool-execution wait completion metadata as completed', () => {
+    const markup = renderResponse(
+      <WaitResponse
+        args={{ tool_execution_id: 'tool-1' }}
+        _meta={{ result: { waitedSeconds: 1.25, isExecuting: false } }}
+      />
+    );
+
+    expect(markup).toContain('Waited 1.3s');
+    expect(markup).not.toContain('Still waiting');
+  });
+
+  it('keeps recoverable tool-execution timeouts in a waiting state', () => {
+    const markup = renderResponse(
+      <WaitResponse
+        args={{ tool_execution_id: 'tool-1' }}
+        _meta={{ result: { timedOut: true, isExecuting: true } }}
+      />
+    );
+
+    expect(markup).toContain('Still waiting');
+    expect(markup).not.toContain('Wait did not complete');
+  });
+
   it('shows error state when the response failed', async () => {
     const markup = renderResponse(
       <WaitResponse args={{ seconds: 4 }} isError={true} />

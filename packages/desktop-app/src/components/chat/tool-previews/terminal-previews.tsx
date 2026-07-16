@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import type { LiveStream } from '@aglit-ai/types';
+import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { Camera } from 'lucide-react';
 
 import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
@@ -14,6 +14,7 @@ interface TerminalSnapshotPreviewProps {
   streamLabel?: string | null;
   streamIcon?: string | null;
   streamId?: string | null;
+  frame?: VisualFrame | null;
   streamSessionId?: string | null;
   resolveStreamById?: (streamId: string) => LiveStream | null;
   resolveAssetUrl?: (path: string) => string;
@@ -27,12 +28,14 @@ export const TerminalSnapshotPreview = memo(
     streamLabel,
     streamIcon,
     streamId,
+    frame,
     streamSessionId,
     resolveStreamById,
     resolveAssetUrl,
   }: TerminalSnapshotPreviewProps) => {
     const { t } = useTypedTranslation();
-    const effectiveStreamId = streamId ?? windowId ?? null;
+    const effectiveStreamId =
+      streamId ?? windowId ?? (frame && 'path' in frame ? frame.path : null);
     const metadataFooter =
       commandCount !== undefined ? (
         <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
@@ -53,6 +56,7 @@ export const TerminalSnapshotPreview = memo(
             streamLabel={streamLabel ?? undefined}
             streamIcon={streamIcon ?? undefined}
             streamId={effectiveStreamId}
+            fallbackFrame={frame}
             streamSessionId={streamSessionId ?? undefined}
             terminalSessionId={terminalSessionId ?? windowId ?? undefined}
             resolveStreamById={resolveStreamById}

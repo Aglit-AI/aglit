@@ -306,6 +306,9 @@ const extractScreenshotUrl = (
   if (result && typeof result === 'object') {
     const r = result as Record<string, unknown>;
     const meta = r._meta as Record<string, unknown> | undefined;
+    const firstResultWindow = Array.isArray(r.windows)
+      ? (r.windows[0] as Record<string, unknown> | undefined)
+      : undefined;
 
     if (Array.isArray(meta?.displays)) {
       const firstDisplay = meta.displays[0] as Record<string, unknown> | undefined;
@@ -323,6 +326,9 @@ const extractScreenshotUrl = (
       r.sessionAssetUri,
       r.screenshot,
       (r.metadata as Record<string, unknown>)?.screenshotPath,
+      firstResultWindow?.screenshotUri,
+      firstResultWindow?.sessionAssetUri,
+      firstResultWindow?.screenshotPath,
     ];
 
     for (const candidate of resultCandidates) {
@@ -1091,9 +1097,9 @@ function FormattedToolRequestAndResponseComponent({
 
     // Terminal Tools - unified session tool
     case 'p1_terminal': {
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
+      const resultRecord =
+        result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
+      const meta = resultRecord?._meta as Record<string, unknown> | undefined;
       const action =
         (typeof args.action === 'string' && args.action) ||
         (previewMeta?.action as string | undefined) ||
@@ -1141,6 +1147,7 @@ function FormattedToolRequestAndResponseComponent({
                     renderOutputPreview={false}
                   />
                   <TerminalSnapshotPreview
+                    frame={(componentPreviewMeta?.latestFrame as VisualFrame | undefined) ?? null}
                     windowId={terminalWindowId}
                     terminalSessionId={terminalWindowId}
                     streamLabel={previewStreamLabel}
@@ -1163,6 +1170,46 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <TerminalTypeRequest args={args} />;
+        case 'view': {
+          if (!showResponse) {
+            return <ViewTerminalRequest args={args} />;
+          }
+          const terminalWindowId =
+            toTrimmedString(args.windowId) ??
+            toTrimmedString(resultRecord?.windowId) ??
+            toTrimmedString(resultRecord?.terminalSessionId) ??
+            toTrimmedString(componentPreviewMeta?.terminalSessionId) ??
+            toTrimmedString(componentPreviewMeta?.windowId) ??
+            toTrimmedString(meta?.terminalSessionId) ??
+            toTrimmedString(meta?.windowId) ??
+            previewStreamId ??
+            soleTerminalPreviewStreamId;
+          const terminalFrame =
+            (componentPreviewMeta?.latestFrame as VisualFrame | undefined) ?? null;
+          if (terminalWindowId || terminalFrame) {
+            return (
+              <TerminalSnapshotPreview
+                windowId={terminalWindowId ?? undefined}
+                terminalSessionId={terminalWindowId}
+                frame={terminalFrame}
+                streamLabel={previewStreamLabel}
+                streamIcon={previewStreamIcon}
+                streamId={previewStreamId ?? soleTerminalPreviewStreamId ?? terminalWindowId}
+                streamSessionId={previewStreamSessionId}
+                resolveStreamById={effectiveResolveStreamById}
+                resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+              />
+            );
+          }
+          return (
+            <ViewTerminalResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={componentPreviewMeta}
+            />
+          );
+        }
         case 'change_directory':
           if (showResponse) {
             return (
@@ -1190,15 +1237,20 @@ function FormattedToolRequestAndResponseComponent({
         case 'list':
         default: {
           const windowId =
-            (args.windowId as string | undefined) || (meta?.windowId as string | undefined);
-          if (windowId) {
+            toTrimmedString(args.windowId) ??
+            toTrimmedString(resultRecord?.windowId) ??
+            toTrimmedString(meta?.windowId);
+          const terminalFrame =
+            (componentPreviewMeta?.latestFrame as VisualFrame | undefined) ?? null;
+          if (windowId || terminalFrame) {
             return (
               <TerminalSnapshotPreview
                 commandCount={meta?.commandCount as number | undefined}
-                windowId={windowId}
+                windowId={windowId ?? undefined}
                 terminalSessionId={
                   (meta?.terminalSessionId as string | undefined) ?? windowId ?? undefined
                 }
+                frame={terminalFrame}
                 streamLabel={previewStreamLabel}
                 streamIcon={previewStreamIcon}
                 streamId={previewStreamId}
