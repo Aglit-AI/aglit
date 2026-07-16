@@ -1,7 +1,7 @@
 const DOCUMENTATION_PROGRESS_HINT_PROBABILITY = 0.2;
 
 export const TODO_PROGRESS_HINT =
-  'Progress checkpoint: Check the current todos after this tool result. Mark the active todo in progress before more work, and mark each genuinely completed todo done immediately with completionSummary plus the best matching proof. Never defer todo updates until the final response; leave unfinished or unverified todos unresolved.';
+  'Progress checkpoint: Check the current todos after this tool result. Mark each genuinely completed todo done immediately with completionSummary plus the best matching proof. Never defer todo updates until the final response; leave unfinished or unverified todos unresolved.';
 
 export const DOCUMENTATION_PROGRESS_HINT =
   'Documentation reminder: When this work introduces or changes a feature, API, workflow, architecture, security boundary, or deployment behavior, update the relevant durable documentation as the implementation evolves. Add or revise architecture, sequence, or flow diagrams when they materially clarify the interaction.';
