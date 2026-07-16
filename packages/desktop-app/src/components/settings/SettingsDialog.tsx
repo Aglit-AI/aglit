@@ -23,6 +23,7 @@ import {
 } from '@aglit-ai/types';
 import {
   AlertOctagon,
+  Bell,
   Bot,
   BrainCircuit,
   Check,
@@ -36,10 +37,11 @@ import {
   Fingerprint,
   FlaskConical,
   Globe,
+  Loader2,
   Mic,
   Monitor,
-  Speaker,
   Smartphone,
+  Speaker,
   Trash2,
 } from 'lucide-react';
 
@@ -49,6 +51,7 @@ import { getRemoteRuntime } from '../../config/remote-runtime';
 import { p1_chatTools, p1_systemTools } from '../../generated/tool-client';
 import { useAuth } from '../../hooks/useAuth';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
+import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getAssetPath } from '../../utils/assets';
@@ -236,6 +239,142 @@ const buildFallbackJoinOptions = (companyId: string): CompanyJoinOptionsResponse
 
 const settingsCardClassName = '';
 const settingsWarningCardClassName = 'rounded-xl border border-amber-500/30 bg-amber-500/8 p-5';
+
+type PushNotificationPreferences = {
+  taskCreated: boolean;
+  taskCompleted: boolean;
+  taskUpdates: boolean;
+  todoCompleted: boolean;
+  todoCancelled: boolean;
+  approvals: boolean;
+  clarifications: boolean;
+  chatReplies: boolean;
+};
+
+const DEFAULT_PUSH_NOTIFICATION_PREFERENCES: PushNotificationPreferences = {
+  taskCreated: true,
+  taskCompleted: true,
+  taskUpdates: true,
+  todoCompleted: true,
+  todoCancelled: true,
+  approvals: true,
+  clarifications: true,
+  chatReplies: true,
+};
+
+const PUSH_NOTIFICATION_PREFERENCE_OPTIONS: Array<{
+  key: keyof PushNotificationPreferences;
+  label: string;
+  description: string;
+}> = [
+  { key: 'taskCreated', label: 'Task created', description: 'When a new task is created.' },
+  { key: 'taskCompleted', label: 'Task completed', description: 'Final task responses.' },
+  { key: 'taskUpdates', label: 'Task updates', description: 'Non-final task status changes.' },
+  { key: 'todoCompleted', label: 'Todo completed', description: 'Completed todos and proof.' },
+  { key: 'todoCancelled', label: 'Todo cancelled', description: 'Cancelled todo records.' },
+  { key: 'approvals', label: 'Approvals', description: 'Tool requests waiting for a decision.' },
+  { key: 'clarifications', label: 'Input needed', description: 'Tasks waiting for your input.' },
+  { key: 'chatReplies', label: 'Chat replies', description: 'Completed replies outside tasks.' },
+];
+
+const settingsPublicApiClient = createDesktopPublicApiClient();
+
+const NotificationPreferencesSettingsCard = memo(function NotificationPreferencesSettingsCard() {
+  const [preferences, setPreferences] = useState(DEFAULT_PUSH_NOTIFICATION_PREFERENCES);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void settingsPublicApiClient
+      .invoke('/users/me/push/preferences', {})
+      .then(response => {
+        if (!cancelled && response?.preferences) {
+          setPreferences(response.preferences as PushNotificationPreferences);
+        }
+      })
+      .catch(loadError => {
+        if (!cancelled) {
+          setError(
+            loadError instanceof Error ? loadError.message : 'Unable to load notifications.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const updatePreference = async (key: keyof PushNotificationPreferences, enabled: boolean) => {
+    const previous = preferences;
+    const next = { ...previous, [key]: enabled };
+    setPreferences(next);
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await settingsPublicApiClient.invoke('/users/me/push/preferences', {
+        preferences: next,
+      });
+      if (response?.preferences) {
+        setPreferences(response.preferences as PushNotificationPreferences);
+      }
+    } catch (saveError) {
+      setPreferences(previous);
+      setError(saveError instanceof Error ? saveError.message : 'Unable to save notifications.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className={settingsCardClassName} data-testid="user-notification-preferences">
+      <div className="flex items-start gap-3">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/10">
+          <Bell size={18} className="text-sky-300" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-slate-100">Notifications</p>
+          <p className="mt-1 text-[11px] leading-5 text-slate-400">
+            Choose which task, todo, approval, and chat events notify you across your devices.
+          </p>
+        </div>
+      </div>
+      {loading ? (
+        <div className="flex justify-center py-10 text-slate-400">
+          <Loader2 size={18} className="animate-spin" aria-label="Loading notifications" />
+        </div>
+      ) : (
+        <div className="mt-4 divide-y divide-slate-700/60">
+          {PUSH_NOTIFICATION_PREFERENCE_OPTIONS.map(option => (
+            <label
+              key={option.key}
+              className="flex cursor-pointer items-center justify-between gap-4 py-3"
+            >
+              <span className="min-w-0">
+                <span className="block text-xs font-medium text-slate-200">{option.label}</span>
+                <span className="mt-0.5 block text-[11px] leading-5 text-slate-400">
+                  {option.description}
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={preferences[option.key]}
+                disabled={saving}
+                onChange={event => void updatePreference(option.key, event.target.checked)}
+                className="h-5 w-5 shrink-0 accent-sky-500"
+              />
+            </label>
+          ))}
+        </div>
+      )}
+      {error ? <p className="mt-3 text-[11px] text-red-300">{error}</p> : null}
+    </div>
+  );
+});
 
 const readPersistedCompanySelection = (): PersistedCompanySelection => {
   if (typeof window === 'undefined') {
@@ -1176,6 +1315,12 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: 'Signed-in identity, sign-out, and account deletion safeguards.',
             Icon: Crown,
             status: hasEffectiveAccount ? 'Signed in' : 'Signed out',
+          },
+          {
+            id: 'account-notifications',
+            label: 'Notifications',
+            description: 'Task, todo, approval, and chat notification preferences.',
+            Icon: Bell,
           },
           {
             id: 'emergency-kill-switch',
@@ -2168,6 +2313,8 @@ export const SettingsDialog = memo(function SettingsDialog({
             </div>
           </div>
         );
+      case 'account-notifications':
+        return <NotificationPreferencesSettingsCard />;
       case 'emergency-kill-switch':
         return (
           <div className={settingsCardClassName}>
@@ -2197,8 +2344,8 @@ export const SettingsDialog = memo(function SettingsDialog({
           <div className="space-y-4">
             <ComputerMetricsCards containerClassName="mb-0" />
             <div className="rounded-xl border border-slate-700/50 bg-slate-900/70 p-4 text-xs leading-5 text-slate-400">
-              Computer Metrics shows the local Aglit runtime health that is already available to
-              the desktop app.
+              Computer Metrics shows the local Aglit runtime health that is already available to the
+              desktop app.
             </div>
           </div>
         );
