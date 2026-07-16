@@ -3912,6 +3912,32 @@ ${toolsList}
       );
     };
 
+    const getExplicitRespondProofPath = (parsed: Record<string, unknown>): string | undefined => {
+      const request = asRecord(parsed.request);
+      const requestArguments = asRecord(request?.arguments);
+      if (
+        pickNonEmptyString(request?.toolName) !== 'p1_system' ||
+        pickNonEmptyString(requestArguments?.action) !== 'respond_to_user'
+      ) {
+        return undefined;
+      }
+      const requestProof = asRecord(requestArguments?.proof);
+      const responseProof = asRecord(asRecord(asRecord(parsed.response)?._meta)?.proof);
+      return pickNonEmptyString(responseProof?.imageAssetUri, requestProof?.imageAssetUri);
+    };
+
+    // A finalized reply's validated proof is the canonical task/chat preview. Ambient
+    // browser or desktop frames must never override this explicit selection.
+    for (const { parsed } of parsedEntries) {
+      const validatedFramePath = await this.resolveValidatedRecentPreviewFramePath(
+        getExplicitRespondProofPath(parsed),
+        sessionPath
+      );
+      if (validatedFramePath) {
+        return validatedFramePath;
+      }
+    }
+
     const referencedProofExecutionId = parsedEntries
       .map(({ parsed }) => {
         const request = asRecord(parsed.request);
@@ -3923,7 +3949,9 @@ ${toolsList}
         }
         return pickNonEmptyString(
           requestArguments?.toolExecutionId,
-          requestArguments?.tool_execution_id
+          requestArguments?.tool_execution_id,
+          asRecord(requestArguments?.proof)?.toolExecutionId,
+          asRecord(requestArguments?.proof)?.tool_execution_id
         );
       })
       .find(Boolean);

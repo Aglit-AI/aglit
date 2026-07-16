@@ -534,6 +534,10 @@ export interface SessionTodoProof {
    * Can be a session asset URI/path or absolute host path that resolves to a session asset.
    */
   framePath?: string;
+  /** Original image asset selected before an optional proof crop. */
+  sourceFramePath?: string;
+  /** Optional normalized crop applied to framePath. */
+  boundingBox?: { x: number; y: number; width: number; height: number };
   /**
    * Stream ID for finding the associated live stream.
    * This is persisted so the proof can still display the stream after session reload.

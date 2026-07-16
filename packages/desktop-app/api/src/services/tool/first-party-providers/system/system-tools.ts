@@ -54,10 +54,6 @@ import {
   normalizeProofBoundingBox,
   type NormalizedProofBoundingBox,
 } from '../../proof-image-quality';
-import {
-  ensureSyntheticNonImageProofImage,
-  ensureSyntheticPtyProofImage,
-} from '../terminal/terminal-proof-image-service';
 import type { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { ROOT_AGENT_ID } from '../../../agent/system/root-agent';
@@ -2509,7 +2505,27 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const requestedProofBoundingBox = args.proofBoundingBox;
+      const explicitProof =
+        args.proof && typeof args.proof === 'object' && !Array.isArray(args.proof)
+          ? (args.proof as Record<string, unknown>)
+          : null;
+      const explicitProofExecutionId =
+        typeof explicitProof?.toolExecutionId === 'string'
+          ? explicitProof.toolExecutionId.trim()
+          : '';
+      const explicitProofImageAssetUri =
+        typeof explicitProof?.imageAssetUri === 'string' ? explicitProof.imageAssetUri.trim() : '';
+      if (!explicitProofExecutionId || !explicitProofImageAssetUri) {
+        return this.createErrorResult(
+          'respond_to_user requires proof.toolExecutionId and proof.imageAssetUri from the exact completed image-producing execution.'
+        );
+      }
+      if (!explicitProofImageAssetUri.startsWith('/session-assets/')) {
+        return this.createErrorResult(
+          'proof.imageAssetUri must be an agent/session-scoped /session-assets/... image URI.'
+        );
+      }
+      const requestedProofBoundingBox = explicitProof?.boundingBox;
       const proofBoundingBox = normalizeProofBoundingBox(requestedProofBoundingBox);
       if (requestedProofBoundingBox !== undefined && !proofBoundingBox) {
         return this.createErrorResult(
@@ -2806,8 +2822,25 @@ export class SystemToolsProvider {
         }
       }
 
-      // Emit session_finalized event with the final message and follow-up suggestions
-      let proofImageForRelays: { path?: string; url?: string } = {};
+      if (!context?.sessionId || targetAgentId === 'unknown') {
+        return this.createErrorResult(
+          'respond_to_user requires agent and session context to validate explicit image proof.'
+        );
+      }
+      const proofImageForRelays = await this.resolveRespondToUserProofImage({
+        targetAgentId,
+        sessionId: context.sessionId,
+        explicitProofExecutionId,
+        explicitProofImageAssetUri,
+        proofBoundingBox,
+      });
+      if (!proofImageForRelays.path || !proofImageForRelays.url) {
+        return this.createErrorResult(
+          'The explicit proof image could not be validated. Use an exact non-black /session-assets/... image emitted by proof.toolExecutionId.'
+        );
+      }
+
+      // Emit session_finalized only after the explicit proof has been validated.
       if (context?.sessionId) {
         emitEventToSession(context.sessionId, {
           type: 'session_finalized',
@@ -2820,6 +2853,14 @@ export class SystemToolsProvider {
               ? normalizedAttachments.uiAttachments
               : undefined,
           bugs,
+          proof: {
+            toolExecutionId: explicitProofExecutionId,
+            imageAssetUri: proofImageForRelays.url,
+            sourceImageAssetUri: explicitProofImageAssetUri,
+            caption:
+              typeof explicitProof?.caption === 'string' ? explicitProof.caption.trim() : undefined,
+            boundingBox: proofBoundingBox,
+          },
           hiddenFromConversation: hideFinalMessageInConversation,
           timestamp: new Date().toISOString(),
         });
@@ -2828,21 +2869,6 @@ export class SystemToolsProvider {
         );
 
         await this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim());
-        const explicitProofExecutionIdRaw = args.toolExecutionId ?? args.tool_execution_id;
-        const explicitProofExecutionId =
-          typeof explicitProofExecutionIdRaw === 'string' &&
-          explicitProofExecutionIdRaw.trim().length > 0
-            ? explicitProofExecutionIdRaw.trim()
-            : undefined;
-        proofImageForRelays =
-          targetAgentId !== 'unknown'
-              ? await this.resolveRespondToUserProofImage({
-                  targetAgentId,
-                  sessionId: context.sessionId,
-                  explicitProofExecutionId,
-                  proofBoundingBox,
-                })
-            : {};
         const emailAttachments = this.buildEmailRelayAttachmentsWithProof(
           normalizedAttachments.emailAttachments,
           proofImageForRelays.path
@@ -2915,6 +2941,16 @@ export class SystemToolsProvider {
               hiddenFromConversation: hideFinalMessageInConversation ? true : undefined,
               metadata: {
                 messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
+                proof: {
+                  toolExecutionId: explicitProofExecutionId,
+                  imageAssetUri: proofImageForRelays.url,
+                  sourceImageAssetUri: explicitProofImageAssetUri,
+                  caption:
+                    typeof explicitProof?.caption === 'string'
+                      ? explicitProof.caption.trim()
+                      : undefined,
+                  boundingBox: proofBoundingBox,
+                },
                 followUpSuggestions:
                   followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
                 attachments:
@@ -3020,11 +3056,31 @@ export class SystemToolsProvider {
         }
         // Only send notification if we have the user message
         if (initialUserMessage) {
+          const linkedTask = await this.taskService
+            .resolveTaskBySessionId(context.sessionId)
+            .catch(() => null);
+          const linkedTaskRecord = linkedTask as (typeof linkedTask & { ticketId?: string }) | null;
+          const isRecurringTask = Array.isArray(linkedTask?.trigger)
+            ? linkedTask.trigger.some(trigger => {
+                const record = trigger as unknown as { type?: string; frequency?: string };
+                return record.type === 'time' && record.frequency !== 'once';
+              })
+            : false;
           sendDesktopSessionCompletedNotification(
             agentName,
-            initialUserMessage,
             resolvedFinalMessage.trim(),
-            proofImageForRelays.path // Use local path for desktop notification
+            proofImageForRelays.path, // Use local path for desktop notification
+            {
+              taskName:
+                typeof linkedTask?.name === 'string'
+                  ? linkedTask.name.trim() || undefined
+                  : undefined,
+              taskTicketId:
+                typeof linkedTaskRecord?.ticketId === 'string'
+                  ? linkedTaskRecord.ticketId.trim() || undefined
+                  : undefined,
+              isRecurring: isRecurringTask,
+            }
           );
           void this.agentService.sendSessionCompletedPushNotification(
             targetAgentId,
@@ -3161,6 +3217,14 @@ export class SystemToolsProvider {
         _meta: {
           toolName: 'p1_system',
           finalMessage: finalMessage.trim(),
+          proof: {
+            toolExecutionId: explicitProofExecutionId,
+            imageAssetUri: proofImageForRelays.url,
+            sourceImageAssetUri: explicitProofImageAssetUri,
+            caption:
+              typeof explicitProof?.caption === 'string' ? explicitProof.caption.trim() : undefined,
+            boundingBox: proofBoundingBox,
+          },
           suggestedPhrasesUpdated,
           followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
           bugs,
@@ -6686,10 +6750,17 @@ export class SystemToolsProvider {
   private async resolveRespondToUserProofImage(options: {
     targetAgentId: string;
     sessionId: string;
-    explicitProofExecutionId?: string;
+    explicitProofExecutionId: string;
+    explicitProofImageAssetUri: string;
     proofBoundingBox?: NormalizedProofBoundingBox;
   }): Promise<{ path?: string; url?: string }> {
-    const { targetAgentId, sessionId, explicitProofExecutionId, proofBoundingBox } = options;
+    const {
+      targetAgentId,
+      sessionId,
+      explicitProofExecutionId,
+      explicitProofImageAssetUri,
+      proofBoundingBox,
+    } = options;
 
     try {
       const parseSessionAssetPath = (
@@ -6787,6 +6858,22 @@ export class SystemToolsProvider {
           };
         }
 
+        const globalSessionMatch = normalizedPath.match(/\/sessions\/([^/]+)\/(.+)$/);
+        if (globalSessionMatch) {
+          const [, rawSessionId, rawRestOfPath] = globalSessionMatch;
+          const restSegments = rawRestOfPath
+            .split('/')
+            .filter(segment => segment.length > 0)
+            .map(segment => decodeSegment(segment));
+          if (restSegments.length > 0) {
+            return {
+              agentId: 'sessions',
+              sessionId: decodeSegment(rawSessionId),
+              restOfPath: restSegments.join('/'),
+            };
+          }
+        }
+
         return null;
       };
 
@@ -6817,41 +6904,26 @@ export class SystemToolsProvider {
         return ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext);
       };
 
-      const getLatestFramePathForStream = async (streamId: string): Promise<string | undefined> => {
-        const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
-          agentId: targetAgentId,
-          sessionId,
-          streamId,
-        });
-        return typeof frame?.path === 'string' && frame.path.trim().length > 0
-          ? frame.path
-          : undefined;
-      };
-
-      const getLatestFramePathForStreamType = async (
-        streamType: 'browser' | 'desktop' | 'app' | 'terminal' | 'file' | 'image' | 'video'
-      ): Promise<string | undefined> => {
-        const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
-          agentId: targetAgentId,
-          sessionId,
-          streamType,
-        });
-        return typeof frame?.path === 'string' && frame.path.trim().length > 0
-          ? frame.path
-          : undefined;
-      };
-
       const getFramePathForExecutionId = async (
-        toolExecutionId: string
+        toolExecutionId: string,
+        requiredImageAssetUri: string
       ): Promise<string | undefined> => {
-        const toolUseDir = path.join(
+        const topLevelToolUseDir = path.join(
           PathManager.getUserDataPath(),
-          'agents',
-          targetAgentId,
           'sessions',
           sessionId,
           'tool-use'
         );
+        const toolUseDir = fs.existsSync(topLevelToolUseDir)
+          ? topLevelToolUseDir
+          : path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              targetAgentId,
+              'sessions',
+              sessionId,
+              'tool-use'
+            );
 
         let toolUseEntries: string[];
         try {
@@ -6913,7 +6985,7 @@ export class SystemToolsProvider {
         const framePath = framePathCandidates.find(
           candidate => typeof candidate === 'string' && candidate.trim().length > 0
         ) as string | undefined;
-        if (framePath) {
+        if (framePath === requiredImageAssetUri) {
           console.log(
             `[SystemTools] Resolved proof frame from toolExecutionId=${toolExecutionId} via tool-use metadata`
           );
@@ -6944,6 +7016,9 @@ export class SystemToolsProvider {
               recordLatestFrame?.path,
               record.framePath,
               record.latestFramePath,
+              record.screenshotPath,
+              record.sessionAssetUri,
+              record.proofFramePath,
               meta?.latestFramePath,
               meta?.latestFrameHostPath,
             ];
@@ -6973,7 +7048,9 @@ export class SystemToolsProvider {
           return candidates;
         };
 
-        const nestedFramePath = collectNestedFramePaths(parsedToolUse).find(isImageProofPath);
+        const nestedFramePath = collectNestedFramePaths(parsedToolUse).find(
+          candidate => candidate === requiredImageAssetUri && isImageProofPath(candidate)
+        );
         if (nestedFramePath) {
           console.log(
             `[SystemTools] Resolved proof frame from nested result metadata for toolExecutionId=${toolExecutionId}`
@@ -6981,189 +7058,32 @@ export class SystemToolsProvider {
           return nestedFramePath;
         }
 
-        const streamIdCandidates = [
-          afterFrame?.streamId,
-          latestFrame?.streamId,
-          responseMeta?.streamId,
-          responseMeta?.windowId,
-          asRecord(parsedToolUse.metadata)?.windowId,
-        ];
-        const streamId = streamIdCandidates.find(
-          candidate => typeof candidate === 'string' && candidate.trim().length > 0
-        ) as string | undefined;
-        if (streamId) {
-          const streamFramePath = await getLatestFramePathForStream(streamId);
-          if (streamFramePath) {
-            console.log(
-              `[SystemTools] Resolved proof frame from toolExecutionId=${toolExecutionId} via streamId=${streamId}`
-            );
-          }
-          return streamFramePath;
-        }
-
-        console.log(`[SystemTools] No frame metadata found for proof execution ${toolExecutionId}`);
+        console.log(
+          `[SystemTools] Explicit image asset was not emitted by proof execution ${toolExecutionId}`
+        );
         return undefined;
       };
 
-      const proofExecutionIds: string[] = [];
-      if (explicitProofExecutionId) {
-        proofExecutionIds.push(explicitProofExecutionId);
-      }
-
-      let completedProofTodos: Array<{
-        proof?: { id?: string; streamId?: string; timestamp?: unknown; toolName?: string };
-        updatedAt?: string;
-      }> = [];
-      if (proofExecutionIds.length === 0) {
-        const normalizeProofTimestamp = (value: unknown): number => {
-          if (typeof value === 'number' && Number.isFinite(value)) {
-            return value;
-          }
-          if (typeof value === 'string') {
-            const parsed = Number(value);
-            if (Number.isFinite(parsed)) {
-              return parsed;
-            }
-          }
-          return 0;
-        };
-
-        const todos = await this.sessionTodoService.list(targetAgentId, sessionId);
-        completedProofTodos = todos
-          .filter(
-            todo =>
-              todo.status === 'completed' &&
-              typeof todo.proof?.id === 'string' &&
-              todo.proof.id.trim().length > 0
-          )
-          .filter(todo => {
-            const proof = todo.proof;
-            if (!proof) return false;
-            const proofId = proof.id.trim();
-            return proof.toolName !== 'user_action' && !proofId.startsWith('user-completed-');
-          })
-          .sort((left, right) => {
-            const leftTs = normalizeProofTimestamp(left.proof?.timestamp);
-            const rightTs = normalizeProofTimestamp(right.proof?.timestamp);
-            if (rightTs !== leftTs) {
-              return rightTs - leftTs;
-            }
-            return (right.updatedAt || '').localeCompare(left.updatedAt || '');
-          });
-
-        for (const todo of completedProofTodos) {
-          const proofId = todo.proof?.id?.trim();
-          if (proofId && !proofExecutionIds.includes(proofId)) {
-            proofExecutionIds.push(proofId);
-          }
-        }
-      }
-
-      let selectedFramePath: string | undefined;
-      for (const proofExecutionId of proofExecutionIds) {
-        selectedFramePath = await getFramePathForExecutionId(proofExecutionId);
-        if (selectedFramePath) {
-          break;
-        }
-      }
-
-      if (!selectedFramePath) {
-        const streamOnlyProofTodo = completedProofTodos.find(
-          todo => typeof todo.proof?.streamId === 'string' && todo.proof.streamId.trim().length > 0
-        );
-        if (streamOnlyProofTodo?.proof?.streamId) {
-          selectedFramePath = await getLatestFramePathForStream(
-            streamOnlyProofTodo.proof.streamId.trim()
-          );
-          if (selectedFramePath) {
-            console.log(
-              `[SystemTools] Resolved proof frame from completed todo streamId=${streamOnlyProofTodo.proof.streamId}`
-            );
-          }
-        }
-      }
-
-      if (!selectedFramePath && proofExecutionIds.length === 0) {
-        const preferredStreamTypes = ['browser', 'desktop', 'app', 'image', 'video'] as const;
-        for (const streamType of preferredStreamTypes) {
-          selectedFramePath = await getLatestFramePathForStreamType(streamType);
-          if (selectedFramePath) {
-            console.log(`[SystemTools] Resolved proof frame from latest ${streamType} stream`);
-            break;
-          }
-        }
-      }
-
-      if (!selectedFramePath && proofExecutionIds.length === 0) {
-        const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
-          agentId: targetAgentId,
-          sessionId,
-        });
-        if (typeof frame?.path === 'string' && frame.path.trim().length > 0) {
-          selectedFramePath = frame.path;
-          console.log('[SystemTools] Resolved proof frame from latest stream fallback');
-        }
-      }
-
-      let nonImageProofSourcePath: string | undefined;
-      if (selectedFramePath && !isImageProofPath(selectedFramePath)) {
-        console.log(`[SystemTools] Ignoring non-image proof path for relay: ${selectedFramePath}`);
-        nonImageProofSourcePath = selectedFramePath;
-        selectedFramePath = undefined;
-      }
-
-      if (!selectedFramePath && nonImageProofSourcePath) {
-        const sessionPath = path.join(
-          PathManager.getUserDataPath(),
-          'agents',
-          targetAgentId,
-          'sessions',
-          sessionId
-        );
-        const syntheticNonImageProofPath = await ensureSyntheticNonImageProofImage({
-          sessionPath,
-          agentId: targetAgentId,
-          sessionId,
-          sourcePath: nonImageProofSourcePath,
-        });
-        if (syntheticNonImageProofPath) {
-          selectedFramePath = syntheticNonImageProofPath;
-          console.log(
-            `[SystemTools] Resolved proof frame from non-image fallback: ${syntheticNonImageProofPath}`
-          );
-        }
-      }
-
-      if (!selectedFramePath && proofExecutionIds.length === 0) {
-        const sessionPath = path.join(
-          PathManager.getUserDataPath(),
-          'agents',
-          targetAgentId,
-          'sessions',
-          sessionId
-        );
-        selectedFramePath = await ensureSyntheticPtyProofImage({
-          sessionPath,
-          agentId: targetAgentId,
-          sessionId,
-        });
-        if (selectedFramePath) {
-          console.log('[SystemTools] Resolved proof frame from synthetic PTY fallback');
-        }
-      }
+      const selectedFramePath = await getFramePathForExecutionId(
+        explicitProofExecutionId,
+        explicitProofImageAssetUri
+      );
 
       if (selectedFramePath) {
         let parsedPath = parseSessionAssetPath(selectedFramePath);
         if (parsedPath) {
           let { agentId, sessionId: proofSessionId, restOfPath } = parsedPath;
-          let proofImagePath = path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            agentId,
-            'sessions',
-            proofSessionId,
-            restOfPath
-          );
+          let proofImagePath =
+            agentId === 'sessions'
+              ? path.join(PathManager.getUserDataPath(), 'sessions', proofSessionId, restOfPath)
+              : path.join(
+                  PathManager.getUserDataPath(),
+                  'agents',
+                  agentId,
+                  'sessions',
+                  proofSessionId,
+                  restOfPath
+                );
           console.log(`[SystemTools] Found proof image path: ${proofImagePath}`);
 
           if (!fs.existsSync(proofImagePath)) {
@@ -7173,23 +7093,31 @@ export class SystemToolsProvider {
 
           try {
             if (await isEffectivelyBlackProofImage(proofImagePath)) {
-              console.warn(`[SystemTools] Rejecting effectively black proof image: ${proofImagePath}`);
+              console.warn(
+                `[SystemTools] Rejecting effectively black proof image: ${proofImagePath}`
+              );
               return {};
             }
           } catch (error) {
-            console.warn(`[SystemTools] Failed to inspect proof image quality: ${proofImagePath}`, error);
+            console.warn(
+              `[SystemTools] Failed to inspect proof image quality: ${proofImagePath}`,
+              error
+            );
             return {};
           }
 
           if (proofBoundingBox) {
             try {
-              const proofSessionPath = path.join(
-                PathManager.getUserDataPath(),
-                'agents',
-                agentId,
-                'sessions',
-                proofSessionId
-              );
+              const proofSessionPath =
+                agentId === 'sessions'
+                  ? path.join(PathManager.getUserDataPath(), 'sessions', proofSessionId)
+                  : path.join(
+                      PathManager.getUserDataPath(),
+                      'agents',
+                      agentId,
+                      'sessions',
+                      proofSessionId
+                    );
               proofImagePath = await cropProofImage({
                 sourcePath: proofImagePath,
                 sessionPath: proofSessionPath,
@@ -7197,13 +7125,20 @@ export class SystemToolsProvider {
               });
               parsedPath = parseSessionAssetPath(proofImagePath);
               if (!parsedPath) {
-                console.warn(`[SystemTools] Could not scope cropped proof image: ${proofImagePath}`);
+                console.warn(
+                  `[SystemTools] Could not scope cropped proof image: ${proofImagePath}`
+                );
                 return {};
               }
               ({ agentId, sessionId: proofSessionId, restOfPath } = parsedPath);
-              console.log(`[SystemTools] Cropped proof image to requested bounding box: ${proofImagePath}`);
+              console.log(
+                `[SystemTools] Cropped proof image to requested bounding box: ${proofImagePath}`
+              );
             } catch (error) {
-              console.warn('[SystemTools] Failed to crop proof image to requested bounding box:', error);
+              console.warn(
+                '[SystemTools] Failed to crop proof image to requested bounding box:',
+                error
+              );
               return {};
             }
           }
@@ -7224,12 +7159,10 @@ export class SystemToolsProvider {
         console.warn(
           `[SystemTools] Could not parse proof frame path for respond_to_user: ${selectedFramePath}`
         );
-      } else if (proofExecutionIds.length > 0) {
-        console.log(
-          `[SystemTools] No proof frame found for respond_to_user (candidates=${proofExecutionIds.join(', ')})`
-        );
       } else {
-        console.log('[SystemTools] No proof execution candidates found for respond_to_user image');
+        console.log(
+          `[SystemTools] Explicit proof image was unavailable for respond_to_user (execution=${explicitProofExecutionId})`
+        );
       }
     } catch (proofError) {
       console.warn('[SystemTools] Failed to extract proof image URL:', proofError);
@@ -7876,16 +7809,12 @@ export class SystemToolsProvider {
     );
     await this.maybeSpeakEmailRelayMessage(sessionId, summary, context);
     const clarificationAgent = await this.agentService.getAgent(resolvedAgentId).catch(() => null);
-    const clarificationProofImage = await this.resolveRespondToUserProofImage({
-      targetAgentId: resolvedAgentId,
-      sessionId,
-    });
     void this.agentService.sendTaskClarificationRequiredPushNotification(
       resolvedAgentId,
       clarificationAgent?.name || resolvedAgentId,
       sessionId,
       summary,
-      clarificationProofImage.url
+      undefined
     );
 
     const clarificationDisplayMessage = this.buildClarificationDisplayMessage(

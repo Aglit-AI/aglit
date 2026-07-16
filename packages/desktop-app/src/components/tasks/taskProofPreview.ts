@@ -85,13 +85,26 @@ const readExecution = (execution: ToolExecutionRecord) => {
     extractFramePath(result) ??
     extractFramePath(fullResponse);
   const args = asRecord(execution.arguments);
+  const argsProof = asRecord(args?.proof);
   const request = asRecord(asRecord(executionRecord.fullToolData)?.request);
   const requestArgs = asRecord(request?.arguments);
+  const requestProof = asRecord(requestArgs?.proof);
+  const resultProof = asRecord(asRecord(result?._meta)?.proof);
+  const responseProof = asRecord(asRecord(fullResponse?._meta)?.proof);
   const toolName = pickString(execution.toolName, request?.toolName);
   const action = pickString(args?.action, requestArgs?.action);
+  const explicitRespondProofPath = pickString(
+    responseProof?.imageAssetUri,
+    resultProof?.imageAssetUri,
+    argsProof?.imageAssetUri,
+    requestProof?.imageAssetUri
+  );
 
   return {
     framePath: isRenderableImagePath(rawFramePath) ? rawFramePath : undefined,
+    explicitRespondProofPath: isRenderableImagePath(explicitRespondProofPath)
+      ? explicitRespondProofPath
+      : undefined,
     isRespondToUser:
       toolName === 'p1_system' &&
       (action === 'respond_to_user' ||
@@ -101,7 +114,11 @@ const readExecution = (execution: ToolExecutionRecord) => {
       args?.toolExecutionId,
       args?.tool_execution_id,
       requestArgs?.toolExecutionId,
-      requestArgs?.tool_execution_id
+      requestArgs?.tool_execution_id,
+      argsProof?.toolExecutionId,
+      argsProof?.tool_execution_id,
+      requestProof?.toolExecutionId,
+      requestProof?.tool_execution_id
     ),
   };
 };
@@ -113,6 +130,7 @@ export const resolvePreviewFramePathFromToolExecutions = (
 
   let latestFramePath: string | undefined;
   let latestRespondFramePath: string | undefined;
+  let explicitRespondProofPath: string | undefined;
   let proofExecutionId: string | undefined;
   const frameByExecutionId = new Map<string, string>();
 
@@ -122,12 +140,19 @@ export const resolvePreviewFramePathFromToolExecutions = (
     index -= 1, scanned += 1
   ) {
     const execution = executions[index];
-    if (execution.hiddenFromConversation === true) continue;
     const metadata = asRecord(execution.metadata);
-    if (metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true) {
+    const parsed = readExecution(execution);
+    if (parsed.isRespondToUser && parsed.explicitRespondProofPath) {
+      explicitRespondProofPath ??= parsed.explicitRespondProofPath;
+      proofExecutionId ??= parsed.proofExecutionId;
+    }
+    if (
+      execution.hiddenFromConversation === true ||
+      metadata?.hiddenFromConversation === true ||
+      metadata?.hidden_from_conversation === true
+    ) {
       continue;
     }
-    const parsed = readExecution(execution);
     if (parsed.framePath) {
       latestFramePath ??= parsed.framePath;
       frameByExecutionId.set(execution.id, parsed.framePath);
@@ -139,6 +164,7 @@ export const resolvePreviewFramePathFromToolExecutions = (
   }
 
   return (
+    explicitRespondProofPath ??
     (proofExecutionId ? frameByExecutionId.get(proofExecutionId) : undefined) ??
     latestRespondFramePath ??
     latestFramePath

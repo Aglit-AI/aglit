@@ -1,0 +1,45 @@
+$defs:
+  P1TerminalSnapshotInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: snapshot
+      windowId:
+        type: string
+        description: Terminal window ID. Uses the current session's latest terminal when omitted.
+      lastLines:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 24
+        description: Number of trailing terminal lines to render into the proof image.
+      title:
+        type: string
+        description: Optional user-facing title rendered in the snapshot.
+    required:
+      - action
+    additionalProperties: true
+  P1TerminalSnapshotOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: snapshot
+      success:
+        type: boolean
+      windowId:
+        type: string
+      screenshotPath:
+        type: string
+      sessionAssetUri:
+        type: string
+      lineCount:
+        type: integer
+    required:
+      - action
+      - success
+      - windowId
+      - screenshotPath
+      - sessionAssetUri
+    additionalProperties: true

@@ -1193,11 +1193,7 @@ class ToolExecutionCancelledError extends Error {
  * These are not user-customizable and will be reset on app updates.
  * Add new packaged-only fields here to ensure they're preserved during agent updates.
  */
-const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = [
-  'ttsVoice',
-  'ttsSpeed',
-  'ttsProvider',
-] as const;
+const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = ['ttsVoice', 'ttsSpeed', 'ttsProvider'] as const;
 
 /**
  * Fields in providerSettings that should be DELETED from root-agent stored settings.
@@ -9790,7 +9786,9 @@ export class AgentManagementService {
 
     const accessToken = await this.getCurrentUserAccessToken();
     if (!accessToken) {
-      console.log('🔔 [AgentManagementService] No access token available for todo push notification');
+      console.log(
+        '🔔 [AgentManagementService] No access token available for todo push notification'
+      );
       return;
     }
 
@@ -9816,6 +9814,7 @@ export class AgentManagementService {
           proofLabel,
           imageUrl,
           taskTicketId: taskContext.taskTicketId,
+          taskName: taskContext.taskName,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           ...this.resolveNotificationSessionScope(agentId, sessionId),
         }
@@ -9827,7 +9826,9 @@ export class AgentManagementService {
           `🔔 [AgentManagementService] Sent todo completed push notification to ${successCount} device(s)`
         );
       } else if (results.length === 0) {
-        console.log('🔔 [AgentManagementService] No devices registered for todo push notifications');
+        console.log(
+          '🔔 [AgentManagementService] No devices registered for todo push notifications'
+        );
       }
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to send todo push notification:', error);
@@ -9857,7 +9858,9 @@ export class AgentManagementService {
 
     const accessToken = options?.accessToken?.trim() || (await this.getCurrentUserAccessToken());
     if (!accessToken) {
-      console.log('🔔 [AgentManagementService] No access token available for task push notification');
+      console.log(
+        '🔔 [AgentManagementService] No access token available for task push notification'
+      );
       return;
     }
 
@@ -9885,7 +9888,9 @@ export class AgentManagementService {
           `🔔 [AgentManagementService] Sent task created push notification to ${successCount} device(s)`
         );
       } else if (results.length === 0) {
-        console.log('🔔 [AgentManagementService] No devices registered for task push notifications');
+        console.log(
+          '🔔 [AgentManagementService] No devices registered for task push notifications'
+        );
       }
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to send task push notification:', error);
@@ -9914,22 +9919,17 @@ export class AgentManagementService {
       const sessionScope = options?.sessionId
         ? this.resolveNotificationSessionScope(agentId, options.sessionId)
         : {};
-      await this.pushNotificationService.sendTaskUpdatedNotification(
-        accessToken,
-        agentId,
-        taskId,
-        {
-          agentName,
-          taskName,
-          ticketId: options?.ticketId,
-          status: options?.status,
-          imageUrl: options?.imageUrl,
-          isRecurring: options?.isRecurring,
-          deviceId: sessionScope.deviceId,
-          workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
-          sessionId: options?.sessionId,
-        }
-      );
+      await this.pushNotificationService.sendTaskUpdatedNotification(accessToken, agentId, taskId, {
+        agentName,
+        taskName,
+        ticketId: options?.ticketId,
+        status: options?.status,
+        imageUrl: options?.imageUrl,
+        isRecurring: options?.isRecurring,
+        deviceId: sessionScope.deviceId,
+        workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
+        sessionId: options?.sessionId,
+      });
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to send task update push:', error);
     }
@@ -9954,7 +9954,9 @@ export class AgentManagementService {
 
     const accessToken = await this.getCurrentUserAccessToken();
     if (!accessToken) {
-      console.log('🔔 [AgentManagementService] No access token available for todo push notification');
+      console.log(
+        '🔔 [AgentManagementService] No access token available for todo push notification'
+      );
       return;
     }
 
@@ -9989,7 +9991,9 @@ export class AgentManagementService {
           `🔔 [AgentManagementService] Sent todo cancelled push notification to ${successCount} device(s)`
         );
       } else if (results.length === 0) {
-        console.log('🔔 [AgentManagementService] No devices registered for todo push notifications');
+        console.log(
+          '🔔 [AgentManagementService] No devices registered for todo push notifications'
+        );
       }
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to send todo push notification:', error);
@@ -10681,7 +10685,10 @@ export class AgentManagementService {
     } catch (error) {
       // Some lightweight execution/test containers do not register task storage. Approval and
       // provider resumption must remain available even when no linked Tasks surface exists.
-      console.warn('[AgentManagementService] Task lifecycle service unavailable after approval:', error);
+      console.warn(
+        '[AgentManagementService] Task lifecycle service unavailable after approval:',
+        error
+      );
     }
   }
 

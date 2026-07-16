@@ -10,7 +10,7 @@ import { PendingUserMessageService } from '../../../../chat/pending-user-message
 import { PathManager } from '../../../../../utils/path-manager';
 
 const MAX_WAIT_SECONDS = 5 * 60; // 5 minutes max per invocation
-const DEFAULT_WAIT_SECONDS = 5;
+const DEFAULT_WAIT_SECONDS = 30;
 const DEFAULT_POLL_INTERVAL_MS = 250;
 const MIN_POLL_INTERVAL_MS = 25;
 const MAX_POLL_INTERVAL_MS = 5000;
@@ -132,21 +132,24 @@ const markToolExecutionOrphaned = async (
 };
 
 async function findToolUseFilePath(params: {
-  sessionPath: string;
+  sessionPaths: string[];
   toolExecutionId: string;
 }): Promise<string | null> {
-  const toolUseDir = path.join(params.sessionPath, 'tool-use');
-  try {
-    const entries = await fs.promises.readdir(toolUseDir);
-    const suffix = `_${params.toolExecutionId}.json`;
-    // Prefer the latest match if multiple exist.
-    const matches = entries.filter(name => name.endsWith(suffix)).sort();
-    if (matches.length === 0) return null;
-    return path.join(toolUseDir, matches[matches.length - 1]!);
-  } catch (error: any) {
-    if (error?.code === 'ENOENT') return null;
-    throw error;
+  const suffix = `_${params.toolExecutionId}.json`;
+  for (const sessionPath of [...new Set(params.sessionPaths)]) {
+    const toolUseDir = path.join(sessionPath, 'tool-use');
+    try {
+      const entries = await fs.promises.readdir(toolUseDir);
+      // Prefer the latest match if multiple exist.
+      const matches = entries.filter(name => name.endsWith(suffix)).sort();
+      if (matches.length > 0) {
+        return path.join(toolUseDir, matches[matches.length - 1]!);
+      }
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
   }
+  return null;
 }
 
 export class WaitTool extends BaseTool {
@@ -170,8 +173,8 @@ export class WaitTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const requestedSeconds = Number(args.seconds);
-    const hasExplicitSeconds = !isNaN(requestedSeconds);
+    const requestedSeconds = Number(args.seconds ?? args.timeout_seconds ?? args.timeoutSeconds);
+    const hasExplicitSeconds = Number.isFinite(requestedSeconds);
     let seconds = requestedSeconds;
 
     if (hasExplicitSeconds && requestedSeconds > MAX_WAIT_SECONDS) {
@@ -218,13 +221,11 @@ export class WaitTool extends BaseTool {
         );
       }
 
-      const sessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        agentId,
-        'sessions',
-        sessionId
-      );
+      const userDataPath = PathManager.getUserDataPath();
+      const sessionPaths = [
+        path.join(userDataPath, 'sessions', sessionId),
+        path.join(userDataPath, 'agents', agentId, 'sessions', sessionId),
+      ];
       const pendingService = interruptOnUserMessage
         ? container.resolve(PendingUserMessageService)
         : null;
@@ -240,7 +241,7 @@ export class WaitTool extends BaseTool {
       while (Date.now() < deadline) {
         if (!toolUseFilePath) {
           try {
-            toolUseFilePath = await findToolUseFilePath({ sessionPath, toolExecutionId });
+            toolUseFilePath = await findToolUseFilePath({ sessionPaths, toolExecutionId });
           } catch (error: any) {
             return this.createErrorResult(
               `Failed to locate tool-use file for tool_execution_id ${toolExecutionId}: ${
@@ -483,14 +484,25 @@ export class WaitTool extends BaseTool {
         };
       }
 
-      return this.createErrorResult(timeoutMessageLines.join('\n'), {
-        windowId: 'system',
-        toolExecutionId,
-        toolUseFilePath,
-        isExecuting: false,
-        executionStatusUnknown: lastKnownIsExecuting === null,
-        timedOut: true,
-      });
+      return {
+        content: [{ type: 'text', text: timeoutMessageLines.join('\n') }],
+        isError: false,
+        _meta: {
+          windowId: 'system',
+          toolName: this.name,
+          result: {
+            action: 'wait',
+            mode: 'tool_execution',
+            toolExecutionId,
+            toolName: lastKnownToolName,
+            toolUseFilePath,
+            isExecuting: true,
+            executionStatusUnknown: true,
+            timedOut: true,
+            seconds,
+          },
+        },
+      };
     }
 
     // Mode 2: Resolve early on user follow-up message (otherwise acts like a sleep).

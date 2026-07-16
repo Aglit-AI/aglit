@@ -14,6 +14,7 @@ const NON_IMAGE_PREVIEW_MAX_LINE_LENGTH = 110;
 const NON_IMAGE_TEXT_PREVIEW_MAX_BYTES = 256 * 1024;
 const ANSI_ESCAPE_SEQUENCE_REGEX = /\u001B\[[0-?]*[ -/]*[@-~]/g;
 const ANSI_SINGLE_CHAR_ESCAPE_REGEX = /\u001B[@-_]/g;
+const ANSI_OSC_SEQUENCE_REGEX = /\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)/g;
 
 const asRecord = (value: unknown): Record<string, unknown> | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -118,6 +119,7 @@ const parseSessionAssetPath = (
 
 const sanitizeTerminalLine = (value: string): string =>
   value
+    .replace(ANSI_OSC_SEQUENCE_REGEX, '')
     .replace(ANSI_ESCAPE_SEQUENCE_REGEX, '')
     .replace(ANSI_SINGLE_CHAR_ESCAPE_REGEX, '')
     .replace(/\r/g, '')
@@ -333,14 +335,12 @@ const sessionProofAssetPath = (
   fileName: string
 ): string => {
   const globalSessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
-  const scope = path.resolve(sessionPath) === path.resolve(globalSessionPath) ? 'sessions' : agentId;
+  const scope =
+    path.resolve(sessionPath) === path.resolve(globalSessionPath) ? 'sessions' : agentId;
   return `/session-assets/${encodeURIComponent(scope)}/${encodeURIComponent(sessionId)}/proofs/${encodeURIComponent(fileName)}`;
 };
 
-const extractVideoProofFrame = async (
-  sourcePath: string,
-  outputPath: string
-): Promise<boolean> => {
+const extractVideoProofFrame = async (sourcePath: string, outputPath: string): Promise<boolean> => {
   try {
     await new Promise<void>((resolve, reject) => {
       execFile(
@@ -490,6 +490,71 @@ const buildPtyProofSvg = (agentId: string, sessionId: string, previewLines: stri
     '<text x="32" y="688" fill="#8AA0D6" font-size="18" font-family="Menlo, Monaco, monospace">Synthetic PTY proof image</text>',
     '</svg>',
   ].join('');
+};
+
+const buildExplicitTerminalSnapshotSvg = (options: {
+  title: string;
+  windowId: string;
+  previewLines: string[];
+}): string => {
+  const lines = options.previewLines.length > 0 ? options.previewLines : ['(terminal is empty)'];
+  const height = Math.max(720, 150 + lines.length * 24);
+  const text = lines.map((line, index) => {
+    const y = 112 + index * 24;
+    return `<text x="32" y="${y}" fill="#DDE6FF" font-size="17" font-family="Menlo, Monaco, monospace">${escapeHtml(
+      line
+    )}</text>`;
+  });
+  return [
+    `<svg width="1280" height="${height}" viewBox="0 0 1280 ${height}" xmlns="http://www.w3.org/2000/svg">`,
+    '<rect width="1280" height="100%" fill="#0B1220"/>',
+    `<rect x="24" y="24" width="1232" height="${height - 48}" rx="16" fill="#0A0F1D" stroke="#33415C"/>`,
+    '<circle cx="56" cy="52" r="8" fill="#FF6B6B"/>',
+    '<circle cx="84" cy="52" r="8" fill="#FFD166"/>',
+    '<circle cx="112" cy="52" r="8" fill="#06D6A0"/>',
+    `<text x="136" y="59" fill="#FFFFFF" font-size="20" font-family="Menlo, Monaco, monospace">${escapeHtml(options.title)}</text>`,
+    `<text x="32" y="84" fill="#8AA0D6" font-size="15" font-family="Menlo, Monaco, monospace">Terminal ${escapeHtml(options.windowId)}</text>`,
+    ...text,
+    '</svg>',
+  ].join('');
+};
+
+export const createTerminalSnapshotProofImage = async (options: {
+  sessionPath: string;
+  agentId: string;
+  sessionId: string;
+  windowId: string;
+  executionId: string;
+  content: string;
+  lastLines: number;
+  title?: string;
+}): Promise<{ localPath: string; sessionAssetUri: string; lineCount: number }> => {
+  const previewLines = options.content
+    .split(/\r?\n/)
+    .map(line => normalizePreviewLine(line))
+    .filter(line => line.length > 0)
+    .slice(-options.lastLines);
+  const safeExecutionId = options.executionId.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 80);
+  const fileName = `terminal-snapshot-${safeExecutionId || Date.now()}.png`;
+  const localPath = path.join(options.sessionPath, 'proofs', fileName);
+  await fsPromises.mkdir(path.dirname(localPath), { recursive: true });
+  const svg = buildExplicitTerminalSnapshotSvg({
+    title: options.title?.trim() || 'Terminal proof snapshot',
+    windowId: options.windowId,
+    previewLines,
+  });
+  const sharp = require('sharp') as typeof import('sharp');
+  await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toFile(localPath);
+  return {
+    localPath,
+    sessionAssetUri: sessionProofAssetPath(
+      options.sessionPath,
+      options.agentId,
+      options.sessionId,
+      fileName
+    ),
+    lineCount: previewLines.length,
+  };
 };
 
 const buildNonImageProofSvg = (

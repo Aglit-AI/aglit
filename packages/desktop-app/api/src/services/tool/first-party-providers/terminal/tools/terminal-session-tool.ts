@@ -11,6 +11,7 @@ import { ChangeDirectoryTool } from './change-directory-tool';
 import { CloseTerminalTool } from './close-terminal';
 import { OpenTerminalTool } from './open-terminal';
 import { QueryTool } from './query-tool';
+import { SnapshotTerminalTool } from './snapshot-terminal';
 import { TypeTool } from './type-tool';
 import { ViewTerminalTool } from './view-terminal';
 import {
@@ -24,6 +25,7 @@ type TerminalSessionAction =
   | 'type'
   | 'list'
   | 'view'
+  | 'snapshot'
   | 'close'
   | 'change_directory'
   | 'query';
@@ -37,6 +39,7 @@ function assertNever(x: never): never {
 export class TerminalSessionTool {
   private readonly typeTool = new TypeTool();
   private readonly viewTool = new ViewTerminalTool();
+  private readonly snapshotTool = new SnapshotTerminalTool();
   private readonly closeTool = new CloseTerminalTool();
   private readonly changeDirectoryTool = new ChangeDirectoryTool();
   private readonly queryTool = new QueryTool();
@@ -83,6 +86,7 @@ export class TerminalSessionTool {
         'type',
         'list',
         'view',
+        'snapshot',
         'close',
         'change_directory',
         'query',
@@ -90,7 +94,7 @@ export class TerminalSessionTool {
       ].includes(action)
     ) {
       throw new Error(
-        'action must be one of: open, type, list, view, close, change_directory, query.'
+        'action must be one of: open, type, list, view, snapshot, close, change_directory, query.'
       );
     }
     if (action === 'run_command') {
@@ -285,6 +289,14 @@ export class TerminalSessionTool {
       }
       case 'view': {
         result = await this.viewTool.execute(
+          terminalService,
+          this.normalizeViewArgs(rest),
+          context
+        );
+        break;
+      }
+      case 'snapshot': {
+        result = await this.snapshotTool.execute(
           terminalService,
           this.normalizeViewArgs(rest),
           context

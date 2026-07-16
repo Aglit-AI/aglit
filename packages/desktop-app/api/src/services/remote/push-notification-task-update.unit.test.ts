@@ -87,11 +87,12 @@ test('todo completion keeps the todo name in the body even when rich proof is at
     agentName: 'Agle',
     todoContent: 'Verify approval on the physical iPhone',
     taskTicketId: 'AGLE-902',
+    taskName: 'Fix physical iPhone approval flow',
     imageUrl: '/session-assets/aglit-agle-agent/session-1/proofs/frame.png',
   });
 
   const payload = calls[0]?.[1] as any;
-  expect(payload.title).toBe('✅ Agle finished todo (AGLE-902)');
+  expect(payload.title).toBe('✅ Agle finished todo (AGLE-902: Fix physical iPhone approval flow)');
   expect(payload.body).toBe('Verify approval on the physical iPhone');
   expect(payload.imageUrl).toBe('/session-assets/aglit-agle-agent/session-1/proofs/frame.png');
 });
@@ -105,8 +106,7 @@ test('approval notifications preserve exact remote session scope', async () => {
 
   const payload = calls[0]?.[1] as any;
   const sensitivePayload = calls[0]?.[2] as any;
-  const expectedDeepLink =
-    'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1';
+  const expectedDeepLink = 'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1';
   expect(payload.data.deepLink).toBe(expectedDeepLink);
   expect(sensitivePayload.deepLink).toBe(expectedDeepLink);
 });

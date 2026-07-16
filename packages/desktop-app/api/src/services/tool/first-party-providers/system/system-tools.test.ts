@@ -2,6 +2,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import sharp from 'sharp';
 import * as biometricApproval from './tools/biometric-approval';
 import type { CallToolResult, ToolResultMeta } from '@aglit-ai/types';
 import type { SystemToolsProvider as SystemToolsProviderType } from './system-tools';
@@ -41,9 +42,9 @@ const chatOrchestrator = require('../../../chat/chat-orchestrator-service') as {
     entry: Record<string, unknown>,
     options?: { persist?: boolean }
   ) => void;
-  getProviderInvocationEntry: (streamId: string) =>
-    | { status?: string; awaitingUserMessage?: boolean }
-    | undefined;
+  getProviderInvocationEntry: (
+    streamId: string
+  ) => { status?: string; awaitingUserMessage?: boolean } | undefined;
   unregisterProviderInvocation: (streamId: string, options?: { persist?: boolean }) => void;
 };
 const { TaskEmailRelayService } = require('../../../task/task-email-relay-service') as {
@@ -248,6 +249,19 @@ function createProviderWithStubs(options?: {
     {} as any, // PersonalizationService
     {} as any // AgentLearningService
   ) as TestSystemToolsProvider;
+}
+
+function attachRespondProof(
+  provider: TestSystemToolsProvider,
+  agentId: string,
+  sessionId: string
+): { toolExecutionId: string; imageAssetUri: string } {
+  const imageAssetUri = `/session-assets/${agentId}/${sessionId}/proofs/test-proof.png`;
+  (provider as any).resolveRespondToUserProofImage = jest.fn().mockResolvedValue({
+    path: path.join(os.tmpdir(), `${sessionId}-test-proof.png`),
+    url: imageAssetUri,
+  });
+  return { toolExecutionId: `proof-${sessionId}`, imageAssetUri };
 }
 
 describe('SystemToolsProvider voice helpers', () => {
@@ -1236,6 +1250,7 @@ describe('SystemToolsProvider approval gating', () => {
           action: 'respond_to_user',
           finalMessage: 'Need the target workflow before I can continue.',
           followUpSuggestions: ['Share the target website and workflow'],
+          proof: attachRespondProof(provider, agentId, sessionId),
         },
         {
           id: 'exec-respond-1',
@@ -1276,15 +1291,16 @@ describe('SystemToolsProvider approval gating', () => {
         'utf-8'
       );
 
-      const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
+      const applyChatSessionTaskLifecycleEvent = jest.fn().mockResolvedValue(null);
       const provider = createProviderWithStubs({
-        taskService: { syncChatSessionTaskMetadata },
+        taskService: { applyChatSessionTaskLifecycleEvent },
       });
       const result = await provider.executeTool(
         'p1_system',
         {
           action: 'respond_to_user',
           finalMessage: 'Validation complete.',
+          proof: attachRespondProof(provider, agentId, sessionId),
         },
         {
           id: 'exec-respond-no-followup',
@@ -1302,12 +1318,11 @@ describe('SystemToolsProvider approval gating', () => {
       expect(sessionConfig.awaitingUserMessage).toBe(true);
       expect(sessionConfig.hiddenUntilUserMessage).toBe(false);
       expect(sessionConfig.autoApproveTools).toBe(false);
-      expect(syncChatSessionTaskMetadata).toHaveBeenCalledWith(sessionId, {
-        latestUpdate: 'Validation complete.',
-        status: 'completed',
-        resolution: 'completed',
-        resolutionNote: 'Completed when the tracked chat responded to the user.',
-      });
+      expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalledWith(
+        sessionId,
+        'respond_to_user',
+        'Validation complete.'
+      );
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -1348,6 +1363,7 @@ describe('SystemToolsProvider approval gating', () => {
         {
           action: 'respond_to_user',
           finalMessage,
+          proof: attachRespondProof(provider, agentId, sessionId),
         },
         {
           id: 'exec-respond-visible-after-thought',
@@ -1410,6 +1426,7 @@ describe('SystemToolsProvider approval gating', () => {
         action: 'respond_to_user',
         finalMessage: 'All done.',
         followUpSuggestions: ['Anything else?'],
+        proof: attachRespondProof(provider, 'agent-blocked-1', 'session-blocked-1'),
       },
       {
         id: 'exec-respond-blocked-1',
@@ -1438,20 +1455,16 @@ describe('SystemToolsProvider approval gating', () => {
     });
     const sessionId = `session-clarify-${Date.now()}`;
     const streamId = `test-system-clarify-${Date.now()}`;
-    let stateWhenNotified:
-      | { status?: string; awaitingUserMessage?: boolean }
-      | undefined;
-    const sendTaskClarificationRequiredPushNotification = jest
-      .fn()
-      .mockImplementation(async () => {
-        const entry = chatOrchestrator.getProviderInvocationEntry(streamId);
-        stateWhenNotified = entry
-          ? {
-              status: entry.status,
-              awaitingUserMessage: entry.awaitingUserMessage,
-            }
-          : undefined;
-      });
+    let stateWhenNotified: { status?: string; awaitingUserMessage?: boolean } | undefined;
+    const sendTaskClarificationRequiredPushNotification = jest.fn().mockImplementation(async () => {
+      const entry = chatOrchestrator.getProviderInvocationEntry(streamId);
+      stateWhenNotified = entry
+        ? {
+            status: entry.status,
+            awaitingUserMessage: entry.awaitingUserMessage,
+          }
+        : undefined;
+    });
     const provider = createProviderWithStubs({
       agentService: { sendTaskClarificationRequiredPushNotification },
       sessionTodoService: { getSummary },
@@ -1749,6 +1762,7 @@ describe('SystemToolsProvider approval gating', () => {
         {
           action: 'respond_to_user',
           finalMessage: 'Validation complete.',
+          proof: attachRespondProof(provider, agentId, sessionId),
         },
         {
           id: 'exec-respond-email-speak',
@@ -1790,7 +1804,9 @@ describe('SystemToolsProvider approval gating', () => {
         JSON.stringify({ createdAt: new Date().toISOString(), voiceMode: true }, null, 2),
         'utf-8'
       );
-      fs.writeFileSync(proofPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+        .png()
+        .toFile(proofPath);
       fs.writeFileSync(
         path.join(toolUseDir, `000_${toolExecutionId}.json`),
         JSON.stringify(
@@ -1819,7 +1835,11 @@ describe('SystemToolsProvider approval gating', () => {
         {
           action: 'respond_to_user',
           finalMessage: 'Here is the proof.',
-          toolExecutionId,
+          proof: {
+            toolExecutionId,
+            imageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/proof.png`,
+            caption: 'Visible completion proof',
+          },
         },
         {
           id: 'exec-respond-email-proof',
@@ -1837,7 +1857,7 @@ describe('SystemToolsProvider approval gating', () => {
             expect.objectContaining({
               name: 'Proof screenshot.png',
               mimeType: 'image/png',
-              size: 4,
+              size: expect.any(Number),
               localPath: proofPath,
             }),
           ]),
@@ -1861,7 +1881,9 @@ describe('SystemToolsProvider approval gating', () => {
     try {
       fs.mkdirSync(path.dirname(proofPath), { recursive: true });
       fs.mkdirSync(toolUseDir, { recursive: true });
-      fs.writeFileSync(proofPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+        .png()
+        .toFile(proofPath);
       fs.writeFileSync(
         path.join(toolUseDir, `000_${toolExecutionId}.json`),
         JSON.stringify(
@@ -1885,11 +1907,56 @@ describe('SystemToolsProvider approval gating', () => {
         targetAgentId: agentId,
         sessionId,
         explicitProofExecutionId: toolExecutionId,
+        explicitProofImageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/proof%20image.png`,
       });
 
       expect(proofImage).toEqual({
         path: proofPath,
         url: `/session-assets/${agentId}/${sessionId}/proofs/proof%20image.png`,
+      });
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('uses the requested proof crop as the canonical notification and email image', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-proof-crop-${Date.now()}-`));
+    const agentId = 'agent-respond-proof-crop';
+    const sessionId = 'session-respond-proof-crop';
+    const toolExecutionId = 'exec-proof-crop';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const proofPath = path.join(sessionDir, 'proofs', 'full-proof.png');
+    const toolUseDir = path.join(sessionDir, 'tool-use');
+    const sourceAssetUri = `/session-assets/${agentId}/${sessionId}/proofs/full-proof.png`;
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+      fs.mkdirSync(toolUseDir, { recursive: true });
+      await sharp({ create: { width: 200, height: 100, channels: 3, background: '#ffffff' } })
+        .png()
+        .toFile(proofPath);
+      fs.writeFileSync(
+        path.join(toolUseDir, `000_${toolExecutionId}.json`),
+        JSON.stringify({ response: { _meta: { afterFrame: { path: sourceAssetUri } } } }),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs();
+      const proofImage = await (provider as any).resolveRespondToUserProofImage({
+        targetAgentId: agentId,
+        sessionId,
+        explicitProofExecutionId: toolExecutionId,
+        explicitProofImageAssetUri: sourceAssetUri,
+        proofBoundingBox: { x: 0.25, y: 0.2, width: 0.5, height: 0.6 },
+      });
+
+      expect(proofImage.url).toMatch(
+        new RegExp(`^/session-assets/${agentId}/${sessionId}/proof-crops/full-proof-`)
+      );
+      await expect(sharp(proofImage.path).metadata()).resolves.toMatchObject({
+        width: 100,
+        height: 60,
       });
     } finally {
       userDataSpy.mockRestore();
@@ -1918,8 +1985,12 @@ describe('SystemToolsProvider approval gating', () => {
         JSON.stringify({ createdAt: new Date().toISOString(), voiceMode: true }, null, 2),
         'utf-8'
       );
-      fs.writeFileSync(proofPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-      fs.writeFileSync(previewPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+        .png()
+        .toFile(proofPath);
+      await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+        .png()
+        .toFile(previewPath);
       fs.writeFileSync(
         path.join(toolUseDir, `000_${toolExecutionId}.json`),
         JSON.stringify(
@@ -1948,7 +2019,10 @@ describe('SystemToolsProvider approval gating', () => {
         {
           action: 'respond_to_user',
           finalMessage: 'Here is the model.',
-          toolExecutionId,
+          proof: {
+            toolExecutionId,
+            imageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/proof.png`,
+          },
           attachments: [{ label: 'preview.png', path: previewPath }],
         },
         {
@@ -1995,7 +2069,9 @@ describe('SystemToolsProvider approval gating', () => {
         JSON.stringify({ createdAt: new Date().toISOString(), voiceMode: true }, null, 2),
         'utf-8'
       );
-      fs.writeFileSync(proofPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+        .png()
+        .toFile(proofPath);
       fs.writeFileSync(
         path.join(toolUseDir, `000_${toolExecutionId}.json`),
         JSON.stringify(
@@ -2033,7 +2109,10 @@ describe('SystemToolsProvider approval gating', () => {
         {
           action: 'respond_to_user',
           finalMessage: 'Here is the proof.',
-          toolExecutionId,
+          proof: {
+            toolExecutionId,
+            imageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/browser-proof.png`,
+          },
         },
         {
           id: 'exec-respond-email-nested-proof',
@@ -2103,6 +2182,7 @@ describe('SystemToolsProvider approval gating', () => {
         {
           action: 'respond_to_user',
           finalMessage: 'All set.',
+          proof: attachRespondProof(provider, agentId, sessionId),
         },
         {
           id: 'exec-respond-email-voice',

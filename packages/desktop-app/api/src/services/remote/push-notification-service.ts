@@ -1153,9 +1153,7 @@ export class PushNotificationService {
 
     // Generic title/body for unencrypted envelope (what Apple servers see)
     const agentLabel = notificationFallbackBody(options?.agentName, 'Agent');
-    const taskIdentity = options?.taskTicketId?.trim()
-      ? ` (${options.taskTicketId.trim()})`
-      : '';
+    const taskIdentity = options?.taskTicketId?.trim() ? ` (${options.taskTicketId.trim()})` : '';
     const genericTitle = `⚠️ ${agentLabel} needs approval${taskIdentity}`;
     const genericBody = 'Needs your approval';
 
@@ -1553,6 +1551,7 @@ export class PushNotificationService {
       todoContent: string;
       proofLabel?: string;
       taskTicketId?: string;
+      taskName?: string;
       deviceId?: string;
       workspaceId?: string;
       imageUrl?: string;
@@ -1560,7 +1559,8 @@ export class PushNotificationService {
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const normalizedTodoContent = options.todoContent.trim().toLowerCase().replace(/\s+/g, ' ');
-    const normalizedProofLabel = options.proofLabel?.trim().toLowerCase().replace(/\s+/g, ' ') ?? '';
+    const normalizedProofLabel =
+      options.proofLabel?.trim().toLowerCase().replace(/\s+/g, ' ') ?? '';
     const todoCompletionDedupe = await this.reserveNotificationDedupe(
       'todo-completion',
       [agentId, sessionId, normalizedTodoContent, normalizedProofLabel].join(':'),
@@ -1574,7 +1574,13 @@ export class PushNotificationService {
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const todoLabel = notificationFallbackBody(options.todoContent, 'Todo completed');
     const taskIdentity = options.taskTicketId?.trim();
-    const title = `✅ ${agentLabel} finished todo${taskIdentity ? ` (${taskIdentity})` : ''}`;
+    const taskName = options.taskName?.trim();
+    const taskLabel = taskIdentity
+      ? taskName
+        ? `${taskIdentity}: ${taskName}`
+        : taskIdentity
+      : null;
+    const title = `✅ ${agentLabel} finished todo${taskLabel ? ` (${taskLabel})` : ''}`;
     const body = todoLabel;
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options.deviceId,

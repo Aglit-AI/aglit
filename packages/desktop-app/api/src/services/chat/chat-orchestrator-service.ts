@@ -1369,9 +1369,7 @@ const isPersistedInvocationOwnerStale = (record: PersistedInvocationEntry): bool
       ? record.ownerProcessPid
       : null;
   return (
-    ownerProcessPid !== null &&
-    ownerProcessPid !== process.pid &&
-    !isProcessAlive(ownerProcessPid)
+    ownerProcessPid !== null && ownerProcessPid !== process.pid && !isProcessAlive(ownerProcessPid)
   );
 };
 
@@ -1501,7 +1499,11 @@ const resolveSessionConfigModel = (config: Record<string, unknown> | null): stri
 
 const normalizeCodexRecoveryModel = (model: string | null): string => {
   const normalized = typeof model === 'string' ? model.trim() : '';
-  if (!normalized || normalized.toLowerCase() === 'smart-auto' || normalized.toLowerCase() === 'aglit') {
+  if (
+    !normalized ||
+    normalized.toLowerCase() === 'smart-auto' ||
+    normalized.toLowerCase() === 'aglit'
+  ) {
     return 'gpt-5.6';
   }
   return normalized;
@@ -1803,7 +1805,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
   console.log(`[ProviderInvocationRegistry] Codex recovery scan started records=${records.length}`);
   let attempted = 0;
   let nativeStarted = 0;
-  let fallbackStarted = 0;
+  const fallbackStarted = 0;
   let failed = 0;
   const inactiveRecoverySkippedSessionIds = new Set<string>();
 
@@ -3711,16 +3713,19 @@ export function clearClarificationFlag(sessionId: string): void {
 
 export function sendDesktopSessionCompletedNotification(
   agentName: string | undefined,
-  initialUserMessage: string,
   finalMessage: string,
-  imageUrl?: string
+  imageUrl?: string,
+  taskContext?: {
+    taskName?: string;
+    taskTicketId?: string;
+    isRecurring?: boolean;
+  }
 ): void {
   const safeAgentName = agentName?.trim() || 'Agent';
-  const truncatedPrompt = truncateForNotification(initialUserMessage, 80);
-  const title =
-    truncatedPrompt.length > 0
-      ? `${safeAgentName} responded to "${truncatedPrompt}"`
-      : `${safeAgentName} finished a task`;
+  const taskTicketId = taskContext?.taskTicketId?.trim();
+  const title = taskContext?.taskName?.trim()
+    ? `${taskContext.isRecurring ? '🔁' : '✨'} ${safeAgentName} finished task${taskTicketId ? ` (${taskTicketId})` : ''}`
+    : `${safeAgentName} replied`;
   const body = truncateForNotification(finalMessage, 200) || 'All done!';
   showSessionNotification(title, body, true, imageUrl);
 }
@@ -4213,7 +4218,11 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       return true;
     }
 
-    const stopOnSystemToolActions = ['respond_to_user', 'wait_for_message', 'request_clarification'];
+    const stopOnSystemToolActions = [
+      'respond_to_user',
+      'wait_for_message',
+      'request_clarification',
+    ];
 
     let firstEventResolve: (() => void) | null = null;
     const firstEventPromise = new Promise<void>(resolve => {
@@ -4221,10 +4230,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     });
     let firstEventTimeout: NodeJS.Timeout | null = null;
     const firstEventTimeoutPromise = new Promise<'timeout'>(resolve => {
-      firstEventTimeout = setTimeout(
-        () => resolve('timeout'),
-        INVOCATION_FIRST_EVENT_TIMEOUT_MS
-      );
+      firstEventTimeout = setTimeout(() => resolve('timeout'), INVOCATION_FIRST_EVENT_TIMEOUT_MS);
     });
     const drainPromise = drainSseStream(reader, {
       stopOnEventTypes: ['session_stop', 'session_finalized'],
@@ -5551,124 +5557,127 @@ export class ChatOrchestratorService {
         // Restart the invocation asynchronously
         // Avoid a tight provider-exit loop while keeping a natively resumable
         // session active until it explicitly hands off or the user cancels.
-        setTimeout(async () => {
-          try {
-            if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
-              return;
-            }
-
-            // Drop the old invocation entry immediately before recovery restart so
-            // the new stream can register cleanly for the same session.
-            doUnregister();
-
-            const requestScopedPublicApiToken =
-              typeof request.additionalEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string'
-                ? request.additionalEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN
-                : null;
-            const recoveryDispatchAttempts = Math.max(
-              1,
-              Number.parseInt(process.env.AGLIT_RECOVERY_DISPATCH_ATTEMPTS ?? '3', 10) || 3
-            );
-            const recoveryDispatchDelayMs = Math.max(
-              250,
-              Number.parseInt(process.env.AGLIT_RECOVERY_DISPATCH_DELAY_MS ?? '1500', 10) || 1500
-            );
-
-            for (
-              let dispatchAttempt = 1;
-              dispatchAttempt <= recoveryDispatchAttempts;
-              dispatchAttempt += 1
-            ) {
-              if (dispatchAttempt > 1) {
-                await new Promise(resolve => setTimeout(resolve, recoveryDispatchDelayMs));
-                if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
-                  return;
-                }
+        setTimeout(
+          async () => {
+            try {
+              if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
+                return;
               }
 
-              if (nativeCodexSessionId) {
-                const nativeResumeStarted = await invokeSession({
+              // Drop the old invocation entry immediately before recovery restart so
+              // the new stream can register cleanly for the same session.
+              doUnregister();
+
+              const requestScopedPublicApiToken =
+                typeof request.additionalEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string'
+                  ? request.additionalEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN
+                  : null;
+              const recoveryDispatchAttempts = Math.max(
+                1,
+                Number.parseInt(process.env.AGLIT_RECOVERY_DISPATCH_ATTEMPTS ?? '3', 10) || 3
+              );
+              const recoveryDispatchDelayMs = Math.max(
+                250,
+                Number.parseInt(process.env.AGLIT_RECOVERY_DISPATCH_DELAY_MS ?? '1500', 10) || 1500
+              );
+
+              for (
+                let dispatchAttempt = 1;
+                dispatchAttempt <= recoveryDispatchAttempts;
+                dispatchAttempt += 1
+              ) {
+                if (dispatchAttempt > 1) {
+                  await new Promise(resolve => setTimeout(resolve, recoveryDispatchDelayMs));
+                  if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
+                    return;
+                  }
+                }
+
+                if (nativeCodexSessionId) {
+                  const nativeResumeStarted = await invokeSession({
+                    agentId,
+                    sessionId,
+                    query:
+                      `${continuationMessage}\n\n` +
+                      `Do not mention recovery, retries, or internal scaffolding to the user.`,
+                    model: request.model ?? null,
+                    provider: 'codex',
+                    suppressUserMessageLog: true,
+                    recordUserMessage: false,
+                    isRecoverySession: true,
+                    codexResumeSessionId: nativeCodexSessionId,
+                    requestScopedPublicApiToken,
+                  });
+                  if (nativeResumeStarted) {
+                    console.log(
+                      `✅ [ChatOrchestratorService] Restarted Codex session ${sessionId} via native resume`
+                    );
+                    return;
+                  }
+                  console.warn(
+                    `⚠️ [ChatOrchestratorService] Codex native resume failed for ${sessionId} (dispatch attempt ${dispatchAttempt}/${recoveryDispatchAttempts}); retrying native resume only because a native thread id exists`
+                  );
+                  continue;
+                }
+
+                if (request.provider === 'codex') {
+                  console.warn(
+                    `⚠️ [ChatOrchestratorService] Not restarting Codex session ${sessionId} without a native thread id; fresh fallback would replay the expanded prompt and burn quota`
+                  );
+                  return;
+                }
+
+                // Use invokeSession helper which goes through provider-request-handler.
+                // This ensures proper registration in activeProviderInvocations.
+                const success = await invokeSession({
                   agentId,
                   sessionId,
                   query:
                     `${continuationMessage}\n\n` +
                     `Do not mention recovery, retries, or internal scaffolding to the user.`,
                   model: request.model ?? null,
-                  provider: 'codex',
+                  provider: request.provider,
                   suppressUserMessageLog: true,
                   recordUserMessage: false,
                   isRecoverySession: true,
-                  codexResumeSessionId: nativeCodexSessionId,
+                  imageAttachment: latestUserRequest?.imageAttachment,
                   requestScopedPublicApiToken,
                 });
-                if (nativeResumeStarted) {
+
+                if (success) {
                   console.log(
-                    `✅ [ChatOrchestratorService] Restarted Codex session ${sessionId} via native resume`
+                    `✅ [ChatOrchestratorService] Restarted session ${sessionId} for finalization steering`
                   );
                   return;
                 }
+
                 console.warn(
-                  `⚠️ [ChatOrchestratorService] Codex native resume failed for ${sessionId} (dispatch attempt ${dispatchAttempt}/${recoveryDispatchAttempts}); retrying native resume only because a native thread id exists`
+                  `⚠️ [ChatOrchestratorService] Recovery dispatch failed for ${sessionId} (attempt ${dispatchAttempt}/${recoveryDispatchAttempts})`
                 );
-                continue;
               }
 
-              if (request.provider === 'codex') {
-                console.warn(
-                  `⚠️ [ChatOrchestratorService] Not restarting Codex session ${sessionId} without a native thread id; fresh fallback would replay the expanded prompt and burn quota`
-                );
-                return;
-              }
-
-              // Use invokeSession helper which goes through provider-request-handler.
-              // This ensures proper registration in activeProviderInvocations.
-              const success = await invokeSession({
-                agentId,
-                sessionId,
-                query:
-                  `${continuationMessage}\n\n` +
-                  `Do not mention recovery, retries, or internal scaffolding to the user.`,
-                model: request.model ?? null,
-                provider: request.provider,
-                suppressUserMessageLog: true,
-                recordUserMessage: false,
-                isRecoverySession: true,
-                imageAttachment: latestUserRequest?.imageAttachment,
-                requestScopedPublicApiToken,
-              });
-
-              if (success) {
-                console.log(
-                  `✅ [ChatOrchestratorService] Restarted session ${sessionId} for finalization steering`
-                );
-                return;
-              }
-
-              console.warn(
-                `⚠️ [ChatOrchestratorService] Recovery dispatch failed for ${sessionId} (attempt ${dispatchAttempt}/${recoveryDispatchAttempts})`
+              throw new Error('Recovery invocation failed');
+            } catch (error) {
+              console.error(
+                `❌ [ChatOrchestratorService] Failed to restart session ${sessionId} for finalization:`,
+                error
               );
+              emitEventToSession(sessionId, {
+                type: 'session_stop',
+                success: false,
+                reason: 'Failed to restart for finalization',
+                sessionId,
+                agentId,
+                ...stopContext,
+              });
+              clearFinalizedFlag(sessionId);
+              doUnregister();
+            } finally {
+              endRecoveryDispatch(sessionId);
             }
-
-            throw new Error('Recovery invocation failed');
-          } catch (error) {
-            console.error(
-              `❌ [ChatOrchestratorService] Failed to restart session ${sessionId} for finalization:`,
-              error
-            );
-            emitEventToSession(sessionId, {
-              type: 'session_stop',
-              success: false,
-              reason: 'Failed to restart for finalization',
-              sessionId,
-              agentId,
-              ...stopContext,
-            });
-            clearFinalizedFlag(sessionId);
-            doUnregister();
-          } finally {
-            endRecoveryDispatch(sessionId);
-          }
-        }, nativeCodexSessionId ? 2000 : 0);
+          },
+          nativeCodexSessionId ? 2000 : 0
+        );
       } else if (code === 0 && !finalizedWithoutTodos && !wasSessionUserCancelled(sessionId)) {
         const reason = hasUnresolvedTodos
           ? 'Exited with unresolved todos (max restart attempts reached)'

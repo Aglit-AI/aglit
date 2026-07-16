@@ -4,7 +4,10 @@ import * as fsPromises from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 
-import { ensureSyntheticNonImageProofImage } from './terminal-proof-image-service';
+import {
+  createTerminalSnapshotProofImage,
+  ensureSyntheticNonImageProofImage,
+} from './terminal-proof-image-service';
 
 jest.mock('child_process', () => ({ execFile: jest.fn() }));
 jest.mock('../../../../utils/path-manager', () => ({
@@ -26,7 +29,12 @@ describe('terminal proof image service', () => {
     await fsPromises.writeFile(sourcePath, Buffer.from('video'));
 
     (execFile as unknown as jest.Mock).mockImplementation(
-      (_binary: string, args: string[], _options: unknown, callback: (error: Error | null) => void) => {
+      (
+        _binary: string,
+        args: string[],
+        _options: unknown,
+        callback: (error: Error | null) => void
+      ) => {
         fs.writeFileSync(args.at(-1)!, Buffer.from('png-frame'));
         callback(null);
       }
@@ -72,6 +80,32 @@ describe('terminal proof image service', () => {
       expect(result).toMatch(
         /^\/session-assets\/sessions\/session-global\/proofs\/non-image-proof-[a-f0-9]+\.png$/
       );
+    } finally {
+      await fsPromises.rm(sessionPath, { recursive: true, force: true });
+    }
+  });
+
+  it('creates an immutable agent-scoped terminal snapshot for explicit proof', async () => {
+    const sessionPath = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'aglit-terminal-proof-'));
+    try {
+      const result = await createTerminalSnapshotProofImage({
+        sessionPath,
+        agentId: 'aglit-agle-agent',
+        sessionId: 'session-terminal',
+        windowId: 'terminal-1',
+        executionId: 'snapshot-exec-1',
+        content: 'old line\nCPU reduced from 90% to 12%\nvalidation passed',
+        lastLines: 2,
+        title: 'CPU reduction proof',
+      });
+
+      expect(result.sessionAssetUri).toBe(
+        '/session-assets/aglit-agle-agent/session-terminal/proofs/terminal-snapshot-snapshot-exec-1.png'
+      );
+      expect(result.lineCount).toBe(2);
+      await expect(fsPromises.stat(result.localPath)).resolves.toMatchObject({
+        size: expect.any(Number),
+      });
     } finally {
       await fsPromises.rm(sessionPath, { recursive: true, force: true });
     }

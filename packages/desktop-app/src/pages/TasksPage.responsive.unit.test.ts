@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const tasksPageSource = fs.readFileSync(path.resolve(__dirname, './TasksPage.tsx'), 'utf8');
+const settingsDialogSource = fs.readFileSync(
+  path.resolve(__dirname, '../components/settings/SettingsDialog.tsx'),
+  'utf8'
+);
 const remoteHeaderSource = fs.readFileSync(
   path.resolve(__dirname, '../components/aglit/RemoteWorkspaceHeader.tsx'),
   'utf8'
@@ -37,18 +41,20 @@ describe('TasksPage responsive controls', () => {
     );
     expect(tasksPageSource).toContain('setTaskSummaryOpen(true);');
     expect(tasksPageSource).toContain('void handleRefreshTaskSummary();');
-    expect(tasksPageSource).toContain("tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'");
+    expect(tasksPageSource).toContain(
+      "tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'"
+    );
     expect(tasksPageSource).not.toContain('aria-label="Board view"');
     expect(tasksPageSource).not.toContain('aria-label="List view"');
   });
 
-  it('keeps notification settings on the compact Tasks toolbar row', () => {
+  it('keeps notification settings in user settings instead of the Tasks toolbar', () => {
     expect(tasksPageSource).toContain(
       'aglit-tasks-actions flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2'
     );
-    expect(tasksPageSource).toMatch(
-      /className="inline-flex h-9 w-8 shrink-0[^\"]+sm:h-10 sm:w-10"\s+aria-label="Notification settings"/
-    );
+    expect(tasksPageSource).not.toContain('aria-label="Notification settings"');
+    expect(settingsDialogSource).toContain("id: 'account-notifications'");
+    expect(settingsDialogSource).toContain('data-testid="user-notification-preferences"');
   });
 
   it('uses an unambiguous account icon instead of a derived text initial', () => {
@@ -57,10 +63,20 @@ describe('TasksPage responsive controls', () => {
     expect(remoteHeaderSource).not.toContain('{initials}');
   });
 
+  it('keeps the New Chat action visible even when New Chat is already active', () => {
+    expect(remoteHeaderSource).toContain('{onNewChat || newChatHref ? (');
+    expect(remoteHeaderSource).not.toContain('&& !newChatActive');
+    expect(remoteHeaderSource).toContain(
+      "aria-current={chatMode === 'new' && !tasksOpen ? 'page' : undefined}"
+    );
+  });
+
   it('compacts only the attachment trigger, not attachment menu rows', () => {
     expect(attachmentControlsSource).toContain('data-chat-attachment-controls="true"');
     expect(attachmentControlsSource).toContain('data-chat-attachment-trigger="true"');
-    expect(indexCss).toContain(".aglit-new-chat-composer-actions\n    [data-chat-attachment-controls='true']");
+    expect(indexCss).toContain(
+      ".aglit-new-chat-composer-actions\n    [data-chat-attachment-controls='true']"
+    );
     expect(indexCss).toContain("> [data-chat-attachment-trigger='true'] {");
     expect(indexCss).not.toContain('.aglit-new-chat-composer-actions > div button');
   });
@@ -74,7 +90,7 @@ describe('TasksPage responsive controls', () => {
     expect(liveReviewIndex).toBeGreaterThan(immediateSnapshotIndex);
     expect(tasksPageSource).toContain('applyLocalProgressSnapshot(transportStatusReason)');
     expect(tasksPageSource).toContain(
-      'applyLocalProgressSnapshot(error instanceof Error ? error.message : \'Live audit unavailable\')'
+      "applyLocalProgressSnapshot(error instanceof Error ? error.message : 'Live audit unavailable')"
     );
     expect(tasksPageSource).toContain(
       "`workspace-task-review-${workspaceId || taskDeviceId || 'default'}-${Date.now()}`"
@@ -86,7 +102,9 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).toContain(
       'persistTaskReviewUpdate(workspaceId, taskAgentId, selectedWeekStartMs, {'
     );
-    expect(tasksPageSource).toContain('const taskReviewRangeRef = React.useRef(selectedWeekStartMs)');
+    expect(tasksPageSource).toContain(
+      'const taskReviewRangeRef = React.useRef(selectedWeekStartMs)'
+    );
     expect(tasksPageSource).toContain('void handleRefreshTaskSummary();');
     expect(tasksPageSource).toContain('rangeLabel: formatWeekRange(selectedWeekStartMs)');
     expect(tasksPageSource).toContain('Active task inventory (every item must be addressed):');

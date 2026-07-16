@@ -43,20 +43,21 @@ import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { isTaskSummaryFocused } from './taskFocus';
 import { type TaskPriority, getTaskPriority } from './taskMetadata';
+import { sanitizeTaskPresentationText } from './taskPresentation';
+import { resolvePreviewFramePathFromToolExecutions } from './taskProofPreview';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
 } from './taskStatus';
-import { sanitizeTaskPresentationText } from './taskPresentation';
-import { resolvePreviewFramePathFromToolExecutions } from './taskProofPreview';
 
 type TaskBoardPanelProps = {
   issuePrefix?: string;
   agentName?: string;
   focusedTaskId?: string | null;
   onTaskClick?: (summary: P1ChatConversationSummary) => void;
+  onTaskSettings?: (summary: P1ChatConversationSummary) => void;
   summaries?: P1ChatConversationSummary[];
   dependencySummaries?: P1ChatConversationSummary[];
   issueKeyBySummaryId?: Map<string, string>;
@@ -282,9 +283,7 @@ const readStringList = (value: unknown): string[] => {
   if (!Array.isArray(value)) {
     return [];
   }
-  return value
-    .map(item => (typeof item === 'string' ? item.trim() : ''))
-    .filter(Boolean);
+  return value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
 };
 
 const readNonNegativeCount = (value: unknown): number | null => {
@@ -807,6 +806,7 @@ export function TaskBoardPanel({
   agentName = 'Aglit AI',
   focusedTaskId,
   onTaskClick,
+  onTaskSettings,
   summaries: summariesOverride,
   dependencySummaries: dependencySummariesOverride,
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
@@ -1379,8 +1379,7 @@ export function TaskBoardPanel({
                       previewParts;
                     const displayTitle = getTaskCardTitle(summary, previewParts);
                     const fallbackPreview = getSummaryPreview(summary);
-                    const blockedReason =
-                      column.id === 'paused' ? getBlockedReason(summary) : null;
+                    const blockedReason = column.id === 'paused' ? getBlockedReason(summary) : null;
                     const pendingApprovalId =
                       column.id === 'paused' ? getPendingApprovalId(summary) : null;
                     const previewFrameSrc = getPreviewFrameSrc(summary, conversation);
@@ -1399,15 +1398,20 @@ export function TaskBoardPanel({
                       'No agent update'
                     );
                     const todoProgress = getTaskTodoProgress(summary, conversation);
-                    const canRunTask = Boolean(
-                      onRunTask && taskActionId && column.id === 'draft'
-                    );
+                    const canRunTask = Boolean(onRunTask && taskActionId && column.id === 'draft');
                     const isRunningTask = Boolean(taskActionId && runningTaskId === taskActionId);
                     return (
-                      <button
+                      <div
                         key={summary.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => onTaskClick?.(summary)}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            onTaskClick?.(summary);
+                          }
+                        }}
                         data-focused-task={isFocusedTask ? 'true' : undefined}
                         className={`block w-full rounded-lg border bg-white p-4 text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
                           isFocusedTask
@@ -1457,11 +1461,11 @@ export function TaskBoardPanel({
                             onClick={event => {
                               event.preventDefault();
                               event.stopPropagation();
-                              onTaskClick?.(summary);
+                              onTaskSettings?.(summary);
                             }}
                             className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-500 transition hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-800"
-                            aria-label={`Task details for ${displayTitle}`}
-                            title="Task details"
+                            aria-label={`Task settings for ${displayTitle}`}
+                            title="Task settings"
                           >
                             <Settings2 className="h-3.5 w-3.5" />
                           </button>
@@ -1572,7 +1576,7 @@ export function TaskBoardPanel({
                             )}
                           </span>
                         </div>
-                      </button>
+                      </div>
                     );
                   })
                 )}

@@ -11,9 +11,7 @@ describe('appendTodoProgressHint', () => {
   });
 
   it('independently adds the documentation and diagram reminder for its randomized branch', () => {
-    expect(appendTodoProgressHint(undefined, 0.9, 0.19, 0.9)).toBe(
-      DOCUMENTATION_PROGRESS_HINT
-    );
+    expect(appendTodoProgressHint(undefined, 0.9, 0.19, 0.9)).toBe(DOCUMENTATION_PROGRESS_HINT);
     expect(DOCUMENTATION_PROGRESS_HINT).toContain('durable documentation');
     expect(DOCUMENTATION_PROGRESS_HINT).toMatch(/architecture, sequence, or flow diagrams/i);
   });
@@ -33,7 +31,8 @@ describe('appendTodoProgressHint', () => {
   it('randomly reminds the model to inspect proof and provide a normalized crop', () => {
     expect(appendTodoProgressHint(undefined, 0.9, 0.9, 0.19)).toBe(PROOF_QUALITY_HINT);
     expect(PROOF_QUALITY_HINT).toMatch(/black, blank, stale, ambiguous, or unrelated/i);
-    expect(PROOF_QUALITY_HINT).toContain('proofBoundingBox');
+    expect(PROOF_QUALITY_HINT).toContain('proof.boundingBox');
+    expect(PROOF_QUALITY_HINT).toContain('proof.imageAssetUri');
   });
 
   it('leaves existing metadata unchanged outside the reminder branch', () => {

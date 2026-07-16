@@ -4,7 +4,6 @@ import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import {
   CalendarClock,
-  Bell,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -21,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 
+import { typedApi } from '../api/desktop-api';
 import MarkdownRenderer from '../components/MarkdownRenderer';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
@@ -32,11 +32,13 @@ import {
   normalizePrimaryAssistantAgentId,
 } from '../components/aglit/aglitWorkspaceModel';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
-import {
-  TaskBoardPanel,
-  buildTaskIssueKeyMap,
-} from '../components/tasks/TaskBoardPanel';
+import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
+import {
+  pickDistinctTaskUpdate,
+  sanitizeTaskPresentationText,
+} from '../components/tasks/taskPresentation';
+import { withTaskProgressReviewTimeout } from '../components/tasks/taskProgressUpdate';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
@@ -44,13 +46,6 @@ import {
   isOnDemandTaskSummary,
   isUnfinishedTaskSummary,
 } from '../components/tasks/taskStatus';
-import {
-  pickDistinctTaskUpdate,
-  sanitizeTaskPresentationText,
-} from '../components/tasks/taskPresentation';
-import { withTaskProgressReviewTimeout } from '../components/tasks/taskProgressUpdate';
-import { typedApi } from '../api/desktop-api';
-import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
@@ -60,9 +55,11 @@ import {
   type TaskSequenceGraph,
   type TaskTrigger,
   type Task as UITask,
+  useCancelTask,
   useCreateTask,
   useRunTask,
   useTasks,
+  useUpdateTask,
 } from '../hooks/useTasks';
 import { useToast } from '../hooks/useToast';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -81,45 +78,6 @@ import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
 import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
-
-type PushNotificationPreferences = {
-  taskCreated: boolean;
-  taskCompleted: boolean;
-  taskUpdates: boolean;
-  todoCompleted: boolean;
-  todoCancelled: boolean;
-  approvals: boolean;
-  clarifications: boolean;
-  chatReplies: boolean;
-};
-
-const DEFAULT_PUSH_NOTIFICATION_PREFERENCES: PushNotificationPreferences = {
-  taskCreated: true,
-  taskCompleted: true,
-  taskUpdates: true,
-  todoCompleted: true,
-  todoCancelled: true,
-  approvals: true,
-  clarifications: true,
-  chatReplies: true,
-};
-
-const PUSH_NOTIFICATION_PREFERENCE_OPTIONS: Array<{
-  key: keyof PushNotificationPreferences;
-  label: string;
-  description: string;
-}> = [
-  { key: 'taskCreated', label: 'Task created', description: 'When a new task is created.' },
-  { key: 'taskCompleted', label: 'Task completed', description: 'Final task responses.' },
-  { key: 'taskUpdates', label: 'Task updates', description: 'Non-final task status changes.' },
-  { key: 'todoCompleted', label: 'Todo completed', description: 'Completed todos and proof.' },
-  { key: 'todoCancelled', label: 'Todo cancelled', description: 'Cancelled todo records.' },
-  { key: 'approvals', label: 'Approvals', description: 'Tool requests waiting for a decision.' },
-  { key: 'clarifications', label: 'Input needed', description: 'Tasks waiting for your input.' },
-  { key: 'chatReplies', label: 'Chat replies', description: 'Completed replies outside tasks.' },
-];
-
-const tasksPublicApiClient = createDesktopPublicApiClient();
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -158,9 +116,7 @@ const DEFAULT_COMPANY_SCOPE_ID = 'Default';
 
 const normalizeEmailList = (value: string[]): string[] =>
   Array.from(
-    new Set(
-      value.map(entry => entry.trim().toLowerCase()).filter(entry => entry.length > 0)
-    )
+    new Set(value.map(entry => entry.trim().toLowerCase()).filter(entry => entry.length > 0))
   );
 
 const companyUserMatchesWorkspace = (
@@ -1905,6 +1861,308 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
   );
 });
 
+type TaskSettingsPriority = '' | 'p0' | 'p1' | 'p2';
+
+type TaskSettingsDraft = {
+  name: string;
+  description: string;
+  status: TaskStatusBucket;
+  priority: TaskSettingsPriority;
+  categoriesText: string;
+  parentTaskId: string;
+  blockedByTaskIdsText: string;
+};
+
+const getTaskSettingsRecord = (summary: P1ChatConversationSummary): Record<string, unknown> => {
+  const context = getSummaryContext(summary);
+  return context?.task && typeof context.task === 'object'
+    ? (context.task as Record<string, unknown>)
+    : {};
+};
+
+const buildInitialTaskSettingsDraft = (summary: P1ChatConversationSummary): TaskSettingsDraft => {
+  const context = getSummaryContext(summary);
+  const task = getTaskSettingsRecord(summary);
+  const priorityValue = readTrimmedString(task.priority) ?? readTrimmedString(context?.priority);
+  const priority: TaskSettingsPriority =
+    priorityValue === 'p0' || priorityValue === 'p1' || priorityValue === 'p2' ? priorityValue : '';
+  const categories = normalizeTaskCategoryList(task.categories ?? context?.categories);
+  const description =
+    sanitizeTaskPresentationText(readTrimmedString(task.description)) ||
+    sanitizeTaskPresentationText(readTrimmedString(context?.recentPreviewFirstMessage)) ||
+    '';
+  return {
+    name:
+      sanitizeTaskPresentationText(readTrimmedString(task.name)) ||
+      sanitizeTaskPresentationText(summary.title) ||
+      summary.id,
+    description,
+    status: getTaskStatusBucket(summary),
+    priority,
+    categoriesText: categories.join(', '),
+    parentTaskId:
+      readTrimmedString(task.parentTaskId) ?? readTrimmedString(context?.parentTaskId) ?? '',
+    blockedByTaskIdsText: getTaskDependencyIds(summary).join(', '),
+  };
+};
+
+type TaskSettingsDialogProps = {
+  summary: P1ChatConversationSummary | null;
+  issueKey?: string;
+  busyAction: 'save' | 'cancel' | 'duplicate' | null;
+  onClose: () => void;
+  onSave: (draft: TaskSettingsDraft) => Promise<void>;
+  onCancelTask: () => Promise<void>;
+  onMarkDuplicate: () => Promise<void>;
+};
+
+const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
+  summary,
+  issueKey,
+  busyAction,
+  onClose,
+  onSave,
+  onCancelTask,
+  onMarkDuplicate,
+}: TaskSettingsDialogProps) {
+  const [draft, setDraft] = React.useState<TaskSettingsDraft | null>(null);
+  React.useEffect(() => {
+    setDraft(summary ? buildInitialTaskSettingsDraft(summary) : null);
+  }, [summary]);
+  React.useEffect(() => {
+    if (!summary || typeof window === 'undefined') {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busyAction) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [busyAction, onClose, summary]);
+  if (!summary || !draft) {
+    return null;
+  }
+  const isBusy = busyAction != null;
+  const taskLabel = issueKey || summary.id;
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!draft.name.trim() || isBusy) {
+      return;
+    }
+    await onSave({
+      ...draft,
+      name: draft.name.trim(),
+      description: draft.description.trim(),
+      categoriesText: draft.categoriesText.trim(),
+      parentTaskId: draft.parentTaskId.trim(),
+      blockedByTaskIdsText: draft.blockedByTaskIdsText.trim(),
+    });
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-2 py-3 backdrop-blur-sm sm:px-4 sm:py-6">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="task-settings-dialog-title"
+        className="flex max-h-[calc(100vh-1rem)] w-full max-w-[900px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl sm:max-h-[calc(100vh-2rem)]"
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-4 py-4 sm:px-6 sm:py-5">
+          <div className="min-w-0">
+            <h2
+              id="task-settings-dialog-title"
+              className="text-lg font-semibold leading-6 sm:text-xl"
+            >
+              Task settings
+            </h2>
+            <p className="mt-1 text-xs font-medium text-neutral-500 sm:text-sm">
+              Configure {taskLabel}. Changes are saved to the task definition and its audit history.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isBusy}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-50"
+            aria-label="Close task settings"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-neutral-50 px-3 py-4 sm:px-6 sm:py-5">
+            <section className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
+              <label className="block">
+                <NewTaskFieldLabel>Title</NewTaskFieldLabel>
+                <input
+                  autoFocus
+                  value={draft.name}
+                  onChange={event =>
+                    setDraft(current =>
+                      current ? { ...current, name: event.target.value } : current
+                    )
+                  }
+                  className="h-12 w-full rounded-lg border border-neutral-200 bg-white px-3 text-lg font-semibold text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                  disabled={isBusy}
+                />
+              </label>
+              <label className="mt-4 block">
+                <NewTaskFieldLabel>Description</NewTaskFieldLabel>
+                <textarea
+                  value={draft.description}
+                  onChange={event =>
+                    setDraft(current =>
+                      current ? { ...current, description: event.target.value } : current
+                    )
+                  }
+                  rows={5}
+                  className="w-full resize-y rounded-lg border border-neutral-200 bg-white px-3 py-2.5 text-sm leading-6 text-neutral-900 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                  placeholder="Describe the outcome and acceptance criteria"
+                  disabled={isBusy}
+                />
+              </label>
+            </section>
+            <section className="grid gap-4 rounded-lg border border-neutral-200 bg-white p-4 shadow-sm sm:grid-cols-2">
+              <label className="block">
+                <NewTaskFieldLabel>Status</NewTaskFieldLabel>
+                <select
+                  value={draft.status}
+                  onChange={event =>
+                    setDraft(current =>
+                      current
+                        ? { ...current, status: event.target.value as TaskStatusBucket }
+                        : current
+                    )
+                  }
+                  className={NEW_TASK_INPUT_CLASS}
+                  disabled={isBusy}
+                >
+                  {TASK_STATUS_COLUMN_OPTIONS.map(option => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <NewTaskFieldLabel>Priority</NewTaskFieldLabel>
+                <select
+                  value={draft.priority}
+                  onChange={event =>
+                    setDraft(current =>
+                      current
+                        ? { ...current, priority: event.target.value as TaskSettingsPriority }
+                        : current
+                    )
+                  }
+                  className={NEW_TASK_INPUT_CLASS}
+                  disabled={isBusy}
+                >
+                  <option value="">Default</option>
+                  <option value="p0">P0 — Urgent / blocking</option>
+                  <option value="p1">P1 — Important</option>
+                  <option value="p2">P2 — Normal follow-up</option>
+                </select>
+              </label>
+              <label className="block sm:col-span-2">
+                <NewTaskFieldLabel>Categories</NewTaskFieldLabel>
+                <input
+                  value={draft.categoriesText}
+                  onChange={event =>
+                    setDraft(current =>
+                      current ? { ...current, categoriesText: event.target.value } : current
+                    )
+                  }
+                  placeholder="Comma-separated categories"
+                  className={NEW_TASK_INPUT_CLASS}
+                  disabled={isBusy}
+                />
+              </label>
+              <label className="block">
+                <NewTaskFieldLabel>Parent task</NewTaskFieldLabel>
+                <input
+                  value={draft.parentTaskId}
+                  onChange={event =>
+                    setDraft(current =>
+                      current ? { ...current, parentTaskId: event.target.value } : current
+                    )
+                  }
+                  placeholder="Task or ticket ID"
+                  className={NEW_TASK_INPUT_CLASS}
+                  disabled={isBusy}
+                />
+              </label>
+              <label className="block">
+                <NewTaskFieldLabel>Blocked by</NewTaskFieldLabel>
+                <input
+                  value={draft.blockedByTaskIdsText}
+                  onChange={event =>
+                    setDraft(current =>
+                      current ? { ...current, blockedByTaskIdsText: event.target.value } : current
+                    )
+                  }
+                  placeholder="Comma-separated task or ticket IDs"
+                  className={NEW_TASK_INPUT_CLASS}
+                  disabled={isBusy}
+                />
+              </label>
+            </section>
+            <section className="rounded-lg border border-red-200 bg-red-50/70 p-4">
+              <NewTaskFieldLabel>Resolve task</NewTaskFieldLabel>
+              <p className="text-sm leading-5 text-neutral-600">
+                Keep audit history while ending this task with an explicit resolution.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void onMarkDuplicate()}
+                  disabled={isBusy}
+                  className="inline-flex h-9 items-center justify-center rounded-lg border border-neutral-300 bg-white px-3 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50"
+                >
+                  {busyAction === 'duplicate' ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : null}
+                  Mark as duplicate
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onCancelTask()}
+                  disabled={isBusy}
+                  className="inline-flex h-9 items-center justify-center rounded-lg border border-red-300 bg-white px-3 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+                >
+                  {busyAction === 'cancel' ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : null}
+                  Cancel task
+                </button>
+              </div>
+            </section>
+          </div>
+          <div className="flex items-center justify-end gap-2 border-t border-neutral-100 bg-white px-4 py-3 sm:px-6 sm:py-4">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isBusy}
+              className="inline-flex h-10 items-center justify-center rounded-lg border border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50"
+            >
+              Close
+            </button>
+            <button
+              type="submit"
+              disabled={isBusy || !draft.name.trim()}
+              className="inline-flex h-10 items-center justify-center rounded-lg bg-neutral-950 px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300"
+            >
+              {busyAction === 'save' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              Save changes
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+});
+
 export const TasksPage = React.memo(function TasksPage() {
   const tasksView = useTasksSurfaceStore(state => state.view);
   const setTasksView = useTasksSurfaceStore(state => state.setView);
@@ -1964,67 +2222,22 @@ export const TasksPage = React.memo(function TasksPage() {
   const [taskReviewMarkdown, setTaskReviewMarkdown] = React.useState<string | null>(null);
   const [taskReviewUpdatedAt, setTaskReviewUpdatedAt] = React.useState<number | null>(null);
   const [newTaskDialogOpen, setNewTaskDialogOpen] = React.useState(false);
-  const [notificationPreferencesOpen, setNotificationPreferencesOpen] = React.useState(false);
-  const [notificationPreferencesLoading, setNotificationPreferencesLoading] = React.useState(false);
-  const [notificationPreferencesSaving, setNotificationPreferencesSaving] = React.useState(false);
-  const [notificationPreferences, setNotificationPreferences] =
-    React.useState<PushNotificationPreferences>(DEFAULT_PUSH_NOTIFICATION_PREFERENCES);
+  const [taskSettingsSummary, setTaskSettingsSummary] =
+    React.useState<P1ChatConversationSummary | null>(null);
+  const [taskSettingsBusyAction, setTaskSettingsBusyAction] = React.useState<
+    'save' | 'cancel' | 'duplicate' | null
+  >(null);
   const [newTaskDefaultColumnId, setNewTaskDefaultColumnId] =
     React.useState<TaskStatusBucket>('draft');
   const [creatingTask, setCreatingTask] = React.useState(false);
   const [runningTaskId, setRunningTaskId] = React.useState<string | null>(null);
   const createTaskMutation = useCreateTask();
+  const updateTaskMutation = useUpdateTask();
+  const cancelTaskMutation = useCancelTask();
   const runTaskMutation = useRunTask();
   const { success: showSuccess, error: showError } = useToast();
   const tasksAgentName = primaryAgentName?.trim() || 'Aglit AI';
   const currentUserEmail = user?.email?.trim().toLowerCase() || '';
-
-  React.useEffect(() => {
-    if (!notificationPreferencesOpen) return;
-    let cancelled = false;
-    setNotificationPreferencesLoading(true);
-    void tasksPublicApiClient
-      .invoke('/users/me/push/preferences', {})
-      .then(response => {
-        if (!cancelled && response?.preferences) {
-          setNotificationPreferences(response.preferences as PushNotificationPreferences);
-        }
-      })
-      .catch(error => {
-        if (!cancelled) {
-          showError(error instanceof Error ? error.message : 'Unable to load notification settings');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setNotificationPreferencesLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [notificationPreferencesOpen, showError]);
-
-  const handleNotificationPreferenceChange = React.useCallback(
-    async (key: keyof PushNotificationPreferences, enabled: boolean) => {
-      const previous = notificationPreferences;
-      const next = { ...previous, [key]: enabled };
-      setNotificationPreferences(next);
-      setNotificationPreferencesSaving(true);
-      try {
-        const response = await tasksPublicApiClient.invoke('/users/me/push/preferences', {
-          preferences: next,
-        });
-        if (response?.preferences) {
-          setNotificationPreferences(response.preferences as PushNotificationPreferences);
-        }
-      } catch (error) {
-        setNotificationPreferences(previous);
-        showError(error instanceof Error ? error.message : 'Unable to save notification settings');
-      } finally {
-        setNotificationPreferencesSaving(false);
-      }
-    },
-    [notificationPreferences, showError]
-  );
 
   React.useEffect(() => {
     let cancelled = false;
@@ -2035,7 +2248,13 @@ export const TasksPage = React.memo(function TasksPage() {
       }
       setNotificationRecipientOptions(
         currentUserEmail
-          ? [{ userId: `self:${currentUserEmail}`, userEmail: currentUserEmail, roles: ['Requester'] }]
+          ? [
+              {
+                userId: `self:${currentUserEmail}`,
+                userEmail: currentUserEmail,
+                roles: ['Requester'],
+              },
+            ]
           : []
       );
       setNotificationRecipientsLoading(false);
@@ -2360,11 +2579,7 @@ export const TasksPage = React.memo(function TasksPage() {
       return mergeTaskDefinitionWithSessionSummary(taskSummary, matchingSession);
     });
     return mergedTaskDefinitionSummaries.sort(compareSummariesByActivityDesc);
-  }, [
-    sessionSummaryById,
-    sessionSummaryByTaskId,
-    taskDefinitionSummaries,
-  ]);
+  }, [sessionSummaryById, sessionSummaryByTaskId, taskDefinitionSummaries]);
   const issueKeyBySummaryId = React.useMemo(
     () => buildTaskIssueKeyMap(combinedTaskSummaries, taskIssuePrefix),
     [combinedTaskSummaries, taskIssuePrefix]
@@ -2468,6 +2683,114 @@ export const TasksPage = React.memo(function TasksPage() {
         : Promise.resolve({ success: true }),
     ]);
   }, [loadRecentConversations, taskAgentId, tasksQuery]);
+  const handleOpenTaskSettings = React.useCallback((summary: P1ChatConversationSummary) => {
+    setTaskSettingsSummary(summary);
+    setTaskSettingsBusyAction(null);
+  }, []);
+  const handleSaveTaskSettings = React.useCallback(
+    async (draft: TaskSettingsDraft) => {
+      if (!taskSettingsSummary || taskSettingsBusyAction) {
+        return;
+      }
+      const taskId = getSummaryTaskId(taskSettingsSummary) ?? taskSettingsSummary.id;
+      const context = getSummaryContext(taskSettingsSummary);
+      const taskRecord = getTaskSettingsRecord(taskSettingsSummary);
+      const workspaceId =
+        readTrimmedString(taskRecord.workspaceId) ?? readTrimmedString(context?.workspaceId);
+      const categories = draft.categoriesText
+        .split(',')
+        .map(value => value.trim())
+        .filter(Boolean);
+      const blockedByTaskIds = draft.blockedByTaskIdsText
+        .split(',')
+        .map(value => value.trim())
+        .filter(Boolean);
+      setTaskSettingsBusyAction('save');
+      try {
+        await updateTaskMutation.mutateAsync({
+          taskId,
+          updates: {
+            name: draft.name,
+            description: draft.description,
+            status: draft.status,
+            categories,
+            parentTaskId: draft.parentTaskId,
+            blockedByTaskIds,
+            ...(draft.priority ? { priority: draft.priority } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
+          },
+        });
+        await handleTasksChanged();
+        setTaskSettingsSummary(null);
+        showSuccess('Task settings saved.');
+      } catch (error) {
+        showError(error instanceof Error ? error.message : 'Failed to save task settings.');
+      } finally {
+        setTaskSettingsBusyAction(null);
+      }
+    },
+    [
+      handleTasksChanged,
+      showError,
+      showSuccess,
+      taskSettingsBusyAction,
+      taskSettingsSummary,
+      updateTaskMutation,
+    ]
+  );
+  const resolveTaskFromSettings = React.useCallback(
+    async (resolution: 'cancelled' | 'duplicate') => {
+      if (!taskSettingsSummary || taskSettingsBusyAction) {
+        return;
+      }
+      const taskId = getSummaryTaskId(taskSettingsSummary) ?? taskSettingsSummary.id;
+      const context = getSummaryContext(taskSettingsSummary);
+      const taskRecord = getTaskSettingsRecord(taskSettingsSummary);
+      const workspaceId =
+        readTrimmedString(taskRecord.workspaceId) ?? readTrimmedString(context?.workspaceId);
+      setTaskSettingsBusyAction(resolution === 'cancelled' ? 'cancel' : 'duplicate');
+      try {
+        if (resolution === 'cancelled') {
+          await cancelTaskMutation.mutateAsync(taskId);
+        }
+        await updateTaskMutation.mutateAsync({
+          taskId,
+          updates: {
+            status: 'completed',
+            resolution,
+            resolutionNote:
+              resolution === 'duplicate'
+                ? 'Marked as duplicate from task settings.'
+                : 'Cancelled from task settings.',
+            ...(workspaceId ? { workspaceId } : {}),
+          },
+          skipTouchId: resolution === 'cancelled',
+        });
+        await handleTasksChanged();
+        setTaskSettingsSummary(null);
+        showSuccess(resolution === 'duplicate' ? 'Task marked as duplicate.' : 'Task cancelled.');
+      } catch (error) {
+        showError(
+          error instanceof Error
+            ? error.message
+            : resolution === 'duplicate'
+              ? 'Failed to mark task as duplicate.'
+              : 'Failed to cancel task.'
+        );
+      } finally {
+        setTaskSettingsBusyAction(null);
+      }
+    },
+    [
+      cancelTaskMutation,
+      handleTasksChanged,
+      showError,
+      showSuccess,
+      taskSettingsBusyAction,
+      taskSettingsSummary,
+      updateTaskMutation,
+    ]
+  );
   const handleRefreshTaskSummary = React.useCallback(async () => {
     if (refreshingTaskSummary) {
       return;
@@ -2489,19 +2812,20 @@ export const TasksPage = React.memo(function TasksPage() {
       const activityMs = getSummaryActivityMs(summary);
       return activityMs >= selectedWeekStartMs && activityMs < rangeEndMs;
     });
-    const activeTaskInventoryForReview = rangeSummaries
-      .filter(summary =>
-        isUnfinishedTaskSummary(summary, {
-          summaries: combinedTaskSummaries,
-          issueKeyBySummaryId,
+    const activeTaskInventoryForReview =
+      rangeSummaries
+        .filter(summary =>
+          isUnfinishedTaskSummary(summary, {
+            summaries: combinedTaskSummaries,
+            issueKeyBySummaryId,
+          })
+        )
+        .map(summary => {
+          const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
+          const preview = summary.preview?.trim();
+          return `- ${issueKey}: ${summary.title || summary.id}${preview ? ` — ${preview}` : ''}`;
         })
-      )
-      .map(summary => {
-        const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
-        const preview = summary.preview?.trim();
-        return `- ${issueKey}: ${summary.title || summary.id}${preview ? ` — ${preview}` : ''}`;
-      })
-      .join('\n') || '- No active tasks in this range.';
+        .join('\n') || '- No active tasks in this range.';
     const applyLocalProgressSnapshot = (reason?: string) => {
       const counts = new Map<TaskStatusBucket, number>(
         TASK_STATUS_COLUMN_OPTIONS.map(option => [option.id, 0])
@@ -2538,11 +2862,16 @@ export const TasksPage = React.memo(function TasksPage() {
       setTaskReviewUpdateText(status);
       setTaskReviewMarkdown(markdown);
       setTaskReviewUpdatedAt(updatedAt);
-      persistTaskReviewUpdate(selectedWorkspaceTaskScopeId?.trim(), taskAgentId, selectedWeekStartMs, {
-        text: status,
-        markdown,
-        updatedAt,
-      });
+      persistTaskReviewUpdate(
+        selectedWorkspaceTaskScopeId?.trim(),
+        taskAgentId,
+        selectedWeekStartMs,
+        {
+          text: status,
+          markdown,
+          updatedAt,
+        }
+      );
     };
     // Always publish useful, auditable progress immediately. The richer hidden
     // review may be delayed by provider/tool transport, but it must never leave
@@ -2788,11 +3117,7 @@ export const TasksPage = React.memo(function TasksPage() {
         const activityMs = getSummaryActivityMs(summary);
         return activityMs >= selectedWeekStartMs && activityMs < selectedWeekEndMs;
       }),
-    [
-      filteredTaskSummaries,
-      selectedWeekEndMs,
-      selectedWeekStartMs,
-    ]
+    [filteredTaskSummaries, selectedWeekEndMs, selectedWeekStartMs]
   );
   const visibleTaskColumnIds = React.useMemo(
     () => TASK_STATUS_COLUMN_OPTIONS.map(option => option.id),
@@ -2804,11 +3129,7 @@ export const TasksPage = React.memo(function TasksPage() {
     return [...sourceSummaries].sort(
       tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc
     );
-  }, [
-    filteredTaskSummaries,
-    selectedWeekTaskSummaries,
-    tasksView,
-  ]);
+  }, [filteredTaskSummaries, selectedWeekTaskSummaries, tasksView]);
   const taskSummarySnapshot = React.useMemo<TaskSummarySnapshot>(() => {
     const counts = new Map<TaskStatusBucket, number>(
       TASK_STATUS_COLUMN_OPTIONS.map(option => [option.id, 0])
@@ -2867,7 +3188,12 @@ export const TasksPage = React.memo(function TasksPage() {
         .slice(0, 5)
         .map(row => row.item),
     };
-  }, [combinedTaskSummaries, issueKeyBySummaryId, selectedWeekTaskSummaries, statusFilteredTaskSummaries.length]);
+  }, [
+    combinedTaskSummaries,
+    issueKeyBySummaryId,
+    selectedWeekTaskSummaries,
+    statusFilteredTaskSummaries.length,
+  ]);
   const taskSnapshotMarkdown = React.useMemo(() => {
     const statusLines = TASK_STATUS_COLUMN_OPTIONS.map(option => {
       const count = taskSummarySnapshot.counts.get(option.id) ?? 0;
@@ -3193,15 +3519,6 @@ export const TasksPage = React.memo(function TasksPage() {
                   <Sparkles className="h-4 w-4" aria-hidden="true" />
                 )}
               </button>
-              <button
-                type="button"
-                onClick={() => setNotificationPreferencesOpen(true)}
-                className="inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:w-10"
-                aria-label="Notification settings"
-                title="Notification settings"
-              >
-                <Bell className="h-4 w-4" aria-hidden="true" />
-              </button>
               <a
                 href={tasksView === 'board' ? tasksListHref : tasksBoardHref}
                 onClick={event => {
@@ -3234,6 +3551,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 issueKeyBySummaryId={issueKeyBySummaryId}
                 focusedTaskId={focusedTaskId}
                 onTaskClick={handleTaskClick}
+                onTaskSettings={handleOpenTaskSettings}
                 onRunTask={handleRunTask}
                 runningTaskId={runningTaskId}
                 summaries={statusFilteredTaskSummaries}
@@ -3249,6 +3567,7 @@ export const TasksPage = React.memo(function TasksPage() {
               <TaskListPanel
                 focusedTaskId={focusedTaskId}
                 onTaskClick={handleTaskClick}
+                onTaskSettings={handleOpenTaskSettings}
                 onRunTask={handleRunTask}
                 runningTaskId={runningTaskId}
                 summaries={statusFilteredTaskSummaries}
@@ -3272,67 +3591,23 @@ export const TasksPage = React.memo(function TasksPage() {
         onClose={() => setNewTaskDialogOpen(false)}
         onSubmit={handleCreateTask}
       />
-      {notificationPreferencesOpen ? (
-        <div className="fixed inset-0 z-[100020] flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="notification-preferences-title"
-            className="w-full max-w-[520px] overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
-          >
-            <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
-              <div>
-                <h2 id="notification-preferences-title" className="text-lg font-semibold">
-                  Notifications
-                </h2>
-                <p className="mt-1 text-sm text-neutral-500">
-                  These settings apply across all of your devices. Everything is enabled by default.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNotificationPreferencesOpen(false)}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900"
-                aria-label="Close notification settings"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="max-h-[min(620px,72vh)] overflow-y-auto px-5 py-3">
-              {notificationPreferencesLoading ? (
-                <div className="flex items-center justify-center py-10 text-neutral-500">
-                  <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-                </div>
-              ) : (
-                PUSH_NOTIFICATION_PREFERENCE_OPTIONS.map(option => (
-                  <label
-                    key={option.key}
-                    className="flex cursor-pointer items-center justify-between gap-4 border-b border-neutral-100 py-3 last:border-b-0"
-                  >
-                    <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-neutral-900">
-                        {option.label}
-                      </span>
-                      <span className="mt-0.5 block text-xs leading-5 text-neutral-500">
-                        {option.description}
-                      </span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={notificationPreferences[option.key]}
-                      disabled={notificationPreferencesSaving}
-                      onChange={event =>
-                        void handleNotificationPreferenceChange(option.key, event.target.checked)
-                      }
-                      className="h-5 w-5 shrink-0 accent-neutral-950"
-                    />
-                  </label>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <TaskSettingsDialog
+        summary={taskSettingsSummary}
+        issueKey={
+          taskSettingsSummary
+            ? (issueKeyBySummaryId.get(taskSettingsSummary.id) ?? taskSettingsSummary.id)
+            : undefined
+        }
+        busyAction={taskSettingsBusyAction}
+        onClose={() => {
+          if (!taskSettingsBusyAction) {
+            setTaskSettingsSummary(null);
+          }
+        }}
+        onSave={handleSaveTaskSettings}
+        onCancelTask={() => resolveTaskFromSettings('cancelled')}
+        onMarkDuplicate={() => resolveTaskFromSettings('duplicate')}
+      />
       {taskSummaryOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm">
           <div

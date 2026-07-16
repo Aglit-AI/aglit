@@ -2,7 +2,8 @@ p1_terminal:
   displayName: Terminal
   description: >-
     Terminal session management. Use 'list' to get terminal window IDs for the
-    current session and 'view' to read output from a specific terminal window
+    current session, 'view' to read output from a specific terminal window,
+    and 'snapshot' to render the terminal buffer into an immutable proof image
     ID. Use 'query' action for read-only shell commands (ls, find, grep, git
     status) - it auto-executes without approval. Use 'type' for interactive or
     write commands. Important lifecycle note for 'type': returned output is a
@@ -16,6 +17,7 @@ p1_terminal:
   x_aglit_ai_autoexecute:
     - list
     - view
+    - snapshot
     - change_directory
     - query
     - open
@@ -25,6 +27,7 @@ p1_terminal:
       - $ref: ./type.yaml#/$defs/P1TerminalTypeInput
       - $ref: ./list.yaml#/$defs/P1TerminalListInput
       - $ref: ./view.yaml#/$defs/P1TerminalViewInput
+      - $ref: ./snapshot.yaml#/$defs/P1TerminalSnapshotInput
       - $ref: ./close.yaml#/$defs/P1TerminalCloseInput
       - $ref: ./change_directory.yaml#/$defs/P1TerminalChangeDirectoryInput
       - $ref: ./query.yaml#/$defs/P1TerminalQueryInput
@@ -35,6 +38,7 @@ p1_terminal:
         type: ./type.yaml#/$defs/P1TerminalTypeInput
         list: ./list.yaml#/$defs/P1TerminalListInput
         view: ./view.yaml#/$defs/P1TerminalViewInput
+        snapshot: ./snapshot.yaml#/$defs/P1TerminalSnapshotInput
         close: ./close.yaml#/$defs/P1TerminalCloseInput
         change_directory: ./change_directory.yaml#/$defs/P1TerminalChangeDirectoryInput
         query: ./query.yaml#/$defs/P1TerminalQueryInput
@@ -44,6 +48,7 @@ p1_terminal:
       - $ref: ./type.yaml#/$defs/P1TerminalTypeOutput
       - $ref: ./list.yaml#/$defs/P1TerminalListOutput
       - $ref: ./view.yaml#/$defs/P1TerminalViewOutput
+      - $ref: ./snapshot.yaml#/$defs/P1TerminalSnapshotOutput
       - $ref: ./close.yaml#/$defs/P1TerminalCloseOutput
       - $ref: ./change_directory.yaml#/$defs/P1TerminalChangeDirectoryOutput
       - $ref: ./query.yaml#/$defs/P1TerminalQueryOutput

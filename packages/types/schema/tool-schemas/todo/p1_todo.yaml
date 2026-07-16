@@ -65,7 +65,7 @@ $defs:
     additionalProperties: false
   TodoMarkDoneInput:
     type: object
-    description: "Mark a todo as completed or cancelled. Exactly one mode must be provided: (A) toolExecutionId for proof-based completion, (B) userCompleted=true for manual completion, or (C) cancelledType + cancelledReason for cancellation."
+    description: "Mark a todo as completed or cancelled. Completion requires an explicit session-scoped image proof. Cancellation requires cancelledType + cancelledReason."
     properties:
       action:
         type: string
@@ -76,10 +76,52 @@ $defs:
         description: ID of the todo to mark.
       toolExecutionId:
         type: string
-        description: "Completion with proof. Use when a specific finished tool run proves this todo is done (example: toolExecutionId from p1_browser download call)."
+        description: Deprecated. Use proof.toolExecutionId.
       userCompleted:
         type: boolean
-        description: Manual completion without tool proof. Set to true when no toolExecutionId is available.
+        description: Deprecated and rejected. Todo completion now requires explicit image proof.
+      proof:
+        type: object
+        description: Required for completion. The image must be a session-scoped asset produced by the referenced completed tool execution.
+        required:
+          - toolExecutionId
+          - imageAssetUri
+        properties:
+          toolExecutionId:
+            type: string
+            minLength: 1
+          imageAssetUri:
+            type: string
+            minLength: 1
+          caption:
+            type: string
+          boundingBox:
+            type: object
+            description: Optional normalized crop that isolates the relevant evidence.
+            required:
+              - x
+              - y
+              - width
+              - height
+            properties:
+              x:
+                type: number
+                minimum: 0
+                maximum: 1
+              y:
+                type: number
+                minimum: 0
+                maximum: 1
+              width:
+                type: number
+                exclusiveMinimum: 0
+                maximum: 1
+              height:
+                type: number
+                exclusiveMinimum: 0
+                maximum: 1
+            additionalProperties: false
+        additionalProperties: false
       cancelledType:
         type: string
         enum:

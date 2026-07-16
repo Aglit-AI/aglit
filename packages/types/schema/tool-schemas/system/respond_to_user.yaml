@@ -5,6 +5,7 @@ $defs:
     required:
       - action
       - finalMessage
+      - proof
     properties:
       action:
         type: string
@@ -18,32 +19,51 @@ $defs:
         description: Optional proof execution ID to attach a deterministic completion frame to notifications. Should reference a completed tool execution (typically the final verification step).
       tool_execution_id:
         type: string
-        description: Snake_case alias for toolExecutionId.
-      proofBoundingBox:
+        description: Deprecated snake_case alias for toolExecutionId. Use proof.toolExecutionId.
+      proof:
         type: object
-        description: Optional normalized crop for the selected proof image. Use this when a smaller region provides clearer evidence; x, y, width, and height are fractions from 0 to 1 relative to the full image.
+        description: Required explicit image proof for this reply. The image must be a session-scoped asset produced by the referenced completed tool execution; ambient/latest stream frames are never inferred.
         required:
-          - x
-          - y
-          - width
-          - height
+          - toolExecutionId
+          - imageAssetUri
         properties:
-          x:
-            type: number
-            minimum: 0
-            maximum: 1
-          y:
-            type: number
-            minimum: 0
-            maximum: 1
-          width:
-            type: number
-            exclusiveMinimum: 0
-            maximum: 1
-          height:
-            type: number
-            exclusiveMinimum: 0
-            maximum: 1
+          toolExecutionId:
+            type: string
+            minLength: 1
+            description: Completed proof-producing tool execution ID.
+          imageAssetUri:
+            type: string
+            minLength: 1
+            description: Exact agent/session-scoped /session-assets/... image returned by that execution.
+          caption:
+            type: string
+            description: Concise explanation of what the selected image proves.
+          boundingBox:
+            type: object
+            description: Optional normalized crop that isolates the relevant evidence in the source image.
+            required:
+              - x
+              - y
+              - width
+              - height
+            properties:
+              x:
+                type: number
+                minimum: 0
+                maximum: 1
+              y:
+                type: number
+                minimum: 0
+                maximum: 1
+              width:
+                type: number
+                exclusiveMinimum: 0
+                maximum: 1
+              height:
+                type: number
+                exclusiveMinimum: 0
+                maximum: 1
+            additionalProperties: false
         additionalProperties: false
       summary:
         type: string

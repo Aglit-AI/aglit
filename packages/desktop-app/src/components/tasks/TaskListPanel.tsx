@@ -1,5 +1,5 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { Bot, Loader2, Play } from 'lucide-react';
+import { Bot, Loader2, Play, Settings2 } from 'lucide-react';
 
 import {
   type RecentConversationContext,
@@ -12,6 +12,7 @@ import { getTaskDependencyIds } from './taskStatus';
 
 type TaskListPanelProps = {
   onTaskClick?: (summary: P1ChatConversationSummary, context: RecentConversationContext) => void;
+  onTaskSettings?: (summary: P1ChatConversationSummary) => void;
   onRunTask?: (summary: P1ChatConversationSummary) => void;
   runningTaskId?: string | null;
   focusedTaskId?: string | null;
@@ -182,6 +183,7 @@ const getRequesterEmail = (summary: P1ChatConversationSummary): string | null =>
 
 export function TaskListPanel({
   onTaskClick,
+  onTaskSettings,
   onRunTask,
   runningTaskId,
   focusedTaskId,
@@ -244,9 +246,10 @@ export function TaskListPanel({
               taskId => issueKeyBySummaryId.get(taskId) ?? taskId
             );
             return (
-              <button
+              <div
                 key={summary.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() =>
                   onTaskClick?.(summary, {
                     isActive: false,
@@ -254,6 +257,16 @@ export function TaskListPanel({
                     source: 'history',
                   })
                 }
+                onKeyDown={event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onTaskClick?.(summary, {
+                      isActive: false,
+                      isSynthetic: false,
+                      source: 'history',
+                    });
+                  }
+                }}
                 className={`grid w-full grid-cols-1 gap-3 px-4 py-4 text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 md:grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] md:gap-4 ${
                   focused ? 'bg-cyan-50/70' : 'bg-transparent'
                 }`}
@@ -284,6 +297,21 @@ export function TaskListPanel({
                         ) : (
                           <Play className="h-3.5 w-3.5" />
                         )}
+                      </button>
+                    ) : null}
+                    {onTaskSettings ? (
+                      <button
+                        type="button"
+                        onClick={event => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onTaskSettings(summary);
+                        }}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-500 transition hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-800"
+                        aria-label={`Task settings for ${summary.title || issueKey}`}
+                        title="Task settings"
+                      >
+                        <Settings2 className="h-3.5 w-3.5" />
                       </button>
                     ) : null}
                   </div>
@@ -335,7 +363,7 @@ export function TaskListPanel({
                 <div className="hidden truncate text-sm font-medium text-neutral-500 md:block">
                   {formatTaskListDate(summary.lastActivity) || 'No activity'}
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>
