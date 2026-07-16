@@ -2,7 +2,6 @@ import type {
   CallToolResult,
   P1TodoInput,
   TodoAddInput,
-  TodoMarkInProgressInput,
   TodoMarkDoneInput,
   TodoViewInput,
   SessionTodoItem,
@@ -17,7 +16,6 @@ import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
-import { ensureSyntheticNonImageProofImage } from '../../terminal/terminal-proof-image-service';
 import {
   cropProofImage,
   isEffectivelyBlackProofImage,
@@ -25,7 +23,7 @@ import {
 } from '../../../proof-image-quality';
 
 // All valid actions for p1_todo
-type TodoAction = 'add' | 'mark_in_progress' | 'mark_done' | 'view';
+type TodoAction = 'add' | 'mark_done' | 'view';
 
 type ProofResolutionResult =
   | { proof: SessionTodoProof; error?: undefined }
@@ -36,7 +34,6 @@ type TodoCompletedNotifier = (details: {
   sessionId: string;
   todoContent: string;
   completionSummary: string;
-  proofLabel: string;
   imageUrl?: string;
 }) => Promise<void>;
 
@@ -62,8 +59,6 @@ const REPAIRABLE_BLOCKER_STATE_PATTERN =
 
 const VAGUE_CANCELLATION_REASON_PATTERN =
   /^(?:because\s+)?(?:placeholder|reason placeholder|cancelled|canceled|cancelled reason|canceled reason|n\/a|na|none|unknown|not applicable|no reason|todo cancelled|todo canceled|other|error)$/i;
-
-const NOTIFICATION_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined => {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -201,7 +196,7 @@ function assertNever(x: never): never {
 
 /**
  * Unified tool for session todo management
- * Actions: add, mark_in_progress, mark_done, view
+ * Actions: add, mark_done, view
  */
 export class TodoTool extends BaseTool {
   constructor(
@@ -252,8 +247,6 @@ export class TodoTool extends BaseTool {
     switch (normalizedAction) {
       case 'add':
         return this.addTodos(agentId, sessionId, (args as TodoAddInput).items);
-      case 'mark_in_progress':
-        return this.markInProgress(agentId, sessionId, args as TodoMarkInProgressInput);
       case 'mark_done':
         return this.markDone(agentId, sessionId, args as TodoMarkDoneInput);
       case 'view': {
@@ -264,37 +257,6 @@ export class TodoTool extends BaseTool {
         return assertNever(normalizedAction as never);
       }
     }
-  }
-
-  private async markInProgress(
-    agentId: string,
-    sessionId: string,
-    args: TodoMarkInProgressInput
-  ): Promise<CallToolResult> {
-    const todoId = typeof args.todoId === 'string' ? args.todoId.trim() : '';
-    if (!todoId) {
-      return this.createErrorResult('todoId is required', { windowId: 'system' });
-    }
-    const existingTodo = await this.todoService.getItem(agentId, sessionId, todoId);
-    if (!existingTodo) {
-      return this.createErrorResult(`Todo with id '${todoId}' not found`, { windowId: 'system' });
-    }
-    if (existingTodo.status === 'completed' || existingTodo.status === 'cancelled') {
-      return this.createErrorResult(
-        `Todo '${todoId}' is already ${existingTodo.status}. Cannot update resolved todos.`,
-        { windowId: 'system' }
-      );
-    }
-    const updatedItem = await this.todoService.markInProgress(agentId, sessionId, todoId);
-    if (!updatedItem) {
-      return this.createErrorResult(`Failed to update todo '${todoId}'`, { windowId: 'system' });
-    }
-    await this.emitTodosUpdated(agentId, sessionId);
-    return this.createSuccessResult(
-      { action: 'mark_in_progress', success: true, todo: updatedItem },
-      'system',
-      `Marked todo in progress: "${updatedItem.content}"`
-    );
   }
 
   private async addTodos(
@@ -587,7 +549,6 @@ export class TodoTool extends BaseTool {
         sessionId,
         updatedItem.content,
         trimmedCompletionSummary!,
-        proofSummary,
         proof.proof.framePath
       );
 
@@ -620,7 +581,6 @@ export class TodoTool extends BaseTool {
     sessionId: string,
     todoContent: string,
     completionSummary: string,
-    proofLabel: string,
     framePath?: string
   ): Promise<void> {
     if (!this.notifyTodoCompleted) {
@@ -628,25 +588,12 @@ export class TodoTool extends BaseTool {
     }
 
     try {
-      let notificationFramePath = framePath;
-      if (
-        notificationFramePath &&
-        !NOTIFICATION_IMAGE_EXTENSIONS.has(path.extname(notificationFramePath).toLowerCase())
-      ) {
-        notificationFramePath = await ensureSyntheticNonImageProofImage({
-          sessionPath: this.todoService.getSessionPath(agentId, sessionId),
-          agentId,
-          sessionId,
-          sourcePath: notificationFramePath,
-        });
-      }
       await this.notifyTodoCompleted({
         agentId,
         sessionId,
         todoContent,
         completionSummary,
-        proofLabel,
-        imageUrl: this.getNotificationImageUrl(notificationFramePath, agentId, sessionId),
+        imageUrl: this.getNotificationImageUrl(framePath, agentId, sessionId),
       });
     } catch (error) {
       console.warn('[TodoTool] Failed to send todo completion notification:', error);

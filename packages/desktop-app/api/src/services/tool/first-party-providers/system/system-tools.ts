@@ -490,7 +490,7 @@ export class SystemToolsProvider {
     this.todoTool = new TodoTool(
       this.sessionTodoService,
       this.chatHistoryService,
-      async ({ agentId, sessionId, todoContent, completionSummary, proofLabel, imageUrl }) => {
+      async ({ agentId, sessionId, todoContent, completionSummary, imageUrl }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
         await this.agentService.sendTodoCompletedPushNotification(
           agentId,
@@ -498,7 +498,7 @@ export class SystemToolsProvider {
           sessionId,
           todoContent,
           completionSummary,
-          proofLabel,
+          undefined,
           imageUrl
         );
       },
