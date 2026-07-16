@@ -15,7 +15,7 @@ $defs:
         description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
       name:
         type: string
-        description: Task name.
+        description: "Task name. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained outcomes. Preserve an exact name explicitly supplied by the user."
       description:
         type: string
         description: Task description.
