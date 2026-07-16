@@ -1122,7 +1122,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           },
         },
       };
-      supervisor.getDrainStatus = jest.fn().mockReturnValue(new Promise(() => {}));
+      supervisor.getDrainStatus = jest.fn().mockRejectedValue(new Error('handoff unavailable'));
       supervisor.exportRemoteSessionsFromGeneration = jest.fn().mockResolvedValue([]);
       supervisor.checkGenerationHealth = jest.fn().mockResolvedValue({
         ok: true,
@@ -1667,10 +1667,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     });
     expect(commit).toHaveBeenCalledTimes(1);
     expect(rollback).not.toHaveBeenCalled();
-    expect(suspendPublisher).toHaveBeenCalledTimes(1);
-    expect(suspendPublisher.mock.invocationCallOrder[0]).toBeLessThan(
-      commit.mock.invocationCallOrder[0]
-    );
+    expect(suspendPublisher).not.toHaveBeenCalled();
     expect(reconcilePublisher).toHaveBeenCalledTimes(1);
     expect(resumePublisher).not.toHaveBeenCalled();
   });
@@ -2057,7 +2054,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }
   });
 
-  it('stops a retired generation after fixed grace regardless of active drain telemetry', async () => {
+  it('preserves a retired generation until active provider work drains', async () => {
     const supervisor = makeSupervisor();
     const child = { kill: jest.fn() };
     supervisor.children.set('old', child);
@@ -2108,6 +2105,9 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         activeWebRtcSessions: 0,
         activeSessionIds: [],
       });
+
+    await supervisor.reapDrainedGenerations();
+    expect(supervisor.state.generations.old.status).toBe('draining');
 
     await supervisor.reapDrainedGenerations();
     expect(supervisor.state.generations.old.status).toBe('stopped');
@@ -2232,7 +2232,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.getDrainStatus).not.toHaveBeenCalled();
+    expect(supervisor.getDrainStatus).toHaveBeenCalledTimes(1);
     expect(supervisor.state.generations.old.status).toBe('stopped');
   });
 
@@ -2341,7 +2341,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.generations.old.status).toBe('draining');
   });
 
-  it('bounds an unreadable unpinned draining generation so recovery roots cannot accumulate', async () => {
+  it('preserves an unreadable draining generation because provider state is unknown', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
@@ -2380,7 +2380,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.state.generations.old.status).toBe('stopped');
+    expect(supervisor.state.generations.old.status).toBe('draining');
   });
 
   it('does not retain a disconnected peer owner beyond fixed swap grace', async () => {

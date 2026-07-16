@@ -959,7 +959,9 @@ export class ChatHistoryService {
     const dependencyChanged =
       cachedEntry?.response.conversations.some(conversation => {
         const sessionPath =
-          typeof conversation.sessionPath === 'string' ? conversation.sessionPath : '';
+          'sessionPath' in conversation && typeof conversation.sessionPath === 'string'
+            ? conversation.sessionPath
+            : '';
         return sessionPath && this.getSessionLastModified(sessionPath) > cachedEntry.timestamp;
       }) === true;
     if (dependencyChanged) {

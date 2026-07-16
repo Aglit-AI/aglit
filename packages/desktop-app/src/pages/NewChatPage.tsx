@@ -7454,36 +7454,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   const handleMarkTodoDone = React.useCallback(
     async (todoId: string) => {
-      const sessionId = todoSessionId;
-      if (!sessionId) {
-        return;
-      }
-      try {
-        const result = await p1_todoTools.todo(
-          {
-            action: 'mark_done',
-            todoId,
-            userCompleted: true,
-          },
-          'User marked todo as done',
-          {
-            agentId,
-            sessionId,
-            source: 'user',
-            hiddenFromConversation: true,
-            userInitiated: true,
-          }
-        );
-        if (!result.success) {
-          throw new Error(result.error || 'Failed to mark todo done');
-        }
-        await refreshQueuedMessages(sessionId);
-      } catch (error) {
-        console.error('[NewChatPage] Failed to mark todo done:', error);
-        showError('Failed to mark todo as done.');
-      }
+      void todoId;
+      showError('Todo completion requires validated proof from the agent.');
     },
-    [agentId, refreshQueuedMessages, showError, todoSessionId]
+    [showError]
   );
 
   const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;

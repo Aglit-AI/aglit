@@ -1045,7 +1045,9 @@ describe('PushNotificationService todo completed notifications', () => {
       {
         agentName: 'Agle',
         todoContent: 'Verify notification formatting',
-        proofLabel: 'Tool: iPhone Screenshot (proof-1)',
+        completionSummary: 'Verified notification formatting on the physical iPhone.',
+        taskTicketId: 'AGLE-900',
+        taskName: 'Verify todo notifications',
       },
     ] as const;
 
@@ -1086,7 +1088,9 @@ describe('PushNotificationService todo completed notifications', () => {
       'session-1',
       {
         todoContent: 'Verify notification retry',
-        proofLabel: 'Tool: iPhone Screenshot (proof-2)',
+        completionSummary: 'Verified notification delivery after retry.',
+        taskTicketId: 'AGLE-901',
+        taskName: 'Verify notification retry',
       },
     ] as const;
 
@@ -1159,7 +1163,9 @@ describe('PushNotificationService todo completed notifications', () => {
           {
             agentName: 'Agle',
             todoContent: 'Verify desktop stream reconnects',
-            proofLabel: 'Tool: Browser Screenshot (tool-1)',
+            completionSummary: 'Verified the desktop stream reconnects in the browser.',
+            taskTicketId: 'AGLE-902',
+            taskName: 'Fix stream reconnects',
             imageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           }
         );
@@ -1173,24 +1179,26 @@ describe('PushNotificationService todo completed notifications', () => {
 
         expect(payload).toMatchObject({
           type: 'todo_completed',
-          title: '✅ Agle finished todo',
-          body: 'Verify desktop stream reconnects',
+          title:
+            '✅ Agle finished Verify desktop stream reconnects of task AGLE-902: Fix stream reconnects',
+          body: 'Verified the desktop stream reconnects in the browser.',
           imageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           proofImageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           data: {
             agentId: 'aglit-agle-agent',
             sessionId: 'session-1',
-            deepLink: 'aglit-ai://session/aglit-agle-agent/session-1',
+            deepLink: 'aglit-ai://session/aglit-agle-agent/session-1?ticketId=AGLE-902',
             proofImageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           },
         });
         expect(sensitivePayload).toMatchObject({
           type: 'todo_completed',
-          title: '✅ Agle finished todo',
-          body: 'Verify desktop stream reconnects',
+          title:
+            '✅ Agle finished Verify desktop stream reconnects of task AGLE-902: Fix stream reconnects',
+          body: 'Verified the desktop stream reconnects in the browser.',
           agentId: 'aglit-agle-agent',
           sessionId: 'session-1',
-          deepLink: 'aglit-ai://session/aglit-agle-agent/session-1',
+          deepLink: 'aglit-ai://session/aglit-agle-agent/session-1?ticketId=AGLE-902',
           imageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           proofImageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
         });
@@ -1213,7 +1221,9 @@ describe('PushNotificationService todo completed notifications', () => {
       await service.sendTodoCompletedNotification('access-token', 'aglit-agle-agent', 'session-1', {
         agentName: 'Agle',
         todoContent: 'Capture physical iPhone proof',
-        proofLabel: 'Tool: iPhone Screenshot (tool-1)',
+        completionSummary: 'Captured proof from the physical iPhone.',
+        taskTicketId: 'AGLE-903',
+        taskName: 'Verify iPhone proof',
         imageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
       });
 
@@ -1224,12 +1234,14 @@ describe('PushNotificationService todo completed notifications', () => {
       ];
       expect(payload.data).toMatchObject({
         deviceId: 'remote-device-1',
-        deepLink: 'aglit-ai://session/aglit-agle-agent/session-1?deviceId=remote-device-1',
+        deepLink:
+          'aglit-ai://session/aglit-agle-agent/session-1?deviceId=remote-device-1&ticketId=AGLE-903',
         proofImageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
       });
       expect(sensitivePayload).toMatchObject({
         deviceId: 'remote-device-1',
-        deepLink: 'aglit-ai://session/aglit-agle-agent/session-1?deviceId=remote-device-1',
+        deepLink:
+          'aglit-ai://session/aglit-agle-agent/session-1?deviceId=remote-device-1&ticketId=AGLE-903',
         proofImageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
       });
     } finally {
@@ -1256,7 +1268,9 @@ describe('PushNotificationService todo completed notifications', () => {
     await service.sendTodoCompletedNotification('access-token', 'aglit-agle-agent', 'session-1', {
       agentName: 'Agle',
       todoContent: 'Capture physical iPhone proof',
-      proofLabel: 'Tool: iPhone Screenshot (tool-1)',
+      completionSummary: 'Captured proof from the physical iPhone.',
+      taskTicketId: 'AGLE-904',
+      taskName: 'Verify scoped proof',
       deviceId: 'remote-device-1',
       workspaceId: 'workspace-1',
       imageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',
@@ -1269,7 +1283,7 @@ describe('PushNotificationService todo completed notifications', () => {
       Record<string, unknown>,
     ];
     const expectedDeepLink =
-      'aglit-ai://devices/remote-device-1/workspaces/workspace-1/chats/session-1';
+      'aglit-ai://devices/remote-device-1/workspaces/workspace-1/chats/session-1?ticketId=AGLE-904';
     expect(payload).toMatchObject({
       type: 'todo_completed',
       imageUrl: '/session-assets/aglit-agle-agent/session-1/iphone/proof.png',

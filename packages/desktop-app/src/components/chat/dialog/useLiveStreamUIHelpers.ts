@@ -28,7 +28,7 @@ export function shouldKeepDesktopStreamSurfaceMounted({
   isPublicLayout: boolean;
   desktopStreamPinned: boolean;
   pendingDesktopOpen: boolean;
-}): stream is LiveStream {
+}): boolean {
   if (!stream || !isDesktopStream(stream) || !canRenderInLiveStreamSurface(stream)) {
     return false;
   }

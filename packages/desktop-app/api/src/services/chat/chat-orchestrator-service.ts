@@ -2030,7 +2030,7 @@ const runInactiveCodexRecoverySweep = async (): Promise<void> => {
 
 if (hmrState.inactiveCodexRecoveryTimer) {
   clearInterval(hmrState.inactiveCodexRecoveryTimer);
-  hmrState.inactiveCodexRecoveryTimer = null;
+  hmrState.inactiveCodexRecoveryTimer = undefined;
 }
 if (
   process.env.NODE_ENV !== 'test' &&

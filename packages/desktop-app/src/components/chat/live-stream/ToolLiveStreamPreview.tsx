@@ -270,7 +270,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     }
 
     if (fallbackFrame && 'path' in fallbackFrame && fallbackFrame.path) {
-      if (fallbackFrame.type === 'terminal' || fallbackFrame.path.toLowerCase().endsWith('.ansi')) {
+      if (fallbackFrame.path.toLowerCase().endsWith('.ansi')) {
         return { type: 'terminal' as const, src: null, terminalPath: fallbackFrame.path };
       }
       const src = resolveAssetUrl ? resolveAssetUrl(fallbackFrame.path) : fallbackFrame.path;

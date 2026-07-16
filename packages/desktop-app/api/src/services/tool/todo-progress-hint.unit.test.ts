@@ -12,9 +12,9 @@ describe('appendTodoProgressHint', () => {
     );
   });
 
-  it('independently adds the documentation and diagram reminder for its randomized branch', () => {
+  it('adds the deterministic progress checkpoint with the randomized documentation reminder', () => {
     expect(appendTodoProgressHint(undefined, 0.9, 0.19, 0.9)).toBe(
-      `${DOCUMENTATION_PROGRESS_HINT}\n\n${PROOF_QUALITY_HINT}`
+      `${TODO_PROGRESS_HINT}\n\n${DOCUMENTATION_PROGRESS_HINT}\n\n${PROOF_QUALITY_HINT}`
     );
     expect(DOCUMENTATION_PROGRESS_HINT).toContain('durable documentation');
     expect(DOCUMENTATION_PROGRESS_HINT).toMatch(/architecture, sequence, or flow diagrams/i);
@@ -33,7 +33,9 @@ describe('appendTodoProgressHint', () => {
   });
 
   it('always reminds the model to inspect proof and provide a normalized crop', () => {
-    expect(appendTodoProgressHint(undefined, 0.9, 0.9, 0.19)).toBe(PROOF_QUALITY_HINT);
+    expect(appendTodoProgressHint(undefined, 0.9, 0.9, 0.19)).toBe(
+      `${TODO_PROGRESS_HINT}\n\n${PROOF_QUALITY_HINT}`
+    );
     expect(PROOF_QUALITY_HINT).toMatch(/black, blank, stale, ambiguous, or unrelated/i);
     expect(PROOF_QUALITY_HINT).toContain('do not use a random terminal snapshot as primary proof');
     expect(PROOF_QUALITY_HINT).toContain('fresh screenshot, live frame, rendered preview');
@@ -43,8 +45,10 @@ describe('appendTodoProgressHint', () => {
 
   it('always appends proof guidance outside the randomized reminder branches', () => {
     expect(appendTodoProgressHint('Existing hint', 0.2, 0.2, 0.2)).toBe(
-      `Existing hint\n\n${PROOF_QUALITY_HINT}`
+      `Existing hint\n\n${TODO_PROGRESS_HINT}\n\n${PROOF_QUALITY_HINT}`
     );
-    expect(appendTodoProgressHint(undefined, 0.9, 0.9, 0.9)).toBe(PROOF_QUALITY_HINT);
+    expect(appendTodoProgressHint(undefined, 0.9, 0.9, 0.9)).toBe(
+      `${TODO_PROGRESS_HINT}\n\n${PROOF_QUALITY_HINT}`
+    );
   });
 });

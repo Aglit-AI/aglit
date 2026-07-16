@@ -1587,7 +1587,6 @@ export class PushNotificationService {
       agentName?: string;
       todoContent: string;
       completionSummary: string;
-      proofLabel?: string;
       taskTicketId?: string;
       taskName?: string;
       deviceId?: string;
@@ -1597,11 +1596,13 @@ export class PushNotificationService {
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const normalizedTodoContent = options.todoContent.trim().toLowerCase().replace(/\s+/g, ' ');
-    const normalizedProofLabel =
-      options.proofLabel?.trim().toLowerCase().replace(/\s+/g, ' ') ?? '';
+    const normalizedCompletionSummary = options.completionSummary
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, ' ');
     const todoCompletionDedupe = await this.reserveNotificationDedupe(
       'todo-completion',
-      [agentId, sessionId, normalizedTodoContent, normalizedProofLabel].join(':'),
+      [agentId, sessionId, normalizedTodoContent, normalizedCompletionSummary].join(':'),
       TODO_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS,
       this.recentTodoCompletionNotifications
     );
@@ -1611,7 +1612,9 @@ export class PushNotificationService {
 
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const todoLabel = notificationFallbackBody(options.todoContent, 'Todo completed');
-    const taskIdentity = notificationTaskIdentity(options.taskTicketId, options.taskName);
+    const taskTicketId = options.taskTicketId?.trim();
+    const taskName = options.taskName?.trim();
+    const taskIdentity = [taskTicketId, taskName].filter(Boolean).join(': ');
     const title = taskIdentity
       ? `✅ ${agentLabel} finished ${todoLabel} of task ${taskIdentity}`
       : `✅ ${agentLabel} finished ${todoLabel}`;

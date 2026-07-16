@@ -81,19 +81,22 @@ test('recurring completed tasks use the recurring icon and respond-to-user body'
   );
 });
 
-test('todo completion keeps the todo name in the body even when rich proof is attached', async () => {
+test('todo completion uses the task-scoped title and completion summary body', async () => {
   const { service, calls } = createService();
   await service.sendTodoCompletedNotification('token', 'aglit-agle-agent', 'session-1', {
     agentName: 'Agle',
     todoContent: 'Verify approval on the physical iPhone',
+    completionSummary: 'Verified approval on the physical iPhone.',
     taskTicketId: 'AGLE-902',
     taskName: 'Fix physical iPhone approval flow',
     imageUrl: '/session-assets/aglit-agle-agent/session-1/proofs/frame.png',
   });
 
   const payload = calls[0]?.[1] as any;
-  expect(payload.title).toBe('✅ Agle finished todo (AGLE-902)');
-  expect(payload.body).toBe('Verify approval on the physical iPhone');
+  expect(payload.title).toBe(
+    '✅ Agle finished Verify approval on the physical iPhone of task AGLE-902: Fix physical iPhone approval flow'
+  );
+  expect(payload.body).toBe('Verified approval on the physical iPhone.');
   expect(payload.imageUrl).toBe('/session-assets/aglit-agle-agent/session-1/proofs/frame.png');
 });
 

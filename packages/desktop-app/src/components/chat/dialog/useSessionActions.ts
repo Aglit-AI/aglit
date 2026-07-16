@@ -159,51 +159,10 @@ export function useSessionActions({
 
   const handleMarkTodoDone = useCallback(
     async (todoId: string) => {
-      const targetAgentId = currentSession?.agentId ?? agentId;
-      const targetSessionId = currentSession?.id ?? sessionId;
-
-      if (!targetAgentId || !targetSessionId) {
-        console.warn('[ChatDialog] Cannot mark todo done: missing agentId or sessionId');
-        return;
-      }
-
-      try {
-        trackChatInteraction?.('chat_todo_mark_done_clicked', {
-          todo_id: todoId,
-        });
-        const result = await p1_todoTools.todo(
-          {
-            action: 'mark_done',
-            todoId,
-            userCompleted: true,
-          },
-          'User marked todo as done',
-          {
-            agentId: targetAgentId,
-            sessionId: targetSessionId,
-            source: 'user',
-            hiddenFromConversation: true,
-            userInitiated: true,
-          }
-        );
-        if (!result.success) {
-          throw new Error(result.error || 'Failed to mark todo as done');
-        }
-        await refreshQueuedMessages?.(targetSessionId, { force: true });
-      } catch (error) {
-        console.error('[ChatDialog] Failed to mark todo as done:', error);
-        showError('Failed to mark todo as done. Please try again.');
-      }
+      trackChatInteraction?.('chat_todo_mark_done_clicked', { todo_id: todoId });
+      showError('Todo completion requires validated proof from the agent.');
     },
-    [
-      agentId,
-      currentSession?.agentId,
-      currentSession?.id,
-      refreshQueuedMessages,
-      sessionId,
-      showError,
-      trackChatInteraction,
-    ]
+    [showError, trackChatInteraction]
   );
 
   const handleCloseResources = useCallback(async () => {
