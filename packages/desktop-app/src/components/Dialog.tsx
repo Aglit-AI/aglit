@@ -12,8 +12,6 @@ type DialogLayoutContextValue = {
   isCompact: boolean;
 };
 
-const liquidGlassTextClassName = 'aglit-liquid-glass-text';
-
 const DialogLayoutContext = createContext<DialogLayoutContextValue>({ isCompact: false });
 
 export function useDialogLayout(): DialogLayoutContextValue {
@@ -173,15 +171,11 @@ export const Dialog = memo(function Dialog({
             </span>
           ) : null}
           <div className="flex flex-col gap-1">
-            <h2
-              className={`${liquidGlassTextClassName} text-sm sm:text-lg font-semibold leading-tight text-neutral-950`}
-            >
+            <h2 className="text-sm sm:text-lg font-semibold leading-tight text-neutral-950">
               {title}
             </h2>
             {description ? (
-              <p
-                className={`${liquidGlassTextClassName} text-xs sm:text-sm text-neutral-600 leading-relaxed`}
-              >
+              <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed">
                 {description}
               </p>
             ) : null}
