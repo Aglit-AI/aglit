@@ -18,8 +18,6 @@ type SessionContextEntry = {
   liveStreamSnapshots?: Record<string, LiveStream> | null;
 };
 
-const PUBLIC_STREAM_SNAPSHOT_REFRESH_MS = 5_000;
-
 const isResolvedChatSessionId = (value: string | null | undefined): value is string => {
   if (typeof value !== 'string') {
     return false;
@@ -412,60 +410,6 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     currentSession?.id,
     isPublicLayout,
     orderedStreams,
-    sessionId,
-    workspaceId,
-  ]);
-
-  useEffect(() => {
-    if (!isPublicLayout) {
-      return;
-    }
-    const targetSessionId = sessionId ?? currentSession?.id ?? null;
-    const targetAgentId = currentSession?.agentId ?? agentId ?? null;
-    if (!isResolvedChatSessionId(targetSessionId) || !targetAgentId) {
-      return;
-    }
-
-    let cancelled = false;
-    const refreshSnapshots = async () => {
-      try {
-        const state = await runtimeAPI.getLiveStreamState(
-          targetSessionId,
-          targetAgentId,
-          workspaceId ?? undefined
-        );
-        if (cancelled || !state || typeof state !== 'object') {
-          return;
-        }
-        const snapshotEntries = Object.values(state);
-        if (snapshotEntries.length === 0) {
-          return;
-        }
-        applySnapshotsToLiveStreamStore(
-          targetSessionId,
-          targetAgentId,
-          state as Record<string, LiveStream>,
-          { force: true }
-        );
-      } catch (error) {
-        console.warn(
-          '[useChatDialogLiveStreamsView] Failed to refresh public stream snapshots:',
-          error
-        );
-      }
-    };
-
-    const interval = window.setInterval(refreshSnapshots, PUBLIC_STREAM_SNAPSHOT_REFRESH_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [
-    agentId,
-    applySnapshotsToLiveStreamStore,
-    currentSession?.agentId,
-    currentSession?.id,
-    isPublicLayout,
     sessionId,
     workspaceId,
   ]);

@@ -65,7 +65,10 @@ const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
 const FOUR_FINGER_SPREAD_THRESHOLD_PX = 28;
 const FOUR_FINGER_SWIPE_THRESHOLD_PX = 44;
 const TOUCH_DRAG_THRESHOLD_PX = 4;
-const TOUCH_HOLD_DRAG_DELAY_MS = 320;
+// Keep the long-press fallback short enough to feel direct on iOS WebViews.
+// Pointer-capable paths still begin dragging immediately once movement crosses
+// the threshold; this only covers WebKit cases where pointer targeting lags.
+const TOUCH_HOLD_DRAG_DELAY_MS = 180;
 const KEYBOARD_TYPE_BATCH_DELAY_MS = 8;
 const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 16;
 const KEYBOARD_TYPE_BATCH_MAX_CHARS = 24;
@@ -405,6 +408,14 @@ export const useWebRtcLiveStreamInteractions = ({
     clickType: 'left' | 'right';
     coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
   } | null>(null);
+  const pendingScrollFrameRef = useRef<number | null>(null);
+  const pendingScrollEventRef = useRef<{
+    deltaX: number;
+    deltaY: number;
+    x?: number;
+    y?: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+  } | null>(null);
   const releaseCursorPressTimerRef = useRef<number | null>(null);
   const pendingKeyboardTextRef = useRef('');
   const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
@@ -505,8 +516,11 @@ export const useWebRtcLiveStreamInteractions = ({
         }
       },
       sendVolatile: payload => {
+        const volatileChannel = webRtcInputVolatileChannelRef.current;
         const channel =
-          webRtcInputVolatileChannelRef.current ?? webRtcInputReliableChannelRef.current;
+          volatileChannel?.readyState === 'open'
+            ? volatileChannel
+            : webRtcInputReliableChannelRef.current;
         if (!channel || channel.readyState !== 'open') {
           return false;
         }
@@ -515,7 +529,10 @@ export const useWebRtcLiveStreamInteractions = ({
             ? WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT
             : WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT;
         if (channel.bufferedAmount > maxBufferedAmount) {
-          return false;
+          // Volatile motion/scroll input is state, not history. Treat an over-buffered sample as
+          // handled and drop it so callers do not replay stale gestures over the reliable or HTTP
+          // fallback paths. The next animation-frame sample carries the current state.
+          return true;
         }
         try {
           channel.send(JSON.stringify(payload));
@@ -1403,6 +1420,47 @@ export const useWebRtcLiveStreamInteractions = ({
       pendingMouseDragFrameRef.current = window.requestAnimationFrame(flushPendingMouseDrag);
     },
     [flushPendingMouseDrag]
+  );
+
+  const flushPendingScroll = useCallback(() => {
+    pendingScrollFrameRef.current = null;
+    const pending = pendingScrollEventRef.current;
+    pendingScrollEventRef.current = null;
+    if (!pending || !interactionRef.current.isReady) return;
+    void interactionRef.current.scroll(pending);
+  }, []);
+
+  const queueScroll = useCallback(
+    (event: {
+      deltaX: number;
+      deltaY: number;
+      x?: number;
+      y?: number;
+      coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    }) => {
+      const pending = pendingScrollEventRef.current;
+      pendingScrollEventRef.current = pending
+        ? {
+            ...event,
+            deltaX: pending.deltaX + event.deltaX,
+            deltaY: pending.deltaY + event.deltaY,
+          }
+        : event;
+      if (pendingScrollFrameRef.current == null) {
+        pendingScrollFrameRef.current = window.requestAnimationFrame(flushPendingScroll);
+      }
+    },
+    [flushPendingScroll]
+  );
+  useEffect(
+    () => () => {
+      if (pendingScrollFrameRef.current != null) {
+        window.cancelAnimationFrame(pendingScrollFrameRef.current);
+        pendingScrollFrameRef.current = null;
+      }
+      pendingScrollEventRef.current = null;
+    },
+    []
   );
 
   const getTouchClickType = useCallback(
@@ -2941,7 +2999,7 @@ export const useWebRtcLiveStreamInteractions = ({
           ? target
           : screen;
 
-      void interaction.scroll({
+      queueScroll({
         deltaX: event.deltaX,
         deltaY: event.deltaY,
         x: scrollOrigin?.x,
@@ -2951,9 +3009,9 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [
       convertToVideoCoordinates,
-      interaction,
       interaction.isReady,
       isInteractive,
+      queueScroll,
       resolveInteractionPoints,
       updateZoom,
     ]
@@ -3198,11 +3256,12 @@ export const useWebRtcLiveStreamInteractions = ({
               ? target
               : screen;
           if (Math.abs(deltaX) > 0 || Math.abs(deltaY) > 0) {
-            void interaction.scroll({
+            queueScroll({
               deltaX: -deltaX,
               deltaY: -deltaY,
               x: scrollOrigin?.x,
               y: scrollOrigin?.y,
+              coordinateSystem,
             });
           }
         }
@@ -3369,6 +3428,7 @@ export const useWebRtcLiveStreamInteractions = ({
       isInteractive,
       moveTrackpadCursor,
       queueMouseDrag,
+      queueScroll,
       resolveInteractionPoints,
       setClampedPanOffset,
       shouldDeferSingleTouchToPointerPath,

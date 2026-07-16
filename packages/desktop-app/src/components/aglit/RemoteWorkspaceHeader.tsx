@@ -57,7 +57,6 @@ export function RemoteWorkspaceHeader({
   const showSettingsDialog = useSettingsStore(state => state.isOpen && state.defaultTab !== 'menu');
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const onRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
-  const newChatActive = chatMode === 'new' && !tasksOpen;
 
   return (
     <>
@@ -87,7 +86,7 @@ export function RemoteWorkspaceHeader({
           </div>
         ) : null}
         <div className="aglit-remote-workspace-actions ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-          {(onNewChat || newChatHref) && !newChatActive ? (
+          {onNewChat || newChatHref ? (
             <a
               href={newChatHref ?? '#'}
               onClick={event => {
@@ -105,6 +104,7 @@ export function RemoteWorkspaceHeader({
               }}
               className="aglit-remote-new-chat-link inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-neutral-950 px-3 text-[13px] font-semibold text-white no-underline shadow-sm transition hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
               aria-label="New chat"
+              aria-current={chatMode === 'new' && !tasksOpen ? 'page' : undefined}
               title="New chat"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />

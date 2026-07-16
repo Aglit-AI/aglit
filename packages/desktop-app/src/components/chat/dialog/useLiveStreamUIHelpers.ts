@@ -12,6 +12,29 @@ export const WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX = 1024;
 export const PUBLIC_LIVE_STREAM_TOOL_HOLD_MS = 5_000;
 export const PUBLIC_LIVE_STREAM_STALE_MS = 30_000;
 
+export const getPublicRuntimeUnavailablePollDelay = (failureCount: number): number =>
+  Math.min(12_000, 3_000 * 2 ** Math.min(Math.max(0, failureCount), 2));
+
+export const getPublicEmptyStreamPollDelay = (emptyPollCount: number): number =>
+  Math.min(30_000, 3_000 * 2 ** Math.min(Math.max(0, emptyPollCount), 4));
+
+export function shouldKeepDesktopStreamSurfaceMounted({
+  stream,
+  isPublicLayout,
+  desktopStreamPinned,
+  pendingDesktopOpen,
+}: {
+  stream: LiveStream | null | undefined;
+  isPublicLayout: boolean;
+  desktopStreamPinned: boolean;
+  pendingDesktopOpen: boolean;
+}): stream is LiveStream {
+  if (!stream || !isDesktopStream(stream) || !canRenderInLiveStreamSurface(stream)) {
+    return false;
+  }
+  return !isPublicLayout || desktopStreamPinned || pendingDesktopOpen;
+}
+
 export const toIdentifierString = (value: unknown): string | undefined => {
   if (typeof value === 'string' && value.trim().length > 0) return value.trim();
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
@@ -59,30 +82,30 @@ export const compareStreamRecencyDesc = (a: LiveStream, b: LiveStream): number =
 const hasRenderablePreviewContent = (stream: LiveStream | null | undefined): boolean =>
   Boolean(
     stream &&
-      Array.isArray(stream.frames) &&
-      stream.frames.some(frame => {
-        if (!frame || typeof frame !== 'object') {
-          return false;
-        }
-        if (frame.type === 'terminal') {
-          return typeof frame.path === 'string' && frame.path.trim().length > 0;
-        }
-        if (frame.type !== 'visual') {
-          return false;
-        }
-        const visualFrame = frame as {
-          path?: unknown;
-          sessionAssetUri?: unknown;
-          url?: unknown;
-          localUri?: unknown;
-        };
-        return [
-          visualFrame.sessionAssetUri,
-          visualFrame.path,
-          visualFrame.url,
-          visualFrame.localUri,
-        ].some(value => typeof value === 'string' && value.trim().length > 0);
-      })
+    Array.isArray(stream.frames) &&
+    stream.frames.some(frame => {
+      if (!frame || typeof frame !== 'object') {
+        return false;
+      }
+      if (frame.type === 'terminal') {
+        return typeof frame.path === 'string' && frame.path.trim().length > 0;
+      }
+      if (frame.type !== 'visual') {
+        return false;
+      }
+      const visualFrame = frame as {
+        path?: unknown;
+        sessionAssetUri?: unknown;
+        url?: unknown;
+        localUri?: unknown;
+      };
+      return [
+        visualFrame.sessionAssetUri,
+        visualFrame.path,
+        visualFrame.url,
+        visualFrame.localUri,
+      ].some(value => typeof value === 'string' && value.trim().length > 0);
+    })
   );
 
 export const isFreshPublicVisualStream = (
@@ -323,12 +346,14 @@ export function getVisibleCollapsedStreams({
     return stream.sessionId === suppressPaneStream.sessionId;
   };
   if (suppressPaneStream && shouldRenderPublicSplitLayout && !suppressPublicStreamPane) {
-    const primaryRenderableStream = renderableStreams.find(isPrimaryPaneStream) ?? suppressPaneStream;
+    const primaryRenderableStream =
+      renderableStreams.find(isPrimaryPaneStream) ?? suppressPaneStream;
     const nonPrimaryStreams = renderableStreams.filter(stream => !isPrimaryPaneStream(stream));
     const hasNonPrimaryPreviewContent = nonPrimaryStreams.some(hasRenderablePreviewContent);
     if (
       !hasNonPrimaryPreviewContent &&
-      (hasRenderablePreviewContent(primaryRenderableStream) || isStreamRunning(primaryRenderableStream))
+      (hasRenderablePreviewContent(primaryRenderableStream) ||
+        isStreamRunning(primaryRenderableStream))
     ) {
       return [];
     }

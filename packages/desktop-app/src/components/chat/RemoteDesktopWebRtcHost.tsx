@@ -160,10 +160,13 @@ type ActiveWebRtcHostConnection = {
   disconnectedAt: number | null;
   pendingMoveMessage: { message: WebRtcInputMessage; sessionId: string; receivedAt: number } | null;
   moveDispatchTimer: number | null;
+  moveInputInFlight: boolean;
   pendingTypeInputBatch: PendingTypeInputBatch | null;
   typeInputTimer: number | null;
+  typeInputDispatchesPending: number;
   pendingScrollInputBatch: PendingScrollInputBatch | null;
   scrollInputTimer: number | null;
+  scrollInputDispatchesPending: number;
   cursorMetadataChannel: RTCDataChannel | null;
   cursorMetadataTimer: number | null;
   lastCursorMetadataMessage: WebRtcHostCursorMessage | null;
@@ -246,7 +249,7 @@ const PHYSICAL_IOS_WEBRTC_TARGET_FPS = 3;
 const PHYSICAL_IOS_SCREENSHOT_INTERVAL_MS = 350;
 const PHYSICAL_IOS_SCREENSHOT_TIMEOUT_MS = 6_000;
 const WEBRTC_TYPE_BATCH_DELAY_MS = 8;
-const WEBRTC_SCROLL_BATCH_DELAY_MS = 0;
+const WEBRTC_SCROLL_BATCH_DELAY_MS = 16;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 15_000;
 const WEBRTC_HOST_STALLED_CAPTURE_SAMPLE_LIMIT = 6;
 const WEBRTC_HOST_MUTED_CAPTURE_RECOVERY_DELAY_MS = 20_000;
@@ -255,7 +258,7 @@ const isIpcFrameWebRtcFallbackEnabled = (): boolean =>
   typeof window !== 'undefined' &&
   (window as any).__AGLIT_ENABLE_DESKTOP_WEBRTC_IPC_FRAME_FALLBACK__ === true;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
-const WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS = 0;
+const WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS = 8;
 const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = 1_000;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 20_000;
 const WEBRTC_FANOUT_PUBLISHER_IDLE_TTL_MS = 10 * 60 * 1000;
@@ -2335,16 +2338,20 @@ export function RemoteDesktopWebRtcHostProvider({
   );
 
   const flushPendingTypeInput = useCallback(
-    (connection: ActiveWebRtcHostConnection) => {
+    (connection: ActiveWebRtcHostConnection, force = false) => {
       if (connection.typeInputTimer != null) {
         window.clearTimeout(connection.typeInputTimer);
         connection.typeInputTimer = null;
       }
       const pending = connection.pendingTypeInputBatch;
+      if (connection.typeInputDispatchesPending > 0 && !force) {
+        return;
+      }
       connection.pendingTypeInputBatch = null;
       if (!pending || pending.message.text.length === 0) {
         return;
       }
+      connection.typeInputDispatchesPending += 1;
       void enqueueReliableInput(connection, pending.message, pending.sessionId, pending.receivedAt)
         .then(() => {
           if (shouldLogInputDebug()) {
@@ -2362,22 +2369,42 @@ export function RemoteDesktopWebRtcHostProvider({
             webrtcSessionId: connection.request.webrtcSessionId,
             error,
           });
+        })
+        .finally(() => {
+          connection.typeInputDispatchesPending = Math.max(
+            0,
+            connection.typeInputDispatchesPending - 1
+          );
+          if (
+            connection.typeInputDispatchesPending === 0 &&
+            connection.pendingTypeInputBatch &&
+            connection.typeInputTimer == null
+          ) {
+            connection.typeInputTimer = window.setTimeout(() => {
+              connection.typeInputTimer = null;
+              flushPendingTypeInput(connection);
+            }, 0);
+          }
         });
     },
     [enqueueReliableInput]
   );
 
   const flushPendingScrollInput = useCallback(
-    (connection: ActiveWebRtcHostConnection) => {
+    (connection: ActiveWebRtcHostConnection, force = false) => {
       if (connection.scrollInputTimer != null) {
         window.clearTimeout(connection.scrollInputTimer);
         connection.scrollInputTimer = null;
       }
       const pending = connection.pendingScrollInputBatch;
+      if (connection.scrollInputDispatchesPending > 0 && !force) {
+        return;
+      }
       connection.pendingScrollInputBatch = null;
       if (!pending) {
         return;
       }
+      connection.scrollInputDispatchesPending += 1;
       void enqueueReliableInput(connection, pending.message, pending.sessionId, pending.receivedAt)
         .then(() => {
           if (shouldLogInputDebug()) {
@@ -2396,6 +2423,22 @@ export function RemoteDesktopWebRtcHostProvider({
             webrtcSessionId: connection.request.webrtcSessionId,
             error,
           });
+        })
+        .finally(() => {
+          connection.scrollInputDispatchesPending = Math.max(
+            0,
+            connection.scrollInputDispatchesPending - 1
+          );
+          if (
+            connection.scrollInputDispatchesPending === 0 &&
+            connection.pendingScrollInputBatch &&
+            connection.scrollInputTimer == null
+          ) {
+            connection.scrollInputTimer = window.setTimeout(() => {
+              connection.scrollInputTimer = null;
+              flushPendingScrollInput(connection);
+            }, 0);
+          }
         });
     },
     [enqueueReliableInput]
@@ -2403,8 +2446,8 @@ export function RemoteDesktopWebRtcHostProvider({
 
   const flushPendingBufferedInput = useCallback(
     (connection: ActiveWebRtcHostConnection) => {
-      flushPendingTypeInput(connection);
-      flushPendingScrollInput(connection);
+      flushPendingTypeInput(connection, true);
+      flushPendingScrollInput(connection, true);
     },
     [flushPendingScrollInput, flushPendingTypeInput]
   );
@@ -2439,11 +2482,15 @@ export function RemoteDesktopWebRtcHostProvider({
       connection.moveDispatchTimer = null;
     }
     const pending = connection.pendingMoveMessage;
+    if (connection.moveInputInFlight) {
+      return;
+    }
     connection.pendingMoveMessage = null;
     if (!pending) {
       return;
     }
     const dispatchStartedAt = Date.now();
+    connection.moveInputInFlight = true;
     void dispatchWebRtcInputMessage(
       pending.message,
       pending.sessionId,
@@ -2473,6 +2520,15 @@ export function RemoteDesktopWebRtcHostProvider({
           webrtcSessionId: connection.request.webrtcSessionId,
           error,
         });
+      })
+      .finally(() => {
+        connection.moveInputInFlight = false;
+        if (connection.pendingMoveMessage && connection.moveDispatchTimer == null) {
+          connection.moveDispatchTimer = window.setTimeout(() => {
+            connection.moveDispatchTimer = null;
+            flushPendingMoveInput(connection);
+          }, 0);
+        }
       });
   }, []);
 
@@ -3182,10 +3238,13 @@ export function RemoteDesktopWebRtcHostProvider({
           disconnectedAt: null,
           pendingMoveMessage: null,
           moveDispatchTimer: null,
+          moveInputInFlight: false,
           pendingTypeInputBatch: null,
           typeInputTimer: null,
+          typeInputDispatchesPending: 0,
           pendingScrollInputBatch: null,
           scrollInputTimer: null,
+          scrollInputDispatchesPending: 0,
           cursorMetadataChannel: null,
           cursorMetadataTimer: null,
           lastCursorMetadataMessage: null,
@@ -3608,7 +3667,7 @@ export function RemoteDesktopWebRtcHostProvider({
             // (incl. object serialization) adds latency and makes mouse/typing feel laggy.
             // Re-enable only behind a debug flag for diagnostics.
             const receivedAt = Date.now();
-            if (parsed.type === 'move') {
+            if (parsed.type === 'move' || parsed.type === 'mouseDrag') {
               connection.pendingMoveMessage = {
                 message: parsed,
                 sessionId: currentSessionId,
@@ -3680,6 +3739,9 @@ export function RemoteDesktopWebRtcHostProvider({
               scheduleScrollInputFlush(connection);
               return;
             }
+            // Preserve the final pointer position before ordered button/key boundaries while
+            // still allowing intermediate move/drag samples to be coalesced and dropped.
+            flushPendingMoveInput(connection);
             flushPendingBufferedInput(connection);
             void enqueueReliableInput(connection, parsed, currentSessionId, receivedAt)
               .then(() => {
@@ -4101,6 +4163,7 @@ export function RemoteDesktopWebRtcHostProvider({
       cleanupHostConnection,
       enqueueReliableInput,
       flushPendingBufferedInput,
+      flushPendingMoveInput,
       flushPendingScrollInput,
       flushPendingTypeInput,
       markHostSessionClosed,

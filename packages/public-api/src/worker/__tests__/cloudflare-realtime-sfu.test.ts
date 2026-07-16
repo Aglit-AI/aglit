@@ -4,6 +4,7 @@ import {
   buildCloudflareRealtimeScopePrefix,
   buildCloudflareRealtimeParticipantId,
   callCloudflareRealtime,
+  deleteCloudflareRealtimeSession,
   getCloudflareRealtimeHealth,
   loadCloudflareRealtimeSession,
   listCloudflareRealtimeSessionsForScope,
@@ -95,19 +96,20 @@ describe('Cloudflare Realtime SFU adapter', () => {
   });
 
   it('keeps the deadline active while reading a stalled SFU response body', async () => {
-    const fetchMock = jest.fn<typeof fetch>(async (_input, init) =>
-      ({
-        ok: true,
-        status: 200,
-        json: async () =>
-          await new Promise((_resolve, reject) => {
-            init?.signal?.addEventListener(
-              'abort',
-              () => reject(init.signal?.reason ?? new Error('aborted')),
-              { once: true }
-            );
-          }),
-      }) as Response
+    const fetchMock = jest.fn<typeof fetch>(
+      async (_input, init) =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () =>
+            await new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener(
+                'abort',
+                () => reject(init.signal?.reason ?? new Error('aborted')),
+                { once: true }
+              );
+            }),
+        }) as Response
     );
     await expect(
       callCloudflareRealtime(
@@ -128,11 +130,12 @@ describe('Cloudflare Realtime SFU adapter', () => {
   });
 
   it('redacts provider failures and configuration health', async () => {
-    const fetchMock = jest.fn<typeof fetch>(async () =>
-      new Response(JSON.stringify({ errorCode: 'invalid_session', secret: 'provider-detail' }), {
-        status: 404,
-        headers: { 'Content-Type': 'application/json' },
-      })
+    const fetchMock = jest.fn<typeof fetch>(
+      async () =>
+        new Response(JSON.stringify({ errorCode: 'invalid_session', secret: 'provider-detail' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        })
     );
     await expect(
       callCloudflareRealtime(
@@ -178,6 +181,32 @@ describe('Cloudflare Realtime SFU adapter', () => {
         participantRole: 'viewer',
       })
     );
+  });
+
+  it('deletes publisher records and both scope indexes atomically', async () => {
+    const env = createEnv();
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'publisher-session',
+      participantId: 'publisher-id',
+      participantRole: 'publisher',
+      participantSubject: 'device-1',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      streamId: 'display-1',
+      createdAt: new Date().toISOString(),
+    });
+
+    await deleteCloudflareRealtimeSession(env, 'publisher-session');
+
+    await expect(loadCloudflareRealtimeSession(env, 'publisher-session')).resolves.toBeNull();
+    await expect(
+      listCloudflareRealtimeSessionsForScope(env, {
+        deviceId: 'device-1',
+        streamId: 'display-1',
+      })
+    ).resolves.toEqual([]);
   });
 
   it('queries only the deterministic exact-scope index and lazily removes stale members', async () => {

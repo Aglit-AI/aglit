@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import path from 'path';
 import { applyRemoteAccessApiRoutes } from '../remote-access-api-worker';
 import {
+  listCloudflareRealtimeSessionsForSourceScope,
   loadCloudflareRealtimeSession,
   storeCloudflareRealtimeSession,
 } from '../cloudflare-realtime-sfu';
@@ -449,6 +450,153 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     }
   });
 
+  it('prunes a stale publisher when Cloudflare reports its remote track is missing', async () => {
+    const env = await createEnv();
+    const now = new Date().toISOString();
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'publisher-session',
+      participantId: 'publisher-id',
+      participantRole: 'publisher',
+      participantSubject: 'device-1',
+      deviceId: 'device-1',
+      workspaceId: 'publisher-workspace',
+      chatSessionId: 'publisher-chat',
+      agentId: 'publisher-agent',
+      streamId: 'display-1',
+      createdAt: now,
+      tracks: [{ location: 'local', kind: 'video', trackName: 'desktop-video', mid: '0' }],
+    });
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'viewer-session',
+      participantId: 'viewer-id',
+      participantRole: 'viewer',
+      participantSubject: 'google_viewer',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      streamId: 'display-1',
+      createdAt: now,
+    });
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          tracks: [
+            {
+              location: 'remote',
+              sessionId: 'publisher-session',
+              trackName: 'desktop-video',
+              errorCode: 'not_found_track_error',
+              errorDescription: 'Track not found on remote peer',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    try {
+      const response = await createApp().request(
+        `https://app.aglit.ai${basePath}/viewer-session/tracks`,
+        viewerRequest({
+          agentId: 'agent-1',
+          tracks: [
+            {
+              location: 'remote',
+              sessionId: 'publisher-session',
+              trackName: 'desktop-video',
+            },
+          ],
+        }),
+        env
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        tracks: [
+          {
+            location: 'remote',
+            sessionId: 'publisher-session',
+            trackName: 'desktop-video',
+            errorCode: 'not_found_track_error',
+          },
+        ],
+      });
+      await expect(loadCloudflareRealtimeSession(env, 'publisher-session')).resolves.toBeNull();
+      await expect(
+        listCloudflareRealtimeSessionsForSourceScope(env, {
+          deviceId: 'device-1',
+          streamId: 'display-1',
+        })
+      ).resolves.toEqual([]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('prunes a stale publisher when Cloudflare rejects add-tracks with track not found', async () => {
+    const env = await createEnv();
+    const now = new Date().toISOString();
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'publisher-session',
+      participantId: 'publisher-id',
+      participantRole: 'publisher',
+      participantSubject: 'device-1',
+      deviceId: 'device-1',
+      workspaceId: 'publisher-workspace',
+      chatSessionId: 'publisher-chat',
+      agentId: 'publisher-agent',
+      streamId: 'display-1',
+      createdAt: now,
+      tracks: [{ location: 'local', kind: 'video', trackName: 'desktop-video', mid: '0' }],
+    });
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'viewer-session',
+      participantId: 'viewer-id',
+      participantRole: 'viewer',
+      participantSubject: 'google_viewer',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      streamId: 'display-1',
+      createdAt: now,
+    });
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          errors: [
+            {
+              code: 'not_found_track_error',
+              message: 'Track not found on remote peer',
+            },
+          ],
+        }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    try {
+      const response = await createApp().request(
+        `https://app.aglit.ai${basePath}/viewer-session/tracks`,
+        viewerRequest({
+          agentId: 'agent-1',
+          tracks: [
+            {
+              location: 'remote',
+              sessionId: 'publisher-session',
+              trackName: 'desktop-video',
+            },
+          ],
+        }),
+        env
+      );
+
+      expect(response.status).toBe(502);
+      await expect(loadCloudflareRealtimeSession(env, 'publisher-session')).resolves.toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('rejects cross-scope remote track sources before calling Cloudflare', async () => {
     const env = await createEnv();
     const now = new Date().toISOString();
@@ -656,8 +804,10 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     }
   });
 
-  it('returns only a ready same-scope publisher source to an authenticated viewer', async () => {
+  it('returns only a ready same-scope publisher source without repeating authenticated user KV lookups', async () => {
     const env = await createEnv();
+    const emailIndexGet = jest.spyOn(env.EMAIL_TO_USER_ID, 'get');
+    const userRegistryGet = jest.spyOn(env.USER_REGISTRY, 'get');
     await storeCloudflareRealtimeSession(env, {
       realtimeSessionId: 'ready-publisher',
       participantId: 'publisher-id',
@@ -701,6 +851,9 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       videoTrackName: 'desktop-video',
       cursorDataChannelName: 'desktop-cursor',
     });
+    expect(mockAuthService.validateSession).toHaveBeenCalledTimes(1);
+    expect(emailIndexGet).not.toHaveBeenCalled();
+    expect(userRegistryGet).not.toHaveBeenCalledWith('user:google_viewer', expect.anything());
   });
 
   it('returns the device publisher regardless of the viewer UI context', async () => {

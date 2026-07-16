@@ -38,6 +38,7 @@ describe('WebRTC media-stall recovery', () => {
     expect(
       shouldReconnectWebRtcAfterMediaStall({
         connectionState: 'connected',
+        mediaTransportStalled: false,
         mediaTrackReadyState: 'live',
       })
     ).toBe(false);
@@ -54,6 +55,16 @@ describe('WebRTC media-stall recovery', () => {
       shouldReconnectWebRtcAfterMediaStall({
         connectionState: 'connected',
         mediaTrackReadyState: 'ended',
+      })
+    ).toBe(true);
+  });
+
+  it('reconnects a nominally live peer when inbound media transport is flat', () => {
+    expect(
+      shouldReconnectWebRtcAfterMediaStall({
+        connectionState: 'connected',
+        mediaTrackReadyState: 'live',
+        mediaTransportStalled: true,
       })
     ).toBe(true);
   });

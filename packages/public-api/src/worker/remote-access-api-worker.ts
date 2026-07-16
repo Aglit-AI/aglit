@@ -54,6 +54,7 @@ import {
   listCloudflareRealtimeSessionsForScope,
   listCloudflareRealtimeSessionsForSourceScope,
   loadCloudflareRealtimeSession,
+  deleteCloudflareRealtimeSession,
   mergeCloudflareRealtimeDataChannels,
   storeCloudflareRealtimeSession,
   type CloudflareRealtimeParticipantRole,
@@ -430,9 +431,12 @@ const findDeviceById = (
 
 type AuthenticatedUser = {
   id?: string;
+  /** Internal user id proven by a validated session or a registry lookup. */
+  registeredUserId?: string;
   email: string;
   source: 'oauth-token' | 'session' | 'remote-session' | 'public-email-session';
   sessionId?: string;
+  sessionCsrfToken?: string;
   accessToken?: string;
   actorEmail?: string;
 };
@@ -5386,6 +5390,7 @@ const resolveAuthenticatedUser = async (
   ): Promise<{
     email: string;
     id: string;
+    registeredUserId?: string;
     source?: AuthenticatedUser['source'];
     actorEmail?: string;
   } | null> => {
@@ -5397,7 +5402,7 @@ const resolveAuthenticatedUser = async (
     try {
       const user = await userService.getUserByEmail(normalizedEmail);
       if (user) {
-        return { email: normalizedEmail, id: user.id };
+        return { email: normalizedEmail, id: user.id, registeredUserId: user.id };
       }
     } catch (error) {
       console.warn('[RemoteChatProxy] Failed to load user by email', normalizedEmail, error);
@@ -5423,6 +5428,7 @@ const resolveAuthenticatedUser = async (
         return {
           email: session.email,
           id: session.userId || `session_${sessionId.substring(0, 8)}`,
+          registeredUserId: session.userId,
           source: 'remote-session',
         };
       }
@@ -5437,6 +5443,7 @@ const resolveAuthenticatedUser = async (
         return {
           email: mappedUser.email,
           id: mappedUser.id,
+          registeredUserId: mappedUser.registeredUserId,
           source: 'remote-session',
           accessToken: tokenFromQuery,
         };
@@ -5463,6 +5470,7 @@ const resolveAuthenticatedUser = async (
       return {
         email: mappedUser.email,
         id: mappedUser.id,
+        registeredUserId: mappedUser.registeredUserId,
         source: 'oauth-token',
         accessToken: token,
       };
@@ -5489,8 +5497,10 @@ const resolveAuthenticatedUser = async (
         return {
           email: session.email.toLowerCase(),
           id: session.userId || `session_${publicSessionId.substring(0, 8)}`,
+          registeredUserId: session.userId,
           source: 'session',
           sessionId: publicSessionId,
+          sessionCsrfToken: session.csrfToken,
         };
       }
       console.warn('[RemoteChatProxy] Public session header auth failed', {
@@ -5516,36 +5526,18 @@ const resolveAuthenticatedUser = async (
     try {
       const session = await authService.validateSession(sessionId);
       if (session?.email) {
-        let sessionAccessToken: string | undefined;
-        const candidateAccessToken = cookieAccessToken?.trim() || null;
-        if (candidateAccessToken) {
-          const mappedTokenUser = await mapTokenToUser(candidateAccessToken);
-          if (mappedTokenUser?.email === session.email.toLowerCase()) {
-            sessionAccessToken = candidateAccessToken;
-          }
-        }
-        if (!sessionAccessToken) {
-          const storedTokens =
-            typeof authService.getSessionTokens === 'function'
-              ? await authService.getSessionTokens(sessionId)
-              : null;
-          const storedAccessToken = storedTokens?.accessToken?.trim() || null;
-          const storedTokenExpired =
-            typeof storedTokens?.expiresAt === 'string' &&
-            new Date(storedTokens.expiresAt).getTime() <= Date.now();
-          if (storedAccessToken && !storedTokenExpired) {
-            const mappedTokenUser = await mapTokenToUser(storedAccessToken);
-            if (mappedTokenUser?.email === session.email.toLowerCase()) {
-              sessionAccessToken = storedAccessToken;
-            }
-          }
-        }
+        // The session is the consolidated authentication boundary. Do not re-verify
+        // optional OAuth token cookies on every proxied request: that performed two
+        // extra user KVs reads (plus a session-token read) for an identity the
+        // validated session already proves. Downstream requests use the worker's
+        // request-scoped signed identity rather than forwarding this OAuth token.
         return {
           email: session.email,
           id: session.userId,
+          registeredUserId: session.userId,
           source: 'session',
           sessionId,
-          ...(sessionAccessToken ? { accessToken: sessionAccessToken } : {}),
+          sessionCsrfToken: session.csrfToken,
         };
       }
     } catch (error) {
@@ -5559,6 +5551,7 @@ const resolveAuthenticatedUser = async (
       return {
         email: mappedUser.email,
         id: mappedUser.id,
+        registeredUserId: mappedUser.registeredUserId,
         source: 'oauth-token',
         accessToken: cookieAccessToken,
       };
@@ -5599,6 +5592,7 @@ const resolveAuthenticatedUser = async (
           return {
             email: mappedUser.email,
             id: mappedUser.id,
+            registeredUserId: mappedUser.registeredUserId,
             source: 'oauth-token',
             accessToken: refreshed.accessToken,
           };
@@ -5625,6 +5619,7 @@ const resolveAuthenticatedUser = async (
           return {
             email: localDevEmail,
             id: user.id,
+            registeredUserId: user.id,
             source: 'session',
           };
         }
@@ -5646,6 +5641,11 @@ const resolveAuthenticatedUser = async (
   }
 
   return null;
+};
+
+const getRegisteredAuthenticatedUserId = (user: AuthenticatedUser): string | null => {
+  const userId = user.registeredUserId?.trim();
+  return userId || null;
 };
 
 const setAgentContextCookie = (
@@ -11635,13 +11635,14 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
     const authService = c.get('authService') as AuthorizationService;
     const requestSessionId = authenticatedUser.sessionId;
     const csrfToken = c.req.header('x-aglit-csrf') ?? c.req.header('X-AGLIT-CSRF') ?? '';
-    const session = requestSessionId ? await authService.validateSession(requestSessionId) : null;
-    if (!session || !authService.validateCsrfToken(session.csrfToken, csrfToken)) {
+    if (
+      !requestSessionId ||
+      !authenticatedUser.sessionCsrfToken ||
+      !authService.validateCsrfToken(authenticatedUser.sessionCsrfToken, csrfToken)
+    ) {
       return respond({ error: 'csrf_invalid', message: 'A valid CSRF token is required.' }, 403);
     }
   }
-
-  const userService = c.get('userService') as UserInformationService;
   type RealtimeRequestIdentity = { userId: string; email: string };
   const resolveRequestIdentity = async (): Promise<RealtimeRequestIdentity | Response> => {
     if (!signedDeviceAuth?.ok) {
@@ -11651,8 +11652,8 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
           401
         );
       }
-      const user = await userService.getUserByEmail(authenticatedUser.email);
-      if (!user?.id) {
+      const registeredUserId = getRegisteredAuthenticatedUserId(authenticatedUser);
+      if (!registeredUserId) {
         return respond(
           { error: 'user_not_found', message: 'Authenticated user was not found.' },
           403
@@ -11660,7 +11661,7 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
       }
       const deviceAuthorization = await resolveTunnelRegistrationForRequestedDevice(
         c,
-        user.id,
+        registeredUserId,
         deviceId,
         authenticatedUser.email
       );
@@ -11676,7 +11677,7 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
           403
         );
       }
-      return { userId: user.id, email: authenticatedUser.email };
+      return { userId: registeredUserId, email: authenticatedUser.email };
     }
 
     const managedDevice = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId);
@@ -11798,9 +11799,7 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
         );
         const orchestrationResponse = await fetch(orchestrationRequest);
         if (!orchestrationResponse.ok) {
-          const orchestrationError = asRecord(
-            await orchestrationResponse.json().catch(() => null)
-          );
+          const orchestrationError = asRecord(await orchestrationResponse.json().catch(() => null));
           const errorCode =
             trimOptionalString(orchestrationError?.code) ||
             trimOptionalString(orchestrationError?.error) ||
@@ -11856,8 +11855,7 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
     }
     console.error('[RemoteChatProxy] Cloudflare Realtime session creation failed', {
       message: error instanceof Error ? error.message : String(error),
-      providerStatus:
-        error instanceof CloudflareRealtimeApiError ? error.providerStatus : null,
+      providerStatus: error instanceof CloudflareRealtimeApiError ? error.providerStatus : null,
       providerCode: error instanceof CloudflareRealtimeApiError ? error.providerCode : null,
     });
     return respond(
@@ -11899,8 +11897,7 @@ const realtimeSessionMatchesScope = (
     deviceId: string;
   }
 ): boolean =>
-  record.realtimeSessionId === input.realtimeSessionId &&
-  record.deviceId === input.deviceId;
+  record.realtimeSessionId === input.realtimeSessionId && record.deviceId === input.deviceId;
 
 type AuthorizedRealtimeSession = {
   record: CloudflareRealtimeSessionRecord;
@@ -11979,19 +11976,21 @@ const authorizeRealtimeSessionOperation = async (
     const authService = c.get('authService') as AuthorizationService;
     const requestSessionId = authenticatedUser.sessionId;
     const csrfToken = c.req.header('x-aglit-csrf') ?? c.req.header('X-AGLIT-CSRF') ?? '';
-    const session = requestSessionId ? await authService.validateSession(requestSessionId) : null;
-    if (!session || !authService.validateCsrfToken(session.csrfToken, csrfToken)) {
+    if (
+      !requestSessionId ||
+      !authenticatedUser.sessionCsrfToken ||
+      !authService.validateCsrfToken(authenticatedUser.sessionCsrfToken, csrfToken)
+    ) {
       return respond({ error: 'csrf_invalid', message: 'A valid CSRF token is required.' }, 403);
     }
   }
-  const userService = c.get('userService') as UserInformationService;
-  const user = await userService.getUserByEmail(authenticatedUser.email);
-  if (!user?.id || user.id !== record.participantSubject) {
+  const registeredUserId = getRegisteredAuthenticatedUserId(authenticatedUser);
+  if (!registeredUserId || registeredUserId !== record.participantSubject) {
     return respond({ error: 'participant_forbidden', message: 'Participant scope mismatch.' }, 403);
   }
   const deviceAuthorization = await resolveTunnelRegistrationForRequestedDevice(
     c,
-    user.id,
+    registeredUserId,
     deviceId,
     authenticatedUser.email
   );
@@ -12066,6 +12065,23 @@ const mergeRealtimeTrackDescriptors = (
     ];
   });
 
+const isMissingRemoteRealtimeTrack = (track: Record<string, unknown>): boolean => {
+  if (track.location !== 'remote') return false;
+  const error = [track.errorCode, track.errorDescription]
+    .filter((value): value is string => typeof value === 'string')
+    .join(' ')
+    .toLowerCase();
+  return error.includes('not_found_track') || error.includes('track not found');
+};
+
+const isMissingRemoteRealtimeTrackError = (error: unknown): boolean => {
+  const providerCode =
+    error instanceof CloudflareRealtimeApiError ? error.providerCode ?? '' : '';
+  const message = `${providerCode} ${error instanceof Error ? error.message : String(error ?? '')}`;
+  const normalized = message.toLowerCase();
+  return normalized.includes('not_found_track') || normalized.includes('track not found');
+};
+
 const handleAddRemoteDesktopRealtimeTracks = async (c: HonoRequestContext) => {
   const respond = createRealtimeResponse(c);
   const authorized = await authorizeRealtimeSessionOperation(c);
@@ -12129,6 +12145,30 @@ const handleAddRemoteDesktopRealtimeTracks = async (c: HonoRequestContext) => {
           tracks: mergeRealtimeTrackDescriptors(normalizedTracks, payload.tracks),
         }
       : payload;
+    const responseTracks = Array.isArray(responsePayload.tracks)
+      ? responsePayload.tracks
+          .map(asRecord)
+          .filter((track): track is Record<string, unknown> => Boolean(track))
+      : [];
+    const staleSourceSessionIds = new Set(
+      responseTracks
+        .filter(isMissingRemoteRealtimeTrack)
+        .map(track => trimOptionalString(track.sessionId))
+        .filter((sessionId): sessionId is string => Boolean(sessionId))
+    );
+    if (staleSourceSessionIds.size > 0) {
+      await Promise.all(
+        [...staleSourceSessionIds].map(sessionId =>
+          deleteCloudflareRealtimeSession(getRemoteEnv(c), sessionId)
+        )
+      );
+      console.warn('[RemoteDesktopRealtime] pruned-stale-publisher-tracks', {
+        viewerSessionId: authorized.record.realtimeSessionId,
+        staleSourceSessionIds: [...staleSourceSessionIds],
+        deviceId: authorized.record.deviceId,
+        streamId: authorized.record.streamId,
+      });
+    }
     if (Array.isArray(responsePayload.tracks)) {
       await storeCloudflareRealtimeSession(getRemoteEnv(c), {
         ...authorized.record,
@@ -12137,6 +12177,25 @@ const handleAddRemoteDesktopRealtimeTracks = async (c: HonoRequestContext) => {
     }
     return respond(responsePayload, 200);
   } catch (error) {
+    if (isMissingRemoteRealtimeTrackError(error)) {
+      const staleSourceSessionIds = new Set(
+        normalizedTracks
+          .filter(track => track.location === 'remote')
+          .map(track => trimOptionalString(track.sessionId))
+          .filter((sessionId): sessionId is string => Boolean(sessionId))
+      );
+      await Promise.all(
+        [...staleSourceSessionIds].map(sessionId =>
+          deleteCloudflareRealtimeSession(getRemoteEnv(c), sessionId)
+        )
+      );
+      console.warn('[RemoteDesktopRealtime] pruned-stale-publisher-after-provider-error', {
+        viewerSessionId: authorized.record.realtimeSessionId,
+        staleSourceSessionIds: [...staleSourceSessionIds],
+        deviceId: authorized.record.deviceId,
+        streamId: authorized.record.streamId,
+      });
+    }
     return handleCloudflareRealtimeError(error, respond);
   }
 };
@@ -12389,14 +12448,13 @@ const handleGetRemoteDesktopRealtimeViewerSource = async (c: HonoRequestContext)
       401
     );
   }
-  const userService = c.get('userService') as UserInformationService;
-  const user = await userService.getUserByEmail(authenticatedUser.email);
-  if (!user?.id) {
+  const registeredUserId = getRegisteredAuthenticatedUserId(authenticatedUser);
+  if (!registeredUserId) {
     return respond({ error: 'user_not_found', message: 'Authenticated user was not found.' }, 403);
   }
   const deviceAuthorization = await resolveTunnelRegistrationForRequestedDevice(
     c,
-    user.id,
+    registeredUserId,
     deviceId,
     authenticatedUser.email
   );

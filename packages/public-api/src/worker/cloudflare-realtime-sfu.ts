@@ -134,12 +134,7 @@ export const buildCloudflareRealtimeSourceScopePrefix = (
   scope: CloudflareRealtimeSourceScope
 ): string => {
   const digest = createHash('sha256')
-    .update(
-      [
-        scope.deviceId,
-        scope.streamId || DEFAULT_REALTIME_STREAM_ID,
-      ].join('\u001f')
-    )
+    .update([scope.deviceId, scope.streamId || DEFAULT_REALTIME_STREAM_ID].join('\u001f'))
     .digest('hex');
   return `${REALTIME_SOURCE_SCOPE_KEY_PREFIX}${digest}:`;
 };
@@ -191,6 +186,21 @@ export const loadCloudflareRealtimeSession = async (
   } catch {
     return null;
   }
+};
+
+export const deleteCloudflareRealtimeSession = async (
+  env: CloudflareRealtimeEnv,
+  realtimeSessionId: string
+): Promise<void> => {
+  const record = await loadCloudflareRealtimeSession(env, realtimeSessionId);
+  const deletes: Promise<void>[] = [env.USER_SESSIONS.delete(sessionKey(realtimeSessionId))];
+  if (record) {
+    deletes.push(env.USER_SESSIONS.delete(scopeMembershipKey(record, realtimeSessionId)));
+    if (record.participantRole === 'publisher') {
+      deletes.push(env.USER_SESSIONS.delete(sourceScopeMembershipKey(record, realtimeSessionId)));
+    }
+  }
+  await Promise.all(deletes);
 };
 
 export const listCloudflareRealtimeSessionsForScope = async (
@@ -366,9 +376,20 @@ export const callCloudflareRealtime = async (
       return {};
     })) as Record<string, unknown>;
     if (!response.ok) {
+      const providerErrors = Array.isArray(payload.errors) ? payload.errors : [];
+      const firstProviderError =
+        providerErrors[0] && typeof providerErrors[0] === 'object'
+          ? (providerErrors[0] as Record<string, unknown>)
+          : null;
+      const providerCode =
+        typeof payload.errorCode === 'string'
+          ? payload.errorCode
+          : typeof firstProviderError?.code === 'string'
+            ? firstProviderError.code
+            : null;
       throw new CloudflareRealtimeApiError(
         response.status,
-        typeof payload.errorCode === 'string' ? payload.errorCode : null
+        providerCode
       );
     }
     return payload;

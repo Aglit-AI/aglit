@@ -174,34 +174,85 @@ describe('Cloudflare Realtime remote desktop client', () => {
     expect(viewer.inputTransport.readyState).toBe('connecting');
   });
 
-  it('rejects a missing publisher track instead of remaining stuck connecting', async () => {
-    const api = makeApi();
-    const peer = new FakePeer();
-    api.addTracks.mockResolvedValueOnce({
-      requiresImmediateRenegotiation: true,
-      sessionDescription: { type: 'offer', sdp: 'cloudflare-sdp' },
-      tracks: [
-        {
-          location: 'remote',
-          trackName: 'desktop-video',
-          errorCode: 'not_found_track_error',
-          errorDescription: 'Track not found on remote peer',
+  it('refreshes a stale publisher source with a fresh viewer session', async () => {
+    jest.useFakeTimers();
+    try {
+      const api = makeApi();
+      const peers: FakePeer[] = [];
+      api.addTracks.mockResolvedValueOnce({
+        requiresImmediateRenegotiation: true,
+        sessionDescription: { type: 'offer', sdp: 'cloudflare-sdp' },
+        tracks: [
+          {
+            location: 'remote',
+            trackName: 'desktop-video',
+            errorCode: 'not_found_track_error',
+            errorDescription: 'Track not found on remote peer',
+          },
+        ],
+      });
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer-device-1',
+        createPeer: () => {
+          const peer = new FakePeer();
+          peers.push(peer);
+          return peer as unknown as RTCPeerConnection;
         },
-      ],
-    });
-    const viewer = new CloudflareRealtimeViewer({
-      api,
-      correlationId: 'viewer-device-1',
-      createPeer: () => peer as unknown as RTCPeerConnection,
-      getSource: async () => ({
-        publisherSessionId: 'publisher-1',
-        videoTrackName: 'desktop-video',
-      }),
-    });
+        getSource: async () => ({
+          publisherSessionId: 'publisher-1',
+          videoTrackName: 'desktop-video',
+        }),
+      });
 
-    await expect(viewer.connect()).rejects.toThrow('Track not found on remote peer');
-    expect(api.closeSession).toHaveBeenCalledWith('session-1');
-    expect(peer.connectionState).toBe('closed');
+      const connecting = viewer.connect();
+      await jest.advanceTimersByTimeAsync(250);
+      await connecting;
+
+      expect(api.closeSession).toHaveBeenCalledWith('session-1');
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(api.addTracks).toHaveBeenCalledTimes(2);
+      expect(peers[0]?.connectionState).toBe('closed');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('rejects after bounded retries when every publisher source is stale', async () => {
+    jest.useFakeTimers();
+    try {
+      const api = makeApi();
+      api.addTracks.mockResolvedValue({
+        requiresImmediateRenegotiation: true,
+        sessionDescription: { type: 'offer', sdp: 'cloudflare-sdp' },
+        tracks: [
+          {
+            location: 'remote',
+            trackName: 'desktop-video',
+            errorCode: 'not_found_track_error',
+            errorDescription: 'Track not found on remote peer',
+          },
+        ],
+      });
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer-device-1',
+        createPeer: () => new FakePeer() as unknown as RTCPeerConnection,
+        getSource: async () => ({
+          publisherSessionId: 'publisher-1',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+
+      const connecting = viewer.connect();
+      const rejection = expect(connecting).rejects.toThrow('Track not found on remote peer');
+      await jest.advanceTimersByTimeAsync(5_500);
+      await rejection;
+      expect(api.createSession).toHaveBeenCalledTimes(5);
+      expect(api.closeSession).toHaveBeenCalledTimes(5);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('creates the viewer session before resolving the publisher source', async () => {

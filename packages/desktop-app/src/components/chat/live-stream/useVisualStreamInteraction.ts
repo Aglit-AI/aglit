@@ -2,6 +2,8 @@ import { useCallback, useMemo, useRef } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
+import { createRemoteDesktopInputFallbackScheduler } from './remoteDesktopInputFallbackScheduler';
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -348,6 +350,9 @@ export function useVisualStreamInteraction({
     [buildDirectInputTarget]
   );
 
+  const fallbackInputScheduler = useMemo(createRemoteDesktopInputFallbackScheduler, []);
+  fallbackInputScheduler.update(directInputFallback, buildDirectInputPayload);
+
   const sendDirectInput = useCallback(
     (
       payload: Record<string, unknown>,
@@ -380,14 +385,14 @@ export function useVisualStreamInteraction({
   );
 
   const sendFallbackInput = useCallback(
-    async (payload: Record<string, unknown>): Promise<boolean> => {
-      if (!directInputFallback) {
-        return false;
-      }
-      await directInputFallback(buildDirectInputPayload(payload));
-      return true;
-    },
-    [buildDirectInputPayload, directInputFallback]
+    (payload: Record<string, unknown>): Promise<boolean> =>
+      fallbackInputScheduler.sendReliable(payload),
+    [fallbackInputScheduler]
+  );
+
+  const queueVolatileFallbackInput = useCallback(
+    (payload: Record<string, unknown>): boolean => fallbackInputScheduler.queueVolatile(payload),
+    [fallbackInputScheduler]
   );
 
   const move = useCallback(
@@ -402,23 +407,21 @@ export function useVisualStreamInteraction({
 
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
-
+      const payload = {
+        type: 'move',
+        x: normalizedX,
+        y: normalizedY,
+        coordinateSystem,
+      };
       if (
-        sendDirectInput(
-          {
-            type: 'move',
-            x: normalizedX,
-            y: normalizedY,
-            coordinateSystem,
-          },
-          { transport: 'volatile' }
-        )
+        sendDirectInput(payload, { transport: 'volatile' }) ||
+        queueVolatileFallbackInput(payload)
       ) {
         return;
       }
       warnDirectInputUnavailable('move', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, sendDirectInput]
+    [effectiveDirectInputStreamType, isReady, queueVolatileFallbackInput, sendDirectInput]
   );
 
   // Click handler using p1_desktop tool
@@ -571,17 +574,17 @@ export function useVisualStreamInteraction({
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =
         coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+      const payload = {
+        type: 'mouseDrag',
+        x: normalizedX,
+        y: normalizedY,
+        clickType: clickType === 'right' ? 'right' : 'left',
+        coordinateSystem: resolvedCoordinateSystem,
+      };
+      const volatileReady = directInputTransport?.isReady('volatile') === true;
       if (
-        sendDirectInput(
-          {
-            type: 'mouseDrag',
-            x: normalizedX,
-            y: normalizedY,
-            clickType: clickType === 'right' ? 'right' : 'left',
-            coordinateSystem: resolvedCoordinateSystem,
-          },
-          { transport: 'volatile' }
-        )
+        sendDirectInput(payload, { transport: 'volatile' }) ||
+        (!volatileReady && sendDirectInput(payload, { transport: 'reliable' }))
       ) {
         logDirectInputDispatch('mouseDrag', {
           streamType: effectiveDirectInputStreamType,
@@ -592,9 +595,18 @@ export function useVisualStreamInteraction({
         });
         return;
       }
+      if (queueVolatileFallbackInput(payload)) {
+        return;
+      }
       warnDirectInputUnavailable('move', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, sendDirectInput]
+    [
+      directInputTransport,
+      effectiveDirectInputStreamType,
+      isReady,
+      queueVolatileFallbackInput,
+      sendDirectInput,
+    ]
   );
 
   const drag = useCallback(
@@ -674,22 +686,20 @@ export function useVisualStreamInteraction({
         return;
       }
 
-      const scrollAmount = Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000);
       const resolvedCoordinateSystem =
         coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
-
+      const payload = {
+        type: 'scroll',
+        deltaX,
+        deltaY,
+        ...(typeof x === 'number' ? { x: Math.round(x) } : {}),
+        ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
+        coordinateSystem: resolvedCoordinateSystem,
+      };
+      const volatileReady = directInputTransport?.isReady('volatile') === true;
       if (
-        sendDirectInput(
-          {
-            type: 'scroll',
-            deltaX,
-            deltaY,
-            ...(typeof x === 'number' ? { x: Math.round(x) } : {}),
-            ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
-            coordinateSystem: resolvedCoordinateSystem,
-          },
-          { transport: 'volatile' }
-        )
+        sendDirectInput(payload, { transport: 'volatile' }) ||
+        (!volatileReady && sendDirectInput(payload, { transport: 'reliable' }))
       ) {
         logDirectInputDispatch('scroll', {
           streamType: effectiveDirectInputStreamType,
@@ -701,13 +711,20 @@ export function useVisualStreamInteraction({
         });
         return;
       }
+      if (queueVolatileFallbackInput(payload)) {
+        return;
+      }
       void derivedDirection;
-      void scrollAmount;
-      void x;
-      void y;
+      void amount;
       warnDirectInputUnavailable('scroll', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, sendDirectInput]
+    [
+      directInputTransport,
+      effectiveDirectInputStreamType,
+      isReady,
+      queueVolatileFallbackInput,
+      sendDirectInput,
+    ]
   );
 
   const gesture = useCallback(

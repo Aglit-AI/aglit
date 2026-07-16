@@ -1,18 +1,15 @@
-import { clampMobileActionRailPosition } from './MobileDraggableActionRail';
+import fs from 'fs';
 
-describe('mobile draggable stream actions', () => {
-  it('keeps the rail inside every safe-area edge', () => {
-    const viewport = { width: 844, height: 390 };
-    const rail = { width: 56, height: 220 };
-    const insets = { top: 0, right: 21, bottom: 0, left: 59 };
+describe('mobile safe-area stream actions', () => {
+  it('uses a fixed monochrome rail in the left native safe-area strip', () => {
+    const source = fs.readFileSync(require.resolve('./MobileDraggableActionRail'), 'utf8');
 
-    expect(clampMobileActionRailPosition({ left: -50, top: -50 }, rail, viewport, insets)).toEqual({
-      left: 71,
-      top: 12,
-    });
-    expect(clampMobileActionRailPosition({ left: 900, top: 500 }, rail, viewport, insets)).toEqual({
-      left: 755,
-      top: 158,
-    });
+    expect(source).toContain('data-aglit-fixed-safe-area-action-rail');
+    expect(source).toContain('data-aglit-fixed-inline-action-rail');
+    expect(source).toContain('--aglit-native-safe-area-left');
+    expect(source).toContain('fixed bottom-0 left-0 top-0');
+    expect(source).toContain('bg-black');
+    expect(source).not.toContain('localStorage');
+    expect(source).not.toContain('onPointerMove');
   });
 });

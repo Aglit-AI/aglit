@@ -43,7 +43,9 @@ import {
   isSessionFileActivityStream,
 } from '../live-stream/sessionFileActivityStream';
 import {
+  getPublicEmptyStreamPollDelay,
   getPersistedLastLiveStreamId,
+  getPublicRuntimeUnavailablePollDelay,
   isFreshPublicVisualStream,
   isPublicLiveStreamHoldActive,
   normalizeNonEmptyString,
@@ -51,6 +53,7 @@ import {
   resolveOpenStreamState,
   resolvePendingStreamActivation,
   resolveStreamEntryRecency,
+  shouldKeepDesktopStreamSurfaceMounted,
   toIdentifierString,
   usePreferredPublicVisualStream,
   WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX,
@@ -336,10 +339,12 @@ export function useLiveStreamUI({
       // A desktop surface is user-owned UI state once opened. Provider/runtime status may
       // transition away from `running` during generation rollover, auth repair, or tunnel
       // recovery; keep the surface mounted (and its last frame visible) through that churn.
-      if (!stream || !isDesktopStream(stream) || !canRenderInLiveStreamSurface(stream)) {
-        return false;
-      }
-      return !isPublicLayout || desktopStreamPinned || pendingDesktopOpenRef.current;
+      return shouldKeepDesktopStreamSurfaceMounted({
+        stream,
+        isPublicLayout,
+        desktopStreamPinned,
+        pendingDesktopOpen: pendingDesktopOpenRef.current,
+      });
     },
     [desktopStreamPinned, isPublicLayout]
   );
@@ -645,6 +650,7 @@ export function useLiveStreamUI({
     let pollInFlight = false;
     let pollTimer: number | null = null;
     let runtimeUnavailableFailures = 0;
+    let emptyPolls = 0;
     const scheduleNextPoll = (delayMs: number) => {
       if (cancelled) return;
       if (pollTimer != null) window.clearTimeout(pollTimer);
@@ -655,6 +661,12 @@ export function useLiveStreamUI({
     };
     const poll = async () => {
       if (cancelled || pollInFlight) return;
+      if (document.visibilityState === 'hidden') {
+        // A restored background chat can otherwise poll forever even though it
+        // cannot present a live stream. Visibility recovery below refreshes
+        // immediately when the user returns to the tab.
+        return;
+      }
       pollInFlight = true;
       let nextDelayMs = 3_000;
       try {
@@ -693,6 +705,10 @@ export function useLiveStreamUI({
           null;
         if (!cancelled) {
           runtimeUnavailableFailures = 0;
+          emptyPolls = preferred ? 0 : emptyPolls + 1;
+          if (!preferred) {
+            nextDelayMs = getPublicEmptyStreamPollDelay(emptyPolls);
+          }
           console.log('[useLiveStreamUI] Public state preferred stream', {
             sessionId: targetSessionId,
             streamId: preferred?.streamId ?? null,
@@ -706,9 +722,11 @@ export function useLiveStreamUI({
           const message = error instanceof Error ? error.message.toLowerCase() : String(error);
           if (message.includes('no healthy runtime generation is available')) {
             runtimeUnavailableFailures += 1;
-            nextDelayMs = Math.min(12_000, 3_000 * 2 ** Math.min(runtimeUnavailableFailures, 2));
+            nextDelayMs = getPublicRuntimeUnavailablePollDelay(runtimeUnavailableFailures);
           } else {
             runtimeUnavailableFailures = 0;
+            emptyPolls += 1;
+            nextDelayMs = getPublicEmptyStreamPollDelay(emptyPolls);
             setPublicStatePreferredVisualStream(null);
           }
         }
@@ -718,9 +736,16 @@ export function useLiveStreamUI({
       }
     };
 
+    const handleVisibilityChange = () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      emptyPolls = 0;
+      scheduleNextPoll(0);
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     void poll();
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (pollTimer != null) window.clearTimeout(pollTimer);
     };
   }, [
@@ -752,7 +777,10 @@ export function useLiveStreamUI({
       if (!canRenderInLiveStreamSurface(match)) {
         return null;
       }
-      return getVisualFrames(match).length > 0 ? match : null;
+      // A manual app-stream selection must mount the viewer before its first persisted frame.
+      // WebRTC is the primary path; requiring frame history here leaves the selected stream
+      // permanently on the generic connecting surface even when the publisher is healthy.
+      return match;
     };
     if (activeStreamId) {
       const activeVisualStream = findVisualStreamById(activeStreamId);
@@ -1379,9 +1407,6 @@ export function useLiveStreamUI({
             if (isPublicLayout) {
               setPublicDesktopStreamError(streamMessages.unableStartDesktopStream);
             }
-            if (announceErrors) {
-              showInfo(streamMessages.unableStartDesktopStream);
-            }
             return { started: false, streamId: null };
           }
           const publishRunningDesktopStream = (streamId: string): void => {
@@ -1497,9 +1522,6 @@ export function useLiveStreamUI({
             if (isPublicLayout) {
               setPublicDesktopStreamError(message);
             }
-            if (announceErrors) {
-              showInfo(message);
-            }
             return { started: false, streamId: null };
           }
 
@@ -1524,9 +1546,6 @@ export function useLiveStreamUI({
           if (!targetAgentId) {
             if (isPublicLayout) {
               setPublicDesktopStreamError(streamMessages.unableStartDesktopStreamAskAgent);
-            }
-            if (announceErrors) {
-              showInfo(streamMessages.unableStartDesktopStreamAskAgent);
             }
             return { started: false, streamId: null };
           }
@@ -1576,9 +1595,6 @@ export function useLiveStreamUI({
           }
           if (isPublicLayout) {
             setPublicDesktopStreamError(streamMessages.unableStartDesktopStreamAskAgent);
-          }
-          if (announceErrors) {
-            showInfo(streamMessages.unableStartDesktopStreamAskAgent);
           }
           return { started: false, streamId: null };
         } finally {
@@ -1773,7 +1789,6 @@ export function useLiveStreamUI({
           if (!pendingDesktopOpenRef.current) return;
           pendingDesktopOpenRef.current = false;
           setDesktopStreamPinned(false);
-          showInfo(streamMessages.desktopStreamDidNotStart);
         }, PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS);
         publicDesktopAutostartSessionRef.current = targetSessionId;
         const now = Date.now();
@@ -1782,7 +1797,7 @@ export function useLiveStreamUI({
         const { started, streamId } = await startDesktopStream({
           targetSessionId,
           reason: 'UI: Open computer stream',
-          announceErrors: true,
+          announceErrors: false,
         });
         if (started && streamId) {
           publicDesktopStartedSessionRef.current = targetSessionId;
@@ -1838,12 +1853,11 @@ export function useLiveStreamUI({
       pendingDesktopTimeoutRef.current = setTimeout(() => {
         if (!pendingDesktopOpenRef.current) return;
         pendingDesktopOpenRef.current = false;
-        showInfo(streamMessages.desktopStreamDidNotStart);
       }, PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS);
       const { started, streamId } = await startDesktopStream({
         targetSessionId,
         reason: 'UI: Open computer stream',
-        announceErrors: true,
+        announceErrors: false,
       });
       if (started && streamId) {
         publicDesktopStartedSessionRef.current = targetSessionId;

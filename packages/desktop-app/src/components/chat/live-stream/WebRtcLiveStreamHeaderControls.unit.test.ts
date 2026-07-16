@@ -155,4 +155,27 @@ describe('WebRtcLiveStreamHeaderControls', () => {
     expect(handleRemotePasteShortcut).toHaveBeenCalledTimes(1);
     expect(handleRemoteControlCopyShortcut).toHaveBeenCalledTimes(1);
   });
+
+  it('opens the native keyboard input without rendering a type panel', () => {
+    Object.defineProperty(navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: 1,
+    });
+    const setShowTypePanel = jest.fn();
+    renderControls({ setShowTypePanel });
+
+    const nativeInput = getByTestId('webrtc-live-stream-header-controls').querySelector(
+      'input[aria-label="Native keyboard input"]'
+    ) as HTMLInputElement;
+    const focusSpy = jest.spyOn(nativeInput, 'focus');
+
+    flushSync(() => {
+      getButtonByName('Type with native keyboard').click();
+    });
+
+    expect(setShowTypePanel).toHaveBeenCalledWith(false);
+    expect(focusSpy).toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="webrtc-quick-type-panel"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('F1');
+  });
 });

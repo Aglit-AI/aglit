@@ -87,6 +87,7 @@ const MOBILE_WEBRTC_STALE_CONNECTING_RESTART_GRACE_MS = 45_000;
 const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 20_000;
 const WEBRTC_MEDIA_PROGRESS_POLL_MS = 2_000;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 8;
+const WEBRTC_MEDIA_TRANSPORT_STALL_MS = 30_000;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 180_000;
 const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
 const MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS = 3_000;
@@ -626,6 +627,7 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcLastReconnectRequestAtRef = useRef(0);
   const webRtcStartAttemptStartedAtRef = useRef(0);
   const viewerQualityLastSampleRef = useRef<ViewerQualityStatsSample | null>(null);
+  const viewerQualityLastProgressAtRef = useRef(0);
   const cloudflareRealtimeViewerRef = useRef<CloudflareRealtimeViewer | null>(null);
   const isTerminalWebRtcHostError = useCallback(
     (payload: { message?: string; code?: string } | null): boolean => {
@@ -815,7 +817,10 @@ export const useWebRtcLiveStreamViewer = ({
       }
       if (cloudflareRealtimeViewer) {
         void cloudflareRealtimeViewer.close().catch(error => {
-          console.warn('[WebRTCLiveStreamWindow] Failed to close Cloudflare Realtime viewer', error);
+          console.warn(
+            '[WebRTCLiveStreamWindow] Failed to close Cloudflare Realtime viewer',
+            error
+          );
         });
       } else {
         try {
@@ -1093,15 +1098,11 @@ export const useWebRtcLiveStreamViewer = ({
         desktopDisplayId: normalizedDesktopDisplayId ?? null,
         captureSpeakerAudio,
         viewerMicrophoneEnabled,
-        transport: shouldUseCloudflareRealtimeFanout
-          ? 'cloudflare-realtime-sfu'
-          : 'direct-webrtc',
+        transport: shouldUseCloudflareRealtimeFanout ? 'cloudflare-realtime-sfu' : 'direct-webrtc',
       });
       recordViewerDebugStep('before-create-session', {
         createPath,
-        transport: shouldUseCloudflareRealtimeFanout
-          ? 'cloudflare-realtime-sfu'
-          : 'direct-webrtc',
+        transport: shouldUseCloudflareRealtimeFanout ? 'cloudflare-realtime-sfu' : 'direct-webrtc',
       });
       if (shouldUseCloudflareRealtimeFanout && deviceId && workspaceId && normalizedStreamId) {
         const resolvedAgentId = targetAgentId ?? 'root-agent';
@@ -2535,14 +2536,17 @@ export const useWebRtcLiveStreamViewer = ({
       const transientStartupFailure = isTransientWebRtcFailure(error);
       webRtcStartingRef.current = false;
       console.warn('[WebRTCLiveStreamWindow] Failed to start WebRTC viewer:', error);
-      setWebRtcBootstrapping(false);
       if (transientStartupFailure) {
-        setWebRtcUnavailableMessage('Desktop stream temporarily unavailable. Reconnecting...');
         stopWebRtcViewer({
           reason: 'startup-transient-failure',
           preserveRemoteStream: true,
           terminateRemoteSession: true,
         });
+        // A transient first subscription is part of normal publisher recovery.
+        // Keep the surface in its connecting state instead of flashing an error
+        // immediately before the scheduled retry succeeds.
+        setWebRtcUnavailableMessage(null);
+        setWebRtcBootstrapping(true);
         enableWebRtcForStream(webRtcStateKey);
         clearWebRtcAttemptForStream(webRtcStateKey);
         viewerStartAttemptKeyRef.current = null;
@@ -2569,6 +2573,7 @@ export const useWebRtcLiveStreamViewer = ({
         }, retryDelayMs);
         return;
       }
+      setWebRtcBootstrapping(false);
       setWebRtcUnavailableMessage(
         getWebRtcErrorMessage(error) ||
           'Live stream unavailable. The app, browser tab, or window is no longer active.'
@@ -2632,6 +2637,27 @@ export const useWebRtcLiveStreamViewer = ({
 
     const markBackgrounded = () => {
       webRtcWasBackgroundedRef.current = true;
+    };
+
+    const suspendHiddenViewer = () => {
+      markBackgrounded();
+      if (
+        !webRtcPeerRef.current &&
+        !webRtcSessionIdRef.current &&
+        !webRtcStartingRef.current
+      ) {
+        return;
+      }
+      recordViewerDebugStep('viewer-suspended-hidden', {
+        hadPeer: Boolean(webRtcPeerRef.current),
+        hadWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
+        wasStarting: webRtcStartingRef.current,
+      });
+      stopWebRtcViewer({
+        reason: 'document-hidden',
+        preserveRemoteStream: true,
+        terminateRemoteSession: true,
+      });
     };
 
     const requestForegroundReconnect = (reason: string) => {
@@ -2736,7 +2762,7 @@ export const useWebRtcLiveStreamViewer = ({
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        markBackgrounded();
+        suspendHiddenViewer();
         return;
       }
       markForegrounded('visibilitychange');
@@ -2945,9 +2971,14 @@ export const useWebRtcLiveStreamViewer = ({
       const attachedStream =
         videoElement?.srcObject instanceof MediaStream ? videoElement.srcObject : null;
       const mediaTrackReadyState = attachedStream?.getVideoTracks()[0]?.readyState ?? null;
+      const lastTransportProgressAt = viewerQualityLastProgressAtRef.current;
+      const mediaTransportStalled =
+        lastTransportProgressAt === 0 ||
+        Date.now() - lastTransportProgressAt >= WEBRTC_MEDIA_TRANSPORT_STALL_MS;
       if (
         !shouldReconnectWebRtcAfterMediaStall({
           connectionState: peerConnectionState,
+          mediaTransportStalled,
           mediaTrackReadyState,
         })
       ) {
@@ -2962,6 +2993,7 @@ export const useWebRtcLiveStreamViewer = ({
             streamId,
             currentTime: sample.currentTime,
             decodedFrames: sample.decodedFrames,
+            lastTransportProgressAt,
           }
         );
         return;
@@ -2975,6 +3007,7 @@ export const useWebRtcLiveStreamViewer = ({
         readyState: sample.readyState,
         videoWidth: sample.videoWidth,
         videoHeight: sample.videoHeight,
+        lastTransportProgressAt,
       });
       webRtcStartingRef.current = false;
       webRtcConnectedRef.current = false;
@@ -3091,6 +3124,7 @@ export const useWebRtcLiveStreamViewer = ({
       streamType !== 'desktop'
     ) {
       viewerQualityLastSampleRef.current = null;
+      viewerQualityLastProgressAtRef.current = 0;
       return;
     }
 
@@ -3099,6 +3133,7 @@ export const useWebRtcLiveStreamViewer = ({
       const video = webRtcVideoRef.current;
       if (!peer || peer.connectionState === 'closed') {
         viewerQualityLastSampleRef.current = null;
+        viewerQualityLastProgressAtRef.current = 0;
         return;
       }
 
@@ -3167,6 +3202,13 @@ export const useWebRtcLiveStreamViewer = ({
         previous && sample.qpSum !== undefined && previous.qpSum !== undefined
           ? sample.qpSum - previous.qpSum
           : undefined;
+      if (
+        !previous ||
+        (decodedFrameDelta !== undefined && decodedFrameDelta > 0) ||
+        (byteDelta !== undefined && byteDelta > 0)
+      ) {
+        viewerQualityLastProgressAtRef.current = now;
+      }
       const rect = video?.getBoundingClientRect();
       const inboundFrameWidth = getFiniteNumber(inboundVideo?.frameWidth);
       const inboundFrameHeight = getFiniteNumber(inboundVideo?.frameHeight);

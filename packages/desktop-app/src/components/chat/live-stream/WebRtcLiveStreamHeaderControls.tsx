@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   AppWindow,
@@ -17,6 +17,7 @@ import {
   Monitor,
   Mouse,
   Terminal,
+  Type,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -101,6 +102,7 @@ export function WebRtcLiveStreamHeaderControls({
   typeInputRef,
 }: WebRtcLiveStreamHeaderControlsProps) {
   const { t } = useTypedTranslation();
+  const [showQuickTypePanel, setShowQuickTypePanel] = useState(false);
   const isWindowsLike = modifierPanelRows.some(item => item.key === 'alt');
   const isTouchLayout = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -134,7 +136,7 @@ export function WebRtcLiveStreamHeaderControls({
         : 'w-[24rem]';
 
   useEffect(() => {
-    if (!showTypePanel) {
+    if (!showTypePanel && !showQuickTypePanel) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -146,7 +148,7 @@ export function WebRtcLiveStreamHeaderControls({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [isTouchLayout, showTypePanel, typeInputRef]);
+  }, [isTouchLayout, showQuickTypePanel, showTypePanel, typeInputRef]);
 
   const canUseAppPicker = Boolean(onOpenAppPicker);
 
@@ -154,7 +156,10 @@ export function WebRtcLiveStreamHeaderControls({
     if (!showDesktopActionControls && showTypePanel) {
       setShowTypePanel(false);
     }
-  }, [setShowTypePanel, showDesktopActionControls, showTypePanel]);
+    if (!showDesktopActionControls && showQuickTypePanel) {
+      setShowQuickTypePanel(false);
+    }
+  }, [setShowTypePanel, showDesktopActionControls, showQuickTypePanel, showTypePanel]);
 
   useEffect(() => {
     if (!isTouchLayout && pointerMode !== 'touch') {
@@ -310,6 +315,7 @@ export function WebRtcLiveStreamHeaderControls({
         type="button"
         disabled={!isInteractive}
         {...buildActionButtonHandlers(() => {
+          setShowQuickTypePanel(false);
           setShowTypePanel(value => !value);
         })}
         className={interactiveActionButtonClass(showTypePanel)}
@@ -317,6 +323,23 @@ export function WebRtcLiveStreamHeaderControls({
         aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
       >
         {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+    pushAction(
+      'quick-type',
+      <button
+        type="button"
+        disabled={!isInteractive}
+        {...buildActionButtonHandlers(() => {
+          setShowTypePanel(false);
+          setShowQuickTypePanel(false);
+          typeInputRef.current?.focus({ preventScroll: true });
+        })}
+        className={interactiveActionButtonClass(false)}
+        title="Type with native keyboard"
+        aria-label="Type with native keyboard"
+      >
+        {renderActionContent('Type', <Type className="h-4 w-4" aria-hidden="true" />)}
       </button>
     );
   }
@@ -475,10 +498,34 @@ export function WebRtcLiveStreamHeaderControls({
       >
         {actionItems}
       </div>
-      {showDesktopActionControls && showTypePanel ? (
+      {isTouchLayout && !showTypePanel ? (
+        <input
+          ref={typeInputRef}
+          value={typeInput}
+          onChange={event => setTypeInput(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              handleTypeSubmit();
+            }
+          }}
+          aria-label="Native keyboard input"
+          autoCapitalize="none"
+          autoCorrect="off"
+          autoComplete="off"
+          spellCheck={false}
+          inputMode="text"
+          enterKeyHint="send"
+          className="pointer-events-none fixed left-0 top-0 h-px w-px border-0 bg-transparent p-0 text-base opacity-0 outline-none"
+        />
+      ) : null}
+      {showDesktopActionControls && (showTypePanel || showQuickTypePanel) ? (
         <div
-          className={`stream-window-panel absolute ${panelPositionClass} z-40 rounded-2xl p-2 shadow-2xl ${
-            typePanelWidthClass
+          data-testid={showQuickTypePanel ? 'webrtc-quick-type-panel' : 'webrtc-keyboard-panel'}
+          className={`stream-window-panel z-40 rounded-2xl p-2 shadow-2xl ${
+            showQuickTypePanel && isTouchLayout
+              ? 'fixed left-1/2 top-[max(0.75rem,env(safe-area-inset-top))] w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
+              : `absolute ${panelPositionClass} ${typePanelWidthClass}`
           } ${isTouchLayout ? 'border-white/20 bg-black text-white' : ''}`}
           onPointerDownCapture={stopControlEvent}
           onPointerMoveCapture={stopControlEvent}
@@ -491,29 +538,31 @@ export function WebRtcLiveStreamHeaderControls({
           onTouchEndCapture={stopControlEvent}
           onWheelCapture={stopControlEvent}
         >
-          <div className="mb-2 grid grid-cols-[repeat(16,minmax(1.375rem,1fr))] gap-1">
-            <button
-              onClick={() => handleFixedKey('escape')}
-              className="stream-window-control-button col-span-2 min-w-0 rounded px-1 py-1 text-[9px] leading-none"
-            >
-              Esc
-            </button>
-            {FUNCTION_KEYS.map(fnKey => (
+          {showTypePanel ? (
+            <div className="mb-2 grid grid-cols-[repeat(16,minmax(1.375rem,1fr))] gap-1">
               <button
-                key={fnKey}
-                onClick={() => handleFixedKey(fnKey.toLowerCase())}
-                className="stream-window-control-button min-w-0 rounded px-0.5 py-1 text-[9px] leading-none"
+                onClick={() => handleFixedKey('escape')}
+                className="stream-window-control-button col-span-2 min-w-0 rounded px-1 py-1 text-[9px] leading-none"
               >
-                {fnKey}
+                Esc
               </button>
-            ))}
-            <button
-              onClick={() => handleFixedKey('delete')}
-              className="stream-window-control-button col-span-2 min-w-0 rounded px-1 py-1 text-[9px] leading-none"
-            >
-              Del
-            </button>
-          </div>
+              {FUNCTION_KEYS.map(fnKey => (
+                <button
+                  key={fnKey}
+                  onClick={() => handleFixedKey(fnKey.toLowerCase())}
+                  className="stream-window-control-button min-w-0 rounded px-0.5 py-1 text-[9px] leading-none"
+                >
+                  {fnKey}
+                </button>
+              ))}
+              <button
+                onClick={() => handleFixedKey('delete')}
+                className="stream-window-control-button col-span-2 min-w-0 rounded px-1 py-1 text-[9px] leading-none"
+              >
+                Del
+              </button>
+            </div>
+          ) : null}
           <div className="flex min-w-0 flex-wrap gap-2">
             {pendingModifierLabel ? (
               <span className="stream-window-panel inline-flex items-center rounded px-2 py-1 text-[11px]">
@@ -559,77 +608,81 @@ export function WebRtcLiveStreamHeaderControls({
               Return
             </button>
           </div>
-          <div className="mt-2 grid grid-cols-3 gap-1">
-            <button
-              onClick={handleRemoteCopyShortcut}
-              className={panelActionButtonClass}
-              title="Copy from remote"
-              aria-label="Copy from remote"
-            >
-              <Copy className="h-3.5 w-3.5" />
-            </button>
-            <button
-              onClick={handleRemotePasteShortcut}
-              className={panelActionButtonClass}
-              title="Paste to remote"
-              aria-label="Paste to remote"
-            >
-              <ClipboardPaste className="h-3.5 w-3.5" />
-            </button>
-            <button
-              onClick={handleRemoteControlCopyShortcut}
-              className={panelActionButtonClass}
-              title="Ctrl+C"
-              aria-label="Ctrl+C"
-            >
-              Ctrl+C
-            </button>
-          </div>
-          <div className="mt-2 grid grid-cols-5 gap-1">
-            {modifierPanelRows.map(item => (
-              <button
-                key={item.key}
-                onClick={() => handleFixedKey(item.key)}
-                className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded border px-1.5 py-1 text-[11px] ${
-                  pendingModifier === item.key
-                    ? 'stream-window-panel'
-                    : 'stream-window-control-button'
-                }`}
-                title={item.key}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-          <div className="mt-2 grid grid-cols-4 gap-1">
-            {[
-              ['tab', 'Tab'],
-              ['up', 'Up'],
-              ['down', 'Down'],
-              ['left', 'Left'],
-              ['right', 'Right'],
-              ['home', 'Home'],
-              ['end', 'End'],
-              ['pageup', 'PgUp'],
-              ['pagedown', 'PgDn'],
-            ].map(([key, label]) => (
-              <button
-                key={key}
-                onClick={() => handleFixedKey(key)}
-                className="stream-window-control-button min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded px-1.5 py-1 text-[11px]"
-              >
-                {label}
-              </button>
-            ))}
-            {isWindowsLike ? (
-              <button
-                onClick={() => handlePlatformShortcut('secure-attention')}
-                className="stream-window-control-button col-span-2 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded px-1.5 py-1 text-[11px]"
-              >
-                Ctrl+Alt+Del
-              </button>
-            ) : null}
-          </div>
+          {showTypePanel ? (
+            <>
+              <div className="mt-2 grid grid-cols-3 gap-1">
+                <button
+                  onClick={handleRemoteCopyShortcut}
+                  className={panelActionButtonClass}
+                  title="Copy from remote"
+                  aria-label="Copy from remote"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={handleRemotePasteShortcut}
+                  className={panelActionButtonClass}
+                  title="Paste to remote"
+                  aria-label="Paste to remote"
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={handleRemoteControlCopyShortcut}
+                  className={panelActionButtonClass}
+                  title="Ctrl+C"
+                  aria-label="Ctrl+C"
+                >
+                  Ctrl+C
+                </button>
+              </div>
+              <div className="mt-2 grid grid-cols-5 gap-1">
+                {modifierPanelRows.map(item => (
+                  <button
+                    key={item.key}
+                    onClick={() => handleFixedKey(item.key)}
+                    className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded border px-1.5 py-1 text-[11px] ${
+                      pendingModifier === item.key
+                        ? 'stream-window-panel'
+                        : 'stream-window-control-button'
+                    }`}
+                    title={item.key}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-2 grid grid-cols-4 gap-1">
+                {[
+                  ['tab', 'Tab'],
+                  ['up', 'Up'],
+                  ['down', 'Down'],
+                  ['left', 'Left'],
+                  ['right', 'Right'],
+                  ['home', 'Home'],
+                  ['end', 'End'],
+                  ['pageup', 'PgUp'],
+                  ['pagedown', 'PgDn'],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    onClick={() => handleFixedKey(key)}
+                    className="stream-window-control-button min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded px-1.5 py-1 text-[11px]"
+                  >
+                    {label}
+                  </button>
+                ))}
+                {isWindowsLike ? (
+                  <button
+                    onClick={() => handlePlatformShortcut('secure-attention')}
+                    className="stream-window-control-button col-span-2 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded px-1.5 py-1 text-[11px]"
+                  >
+                    Ctrl+Alt+Del
+                  </button>
+                ) : null}
+              </div>
+            </>
+          ) : null}
         </div>
       ) : null}
     </div>

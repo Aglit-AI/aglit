@@ -963,6 +963,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : null;
   const stableDesktopSurfaceContainedSize = stableDesktopSurfaceGeometry?.renderedBox ?? null;
   const isFullscreenLike = isFullscreen || isFullscreenOverride;
+  useEffect(() => {
+    if (!isFullscreenLike || typeof document === 'undefined') {
+      return;
+    }
+    document.documentElement.classList.add('aglit-stream-fullscreen-active');
+    document.body.classList.add('aglit-stream-fullscreen-active');
+    return () => {
+      document.documentElement.classList.remove('aglit-stream-fullscreen-active');
+      document.body.classList.remove('aglit-stream-fullscreen-active');
+    };
+  }, [isFullscreenLike]);
   const usesViewportFullscreen = isFullscreenLike && !(isFullscreenOverride && onToggleFullscreen);
   const isMobileDesktopStreamSurface = mobileClient && streamType === 'desktop' && !isPreview;
   const shouldUseFullBleedDesktopSurface = fullBleed && streamType === 'desktop' && !isPreview;
@@ -984,19 +995,36 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     viewportSize,
   });
   const fullscreenActionRailWidth = floatingRightContent && !mobileClient ? 92 : 0;
+  const mobileFullscreenActionRailWidth =
+    'max(3rem, var(--aglit-native-safe-area-left, env(safe-area-inset-left, 0px)))';
   const fullscreenMediaViewportStyle = isFullscreenLike
     ? usesViewportFullscreen
-      ? {
-          height: '100dvh',
-          minHeight: '100dvh',
-          width: `calc(100dvw - ${fullscreenActionRailWidth}px)`,
-        }
-      : {
-          height: '100%',
-          minHeight: '100%',
-          width: `calc(100% - ${fullscreenActionRailWidth}px)`,
-          maxWidth: `calc(100% - ${fullscreenActionRailWidth}px)`,
-        }
+      ? mobileClient && floatingRightContent
+        ? {
+            height: '100dvh',
+            minHeight: '100dvh',
+            width: `calc(100dvw - ${mobileFullscreenActionRailWidth})`,
+            marginLeft: mobileFullscreenActionRailWidth,
+          }
+        : {
+            height: '100dvh',
+            minHeight: '100dvh',
+            width: `calc(100dvw - ${fullscreenActionRailWidth}px)`,
+          }
+      : mobileClient && floatingRightContent
+        ? {
+            height: '100%',
+            minHeight: '100%',
+            width: `calc(100% - ${mobileFullscreenActionRailWidth})`,
+            maxWidth: `calc(100% - ${mobileFullscreenActionRailWidth})`,
+            marginLeft: mobileFullscreenActionRailWidth,
+          }
+        : {
+            height: '100%',
+            minHeight: '100%',
+            width: `calc(100% - ${fullscreenActionRailWidth}px)`,
+            maxWidth: `calc(100% - ${fullscreenActionRailWidth}px)`,
+          }
     : null;
   const tinyLandscapeContentGeometry = viewportSize
     ? resolveTinyLandscapeContentGeometry(viewportSize, fullscreenActionRailWidth)
@@ -1114,7 +1142,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               <span className="text-3xl leading-none">‹</span>
             </button>
           ) : null}
-          <MobileDraggableActionRail>
+          <MobileDraggableActionRail fullscreen={isFullscreenLike}>
             <div className="pointer-events-auto">{controlsContent}</div>
           </MobileDraggableActionRail>
         </>
@@ -1150,10 +1178,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               onMouseDown={stopControlEvent}
               onMouseUp={stopControlEvent}
               style={{
-                background: 'rgba(30, 41, 59, 0.92)',
-                border: '1px solid rgba(15, 23, 42, 0.5)',
+                background: 'rgba(0, 0, 0, 0.94)',
+                border: '1px solid rgba(255, 255, 255, 0.34)',
                 boxShadow:
-                  '0 14px 34px rgba(15, 23, 42, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.22) inset',
+                  '0 14px 34px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.14) inset',
                 color: '#ffffff',
               }}
             >
@@ -1197,10 +1225,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             <div
               className="pointer-events-auto flex max-h-[inherit] w-14 flex-col items-center overflow-visible rounded-2xl px-1 py-1 backdrop-blur-md"
               style={{
-                background: 'rgba(30, 41, 59, 0.92)',
-                border: '1px solid rgba(15, 23, 42, 0.5)',
+                background: 'rgba(0, 0, 0, 0.94)',
+                border: '1px solid rgba(255, 255, 255, 0.34)',
                 boxShadow:
-                  '0 14px 34px rgba(15, 23, 42, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.22) inset',
+                  '0 14px 34px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.14) inset',
                 color: '#ffffff',
               }}
             >

@@ -78,6 +78,11 @@ const HARD_QUOTA_TOKENS = [
   'plan required',
   'subscription required',
 ];
+const TRANSIENT_PROVIDER_TRANSPORT_ERROR_PATTERN =
+  /\b(?:REST API error:\s*50[234]|Tunnel Error \(HTTP 50[234]\)|HTTP 50[234]|Bad Gateway|Gateway Timeout)\b/i;
+
+export const isTransientProviderTransportError = (message: string): boolean =>
+  TRANSIENT_PROVIDER_TRANSPORT_ERROR_PATTERN.test(message);
 
 type ProviderEventPrimitive = string | number | boolean | null;
 type ProviderEventValue = ProviderEventPrimitive | ProviderEventMap | ProviderEventValue[];
@@ -425,6 +430,9 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
             quotaTextLower.includes(' 429') ||
             quotaTextLower.includes('resource exhausted')));
       const shouldKeepSessionOpenOnProviderError = isQuotaExceeded && shouldTreatQuotaAsCapacity;
+      const isTransportOnlyProviderError = isTransientProviderTransportError(
+        [messageTextRaw, detailText].filter(Boolean).join(' ')
+      );
       const modelLabel =
         resolveModelLabel(event.model) ??
         resolveModelLabel(currentSession?.sessionContext?.providerSettings?.chatModel) ??
@@ -438,6 +446,15 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       ].join('|');
       const lastErrorSignature = lastProviderErrorSignatureRef.current[trackedSessionId];
       if (lastErrorSignature === errorSignature) {
+        if (isTransportOnlyProviderError) {
+          markSessionActive(trackedSessionId, {
+            lastActivity: Date.now(),
+            isStreaming: true,
+            hasPendingApproval: false,
+          });
+          sessionEndedRef.current = false;
+          return true;
+        }
         if (providerQuotaDialog?.sessionId === trackedSessionId) {
           if (isQuotaExceeded && providerQuotaDialog.kind === 'quota') {
             setProviderQuotaDialogOpen(true);
@@ -488,12 +505,8 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
             : detailText
               ? `${providerLabel} encountered an error: ${detailText}`
               : `${providerLabel} encountered an error and stopped responding.`;
-      const isTransportOnlyProviderError =
-        !isAuthRequired &&
-        !isQuotaExceeded &&
-        /\b(?:REST API error:\s*50[234]|Tunnel Error \(HTTP 50[234]\)|HTTP 50[234]|Bad Gateway|Gateway Timeout)\b/i.test(
-          fallbackMessage
-        );
+      const isTransportOnlyProviderErrorForDisplay =
+        !isAuthRequired && !isQuotaExceeded && isTransportOnlyProviderError;
 
       if (isAuthRequired && onProviderAuthRequired) {
         onProviderAuthRequired({
@@ -508,7 +521,7 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       const providerMetadata: MessageMetadata = {
         providerEventType: event.type,
         provider: providerLabel,
-        ...(isTransportOnlyProviderError
+        ...(isTransportOnlyProviderErrorForDisplay
           ? {
               hiddenFromMainChat: true,
               transportOnlyProviderError: true,
@@ -542,7 +555,7 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         metadata: providerMetadata,
       };
 
-      if (!isTransportOnlyProviderError) {
+      if (!isTransportOnlyProviderErrorForDisplay) {
         setCurrentSession(prev => {
           if (!prev || prev.id !== trackedSessionId) {
             return prev;
@@ -603,6 +616,16 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
           kind: dialogKind,
         });
         setProviderQuotaDialogOpen(true);
+      }
+
+      if (isTransportOnlyProviderErrorForDisplay) {
+        markSessionActive(trackedSessionId, {
+          lastActivity: Date.now(),
+          isStreaming: true,
+          hasPendingApproval: false,
+        });
+        sessionEndedRef.current = false;
+        return true;
       }
 
       clearProviderErrorStreamingState();

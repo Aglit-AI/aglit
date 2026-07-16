@@ -1,5 +1,5 @@
 /// <reference types="jest" />
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { getContainedMediaContentRect, getCoveredMediaContentRect } from './mediaContentRect';
 import { useVisualStreamInteraction } from './useVisualStreamInteraction';
@@ -55,7 +55,7 @@ const DirectInputHarness = ({
   directInputFallback,
 }: {
   directInputTransport: {
-    isReady: () => boolean;
+    isReady: (transport?: 'reliable' | 'volatile') => boolean;
     sendReliable: (payload: Record<string, unknown>) => boolean;
     sendVolatile: (payload: Record<string, unknown>) => boolean;
   };
@@ -100,6 +100,47 @@ const DirectInputHarness = ({
       </button>
       <button
         type="button"
+        onClick={() => {
+          void interaction.move({ x: 110, y: 120, coordinateSystem: 'display' });
+          void interaction.move({ x: 150, y: 160, coordinateSystem: 'display' });
+          void interaction.move({ x: 190, y: 200, coordinateSystem: 'display' });
+        }}
+      >
+        Direct move burst
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void interaction.mouseDown({
+            x: 100,
+            y: 120,
+            clickType: 'left',
+            coordinateSystem: 'display',
+          });
+          void interaction.mouseDrag({
+            x: 150,
+            y: 160,
+            clickType: 'left',
+            coordinateSystem: 'display',
+          });
+          void interaction.mouseDrag({
+            x: 190,
+            y: 200,
+            clickType: 'left',
+            coordinateSystem: 'display',
+          });
+          void interaction.mouseUp({
+            x: 220,
+            y: 230,
+            clickType: 'left',
+            coordinateSystem: 'display',
+          });
+        }}
+      >
+        Direct streaming drag
+      </button>
+      <button
+        type="button"
         onClick={() =>
           void interaction.drag({
             fromX: 100,
@@ -128,6 +169,26 @@ const DirectInputHarness = ({
       </button>
       <button
         type="button"
+        onClick={() => {
+          void interaction.scroll({ deltaX: 0, deltaY: 20, coordinateSystem: 'display' });
+          void interaction.scroll({ deltaX: 0, deltaY: 30, coordinateSystem: 'display' });
+          void interaction.scroll({ deltaX: 0, deltaY: 40, coordinateSystem: 'display' });
+        }}
+      >
+        Direct scroll burst
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void interaction.type({ text: 'A' });
+          void interaction.type({ text: 'B' });
+          void interaction.type({ text: 'C' });
+        }}
+      >
+        Direct type burst
+      </button>
+      <button
+        type="button"
         onClick={() =>
           void interaction.key({
             key: 'c',
@@ -137,10 +198,7 @@ const DirectInputHarness = ({
       >
         Direct control key
       </button>
-      <button
-        type="button"
-        onClick={() => void interaction.clipboard({ text: 'clipboard text' })}
-      >
+      <button type="button" onClick={() => void interaction.clipboard({ text: 'clipboard text' })}>
         Direct clipboard
       </button>
     </>
@@ -379,6 +437,171 @@ describe('useVisualStreamInteraction', () => {
         }),
       })
     );
+  });
+
+  it('uses the reliable channel when the volatile scroll channel is unavailable', async () => {
+    const sendReliable = jest.fn(() => true);
+    const sendVolatile = jest.fn(() => false);
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: transport => transport !== 'volatile',
+          sendReliable,
+          sendVolatile,
+        }}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct scroll'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(sendVolatile).not.toHaveBeenCalled();
+    expect(sendReliable).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'scroll', deltaY: 180 })
+    );
+  });
+
+  it('uses the bounded input fallback when both WebRTC scroll channels are unavailable', async () => {
+    const fallbackMock = jest.fn(async () => undefined);
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: () => false,
+          sendReliable: jest.fn(() => false),
+          sendVolatile: jest.fn(() => false),
+        }}
+        directInputFallback={fallbackMock}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct scroll'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(fallbackMock).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'scroll', deltaY: 180 })
+    );
+  });
+
+  it('keeps only the latest queued pointer position while an HTTP fallback is in flight', async () => {
+    let releaseFirst!: () => void;
+    const firstRequest = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    let callCount = 0;
+    const fallbackMock = jest.fn(async (_payload: Record<string, unknown>): Promise<void> => {
+      callCount += 1;
+      if (callCount === 1) await firstRequest;
+    });
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: () => false,
+          sendReliable: jest.fn(() => false),
+          sendVolatile: jest.fn(() => false),
+        }}
+        directInputFallback={fallbackMock}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct move burst'));
+    await waitFor(() => expect(fallbackMock).toHaveBeenCalledTimes(1));
+    releaseFirst();
+    await waitFor(() => expect(fallbackMock).toHaveBeenCalledTimes(2));
+
+    expect(fallbackMock.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ x: 110, y: 120 }));
+    expect(fallbackMock.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ x: 190, y: 200 }));
+  });
+
+  it('accumulates queued scroll deltas while an HTTP fallback is in flight', async () => {
+    let releaseFirst!: () => void;
+    const firstRequest = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    let callCount = 0;
+    const fallbackMock = jest.fn(async (_payload: Record<string, unknown>): Promise<void> => {
+      callCount += 1;
+      if (callCount === 1) await firstRequest;
+    });
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: () => false,
+          sendReliable: jest.fn(() => false),
+          sendVolatile: jest.fn(() => false),
+        }}
+        directInputFallback={fallbackMock}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct scroll burst'));
+    await waitFor(() => expect(fallbackMock).toHaveBeenCalledTimes(1));
+    releaseFirst();
+    await waitFor(() => expect(fallbackMock).toHaveBeenCalledTimes(2));
+
+    expect(fallbackMock.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ deltaY: 20 }));
+    expect(fallbackMock.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ deltaY: 70 }));
+  });
+
+  it('coalesces adjacent queued typing while preserving text order', async () => {
+    let releaseFirst!: () => void;
+    const firstRequest = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    let callCount = 0;
+    const fallbackMock = jest.fn(async (_payload: Record<string, unknown>): Promise<void> => {
+      callCount += 1;
+      if (callCount === 1) await firstRequest;
+    });
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: () => false,
+          sendReliable: jest.fn(() => false),
+          sendVolatile: jest.fn(() => false),
+        }}
+        directInputFallback={fallbackMock}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct type burst'));
+    await waitFor(() => expect(fallbackMock).toHaveBeenCalledTimes(1));
+    releaseFirst();
+    await waitFor(() => expect(fallbackMock).toHaveBeenCalledTimes(2));
+
+    expect(fallbackMock.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ text: 'A' }));
+    expect(fallbackMock.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ text: 'BC' }));
+  });
+
+  it('preserves mouse-down drag mouse-up ordering while coalescing drag positions', async () => {
+    let releaseFirst!: () => void;
+    const firstRequest = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    let callCount = 0;
+    const fallbackMock = jest.fn(async (_payload: Record<string, unknown>): Promise<void> => {
+      callCount += 1;
+      if (callCount === 1) await firstRequest;
+    });
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: () => false,
+          sendReliable: jest.fn(() => false),
+          sendVolatile: jest.fn(() => false),
+        }}
+        directInputFallback={fallbackMock}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct streaming drag'));
+    await waitFor(() => expect(fallbackMock).toHaveBeenCalledTimes(1));
+    releaseFirst();
+    await waitFor(() => expect(fallbackMock).toHaveBeenCalledTimes(3));
+
+    expect(fallbackMock.mock.calls.map((call: [Record<string, unknown>]) => call[0]?.type)).toEqual(
+      ['mouseDown', 'mouseDrag', 'mouseUp']
+    );
+    expect(fallbackMock.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ x: 190, y: 200 }));
   });
 
   it('sends aggregate keyboard commands over the reliable WebRTC channel', async () => {

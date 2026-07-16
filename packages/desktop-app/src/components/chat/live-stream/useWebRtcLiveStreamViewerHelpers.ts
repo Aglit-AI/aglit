@@ -94,11 +94,14 @@ export const shouldRunWebRtcViewerReconnect = ({
 
 export const shouldReconnectWebRtcAfterMediaStall = ({
   connectionState,
+  mediaTransportStalled,
   mediaTrackReadyState,
 }: {
   connectionState: RTCPeerConnectionState | null | undefined;
+  mediaTransportStalled?: boolean;
   mediaTrackReadyState: MediaStreamTrackState | null | undefined;
-}): boolean => connectionState !== 'connected' || mediaTrackReadyState !== 'live';
+}): boolean =>
+  connectionState !== 'connected' || mediaTrackReadyState !== 'live' || mediaTransportStalled === true;
 
 export const shouldUseCloudflareRealtimeDesktopFanout = ({
   captureSpeakerAudio,

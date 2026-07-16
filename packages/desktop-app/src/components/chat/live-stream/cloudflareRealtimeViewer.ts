@@ -20,6 +20,13 @@ import {
 const RECONNECT_DELAY_MS = 1_500;
 const RECONNECT_MAX_DELAY_MS = 15_000;
 const SOURCE_RETRY_DELAYS_MS = [0, 300, 750, 1_500, 3_000] as const;
+const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000] as const;
+
+const isMissingPublisherTrackError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const normalized = message.toLowerCase();
+  return normalized.includes('not_found_track') || normalized.includes('track not found');
+};
 
 export type CloudflareRealtimeViewerOptions = {
   api: CloudflareRealtimeSessionApi;
@@ -110,10 +117,30 @@ export class CloudflareRealtimeViewer {
       return this.connectPromise;
     }
     this.closed = false;
-    this.connectPromise = this.attemptConnect(false).finally(() => {
+    this.connectPromise = this.connectWithPublisherRecovery(false).finally(() => {
       this.connectPromise = null;
     });
     return this.connectPromise;
+  }
+
+  private async connectWithPublisherRecovery(reconnecting: boolean): Promise<void> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await this.attemptConnect(reconnecting || attempt > 0);
+        return;
+      } catch (error) {
+        const delayMs = MISSING_TRACK_RETRY_DELAYS_MS[attempt];
+        if (!isMissingPublisherTrackError(error) || delayMs == null || this.closed) {
+          throw error;
+        }
+        this.options.onStateChange?.('reconnecting');
+        console.warn('[CloudflareRealtimeViewer] Publisher track was stale; refreshing source', {
+          attempt: attempt + 1,
+          delayMs,
+        });
+        await this.delay(delayMs);
+      }
+    }
   }
 
   private async attemptConnect(reconnecting: boolean): Promise<void> {
@@ -128,7 +155,10 @@ export class CloudflareRealtimeViewer {
       this.disposePeer();
       if (failedSessionId) {
         await this.options.api.closeSession?.(failedSessionId).catch(closeError => {
-          console.warn('[CloudflareRealtimeViewer] Failed to close failed viewer session', closeError);
+          console.warn(
+            '[CloudflareRealtimeViewer] Failed to close failed viewer session',
+            closeError
+          );
         });
       }
       throw error;
@@ -149,7 +179,10 @@ export class CloudflareRealtimeViewer {
       source = await this.resolveSourceAfterSession();
     } catch (error) {
       await this.options.api.closeSession?.(session.sessionId).catch(closeError => {
-        console.warn('[CloudflareRealtimeViewer] Failed to close abandoned viewer session', closeError);
+        console.warn(
+          '[CloudflareRealtimeViewer] Failed to close abandoned viewer session',
+          closeError
+        );
       });
       if (this.sessionId === session.sessionId) {
         this.sessionId = null;
@@ -191,7 +224,9 @@ export class CloudflareRealtimeViewer {
         },
       ],
     });
-    const failedTrack = tracksResponse.tracks.find(track => track.errorCode || track.errorDescription);
+    const failedTrack = tracksResponse.tracks.find(
+      track => track.errorCode || track.errorDescription
+    );
     if (failedTrack) {
       throw new Error(
         failedTrack.errorDescription ||
@@ -313,14 +348,13 @@ export class CloudflareRealtimeViewer {
     }
     this.options.onStateChange?.('reconnecting');
     const retryDelayMs =
-      delayMs ??
-      Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_DELAY_MS * 2 ** this.reconnectAttempt);
+      delayMs ?? Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_DELAY_MS * 2 ** this.reconnectAttempt);
     if (reason === 'reconnect-retry') {
       this.emitDisconnectDiagnostic(reason, { delayMs: retryDelayMs });
     }
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
-      void this.attemptConnect(true).catch(error => {
+      void this.connectWithPublisherRecovery(true).catch(error => {
         console.warn('[CloudflareRealtimeViewer] Reconnect failed', error);
         this.reconnectAttempt += 1;
         this.scheduleReconnect(undefined, 'reconnect-retry');

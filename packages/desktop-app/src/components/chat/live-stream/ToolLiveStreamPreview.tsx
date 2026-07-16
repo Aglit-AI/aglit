@@ -2,9 +2,9 @@ import { useTypedTranslation } from '@/i18n';
 
 import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { LiveStream } from '@aglit-ai/types';
+import { LiveStream, type VisualFrame } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
-import { Loader2, Smartphone, Terminal } from 'lucide-react';
+import { Loader2, MonitorPlay, Smartphone, Terminal } from 'lucide-react';
 
 import { isFileStream, isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { SecureImage, fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
@@ -40,6 +40,8 @@ interface ToolLiveStreamPreviewProps {
   maxHeight?: string;
   /** Stream ID for resolving frames when frameSrc is not provided */
   streamId?: string | null;
+  /** Persisted backend frame used when the live stream store has not hydrated yet. */
+  fallbackFrame?: VisualFrame | null;
   /** Session ID hint for disambiguating repeated stream IDs across sessions */
   streamSessionId?: string | null;
   /** Explicit terminal session/window identifier for live PTY previews */
@@ -69,6 +71,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   headerVariant = 'default',
   maxHeight,
   streamId,
+  fallbackFrame,
   streamSessionId,
   terminalSessionId,
   resolveStreamById,
@@ -266,6 +269,19 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       }
     }
 
+    if (fallbackFrame && 'path' in fallbackFrame && fallbackFrame.path) {
+      if (fallbackFrame.type === 'terminal' || fallbackFrame.path.toLowerCase().endsWith('.ansi')) {
+        return { type: 'terminal' as const, src: null, terminalPath: fallbackFrame.path };
+      }
+      const src = resolveAssetUrl ? resolveAssetUrl(fallbackFrame.path) : fallbackFrame.path;
+      return {
+        type: 'visual' as const,
+        src,
+        terminalPath: null,
+        assetId: fallbackFrame.path,
+      };
+    }
+
     if (frameSrc) {
       return { type: 'visual' as const, src: frameSrc, terminalPath: null, assetId: null };
     }
@@ -273,6 +289,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     return null;
   }, [
     frameSrc,
+    fallbackFrame,
     streamId,
     resolveStreamById,
     resolveAssetUrl,
@@ -578,9 +595,12 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     <div className={`rounded-xl border border-slate-700/70 bg-slate-900/70 ${className}`}>
       {!hideHeader ? (
         <div
-          className={`flex items-center justify-between border-b border-slate-700/60 uppercase tracking-wide text-blue-200/70 ${headerClassName}`}
+          className={`flex items-center justify-between border-b border-slate-700/60 text-blue-200/70 ${headerClassName}`}
         >
-          <span>{title}</span>
+          <span className="flex min-w-0 items-center gap-1.5 font-medium leading-tight">
+            <MonitorPlay className="h-3 w-3 shrink-0" />
+            <span className="truncate">{title}</span>
+          </span>
           {parsedStreamLabels.primary ? (
             <span
               className={`flex max-w-[68%] gap-1 normal-case tracking-normal text-slate-300/80 ${
