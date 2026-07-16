@@ -7488,6 +7488,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
   const activeChatSessionId = concreteRouteSessionId;
+  const isConcreteChatRuntimePending = Boolean(
+    activeChatSessionId && isRemoteScopedRoute && !remoteScopedDesktopStreamAuthReady
+  );
   const activeChatAgentId = activeChatSessionId
     ? getCreatedSessionAgentId(activeChatSessionId, routeChatAgentId || sessionLaunchAgentId) ||
       routeChatAgentId ||
@@ -7789,13 +7792,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
               }`}
             >
-              <RemoteChatPage
-                key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
-                initialSurface="desktop"
-                publicStreamSessionIdOverride={streamOnlySessionId}
-                embeddedPanel={false}
-                onEmbeddedClose={closeActiveChatPanel}
-              />
+              {isConcreteChatRuntimePending ? (
+                <div className="flex h-full w-full" role="status" aria-live="polite">
+                  <RemoteWorkspaceLoadingState
+                    title="Loading conversation"
+                    subtitle="Connecting to the selected device"
+                  />
+                </div>
+              ) : (
+                <RemoteChatPage
+                  key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
+                  initialSurface="desktop"
+                  publicStreamSessionIdOverride={streamOnlySessionId}
+                  embeddedPanel={false}
+                  onEmbeddedClose={closeActiveChatPanel}
+                />
+              )}
             </section>
           ) : (
             <section

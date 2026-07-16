@@ -39,6 +39,13 @@ const readLastRule = (selector: string): string => readBlock(indexCss, selector,
 const narrowLayoutCss = readBlock(indexCss, '@media (max-width: 720px), (max-height: 560px)');
 
 describe('NewChatPage stream and composer layout', () => {
+  it('keeps the employee shell visible while a concrete chat waits for device runtime auth', () => {
+    expect(newChatPageSource).toContain('const isConcreteChatRuntimePending = Boolean(');
+    expect(newChatPageSource).toContain('title="Loading conversation"');
+    expect(newChatPageSource).toContain('subtitle="Connecting to the selected device"');
+    expect(newChatPageSource).toContain('role="status" aria-live="polite"');
+  });
+
   it('keeps the primary desktop live on compact and mobile surfaces', () => {
     expect(newChatPageSource).toContain('const shouldUseCompactStreamStage = false;');
     expect(newChatPageSource).toContain(
