@@ -60,6 +60,15 @@ export function MobileAuthenticatedWebViewPage({
       padding-right: var(--aglit-native-safe-area-right) !important;
       padding-left: var(--aglit-native-safe-area-left) !important;
     }
+    html.aglit-stream-fullscreen-active,
+    body.aglit-stream-fullscreen-active,
+    body.aglit-stream-fullscreen-active #root {
+      background: #000 !important;
+    }
+    body.aglit-stream-fullscreen-active #root {
+      padding-left: 0 !important;
+      padding-right: 0 !important;
+    }
     .aglit-new-chat-surface {
       box-sizing: border-box !important;
       padding-top: var(--aglit-native-safe-area-top) !important;

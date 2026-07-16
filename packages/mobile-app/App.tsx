@@ -378,6 +378,7 @@ function AppContent(): React.JSX.Element {
   >({});
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
   const [webViewDebugLabel, setWebViewDebugLabel] = useState<string | null>(null);
+  const [mobileDesktopStreamFullscreen, setMobileDesktopStreamFullscreen] = useState(false);
   const [remoteSessionCookieResetKey, setRemoteSessionCookieResetKey] = useState(0);
   const [, setAppLifecycleState] = useState(AppState.currentState);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -1570,6 +1571,7 @@ function AppContent(): React.JSX.Element {
     setRemoteSurfaceChatOpen: noop,
     setWebViewDebugLabel: SHOW_WEBVIEW_DEBUG_OVERLAY ? setWebViewDebugLabel : undefined,
     onMobileDesktopStreamStateChange: (fullscreen: boolean) => {
+      setMobileDesktopStreamFullscreen(fullscreen);
       injectMobileWebViewBridgeRepair(
         chatWebViewRef,
         fullscreen ? 'mobile-desktop-stream-fullscreen' : 'mobile-desktop-stream-inline'
@@ -1606,14 +1608,23 @@ function AppContent(): React.JSX.Element {
 
   return (
     <LinearGradient
-      colors={['#ffffff', '#f8fbff', '#eef6ff']}
+      colors={
+        mobileDesktopStreamFullscreen
+          ? ['#000000', '#000000', '#000000']
+          : ['#ffffff', '#f8fbff', '#eef6ff']
+      }
       locations={[0, 0.48, 1]}
       style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}
     >
       {/* The native surface paints edge-to-edge while only the WebView content is
           inset. The invisible probe reads the real device insets, while the
           full-frame WebView keeps its own background behind iPhone system UI. */}
-      <StatusBar hidden={false} style="dark" backgroundColor="transparent" translucent />
+      <StatusBar
+        hidden={false}
+        style={mobileDesktopStreamFullscreen ? 'light' : 'dark'}
+        backgroundColor="transparent"
+        translucent
+      />
       <SafeAreaView
         pointerEvents="none"
         style={styles.authenticatedSafeAreaProbe}

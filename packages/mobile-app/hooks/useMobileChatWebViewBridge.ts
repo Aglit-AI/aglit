@@ -12,6 +12,7 @@ import {
 
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { MobileVoiceSessionModule, OrientationLockModule } from '../config/mobileAppConstants';
+import { applyMobileDesktopStreamOrientation } from '../utils/mobileDesktopStreamOrientation';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
@@ -311,11 +312,7 @@ export function useMobileChatWebViewBridge(props: any) {
         mobileDesktopStreamOrientationRetryTimeoutsRef.current = [];
         const applyDesktopStreamOrientation = async (source: string) => {
           try {
-            if (fullscreen) {
-              await OrientationLockModule?.lockLandscape();
-            } else if (OrientationLockModule?.unlockAll) {
-              await OrientationLockModule.unlockAll();
-            }
+            await applyMobileDesktopStreamOrientation(OrientationLockModule, fullscreen);
           } catch (error) {
             console.warn('[mobile orientation] Failed to apply desktop stream orientation', {
               active,
@@ -341,6 +338,14 @@ export function useMobileChatWebViewBridge(props: any) {
           if (typeof onMobileDesktopStreamStateChange === 'function') {
             onMobileDesktopStreamStateChange(false);
           }
+          // iOS can deliver the fullscreen-close message before the geometry
+          // update finishes. Re-assert portrait after that transition settles.
+          [150, 500, 1_200].forEach(delayMs => {
+            const timeoutId = setTimeout(() => {
+              void applyDesktopStreamOrientation(`portrait-retry-${delayMs}`);
+            }, delayMs);
+            mobileDesktopStreamOrientationRetryTimeoutsRef.current.push(timeoutId);
+          });
         }
         return;
       }

@@ -33,6 +33,19 @@ def normalize_pnpm_ios_pod_paths!(installer)
     .to_s
   react_native_pods_path = "${PODS_ROOT}/#{react_native_from_pods}"
 
+  # Xcode 26 enforces Swift module deployment-target compatibility. Keep every
+  # Pod at least as new as the app target so adapters cannot import an Expo
+  # module compiled for a newer iOS version.
+  minimum_ios_target = Gem::Version.new('15.1')
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |configuration|
+      configured_target = configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+      next if configured_target && Gem::Version.new(configured_target) >= minimum_ios_target
+
+      configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = minimum_ios_target.to_s
+    end
+  end
+
   installer.pods_project.objects.each do |object|
     next unless object.respond_to?(:path) && object.path.is_a?(String)
 

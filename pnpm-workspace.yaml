@@ -51,5 +51,6 @@ publicHoistPattern:
   - jsc-*
 patchedDependencies:
   expo-modules-core: patches/expo-modules-core.patch
+  react-native@0.81.5: patches/react-native-hermes-thread@0.81.5.patch
 minimumReleaseAgeExclude:
   - '@openai/codex'

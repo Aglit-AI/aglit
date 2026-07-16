@@ -1,0 +1,13 @@
+diff --git a/ReactCommon/hermes/executor/HermesExecutorFactory.cpp b/ReactCommon/hermes/executor/HermesExecutorFactory.cpp
+index 0084af5..a739c3b 100644
+--- a/ReactCommon/hermes/executor/HermesExecutorFactory.cpp
++++ b/ReactCommon/hermes/executor/HermesExecutorFactory.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include "HermesExecutorFactory.h"
+ 
++#include <thread>
++
+ #include <cxxreact/MessageQueueThread.h>
+ #include <cxxreact/TraceSection.h>
+ #include <hermes/hermes.h>
