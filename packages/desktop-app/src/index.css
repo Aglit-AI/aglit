@@ -2396,6 +2396,12 @@ h6 {
   background: #000 !important;
 }
 
+html.aglit-stream-fullscreen-active,
+body.aglit-stream-fullscreen-active,
+body.aglit-stream-fullscreen-active #root {
+  background: #000 !important;
+}
+
 .aglit-new-chat-desktop-frame.is-stream-fullscreen .aglit-new-chat-stream-stage,
 .aglit-new-chat-desktop-frame.is-stream-fullscreen .aglit-new-chat-stream-stage.is-chat-open,
 .aglit-new-chat-desktop-frame.is-stream-fullscreen .aglit-new-chat-stream-focused-layout,
