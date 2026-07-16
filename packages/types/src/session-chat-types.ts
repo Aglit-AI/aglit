@@ -569,6 +569,11 @@ export interface SessionTodoItem {
    */
   proof?: SessionTodoProof;
   /**
+   * Agent-authored explanation of what changed and how this todo was completed.
+   * Required for newly completed todos and used as the completion notification body.
+   */
+  completionSummary?: string;
+  /**
    * Category of cancellation (for status='cancelled')
    */
   cancelledType?: SessionTodoCancelledType;

@@ -2,6 +2,7 @@ import type {
   CallToolResult,
   P1TodoInput,
   TodoAddInput,
+  TodoMarkInProgressInput,
   TodoMarkDoneInput,
   TodoViewInput,
   SessionTodoItem,
@@ -24,7 +25,7 @@ import {
 } from '../../../proof-image-quality';
 
 // All valid actions for p1_todo
-type TodoAction = 'add' | 'mark_done' | 'view';
+type TodoAction = 'add' | 'mark_in_progress' | 'mark_done' | 'view';
 
 type ProofResolutionResult =
   | { proof: SessionTodoProof; error?: undefined }
@@ -34,6 +35,7 @@ type TodoCompletedNotifier = (details: {
   agentId: string;
   sessionId: string;
   todoContent: string;
+  completionSummary: string;
   proofLabel: string;
   imageUrl?: string;
 }) => Promise<void>;
@@ -135,6 +137,14 @@ const extractFramePathFromRecord = (
   const screenshotMeta = asRecord(screenshot?.metadata);
 
   return pickFirstNonEmptyString(
+    screenshot?.sessionAssetUri,
+    screenshot?.screenshotPath,
+    screenshotMeta?.sessionAssetUri,
+    screenshotMeta?.screenshotPath,
+    record.sessionAssetUri,
+    record.screenshotPath,
+    record.latestScreenshot,
+    record.thumbnailPath,
     afterFrame?.path,
     afterFrame?.sessionAssetUri,
     afterFrame?.localPath,
@@ -147,20 +157,12 @@ const extractFramePathFromRecord = (
     beforeFrame?.sessionAssetUri,
     frame?.path,
     frame?.sessionAssetUri,
-    screenshot?.screenshotPath,
-    screenshot?.sessionAssetUri,
-    screenshotMeta?.screenshotPath,
-    screenshotMeta?.sessionAssetUri,
     record.framePath,
     record.latestFramePath,
     record.latestFrameHostPath,
     record.latestFrameLocalPath,
-    record.screenshotPath,
-    record.latestScreenshot,
     record.capturePath,
     record.outputPath,
-    record.thumbnailPath,
-    record.sessionAssetUri,
     record.localPath,
     record.hostPath,
     record.path
@@ -199,7 +201,7 @@ function assertNever(x: never): never {
 
 /**
  * Unified tool for session todo management
- * Actions: add, mark_done, view
+ * Actions: add, mark_in_progress, mark_done, view
  */
 export class TodoTool extends BaseTool {
   constructor(
@@ -250,6 +252,8 @@ export class TodoTool extends BaseTool {
     switch (normalizedAction) {
       case 'add':
         return this.addTodos(agentId, sessionId, (args as TodoAddInput).items);
+      case 'mark_in_progress':
+        return this.markInProgress(agentId, sessionId, args as TodoMarkInProgressInput);
       case 'mark_done':
         return this.markDone(agentId, sessionId, args as TodoMarkDoneInput);
       case 'view': {
@@ -260,6 +264,37 @@ export class TodoTool extends BaseTool {
         return assertNever(normalizedAction as never);
       }
     }
+  }
+
+  private async markInProgress(
+    agentId: string,
+    sessionId: string,
+    args: TodoMarkInProgressInput
+  ): Promise<CallToolResult> {
+    const todoId = typeof args.todoId === 'string' ? args.todoId.trim() : '';
+    if (!todoId) {
+      return this.createErrorResult('todoId is required', { windowId: 'system' });
+    }
+    const existingTodo = await this.todoService.getItem(agentId, sessionId, todoId);
+    if (!existingTodo) {
+      return this.createErrorResult(`Todo with id '${todoId}' not found`, { windowId: 'system' });
+    }
+    if (existingTodo.status === 'completed' || existingTodo.status === 'cancelled') {
+      return this.createErrorResult(
+        `Todo '${todoId}' is already ${existingTodo.status}. Cannot update resolved todos.`,
+        { windowId: 'system' }
+      );
+    }
+    const updatedItem = await this.todoService.markInProgress(agentId, sessionId, todoId);
+    if (!updatedItem) {
+      return this.createErrorResult(`Failed to update todo '${todoId}'`, { windowId: 'system' });
+    }
+    await this.emitTodosUpdated(agentId, sessionId);
+    return this.createSuccessResult(
+      { action: 'mark_in_progress', success: true, todo: updatedItem },
+      'system',
+      `Marked todo in progress: "${updatedItem.content}"`
+    );
   }
 
   private async addTodos(
@@ -336,6 +371,7 @@ export class TodoTool extends BaseTool {
       cancelledType,
       cancelledReason,
       notes,
+      completionSummary,
     } = args;
 
     if (typeof todoId !== 'string' || !todoId.trim()) {
@@ -350,6 +386,7 @@ export class TodoTool extends BaseTool {
     const hasToolProof = Boolean(proofExecutionId && proofImageAssetUri);
     const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
     const trimmedCancellationReason = cancelledReason?.trim();
+    const trimmedCompletionSummary = completionSummary?.trim();
 
     if (userCompleted === true || (toolExecutionId && toolExecutionId.trim().length > 0)) {
       return this.createErrorResult(
@@ -389,6 +426,13 @@ export class TodoTool extends BaseTool {
       return this.createErrorResult('Provide only ONE of: proof or cancelledType', {
         windowId: 'system',
       });
+    }
+
+    if (hasToolProof && !trimmedCompletionSummary) {
+      return this.createErrorResult(
+        'completionSummary is required for todo completion and must explain what changed and how the todo was completed.',
+        { windowId: 'system' }
+      );
     }
 
     if (hasCancellation && (!trimmedCancellationReason || trimmedCancellationReason.length === 0)) {
@@ -524,6 +568,7 @@ export class TodoTool extends BaseTool {
         sessionId,
         todoId,
         proof.proof,
+        trimmedCompletionSummary!,
         notes
       );
 
@@ -541,6 +586,7 @@ export class TodoTool extends BaseTool {
         agentId,
         sessionId,
         updatedItem.content,
+        trimmedCompletionSummary!,
         proofSummary,
         proof.proof.framePath
       );
@@ -550,6 +596,7 @@ export class TodoTool extends BaseTool {
           todoId: updatedItem.id,
           content: updatedItem.content,
           status: updatedItem.status,
+          completionSummary: updatedItem.completionSummary,
           proof: {
             id: proof.proof.id,
             toolName: proof.proof.toolName,
@@ -572,6 +619,7 @@ export class TodoTool extends BaseTool {
     agentId: string,
     sessionId: string,
     todoContent: string,
+    completionSummary: string,
     proofLabel: string,
     framePath?: string
   ): Promise<void> {
@@ -596,6 +644,7 @@ export class TodoTool extends BaseTool {
         agentId,
         sessionId,
         todoContent,
+        completionSummary,
         proofLabel,
         imageUrl: this.getNotificationImageUrl(notificationFramePath, agentId, sessionId),
       });
@@ -890,13 +939,6 @@ export class TodoTool extends BaseTool {
           ? execution.timestamp.getTime()
           : new Date(execution.timestamp).getTime();
       const executionFramePath = resolveProofFramePath(execution as Record<string, unknown>);
-      if (executionFramePath !== imageAssetUri) {
-        return {
-          proof: null,
-          error: `Image proof '${imageAssetUri}' was not emitted by tool execution '${executionId}'.`,
-        };
-      }
-      let framePath = imageAssetUri;
       const localImagePath = this.resolveSessionImageAssetPath(imageAssetUri, agentId, sessionId);
       if (!localImagePath) {
         return {
@@ -904,6 +946,19 @@ export class TodoTool extends BaseTool {
           error: 'The explicit proof image is missing or outside this session.',
         };
       }
+      const executionLocalImagePath = executionFramePath
+        ? this.resolveSessionImageAssetPath(executionFramePath, agentId, sessionId)
+        : undefined;
+      if (
+        !executionLocalImagePath ||
+        path.resolve(executionLocalImagePath) !== path.resolve(localImagePath)
+      ) {
+        return {
+          proof: null,
+          error: `Image proof '${imageAssetUri}' was not emitted by tool execution '${executionId}'.`,
+        };
+      }
+      let framePath = imageAssetUri;
       try {
         if (await isEffectivelyBlackProofImage(localImagePath)) {
           return { proof: null, error: 'The explicit proof image is effectively black.' };
@@ -962,6 +1017,33 @@ export class TodoTool extends BaseTool {
     agentId: string,
     sessionId: string
   ): string | undefined {
+    const sessionPath = this.todoService.getSessionPath(agentId, sessionId);
+    if (path.isAbsolute(imageAssetUri)) {
+      const resolvedCandidate = path.resolve(imageAssetUri);
+      const resolvedSessionPath = path.resolve(sessionPath);
+      if (
+        (resolvedCandidate === resolvedSessionPath ||
+          resolvedCandidate.startsWith(`${resolvedSessionPath}${path.sep}`)) &&
+        fs.existsSync(resolvedCandidate)
+      ) {
+        return resolvedCandidate;
+      }
+    }
+
+    const aglitAliasMatch = imageAssetUri.match(
+      /^~\/\.aglit-ai\/sessions\/([^/]+)\/(.+)$/
+    );
+    if (aglitAliasMatch) {
+      const [, rawSessionId, rawRest] = aglitAliasMatch;
+      if (decodeURIComponent(rawSessionId) !== sessionId) return undefined;
+      const aliasRest = rawRest
+        .split('/')
+        .map(segment => decodeURIComponent(segment))
+        .filter(Boolean);
+      const aliasPath = path.join(sessionPath, ...aliasRest);
+      return fs.existsSync(aliasPath) ? aliasPath : undefined;
+    }
+
     const match = imageAssetUri.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
     if (!match) return undefined;
     const [, rawAgentId, rawSessionId, rawRest] = match;
@@ -974,7 +1056,7 @@ export class TodoTool extends BaseTool {
       .split('/')
       .map(segment => decodeURIComponent(segment))
       .filter(Boolean);
-    const localPath = path.join(this.todoService.getSessionPath(agentId, sessionId), ...rest);
+    const localPath = path.join(sessionPath, ...rest);
     return fs.existsSync(localPath) ? localPath : undefined;
   }
 

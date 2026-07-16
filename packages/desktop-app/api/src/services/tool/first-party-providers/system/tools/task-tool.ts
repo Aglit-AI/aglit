@@ -443,6 +443,21 @@ type TaskContinuationCandidate = {
   updatedAt?: string;
 };
 
+const getTaskContinuationProviderSettings = (
+  task: Task
+): { provider?: string; chatModel?: string } => {
+  const sequence = readRecord(task.sequence);
+  const tool = readRecord(sequence?.tool);
+  const config = readRecord(tool?.config);
+  const argumentsRecord = readRecord(config?.arguments);
+  const provider = parseOptionalNonEmptyString(argumentsRecord?.provider);
+  const chatModel = parseOptionalNonEmptyString(argumentsRecord?.chatModel);
+  return {
+    ...(provider ? { provider } : {}),
+    ...(chatModel ? { chatModel } : {}),
+  };
+};
+
 const getTaskRecordString = (task: Task, key: string): string | undefined =>
   parseOptionalNonEmptyString((task as Record<string, unknown>)[key]);
 
@@ -893,45 +908,11 @@ export class TaskTool extends BaseTool {
       });
   }
 
-  private notifyTaskUpdated(task: Task, publicApiAccessToken?: string): void {
-    if (!this.agentManagementService?.sendTaskUpdatedPushNotification) return;
-    const taskRecord = task as Task & {
-      ticketId?: string;
-      workspaceId?: string;
-      chatSessionId?: string;
-      preview?: { imageUrl?: string };
-    };
-    // Chat-linked task completion is notified by respond_to_user so its body is
-    // the agent's actual final response. Suppress this intermediate status
-    // notification to avoid a generic duplicate immediately before it.
-    if (task.status === 'completed' && taskRecord.chatSessionId) {
-      return;
-    }
-    const targetAgentId = getTaskSequenceAgentId(task.sequence) ?? 'root-agent';
-    void this.agentManagementService
-      .sendTaskUpdatedPushNotification(
-        targetAgentId,
-        getTaskNotificationAgentName(targetAgentId),
-        task.id,
-        task.name,
-        {
-          ticketId: taskRecord.ticketId,
-          workspaceId: taskRecord.workspaceId,
-          sessionId: taskRecord.chatSessionId,
-          status: task.status,
-          imageUrl: taskRecord.preview?.imageUrl,
-          isRecurring: Array.isArray(task.trigger)
-            ? task.trigger.some(trigger => {
-                const record = trigger as unknown as { type?: string; frequency?: string };
-                return record.type === 'time' && record.frequency !== 'once';
-              })
-            : false,
-          accessToken: publicApiAccessToken,
-        }
-      )
-      .catch(error => {
-        console.warn('[TaskTool] Failed to send task update notification:', error);
-      });
+  private notifyTaskUpdated(_task: Task, _publicApiAccessToken?: string): void {
+    // Task metadata edits, including terminal status changes, are intentionally silent.
+    // The only finished-task notification comes from the task-linked session's validated
+    // respond_to_user action so its body and image are the actual user-facing handoff.
+    return;
   }
 
   private async createEphemeralBrowserLinkTask(args: TaskToolArgs): Promise<CallToolResult> {
@@ -1586,6 +1567,12 @@ export class TaskTool extends BaseTool {
       }
     }
 
+    const continuedTask =
+      decision === 'continued' && top ? await this.resolveAccessibleTask(top.taskId, args) : null;
+    const continuationProviderSettings = continuedTask
+      ? getTaskContinuationProviderSettings(continuedTask)
+      : {};
+
     if (decision === 'continued' && sendFollowUp && top?.chatSessionId && top.agentId) {
       const toolsProvider = container.resolve(ToolsProviderService);
       followUpResult = await toolsProvider.executeTool(
@@ -1597,6 +1584,12 @@ export class TaskTool extends BaseTool {
           message: followUpMessage,
           completion_mode: 'queued',
           focus,
+          ...(continuationProviderSettings.provider
+            ? { provider: continuationProviderSettings.provider }
+            : {}),
+          ...(continuationProviderSettings.chatModel
+            ? { chatModel: continuationProviderSettings.chatModel }
+            : {}),
         },
         {
           ...context,
@@ -1755,11 +1748,15 @@ export class TaskTool extends BaseTool {
         ? args.provider.trim()
         : undefined;
     const requestedByEmail =
-      parseOptionalNonEmptyString((args as Record<string, unknown>).requestedByEmail)?.toLowerCase() ??
-      parseOptionalNonEmptyString((task as unknown as Record<string, unknown>).requestedByEmail)?.toLowerCase();
+      parseOptionalNonEmptyString(
+        (args as Record<string, unknown>).requestedByEmail
+      )?.toLowerCase() ??
+      parseOptionalNonEmptyString(
+        (task as unknown as Record<string, unknown>).requestedByEmail
+      )?.toLowerCase();
     const allowedNotificationRecipientEmails =
-      readStringList((args as Record<string, unknown>).allowedNotificationRecipientEmails)?.map(value =>
-        value.toLowerCase()
+      readStringList((args as Record<string, unknown>).allowedNotificationRecipientEmails)?.map(
+        value => value.toLowerCase()
       ) ??
       readStringList(
         (task as unknown as Record<string, unknown>).allowedNotificationRecipientEmails

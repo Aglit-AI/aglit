@@ -122,9 +122,13 @@ describe('TaskTool', () => {
     };
 
     const sendTaskCreatedPushNotification = jest.fn().mockResolvedValue(undefined);
-    const tool = new TaskTool(taskService as any, {} as any, {
-      sendTaskCreatedPushNotification,
-    } as any);
+    const tool = new TaskTool(
+      taskService as any,
+      {} as any,
+      {
+        sendTaskCreatedPushNotification,
+      } as any
+    );
     const result = await tool.execute(
       {
         action: 'create',
@@ -224,9 +228,13 @@ describe('TaskTool', () => {
     };
 
     const sendTaskUpdatedPushNotification = jest.fn().mockResolvedValue(undefined);
-    const tool = new TaskTool(taskService as any, {} as any, {
-      sendTaskUpdatedPushNotification,
-    } as any);
+    const tool = new TaskTool(
+      taskService as any,
+      {} as any,
+      {
+        sendTaskUpdatedPushNotification,
+      } as any
+    );
     const result = await tool.execute(
       {
         action: 'update',
@@ -260,17 +268,58 @@ describe('TaskTool', () => {
         }),
       })
     );
-    expect(sendTaskUpdatedPushNotification).toHaveBeenCalledWith(
-      'aglit-agle-agent',
-      expect.any(String),
-      'task-legacy-placeholder',
-      'Old placeholder task',
-      expect.objectContaining({
-        workspaceId: 'workspace-agent-home',
-        status: 'active',
-        accessToken: 'update-request-token',
-      })
+    expect(sendTaskUpdatedPushNotification).not.toHaveBeenCalled();
+  });
+
+  it('keeps task status changes silent so respond_to_user owns completion notifications', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'workspace-agent-home',
+      defaultWorkspaceId: 'workspace-agent-home',
+    });
+    const existingTask = {
+      id: 'task-standalone-completion',
+      name: 'Finish standalone work',
+      description: 'Complete the requested work.',
+      status: 'active',
+      workspaceId: 'workspace-agent-home',
+      sequence: {
+        tool: {
+          id: 'run-work',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: { action: 'send_message', message: 'Finish the work.' },
+          },
+        },
+      },
+    };
+    const taskService = {
+      getTask: jest.fn().mockResolvedValue(existingTask),
+      updateTask: jest.fn().mockImplementation(async (_id, updates) => ({
+        ...existingTask,
+        ...updates,
+      })),
+    };
+    const sendTaskUpdatedPushNotification = jest.fn().mockResolvedValue(undefined);
+    const tool = new TaskTool(
+      taskService as any,
+      {} as any,
+      {
+        sendTaskUpdatedPushNotification,
+      } as any
     );
+
+    const result = await tool.execute(
+      { action: 'update', taskId: existingTask.id, status: 'completed' },
+      {
+        agentId: 'aglit-agle-agent',
+        publicApiAccessToken: 'completion-token',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(sendTaskUpdatedPushNotification).not.toHaveBeenCalled();
   });
 
   it('prefers the current agent workspace over the default workspace fallback', async () => {
@@ -1020,5 +1069,4 @@ describe('TaskTool', () => {
       })
     );
   });
-
 });

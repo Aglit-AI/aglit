@@ -200,6 +200,7 @@ const resolveProofFrameSrc = (
 ): string | undefined => {
   const framePath = pickFirstNonEmptyString(
     proof?.framePath,
+    proof?.sourceFramePath,
     extractFramePathFromExecution(execution)
   );
   if (!framePath) {

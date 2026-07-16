@@ -112,6 +112,14 @@ const RECOVERY_SCAFFOLD_MARKERS = [
   'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
 ];
 
+const SYNTHETIC_CHAT_HISTORY_REPLAY_PREFIX =
+  'You are continuing an existing chat triggered via `p1_system_chat`. Use the history below to stay consistent with prior context.';
+
+const isSyntheticChatHistoryReplay = (entry: ConversationLogEntry): boolean =>
+  entry.role === 'user' &&
+  typeof entry.content === 'string' &&
+  entry.content.trimStart().startsWith(SYNTHETIC_CHAT_HISTORY_REPLAY_PREFIX);
+
 const readTodoSummaryContext = (sessionPath: string): Record<string, unknown> | null => {
   const todoPath = path.join(sessionPath, 'todo-list.json');
   try {
@@ -697,68 +705,6 @@ const paginateFromNewest = <T>(
   };
 };
 
-const mergeSessionTimelineEntries = (
-  baseEntries: ConversationLogEntry[],
-  extraEntries: ConversationLogEntry[]
-): ConversationLogEntry[] => {
-  if (extraEntries.length === 0) {
-    return baseEntries;
-  }
-  const getEntryKey = (entry: ConversationLogEntry): string => {
-    const sequence = (entry as { sequence?: unknown }).sequence;
-    if (typeof sequence === 'number' && Number.isFinite(sequence)) {
-      return `sequence:${sequence}`;
-    }
-    return messageIdentityKey({
-      id: '',
-      sessionId: '',
-      role: entry.role as SessionMessage['role'],
-      content: entry.content ?? '',
-      timestamp: new Date(entry.timestamp),
-      hidden: Boolean(entry.hidden),
-      messageType:
-        entry.metadata && typeof entry.metadata.messageType === 'string'
-          ? entry.metadata.messageType
-          : undefined,
-      toolUseId:
-        typeof (entry as { tool_use_id?: unknown }).tool_use_id === 'string'
-          ? ((entry as { tool_use_id: string }).tool_use_id as string)
-          : undefined,
-    });
-  };
-  const byIdentity = new Map<string, ConversationLogEntry>();
-  for (const entry of baseEntries) {
-    byIdentity.set(getEntryKey(entry), entry);
-  }
-  for (const entry of extraEntries) {
-    byIdentity.set(getEntryKey(entry), entry);
-  }
-  return [...byIdentity.values()].sort((a, b) => {
-    const aSequence = (a as { sequence?: unknown }).sequence;
-    const bSequence = (b as { sequence?: unknown }).sequence;
-    if (
-      typeof aSequence === 'number' &&
-      Number.isFinite(aSequence) &&
-      typeof bSequence === 'number' &&
-      Number.isFinite(bSequence)
-    ) {
-      return aSequence - bSequence;
-    }
-    return new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
-  });
-};
-
-const mergePagedMessagesWithAllUserMessages = (
-  allMessages: SessionMessage[],
-  pagedMessages: SessionMessage[]
-): SessionMessage[] => {
-  if (pagedMessages.length === 0) {
-    return allMessages.filter(message => message.role === 'user');
-  }
-  const pagedMessageIds = new Set(pagedMessages.map(message => message.id));
-  return allMessages.filter(message => message.role === 'user' || pagedMessageIds.has(message.id));
-};
-
 const deriveChannelFromContext = (contextText?: string | null): 'task' | undefined => {
   if (!contextText) {
     return undefined;
@@ -1007,6 +953,17 @@ export class ChatHistoryService {
   ): SessionHistoryResponse | null {
     const cached = this.getRecentConversationResponseFromCache(query, cacheKey);
     if (!cached) {
+      return null;
+    }
+    const cachedEntry = this.recentConversationResponseCache.get(cacheKey);
+    const dependencyChanged =
+      cachedEntry?.response.conversations.some(conversation => {
+        const sessionPath =
+          typeof conversation.sessionPath === 'string' ? conversation.sessionPath : '';
+        return sessionPath && this.getSessionLastModified(sessionPath) > cachedEntry.timestamp;
+      }) === true;
+    if (dependencyChanged) {
+      this.recentConversationResponseCache.delete(cacheKey);
       return null;
     }
     if (!this.isUnderUplPressure() && Date.now() >= this.recentConversationSlowUntil) {
@@ -2157,8 +2114,40 @@ export class ChatHistoryService {
       return null;
     }
 
-    const metadata = await this.parseSessionMetadataAsync(sessionPath, resolvedAgentId, sessionId);
-    const conversation = await this.reconstructConversation(metadata, hydrationOptions);
+    const canonicalSessionsPath = this.storageManager.getFullFilePath(['sessions'], {
+      ensureParent: false,
+    });
+    const isCanonicalSession = path.dirname(sessionPath) === canonicalSessionsPath;
+    let metadataGroup: SessionMetadata[];
+    if (isCanonicalSession) {
+      metadataGroup = [
+        await this.parseSessionMetadataAsync(sessionPath, resolvedAgentId, sessionId),
+      ];
+    } else {
+      const candidateAgentIds = this.discoverAgentCandidatesForSession(
+        requestedAgentId ?? resolvedAgentId,
+        sessionId
+      );
+      metadataGroup = await Promise.all(
+        candidateAgentIds.map(candidateAgentId =>
+          this.parseSessionMetadataAsync(
+            this.storageManager.getFullFilePath([
+              'agents',
+              candidateAgentId,
+              'sessions',
+              sessionId,
+            ]),
+            candidateAgentId,
+            sessionId
+          )
+        )
+      );
+    }
+    const conversation = await this.reconstructConversationGroup(
+      metadataGroup,
+      requestedAgentId ?? resolvedAgentId,
+      hydrationOptions
+    );
 
     if (conversation) {
       logRecentChatHistoryDebug('getConversationById response', {
@@ -2213,14 +2202,13 @@ export class ChatHistoryService {
     }
 
     const sessionsPath = this.storageManager.getFullFilePath(['sessions'], { ensureParent: false });
+    let entries: fs.Dirent[] = [];
     try {
-      await fsPromises.access(sessionsPath);
+      entries = await fsPromises.readdir(sessionsPath, { withFileTypes: true });
     } catch {
-      console.warn('[SessionHistoryService] Sessions directory not found:', sessionsPath);
-      return [];
+      // Older installs keep sessions under agents/<agentId>/sessions. Continue below so
+      // those sessions remain visible while canonical session migration is in progress.
     }
-
-    const entries = await fsPromises.readdir(sessionsPath, { withFileTypes: true });
     const sessionDirs = entries
       .filter(entry => entry.isDirectory() && (includeHidden || entry.name !== HIDDEN_SESSION_ID))
       .map(entry => entry.name);
@@ -2250,7 +2238,73 @@ export class ChatHistoryService {
       })
     );
 
-    const result = sessionResults.filter((session): session is SessionMetadata => session !== null);
+    const legacyAgentsPath = this.storageManager.getFullFilePath(['agents'], {
+      ensureParent: false,
+    });
+    let legacySessionResults: Array<SessionMetadata | null> = [];
+    try {
+      const legacyAgentEntries = await fsPromises.readdir(legacyAgentsPath, {
+        withFileTypes: true,
+      });
+      const candidateAgentIds = legacyAgentEntries
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name)
+        .filter(candidateAgentId => !agentId || candidateAgentId === agentId)
+        .filter(candidateAgentId => includeHidden || !isHiddenAgentId(candidateAgentId));
+      const legacyResultsByAgent = await Promise.all(
+        candidateAgentIds.map(async candidateAgentId => {
+          const legacySessionsPath = path.join(
+            legacyAgentsPath,
+            candidateAgentId,
+            'sessions'
+          );
+          try {
+            const legacyEntries = await fsPromises.readdir(legacySessionsPath, {
+              withFileTypes: true,
+            });
+            return await Promise.all(
+              legacyEntries
+                .filter(
+                  entry =>
+                    entry.isDirectory() && (includeHidden || entry.name !== HIDDEN_SESSION_ID)
+                )
+                .map(async entry => {
+                  const legacySessionPath = path.join(legacySessionsPath, entry.name);
+                  try {
+                    return await this.parseSessionMetadataAsync(
+                      legacySessionPath,
+                      candidateAgentId,
+                      entry.name,
+                      { lightweight }
+                    );
+                  } catch (error) {
+                    console.warn(
+                      '[SessionHistoryService] Failed to parse legacy session:',
+                      entry.name,
+                      error
+                    );
+                    return null;
+                  }
+                })
+            );
+          } catch {
+            return [];
+          }
+        })
+      );
+      legacySessionResults = legacyResultsByAgent.flat();
+    } catch {
+      legacySessionResults = [];
+    }
+
+    const metadataByIdentity = new Map<string, SessionMetadata>();
+    for (const session of [...legacySessionResults, ...sessionResults]) {
+      if (!session) {
+        continue;
+      }
+      metadataByIdentity.set(`${session.agentId}\u0000${session.sessionId}`, session);
+    }
+    const result = [...metadataByIdentity.values()];
 
     if (agentId) {
       if (lightweight) {
@@ -2699,8 +2753,6 @@ export class ChatHistoryService {
     let msgTime = 0;
     let toolTime = 0;
     const timelineRoleCounts = getSessionTimelineRoleCounts(sessionPath);
-    const messageCountEstimate =
-      timelineRoleCounts.user + timelineRoleCounts.assistant + timelineRoleCounts.system;
     const toolExecutionCountEstimate = timelineRoleCounts.tool;
     const messageWindowLimit =
       hasPagedRequest && options.includeMessages && options.messageLimit !== undefined
@@ -2721,7 +2773,6 @@ export class ChatHistoryService {
       const t2 = Date.now();
       allMessages = await this.loadConversationMessages(sessionPath, [], {
         readLimit: messageWindowLimit,
-        includeAllUserMessages: hasPagedRequest && options.includeMessages,
       });
       msgTime = Date.now() - t2;
     }
@@ -3095,26 +3146,21 @@ export class ChatHistoryService {
       ? toolExecutionOffset + loadedToolExecutionCount
       : pagedToolExecutions.nextOffset;
 
-    // Use messages based on options
-    const totalMessages =
-      messageWindowLimit !== undefined
-        ? Math.max(messageCountEstimate, allMessages.length)
-        : allMessages.length;
     const pagedMessages = paginateFromNewest(allMessages, {
       limit: options.messageLimit,
       offset: options.messageOffset,
     });
-    let messages = options.includeMessages
-      ? mergePagedMessagesWithAllUserMessages(allMessages, pagedMessages.items)
-      : [];
+    let messages = options.includeMessages ? pagedMessages.items : [];
     const messageOffset = toNonNegativeInt(options.messageOffset, 0);
     const loadedMessageCount = options.includeMessages ? pagedMessages.items.length : 0;
-    const hasOlderMessages =
-      options.includeMessages &&
-      (pagedMessages.hasOlder || messageOffset + loadedMessageCount < totalMessages);
-    const nextMessageOffset = hasOlderMessages
-      ? messageOffset + loadedMessageCount
-      : pagedMessages.nextOffset;
+    const hasOlderMessages = options.includeMessages && pagedMessages.hasOlder;
+    const nextMessageOffset = pagedMessages.nextOffset;
+    // Do not use raw role counts for page termination: they include hidden/internal entries.
+    // Until the final page this is an honest lower bound; on the final page it is exact.
+    const totalMessages =
+      messageWindowLimit !== undefined
+        ? messageOffset + loadedMessageCount + (hasOlderMessages ? 1 : 0)
+        : allMessages.length;
 
     // Treat both "unknown" and explicit MCP providers as external MCP
     const providerKey = providerSettings?.chatProvider
@@ -3349,9 +3395,7 @@ ${toolsList}
 
     return {
       ...conversation,
-      messages: options.includeMessages
-        ? mergePagedMessagesWithAllUserMessages(conversation.messages, pagedMessages.items)
-        : [],
+      messages: options.includeMessages ? pagedMessages.items : [],
       toolExecutions: options.includeToolExecutions
         ? this.stripFullToolDataForProjection(pagedTools.items, options.includeFullToolData)
         : [],
@@ -4003,7 +4047,7 @@ ${toolsList}
   private async loadConversationMessages(
     sessionPath: string,
     toolExecutions: ToolExecutionRecord[],
-    options: { readLimit?: number; includeAllUserMessages?: boolean } = {}
+    options: { readLimit?: number } = {}
   ): Promise<SessionMessage[]> {
     const messages: SessionMessage[] = [];
     const sessionId = path.basename(sessionPath);
@@ -4018,18 +4062,12 @@ ${toolsList}
         ? readRecentSessionTimelineEntries(sessionPath, {
             limit: options.readLimit,
             predicate: entry =>
-              (entry.role !== 'tool' && !this.isConversationEntryHidden(entry)) ||
+              (entry.role !== 'tool' &&
+                !this.isConversationEntryHidden(entry) &&
+                !isSyntheticChatHistoryReplay(entry)) ||
               this.extractCompletedRespondToUserText(entry) !== null,
           })
         : this.readSessionTimelineEntries(sessionPath);
-
-    if (options.readLimit !== undefined && options.includeAllUserMessages) {
-      const userEntries = readRecentSessionTimelineEntries(sessionPath, {
-        limit: timelineRoleCounts.user,
-        predicate: entry => entry.role === 'user' && !this.isConversationEntryHidden(entry),
-      });
-      timelineEntries = mergeSessionTimelineEntries(timelineEntries, userEntries);
-    }
 
     const hasVisibleUserMessageInTimeline =
       options.readLimit !== undefined
@@ -4040,6 +4078,12 @@ ${toolsList}
 
     for (const entry of timelineEntries) {
       try {
+        // Older follow-up dispatches persisted an internal transcript wrapper as a user message.
+        // Keep the append-only source intact, but never project that orchestration prompt into UI.
+        // The actual follow-up was persisted separately and remains visible.
+        if (isSyntheticChatHistoryReplay(entry)) {
+          continue;
+        }
         const respondToUserContent = this.extractCompletedRespondToUserText(entry);
         if (respondToUserContent) {
           if (!hasVisibleUserMessageInTimeline) {

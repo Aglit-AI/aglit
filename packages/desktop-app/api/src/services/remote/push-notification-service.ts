@@ -115,6 +115,18 @@ function notificationFallbackBody(message: string | undefined, fallback: string)
   return `${trimmed.slice(0, maxLength - 1).trimEnd()}…`;
 }
 
+function notificationTaskIdentity(
+  ticketId: string | undefined,
+  taskName: string | undefined
+): string | undefined {
+  const normalizedTicketId = ticketId?.trim();
+  const normalizedTaskName = taskName?.trim();
+  if (normalizedTicketId && normalizedTaskName) {
+    return `${normalizedTicketId}: ${normalizedTaskName}`;
+  }
+  return normalizedTicketId || normalizedTaskName || undefined;
+}
+
 function isVagueNotificationReason(message: string | undefined): boolean {
   const normalized = typeof message === 'string' ? message.trim().replace(/\s+/g, ' ') : '';
   return /^(?:because\s+)?(?:placeholder|reason placeholder|cancelled|canceled|cancelled reason|canceled reason|n\/a|na|none|unknown|not applicable|no reason|todo cancelled|todo canceled|other|error)$/i.test(
@@ -1127,9 +1139,11 @@ export class PushNotificationService {
       agentName?: string;
       toolName?: string;
       toolReason?: string;
+      approvalRequest?: string;
       actionLabel?: string | null;
       appIcon?: string | null;
       taskTicketId?: string;
+      taskName?: string;
       approvalImage?: string;
       toolArgs?: string;
       deviceId?: string;
@@ -1153,8 +1167,12 @@ export class PushNotificationService {
 
     // Generic title/body for unencrypted envelope (what Apple servers see)
     const agentLabel = notificationFallbackBody(options?.agentName, 'Agent');
-    const taskIdentity = options?.taskTicketId?.trim() ? ` (${options.taskTicketId.trim()})` : '';
-    const genericTitle = `⚠️ ${agentLabel} needs approval${taskIdentity}`;
+    const taskTicketId = options?.taskTicketId?.trim();
+    const taskName = options?.taskName?.trim();
+    const taskIdentity = [taskTicketId, taskName].filter(Boolean).join(': ');
+    const genericTitle = taskIdentity
+      ? `⚠️ ${taskIdentity}`
+      : `⚠️ ${agentLabel} needs approval`;
     const genericBody = 'Needs your approval';
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
@@ -1162,7 +1180,8 @@ export class PushNotificationService {
     const actionLabel = notificationFallbackBody(options?.actionLabel ?? undefined, toolLabel);
     const sensitiveTitle = genericTitle;
     const sensitiveBody = notificationFallbackBody(
-      [options?.toolReason, options?.toolArgs].filter(Boolean).join('\n'),
+      options?.approvalRequest ??
+        [options?.toolReason, options?.toolArgs].filter(Boolean).join('\n'),
       `${agentLabel} requested approval`
     );
 
@@ -1186,9 +1205,11 @@ export class PushNotificationService {
       displayName: toolLabel,
       toolName: toolLabel,
       ...(options?.toolReason ? { toolReason: options.toolReason } : {}),
+      ...(options?.approvalRequest ? { approvalRequest: options.approvalRequest } : {}),
       ...(actionLabel ? { actionLabel } : {}),
       ...(options?.appIcon ? { appIcon: options.appIcon } : {}),
       ...(options?.taskTicketId ? { taskTicketId: options.taskTicketId } : {}),
+      ...(options?.taskName ? { taskName: options.taskName } : {}),
       ...(options?.approvalImage ? { approvalImage: options.approvalImage } : {}),
       ...(options?.toolArgs ? { toolArgs: options.toolArgs } : {}),
       ...notificationProofImagePayload(options?.approvalImage),
@@ -1408,15 +1429,23 @@ export class PushNotificationService {
     const taskLabel = notificationFallbackBody(options.taskName, 'Task updated');
     const statusLabel = notificationFallbackBody(options.status, 'updated');
     const isCompleted = /^(completed|complete|done|finished|succeeded|success)$/i.test(statusLabel);
+    const completionMessage = notificationFallbackBody(options.finalMessage, '');
+    const completionImageUrl = notificationFallbackBody(options.imageUrl, '');
+    if (isCompleted && (!completionMessage || !completionImageUrl)) {
+      console.warn(
+        `[PushNotificationService] Skipping finished-task notification without respond_to_user message/proof: ${taskId}`
+      );
+      return [];
+    }
     const preferenceCategory: 'taskCompleted' | 'taskUpdates' = isCompleted
       ? 'taskCompleted'
       : 'taskUpdates';
-    const taskIdentity = options.ticketId?.trim();
+    const taskIdentity = notificationTaskIdentity(options.ticketId, options.taskName);
     const title = isCompleted
       ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskIdentity ? ` (${taskIdentity})` : ''}`
       : taskLabel;
     const body = isCompleted
-      ? notificationFallbackBody(options.finalMessage, taskLabel)
+      ? completionMessage
       : `${agentLabel} updated this task`;
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options.deviceId,
@@ -1486,9 +1515,17 @@ export class PushNotificationService {
   ): Promise<PushNotificationDeliveryResult[]> {
     // Generic title/body for unencrypted envelope (what Apple servers see)
     const agentLabel = notificationFallbackBody(options?.agentName, 'Aglit AI');
-    const taskIdentity = options?.taskTicketId?.trim();
-    const genericTitle = options?.taskName
-      ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskIdentity ? ` (${taskIdentity})` : ''}`
+    const taskIdentity = notificationTaskIdentity(options?.taskTicketId, options?.taskName);
+    const taskFinalMessage = notificationFallbackBody(options?.finalMessage, '');
+    const taskProofImageUrl = notificationFallbackBody(options?.imageUrl, '');
+    if (taskIdentity && (!taskFinalMessage || !taskProofImageUrl)) {
+      console.warn(
+        `[PushNotificationService] Skipping finished-task session notification without respond_to_user message/proof: ${sessionId}`
+      );
+      return [];
+    }
+    const genericTitle = taskIdentity
+      ? `${options?.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task (${taskIdentity})`
       : `${agentLabel} replied`;
     const genericBody = notificationFallbackBody(options?.finalMessage, 'Your task is complete');
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
@@ -1549,6 +1586,7 @@ export class PushNotificationService {
     options: {
       agentName?: string;
       todoContent: string;
+      completionSummary: string;
       proofLabel?: string;
       taskTicketId?: string;
       taskName?: string;
@@ -1573,15 +1611,11 @@ export class PushNotificationService {
 
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const todoLabel = notificationFallbackBody(options.todoContent, 'Todo completed');
-    const taskIdentity = options.taskTicketId?.trim();
-    const taskName = options.taskName?.trim();
-    const taskLabel = taskIdentity
-      ? taskName
-        ? `${taskIdentity}: ${taskName}`
-        : taskIdentity
-      : null;
-    const title = `✅ ${agentLabel} finished todo${taskLabel ? ` (${taskLabel})` : ''}`;
-    const body = todoLabel;
+    const taskIdentity = notificationTaskIdentity(options.taskTicketId, options.taskName);
+    const title = taskIdentity
+      ? `✅ ${agentLabel} finished ${todoLabel} of task ${taskIdentity}`
+      : `✅ ${agentLabel} finished ${todoLabel}`;
+    const body = notificationFallbackBody(options.completionSummary, todoLabel);
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options.deviceId,
       options.workspaceId

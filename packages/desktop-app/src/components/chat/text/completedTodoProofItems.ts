@@ -80,6 +80,8 @@ export const resolveCompletedTodoProofItem = (
         : undefined;
   const proofImagePath =
     readTrimmedString(proof?.framePath) ??
+    readTrimmedString(proof?.sourceFramePath) ??
+    readTrimmedString(proof?.imageAssetUri) ??
     readTrimmedString(proof?.sessionAssetUri) ??
     readTrimmedString(proof?.screenshotPath);
   return {

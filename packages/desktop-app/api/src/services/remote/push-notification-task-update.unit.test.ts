@@ -49,7 +49,7 @@ test('task updates preserve rich proof and exact scoped chat deep link', async (
   expect(expectedDeepLink).not.toMatch(/agentId=/);
 });
 
-test('completed tasks use the public ticket once and a human-readable non-empty body', async () => {
+test('completed task metadata is silent without a respond-to-user message and proof image', async () => {
   const { service, calls } = createService();
   await service.sendTaskUpdatedNotification('token', 'aglit-agle-agent', 'task-1', {
     agentName: 'Agle',
@@ -58,11 +58,7 @@ test('completed tasks use the public ticket once and a human-readable non-empty 
     status: 'completed',
   });
 
-  const payload = calls[0]?.[1] as any;
-  expect(payload.title).toBe('✨ Agle finished task (AGLE-900)');
-  expect(payload.body).toBe('Handoff');
-  expect(`${payload.title} ${payload.body}`.match(/AGLE-900/g)).toHaveLength(1);
-  expect(`${payload.title} ${payload.body}`).not.toContain('(completed)');
+  expect(calls).toHaveLength(0);
 });
 
 test('recurring completed tasks use the recurring icon and respond-to-user body', async () => {
@@ -74,11 +70,15 @@ test('recurring completed tasks use the recurring icon and respond-to-user body'
     status: 'completed',
     isRecurring: true,
     finalMessage: 'The daily handoff is ready for review.',
+    imageUrl: '/session-assets/aglit-agle-agent/session-1/proofs/frame.png',
   });
 
   const payload = calls[0]?.[1] as any;
-  expect(payload.title).toBe('🔁 Agle finished task (AGLE-901)');
+  expect(payload.title).toBe('🔁 Agle finished task (AGLE-901: Daily handoff)');
   expect(payload.body).toBe('The daily handoff is ready for review.');
+  expect(payload.imageUrl).toBe(
+    '/session-assets/aglit-agle-agent/session-1/proofs/frame.png'
+  );
 });
 
 test('todo completion keeps the todo name in the body even when rich proof is attached', async () => {
@@ -92,7 +92,7 @@ test('todo completion keeps the todo name in the body even when rich proof is at
   });
 
   const payload = calls[0]?.[1] as any;
-  expect(payload.title).toBe('✅ Agle finished todo (AGLE-902: Fix physical iPhone approval flow)');
+  expect(payload.title).toBe('✅ Agle finished todo (AGLE-902)');
   expect(payload.body).toBe('Verify approval on the physical iPhone');
   expect(payload.imageUrl).toBe('/session-assets/aglit-agle-agent/session-1/proofs/frame.png');
 });

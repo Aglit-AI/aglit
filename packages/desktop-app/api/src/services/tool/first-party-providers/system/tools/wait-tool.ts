@@ -445,23 +445,30 @@ export class WaitTool extends BaseTool {
         tabId: lastKnownTabId,
         windowId: lastKnownWindowId,
       });
-      const timeoutMessageLines = [
-        `Timed out after ${seconds}s waiting for tool execution to finish.`,
-        `tool_execution_id: ${toolExecutionId}`,
-        lastKnownToolName ? `tool: ${lastKnownToolName}` : null,
-        `isExecuting: ${lastKnownIsExecuting === null ? 'unknown' : String(lastKnownIsExecuting)}`,
-        lastKnownIsError === null ? null : `lastKnownIsError: ${String(lastKnownIsError)}`,
-        toolUseFilePath ? `toolUseFile: ${toolUseFilePath}` : null,
-        lastKnownIsExecuting
-          ? 'The execution still appears active. This is not a failure. Keep waiting on the same tool_execution_id and then call p1_system action="view_tool_result" again.'
-          : null,
-        !lastKnownIsExecuting ? fallbackHint || null : null,
-        lastKnownIsExecuting
-          ? 'Call p1_system wait again on the same execution to continue.'
-          : lastKnownIsExecuting === null
-            ? 'Execution status is unknown. Do not call wait again blindly; call p1_system action="view_tool_result" once to inspect any persisted result, then recover or retry deliberately.'
-            : 'The execution no longer appears active. Do not call wait again; inspect the persisted result once with p1_system action="view_tool_result" or recover deliberately.',
-      ].filter(Boolean) as string[];
+      const timeoutMessageLines = (
+        lastKnownIsExecuting === null
+          ? [
+              `Tool status is still syncing after ${seconds}s.`,
+              `tool_execution_id: ${toolExecutionId}`,
+              fallbackHint || null,
+              'This is not a failure. Inspect the persisted result once with p1_system action="view_tool_result".',
+            ]
+          : [
+              `Timed out after ${seconds}s waiting for tool execution to finish.`,
+              `tool_execution_id: ${toolExecutionId}`,
+              lastKnownToolName ? `tool: ${lastKnownToolName}` : null,
+              `isExecuting: ${String(lastKnownIsExecuting)}`,
+              lastKnownIsError === null ? null : `lastKnownIsError: ${String(lastKnownIsError)}`,
+              toolUseFilePath ? `toolUseFile: ${toolUseFilePath}` : null,
+              lastKnownIsExecuting
+                ? 'The execution still appears active. This is not a failure. Keep waiting on the same tool_execution_id and then call p1_system action="view_tool_result" again.'
+                : null,
+              !lastKnownIsExecuting ? fallbackHint || null : null,
+              lastKnownIsExecuting
+                ? 'Call p1_system wait again on the same execution to continue.'
+                : 'The execution no longer appears active. Do not call wait again; inspect the persisted result once with p1_system action="view_tool_result" or recover deliberately.',
+            ]
+      ).filter(Boolean) as string[];
 
       if (lastKnownIsExecuting) {
         return {

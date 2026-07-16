@@ -493,6 +493,19 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('report the blocker instead of claiming the artifact is complete');
   });
 
+  it('prefers finished visual surfaces over terminal snapshots for visible todo proof', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Root Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('Match proof to the todo outcome');
+    expect(prompt).toContain('fresh screenshot, live frame, rendered preview');
+    expect(prompt).toContain('Do not use a random terminal snapshot as primary proof');
+  });
+
   it('automatically appends recommended skills when the base prompt omits the macro', () => {
     const prompt = buildSystemPromptWithAssets(
       {

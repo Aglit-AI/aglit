@@ -19,7 +19,10 @@ import { MessageChannel, MessagePort } from 'worker_threads';
 const createService = async (
   tmpRoot: string,
   liveStreamControllerOverride?: { getStreamState: (agentId: string, sessionId: string) => any },
-  taskServiceOverride?: { syncChatSessionTaskMetadata: jest.Mock }
+  taskServiceOverride?: {
+    syncChatSessionTaskMetadata: jest.Mock;
+    applyChatSessionTaskLifecycleEvent?: jest.Mock;
+  }
 ) => {
   jest.resetModules();
   // Avoid pulling in the full default agent configuration stack (which drags in undici/web APIs).
@@ -47,9 +50,11 @@ const createService = async (
   const pausedToolService = {
     getSessionPausedAction: () => null,
   } as any;
-  const taskService =
-    taskServiceOverride ??
-    ({ syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null) } as any);
+  const taskService = {
+    syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null),
+    applyChatSessionTaskLifecycleEvent: jest.fn().mockResolvedValue(null),
+    ...taskServiceOverride,
+  } as any;
   return new ChatHistoryService(
     storageManager,
     liveStreamController,
@@ -119,6 +124,54 @@ describe('ChatHistoryService', () => {
     }
   });
 
+  it('hides legacy synthetic history-replay prompts while preserving real follow-ups', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'legacy-history-replay';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ agentId, providerSettings: { chatProvider: 'codex' } }),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Continue the real task.',
+      timestamp: '2026-07-15T12:00:00.000Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: [
+        'You are continuing an existing chat triggered via `p1_system_chat`. Use the history below to stay consistent with prior context.',
+        '',
+        'Conversation history (oldest → newest):',
+        'internal transcript',
+        '',
+        'New follow-up message:',
+        'Continue the real task.',
+      ].join('\n'),
+      timestamp: '2026-07-15T12:00:01.000Z',
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId, {
+      messageLimit: 1,
+      messageOffset: 0,
+      includeToolExecutions: false,
+    });
+
+    expect(conversation?.messages.map(message => message.content)).toEqual([
+      'Continue the real task.',
+    ]);
+    expect(conversation?.sessionContext?.totalMessages).toBe(1);
+    expect(conversation?.sessionContext?.hasOlderMessages).toBe(false);
+  });
+
   it('hydrates only the requested newest message and tool windows for large sessions', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
@@ -178,13 +231,14 @@ describe('ChatHistoryService', () => {
       });
 
       expect(conversation).not.toBeNull();
-      expect(conversation?.messages.length).toBeGreaterThan(20);
-      expect(conversation?.messages.some(message => message.content === 'entry-1')).toBe(true);
+      expect(conversation?.messages).toHaveLength(20);
+      expect(conversation?.messages.some(message => message.content === 'entry-1')).toBe(false);
       expect(conversation?.messages.at(-1)?.content).toBe('entry-239');
       expect(conversation?.toolExecutions).toHaveLength(10);
       expect(conversation?.sessionContext?.hasOlderMessages).toBe(true);
       expect(conversation?.sessionContext?.hasOlderToolExecutions).toBe(true);
       expect(conversation?.sessionContext?.nextMessageOffset).toBe(20);
+      expect(conversation?.sessionContext?.totalMessages).toBe(21);
       expect(conversation?.sessionContext?.nextToolExecutionOffset).toBe(10);
       expect(timelineChunkReads.length).toBeLessThanOrEqual(6);
     } finally {
@@ -592,8 +646,10 @@ describe('ChatHistoryService', () => {
     fs.mkdirSync(sessionPath, { recursive: true });
 
     const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
+    const applyChatSessionTaskLifecycleEvent = jest.fn().mockResolvedValue(null);
     const service = await createService(tmpRoot, undefined, {
       syncChatSessionTaskMetadata,
+      applyChatSessionTaskLifecycleEvent,
     });
     await service.logUserMessage(sessionId, agentId, {
       content: 'Please continue with the bug fixes.',
@@ -611,12 +667,11 @@ describe('ChatHistoryService', () => {
     expect(lastEntry.role).toBe('user');
     expect(lastEntry.metadata?.source).toBe('resume_user_message');
     expect(lastEntry.metadata?.excludeFromLLM).toBe(false);
-    expect(syncChatSessionTaskMetadata).toHaveBeenCalledWith(sessionId, {
-      latestUpdate: 'Please continue with the bug fixes.',
-      status: 'active',
-      resolution: null,
-      resolutionNote: null,
-    });
+    expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalledWith(
+      sessionId,
+      'user_message',
+      'Please continue with the bug fixes.'
+    );
   });
 
   it('excludes recent sessions that only have lastDialogContent and hidden timeline entries', async () => {

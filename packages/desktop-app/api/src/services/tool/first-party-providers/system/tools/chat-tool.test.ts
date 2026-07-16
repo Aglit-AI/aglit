@@ -1198,6 +1198,44 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
+    it('uses only the native follow-up message for non-Codex providers', async () => {
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('gemini-native-followup-session')) return true;
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('gemini-native-followup-session')
+      );
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Continue without replaying history.',
+          session_id: 'gemini-native-followup-session',
+          agent_id: 'test-agent',
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'gemini',
+          prompt: 'Continue without replaying history.',
+        })
+      );
+      expect(result.isError).toBe(false);
+
+      scheduleSpy.mockRestore();
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
     it('should not replace resolved agent tools with stale session-config toolIds on follow-up', async () => {
       const { loadConversationHistory } = await import('./chat-history-service');
       const loadHistoryMock = loadConversationHistory as jest.Mock;
@@ -1364,7 +1402,7 @@ describe('ChatTool', () => {
       loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
     });
 
-    it('should not include pending tool placeholders in follow-up prompt history', async () => {
+    it('does not load or format persisted history for native provider follow-ups', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       const { loadConversationHistory, formatConversationHistory } =
         await import('./chat-history-service');
@@ -1387,6 +1425,7 @@ describe('ChatTool', () => {
           },
         ])
         .mockImplementation(() => [{ role: 'assistant', content: 'Follow-up response.' }]);
+      formatHistoryMock.mockClear();
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
@@ -1415,17 +1454,7 @@ describe('ChatTool', () => {
         | { query?: string }
         | undefined;
       const query = invocation?.query ?? '';
-      expect(query).not.toContain('PENDING_EXECUTION');
-      const formattedHistoryInput = (formatHistoryMock.mock.calls[0]?.[0] ?? []) as Array<{
-        role: string;
-        content: string;
-      }>;
-      expect(formattedHistoryInput).toEqual([
-        expect.objectContaining({
-          role: 'assistant',
-          content: 'Previous answer.',
-        }),
-      ]);
+      expect(query).toBe('Follow up message');
       expect(result.isError).toBe(false);
 
       loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
@@ -1539,6 +1568,17 @@ describe('ChatTool', () => {
     it('should wait for session_finalized and return final message', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('test-session-123');
+      (invokeSession as jest.Mock).mockImplementationOnce(async () => {
+        emitGlobalSessionEvent('test-session-123', 'test-agent', {
+          type: 'text_delta',
+          text: 'Working...',
+        });
+        emitGlobalSessionEvent('test-session-123', 'test-agent', {
+          type: 'session_finalized',
+          finalMessage: 'All set.',
+        });
+        return true;
+      });
       const resultPromise = chatTool.execute(
         {
           action: 'send_message',
@@ -1548,20 +1588,6 @@ describe('ChatTool', () => {
         } as any,
         { agentId: 'root-agent' }
       );
-
-      setTimeout(() => {
-        emitGlobalSessionEvent('test-session-123', 'test-agent', {
-          type: 'text_delta',
-          text: 'Working...',
-        });
-      }, 0);
-
-      setTimeout(() => {
-        emitGlobalSessionEvent('test-session-123', 'test-agent', {
-          type: 'session_finalized',
-          finalMessage: 'All set.',
-        });
-      }, 10);
 
       const result: CallToolResult = await resultPromise;
 
@@ -1766,9 +1792,25 @@ describe('ChatTool', () => {
     });
 
     it('should resolve on session_stop and return terminal context without timeout', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('test-session-stop');
       const terminalAssistantMessage =
         '⚠️ Gemini exited without returning a response. You may need to switch models or retry in a moment.';
+      (invokeSession as jest.Mock).mockImplementationOnce(async () => {
+        emitGlobalSessionEvent('test-session-stop', 'test-agent', {
+          type: 'message_added',
+          message: {
+            role: 'assistant',
+            content: terminalAssistantMessage,
+          },
+        });
+        emitGlobalSessionEvent('test-session-stop', 'test-agent', {
+          type: 'session_stop',
+          success: false,
+          reason: 'Exited with code: 1',
+        });
+        return true;
+      });
       const resultPromise = chatTool.execute(
         {
           action: 'send_message',
@@ -1778,24 +1820,6 @@ describe('ChatTool', () => {
         } as any,
         { agentId: 'root-agent' }
       );
-
-      setTimeout(() => {
-        emitGlobalSessionEvent('test-session-stop', 'test-agent', {
-          type: 'message_added',
-          message: {
-            role: 'assistant',
-            content: terminalAssistantMessage,
-          },
-        });
-      }, 0);
-
-      setTimeout(() => {
-        emitGlobalSessionEvent('test-session-stop', 'test-agent', {
-          type: 'session_stop',
-          success: false,
-          reason: 'Exited with code: 1',
-        });
-      }, 10);
 
       const result: CallToolResult = await resultPromise;
 

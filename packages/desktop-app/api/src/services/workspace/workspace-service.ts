@@ -2191,6 +2191,60 @@ export async function listPackageReferences(
   );
 }
 
+/**
+ * Resolve one code-backed workspace agent without constructing every managed resource.
+ * Native provider sessions use this path after a process rotation so agent availability never
+ * depends on the UI having selected/imported the workspace first.
+ */
+export async function getManagedWorkspaceAgent(
+  storageManager: FileStorageManager,
+  workspaceId: string,
+  agentId: string
+): Promise<AgentConfig | null> {
+  const requestedWorkspaceAliases = new Set(getWorkspaceReferenceIdAliases(workspaceId));
+  const requestedAgentId = agentId.trim();
+  if (requestedWorkspaceAliases.size === 0 || !requestedAgentId) {
+    return null;
+  }
+
+  const references = await listPackageReferences(storageManager);
+  const reference = references.find(candidate =>
+    referenceIdMatches(requestedWorkspaceAliases, candidate.id)
+  );
+  if (!reference) {
+    return null;
+  }
+  const context = await loadPackageContextFromReference(storageManager, reference);
+  if (!context) {
+    return null;
+  }
+  const effectiveReference = buildEffectiveReference(reference, context);
+  const source = buildManagedSourceDescriptor(effectiveReference);
+  const selection = normalizeReferenceResourceSelection(effectiveReference.resourceSelection);
+  const selectedAgents = getSelectionSet(selection, 'agents');
+  const managedCustomToolIds = new Set(
+    context.manifest.resources.customTools
+      .map((rawTool, index) => toManagedCustomToolRecord(rawTool, source, index)?.id)
+      .filter((id): id is string => Boolean(id))
+  );
+
+  for (let index = 0; index < context.manifest.resources.agents.length; index += 1) {
+    const managedAgent = toManagedAgentResource(
+      context.manifest.resources.agents[index],
+      source,
+      managedCustomToolIds,
+      index
+    );
+    if (selectedAgents && !selectedAgents.has(managedAgent.id)) {
+      continue;
+    }
+    if (managedAgent.id === requestedAgentId) {
+      return managedAgent.agent;
+    }
+  }
+  return null;
+}
+
 async function resolveEffectiveWorkspaceReference(
   storageManager: FileStorageManager,
   workspaceId: string

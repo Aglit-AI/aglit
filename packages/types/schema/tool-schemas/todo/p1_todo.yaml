@@ -27,6 +27,9 @@ $defs:
       proofToolExecutionId:
         type: string
         description: Tool execution ID that proves completion.
+      completionSummary:
+        type: string
+        description: Concise agent-provided explanation of what changed and how the todo was completed.
       notes:
         type: string
         description: Additional notes about the todo.
@@ -57,7 +60,7 @@ $defs:
         type: array
         items:
           type: string
-        description: Array of todo items to add.
+        description: "Array of todo names to add. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained 'and/etc.' outcomes; put acceptance criteria in surrounding task context. Preserve an exact name explicitly supplied by the user."
         minItems: 1
     required:
       - action
@@ -122,6 +125,10 @@ $defs:
                 maximum: 1
             additionalProperties: false
         additionalProperties: false
+      completionSummary:
+        type: string
+        minLength: 1
+        description: Required for completion. Concisely explain what changed and how this todo was completed; this exact text becomes the notification body after transport sanitization.
       cancelledType:
         type: string
         enum:
@@ -139,6 +146,29 @@ $defs:
       windowId:
         type: string
         description: Optional window/stream ID override.
+    required:
+      - action
+      - todoId
+    oneOf:
+      - required:
+          - proof
+          - completionSummary
+      - required:
+          - cancelledType
+          - cancelledReason
+    additionalProperties: false
+  TodoMarkInProgressInput:
+    type: object
+    description: Mark the active unresolved todo as in progress without relaxing proof requirements for completion.
+    properties:
+      action:
+        type: string
+        const: mark_in_progress
+        description: Mark a todo as the active in-progress item.
+      todoId:
+        type: string
+        minLength: 1
+        description: ID of the todo to mark in progress.
     required:
       - action
       - todoId
@@ -209,6 +239,26 @@ $defs:
       - action
       - success
     additionalProperties: false
+  TodoMarkInProgressOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: mark_in_progress
+        description: Action performed.
+      success:
+        type: boolean
+        description: Operation success status.
+      todo:
+        $ref: "#/$defs/TodoItem"
+        description: The updated todo item.
+      message:
+        type: string
+        description: Status message.
+    required:
+      - action
+      - success
+    additionalProperties: false
   TodoViewOutput:
     type: object
     properties:
@@ -252,18 +302,21 @@ p1_todo:
     type: object
     oneOf:
       - $ref: "#/$defs/TodoAddInput"
+      - $ref: "#/$defs/TodoMarkInProgressInput"
       - $ref: "#/$defs/TodoMarkDoneInput"
       - $ref: "#/$defs/TodoViewInput"
     discriminator:
       propertyName: action
       mapping:
         add: "#/$defs/TodoAddInput"
+        mark_in_progress: "#/$defs/TodoMarkInProgressInput"
         mark_done: "#/$defs/TodoMarkDoneInput"
         view: "#/$defs/TodoViewInput"
   outputSchema:
     type: object
     oneOf:
       - $ref: "#/$defs/TodoAddOutput"
+      - $ref: "#/$defs/TodoMarkInProgressOutput"
       - $ref: "#/$defs/TodoMarkDoneOutput"
       - $ref: "#/$defs/TodoViewOutput"
     discriminator:

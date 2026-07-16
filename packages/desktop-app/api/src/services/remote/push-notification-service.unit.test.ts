@@ -320,9 +320,11 @@ describe('PushNotificationService tool approval notifications', () => {
         agentName: 'Agle',
         toolName: 'Google Docs',
         toolReason: 'Creating the PRD draft',
+        approvalRequest: 'Can I create the PRD draft in Google Docs?',
         actionLabel: 'Create document',
         appIcon: 'https://docs.example/icon.png',
         taskTicketId: 'AGLE-900',
+        taskName: 'Ship reliable approval notifications',
         approvalImage: '/session-assets/aglit-agle-agent/session-1/proofs/mobile.png',
         toolArgs: 'Action: type — Command: pnpm deploy:testflight',
         deviceId: 'device-1',
@@ -339,7 +341,7 @@ describe('PushNotificationService tool approval notifications', () => {
 
     expect(payload).toMatchObject({
       type: 'tool_approval_required',
-      title: '⚠️ Agle needs approval (AGLE-900)',
+      title: '⚠️ AGLE-900: Ship reliable approval notifications',
       body: 'Needs your approval',
       category: 'tool_approval',
       data: {
@@ -350,17 +352,19 @@ describe('PushNotificationService tool approval notifications', () => {
     });
     expect(sensitivePayload).toMatchObject({
       type: 'tool_approval_required',
-      title: '⚠️ Agle needs approval (AGLE-900)',
-      body: 'Creating the PRD draft Action: type — Command: pnpm deploy:testflight',
+      title: '⚠️ AGLE-900: Ship reliable approval notifications',
+      body: 'Can I create the PRD draft in Google Docs?',
       agentId: 'aglit-agle-agent',
       sessionId: 'session-1',
       id: 'tool-execution-1',
       displayName: 'Google Docs',
       toolName: 'Google Docs',
       toolReason: 'Creating the PRD draft',
+      approvalRequest: 'Can I create the PRD draft in Google Docs?',
       actionLabel: 'Create document',
       appIcon: 'https://docs.example/icon.png',
       taskTicketId: 'AGLE-900',
+      taskName: 'Ship reliable approval notifications',
       approvalImage: '/session-assets/aglit-agle-agent/session-1/proofs/mobile.png',
       imageUrl: '/session-assets/aglit-agle-agent/session-1/proofs/mobile.png',
       proofImageUrl: '/session-assets/aglit-agle-agent/session-1/proofs/mobile.png',
@@ -616,6 +620,43 @@ describe('PushNotificationService session completed notifications', () => {
           deepLink: 'aglit-ai://session/aglit-agle-agent/session-1',
         });
       }
+    );
+  });
+
+  it('uses task completion instead of replied when task context is present', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-reply-'));
+    const storageManager = createMockStorageManager(userDataRoot);
+    const service = new PushNotificationService(storageManager as any);
+    const sendToUser = jest.fn<SendToUserMock>(async () => []);
+    (service as any).sendToUser = sendToUser;
+
+    await service.sendSessionCompletedNotification(
+      'access-token',
+      'aglit-agle-agent',
+      'session-task-reply',
+      {
+        agentName: 'Agle',
+        finalMessage: 'The stream input fix is ready.',
+        taskName: 'Reduce desktop stream input lag',
+        taskTicketId: 'AGLE-912',
+        imageUrl: '/session-assets/aglit-agle-agent/session-task-reply/proofs/final.png',
+      }
+    );
+
+    const [, payload, sensitivePayload] = sendToUser.mock.calls[0] as [
+      string,
+      any,
+      Record<string, unknown>,
+    ];
+    expect(payload.title).toBe(
+      '✨ Agle finished task (AGLE-912: Reduce desktop stream input lag)'
+    );
+    expect(sensitivePayload.title).toBe(
+      '✨ Agle finished task (AGLE-912: Reduce desktop stream input lag)'
+    );
+    expect(payload.body).toBe('The stream input fix is ready.');
+    expect(payload.imageUrl).toBe(
+      '/session-assets/aglit-agle-agent/session-task-reply/proofs/final.png'
     );
   });
 

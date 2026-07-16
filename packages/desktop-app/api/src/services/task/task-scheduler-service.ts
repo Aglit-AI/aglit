@@ -515,7 +515,10 @@ function matchesCronExpression(expression: string, parts: ZonedDateParts): boole
   );
 }
 
-function parseTimeOfDay(value: string): { hour: number; minute: number } | null {
+function parseTimeOfDay(value: unknown): { hour: number; minute: number } | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
   const match = /^(\d{2}):(\d{2})$/.exec(value.trim());
   if (!match) {
     return null;
@@ -530,7 +533,7 @@ function parseTimeOfDay(value: string): { hour: number; minute: number } | null 
 
 function computeEarliestTriggerTime(trigger: TimeBasedTrigger): Date | null {
   const time = parseTimeOfDay(trigger.timeOfDay);
-  if (!time) {
+  if (!time || typeof trigger.startDate !== 'string') {
     return null;
   }
   const [year, month, day] = trigger.startDate.split('-').map(part => Number.parseInt(part, 10));

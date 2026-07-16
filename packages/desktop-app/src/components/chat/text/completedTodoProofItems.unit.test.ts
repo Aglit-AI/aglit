@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import {
   collectCompletedTodoProofItems,
+  resolveCompletedTodoProofItem,
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
 
@@ -112,5 +113,33 @@ describe('completedTodoProofItems', () => {
         ],
       })[0]?.proofImagePath
     ).toBe(scopedAsset);
+  });
+
+  it('uses the original scoped proof image when a legacy result omits framePath', () => {
+    const sourceFramePath =
+      '/session-assets/my-agent/my-session/desktop/display-1/screenshots/source.webp';
+    expect(
+      resolveCompletedTodoProofItem({
+        id: 'todo-proof',
+        toolName: 'p1_todo',
+        toolId: 'p1_todo',
+        arguments: { action: 'mark_done', todoId: 'todo-legacy' },
+        result: {
+          todoId: 'todo-legacy',
+          content: 'Verify the updated UI',
+          status: 'completed',
+          proof: {
+            id: 'proof-legacy',
+            toolName: 'p1_desktop',
+            sourceFramePath,
+          },
+        },
+      } as any)
+    ).toEqual({
+      id: 'todo-legacy',
+      content: 'Verify the updated UI',
+      proofLabel: 'p1_desktop',
+      proofImagePath: sourceFramePath,
+    });
   });
 });

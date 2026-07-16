@@ -42,8 +42,6 @@ type AwaitFinalizedMessageResult = {
 };
 type ChatCompletionMode = 'queued' | 'response' | 'finalized';
 const AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT = 'Timed out waiting for final response.';
-const DEFAULT_FOLLOW_UP_HISTORY_LIMIT = 8;
-const MAX_FOLLOW_UP_HISTORY_BLOCK_CHARS = 16_000;
 
 const normalizeEmailRelayFallbackText = (value: string): string =>
   value
@@ -192,6 +190,7 @@ import {
   isSessionActive,
   invokeSession,
   markSessionAsFinalized,
+  replaceMismatchedProviderInvocation,
   subscribeToGlobalSessionEvents,
   unsubscribeFromGlobalSessionEvents,
   setSessionAutoApproveTools,
@@ -535,7 +534,17 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult('Agent ID is required.');
     }
 
-    const agentConfig = await this.agentService.getAgent(agentId);
+    let agentConfig = await this.agentService.getAgent(agentId);
+    if (!agentConfig) {
+      const workspaceId = await this.resolveNewChatWorkspaceId(
+        args as unknown as Record<string, unknown>,
+        context,
+        null
+      );
+      if (workspaceId) {
+        agentConfig = await this.agentService.getManagedAgentForWorkspace(workspaceId, agentId);
+      }
+    }
     if (!agentConfig) {
       return this.createErrorResult(`Agent '${agentId}' is not registered.`);
     }
@@ -1272,13 +1281,40 @@ export class ChatTool extends ChatInvocationTool {
     const awaitFinalMessage = completionMode === 'finalized';
     const awaitResponse = completionMode !== 'queued';
     const reasoningEffort = this.resolveReasoningEffort(args, agentConfig, sessionPath);
+    const explicitModel =
+      typeof args.chatModel === 'string' && args.chatModel.trim().length > 0
+        ? args.chatModel.trim()
+        : typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
+          ? args.chat_model.trim()
+          : null;
+    const model = explicitModel ?? agentConfig.providerSettings?.chatModel ?? null;
+    const sessionProvider = normalizeProviderInput(
+      readSessionConfig(sessionPath)?.providerSettings?.chatProvider
+    );
+    if (sessionProvider !== provider || explicitModel) {
+      const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
+      await this.persistSessionContext(
+        sessionPath,
+        provider,
+        model,
+        null,
+        (resolvedAgentProviderSettings.visionProvider as Provider | null | undefined) ?? provider,
+        resolvedAgentProviderSettings.visionModel,
+        agentConfig.version ?? null,
+        normalizeExplicitToolIds(agentConfig.toolIds),
+        reasoningEffort
+      );
+    }
+    await replaceMismatchedProviderInvocation(sessionId, provider);
     const codexResumeSessionId =
       provider === 'codex'
         ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
         : null;
-    const prompt = codexResumeSessionId
-      ? this.buildNativeFollowUpPrompt(message, attachments)
-      : this.buildHistoryReplayFollowUpPrompt(args, agentId, sessionId, message, attachments);
+    // Provider runtimes own their native conversation state. Replaying a synthesized transcript
+    // here both duplicates user-visible messages and can grow each follow-up exponentially. A
+    // missing provider-native session is an invocation error to diagnose, never a reason to inject
+    // an internal history transcript into the user's conversation.
+    const prompt = this.buildNativeFollowUpPrompt(message, attachments);
 
     // Process image attachment if provided explicitly, otherwise use the first image attachment.
     let imageAttachment: { path: string; mimeType: string } | undefined =
@@ -1333,7 +1369,7 @@ export class ChatTool extends ChatInvocationTool {
             sessionId,
             query: prompt,
             provider,
-            model: agentConfig.providerSettings?.chatModel ?? null,
+            model,
             reasoningEffort,
             requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
             suppressUserMessageLog: true,
@@ -1404,8 +1440,9 @@ export class ChatTool extends ChatInvocationTool {
         sessionId,
         sessionPath,
         prompt,
-        provider,
-        agentConfig,
+          provider,
+          model,
+          agentConfig,
         context,
         imageAttachment,
         reasoningEffort,
@@ -1453,7 +1490,7 @@ export class ChatTool extends ChatInvocationTool {
           sessionId,
           query: prompt,
           provider,
-          model: agentConfig.providerSettings?.chatModel ?? null,
+          model,
           reasoningEffort,
           requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
           suppressUserMessageLog: true,
@@ -3511,72 +3548,11 @@ export class ChatTool extends ChatInvocationTool {
     return sections.join('\n\n');
   }
 
-  private buildFollowUpPrompt(
-    historyBlock: string,
-    message: string,
-    attachments: ProcessedAttachment[]
-  ): string {
-    const sections = [
-      'You are continuing an existing chat triggered via `p1_system_chat`. Use the history below to stay consistent with prior context.',
-      `Conversation history (oldest → newest):\n${historyBlock}`,
-      `New follow-up message:\n${message.trim()}`,
-    ];
-
-    const attachmentBlocks = this.buildAttachmentSection(attachments);
-    if (attachmentBlocks.length > 0) {
-      sections.push(...attachmentBlocks);
-    }
-
-    sections.push(
-      'Respond to the follow-up, referencing attachments and prior context where helpful.'
-    );
-    return sections.join('\n\n');
-  }
-
   private buildNativeFollowUpPrompt(
     message: string,
     attachments: ProcessedAttachment[]
   ): string {
     return [message.trim(), ...this.buildAttachmentSection(attachments)].join('\n\n');
-  }
-
-  private buildHistoryReplayFollowUpPrompt(
-    args: SendMessageTextInput,
-    agentId: string,
-    sessionId: string,
-    message: string,
-    attachments: ProcessedAttachment[]
-  ): string {
-    const historyLimit =
-      typeof args.history_limit === 'number' && Number.isFinite(args.history_limit)
-        ? Math.min(Math.max(Math.trunc(args.history_limit), 1), 200)
-        : DEFAULT_FOLLOW_UP_HISTORY_LIMIT;
-    const history = loadConversationHistory({ agentId, sessionId, limit: historyLimit });
-    const filteredHistory = history.filter(entry => {
-      if (entry.role !== 'tool') return true;
-      const metadata =
-        entry.metadata && typeof entry.metadata === 'object'
-          ? (entry.metadata as Record<string, unknown>)
-          : {};
-      if (entry.content.trim() === 'PENDING_EXECUTION' || metadata.isExecuting === true) {
-        return false;
-      }
-      const toolName = entry.toolName?.toLowerCase();
-      if (!toolName) return true;
-      return !['p1_system_chat', 'p1_system_wait'].includes(toolName);
-    });
-    const historyBlock = this.boundFollowUpHistoryBlock(formatConversationHistory(filteredHistory));
-    return this.buildFollowUpPrompt(historyBlock, message, attachments);
-  }
-
-  private boundFollowUpHistoryBlock(historyBlock: string): string {
-    if (historyBlock.length <= MAX_FOLLOW_UP_HISTORY_BLOCK_CHARS) {
-      return historyBlock;
-    }
-    const retained = historyBlock.slice(-MAX_FOLLOW_UP_HISTORY_BLOCK_CHARS);
-    const firstNewline = retained.indexOf('\n');
-    const aligned = firstNewline >= 0 ? retained.slice(firstNewline + 1) : retained;
-    return `[Earlier history omitted from prompt; inspect the session task/chat files if needed.]\n${aligned}`;
   }
 
   private buildAsyncSummary(

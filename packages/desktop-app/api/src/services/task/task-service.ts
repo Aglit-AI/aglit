@@ -17,7 +17,7 @@ import {
 } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
-import { getCanonicalSessionPath, resolveSessionPath } from '../chat/session-path-resolver';
+import { resolveSessionPath } from '../chat/session-path-resolver';
 import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { getManagedResourcesSnapshot, isManagedTaskId } from '../workspace/workspace-service';
 import { isTaskAccessibleForWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
@@ -317,6 +317,35 @@ const dedupeSessionIds = (values: Array<string | undefined>): string[] =>
 const getTaskRunActivityAt = (
   run: TaskRun | TaskRunDetail | null | undefined
 ): string | undefined => run?.finishedAt ?? run?.startedAt;
+
+const getTaskAwareLatestRun = (task: Task, run: TaskRunDetail): TaskRunDetail => {
+  if (task.status !== 'completed' || run.status !== 'running') {
+    return run;
+  }
+
+  const taskRecord = task as Record<string, unknown>;
+  const resolution = toTrimmedString(taskRecord.resolution)?.toLowerCase();
+  const status: TaskRunDetail['status'] =
+    resolution && resolution !== 'completed' && resolution !== 'merged'
+      ? 'cancelled'
+      : 'succeeded';
+  const finishedAt =
+    run.finishedAt ??
+    toTrimmedString(taskRecord.lastRunAt) ??
+    toTrimmedString(taskRecord.updatedAt) ??
+    run.startedAt;
+
+  return {
+    ...run,
+    status,
+    finishedAt,
+    summary:
+      run.summary ??
+      (status === 'succeeded'
+        ? `Task "${task.name || task.id}" completed.`
+        : `Task "${task.name || task.id}" closed.`),
+  };
+};
 
 const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unknown> | null => {
   const todoPath = path.join(sessionPath, 'todo-list.json');
@@ -1625,9 +1654,6 @@ export class TaskService {
       case 'respond_to_user':
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
-          status: 'completed',
-          resolution: 'completed',
-          resolutionNote: 'Completed when the tracked chat responded to the user.',
         });
     }
   }
@@ -1726,7 +1752,11 @@ export class TaskService {
     if (!latestRun) {
       return this.attachSessionTodoSummary(task);
     }
-    const effectiveLatestRun = this.getEffectiveLatestRun(latestRun as TaskRunDetail);
+    // Task run records are the durable source of truth. Do not infer a new
+    // running state by synchronously reopening the associated chat timeline:
+    // task list requests are frequent and a long session can contain dozens of
+    // chunks, which previously blocked the Electron main event loop.
+    const effectiveLatestRun = getTaskAwareLatestRun(task, latestRun as TaskRunDetail);
     const latestRunRecord = effectiveLatestRun as Record<string, unknown>;
     const latestRunSessionId = getLatestRunSessionId(effectiveLatestRun);
     const latestRunFinalResponse = didTaskRunReceiveFinalResponse(effectiveLatestRun);
@@ -1765,17 +1795,9 @@ export class TaskService {
     if (!latestRun) {
       return this.attachSessionTodoSummary(task);
     }
-    // The fast list path must remain bounded. Only succeeded runs need a bounded timeline check:
-    // a later user/assistant turn means the native session resumed and the old success record is
-    // no longer the current state. Other statuses can use the durable run directly.
-    const durableLatestRun = latestRun as TaskRunDetail;
-    const hasRunSessionState = this.getTaskRunSessionIds(durableLatestRun).some(
-      sessionId => this.getCandidateSessionPaths(sessionId).length > 0
-    );
-    const effectiveLatestRun =
-      durableLatestRun.status === 'succeeded' && hasRunSessionState
-        ? this.getEffectiveLatestRun(durableLatestRun)
-        : durableLatestRun;
+    // Keep the fast list path filesystem-independent. A run changes state only
+    // when its native durable record changes; chat activity is not task state.
+    const effectiveLatestRun = getTaskAwareLatestRun(task, latestRun as TaskRunDetail);
     const latestRunSessionId = getLatestRunSessionId(effectiveLatestRun);
     const latestRunFinalResponse = didTaskRunReceiveFinalResponse(effectiveLatestRun);
     const latestRunText = getTaskRunResultText(effectiveLatestRun);
@@ -1857,167 +1879,6 @@ export class TaskService {
       ...task,
       todoSummary,
     } as Task;
-  }
-
-  private getTaskRunSessionIds(run: TaskRunDetail): string[] {
-    const runRecord = run as Record<string, unknown>;
-    const actionSnapshot = asRecord(run.actionSnapshot);
-    const workflowContext = asRecord(actionSnapshot?.workflowContext);
-    return dedupeSessionIds([
-      run.id,
-      toTrimmedString(runRecord.chatSessionId) ?? undefined,
-      toTrimmedString(runRecord.sessionId) ?? undefined,
-      toTrimmedString(workflowContext?.sessionId) ?? undefined,
-      getLatestRunSessionId(run),
-    ]);
-  }
-
-  private getCandidateSessionPaths(sessionId: string): string[] {
-    const normalizedSessionId = toTrimmedString(sessionId);
-    if (!normalizedSessionId) {
-      return [];
-    }
-
-    const paths: string[] = [];
-    const addPath = (candidate: string): void => {
-      if (!paths.includes(candidate)) {
-        paths.push(candidate);
-      }
-    };
-
-    addPath(
-      getCanonicalSessionPath(this.storageManager, normalizedSessionId, {
-        ensureParent: false,
-      })
-    );
-
-    const resolvedPath = resolveSessionPath(this.storageManager, {
-      sessionId: normalizedSessionId,
-    });
-    addPath(resolvedPath);
-
-    try {
-      const agentsPath = this.storageManager.getFullFilePath(['agents'], {
-        ensureParent: false,
-      });
-      for (const agentEntry of fs.readdirSync(agentsPath, { withFileTypes: true })) {
-        if (!agentEntry.isDirectory() || agentEntry.name.startsWith('.')) {
-          continue;
-        }
-        addPath(
-          this.storageManager.getFullFilePath([
-            'agents',
-            agentEntry.name,
-            'sessions',
-            normalizedSessionId,
-          ])
-        );
-      }
-    } catch {
-      // Agent-scoped sessions are legacy/best-effort; canonical path remains authoritative.
-    }
-
-    return paths.filter(candidatePath => fs.existsSync(candidatePath));
-  }
-
-  private hasSessionTimelineActivity(sessionId: string): boolean {
-    const normalizedSessionId = toTrimmedString(sessionId);
-    if (!normalizedSessionId) {
-      return false;
-    }
-    for (const sessionPath of this.getCandidateSessionPaths(normalizedSessionId)) {
-      const timelineDir = path.join(sessionPath, 'timeline');
-      try {
-        const hasActivity = fs
-          .readdirSync(timelineDir)
-          .filter(fileName => fileName.endsWith('.jsonl'))
-          .some(fileName => {
-            try {
-              return fs.statSync(path.join(timelineDir, fileName)).size > 0;
-            } catch {
-              return false;
-            }
-          });
-        if (hasActivity) {
-          return true;
-        }
-      } catch {
-        // Keep scanning other candidate session roots.
-      }
-    }
-    return false;
-  }
-
-  private didSucceededRunSessionResume(run: TaskRunDetail): boolean {
-    if (run.status !== 'succeeded' || !run.finishedAt) {
-      return false;
-    }
-    const finishedAtMs = Date.parse(run.finishedAt);
-    if (!Number.isFinite(finishedAtMs)) {
-      return false;
-    }
-    return this.getTaskRunSessionIds(run).some(sessionId =>
-      this.getCandidateSessionPaths(sessionId).some(sessionPath => {
-        try {
-          const recentEntries = readRecentSessionTimelineEntries(sessionPath, {
-            limit: 80,
-            newestFirst: true,
-          });
-          if (
-            recentEntries.some(entry => {
-              const timestamp = Date.parse(entry.timestamp ?? '');
-              return (
-                (entry.role === 'user' || entry.role === 'assistant') &&
-                Number.isFinite(timestamp) &&
-                timestamp > finishedAtMs
-              );
-            })
-          ) {
-            return true;
-          }
-          const timelineDir = path.join(sessionPath, 'timeline');
-          const chunkNames = fs
-            .readdirSync(timelineDir)
-            .filter(fileName => fileName.endsWith('.jsonl'))
-            .sort()
-            .slice(-4);
-          return chunkNames.some(fileName => {
-            const lines = fs
-              .readFileSync(path.join(timelineDir, fileName), 'utf8')
-              .split(/\r?\n/)
-              .filter(Boolean)
-              .slice(-80);
-            return lines.some(line => {
-              try {
-                const entry = JSON.parse(line) as Record<string, unknown>;
-                const timestamp = Date.parse(toTrimmedString(entry.timestamp) ?? '');
-                return (
-                  (entry.role === 'user' || entry.role === 'assistant') &&
-                  Number.isFinite(timestamp) &&
-                  timestamp > finishedAtMs
-                );
-              } catch {
-                return false;
-              }
-            });
-          });
-        } catch {
-          return false;
-        }
-      })
-    );
-  }
-
-  private getEffectiveLatestRun(run: TaskRunDetail): TaskRunDetail {
-    if (!this.didSucceededRunSessionResume(run)) {
-      return run;
-    }
-    return {
-      ...run,
-      status: 'running',
-      finishedAt: undefined,
-      summary: 'Task session resumed after the previously completed run.',
-    };
   }
 
   private sortTasks(tasks: Task[]): Task[] {
@@ -2541,6 +2402,10 @@ export class TaskService {
         startDate: isoDate,
         timeOfDay: '09:00',
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        // Tasks created after the nominal default time must still execute once.
+        // Without this flag, a task created after 09:00 remains active forever
+        // with no run, progress, or completion/todo notification.
+        runOnNextAvailability: true,
       },
     ];
   }

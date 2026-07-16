@@ -264,8 +264,6 @@ const resolveTaskRunLaunchContext = async (
   return {};
 };
 
-const remoteTaskRefreshInFlight = new Set<string>();
-
 export function useTasks(options?: {
   enabled?: boolean;
   live?: boolean;
@@ -422,36 +420,9 @@ export function useTasks(options?: {
         return tasks;
       };
 
-      const canReturnRemoteSnapshot =
-        (remoteWorkspaceContext || requestDeviceId || workspaceId) &&
-        remoteTasksPersisted !== null &&
-        remoteTasksPersisted.tasks.length > 0;
-      if (canReturnRemoteSnapshot) {
-        const refreshKey = [workspaceId || '', agentId || '', requestDeviceId || ''].join(':');
-        if (!remoteTaskRefreshInFlight.has(refreshKey)) {
-          remoteTaskRefreshInFlight.add(refreshKey);
-          void loadFreshTasks()
-            .then(tasks => {
-              queryClient.setQueryData<Task[]>(taskListQueryKey, tasks);
-            })
-            .catch(error => {
-              if (shouldLogTaskTiming) {
-                console.info('[desktop useTasks] background refresh failed', {
-                  requestId,
-                  workspaceId,
-                  agentId,
-                  deviceId: requestDeviceId,
-                  error: error instanceof Error ? error.message : String(error),
-                });
-              }
-            })
-            .finally(() => {
-              remoteTaskRefreshInFlight.delete(refreshKey);
-            });
-        }
-        return remoteTasksPersisted.tasks;
-      }
-
+      // `initialData` below owns the last-known snapshot. Returning that same mount-time
+      // snapshot from every live refetch races the fresh request and makes the task board
+      // oscillate between stale and current rows on each poll.
       return await loadFreshTasks();
     },
     enabled: isVisible && remoteWorkspaceAuthReady && (options?.enabled ?? true),

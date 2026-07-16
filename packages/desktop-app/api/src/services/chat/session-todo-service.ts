@@ -303,6 +303,7 @@ export class SessionTodoService {
     sessionId: string,
     itemId: string,
     proof: SessionTodoProof,
+    completionSummary: string,
     notes?: string
   ): Promise<SessionTodoItem | null> {
     const todoPath = this.getTodoPath(agentId, sessionId);
@@ -316,6 +317,7 @@ export class SessionTodoService {
     item.updatedAt = now;
     item.completedAt = now;
     item.proof = proof;
+    item.completionSummary = completionSummary.trim();
     if (notes) {
       item.metadata = { ...item.metadata, notes };
     }

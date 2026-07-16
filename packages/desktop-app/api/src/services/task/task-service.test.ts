@@ -246,6 +246,32 @@ describe('TaskService email trigger runtime state', () => {
     expect(maxActive).toBe(8);
   });
 
+  it('does not project a completed task as running from a stale durable run', async () => {
+    const runningRun = {
+      id: 'stale-completed-run',
+      taskId: 'completed-task',
+      status: 'running',
+      startedAt: '2026-07-16T16:27:03.324Z',
+      summary: 'Task is still running.',
+      logs: [],
+    };
+    jest
+      .spyOn(taskService as any, 'listTaskRunsForCanonicalTaskId')
+      .mockResolvedValue([runningRun]);
+
+    const projected = await (taskService as any).attachFastRunState({
+      id: 'completed-task',
+      name: 'Completed task',
+      status: 'completed',
+      resolution: 'completed',
+      lastRunAt: '2026-07-16T16:34:05.501Z',
+    });
+
+    expect(projected.latestRunStatus).toBe('succeeded');
+    expect(projected.latestRunFinishedAt).toBe('2026-07-16T16:34:05.501Z');
+    expect(runningRun.status).toBe('running');
+  });
+
   it('allocates workspace task tickets atomically from the configured workspace prefix', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-workspaces-'));
     writeBundledWorkspace(bundleRoot, {
@@ -362,9 +388,17 @@ describe('TaskService email trigger runtime state', () => {
     } as any);
 
     expect(task.status).toBe('active');
+    expect(task.trigger).toEqual([
+      expect.objectContaining({
+        type: 'time',
+        frequency: 'once',
+        runOnNextAvailability: true,
+      }),
+    ]);
 
     const persisted = await taskService.getTask(task.id);
     expect(persisted?.status).toBe('active');
+    expect((persisted?.trigger?.[0] as any)?.runOnNextAvailability).toBe(true);
   });
 
   it('normalizes and persists the task notification recipient', async () => {
@@ -580,6 +614,36 @@ describe('TaskService email trigger runtime state', () => {
     expect((reopened as any)?.resolutionNote).toBeUndefined();
   });
 
+  it('records a chat response without treating the reply itself as task completion', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Fix tracked chat completion semantics',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'tracked-chat-response-session',
+      agentId: 'root-agent',
+      workspaceId: 'ws_aglit',
+      title: 'Fix tracked chat completion semantics',
+    });
+
+    const updated = await taskService.applyChatSessionTaskLifecycleEvent(
+      'tracked-chat-response-session',
+      'respond_to_user',
+      'USB authorization is still required.'
+    );
+
+    expect(updated).toEqual(
+      expect.objectContaining({
+        status: 'active',
+        description: 'USB authorization is still required.',
+      })
+    );
+    expect((updated as any)?.resolution).toBeUndefined();
+    expect((updated as any)?.resolutionNote).toBeUndefined();
+  });
+
   it('reissues stale default tickets when a chat task is repaired into a workspace scope', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-repair-workspaces-'));
     writeBundledWorkspace(bundleRoot, {
@@ -669,7 +733,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(repairedTask.previousTicketIds).toEqual(['send+message_2']);
   });
 
-  it('surfaces chat-backed delegated tasks as active even before a durable run is recorded', async () => {
+  it('does not promote a draft task from chat timeline activity during list reads', async () => {
     const timelineDir = path.join(tempRoot, 'sessions', 'delegated-chat-session', 'timeline');
     fs.mkdirSync(timelineDir, { recursive: true });
     fs.writeFileSync(
@@ -701,12 +765,12 @@ describe('TaskService email trigger runtime state', () => {
     const normalized = tasks.find(candidate => candidate.id === task.id) as any;
     const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
 
-    expect(normalized.status).toBe('active');
+    expect(normalized.status).toBe('draft');
     expect(normalized.chatSessionId).toBe('delegated-chat-session');
-    expect(persisted.status).toBe('active');
+    expect(persisted.status).toBe('draft');
   });
 
-  it('keeps queued delegated chat launch runs active while the agent-scoped session has activity', async () => {
+  it('keeps durable succeeded run state despite newer agent-scoped session activity', async () => {
     const sessionId = 'agle-queued-launch-session';
     const timelineDir = path.join(
       tempRoot,
@@ -797,13 +861,13 @@ describe('TaskService email trigger runtime state', () => {
     const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
 
     expect(normalized.status).toBe('active');
-    expect(normalized.latestRunStatus).toBe('running');
+    expect(normalized.latestRunStatus).toBe('succeeded');
     expect(normalized.latestRunChatSessionId).toBe(sessionId);
     expect(normalized.recentPreviewLatestKind).toBeUndefined();
     expect(persisted.status).toBe('active');
   });
 
-  it('completes queued delegated chat launch runs after durable agent-scoped handoff evidence', async () => {
+  it('does not complete a task from agent-scoped handoff evidence during list reads', async () => {
     const sessionId = 'agle-queued-launch-complete-session';
     const timelineDir = path.join(
       tempRoot,
@@ -898,11 +962,11 @@ describe('TaskService email trigger runtime state', () => {
     const normalized = tasks.find(candidate => candidate.id === task.id) as any;
     const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
 
-    expect(normalized.status).toBe('completed');
+    expect(normalized.status).toBe('active');
     expect(normalized.latestRunStatus).toBe('succeeded');
     expect(normalized.latestRunChatSessionId).toBe(sessionId);
     expect(normalized.recentPreviewLatestKind).toBeUndefined();
-    expect(persisted.status).toBe('completed');
+    expect(persisted.status).toBe('active');
   });
 
   it('does not promote empty chat-backed draft tasks as active progress', async () => {
@@ -1016,11 +1080,6 @@ describe('TaskService email trigger runtime state', () => {
       'utf8'
     );
     const resolveCanonicalTaskId = jest.spyOn(taskService as any, 'resolveCanonicalTaskId');
-    const getEffectiveLatestRun = jest.spyOn(taskService as any, 'getEffectiveLatestRun');
-    const normalizeAndBackfillTaskLifecycle = jest.spyOn(
-      taskService as any,
-      'normalizeAndBackfillTaskLifecycle'
-    );
     const storageList = jest.spyOn(storageManager, 'list');
 
     const tasks = await taskService.listTasks({
@@ -1032,8 +1091,6 @@ describe('TaskService email trigger runtime state', () => {
     expect(hydrated.latestRunStatus).toBe('succeeded');
     expect(hydrated.lastRunAt).toBe('2026-06-24T00:15:21.344Z');
     expect(resolveCanonicalTaskId).not.toHaveBeenCalled();
-    expect(getEffectiveLatestRun).not.toHaveBeenCalled();
-    expect(normalizeAndBackfillTaskLifecycle).not.toHaveBeenCalled();
     expect(storageList).not.toHaveBeenCalledWith(`task-runs/${task.id}`, 'run:');
   });
 
@@ -1079,7 +1136,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(storageList).not.toHaveBeenCalledWith(`task-runs/${task.id}`, 'run:');
   });
 
-  it('backfills completed task rows with failed latest runs back to active', async () => {
+  it('preserves explicit completion while attaching a failed durable run', async () => {
     const task = await taskService.createTask({
       name: 'Failed latest run normalization',
       status: 'active',
@@ -1125,9 +1182,9 @@ describe('TaskService email trigger runtime state', () => {
     const normalized = tasks.find(candidate => candidate.id === task.id) as any;
     const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
 
-    expect(normalized.status).toBe('active');
+    expect(normalized.status).toBe('completed');
     expect(normalized.latestRunStatus).toBe('failed');
-    expect(persisted.status).toBe('active');
+    expect(persisted.status).toBe('completed');
   });
 
   it('does not complete a succeeded chat task run without user handoff or resolved todos', async () => {
@@ -1178,7 +1235,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(normalized.latestRunStatus).toBe('succeeded');
   });
 
-  it('reopens a succeeded run when its session receives newer activity', async () => {
+  it('keeps durable succeeded state when its chat session receives newer activity', async () => {
     const task = await taskService.createTask({
       name: 'Resume completed session',
       status: 'active',
@@ -1223,12 +1280,12 @@ describe('TaskService email trigger runtime state', () => {
     const normalized = tasks.find(candidate => candidate.id === task.id) as any;
 
     expect(normalized.status).toBe('active');
-    expect(normalized.latestRunStatus).toBe('running');
-    expect(normalized.latestRunFinishedAt).toBeUndefined();
-    expect(normalized.latestRunSummary).toContain('resumed');
+    expect(normalized.latestRunStatus).toBe('succeeded');
+    expect(normalized.latestRunFinishedAt).toBe(finishedAt);
+    expect(normalized.latestRunSummary).toBe('Executed 1 workflow node successfully.');
   });
 
-  it('completes a succeeded chat task run with structured final-message metadata', async () => {
+  it('does not complete a task from structured final-message metadata during list reads', async () => {
     const task = await taskService.createTask({
       name: 'Succeeded with structured final message',
       status: 'active',
@@ -1285,8 +1342,8 @@ describe('TaskService email trigger runtime state', () => {
     const normalized = tasks.find(candidate => candidate.id === task.id) as any;
     const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
 
-    expect(normalized.status).toBe('completed');
-    expect(persisted.status).toBe('completed');
+    expect(normalized.status).toBe('active');
+    expect(persisted.status).toBe('active');
   });
 
   it('keeps blocked final-message chat task runs active', async () => {
@@ -1414,7 +1471,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(normalized.latestRunStatus).toBe('succeeded');
   });
 
-  it('completes a succeeded chat task run after durable respond_to_user evidence', async () => {
+  it('does not complete a task from durable respond_to_user evidence during list reads', async () => {
     const task = await taskService.createTask({
       name: 'Succeeded with handoff',
       status: 'active',
@@ -1468,11 +1525,11 @@ describe('TaskService email trigger runtime state', () => {
     const normalized = tasks.find(candidate => candidate.id === task.id) as any;
     const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
 
-    expect(normalized.status).toBe('completed');
-    expect(persisted.status).toBe('completed');
+    expect(normalized.status).toBe('active');
+    expect(persisted.status).toBe('active');
   });
 
-  it('backfills completed task rows with durable handoff but unresolved todos back to active', async () => {
+  it('does not rewrite explicit task status from todo or handoff evidence during list reads', async () => {
     const task = await taskService.createTask({
       name: 'Succeeded with unfinished todos',
       status: 'active',
@@ -1542,8 +1599,8 @@ describe('TaskService email trigger runtime state', () => {
     const normalized = tasks.find(candidate => candidate.id === task.id) as any;
     const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
 
-    expect(normalized.status).toBe('active');
-    expect(persisted.status).toBe('active');
+    expect(normalized.status).toBe('completed');
+    expect(persisted.status).toBe('completed');
   });
 
   it('migrates legacy processed email ids into the stable default router runtime key', async () => {

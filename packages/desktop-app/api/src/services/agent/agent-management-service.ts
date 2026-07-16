@@ -71,7 +71,11 @@ import {
   resolveNotificationSessionScope,
   type NotificationSessionScope,
 } from '../remote/notification-session-scope';
-import { getManagedResourcesSnapshot, isManagedAgentId } from '../workspace/workspace-service';
+import {
+  getManagedResourcesSnapshot,
+  getManagedWorkspaceAgent,
+  isManagedAgentId,
+} from '../workspace/workspace-service';
 import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import type {
   PersistedStreamSnapshot,
@@ -1321,12 +1325,17 @@ export class AgentManagementService {
     taskId?: string;
     taskName?: string;
     taskTicketId?: string;
+    assignedAgentId?: string;
     isRecurring?: boolean;
   }> {
     try {
       const task = await container.resolve(TaskService).resolveTaskBySessionId(sessionId);
       if (!task) return {};
       const taskRecord = task as typeof task & { ticketId?: string };
+      const assignedAgentId =
+        typeof task.sequence?.tool?.config?.agentId === 'string'
+          ? task.sequence.tool.config.agentId.trim() || undefined
+          : undefined;
       const isRecurring = Array.isArray(task.trigger)
         ? task.trigger.some(trigger => {
             const record = trigger as unknown as { type?: string; frequency?: string };
@@ -1340,6 +1349,7 @@ export class AgentManagementService {
           typeof taskRecord.ticketId === 'string'
             ? taskRecord.ticketId.trim() || undefined
             : undefined,
+        assignedAgentId,
         isRecurring,
       };
     } catch (error) {
@@ -3068,7 +3078,28 @@ export class AgentManagementService {
         skipProviderHydration: options?.skipProviderHydration,
       });
     }
+
     return null;
+  }
+
+  async getManagedAgentForWorkspace(
+    workspaceId: string,
+    agentId: string,
+    options?: { skipProviderHydration?: boolean }
+  ): Promise<AgentConfig | null> {
+    const managed = await getManagedWorkspaceAgent(this.storageManager, workspaceId, agentId);
+    if (!managed) {
+      return null;
+    }
+    const inherited = await this.resolveAgentInheritance(managed);
+    const hydrated = await this.applyReasonRequirementToSystemPrompt(
+      await this.hydrateRootAgentTools(inherited, {
+        skipProviderHydration: options?.skipProviderHydration,
+      })
+    );
+    const result = this.ensureAlwaysEnabledTools(hydrated);
+    resolvedAgentCache.set(agentId, { config: result, cachedAt: Date.now() });
+    return result;
   }
 
   registerEphemeralAgent(agentConfig: AgentConfig, options?: { ttlMs?: number }): AgentConfig {
@@ -4416,6 +4447,30 @@ export class AgentManagementService {
           : await this.getAgent(agentId);
       }
 
+      if (!agentConfig && requestSessionId) {
+        const sessionPath = resolveSessionPath(this.storageManager, {
+          sessionId: requestSessionId,
+        });
+        const sessionConfig = readSessionConfig(sessionPath);
+        const workspaceId =
+          typeof sessionConfig?.workspaceId === 'string' ? sessionConfig.workspaceId.trim() : '';
+        if (workspaceId) {
+          const managedAgent = await getManagedWorkspaceAgent(
+            this.storageManager,
+            workspaceId,
+            agentId
+          );
+          if (managedAgent) {
+            const inherited = await this.resolveAgentInheritance(managedAgent);
+            agentConfig = this.ensureAlwaysEnabledTools(
+              await this.applyReasonRequirementToSystemPrompt(
+                await this.hydrateRootAgentTools(inherited)
+              )
+            );
+          }
+        }
+      }
+
       if (!agentConfig) {
         const versionInfo = requestedVersion ? ` version ${requestedVersion}` : '';
         const errorResponse = {
@@ -5480,6 +5535,7 @@ export class AgentManagementService {
               pendingEntry.id,
               toolDisplayName,
               normalizedToolReason ?? undefined,
+              approvalRequest,
               toolPresentation.actionLabel,
               pendingToolAppIcon,
               this.formatApprovalNotificationToolArgs(resolvedToolId, args),
@@ -9691,8 +9747,10 @@ export class AgentManagementService {
     }
 
     try {
+      const taskContext = await this.resolveNotificationTaskContext(sessionId);
+      const notificationAgentId = taskContext.assignedAgentId || agentId;
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
-        agentId,
+        notificationAgentId,
         sessionId
       );
       if (notificationRecipientEmails.length === 0) {
@@ -9702,6 +9760,17 @@ export class AgentManagementService {
         return;
       }
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
+      if (taskContext.taskId) {
+        // A task completion notification is the persisted respond_to_user handoff itself.
+        // Never manufacture one from task metadata: the final response and its validated
+        // proof image are the user-facing outcome.
+        if (!finalMessage.trim() || !imageUrl?.trim()) {
+          console.warn(
+            `⚠️ [AgentManagementService] Skipping task completion notification without respond_to_user message/proof: ${sessionId}`
+          );
+          return;
+        }
+      }
       const results = await this.pushNotificationService.sendSessionCompletedNotification(
         accessToken,
         agentId,
@@ -9709,9 +9778,11 @@ export class AgentManagementService {
         {
           agentName,
           finalMessage,
-          ...taskContext,
           imageUrl,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
+          taskName: taskContext.taskName,
+          taskTicketId: taskContext.taskTicketId,
+          isRecurring: taskContext.isRecurring,
           ...this.resolveNotificationSessionScope(agentId, sessionId),
         }
       );
@@ -9772,6 +9843,7 @@ export class AgentManagementService {
     agentName: string,
     sessionId: string,
     todoContent: string,
+    completionSummary: string,
     proofLabel?: string,
     imageUrl?: string
   ): Promise<void> {
@@ -9803,20 +9875,24 @@ export class AgentManagementService {
         );
         return;
       }
-      const taskContext = await this.resolveNotificationTaskContext(sessionId);
+      const notificationAgent =
+        notificationAgentId === agentId
+          ? null
+          : await this.getAgent(notificationAgentId).catch(() => null);
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
-        agentId,
+        notificationAgentId,
         sessionId,
         {
-          agentName,
+          agentName: notificationAgent?.name || agentName,
           todoContent,
+          completionSummary,
           proofLabel,
           imageUrl,
           taskTicketId: taskContext.taskTicketId,
           taskName: taskContext.taskName,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
-          ...this.resolveNotificationSessionScope(agentId, sessionId),
+          ...this.resolveNotificationSessionScope(notificationAgentId, sessionId),
         }
       );
 
@@ -10010,6 +10086,7 @@ export class AgentManagementService {
     toolExecutionId: string,
     toolName: string,
     toolReason?: string,
+    approvalRequest?: string,
     actionLabel?: string | null,
     appIcon?: string | null,
     toolArgs?: string,
@@ -10037,6 +10114,7 @@ export class AgentManagementService {
           agentName,
           toolName,
           toolReason,
+          approvalRequest,
           actionLabel,
           appIcon,
           toolArgs,

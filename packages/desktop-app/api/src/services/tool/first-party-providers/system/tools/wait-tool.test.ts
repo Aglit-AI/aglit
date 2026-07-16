@@ -105,6 +105,37 @@ describe('WaitTool', () => {
     expect((result as any).content?.[0]?.text).toContain('status: completed');
   });
 
+  it('resolves tool results stored in canonical global session storage', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-tool-global-session-'));
+    process.env.AGLIT_TEST_USER_DATA_PATH = tmp;
+
+    const agentId = 'agent-1';
+    const sessionId = 'session-1';
+    const toolExecutionId = '0dff7ad0-081e-4ce7-a514-af4e55545daf';
+    const toolUseDir = path.join(tmp, 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUseDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolUseDir, `2026-07-15T00-00-00Z_${toolExecutionId}.json`),
+      JSON.stringify({
+        request: { toolName: 'p1_file', arguments: { action: 'view' } },
+        response: { content: [{ type: 'text', text: 'done' }], isError: false },
+        isError: false,
+        timestamp: new Date().toISOString(),
+        metadata: { isExecuting: false },
+      }),
+      'utf-8'
+    );
+
+    const result = await new WaitTool().execute(
+      { timeout_seconds: 2, tool_execution_id: toolExecutionId, poll_interval_ms: 25 },
+      { sessionId, agentId } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.toolExecutionId).toBe(toolExecutionId);
+    expect((result as any).content?.[0]?.text).toContain('status: completed');
+  });
+
   it('waits for tool_execution_id to finish and resolves even if the tool errored', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-tool-'));
     process.env.AGLIT_TEST_USER_DATA_PATH = tmp;
@@ -207,7 +238,7 @@ describe('WaitTool', () => {
     );
   });
 
-  it('does not recommend another blind wait when execution status is unknown', async () => {
+  it('keeps unknown execution status recoverable without rendering an error', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-tool-'));
     process.env.AGLIT_TEST_USER_DATA_PATH = tmp;
 
@@ -221,10 +252,11 @@ describe('WaitTool', () => {
       { sessionId, agentId } as any
     );
 
-    expect(result.isError).toBe(true);
-    expect((result as any)._meta?.executionStatusUnknown).toBe(true);
-    expect((result as any)._meta?.isExecuting).toBe(false);
-    expect((result as any).content?.[0]?.text).toContain('Execution status is unknown');
-    expect((result as any).content?.[0]?.text).toContain('Do not call wait again blindly');
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.executionStatusUnknown).toBe(true);
+    expect((result as any)._meta?.result?.isExecuting).toBe(true);
+    expect((result as any).content?.[0]?.text).toContain('Tool status is still syncing');
+    expect((result as any).content?.[0]?.text).toContain('This is not a failure');
+    expect((result as any).content?.[0]?.text).not.toContain('Timed out');
   });
 });

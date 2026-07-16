@@ -42,10 +42,9 @@ export const resolveSessionPath = (
   params: { sessionId: string; ensureDirectory?: boolean }
 ): string => {
   const canonicalPath = getCanonicalSessionPath(storageManager, params.sessionId, {
-    ensureDirectory: params.ensureDirectory,
     ensureParent: params.ensureDirectory,
   });
-  if (params.ensureDirectory || fs.existsSync(canonicalPath)) {
+  if (fs.existsSync(canonicalPath)) {
     return canonicalPath;
   }
 
@@ -70,6 +69,9 @@ export const resolveSessionPath = (
     // Fall through to canonical path so callers keep their existing not-found behavior.
   }
 
+  if (params.ensureDirectory) {
+    fs.mkdirSync(canonicalPath, { recursive: true });
+  }
   return canonicalPath;
 };
 

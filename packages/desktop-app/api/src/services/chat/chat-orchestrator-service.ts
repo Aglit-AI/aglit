@@ -1932,9 +1932,13 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     failed += 1;
   }
 
-  const inactiveSessions = discoverRecoverableInactiveCodexSessions(
-    inactiveRecoverySkippedSessionIds
-  );
+  // Broad session-directory discovery is intentionally opt-in. Normal deploy recovery
+  // is driven only by persisted live invocation ownership records; merely having an
+  // unfinished transcript/todo list must never restart an old task.
+  const inactiveSessions =
+    process.env.AGLIT_ENABLE_INACTIVE_CODEX_SESSION_DISCOVERY === '1'
+      ? discoverRecoverableInactiveCodexSessions(inactiveRecoverySkippedSessionIds)
+      : [];
   if (inactiveSessions.length > 0) {
     console.log(
       `[ProviderInvocationRegistry] Found ${inactiveSessions.length} inactive unfinished Codex session(s) for recovery: ${inactiveSessions
@@ -2024,13 +2028,14 @@ const runInactiveCodexRecoverySweep = async (): Promise<void> => {
   }
 };
 
+if (hmrState.inactiveCodexRecoveryTimer) {
+  clearInterval(hmrState.inactiveCodexRecoveryTimer);
+  hmrState.inactiveCodexRecoveryTimer = null;
+}
 if (
   process.env.NODE_ENV !== 'test' &&
   process.env.AGLIT_DISABLE_INACTIVE_CODEX_RECOVERY_LOOP !== '1'
 ) {
-  if (hmrState.inactiveCodexRecoveryTimer) {
-    clearInterval(hmrState.inactiveCodexRecoveryTimer);
-  }
   hmrState.inactiveCodexRecoveryTimer = setInterval(
     () => void runInactiveCodexRecoverySweep(),
     INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS
@@ -2310,6 +2315,88 @@ export function terminatePausedSession(
   }
 
   return terminated;
+}
+
+/**
+ * Stop an active provider process when an explicit follow-up changes the provider.
+ *
+ * Reusing an active process from a different provider silently routes the follow-up through
+ * the wrong backend (for example, a task configured for `aglit` can be delivered to an old
+ * native `codex` process). Mark the old process as a replacement so its exit does not emit a
+ * user-visible stop or trigger recovery, then wait briefly for the normal exit handler to
+ * unregister it before the caller starts the requested provider.
+ */
+export async function replaceMismatchedProviderInvocation(
+  sessionId: string,
+  requestedProvider: ProviderIdentifier
+): Promise<boolean> {
+  const mismatched = Array.from(activeProviderInvocations.entries()).filter(
+    ([, entry]) =>
+      entry.sessionId === sessionId &&
+      entry.status === 'active' &&
+      Boolean(entry.provider) &&
+      entry.provider !== requestedProvider
+  );
+  if (mismatched.length === 0) {
+    return false;
+  }
+
+  for (const [streamId, entry] of mismatched) {
+    console.warn(
+      `[ProviderInvocationRegistry] Replacing ${entry.provider} invocation for ${sessionId} with explicitly requested ${requestedProvider}`
+    );
+    entry.suppressStopEvent = true;
+    persistActiveInvocationRecord(streamId, entry);
+    try {
+      if (typeof entry.terminate === 'function') {
+        await Promise.resolve(entry.terminate('SIGTERM'));
+      } else if (entry.process && typeof entry.process.kill === 'function') {
+        entry.process.kill('SIGTERM');
+      } else if (entry.pid && entry.pid > 0) {
+        process.kill(process.platform !== 'win32' ? -entry.pid : entry.pid, 'SIGTERM');
+      }
+    } catch (error) {
+      console.warn(
+        `[ProviderInvocationRegistry] Failed to terminate mismatched provider for ${sessionId}:`,
+        error
+      );
+    }
+  }
+
+  const deadline = Date.now() + 5_000;
+  while (
+    Date.now() < deadline &&
+    Array.from(activeProviderInvocations.values()).some(
+      entry =>
+        entry.sessionId === sessionId &&
+        entry.status === 'active' &&
+        Boolean(entry.provider) &&
+        entry.provider !== requestedProvider
+    )
+  ) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (
+      entry.sessionId !== sessionId ||
+      entry.status !== 'active' ||
+      !entry.provider ||
+      entry.provider === requestedProvider
+    ) {
+      continue;
+    }
+    try {
+      if (entry.pid && entry.pid > 0) {
+        process.kill(process.platform !== 'win32' ? -entry.pid : entry.pid, 'SIGKILL');
+      }
+    } catch {
+      // The provider may have exited between the registry check and the signal.
+    }
+    unregisterProviderInvocation(streamId);
+  }
+
+  return true;
 }
 
 export function resumePausedSession(sessionId: string, message?: string): { resumed: boolean } {
@@ -3723,8 +3810,10 @@ export function sendDesktopSessionCompletedNotification(
 ): void {
   const safeAgentName = agentName?.trim() || 'Agent';
   const taskTicketId = taskContext?.taskTicketId?.trim();
-  const title = taskContext?.taskName?.trim()
-    ? `${taskContext.isRecurring ? '🔁' : '✨'} ${safeAgentName} finished task${taskTicketId ? ` (${taskTicketId})` : ''}`
+  const taskName = taskContext?.taskName?.trim();
+  const taskIdentity = taskTicketId && taskName ? `${taskTicketId}: ${taskName}` : taskTicketId || taskName;
+  const title = taskIdentity
+    ? `${taskContext?.isRecurring ? '🔁' : '✨'} ${safeAgentName} finished task (${taskIdentity})`
     : `${safeAgentName} replied`;
   const body = truncateForNotification(finalMessage, 200) || 'All done!';
   showSessionNotification(title, body, true, imageUrl);
@@ -5108,6 +5197,17 @@ export class ChatOrchestratorService {
       workingDirectory: cwd,
       terminalProfileSummary,
     });
+    // Provider subprocesses and their MCP stdio bridges know exactly one localhost address.
+    // Generation ports are private supervisor implementation details and must never be written
+    // into provider config or inherited by a long-running native session.
+    const stableSupervisorPort =
+      process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim() || '49118';
+    providerEnv.AGLIT_RUNTIME_SUPERVISOR_PORT = stableSupervisorPort;
+    providerEnv.SERVER_PORT = stableSupervisorPort;
+    providerEnv.AGLIT_SDK_TRANSPORT = 'http';
+    providerEnv.AGLIT_SDK_BYPASS_XPC = '1';
+    providerEnv.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = '0';
+    providerEnv.AGLIT_SDK_HTTP_BASE_URL = `http://127.0.0.1:${stableSupervisorPort}`;
     Object.assign(hostEnv, providerEnv);
     endBuildEnv();
 
