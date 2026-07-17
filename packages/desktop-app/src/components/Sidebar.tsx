@@ -71,6 +71,7 @@ import { stripPastedTags } from './chat/PastedContentInput';
 import { SettingsDialog } from './settings/SettingsDialog';
 import { SettingsLoginDialog } from './settings/SettingsLoginDialog';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
+import { resolveRemoteSidebarDeviceId } from './sidebar/remoteSidebarRouting';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -154,7 +155,10 @@ export const Sidebar = memo(function Sidebar({
   const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
     state => state.remoteHeaderSelectedDeviceId
   );
-  const remoteSidebarDeviceId = remoteHeaderSelectedDeviceId || remoteRouteDeviceId;
+  const remoteSidebarDeviceId = resolveRemoteSidebarDeviceId(
+    remoteRouteDeviceId,
+    remoteHeaderSelectedDeviceId
+  );
   const sidebarRecentAgentId = remoteScoped
     ? remoteResolvedAgentId || remoteRouteAgentId || null
     : null;
