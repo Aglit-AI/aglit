@@ -16,8 +16,8 @@ interface WaitToolOutput {
 }
 
 /** Response preview for p1_system_wait - shows how long the agent waited */
-export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const typedResult = extractTypedOutput<WaitToolOutput>(undefined, _meta);
+export const WaitResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
+  const typedResult = extractTypedOutput<WaitToolOutput>(result, _meta);
   const actualSeconds =
     typeof typedResult?.actualSeconds === 'number'
       ? typedResult.actualSeconds
@@ -38,11 +38,11 @@ export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
     ? 'Wait did not complete'
     : stillWaiting
       ? 'Still waiting'
-    : success
-      ? `Waited ${actualSeconds.toFixed(1)}s`
-      : requestedSeconds !== null
-        ? `Waiting ${requestedSeconds.toFixed(1)}s`
-        : 'Waiting';
+      : success
+        ? `Waited ${actualSeconds.toFixed(1)}s`
+        : requestedSeconds !== null
+          ? `Waiting ${requestedSeconds.toFixed(1)}s`
+          : 'Waiting';
 
   return (
     <ToolPreviewHeader

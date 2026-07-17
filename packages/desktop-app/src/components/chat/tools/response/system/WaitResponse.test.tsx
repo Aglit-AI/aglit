@@ -26,6 +26,26 @@ describe('WaitResponse', () => {
     expect(markup).toContain('Waited 2.5s');
   });
 
+  it('uses persisted response metadata when execution metadata is unavailable', () => {
+    const markup = renderResponse(
+      <WaitResponse
+        args={{ seconds: 15 }}
+        result={{
+          _meta: {
+            result: {
+              requestedSeconds: 15,
+              effectiveSeconds: 15,
+              actualSeconds: 15.04,
+            },
+          },
+        }}
+      />
+    );
+
+    expect(markup).toContain('Waited 15.0s');
+    expect(markup).not.toContain('Waiting 15.0s');
+  });
+
   it('renders tool-execution wait completion metadata as completed', () => {
     const markup = renderResponse(
       <WaitResponse
@@ -51,9 +71,7 @@ describe('WaitResponse', () => {
   });
 
   it('shows error state when the response failed', async () => {
-    const markup = renderResponse(
-      <WaitResponse args={{ seconds: 4 }} isError={true} />
-    );
+    const markup = renderResponse(<WaitResponse args={{ seconds: 4 }} isError={true} />);
 
     expect(markup).toContain('Wait did not complete');
     expect(markup).not.toContain('Waited');
