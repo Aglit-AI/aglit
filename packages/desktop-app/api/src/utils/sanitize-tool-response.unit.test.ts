@@ -42,6 +42,17 @@ describe('sanitizeToolResponseForStorage credential redaction', () => {
     expect(continueUrl.searchParams.get('scope')).toBe('openid');
   });
 
+  it('redacts query values in scheme-less URL text', () => {
+    const result = sanitizeToolResponseForStorage({
+      title:
+        'accounts.example.test/sessionexpired?client_id=public-client&dsh=S304532333:1784234191088705&service=mail',
+    }) as any;
+
+    expect(result.title).toContain('client_id=public-client');
+    expect(result.title).toContain('dsh=%5BREDACTED%5D');
+    expect(result.title).not.toContain('S304532333:1784234191088705');
+  });
+
   it('redacts credentials in commands, JSON, authorization, and embedded URLs', () => {
     const result = sanitizeToolResponseForStorage({
       output:

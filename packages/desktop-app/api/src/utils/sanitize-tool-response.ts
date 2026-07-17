@@ -72,6 +72,14 @@ const SENSITIVE_URL_QUERY_KEYS = new Set([
 ]);
 
 const URL_CANDIDATE_PATTERN = /\bhttps?:\/\/[^\s<>{}\[\]"']+/gi;
+const SENSITIVE_URL_QUERY_KEY_PATTERN = Array.from(SENSITIVE_URL_QUERY_KEYS)
+  .sort((left, right) => right.length - left.length)
+  .map(key => key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join('|');
+const SENSITIVE_QUERY_VALUE_PATTERN = new RegExp(
+  `([?&](?:${SENSITIVE_URL_QUERY_KEY_PATTERN})=)([^&#\\s]+)`,
+  'gi'
+);
 const SENSITIVE_TEXT_KEY_PATTERN =
   '(?:access[_-]?token|api[_-]?key|client[_-]?secret|credential|id[_-]?token|otp|passcode|passwd|password|private[_-]?key|refresh[_-]?token|secret|token|verification[_-]?code)';
 const SENSITIVE_JSON_KEY_PATTERN = `(?:authorization|${SENSITIVE_TEXT_KEY_PATTERN.slice(3, -1)})`;
@@ -102,6 +110,7 @@ const sanitizeUrl = (rawValue: string): string => {
 const sanitizeSensitiveText = (value: string): string =>
   value
     .replace(URL_CANDIDATE_PATTERN, candidate => sanitizeUrl(candidate))
+    .replace(SENSITIVE_QUERY_VALUE_PATTERN, `$1${encodeURIComponent(REDACTED_VALUE)}`)
     .replace(
       /(Authorization\s*[:=]\s*)(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi,
       `$1$2 ${REDACTED_VALUE}`
@@ -111,10 +120,7 @@ const sanitizeSensitiveText = (value: string): string =>
       new RegExp(`("${SENSITIVE_JSON_KEY_PATTERN}"\\s*:\\s*")[^"]*(")`, 'gi'),
       `$1${REDACTED_VALUE}$2`
     )
-    .replace(
-      /(\bauthorization\b\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
-      `$1${REDACTED_VALUE}`
-    )
+    .replace(/(\bauthorization\b\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, `$1${REDACTED_VALUE}`)
     .replace(
       new RegExp(
         `(\\b${SENSITIVE_TEXT_KEY_PATTERN}\\b\\s*=\\s*)(?:"[^"]*"|'[^']*'|[^\\s,;]+)`,
