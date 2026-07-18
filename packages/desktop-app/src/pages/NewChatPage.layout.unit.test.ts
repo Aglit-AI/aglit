@@ -39,6 +39,10 @@ const readLastRule = (selector: string): string => readBlock(indexCss, selector,
 const narrowLayoutCss = readBlock(indexCss, '@media (max-width: 720px), (max-height: 560px)');
 
 describe('NewChatPage stream and composer layout', () => {
+  it('uses /tasks for the browser-hosted header Tasks link', () => {
+    expect(newChatPageSource).toContain("} else {\n      url.pathname = '/tasks';\n    }");
+  });
+
   it('keeps the employee shell visible while a concrete chat waits for device runtime auth', () => {
     expect(newChatPageSource).toContain('const isConcreteChatRuntimePending = Boolean(');
     expect(newChatPageSource).toContain('title="Loading conversation"');

@@ -3157,7 +3157,7 @@ function AppShell({
           <UnifiedSetupWizard
             initialSetupChecked={initialSetupChecked}
             dependencyInstallChecked={dependencyInstallChecked}
-            skipSetupFlag={skipSetupFlag}
+            skipSetupFlag={skipSetupFlag || isTasksSurface}
             isWindows={isWindows}
           />
         ) : null}

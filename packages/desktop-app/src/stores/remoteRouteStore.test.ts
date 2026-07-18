@@ -46,6 +46,25 @@ describe('parseRemoteRouteFromWindow', () => {
 });
 
 describe('useRemoteRouteStore', () => {
+  it('keeps global Tasks navigation on the canonical /tasks route', () => {
+    window.history.replaceState(null, '', '/home');
+    useRemoteRouteStore.setState({
+      deviceId: null,
+      workspaceId: null,
+      view: 'new-chat',
+      sessionId: null,
+      mode: 'text',
+      agentId: null,
+      sessionInitAgentId: null,
+      remoteSurfaceChatOpen: false,
+    });
+
+    useRemoteRouteStore.getState().replaceRoute({ view: 'tasks' });
+
+    expect(window.location.pathname).toBe('/tasks');
+    expect(useRemoteRouteStore.getState().view).toBe('tasks');
+  });
+
   it('preserves the remote surface chat overlay when a stream route gets a new session id', () => {
     useRemoteRouteStore.setState({
       deviceId: 'device-1',

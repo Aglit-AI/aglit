@@ -292,6 +292,8 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     url.pathname = buildCanonicalRemoteDeviceViewPath(deviceId, nextState.view);
   } else if (deviceId) {
     url.pathname = buildCanonicalRemoteDevicePath(deviceId);
+  } else if (nextState.view === 'tasks') {
+    url.pathname = '/tasks';
   }
   const currentViewParam = sourceUrl.searchParams.get('view');
   if (nextState.view === 'tasks' && currentViewParam === 'board') {

@@ -3961,6 +3961,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       });
     } else if (deviceId) {
       url.pathname = buildRemoteBrowserRoutePath('deviceTasks', { deviceId });
+    } else {
+      url.pathname = '/tasks';
     }
     for (const key of [
       'sessionId',
