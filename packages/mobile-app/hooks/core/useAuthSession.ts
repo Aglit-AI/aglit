@@ -9,6 +9,7 @@ import {
   buildNativeFacebookOAuthAuthorizeUrl,
   createNativeFacebookOAuthState,
 } from '../../auth/mobileOAuth';
+import { resolveRuntimeGoogleLoginPolicy } from '../../auth/googleLoginRuntimePolicy';
 import {
   API_BASE_URL,
   APPLE_OAUTH_REDIRECT_URI,
@@ -19,7 +20,10 @@ import {
   GOOGLE_OAUTH_REDIRECT_URI,
   X_OAUTH_REDIRECT_URI,
 } from '../../config/mobileRuntimeConfig';
-import { deriveAESKey, generateNonce } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import {
+  deriveAESKey,
+  generateNonce,
+} from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { setMobileTelemetryAccessToken } from '../../datadog';
 import { useMobileAccountDrawerStore } from '../../stores/mobile-account-drawer-store';
 import { useMobileMainSectionStore } from '../../stores/mobile-main-section-store';
@@ -547,25 +551,15 @@ export function useAuthSession(props: any) {
 
   useEffect(() => {
     try {
-      const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] & {
-        iosClientId?: string;
-      } = {
-        offlineAccess: false,
-        scopes: ['openid', 'email'],
-      };
-      if (Platform.OS === 'ios' && GOOGLE_LOGIN_IOS_CLIENT_ID) {
-        googleSignInConfig.iosClientId = GOOGLE_LOGIN_IOS_CLIENT_ID;
-      } else if (GOOGLE_LOGIN_WEB_CLIENT_ID) {
-        googleSignInConfig.webClientId = GOOGLE_LOGIN_WEB_CLIENT_ID;
-      }
+      const googleLoginPolicy = resolveRuntimeGoogleLoginPolicy(Platform.OS);
       console.log('[auth] GoogleSignin configured', {
         platform: Platform.OS,
         hasIosLoginClientId: Boolean(GOOGLE_LOGIN_IOS_CLIENT_ID),
         hasWebLoginClientId: Boolean(GOOGLE_LOGIN_WEB_CLIENT_ID),
-        offlineAccess: googleSignInConfig.offlineAccess,
-        scopes: googleSignInConfig.scopes,
+        offlineAccess: googleLoginPolicy.configure.offlineAccess,
+        scopes: googleLoginPolicy.configure.scopes,
       });
-      GoogleSignin.configure(googleSignInConfig);
+      GoogleSignin.configure(googleLoginPolicy.configure);
     } catch (error) {
       console.error('[auth] GoogleSignin configure failed', error);
     }

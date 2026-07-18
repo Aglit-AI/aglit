@@ -4,10 +4,11 @@ import {
   FACEBOOK_APP_ID,
   FACEBOOK_NATIVE_STATE_MARKER,
   FACEBOOK_OAUTH_REDIRECT_URI,
-  GOOGLE_LOGIN_WEB_CLIENT_ID,
   GOOGLE_NATIVE_STATE_MARKER,
   GOOGLE_OAUTH_REDIRECT_URI,
 } from '../config/mobileRuntimeConfig';
+import { GOOGLE_LOGIN_SCOPES } from './googleLoginPolicy';
+import { resolveRuntimeGoogleLoginPolicy } from './googleLoginRuntimePolicy';
 
 const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://'];
 
@@ -166,11 +167,12 @@ export const createNativeFacebookOAuthState = (): string =>
   createNativeOAuthState(FACEBOOK_NATIVE_STATE_MARKER);
 
 export const buildNativeGoogleOAuthAuthorizeUrl = (state: string): string => {
+  const googleLoginPolicy = resolveRuntimeGoogleLoginPolicy('web');
   const params = new URLSearchParams({
-    client_id: GOOGLE_LOGIN_WEB_CLIENT_ID,
+    client_id: googleLoginPolicy.loginClientId,
     redirect_uri: GOOGLE_OAUTH_REDIRECT_URI,
     response_type: 'code',
-    scope: 'openid email profile',
+    scope: GOOGLE_LOGIN_SCOPES.join(' '),
     state,
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;

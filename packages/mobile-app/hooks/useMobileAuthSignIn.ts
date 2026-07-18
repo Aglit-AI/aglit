@@ -17,11 +17,8 @@ import {
   createXPkceCodeVerifier,
 } from '../utils/xOauth';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
-import {
-  GOOGLE_LOGIN_ANDROID_CLIENT_ID,
-  GOOGLE_LOGIN_IOS_CLIENT_ID,
-  GOOGLE_LOGIN_WEB_CLIENT_ID,
-} from '../config/mobileRuntimeConfig';
+import { GOOGLE_LOGIN_WEB_CLIENT_ID } from '../config/mobileRuntimeConfig';
+import { resolveRuntimeGoogleLoginPolicy } from '../auth/googleLoginRuntimePolicy';
 
 const isLocalApiBaseUrl = (value: string): boolean => {
   try {
@@ -952,22 +949,13 @@ export function useMobileAuthSignIn(props: any) {
       setIsSigningIn(true);
       logAppEvent('signin_started', { provider: 'google' });
 
-      const requiredGoogleLoginClientId =
-        Platform.OS === 'ios'
-          ? GOOGLE_LOGIN_IOS_CLIENT_ID
-          : Platform.OS === 'android'
-            ? GOOGLE_LOGIN_ANDROID_CLIENT_ID
-            : GOOGLE_LOGIN_WEB_CLIENT_ID;
-      if (!requiredGoogleLoginClientId) {
-        throw new Error(
-          `Google Sign-In is missing an explicit ${Platform.OS} login OAuth client ID.`
-        );
-      }
+      const googleLoginPolicy = resolveRuntimeGoogleLoginPolicy(Platform.OS);
+      const requiredGoogleLoginClientId = googleLoginPolicy.loginClientId;
       console.log('[auth] Starting native Google login', {
         platform: Platform.OS,
         loginClientId: requiredGoogleLoginClientId,
-        scopes: ['openid', 'email'],
-        offlineAccess: false,
+        scopes: googleLoginPolicy.configure.scopes,
+        offlineAccess: googleLoginPolicy.configure.offlineAccess,
       });
 
       if (isAndroid && GoogleSignin.hasPlayServices) {
@@ -1113,9 +1101,7 @@ export function useMobileAuthSignIn(props: any) {
       logAppEvent('signin_started', { provider: 'apple' });
 
       const credential = await AppleAuthentication.signInAsync({
-        requestedScopes: [
-          AppleAuthentication.AppleAuthenticationScope.EMAIL,
-        ],
+        requestedScopes: [AppleAuthentication.AppleAuthenticationScope.EMAIL],
       });
 
       if (!credential.identityToken) {

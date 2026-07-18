@@ -207,6 +207,12 @@ GOOGLE_WEB_CLIENT_ID=457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleus
 GOOGLE_IOS_CLIENT_ID=457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com
 GOOGLE_ANDROID_CLIENT_ID=457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com
 
+# Login-only OAuth clients. These must be distinct from the Workspace tool clients above.
+# Mobile login fails closed if a login client is missing or reuses a Workspace client.
+GOOGLE_LOGIN_WEB_CLIENT_ID=your-login-only-web-client.apps.googleusercontent.com
+GOOGLE_LOGIN_IOS_CLIENT_ID=your-login-only-ios-client.apps.googleusercontent.com
+GOOGLE_LOGIN_ANDROID_CLIENT_ID=your-login-only-android-client.apps.googleusercontent.com
+
 # Expo Account
 EXPO_TOKEN=your-expo-token-here
 ```
