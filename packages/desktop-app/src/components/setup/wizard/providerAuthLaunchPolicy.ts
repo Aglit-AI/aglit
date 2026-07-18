@@ -2,6 +2,16 @@ export type ProviderAuthLaunchStatus = 'idle' | 'launching' | 'waiting' | 'authe
 
 export type ProviderAuthLaunchMode = 'login' | 'relogin';
 
+export function canAdvanceProviderSetupStep({
+  requiresCliAuth,
+  isProviderAuthenticated,
+}: {
+  requiresCliAuth: boolean;
+  isProviderAuthenticated: boolean;
+}): boolean {
+  return !requiresCliAuth || isProviderAuthenticated;
+}
+
 export function canStartProviderQuickStartLaunch({
   isManualRetry,
   isLaunching,

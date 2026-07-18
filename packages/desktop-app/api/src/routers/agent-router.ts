@@ -67,6 +67,87 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     desktopService = undefined;
   }
 
+  const serializeAgentMetadata = (agent: any) => ({
+    id: typeof agent?.id === 'string' ? agent.id : '',
+    name: typeof agent?.name === 'string' ? agent.name : '',
+    shortDescription: typeof agent?.shortDescription === 'string' ? agent.shortDescription : '',
+    description: typeof agent?.description === 'string' ? agent.description : '',
+    picture: typeof agent?.picture === 'string' ? agent.picture : null,
+    examplePhrases: Array.isArray(agent?.examplePhrases)
+      ? agent.examplePhrases
+          .map((entry: unknown) => {
+            if (typeof entry === 'string') {
+              return { phrase: entry };
+            }
+            if (!entry || typeof entry !== 'object') {
+              return null;
+            }
+            const record = entry as Record<string, unknown>;
+            if (typeof record.phrase !== 'string' || !record.phrase.trim()) {
+              return null;
+            }
+            return {
+              phrase: record.phrase,
+              ...(Array.isArray(record.tags)
+                ? { tags: record.tags.filter((tag): tag is string => typeof tag === 'string') }
+                : {}),
+            };
+          })
+          .filter(Boolean)
+      : [],
+    ...(agent?.managedSource && typeof agent.managedSource === 'object'
+      ? { managedSource: agent.managedSource }
+      : {}),
+    ...(agent?.importSource && typeof agent.importSource === 'object'
+      ? { importSource: agent.importSource }
+      : {}),
+    ...(typeof agent?.version === 'number' ? { version: agent.version } : {}),
+    ...(Array.isArray(agent?.categories)
+      ? { categories: agent.categories.filter((value: unknown) => typeof value === 'string') }
+      : {}),
+    isDefault: agent?.isDefault === true,
+    hidden: agent?.hidden === true,
+    scenarios: Array.isArray(agent?.scenarios) ? agent.scenarios : [],
+  });
+
+  const listAgentMetadataHandler = async (_req: any, res: any) => {
+    try {
+      const agents = await agentManagementService.getAllAgents(true);
+      return res.json({
+        success: true,
+        agents: agents.map(serializeAgentMetadata),
+      });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to list agent metadata:', error);
+      return res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to list agents',
+      });
+    }
+  };
+
+  const getAgentMetadataHandler = async (req: any, res: any) => {
+    try {
+      const agentId = typeof req.params?.agentId === 'string' ? req.params.agentId.trim() : '';
+      if (!agentId) {
+        return res.status(400).json({ success: false, error: 'agentId is required' });
+      }
+      const agent = await agentManagementService.getAgent(agentId, {
+        skipProviderHydration: true,
+      });
+      if (!agent) {
+        return res.status(404).json({ success: false, error: 'Agent not found' });
+      }
+      return res.json({ success: true, agent: serializeAgentMetadata(agent) });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to get agent metadata:', error);
+      return res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to get agent',
+      });
+    }
+  };
+
   // MCP-compliant tools execution endpoint with optional streaming
   const executeToolHandler = async (req: any, res: any) => {
     verboseLog(
@@ -78,6 +159,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     const workspaceId = typeof args?.workspaceId === 'string' ? args.workspaceId.trim() : undefined;
     if (
       params?.name === 'p1_task' &&
+      workspaceId &&
       (await tryHandleDirectWorkspaceTaskToolExecution(requestBody, workspaceId, res))
     ) {
       return;
@@ -397,7 +479,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   };
 
   // Register routes
-  // NOTE: All agent management is now via p1_system_agent tool.
+  // Agent writes remain tool-only. These read routes implement the generated
+  // runtime API contract used by the local desktop renderer.
   // Tool approval is now via p1_approvals tool (approve/reject/approve_all actions).
   // Only tool execution and session init routes remain here.
   const toolExecutionRoutes: RouteDefinition[] = [
@@ -409,6 +492,11 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       handler: executeVersionedToolHandler,
     },
     { path: '/:agentId/latest/tools/execute', method: 'POST', handler: executeLatestToolHandler },
+  ];
+
+  const metadataRoutes: RouteDefinition[] = [
+    { path: '/', method: 'GET', handler: listAgentMetadataHandler },
+    { path: '/:agentId', method: 'GET', handler: getAgentMetadataHandler },
   ];
 
   // Memory endpoints - available via both IPC and REST
@@ -445,8 +533,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   ];
 
   ipcRouter.registerRoutes(toolExecutionRoutes);
+  ipcRouter.registerRoutes(metadataRoutes);
   ipcRouter.registerRoutes(memoryRoutes);
   restRouter.registerRoutes(toolExecutionRoutes);
+  restRouter.registerRoutes(metadataRoutes);
   restRouter.registerRoutes(memoryRoutes);
 
   return restRouter.getRouter();

@@ -104,7 +104,6 @@ describe('First-party tool schema coverage', () => {
     // - Removed from schema (marked as _REMOVED in YAML)
     const KNOWN_NON_SCHEMA_TOOLS = new Set([
       // Legacy individual file tools - replaced by p1_file_session
-      'p1_file_annotate',
       'p1_file_view',
       'p1_file_write',
       'p1_file_update',
@@ -113,7 +112,7 @@ describe('First-party tool schema coverage', () => {
       'p1_file_search',
       'p1_file',
 
-      // Legacy asset tool - replaced by p1_file_session with action: annotate
+      // Legacy asset annotation tool retained only for old execution compatibility.
       'p1_asset_annotate_asset',
 
       // Legacy individual desktop tools - replaced by p1_desktop_app/p1_desktop_input/p1_desktop

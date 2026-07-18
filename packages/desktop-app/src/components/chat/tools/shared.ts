@@ -39,16 +39,44 @@ export function extractTypedOutput<T>(
   result: unknown,
   executionMeta?: Record<string, unknown>
 ): T | null {
-  // Priority 1: Check execution._meta.result (first-party tools nest data here)
+  const unwrapRecord = (value: unknown): Record<string, unknown> | null =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+
+  // Priority 1: Check execution metadata. First-party, MCP, and persisted
+  // executions respectively store business output under `result`, `data`, or
+  // directly on `_meta`.
   if (executionMeta && typeof executionMeta === 'object') {
-    if (executionMeta.result && typeof executionMeta.result === 'object') {
-      return executionMeta.result as T;
+    const nestedResult = unwrapRecord(executionMeta.result);
+    if (nestedResult) {
+      return nestedResult as T;
     }
-    // Maybe data is directly on _meta (not nested in result)
+    const nestedData = unwrapRecord(executionMeta.data);
+    if (nestedData) {
+      return nestedData as T;
+    }
     if (Object.keys(executionMeta).length > 0) {
-      // Skip if it only has windowId/toolName but no actual data
+      // Do not mistake transport/presentation metadata for business output.
       const dataKeys = Object.keys(executionMeta).filter(
-        k => !['windowId', 'toolName', 'streamId'].includes(k)
+        key =>
+          ![
+            'windowId',
+            'toolName',
+            'streamId',
+            'executionId',
+            'displayName',
+            'actionLabel',
+            'appIcon',
+            'toolReason',
+            'provider',
+            'riskScore',
+            'agentId',
+            'sessionId',
+            'x_aglit_ai_hint',
+            'x_aglit_ai_warning',
+            'x_aglit_ai_warnings',
+          ].includes(key)
       );
       if (dataKeys.length > 0) {
         return executionMeta as T;
@@ -64,10 +92,25 @@ export function extractTypedOutput<T>(
   // Priority 2: Check result._meta.result
   if (r._meta && typeof r._meta === 'object') {
     const meta = r._meta as Record<string, unknown>;
-    if (meta.result && typeof meta.result === 'object') {
-      return meta.result as T;
+    const nestedResult = unwrapRecord(meta.result);
+    if (nestedResult) {
+      return nestedResult as T;
+    }
+    const nestedData = unwrapRecord(meta.data);
+    if (nestedData) {
+      return nestedData as T;
     }
     return meta as T;
+  }
+
+  const nestedData = unwrapRecord(r.data);
+  if (nestedData) {
+    return nestedData as T;
+  }
+
+  const nestedResult = unwrapRecord(r.result);
+  if (nestedResult) {
+    return nestedResult as T;
   }
 
   // Priority 3: Fallback to result itself

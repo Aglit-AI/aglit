@@ -17,6 +17,14 @@ describe('task presentation sanitization', () => {
     expect(sanitizeTaskPresentationText('BACKGROUND TASK EXECUTION: This is a...')).toBe('');
   });
 
+  it('removes historical multiline policy blocks while preserving the objective', () => {
+    expect(
+      sanitizeTaskPresentationText(
+        'BACKGROUND TASK EXECUTION: internal\nPROOF RECOVERY: internal\nCLARIFICATION POLICY: internal\n\nVerify stable MCP transport.'
+      )
+    ).toBe('Verify stable MCP transport.');
+  });
+
   it('does not repeat the task description as an update', () => {
     expect(pickDistinctTaskUpdate('Verify the canary', 'Verify the canary')).toBe('');
     expect(pickDistinctTaskUpdate('Verify the canary', 'Canary passed')).toBe('Canary passed');

@@ -1,11 +1,9 @@
 // Additional system response components - inline for efficiency
-import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
 import {
-  Anchor,
   Bot,
   CheckCircle2,
   ClipboardCheck,
@@ -39,10 +37,16 @@ import {
   buildExecuteToolsBatchIconItems,
 } from '../../../shared/ExecuteToolsBatchIcons';
 import { buildExecuteToolsChildren } from '../../../shared/executeToolsModel';
-import { BaseResponsePreview, CodeBlock, KeyValueRow } from '../../components/BaseToolPreview';
+import {
+  BaseResponsePreview,
+  CodeBlock,
+  KeyValueRow,
+  ToolPreviewHeader,
+} from '../../components/BaseToolPreview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 export { AddTodosResponse } from './AddTodosResponse';
+export { InitializeTaskResponse } from './InitializeTaskResponse';
 export { ViewTodosResponse } from './ViewTodosResponse';
 export { MarkTodoDoneResponse } from './MarkTodoDoneResponse';
 export { TodoListSnapshot, type TodoItem } from './TodoListSnapshot';
@@ -250,164 +254,49 @@ const TaskIdAnchorLink = ({ taskId, displayId }: { taskId?: string; displayId?: 
   return (
     <a
       href={`/tasks/${encodeURIComponent(taskId)}`}
-      className="inline-flex items-center gap-1 rounded-full border border-slate-600/40 bg-white/70 px-2 py-0.5 text-[11px] font-medium text-slate-800 transition-colors hover:border-slate-500 hover:bg-white"
+      className="font-mono text-[10px] text-muted-foreground underline hover:text-foreground"
       title={`Open task ${displayId}`}
     >
-      <Anchor size={10} />
-      <span className="font-mono">{displayId}</span>
+      {displayId}
     </a>
   );
-};
-
-const extractTaskPreview = (task: Record<string, unknown>) => {
-  const sequence =
-    task.sequence && typeof task.sequence === 'object'
-      ? (task.sequence as Record<string, unknown>)
-      : null;
-  const tool =
-    sequence?.tool && typeof sequence.tool === 'object'
-      ? (sequence.tool as Record<string, unknown>)
-      : null;
-  const config =
-    tool?.config && typeof tool.config === 'object'
-      ? (tool.config as Record<string, unknown>)
-      : null;
-  const metadata =
-    config?.metadata && typeof config.metadata === 'object'
-      ? (config.metadata as Record<string, unknown>)
-      : null;
-  const preview =
-    metadata?.uiPreview && typeof metadata.uiPreview === 'object'
-      ? (metadata.uiPreview as Record<string, unknown>)
-      : null;
-  const argumentsRecord =
-    config?.arguments && typeof config.arguments === 'object'
-      ? (config.arguments as Record<string, unknown>)
-      : null;
-
-  const imageUrlRaw =
-    readStringField(preview, 'imageUrl') || readStringField(task, 'imageUrl') || undefined;
-  const imageUrl = imageUrlRaw
-    ? (resolveSessionAssetSrc([imageUrlRaw]) ??
-      (imageUrlRaw.startsWith('/') ? `file://${imageUrlRaw}` : imageUrlRaw))
-    : undefined;
-  const previewUrl =
-    readStringField(preview, 'url') || readStringField(argumentsRecord, 'url') || undefined;
-  const title =
-    readStringField(preview, 'title') ||
-    readStringField(task, 'name') ||
-    readStringField(task, 'title');
-  const subtitle =
-    readStringField(preview, 'subtitle') ||
-    readStringField(preview, 'source') ||
-    readStringField(task, 'description');
-
-  return {
-    imageUrl,
-    previewUrl,
-    title,
-    subtitle,
-  };
 };
 
 const TaskCard = ({
   task,
   accent = 'slate',
+  showId = true,
 }: {
   task: Record<string, unknown>;
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
+  showId?: boolean;
 }) => {
-  const { t } = useTypedTranslation();
-  const name = typeof task.name === 'string' ? task.name : undefined;
-  const description = typeof task.description === 'string' ? task.description : undefined;
+  const name = readStringField(task, 'name') || readStringField(task, 'title') || 'Task';
+  const description =
+    readStringField(task, 'description') ||
+    readStringField(task, 'details') ||
+    readStringField(task, 'prompt');
   const status = typeof task.status === 'string' ? task.status : undefined;
-  const categories = Array.isArray(task.categories) ? task.categories : [];
   const taskId = typeof task.id === 'string' ? task.id : undefined;
   const taskDisplayId = resolveTaskDisplayId(task, taskId);
-  const nextRunAt = typeof task.nextRunAt === 'string' ? task.nextRunAt : undefined;
-  const triggerJson = formatJsonBlock(task.trigger, 900);
-  const sequenceJson = formatJsonBlock(task.sequence, 900);
-  const preview = extractTaskPreview(task);
-  const hasPreviewContent = Boolean(
-    preview.imageUrl || preview.previewUrl || preview.title || preview.subtitle
-  );
 
   const accentClasses = {
-    slate: 'border-black/10 bg-white/55 text-black',
-    emerald: 'border-black/10 bg-white/55 text-black',
-    blue: 'border-black/10 bg-white/55 text-black',
-    rose: 'border-rose-200/70 bg-rose-50/80 text-rose-700',
+    slate: 'border-border/70 bg-muted/25',
+    emerald: 'border-emerald-500/25 bg-emerald-500/5',
+    blue: 'border-sky-500/25 bg-sky-500/5',
+    rose: 'border-rose-500/25 bg-rose-500/5',
   }[accent];
 
   return (
-    <div className={`space-y-3 rounded border p-3 ${accentClasses}`}>
-      <div className="flex flex-wrap items-center gap-1.5 text-current">
-        <span className="text-xs font-medium">{name || 'Task'}</span>
-        <TaskIdAnchorLink taskId={taskId} displayId={taskDisplayId} />
-        {status && (
-          <span className="rounded-full border border-black/10 bg-white/70 px-2 py-0.5 text-[11px] text-black/70">
-            {status}
-          </span>
-        )}
+    <div className={`space-y-1 rounded border px-2 py-1.5 text-foreground ${accentClasses}`}>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate text-[11px] font-medium">{name}</span>
+        {showId ? <TaskIdAnchorLink taskId={taskId} displayId={taskDisplayId} /> : null}
+        {status ? <span className="ml-auto text-[10px] text-muted-foreground">{status}</span> : null}
       </div>
-      {description && <div className="text-xs text-black/70">{description}</div>}
-      {hasPreviewContent && (
-        <div className="rounded-lg border border-black/10 bg-white/70 p-2">
-          {preview.imageUrl && (
-            <img
-              src={preview.imageUrl}
-              alt={preview.title || 'Task preview'}
-              className="mb-2 h-28 w-full rounded-md object-cover"
-              loading="lazy"
-            />
-          )}
-          {preview.previewUrl ? (
-            <a
-              href={preview.previewUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="block text-xs text-sky-700 hover:text-sky-900 hover:underline break-all"
-            >
-              {preview.title || preview.previewUrl}
-            </a>
-          ) : preview.title ? (
-            <div className="text-xs text-black">{preview.title}</div>
-          ) : null}
-          {preview.subtitle && (
-            <div className="mt-1 text-[11px] text-black/60">{preview.subtitle}</div>
-          )}
-        </div>
-      )}
-      {categories.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 text-[11px]">
-          {categories.map(category => (
-            <span
-              key={String(category)}
-              className="rounded-full border border-black/10 bg-white/70 px-2 py-0.5 text-black/70"
-            >
-              {String(category)}
-            </span>
-          ))}
-        </div>
-      )}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolResponse.labels.nextRun'), value: nextRunAt, mono: true },
-          { label: t('toolResponse.labels.taskId'), value: taskDisplayId, mono: true },
-        ]}
-      />
-      {triggerJson && (
-        <div className="space-y-1">
-          <div className="text-xs text-black/60">{t('toolResponse.labels.trigger')}</div>
-          <CodeBlock code={triggerJson} />
-        </div>
-      )}
-      {sequenceJson && (
-        <div className="space-y-1">
-          <div className="text-xs text-black/60">{t('toolResponse.labels.sequence')}</div>
-          <CodeBlock code={sequenceJson} />
-        </div>
-      )}
+      {description ? (
+        <div className="line-clamp-3 text-[10px] text-muted-foreground">{description}</div>
+      ) : null}
     </div>
   );
 };
@@ -1859,9 +1748,7 @@ export const CreateOrUpdateBrowserProfileResponse = memo(
       operation === 'created' ? t('toolResponse.profileCreated') : t('toolResponse.profileUpdated');
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-600' : 'text-black'}`}
-        >
+        <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-600' : 'text-black'}`}>
           {hasError ? <XCircle size={12} /> : <Globe size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : title}
@@ -3310,91 +3197,109 @@ export const ClearEvaluationResponse = memo(({ args, isError }: ToolResponseProp
 ClearEvaluationResponse.displayName = 'ClearEvaluationResponse';
 
 // Task management responses
-export const CreateOrUpdateTaskResponse = memo(
-  ({ args, isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTypedTranslation();
-    const output = extractTypedOutput<{
-      success?: boolean;
-      operation?: string;
-      action?: string;
-      task?: unknown;
-      taskId?: string;
-      clonedFrom?: string;
-    }>(result, _meta);
-    const task = output?.task ? toTaskRecord(output.task) : null;
-    const taskId =
-      (output?.taskId as string | undefined) ||
-      (typeof args.taskId === 'string' ? args.taskId : undefined);
-    const clonedFrom =
-      (output?.clonedFrom as string | undefined) ||
-      (typeof args.cloneFrom === 'string' ? args.cloneFrom : undefined);
-    const name =
-      (task && typeof task.name === 'string' ? task.name : undefined) ||
-      (typeof args.name === 'string' ? args.name : undefined);
-    const action = typeof output?.action === 'string' ? output.action : undefined;
-    const operation =
-      output?.operation ||
-      (action === 'clone'
-        ? 'cloned'
-        : action === 'create' ||
-            action === 'create_ephemeral_browser_link_task' ||
-            action === 'create_ephemeral_native_link_task'
-          ? 'created'
-          : action === 'update'
-            ? 'updated'
-            : undefined);
-    const hasError = output?.success === false || isError;
-    const headline =
-      operation === 'cloned'
-        ? t('toolResponse.taskCloned')
-        : operation === 'updated'
-          ? t('toolResponse.taskUpdated')
-          : operation === 'created'
-            ? t('toolResponse.taskCreated')
-            : hasError
-              ? t('toolResponse.taskFailed')
-              : t('toolResponse.taskUpdated');
-    return (
-      <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
-          {hasError ? <XCircle size={12} /> : <Plus size={12} />}
-          <span className="font-medium">
-            {headline}
-            {name ? `: ${name}` : ''}
-          </span>
+export const CreateOrUpdateTaskResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTypedTranslation();
+  const output = extractTypedOutput<{
+    success?: boolean;
+    operation?: string;
+    action?: string;
+    task?: unknown;
+    taskId?: string;
+    clonedFrom?: string;
+  }>(result, _meta);
+  const requestedAction =
+    typeof args.action === 'string'
+      ? args.action
+      : typeof output?.action === 'string'
+        ? output.action
+        : undefined;
+  const followUp = typeof args.message === 'string' ? args.message.trim() : '';
+  const fallbackTask = toTaskRecord({
+    id: args.taskId ?? output?.taskId,
+    name: args.name ?? args.title,
+    description: args.description,
+    status: args.status,
+  });
+  const task = output?.task ? toTaskRecord(output.task) : fallbackTask;
+  const operation =
+    output?.operation ||
+    (requestedAction === 'clone'
+      ? 'cloned'
+      : requestedAction === 'create' ||
+          requestedAction === 'create_ephemeral_browser_link_task' ||
+          requestedAction === 'create_ephemeral_native_link_task'
+        ? 'created'
+        : requestedAction === 'update'
+          ? 'updated'
+          : undefined);
+  const hasError = output?.success === false || isError;
+  const isContinue = requestedAction === 'continue';
+  const isPending = isContinue && !output && !hasError;
+  const headline =
+    isContinue
+      ? isPending
+        ? 'Task Continue'
+        : 'Task Continued'
+      : operation === 'cloned'
+      ? t('toolResponse.taskCloned')
+      : operation === 'updated'
+        ? t('toolResponse.taskUpdated')
+        : operation === 'created'
+          ? t('toolResponse.taskCreated')
+          : hasError
+            ? t('toolResponse.taskFailed')
+            : t('toolResponse.taskUpdated');
+  return (
+    <div className="space-y-1.5">
+      <ToolPreviewHeader
+        icon={
+          hasError ? (
+            <XCircle size={12} />
+          ) : isPending ? (
+            <RefreshCw size={12} className="animate-spin" />
+          ) : (
+            <Plus size={12} />
+          )
+        }
+        title={headline}
+        tone={hasError ? 'error' : isPending ? 'info' : 'success'}
+      />
+      {isContinue && followUp ? (
+        <div className="whitespace-pre-wrap rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-foreground">
+          {followUp}
         </div>
-        <KeyValueGrid
-          rows={[
-            { label: t('toolResponse.labels.operation'), value: operation },
-            { label: t('toolResponse.labels.taskId'), value: taskId, mono: true },
-            { label: t('toolResponse.labels.clonedFrom'), value: clonedFrom, mono: true },
-          ]}
-        />
-        {task && <TaskCard task={task} accent={hasError ? 'rose' : 'slate'} />}
-      </div>
-    );
-  }
-);
+      ) : null}
+      {task && <TaskCard task={task} accent={hasError ? 'rose' : 'slate'} />}
+    </div>
+  );
+});
 CreateOrUpdateTaskResponse.displayName = 'CreateOrUpdateTaskResponse';
 
 export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<{ tasks?: unknown[]; success?: boolean }>(result, _meta);
-  const tasks = Array.isArray(typedResult?.tasks) ? typedResult?.tasks : [];
+  const hasLoadedTasks = Array.isArray(typedResult?.tasks);
+  const tasks = hasLoadedTasks ? typedResult.tasks! : [];
   const count = tasks.length;
   const hasError = typedResult?.success === false || isError;
   return (
     <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-600' : 'text-black'}`}
-      >
-        {hasError ? <XCircle size={12} /> : <List size={12} />}
-        <span className="font-medium">
-          {hasError ? t('toolResponse.listFailed') : t('toolResponse.tasksCount', { count })}
-        </span>
-      </div>
+      <ToolPreviewHeader
+        icon={
+          hasError ? (
+            <XCircle size={12} />
+          ) : !hasLoadedTasks ? (
+            <RefreshCw size={12} className="animate-spin" />
+          ) : (
+            <List size={12} />
+          )
+        }
+        title={hasError ? t('toolResponse.listFailed') : 'Task List'}
+        tone={hasError ? 'error' : !hasLoadedTasks ? 'info' : 'default'}
+      />
+      {!hasError && !hasLoadedTasks ? (
+        <div className="text-[10px] text-muted-foreground">Loading tasks…</div>
+      ) : null}
       {tasks.length > 0 && (
         <div className="space-y-1">
           {tasks.slice(0, 3).map((task, index) => {
@@ -3409,31 +3314,27 @@ export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseP
           )}
         </div>
       )}
+      {!hasError && hasLoadedTasks && tasks.length === 0 ? (
+        <div className="text-[10px] italic text-muted-foreground">No tasks found.</div>
+      ) : null}
     </div>
   );
 });
 ListTasksResponse.displayName = 'ListTasksResponse';
 
-export const ViewTaskResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+export const ViewTaskResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<{ task?: unknown; success?: boolean }>(result, _meta);
   const task = typedResult?.task ? toTaskRecord(typedResult.task) : null;
-  const name =
-    (task && typeof task.name === 'string' ? task.name : undefined) || (args.taskId as string);
   const hasError = typedResult?.success === false || isError;
   return (
     <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-600' : 'text-black'}`}
-      >
-        {hasError ? <XCircle size={12} /> : <Eye size={12} />}
-        <span className="font-medium">
-          {hasError
-            ? t('toolResponse.viewFailed')
-            : t('toolResponse.taskName', { name: name || t('common.unknown') })}
-        </span>
-      </div>
-      {task && <TaskCard task={task} accent={hasError ? 'rose' : 'blue'} />}
+      <ToolPreviewHeader
+        icon={hasError ? <XCircle size={12} /> : <Eye size={12} />}
+        title={hasError ? t('toolResponse.viewFailed') : 'View Task'}
+        tone={hasError ? 'error' : 'default'}
+      />
+      {task && <TaskCard task={task} accent={hasError ? 'rose' : 'blue'} showId={false} />}
     </div>
   );
 });

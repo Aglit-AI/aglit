@@ -1,7 +1,37 @@
 import {
+  canAdvanceProviderSetupStep,
   canStartProviderQuickStartLaunch,
   resolveProviderQuickStartLaunchMode,
 } from './providerAuthLaunchPolicy';
+
+describe('canAdvanceProviderSetupStep', () => {
+  it('allows a saved no-auth provider to advance without CLI authentication', () => {
+    expect(
+      canAdvanceProviderSetupStep({
+        requiresCliAuth: false,
+        isProviderAuthenticated: false,
+      })
+    ).toBe(true);
+  });
+
+  it('keeps CLI-auth providers blocked until authentication completes', () => {
+    expect(
+      canAdvanceProviderSetupStep({
+        requiresCliAuth: true,
+        isProviderAuthenticated: false,
+      })
+    ).toBe(false);
+  });
+
+  it('allows an authenticated CLI provider to advance', () => {
+    expect(
+      canAdvanceProviderSetupStep({
+        requiresCliAuth: true,
+        isProviderAuthenticated: true,
+      })
+    ).toBe(true);
+  });
+});
 
 describe('canStartProviderQuickStartLaunch', () => {
   it('blocks launch while a launch attempt is already in progress', () => {

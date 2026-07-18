@@ -1,5 +1,6 @@
 import type { Dirent } from 'fs';
 import * as fs from 'fs/promises';
+import * as os from 'os';
 import * as path from 'path';
 import { spawn } from 'child_process';
 
@@ -35,6 +36,9 @@ const RIPGREP_TIMEOUT_MS = 8000;
 const RIPGREP_STDOUT_MAX_CHARS = 1024 * 1024;
 const RIPGREP_STDERR_MAX_CHARS = 128 * 1024;
 const RIPGREP_CONTENT_MAX_FILE_SIZE = '2M';
+const BROAD_SEARCH_MAX_DEPTH = 6;
+const FILESYSTEM_SEARCH_TIMEOUT_MS = 8000;
+const FILESYSTEM_SEARCH_MAX_DIRECTORIES = 10_000;
 const DEFAULT_SEARCH_IGNORE_GLOBS = [
   '!.git/',
   '!**/coverage-server/**',
@@ -747,6 +751,8 @@ export class FileSearchTool {
       rgArgs.push('--glob', glob);
     }
 
+    this.appendBroadSearchDepthLimit(rgArgs, searchPath);
+
     rgArgs.push('--', args.pattern!, searchPath);
     return rgArgs;
   }
@@ -767,6 +773,8 @@ export class FileSearchTool {
     for (const glob of DEFAULT_SEARCH_IGNORE_GLOBS) {
       rgArgs.push('--glob', glob);
     }
+
+    this.appendBroadSearchDepthLimit(rgArgs, searchPath);
 
     rgArgs.push(searchPath);
     return rgArgs;
@@ -900,8 +908,30 @@ export class FileSearchTool {
     if (!(error instanceof Error)) {
       return false;
     }
-    const candidate = error as Error & { code?: string };
-    return candidate.code === 'ENOENT' || /ripgrep/i.test(error.message);
+    const candidate = error as Error & { code?: string; timedOut?: boolean };
+    if (candidate.timedOut) {
+      return false;
+    }
+    return (
+      candidate.code === 'ENOENT' ||
+      /(?:ripgrep|\brg\b).*(?:not found|not recognized|is not installed)/i.test(error.message)
+    );
+  }
+
+  private appendBroadSearchDepthLimit(rgArgs: string[], searchPath: string): void {
+    if (this.getSearchMaxDepth(searchPath) !== undefined) {
+      rgArgs.push(`--max-depth=${BROAD_SEARCH_MAX_DEPTH}`);
+    }
+  }
+
+  private getSearchMaxDepth(searchPath: string): number | undefined {
+    const rootPath = path.resolve(searchPath);
+    const homePath = path.resolve(os.homedir());
+    const relativeHome = path.relative(rootPath, homePath);
+    const rootContainsHome =
+      relativeHome === '' ||
+      (!relativeHome.startsWith('..') && !path.isAbsolute(relativeHome));
+    return rootContainsHome ? BROAD_SEARCH_MAX_DEPTH : undefined;
   }
 
   private async executeFileSearchWithFilesystem(
@@ -1131,6 +1161,9 @@ export class FileSearchTool {
       rgArgs.push('--hidden');
     }
     this.appendDefaultIgnoreGlobs(rgArgs, shellFlavor);
+    if (this.getSearchMaxDepth(searchPath) !== undefined) {
+      rgArgs.push(`--max-depth=${BROAD_SEARCH_MAX_DEPTH}`);
+    }
 
     rgArgs.push(
       '--',
@@ -1215,6 +1248,9 @@ export class FileSearchTool {
     }
 
     this.appendDefaultIgnoreGlobs(rgArgs, shellFlavor);
+    if (this.getSearchMaxDepth(searchPath) !== undefined) {
+      rgArgs.push(`--max-depth=${BROAD_SEARCH_MAX_DEPTH}`);
+    }
     rgArgs.push(this.escapeArg(searchPath, shellFlavor));
 
     const command = this.wrapRipgrepCommand(`rg ${rgArgs.join(' ')}`, statusMarker, shellFlavor);
@@ -1228,14 +1264,25 @@ export class FileSearchTool {
     includeHidden: boolean
   ): Promise<string[]> {
     const matches: string[] = [];
-    const queue: string[] = [rootPath];
+    const maxDepth = this.getSearchMaxDepth(rootPath);
+    const queue: Array<{ directory: string; depth: number }> = [{ directory: rootPath, depth: 0 }];
     const visitedDirectories = new Set<string>();
+    const deadline = Date.now() + FILESYSTEM_SEARCH_TIMEOUT_MS;
 
     while (queue.length > 0 && matches.length < maxResults) {
-      const currentDir = queue.shift();
-      if (!currentDir) {
+      if (
+        Date.now() >= deadline ||
+        visitedDirectories.size >= FILESYSTEM_SEARCH_MAX_DIRECTORIES
+      ) {
+        throw new Error(
+          'Filesystem fallback search exceeded its bounded scan budget; narrow the path or install ripgrep.'
+        );
+      }
+      const current = queue.shift();
+      if (!current) {
         continue;
       }
+      const { directory: currentDir, depth } = current;
       const normalizedDir = path.normalize(currentDir).toLowerCase();
       if (visitedDirectories.has(normalizedDir)) {
         continue;
@@ -1259,7 +1306,9 @@ export class FileSearchTool {
           if (this.shouldSkipDirectoryEntry(entry.name, fullPath)) {
             continue;
           }
-          queue.push(fullPath);
+          if (maxDepth === undefined || depth < maxDepth) {
+            queue.push({ directory: fullPath, depth: depth + 1 });
+          }
           continue;
         }
 
@@ -1270,7 +1319,9 @@ export class FileSearchTool {
               if (this.shouldSkipDirectoryEntry(entry.name, fullPath)) {
                 continue;
               }
-              queue.push(fullPath);
+              if (maxDepth === undefined || depth < maxDepth) {
+                queue.push({ directory: fullPath, depth: depth + 1 });
+              }
               continue;
             }
             if (!targetStats.isFile()) {

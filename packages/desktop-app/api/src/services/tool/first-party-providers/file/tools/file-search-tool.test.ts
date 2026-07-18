@@ -1,17 +1,20 @@
-const { ReadableStream } = require('node:stream/web');
-const { MessageChannel, MessagePort } = require('node:worker_threads');
+const { ReadableStream: NodeReadableStream } = require('node:stream/web');
+const {
+  MessageChannel: NodeMessageChannel,
+  MessagePort: NodeMessagePort,
+} = require('node:worker_threads');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
 if (!(global as any).ReadableStream) {
-  (global as any).ReadableStream = ReadableStream;
+  (global as any).ReadableStream = NodeReadableStream;
 }
 if (!(global as any).MessagePort) {
-  (global as any).MessagePort = MessagePort;
+  (global as any).MessagePort = NodeMessagePort;
 }
 if (!(global as any).MessageChannel) {
-  (global as any).MessageChannel = MessageChannel;
+  (global as any).MessageChannel = NodeMessageChannel;
 }
 
 const { FileSearchTool } = require('./file-search-tool');
@@ -200,6 +203,34 @@ describe('FileSearchTool', () => {
 
     expect(args).toContain('--max-filesize=2M');
     expect(args).toContain('!**/mcp-stdio.log');
+  });
+
+  it('bounds ripgrep traversal at the user home root but not inside a project', () => {
+    const tool = new FileSearchTool();
+    const home = os.homedir();
+
+    const homeArgs = (tool as any).buildFileSearchArgs(
+      { file_pattern: '*config*' },
+      home
+    );
+    const projectArgs = (tool as any).buildFileSearchArgs(
+      { file_pattern: '*config*' },
+      path.join(home, 'Projects', 'aglit-ai')
+    );
+
+    expect(homeArgs).toContain('--max-depth=6');
+    expect(projectArgs).not.toContain('--max-depth=6');
+  });
+
+  it('does not mistake a ripgrep timeout for a missing executable', () => {
+    const tool = new FileSearchTool();
+    const timeoutError = Object.assign(new Error('ripgrep timed out after 8000ms'), {
+      timedOut: true,
+    });
+    const unavailableError = Object.assign(new Error('spawn rg ENOENT'), { code: 'ENOENT' });
+
+    expect((tool as any).isRipgrepUnavailable(timeoutError)).toBe(false);
+    expect((tool as any).isRipgrepUnavailable(unavailableError)).toBe(true);
   });
 
   it('falls back to filesystem file search when terminal preview output is missing', async () => {

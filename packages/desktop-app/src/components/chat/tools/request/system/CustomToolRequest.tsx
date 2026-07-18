@@ -362,6 +362,13 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
 
   const messagePreview = previewMessage ?? previewMessageFromFields;
   const hasRenderableRequestContent = Boolean(messagePreview) || resolvedPreviewAssets.length > 0;
+  const previewTitle =
+    toOptionalString(metaRecord?.displayName) ??
+    toOptionalString(preview?.displayName) ??
+    toOptionalString(preview?.toolName) ??
+    'Tool request';
+  const previewReason =
+    toOptionalString(metaRecord?.toolReason) ?? toOptionalString(argsRecord.x_aglit_ai_tool_reason);
   useEffect(() => {
     if (!isToolApprovalDebugEnabled()) {
       return;
@@ -470,38 +477,30 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
     <>
       {hasRenderableRequestContent ? (
         <div className="space-y-1.5">
-          <RequestHeader />
-
-          <div className="mt-1 p-1.5 bg-slate-800/50 rounded text-[10px]">
-            <div className="max-h-[260px] overflow-y-auto pr-1 space-y-1">
-              {messagePreview ? (
-                <div className="space-y-0.5">
-                  <div className="text-slate-500 mb-0.5">Message:</div>
-                  <pre className="whitespace-pre-wrap break-words text-slate-200 font-sans">
-                    {messagePreview}
-                  </pre>
-                </div>
-              ) : null}
-              {primaryInlinePreviewAsset ? (
-                <button
-                  type="button"
-                  className="block w-full overflow-hidden rounded border border-slate-700/70 bg-slate-950/70 transition hover:border-slate-500"
-                  onClick={() => setSelectedAsset(primaryInlinePreviewAsset)}
-                  title={getAssetDisplayName(primaryInlinePreviewAsset)}
-                >
-                  <SecureImage
-                    src={primaryInlinePreviewAsset.resolvedUrl}
-                    alt={getAssetDisplayName(primaryInlinePreviewAsset)}
-                    className="max-h-[220px] w-full object-contain"
-                    loading="lazy"
-                  />
-                </button>
-              ) : null}
-              {attachmentPreviewAssets.length > 0
-                ? renderAssetPills(attachmentPreviewAssets)
-                : null}
-            </div>
-          </div>
+          <RequestHeader title={previewTitle} reason={previewReason} />
+          {messagePreview ? (
+            <pre className="max-h-[120px] overflow-y-auto whitespace-pre-wrap break-words font-sans text-[10px] text-black/70">
+              {messagePreview}
+            </pre>
+          ) : null}
+          {primaryInlinePreviewAsset ? (
+            <button
+              type="button"
+              className="block w-full overflow-hidden rounded border border-black/10 bg-white transition hover:border-black/25"
+              onClick={() => setSelectedAsset(primaryInlinePreviewAsset)}
+              title={getAssetDisplayName(primaryInlinePreviewAsset)}
+            >
+              <SecureImage
+                src={primaryInlinePreviewAsset.resolvedUrl}
+                alt={getAssetDisplayName(primaryInlinePreviewAsset)}
+                className="max-h-[220px] w-full object-contain"
+                loading="lazy"
+              />
+            </button>
+          ) : null}
+          {!primaryInlinePreviewAsset && attachmentPreviewAssets.length > 0
+            ? renderAssetPills(attachmentPreviewAssets)
+            : null}
         </div>
       ) : null}
       {renderAssetPreviewDialog()}

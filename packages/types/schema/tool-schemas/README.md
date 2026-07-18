@@ -56,7 +56,7 @@ p1_file:
 
 | Consolidated Tool | Replaces | Actions |
 |------------------|----------|---------|
-| `p1_file` | legacy file aliases and wrappers | view, write, update, delete, search, annotate |
+| `p1_file` | legacy file aliases and wrappers | view, write, update, delete, search |
 | `p1_system` | p1_system_speak, p1_system_wait | speak, wait, respond_to_user |
 | `p1_tool` | p1_system_execute_tool and other legacy tool-management wrappers | execute, list, list_names, approval |
 | `p1_agent` | p1_system_create_agent, p1_system_list_agents, etc. | create, list, get, update, delete, preview |

@@ -1,9 +1,10 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo } from 'react';
+import { memo, useMemo, useRef } from 'react';
 
 import { ListChecks } from 'lucide-react';
 
+import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 import { TodoItem, TodoListSnapshot } from './TodoListSnapshot';
 
@@ -32,31 +33,94 @@ interface ViewTodosToolOutput {
   canFinalize: boolean;
 }
 
+const normalizeTodoStatus = (status: string | undefined): TodoItem['status'] => {
+  switch ((status ?? '').trim().toLowerCase()) {
+    case 'completed':
+    case 'done':
+      return 'completed';
+    case 'cancelled':
+    case 'canceled':
+      return 'cancelled';
+    case 'in_progress':
+    case 'in progress':
+      return 'in_progress';
+    case 'processing':
+      return 'processing';
+    default:
+      return 'pending';
+  }
+};
+
+const extractToolText = (result: unknown): string => {
+  if (!result || typeof result !== 'object') return '';
+  const content = (result as { content?: unknown }).content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map(item =>
+      item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string'
+        ? ((item as { text: string }).text ?? '')
+        : ''
+    )
+    .filter(Boolean)
+    .join('\n');
+};
+
+export const parseTodoItemsFromToolText = (text: string): TodoItem[] =>
+  text
+    .split('\n')
+    .map(line => {
+      const match = line.match(
+        /^\s*\d+\.\s+(?:[^\[]+\s+)?\[[^\]]+\]\s+\[([^\]]+)\]\s+(.+?)(?:\s+\(id:\s*([^)]+)\))?\s*$/u
+      );
+      if (!match) return null;
+      const content = match[2].replace(/\s+\(id:\s*[^)]+\)\s*$/u, '').trim();
+      if (!content) return null;
+      return {
+        id: match[3]?.trim() || `persisted-${content}`,
+        content,
+        status: normalizeTodoStatus(match[1]),
+      } satisfies TodoItem;
+    })
+    .filter((item): item is TodoItem => Boolean(item));
+
 /** Response preview for p1_todo action=view - shows the current todo list snapshot */
 export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)
   const typedResult = extractTypedOutput<ViewTodosToolOutput>(result, _meta);
-  const summary = typedResult?.summary;
-
-  // Map items to TodoItem format
-  const todos: TodoItem[] = (typedResult?.items || []).map(item => ({
-    id: item.id || '',
-    content: item.content || '',
-    status: (item.status as TodoItem['status']) || 'pending',
-  }));
+  const structuredTodos = useMemo<TodoItem[]>(
+    () =>
+      (Array.isArray(typedResult?.items) ? typedResult.items : []).map(item => ({
+        id: item.id || '',
+        content: item.content || '',
+        status: normalizeTodoStatus(item.status),
+        cancelledReason: item.cancelledReason,
+      })),
+    [typedResult?.items]
+  );
+  const persistedTodos = useMemo(
+    () => parseTodoItemsFromToolText(extractToolText(result)),
+    [result]
+  );
+  const nextTodos = structuredTodos.length > 0 ? structuredTodos : persistedTodos;
+  const retainedTodosRef = useRef<TodoItem[]>([]);
+  if (nextTodos.length > 0) {
+    retainedTodosRef.current = nextTodos;
+  }
+  const todos = nextTodos.length > 0 ? nextTodos : retainedTodosRef.current;
+  const completed = todos.filter(todo => todo.status === 'completed').length;
+  const summary = typedResult?.summary ?? (todos.length > 0 ? { total: todos.length, completed } : null);
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-emerald-300">
-        <ListChecks size={12} />
-        <span className="font-medium text-xs">{t('toolResponse.todoList')}</span>
-        {summary && (
-          <span className="text-[10px] text-slate-400 ml-auto">
-            {t('toolResponse.todoProgress', { completed: summary.completed, total: summary.total })}
-          </span>
-        )}
-      </div>
+      <ToolPreviewHeader
+        icon={<ListChecks size={12} />}
+        title={
+          summary
+            ? `${t('toolResponse.todoList')} · ${t('toolResponse.todoProgress', { completed: summary.completed, total: summary.total })}`
+            : t('toolResponse.todoList')
+        }
+      />
       {todos.length > 0 ? (
         <TodoListSnapshot todos={todos} />
       ) : (

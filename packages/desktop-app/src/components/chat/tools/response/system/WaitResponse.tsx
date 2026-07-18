@@ -45,11 +45,18 @@ export const WaitResponse = memo(({ args, result, isError, _meta }: ToolResponse
           : 'Waiting';
 
   return (
-    <ToolPreviewHeader
-      icon={success ? <CheckCircle2 size={12} /> : <Clock size={12} />}
-      title={label}
-      tone={isError ? 'error' : success ? 'success' : 'warning'}
-    />
+    <div className="text-black">
+      <ToolPreviewHeader
+        icon={success ? <CheckCircle2 size={12} /> : <Clock size={12} />}
+        title={label}
+        tone={isError ? 'error' : success ? 'success' : 'warning'}
+      />
+      {requestedSeconds !== null && actualSeconds !== null ? (
+        <div className="mt-0.5 text-[10px] text-black/65">
+          Requested {requestedSeconds.toFixed(1)}s · elapsed {actualSeconds.toFixed(1)}s
+        </div>
+      ) : null}
+    </div>
   );
 });
 WaitResponse.displayName = 'WaitResponse';

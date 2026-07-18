@@ -234,17 +234,21 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
 });
 FinalizeMessageRequest.displayName = 'FinalizeMessageRequest';
 
-// p1_system set_chat_title
-export const SetChatTitleRequest = memo(({ args }: ToolRequestProps) => {
+// p1_system set_chat_title (user-facing: Initialize Task)
+export const InitializeTaskRequest = memo(({ args }: ToolRequestProps) => {
   const title = typeof args.title === 'string' ? args.title.trim() : '';
   return (
     <div className="space-y-1.5">
-      <RequestHeader title="Chat title" />
-      {title && <div className="text-[10px] text-slate-400">“{title}”</div>}
+      <RequestHeader title="Initialize Task" />
+      {title && (
+        <div className="text-[10px] text-slate-400">
+          <span className="font-medium text-slate-300">Task Title:</span> “{title}”
+        </div>
+      )}
     </div>
   );
 });
-SetChatTitleRequest.displayName = 'SetChatTitleRequest';
+InitializeTaskRequest.displayName = 'InitializeTaskRequest';
 
 // p1_avatar with action: speak (legacy: p1_system_speak, p1_system with action: speak)
 export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
@@ -706,12 +710,6 @@ export const UpdateSystemRequest = memo(({ args, agentId, sessionId }: ToolReque
                 loading="lazy"
               />
             )}
-          </div>
-        ) : null}
-        {backgroundPreview && backgroundPreview.additionalItemCount > 0 ? (
-          <div className="text-[10px] text-slate-500">
-            +{backgroundPreview.additionalItemCount} more background
-            {backgroundPreview.additionalItemCount === 1 ? '' : 's'}
           </div>
         ) : null}
       </div>
@@ -2063,32 +2061,44 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
   const nextRunAt = args.nextRunAt as string | undefined;
   const search = args.search as string | undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
+  const followUp = typeof args.message === 'string' ? args.message.trim() : '';
   const triggerJson = formatJsonBlock(trigger, 1000);
   const sequenceJson = formatJsonBlock(sequence, 1000);
   const title =
     action === 'create_ephemeral_browser_link_task' ||
     action === 'create_ephemeral_native_link_task'
       ? 'Create Link Task'
-      : action === 'clone'
+      : action === 'continue'
+        ? 'Task Continue'
+        : action === 'clone'
         ? t('toolRequest.cloneTask')
         : taskId
           ? t('toolRequest.updateTask')
           : t('toolRequest.createTask');
   return (
-    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className="flex flex-wrap items-center gap-2 text-blue-200">
-        <Plus size={14} />
+    <div className="space-y-3 rounded-lg border border-border/70 bg-muted/25 p-3 text-foreground">
+      <div className="flex flex-wrap items-center gap-2 text-foreground">
+        {action === 'continue' ? (
+          <RefreshCw size={14} className="animate-spin" />
+        ) : (
+          <Plus size={14} />
+        )}
         <span className="font-medium text-sm">{title}</span>
-        {name && <span className="text-[11px] font-mono text-blue-200/70">{name}</span>}
+        {name && <span className="font-mono text-[11px] text-muted-foreground">{name}</span>}
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      {description && <div className="text-xs text-slate-300">{description}</div>}
+      {reason && <div className="text-xs italic text-muted-foreground">{reason}</div>}
+      {description && <div className="text-xs text-foreground">{description}</div>}
+      {action === 'continue' && followUp ? (
+        <div className="whitespace-pre-wrap rounded border border-border/70 bg-background/60 px-2 py-1.5 text-xs text-foreground">
+          {followUp}
+        </div>
+      ) : null}
       {categories && categories.length > 0 && (
         <div className="flex flex-wrap gap-2 text-[11px]">
           {categories.map(category => (
             <span
               key={category as string}
-              className="rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-blue-200"
+              className="rounded-full border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-sky-700 dark:text-sky-300"
             >
               {String(category)}
             </span>

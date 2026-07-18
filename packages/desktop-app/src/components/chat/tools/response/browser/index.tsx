@@ -10,14 +10,15 @@ import {
   Download,
   FileCheck,
   FileText,
+  Globe,
   Layers,
   List,
   Loader2,
   XCircle,
 } from 'lucide-react';
 
-import { SecureImage } from '../../../../shared/SecureMedia';
 import { ToolPillIcon } from '../../../shared/ToolPillIcon';
+import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
@@ -68,14 +69,12 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
     const framePath = afterFrame?.path;
     const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
     return (
-      <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
-          {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
-          <span className="font-medium text-xs">{t('toolResponse.navigateWithNetworkLogs')}</span>
-        </div>
-        <div className="text-xs text-slate-500 break-all">{url}</div>
+      <ScreenshotPreview
+        screenshotUrl={screenshotUrl}
+        icon={isError ? <XCircle size={12} /> : <Globe size={12} />}
+        title={t('toolResponse.navigateWithNetworkLogs')}
+      >
+        <div className="text-[10px] text-black/65 break-all">{url}</div>
         <KeyValueGrid
           rows={[
             { label: t('toolResponse.labels.window'), value: windowId, mono: true },
@@ -93,17 +92,7 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
             { label: t('toolResponse.labels.count'), value: count },
           ]}
         />
-        {screenshotUrl && (
-          <div className="rounded overflow-hidden border border-slate-700/60">
-            <SecureImage
-              src={screenshotUrl}
-              alt={t('toolResponse.pageScreenshot')}
-              className="w-full h-auto max-h-[120px] object-contain bg-slate-900"
-              loading="lazy"
-            />
-          </div>
-        )}
-      </div>
+      </ScreenshotPreview>
     );
   }
 );
@@ -141,11 +130,10 @@ export const BrowserAttachDebuggerResponse = memo(({ isError, _meta }: ToolRespo
     undefined;
 
   return (
-    <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
-        {appIcon ? (
+    <ScreenshotPreview
+      screenshotUrl={screenshotUrl}
+      icon={
+        appIcon ? (
           <ToolPillIcon
             src={appIcon}
             sizeClassName="h-3.5 w-3.5"
@@ -156,9 +144,10 @@ export const BrowserAttachDebuggerResponse = memo(({ isError, _meta }: ToolRespo
           <XCircle size={12} />
         ) : (
           <CheckCircle2 size={12} />
-        )}
-        <span className="font-medium text-xs">Attach debugger</span>
-      </div>
+        )
+      }
+      title="Attach debugger"
+    >
       <KeyValueGrid
         rows={[
           { label: 'Window', value: result?.windowId ?? _meta?.windowId, mono: true },
@@ -171,17 +160,7 @@ export const BrowserAttachDebuggerResponse = memo(({ isError, _meta }: ToolRespo
           { label: 'Console', value: result?.consoleLogsPath, mono: true },
         ]}
       />
-      {screenshotUrl && (
-        <div className="rounded overflow-hidden border border-slate-700/60">
-          <SecureImage
-            src={screenshotUrl}
-            alt="Attached app screenshot"
-            className="w-full h-auto max-h-[140px] object-contain bg-slate-900"
-            loading="lazy"
-          />
-        </div>
-      )}
-    </div>
+    </ScreenshotPreview>
   );
 });
 BrowserAttachDebuggerResponse.displayName = 'BrowserAttachDebuggerResponse';

@@ -5,9 +5,9 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { Bell, Calendar, Mail, StickyNote, Users } from 'lucide-react';
+import { Bell, Calendar, Image, Mail, StickyNote, Users } from 'lucide-react';
 
-import { SecureImage } from '../../../../shared/SecureMedia';
+import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { BaseRequestPreview } from '../../components/BaseToolPreview';
 import {
   getPhotoRequestPreviewPhotos,
@@ -357,60 +357,35 @@ export const PhotosRequest = memo(({ args, result, _meta }: ToolRequestProps) =>
   const { t } = useTypedTranslation();
   const albumName = typeof args.albumName === 'string' ? args.albumName : undefined;
   const exportPath = args.exportPath as string | undefined;
-  const previewPhotos = getPhotoRequestPreviewPhotos(result, _meta).slice(0, 8);
+  const previewPhotos = getPhotoRequestPreviewPhotos(result, _meta).slice(0, 1);
+  const previewPhoto = previewPhotos[0];
+  const previewLabel = previewPhoto
+    ? previewPhoto.filename || previewPhoto.name || previewPhoto.title || 'Photo'
+    : null;
+  const previewUrl = previewPhoto ? resolvePhotoPreviewUrl(previewPhoto) : null;
   if (!hasVisiblePhotosRequestContent(args, result, _meta)) {
     return null;
   }
   return (
-    <div className="space-y-2">
-      {(albumName || exportPath) && (
-        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-          {albumName ? (
-            <div className="truncate text-xs font-semibold text-slate-100">{albumName}</div>
-          ) : (
-            <div />
-          )}
-          <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-300">
-            {exportPath && (
-              <span className="rounded-full bg-pink-500/10 px-2 py-0.5 text-pink-200">
-                {t('common.export')}
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-      {previewPhotos.length > 0 && (
-        <div className="-mx-0.5 flex gap-2 overflow-x-auto pb-1">
-          {previewPhotos.map((photo, index) => {
-            const label = photo.filename || photo.name || photo.title || 'Photo';
-            const previewUrl = resolvePhotoPreviewUrl(photo);
-            return (
-              <div
-                key={`${photo.id || photo.filename || photo.filePath || index}`}
-                className="w-32 shrink-0"
-              >
-                {previewUrl ? (
-                  <SecureImage
-                    src={previewUrl}
-                    alt={label}
-                    className="h-24 w-full rounded object-cover bg-slate-900"
-                  />
-                ) : null}
-                <div className="space-y-0.5 px-0.5 py-1 text-[11px] text-slate-300">
-                  <div className="truncate font-semibold text-slate-100">{label}</div>
-                  {photo.date ? <div className="truncate text-slate-400">{photo.date}</div> : null}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-      {exportPath && (
-        <div className="rounded bg-slate-950/70 p-2 text-[10px] text-slate-300">
+    <ScreenshotPreview
+      screenshotUrl={previewUrl ?? undefined}
+      icon={<Image size={12} />}
+      title={albumName ? `Photos · ${albumName}` : 'Photos'}
+      description={
+        previewLabel ? (
+          <span className="text-[10px] text-black/65">
+            {previewLabel}
+            {previewPhoto?.date ? ` · ${previewPhoto.date}` : ''}
+          </span>
+        ) : undefined
+      }
+    >
+      {exportPath ? (
+        <div className="text-[10px] text-black/65">
           {t('common.exportTo')}: {exportPath}
         </div>
-      )}
-    </div>
+      ) : null}
+    </ScreenshotPreview>
   );
 });
 PhotosRequest.displayName = 'PhotosRequest';

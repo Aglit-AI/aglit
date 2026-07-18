@@ -827,7 +827,7 @@ function ToolDetailDialogComponent({
                 </div>
               ) : null}
               {hasDetailsPanel && (
-                <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-800">
+                <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-transparent text-foreground">
                   {tabBar}
                   <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
                     {activeTab === 'request' && (

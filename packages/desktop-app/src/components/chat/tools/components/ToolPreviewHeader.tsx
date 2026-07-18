@@ -10,10 +10,10 @@ interface ToolPreviewHeaderProps {
 
 const TOOL_PREVIEW_HEADER_TONES: Record<ToolPreviewHeaderTone, string> = {
   default: 'text-foreground',
-  success: 'text-emerald-700 dark:text-emerald-300',
-  error: 'text-rose-700 dark:text-rose-300',
-  warning: 'text-amber-700 dark:text-amber-300',
-  info: 'text-sky-700 dark:text-sky-300',
+  success: 'text-foreground',
+  error: 'text-foreground',
+  warning: 'text-foreground',
+  info: 'text-foreground',
 };
 
 export const ToolPreviewHeader = memo(

@@ -15,6 +15,7 @@ import { fetchProviderSetupStatus } from '../../../utils/setupChecks';
 import { type ProviderSelectorOption } from '../../chat/shared/ProviderSelectorChips';
 import { SetupWizardDialog } from './SetupWizardDialog';
 import {
+  canAdvanceProviderSetupStep,
   canStartProviderQuickStartLaunch,
   resolveProviderQuickStartLaunchMode,
 } from './providerAuthLaunchPolicy';
@@ -1231,13 +1232,22 @@ export function UnifiedSetupWizard({
         resetProviderAuthFlow();
         geminiAutoLaunchAttemptedRef.current = false;
 
-        const ready = await checkGeminiReady();
-        if (!ready) {
+        const isAuthenticated = selectedProviderRequiresCliAuth
+          ? await checkGeminiReady()
+          : false;
+        const canAdvance = canAdvanceProviderSetupStep({
+          requiresCliAuth: selectedProviderRequiresCliAuth,
+          isProviderAuthenticated: isAuthenticated,
+        });
+        if (!canAdvance) {
           const guidance = selectedProviderRequiresCliAuth
             ? `Complete ${selectedProviderLabel} sign-in before continuing.`
             : `Unable to configure ${selectedProviderLabel}. Check your local setup and try again.`;
           setNextValidationMessage(guidance);
           return;
+        }
+        if (!selectedProviderRequiresCliAuth) {
+          setGeminiReady(true);
         }
       }
 

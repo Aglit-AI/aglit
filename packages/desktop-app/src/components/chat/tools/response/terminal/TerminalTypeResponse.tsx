@@ -19,9 +19,9 @@ interface TerminalTypeResponseProps extends ToolResponseProps {
 
 /** Response preview for p1_terminal (action=type) - shows command output */
 export const TerminalTypeResponse = memo(
-  ({ args, isError, _meta, renderOutputPreview = true }: TerminalTypeResponseProps) => {
+  ({ args, result, isError, _meta, renderOutputPreview = true }: TerminalTypeResponseProps) => {
     const { t } = useTypedTranslation();
-    const typedResult = extractTypedOutput<P1TerminalTypeOutput>(undefined, _meta);
+    const typedResult = extractTypedOutput<P1TerminalTypeOutput>(result, _meta);
 
     const command =
       typeof args.text === 'string' && args.text.trim().length > 0
@@ -44,6 +44,14 @@ export const TerminalTypeResponse = memo(
 
     const hasOutput = Boolean(normalizedOutput);
     const commandSuccess = !isError && (exitCode === undefined || exitCode === 0);
+    const isQuery = args.action === 'query';
+    const combinedQueryPreview = useMemo(
+      () =>
+        [normalizedCommand ? `$ ${normalizedCommand}` : null, normalizedOutput]
+          .filter((value): value is string => Boolean(value))
+          .join('\n\n'),
+      [normalizedCommand, normalizedOutput]
+    );
 
     return (
       <div className="min-w-0 max-w-full space-y-1 overflow-hidden text-foreground">
@@ -56,15 +64,22 @@ export const TerminalTypeResponse = memo(
           }
           tone={commandSuccess ? 'success' : 'error'}
         />
-        {normalizedCommand && (
+        {isQuery && combinedQueryPreview ? (
+          <CodePreview
+            value={combinedQueryPreview}
+            language="text"
+            textSize="xs"
+            className="max-h-[180px] w-full max-w-full overflow-auto rounded border border-slate-700 bg-slate-950 !text-slate-100"
+          />
+        ) : normalizedCommand ? (
           <CodePreview
             value={`$ ${normalizedCommand}`}
             language="bash"
             textSize="xs"
             className="w-full max-w-full overflow-x-auto rounded border border-slate-300/80 bg-slate-950 text-slate-100 max-h-[80px]"
           />
-        )}
-        {renderOutputPreview && hasOutput && (
+        ) : null}
+        {!isQuery && renderOutputPreview && hasOutput && (
           <CodePreview
             value={normalizedOutput!}
             language="text"

@@ -3,10 +3,10 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { CheckCircle, ExternalLink, XCircle } from 'lucide-react';
+import { Globe } from 'lucide-react';
 
 import { openExternalUrl } from '../../../../../utils/externalLinks';
-import { SecureImage } from '../../../../shared/SecureMedia';
+import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 /** Frame captured by the streaming interceptor */
@@ -35,22 +35,19 @@ export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolRespo
   const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
 
   return (
-    <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-      >
-        {success ? <CheckCircle size={12} /> : <XCircle size={12} />}
-        <span className="font-medium text-[11px]">
-          {success ? t('toolResponse.pageLoaded') : t('toolResponse.navigationFailed')}
-        </span>
-      </div>
-      <div className="flex items-center gap-1.5 text-[10px]">
-        <ExternalLink size={10} className="text-blue-400 shrink-0" />
+    <ScreenshotPreview
+      screenshotUrl={screenshotUrl}
+      icon={<Globe size={12} />}
+      title={
+        success ? (title ? `Navigate · ${title}` : 'Navigate') : t('toolResponse.navigationFailed')
+      }
+    >
+      <div className="text-[10px] text-black/65">
         <a
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="font-mono text-blue-200 hover:text-blue-100 underline break-all truncate"
+          className="block truncate break-all font-mono underline hover:text-black"
           onClick={event => {
             if (openExternalUrl(url)) {
               event.preventDefault();
@@ -60,18 +57,7 @@ export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolRespo
           {url}
         </a>
       </div>
-      {title && <div className="text-[10px] text-slate-400 truncate">{title}</div>}
-      {screenshotUrl && (
-        <div className="rounded overflow-hidden border border-slate-700/60">
-          <SecureImage
-            src={screenshotUrl}
-            alt={title || t('toolResponse.pageLoaded')}
-            className="w-full h-auto max-h-[100px] object-contain bg-slate-900"
-            loading="lazy"
-          />
-        </div>
-      )}
-    </div>
+    </ScreenshotPreview>
   );
 });
 BrowserNavigateResponse.displayName = 'BrowserNavigateResponse';

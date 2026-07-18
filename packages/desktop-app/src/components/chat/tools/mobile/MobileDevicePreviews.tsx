@@ -1,15 +1,13 @@
-import { resolveSessionAssetSrc, SecureImage } from '@/components/shared/SecureMedia';
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+
 import { memo } from 'react';
-import {
-  CheckCircle2,
-  CircleAlert,
-  Radio,
-  Smartphone,
-  TabletSmartphone,
-} from 'lucide-react';
+
+import { CheckCircle2, CircleAlert, Radio, Smartphone, TabletSmartphone } from 'lucide-react';
+
+import { ScreenshotPreview } from '../../tool-previews/screenshot-preview';
 import { KeyValueGrid, type KeyValueRow } from '../browserPreviewUtils';
 import { RequestHeader } from '../components/BaseToolPreview';
-import { extractTypedOutput, type ToolRequestProps, type ToolResponseProps } from '../shared';
+import { type ToolRequestProps, type ToolResponseProps, extractTypedOutput } from '../shared';
 
 export type MobileDevicePlatform = 'ios' | 'android';
 
@@ -88,8 +86,8 @@ const requestRows = (
     label: 'Device',
     value:
       platform === 'ios'
-        ? readString(args.udid) ?? 'Connected iPhone'
-        : readString(args.serial) ?? 'Connected Android',
+        ? (readString(args.udid) ?? 'Connected iPhone')
+        : (readString(args.serial) ?? 'Connected Android'),
     mono: Boolean(readString(platform === 'ios' ? args.udid : args.serial)),
   },
   { label: 'App', value: readString(args.bundleId) ?? readString(args.packageName), mono: true },
@@ -164,16 +162,12 @@ export const MobileDeviceRequest = memo(
     const action = readString(args.action) ?? 'status';
     const Icon = platform === 'ios' ? Smartphone : TabletSmartphone;
     return (
-      <div className="space-y-2">
-        <div className="flex items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/10 text-sky-300">
-            <Icon size={15} aria-hidden="true" />
-          </span>
-          <RequestHeader
-            title={`${platformLabel(platform)} · ${formatAction(action)}`}
-            reason={readString(args.x_aglit_ai_tool_reason)}
-          />
-        </div>
+      <div className="space-y-1.5 text-black">
+        <RequestHeader
+          icon={<Icon size={12} aria-hidden="true" />}
+          title={`${platformLabel(platform)} · ${formatAction(action)}`}
+          reason={readString(args.x_aglit_ai_tool_reason)}
+        />
         <KeyValueGrid rows={requestRows(platform, args)} valueLineClamp={2} />
       </div>
     );
@@ -194,35 +188,20 @@ export const MobileDeviceResponse = memo(
     const success = output?.success !== false && !isError;
     const path = screenshotPath(output, _meta);
     const imageSrc = path
-      ? resolveSessionAssetSrc([path]) ?? (/^(?:data:|https?:)/i.test(path) ? path : null)
+      ? (resolveSessionAssetSrc([path]) ?? (/^(?:data:|https?:)/i.test(path) ? path : null))
       : null;
     const error = readString(output?.error);
     const Icon = success ? CheckCircle2 : CircleAlert;
     const isStream = action === 'stream' && success;
     return (
-      <div className="space-y-2">
-        <div
-          className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-        >
-          <Icon size={14} aria-hidden="true" />
-          <span className="text-xs font-medium">
-            {platformLabel(platform)} · {formatAction(action)} {success ? 'complete' : 'failed'}
-          </span>
-          {isStream && <Radio size={12} className="text-sky-300" aria-label="Stream ready" />}
-        </div>
-        {error && <p className="text-[10px] text-rose-300">{error}</p>}
+      <ScreenshotPreview
+        screenshotUrl={imageSrc ?? undefined}
+        icon={isStream ? <Radio size={12} aria-label="Stream ready" /> : <Icon size={12} />}
+        title={`${platformLabel(platform)} · ${formatAction(action)} ${success ? 'complete' : 'failed'}`}
+        description={error ? <span className="text-[10px] text-black/65">{error}</span> : undefined}
+      >
         <KeyValueGrid rows={responseRows(platform, output)} valueLineClamp={2} />
-        {imageSrc && (
-          <div className="overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950">
-            <SecureImage
-              src={imageSrc}
-              alt={`${platformLabel(platform)} ${formatAction(action)} result`}
-              className="max-h-[220px] w-full object-contain"
-              loading="lazy"
-            />
-          </div>
-        )}
-      </div>
+      </ScreenshotPreview>
     );
   }
 );

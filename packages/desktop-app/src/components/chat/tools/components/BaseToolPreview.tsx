@@ -40,14 +40,12 @@ export const RequestHeader = memo(({ icon, title, reason }: RequestHeaderProps) 
 RequestHeader.displayName = 'RequestHeader';
 
 /** Base request preview - simplified request content without redundant glyph chrome */
-export const BaseRequestPreview = memo(
-  ({ icon, title, reason, children }: BaseRequestProps) => (
-    <div className="space-y-1.5">
-      <RequestHeader icon={icon} title={title} reason={reason} />
-      {children}
-    </div>
-  )
-);
+export const BaseRequestPreview = memo(({ icon, title, reason, children }: BaseRequestProps) => (
+  <div className="space-y-1.5">
+    <RequestHeader icon={icon} title={title} reason={reason} />
+    {children}
+  </div>
+));
 BaseRequestPreview.displayName = 'BaseRequestPreview';
 
 interface BaseResponseProps {
@@ -71,17 +69,17 @@ export const BaseResponsePreview = memo(
           title={title}
           tone={isError ? 'error' : 'success'}
         />
-        {children}
         {frameUrl && (
-          <div className="rounded overflow-hidden border border-slate-700/60">
+          <div className="overflow-hidden rounded border border-border/70 bg-muted/20">
             <SecureImage
               src={frameUrl}
               alt={`${title} result`}
-              className="w-full h-auto max-h-[120px] object-contain bg-slate-900"
+              className="h-auto max-h-[160px] w-full bg-black object-contain"
               loading="lazy"
             />
           </div>
         )}
+        {!frameUrl && children}
       </div>
     );
   }
@@ -112,7 +110,7 @@ interface ActionResponseProps {
 /** Simple action response - success/error with optional message */
 export const ActionResponse = memo(({ title, isError, message }: ActionResponseProps) => (
   <BaseResponsePreview title={title} isError={isError}>
-    {message && <div className="text-[10px] text-slate-400">{message}</div>}
+    {message && <div className="text-[10px] text-muted-foreground">{message}</div>}
   </BaseResponsePreview>
 ));
 ActionResponse.displayName = 'ActionResponse';
@@ -155,8 +153,12 @@ interface LoadingResponseProps {
 /** Loading response - shows spinner */
 export const LoadingResponse = memo(({ title, message }: LoadingResponseProps) => (
   <div className="space-y-1.5">
-    <ToolPreviewHeader icon={<Loader2 size={12} className="animate-spin" />} title={title} tone="info" />
-    {message && <div className="text-[10px] text-slate-400">{message}</div>}
+    <ToolPreviewHeader
+      icon={<Loader2 size={12} className="animate-spin" />}
+      title={title}
+      tone="info"
+    />
+    {message && <div className="text-[10px] text-muted-foreground">{message}</div>}
   </div>
 ));
 LoadingResponse.displayName = 'LoadingResponse';
@@ -168,7 +170,7 @@ interface CodeBlockProps {
 
 /** Simple code block display */
 export const CodeBlock = memo(({ code }: CodeBlockProps) => (
-  <pre className="rounded bg-slate-900 border border-slate-700/60 p-2 overflow-x-auto text-[10px] text-slate-300 font-mono max-h-[120px]">
+  <pre className="max-h-[120px] overflow-x-auto rounded border border-border/70 bg-muted/35 p-2 font-mono text-[10px] text-foreground">
     {code}
   </pre>
 ));
@@ -187,13 +189,13 @@ export const KeyValueRow = memo(({ label, value, mono }: KeyValueRowProps) => {
 
   return (
     <div className="flex items-baseline gap-1.5 text-[10px]">
-      <span className="text-slate-500 shrink-0">{label}:</span>
+      <span className="shrink-0 text-muted-foreground">{label}:</span>
       {mono ? (
-        <code className="px-1 py-0.5 rounded bg-slate-800/80 text-slate-300 font-mono text-[9px] break-all">
+        <code className="break-all rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-foreground">
           {displayValue}
         </code>
       ) : (
-        <span className="text-slate-300 break-words">{displayValue}</span>
+        <span className="break-words text-foreground">{displayValue}</span>
       )}
     </div>
   );

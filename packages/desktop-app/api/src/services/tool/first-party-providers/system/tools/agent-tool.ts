@@ -52,6 +52,7 @@ import { RemoteAccessMapping, RemoteAccessService } from '../../../../remote/rem
 import { ApiKeyService } from '../../../../auth/api-key-service';
 import { ClaudeDesktopAgentManager } from '../../../../agent/claude-desktop-agent-manager';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { fetchTeamEnergySummary } from '../../../../provider/team-energy-service';
 import { getManagedResourcesSnapshot } from '../../../../workspace/workspace-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -72,6 +73,7 @@ type AgentToolRuntimeArgs = {
   agentConfig?: AgentConfig;
   updates?: Partial<AgentConfig>;
   skillsText?: string;
+  includeTeamEnergy?: boolean;
   // Backward-compatible aliases accepted by runtime.
   name?: string;
   expiresIn?: string;
@@ -216,7 +218,7 @@ export class AgentTool extends BaseAgentBuilderTool {
         case 'import':
           return await this.importAgent(args);
         case 'get':
-          return await this.getAgent(args);
+          return await this.getAgent(args, storageManager);
         case 'list':
           return await this.listAgents(args);
         case 'test':
@@ -693,7 +695,10 @@ export class AgentTool extends BaseAgentBuilderTool {
   // GET
   // ─────────────────────────────────────────────────────────────
 
-  private async getAgent(args: AgentToolInput): Promise<CallToolResult> {
+  private async getAgent(
+    args: AgentToolInput,
+    storageManager: FileStorageManager
+  ): Promise<CallToolResult> {
     const { agentId } = args;
 
     if (!agentId) {
@@ -703,7 +708,14 @@ export class AgentTool extends BaseAgentBuilderTool {
     // Don't log simple get operations - they're too frequent
     const agent = await this.resolveAgentForRead(args);
 
-    const result = { agent, found: !!agent };
+    const teamEnergy = args.includeTeamEnergy
+      ? await fetchTeamEnergySummary(storageManager)
+      : undefined;
+    const result = {
+      agent,
+      found: !!agent,
+      ...(args.includeTeamEnergy ? { teamEnergy: teamEnergy ?? null } : {}),
+    };
 
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`, {

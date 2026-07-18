@@ -51,6 +51,11 @@ import { getRemoteRuntime } from '../../config/remote-runtime';
 import { p1_chatTools, p1_systemTools } from '../../generated/tool-client';
 import { useAuth } from '../../hooks/useAuth';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
+import {
+  DEFAULT_USER_NOTIFICATION_PREFERENCES,
+  type UserNotificationPreferences,
+  cacheUserNotificationPreferences,
+} from '../../config/notificationPreferences';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
 import { useSettingsStore } from '../../stores/settingsStore';
@@ -78,7 +83,6 @@ type SettingsSidebarTab =
   | 'account-management'
   | 'emergency'
   | 'computer-metrics'
-  | 'workspace'
   | 'devices'
   | 'billing'
   | 'account'
@@ -199,6 +203,9 @@ type PersistedCompanySelection = {
 };
 
 const COMPANY_SELECTION_STORAGE_KEY = 'settings-dialog-company-selection-v1';
+const DESKTOP_DOWNLOAD_URL = 'https://aglit.ai/';
+const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
+const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
 const DEFAULT_SCOPE_ID = 'Default';
 const formatOrganizationLabel = (organizationId: string): string =>
   organizationId === DEFAULT_SCOPE_ID ? 'Default Org' : organizationId;
@@ -240,30 +247,8 @@ const buildFallbackJoinOptions = (companyId: string): CompanyJoinOptionsResponse
 const settingsCardClassName = '';
 const settingsWarningCardClassName = 'rounded-xl border border-amber-500/30 bg-amber-500/8 p-5';
 
-type PushNotificationPreferences = {
-  taskCreated: boolean;
-  taskCompleted: boolean;
-  taskUpdates: boolean;
-  todoCompleted: boolean;
-  todoCancelled: boolean;
-  approvals: boolean;
-  clarifications: boolean;
-  chatReplies: boolean;
-};
-
-const DEFAULT_PUSH_NOTIFICATION_PREFERENCES: PushNotificationPreferences = {
-  taskCreated: true,
-  taskCompleted: true,
-  taskUpdates: true,
-  todoCompleted: true,
-  todoCancelled: true,
-  approvals: true,
-  clarifications: true,
-  chatReplies: true,
-};
-
 const PUSH_NOTIFICATION_PREFERENCE_OPTIONS: Array<{
-  key: keyof PushNotificationPreferences;
+  key: keyof UserNotificationPreferences;
   label: string;
   description: string;
 }> = [
@@ -275,12 +260,17 @@ const PUSH_NOTIFICATION_PREFERENCE_OPTIONS: Array<{
   { key: 'approvals', label: 'Approvals', description: 'Tool requests waiting for a decision.' },
   { key: 'clarifications', label: 'Input needed', description: 'Tasks waiting for your input.' },
   { key: 'chatReplies', label: 'Chat replies', description: 'Completed replies outside tasks.' },
+  {
+    key: 'emailNotifications',
+    label: 'Email notifications',
+    description: 'Email copies of responses that did not start from an email.',
+  },
 ];
 
 const settingsPublicApiClient = createDesktopPublicApiClient();
 
 const NotificationPreferencesSettingsCard = memo(function NotificationPreferencesSettingsCard() {
-  const [preferences, setPreferences] = useState(DEFAULT_PUSH_NOTIFICATION_PREFERENCES);
+  const [preferences, setPreferences] = useState(DEFAULT_USER_NOTIFICATION_PREFERENCES);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -291,7 +281,7 @@ const NotificationPreferencesSettingsCard = memo(function NotificationPreference
       .invoke('/users/me/push/preferences', {})
       .then(response => {
         if (!cancelled && response?.preferences) {
-          setPreferences(response.preferences as PushNotificationPreferences);
+          setPreferences(cacheUserNotificationPreferences(response.preferences));
         }
       })
       .catch(loadError => {
@@ -309,7 +299,7 @@ const NotificationPreferencesSettingsCard = memo(function NotificationPreference
     };
   }, []);
 
-  const updatePreference = async (key: keyof PushNotificationPreferences, enabled: boolean) => {
+  const updatePreference = async (key: keyof UserNotificationPreferences, enabled: boolean) => {
     const previous = preferences;
     const next = { ...previous, [key]: enabled };
     setPreferences(next);
@@ -320,7 +310,7 @@ const NotificationPreferencesSettingsCard = memo(function NotificationPreference
         preferences: next,
       });
       if (response?.preferences) {
-        setPreferences(response.preferences as PushNotificationPreferences);
+        setPreferences(cacheUserNotificationPreferences(response.preferences));
       }
     } catch (saveError) {
       setPreferences(previous);
@@ -564,7 +554,6 @@ export const SettingsDialog = memo(function SettingsDialog({
       tab === 'account-management' ||
       tab === 'emergency' ||
       tab === 'computer-metrics' ||
-      tab === 'workspace' ||
       tab === 'devices' ||
       tab === 'billing' ||
       tab === 'ai' ||
@@ -607,12 +596,6 @@ export const SettingsDialog = memo(function SettingsDialog({
         label: 'Computer Metrics',
         description: 'CPU, memory, disk, and runtime health.',
         Icon: Monitor,
-      },
-      {
-        id: 'workspace',
-        label: 'Workspace',
-        description: 'Remote stream startup and workspace behavior.',
-        Icon: Globe,
       },
       {
         id: 'devices',
@@ -1323,6 +1306,20 @@ export const SettingsDialog = memo(function SettingsDialog({
             Icon: Bell,
           },
           {
+            id: 'desktop-download',
+            label: 'Desktop Download',
+            description: 'Get Aglit AI for macOS, Windows, and Linux.',
+            Icon: Monitor,
+            status: 'macOS · Windows · Linux',
+          },
+          {
+            id: 'mobile-download',
+            label: 'Mobile Download',
+            description: 'Take Aglit AI with you on iOS and Android.',
+            Icon: Smartphone,
+            status: 'iOS · Android',
+          },
+          {
             id: 'emergency-kill-switch',
             label: 'Emergency Kill Switch',
             description: 'Stop active Aglit computers, sessions, and remote access.',
@@ -1333,13 +1330,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             label: 'Computer Metrics',
             description: 'Local system and runtime health metrics.',
             Icon: Monitor,
-          },
-          {
-            id: 'workspace-streams',
-            label: 'Workspace',
-            description: 'Anywhere Access, stream startup, and remote workspace behavior.',
-            Icon: Globe,
-            status: builderAccessEnabled ? 'Remote on' : 'Remote off',
           },
           {
             id: 'devices-overview',
@@ -1372,16 +1362,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             label: 'Computer Metrics',
             description: 'Local system and runtime health metrics.',
             Icon: Monitor,
-          },
-        ];
-      case 'workspace':
-        return [
-          {
-            id: 'workspace-streams',
-            label: 'Workspace',
-            description: 'Anywhere Access, stream startup, and remote workspace behavior.',
-            Icon: Globe,
-            status: builderAccessEnabled ? 'Remote on' : 'Remote off',
           },
         ];
       case 'devices':
@@ -2255,6 +2235,14 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
   }, [t]);
 
+  const handleOpenExternalUrl = useCallback(async (url: string) => {
+    try {
+      await typedApi.post('/system/open-external', { url });
+    } catch (error) {
+      console.warn('Failed to open external URL:', error);
+    }
+  }, []);
+
   const renderActiveSettingsContent = () => {
     switch (activeSettingsSectionId) {
       case 'account-management-profile':
@@ -2315,6 +2303,81 @@ export const SettingsDialog = memo(function SettingsDialog({
         );
       case 'account-notifications':
         return <NotificationPreferencesSettingsCard />;
+      case 'desktop-download':
+        return (
+          <div
+            className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm"
+            data-testid="desktop-download-settings"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-800">
+                <Monitor size={18} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-neutral-950">Desktop Download</p>
+                <p className="mt-1 text-[11px] leading-5 text-neutral-600">
+                  Run Aglit AI where your work already lives, with native apps for every major
+                  desktop platform.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2" aria-label="Desktop platforms">
+                  {['macOS', 'Windows', 'Linux'].map(platform => (
+                    <span
+                      key={platform}
+                      className="rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[11px] font-medium text-neutral-700"
+                    >
+                      {platform}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleOpenExternalUrl(DESKTOP_DOWNLOAD_URL)}
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-neutral-950 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800"
+            >
+              <Download size={15} />
+              Download desktop app
+            </button>
+          </div>
+        );
+      case 'mobile-download':
+        return (
+          <div
+            className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm"
+            data-testid="mobile-download-settings"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-800">
+                <Smartphone size={18} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-neutral-950">Mobile Download</p>
+                <p className="mt-1 text-[11px] leading-5 text-neutral-600">
+                  Keep chats, tasks, approvals, and Anywhere Access close on iOS and Android.
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => void handleOpenExternalUrl(IOS_APP_STORE_URL)}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-800 transition-colors hover:bg-neutral-50"
+              >
+                <Download size={15} />
+                Download for iOS
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleOpenExternalUrl(ANDROID_PLAY_STORE_URL)}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-800 transition-colors hover:bg-neutral-50"
+              >
+                <Download size={15} />
+                Download for Android
+              </button>
+            </div>
+          </div>
+        );
       case 'emergency-kill-switch':
         return (
           <div className={settingsCardClassName}>

@@ -1,0 +1,199 @@
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import { executeTool } from '../../../hooks/useToolsAPI';
+import { AgentMemoryDialog } from './AgentMemoryDialog';
+
+jest.mock('@/i18n', () => ({
+  useTypedTranslation: () => ({
+    t: (key: string) => {
+      const translations: Record<string, string> = {
+        'common.action.edit': 'Edit',
+        'common.action.delete': 'Delete',
+        'common.action.remove': 'Remove',
+        'agents.memories.proposals.loading': 'Loading proposals...',
+      };
+      return translations[key] ?? key;
+    },
+  }),
+}));
+
+jest.mock('../../../config/api', () => ({
+  getApiUrl: () => 'http://127.0.0.1:49117',
+}));
+
+jest.mock('../../../hooks/useToolsAPI', () => ({
+  executeTool: jest.fn(async () => ({
+    success: false,
+    error: 'remote tool unavailable',
+  })),
+}));
+
+jest.mock('../../Dialog', () => ({
+  Dialog: ({ isOpen, title, description, children }: any) =>
+    isOpen ? (
+      <div role="dialog" aria-label={title}>
+        <h1>{title}</h1>
+        <p>{description}</p>
+        {children}
+      </div>
+    ) : null,
+}));
+
+jest.mock('./SessionSecurityTab', () => ({
+  SessionSecurityTab: () => <div>Session security profile</div>,
+}));
+
+jest.mock('./useSessionProfiles', () => ({
+  useSessionProfiles: () => ({
+    sessionProfileIds: {
+      browserProfileId: 'browser-profile',
+      terminalProfileId: 'terminal-profile',
+      desktopAppProfileId: 'apps-profile',
+    },
+    fetchedProfiles: {
+      browserProfile: { allowedOrigins: ['https://app.aglit.ai'] },
+      terminalProfile: { allowedReadDirectories: ['/Users/admin/Projects/aglit-ai'] },
+      desktopAppProfile: { allowedAppIds: ['com.apple.Safari'] },
+    },
+  }),
+}));
+
+describe('AgentMemoryDialog', () => {
+  const executeToolMock = executeTool as jest.MockedFunction<typeof executeTool>;
+
+  beforeEach(() => {
+    executeToolMock.mockResolvedValue({
+      success: false,
+      error: 'remote tool unavailable',
+    });
+  });
+
+  it('populates agent settings from initial config when remote tool hydration fails', async () => {
+    const fetchMock = jest.fn(async () => ({
+      json: async () => ({ success: false }),
+    }));
+    (globalThis as any).fetch = fetchMock;
+
+    render(
+      <AgentMemoryDialog
+        isOpen
+        onClose={jest.fn()}
+        agentId="agent-1"
+        agentName="Atlas"
+        initialAgentConfig={{
+          id: 'agent-1',
+          name: 'Atlas',
+          systemPrompt: 'Always explain the deployment risk before changing production.',
+          toolIds: ['p1_desktop', 'p1_iphone', 'p1_passwords'] as any,
+          equipment: [{ name: 'MacBook Pro' }, { name: '3D printer' }],
+          securityConfig: {
+            browserProfileId: 'browser-profile',
+            terminalProfileId: 'terminal-profile',
+            desktopAppProfileId: 'apps-profile',
+          },
+        }}
+      />
+    );
+
+    expect(screen.getByRole('dialog', { name: 'Agent Settings' })).toBeTruthy();
+    await waitFor(() => {
+      expect(
+        screen.getByText('Always explain the deployment risk before changing production.')
+      ).toBeTruthy();
+    });
+    expect(screen.getByText('https://app.aglit.ai')).toBeTruthy();
+    expect(screen.getByText('/Users/admin/Projects/aglit-ai')).toBeTruthy();
+    expect(screen.getByText('com.apple.Safari')).toBeTruthy();
+    expect(screen.getByText('p1_desktop')).toBeTruthy();
+    expect(screen.getByText('p1_iphone')).toBeTruthy();
+
+    await waitFor(() => {
+      expect(screen.getByText('remote tool unavailable')).toBeTruthy();
+    });
+  });
+
+  it('shows the refined sections with live energy and clickable design artifacts', async () => {
+    executeToolMock.mockImplementation(async request => {
+      if (request.toolName === 'p1_agent' && request.args.action === 'get') {
+        return {
+          success: true,
+          data: {
+            agent: {
+              id: 'root-agent',
+              name: 'Lucas',
+              systemPrompt: 'Guide the user across Aglit.',
+              toolIds: ['p1_desktop', 'p1_iphone'],
+              equipment: ['MacBook Pro', 'Browser profile'],
+              designArtifacts: [
+                {
+                  id: 'architecture',
+                  title: 'Architecture',
+                  description: 'System architecture notes.',
+                  kind: 'document',
+                  url: 'https://example.com/architecture',
+                },
+                {
+                  id: 'flow',
+                  title: 'Agent flow',
+                  kind: 'diagram',
+                  content: 'flowchart LR\n  Agent --> Access',
+                },
+              ],
+              securityConfig: {
+                browserProfileId: 'browser-profile',
+                terminalProfileId: 'terminal-profile',
+                desktopAppProfileId: 'apps-profile',
+              },
+            },
+            teamEnergy: {
+              poolName: 'Default team pool',
+              allocatedLabel: '2 team shares',
+              availableShares: 2,
+              totalShares: 2,
+              fiveHour: {
+                label: '5 hour',
+                usedPercent: 32,
+                remainingLabel: '68% remaining',
+                resetAt: null,
+              },
+              weekly: {
+                label: 'Weekly',
+                usedPercent: 48,
+                remainingLabel: '52% remaining',
+                resetAt: null,
+              },
+              generatedAt: null,
+            },
+          },
+        };
+      }
+      return { success: false, error: 'optional data unavailable' };
+    });
+
+    render(<AgentMemoryDialog isOpen onClose={jest.fn()} agentId="root-agent" agentName="Lucas" />);
+
+    await waitFor(() => expect(screen.getByText('Guide the user across Aglit.')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Mishearings' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Proposals' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Team Energy' }));
+    expect(await screen.findByText('32% used')).toBeTruthy();
+    expect(screen.getByText('68% remaining')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Equipment' }));
+    expect(screen.getByText('MacBook Pro')).toBeTruthy();
+    expect(screen.queryByText('Browser profile')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Access' }));
+    expect(screen.getByText('Browser destinations')).toBeTruthy();
+    expect(screen.getByText('Desktop applications')).toBeTruthy();
+    expect(screen.getByText('Enabled capabilities')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Designs' }));
+    expect(screen.getByRole('button', { name: /Architecture/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Agent flow/ }));
+    expect(screen.getByText(/Agent --> Access/)).toBeTruthy();
+  });
+});

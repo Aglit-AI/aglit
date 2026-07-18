@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { ExecuteToolsRequest, SetChatTitleRequest } from './index';
+import { ExecuteToolsRequest, InitializeTaskRequest } from './index';
 
 jest.mock('@/i18n', () => ({
   useTypedTranslation: () => ({
@@ -80,10 +80,10 @@ describe('ExecuteToolsRequest', () => {
   });
 });
 
-describe('SetChatTitleRequest', () => {
+describe('InitializeTaskRequest', () => {
   it('renders the requested title without exposing the tool reason', async () => {
     const { host, cleanup } = await renderRequest(
-      <SetChatTitleRequest
+      <InitializeTaskRequest
         args={{
           action: 'set_chat_title',
           title: 'Mobile notification repairs',
@@ -92,7 +92,8 @@ describe('SetChatTitleRequest', () => {
       />
     );
 
-    expect(host.textContent).toContain('Chat title');
+    expect(host.textContent).toContain('Initialize Task');
+    expect(host.textContent).toContain('Task Title:');
     expect(host.textContent).toContain('Mobile notification repairs');
     expect(host.textContent).not.toContain('Keep this repair scoped');
 

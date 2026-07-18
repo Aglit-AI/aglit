@@ -4,21 +4,23 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { AgentFact, AgentSecurityConfig } from '@aglit-ai/types';
 import {
+  AppWindow,
   Bot,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   FileText,
+  FolderOpen,
+  Globe2,
   KeyRound,
   Laptop,
   Lightbulb,
-  MessageSquareText,
   Pencil,
   Pin,
   Plus,
   Printer,
   Shield,
   Smartphone,
-  Sparkles,
   Trash2,
   UserPlus,
   Wrench,
@@ -202,6 +204,14 @@ interface AgentConfigData {
   devices?: unknown;
   equipment?: unknown;
   deviceAccess?: unknown;
+  designArtifacts?: Array<{
+    id: string;
+    title: string;
+    description?: string;
+    kind: 'document' | 'diagram';
+    url?: string;
+    content?: string;
+  }>;
   securityConfig?: AgentSecurityConfig;
   securityProfileId?: string;
 }
@@ -211,6 +221,23 @@ interface EquipmentItem {
   label: string;
   detail: string;
   icon: React.ReactNode;
+}
+
+interface TeamEnergyWindowSummary {
+  label: string;
+  usedPercent: number | null;
+  remainingLabel: string | null;
+  resetAt: string | null;
+}
+
+interface TeamEnergySummary {
+  poolName: string;
+  allocatedLabel: string;
+  availableShares: number | null;
+  totalShares: number | null;
+  fiveHour: TeamEnergyWindowSummary;
+  weekly: TeamEnergyWindowSummary;
+  generatedAt: string | null;
 }
 
 const formatAccessList = (values: unknown, fallback: string): string[] => {
@@ -239,6 +266,11 @@ const stringifyEquipmentValue = (value: unknown): string | null => {
   return typeof label === 'string' && label.trim() ? label.trim() : null;
 };
 
+const isPhysicalDeviceLabel = (label: string): boolean =>
+  /(macbook|\bmac\b|imac|mac mini|iphone|ipad|android|phone|tablet|windows|\bpc\b|printer|camera|headset|display|television|\btv\b)/i.test(
+    label
+  );
+
 interface AgentMemoryDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -263,6 +295,8 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [teamEnergy, setTeamEnergy] = useState<TeamEnergySummary | null>(null);
+  const [selectedDesignId, setSelectedDesignId] = useState<string | null>(null);
   const [learningProposals, setLearningProposals] = useState<LearningProposalsFile | null>(null);
   const [loadingProposals, setLoadingProposals] = useState(false);
   const [proposalsError, setProposalsError] = useState<string | null>(null);
@@ -279,6 +313,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       devices: previous?.devices ?? initialAgentConfig.devices,
       equipment: previous?.equipment ?? initialAgentConfig.equipment,
       deviceAccess: previous?.deviceAccess ?? initialAgentConfig.deviceAccess,
+      designArtifacts: previous?.designArtifacts ?? initialAgentConfig.designArtifacts,
     }));
     setMemoryEnabled(initialAgentConfig.memoryEnabled ?? true);
   }, [initialAgentConfig, isOpen]);
@@ -334,13 +369,14 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     const fetchMemories = async () => {
       setLoading(true);
       setError(null);
+      setTeamEnergy(null);
       try {
         const [agentResult, memoriesResult, appMemoriesResult, websiteMemoriesResult] =
           await Promise.allSettled([
             withAgentSettingsTimeout(
               executeTool({
                 toolName: 'p1_agent',
-                args: { action: 'get', agentId },
+                args: { action: 'get', agentId, includeTeamEnergy: true },
                 x_aglit_ai_tool_reason: 'UI: Fetch agent config',
               }),
               'Agent config'
@@ -389,6 +425,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
         const agentData = readSettledToolResult(agentResult, 'Failed to load agent config') as {
           agent?: AgentConfigData;
+          teamEnergy?: TeamEnergySummary | null;
         } | null;
         const memoriesData = readSettledToolResult(memoriesResult, 'Failed to load memories') as {
           memories?: {
@@ -418,6 +455,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         } else if (initialAgentConfig) {
           setAgentConfig(previous => previous ?? initialAgentConfig);
         }
+        setTeamEnergy(agentData?.teamEnergy ?? null);
 
         const memoryPayload = memoriesData ?? {};
         setMemories({
@@ -922,12 +960,16 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           : [];
       for (const [index, value] of values.entries()) {
         const label = stringifyEquipmentValue(value);
-        if (!label) continue;
+        if (!label || !isPhysicalDeviceLabel(label)) continue;
         addItem({
           id: `${sourceLabel}-${label}-${index}`,
           label,
-          detail: sourceLabel,
-          icon: <Wrench className="h-3.5 w-3.5" />,
+          detail: 'Physical device',
+          icon: /iphone|ipad|android|phone|tablet/i.test(label) ? (
+            <Smartphone className="h-3.5 w-3.5" />
+          ) : (
+            <Laptop className="h-3.5 w-3.5" />
+          ),
         });
       }
     };
@@ -941,16 +983,16 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     if (hasTool([/^p1_desktop\b/, /desktop/i, /computer/i])) {
       addItem({
         id: 'desktop',
-        label: 'Desktop / MacBook',
-        detail: 'Desktop control tools enabled',
+        label: 'MacBook or desktop computer',
+        detail: 'Physical desktop device access',
         icon: <Laptop className="h-3.5 w-3.5" />,
       });
     }
     if (hasTool([/^p1_iphone\b/, /iphone/i, /mobile/i, /ios/i])) {
       addItem({
         id: 'iphone',
-        label: 'iPhone / mobile app',
-        detail: 'Mobile device tools enabled',
+        label: 'iPhone',
+        detail: 'Physical iPhone device access',
         icon: <Smartphone className="h-3.5 w-3.5" />,
       });
     }
@@ -962,20 +1004,12 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         icon: <Printer className="h-3.5 w-3.5" />,
       });
     }
-    if (hasTool([/bambu/i, /3d/i, /meshy/i, /model3d/i])) {
+    if (hasTool([/bambu/i, /3d.?printer/i])) {
       addItem({
         id: '3d-printer',
-        label: '3D printer / 3D tools',
-        detail: '3D creation or printer tools enabled',
+        label: '3D printer',
+        detail: 'Physical 3D printer access',
         icon: <Wrench className="h-3.5 w-3.5" />,
-      });
-    }
-    if (agentConfig?.securityConfig?.desktopAppProfileId) {
-      addItem({
-        id: 'desktop-profile',
-        label: 'Desktop app access profile',
-        detail: agentConfig.securityConfig.desktopAppProfileId,
-        icon: <Laptop className="h-3.5 w-3.5" />,
       });
     }
 
@@ -1052,15 +1086,9 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     { id: 'team', label: 'Team Energy', icon: <Zap className="h-3.5 w-3.5" /> },
     { id: 'memory', label: 'Memory', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'equipment', label: 'Equipment', icon: <Laptop className="h-3.5 w-3.5" /> },
-    { id: 'proposals', label: 'Proposals', icon: <Sparkles className="h-3.5 w-3.5" /> },
     { id: 'facts', label: 'Facts', icon: <Pin className="h-3.5 w-3.5" /> },
     { id: 'designs', label: 'Designs', icon: <FileText className="h-3.5 w-3.5" /> },
     { id: 'security', label: 'Access', icon: <Shield className="h-3.5 w-3.5" /> },
-    {
-      id: 'mishearings',
-      label: 'Mishearings',
-      icon: <MessageSquareText className="h-3.5 w-3.5" />,
-    },
   ];
 
   const renderOverviewTab = () => (
@@ -1323,6 +1351,263 @@ flowchart LR
       </div>
     </div>
   );
+
+  const renderTeamEnergyTabV2 = () => {
+    const energyWindows = teamEnergy ? [teamEnergy.fiveHour, teamEnergy.weekly] : [];
+    const formatPercent = (value: number | null): string =>
+      value === null ? 'Unavailable' : `${Math.round(value)}%`;
+    const formatReset = (value: string | null): string | null => {
+      if (!value) return null;
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? null : `Resets ${date.toLocaleString()}`;
+    };
+
+    return (
+      <div className="space-y-3">
+        <div className="rounded-xl border border-amber-300/20 bg-gradient-to-br from-amber-300/15 to-slate-900/80 p-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-300/25 bg-amber-300/10 text-amber-200">
+              <Zap className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-amber-50">Team Energy</div>
+              <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                {teamEnergy
+                  ? `${teamEnergy.poolName} · ${teamEnergy.allocatedLabel}`
+                  : loading
+                    ? 'Loading shared capacity…'
+                    : 'Shared capacity is currently unavailable'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {energyWindows.length > 0 ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {energyWindows.map(window => {
+              const progress =
+                window.usedPercent === null ? 0 : Math.max(0, Math.min(100, window.usedPercent));
+              const resetLabel = formatReset(window.resetAt);
+              return (
+                <div
+                  key={window.label}
+                  className="rounded-xl border border-slate-800/80 bg-slate-900/75 p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs font-semibold text-slate-100">{window.label}</span>
+                    <span className="text-[11px] font-medium text-amber-200">
+                      {formatPercent(window.usedPercent)} used
+                    </span>
+                  </div>
+                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-300 transition-[width]"
+                      style={{ width: `${progress}%` }}
+                    />
+                  </div>
+                  <div className="mt-2 flex items-start justify-between gap-3 text-[10px] text-slate-500">
+                    <span>{window.remainingLabel ?? 'Remaining capacity unavailable'}</span>
+                    {resetLabel ? <span className="text-right">{resetLabel}</span> : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 px-4 py-6 text-center text-xs text-slate-400">
+            {loading
+              ? 'Loading live Team Energy usage…'
+              : 'Live Team Energy usage is unavailable for this account.'}
+          </div>
+        )}
+        {teamEnergy?.generatedAt ? (
+          <p className="text-right text-[10px] text-slate-600">
+            Updated {new Date(teamEnergy.generatedAt).toLocaleString()}
+          </p>
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderDesignsTabV2 = () => {
+    const artifacts = agentConfig?.designArtifacts ?? [];
+    const selectedArtifact = artifacts.find(artifact => artifact.id === selectedDesignId) ?? null;
+    const handleOpenArtifact = (artifact: (typeof artifacts)[number]) => {
+      if (artifact.kind === 'diagram' && artifact.content) {
+        setSelectedDesignId(current => (current === artifact.id ? null : artifact.id));
+        return;
+      }
+      if (!artifact.url) return;
+      if (window.electronAPI?.openExternal) {
+        void window.electronAPI.openExternal(artifact.url);
+      } else {
+        window.open(artifact.url, '_blank', 'noopener,noreferrer');
+      }
+    };
+
+    return (
+      <div className="space-y-3">
+        {artifacts.length > 0 ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {artifacts.map(artifact => (
+              <button
+                key={artifact.id}
+                type="button"
+                onClick={() => handleOpenArtifact(artifact)}
+                className="group rounded-xl border border-slate-800/80 bg-slate-900/75 p-3.5 text-left transition hover:border-sky-400/40 hover:bg-slate-900"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-sky-400/15 bg-sky-400/10 text-sky-300">
+                    <FileText className="h-4 w-4" />
+                  </span>
+                  <ExternalLink className="h-3.5 w-3.5 text-slate-600 transition group-hover:text-sky-300" />
+                </div>
+                <div className="mt-3 text-xs font-semibold text-slate-100">{artifact.title}</div>
+                {artifact.description ? (
+                  <p className="mt-1 text-[11px] leading-4 text-slate-400">
+                    {artifact.description}
+                  </p>
+                ) : null}
+                <div className="mt-3 text-[10px] font-medium uppercase tracking-wide text-sky-300/80">
+                  {artifact.kind === 'diagram' ? 'View diagram' : 'Open document'}
+                </div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 px-4 py-6 text-center text-xs text-slate-400">
+            No design documents or diagrams are configured for this agent.
+          </div>
+        )}
+
+        {selectedArtifact?.content ? (
+          <div className="rounded-xl border border-sky-400/20 bg-slate-950/70 p-3">
+            <div className="text-[11px] font-semibold text-slate-200">{selectedArtifact.title}</div>
+            <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-950 p-3 text-[11px] leading-5 text-slate-300">
+              {selectedArtifact.content}
+            </pre>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderSecurityTabV2 = () => {
+    const accessSections = [
+      {
+        label: 'Websites',
+        description: 'Browser destinations',
+        values: websiteAccessList,
+        icon: <Globe2 className="h-4 w-4" />,
+        accent: 'text-sky-300 bg-sky-400/10 border-sky-400/15',
+      },
+      {
+        label: 'Apps',
+        description: 'Desktop applications',
+        values: appAccessList,
+        icon: <AppWindow className="h-4 w-4" />,
+        accent: 'text-violet-300 bg-violet-400/10 border-violet-400/15',
+      },
+      {
+        label: 'Folders',
+        description: 'Readable or writable locations',
+        values: folderAccessList,
+        icon: <FolderOpen className="h-4 w-4" />,
+        accent: 'text-emerald-300 bg-emerald-400/10 border-emerald-400/15',
+      },
+      {
+        label: 'Tools',
+        description: 'Enabled capabilities',
+        values: toolIds.length > 0 ? toolIds : ['No explicit tools exposed.'],
+        icon: <Wrench className="h-4 w-4" />,
+        accent: 'text-amber-300 bg-amber-400/10 border-amber-400/15',
+      },
+    ];
+
+    return (
+      <div className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {accessSections.map(section => (
+            <div
+              key={section.label}
+              className="rounded-xl border border-slate-800/80 bg-slate-900/75 p-3.5"
+            >
+              <div className="flex items-center gap-3">
+                <span
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${section.accent}`}
+                >
+                  {section.icon}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-100">{section.label}</span>
+                    <span className="rounded-full bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-400">
+                      {section.values.length}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-500">{section.description}</p>
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {section.values.slice(0, 12).map(value => (
+                  <span
+                    key={value}
+                    title={value}
+                    className="max-w-full truncate rounded-full border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[10px] text-slate-300"
+                  >
+                    {value}
+                  </span>
+                ))}
+                {section.values.length > 12 ? (
+                  <span className="rounded-full border border-slate-700/70 px-2 py-1 text-[10px] text-slate-500">
+                    +{section.values.length - 12} more
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-slate-800/80 bg-slate-950/45 p-3.5">
+            <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-300">
+              <Shield className="h-3.5 w-3.5 text-emerald-300" />
+              Permissions
+            </div>
+            {permissionsSummary.length > 0 ? (
+              <ul className="mt-2 space-y-1 text-[11px] text-slate-400">
+                {permissionsSummary.map(item => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-[11px] text-slate-500">
+                No additional structured permissions.
+              </p>
+            )}
+          </div>
+          <div className="rounded-xl border border-slate-800/80 bg-slate-950/45 p-3.5">
+            <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-300">
+              <KeyRound className="h-3.5 w-3.5 text-sky-300" />
+              Sensitive access
+            </div>
+            <p className="mt-2 text-[11px] leading-4 text-slate-500">
+              Passwords, payment data, API keys, and other secrets stay masked in Agent Settings.
+            </p>
+          </div>
+        </div>
+
+        {riskInstructions ? (
+          <div className="rounded-xl border border-slate-800/80 bg-slate-950/45 p-3.5">
+            <div className="text-[11px] font-semibold text-slate-300">Risk instructions</div>
+            <p className="mt-2 whitespace-pre-wrap text-[11px] leading-4 text-slate-400">
+              {riskInstructions}
+            </p>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
 
   const renderLearningsTab = () => {
     if (loading) {
@@ -2176,14 +2461,12 @@ flowchart LR
 
           <div className="max-h-[380px] overflow-y-auto pr-1">
             {activeTab === 'overview' && renderOverviewTab()}
-            {activeTab === 'team' && renderTeamEnergyTab()}
+            {activeTab === 'team' && renderTeamEnergyTabV2()}
             {activeTab === 'memory' && renderLearningsTab()}
             {activeTab === 'equipment' && renderEquipmentTab()}
-            {activeTab === 'proposals' && renderProposalsTab()}
             {activeTab === 'facts' && renderFactsTab()}
-            {activeTab === 'designs' && renderDesignsTab()}
-            {activeTab === 'security' && renderSecurityTab()}
-            {activeTab === 'mishearings' && renderMishearingsTab()}
+            {activeTab === 'designs' && renderDesignsTabV2()}
+            {activeTab === 'security' && renderSecurityTabV2()}
           </div>
         </div>
       </div>

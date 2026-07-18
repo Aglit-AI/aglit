@@ -34,11 +34,12 @@ describe('MarkTodoDoneResponse', () => {
           todoId: 'todo-1',
           content: 'Capture final layout proof',
           status: 'completed',
+          completionSummary: 'Captured and inspected the finished layout.',
           proof: {
             id: 'proof-1',
             toolName: 'browser',
             displayName: 'Workspace screenshot',
-            framePath: '/session-assets/sessions/test/frame.png',
+            imageAssetUri: '/session-assets/sessions/test/frame.png',
           },
         }}
       />
@@ -46,8 +47,8 @@ describe('MarkTodoDoneResponse', () => {
 
     expect(markup).toContain('Todo completed');
     expect(markup).toContain('Capture final layout proof');
-    expect(markup).toContain('Workspace screenshot');
-    expect(markup).toContain('alt="Todo completion proof"');
+    expect(markup).toContain('Captured and inspected the finished layout.');
+    expect(markup).toContain('alt="Todo completed"');
     expect(markup).toContain('src="/session-assets/sessions/test/frame.png"');
   });
 });

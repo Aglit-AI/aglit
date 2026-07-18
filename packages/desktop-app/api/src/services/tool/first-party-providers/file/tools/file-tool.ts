@@ -6,7 +6,6 @@ import type { FileToolInterface } from '../file-provider';
 // Import existing tool implementations to delegate to
 import { ImageAnalysisTool } from './file-image-analysis-tool';
 import { ImageToTextTool } from './file-image-to-text-tool';
-import { FileAnnotateTool } from './file-annotate-tool';
 import { FileDeleteTool } from './file-delete';
 import { FileOpenTool } from './file-open-tool';
 import { FilePatchTool } from './file-patch-tool';
@@ -24,7 +23,6 @@ type CanonicalFileAction =
   | 'delete'
   | 'image_analyze'
   | 'image_to_text'
-  | 'annotate'
   | 'search'
   | 'search_paths'
   | 'search_content'
@@ -41,7 +39,7 @@ function assertNever(x: never): never {
 
 /**
  * Consolidated file tool that routes actions to existing implementations.
- * Actions: view, write, update, delete, image_analyze, image_to_text, annotate, search
+ * Actions: view, write, update, delete, image_analyze, image_to_text, search
  */
 export class FileTool implements FileToolInterface {
   // Delegate tools
@@ -51,7 +49,6 @@ export class FileTool implements FileToolInterface {
   private deleteTool = new FileDeleteTool();
   private imageAnalyzeTool = new ImageAnalysisTool();
   private imageToTextTool = new ImageToTextTool();
-  private annotateTool = new FileAnnotateTool();
   private searchTool = new FileSearchTool();
   private openTool = new FileOpenTool();
   private patchTool = new FilePatchTool();
@@ -71,7 +68,7 @@ export class FileTool implements FileToolInterface {
   }
 
   get description(): string {
-    return 'Unified file operations tool. Use action parameter for view, write, update, patch, revert, delete, image_analyze, image_to_text, annotate, search, search_paths, search_content, open, or session_write.';
+    return 'Unified file operations tool. Use action parameter for view, write, update, patch, revert, delete, image_analyze, image_to_text, search, search_paths, search_content, open, or session_write.';
   }
 
   get inputSchema(): ExtendedJSONSchema {
@@ -118,9 +115,6 @@ export class FileTool implements FileToolInterface {
 
         case 'image_to_text':
           return await this.imageToTextTool.execute(terminalService, normalizedArgs, context);
-
-        case 'annotate':
-          return await this.annotateTool.execute(terminalService, normalizedArgs, context);
 
         case 'search':
         case 'search_paths':
@@ -179,8 +173,6 @@ export class FileTool implements FileToolInterface {
         return getPreview(this.imageAnalyzeTool);
       case 'image_to_text':
         return getPreview(this.imageToTextTool);
-      case 'annotate':
-        return getPreview(this.annotateTool);
       case 'search':
       case 'search_paths':
       case 'search_content':
@@ -226,7 +218,6 @@ export class FileTool implements FileToolInterface {
       'delete',
       'image_analyze',
       'image_to_text',
-      'annotate',
       'search',
       'search_paths',
       'search_content',
@@ -319,8 +310,7 @@ export class FileTool implements FileToolInterface {
       process.env.AGLIT_DISABLE_REMOTE_IDE_OPENING === '1' ||
       process.env.AGLIT_MANAGED_DEVICE === '1' ||
       process.env.AGLIT_MANAGED_RUNTIME === '1' ||
-      process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
-      Boolean(process.env.AGLIT_DEPLOY_GENERATION_ID?.trim())
+      process.env.AGLIT_SUPERVISED_GENERATION === '1'
     );
   }
 

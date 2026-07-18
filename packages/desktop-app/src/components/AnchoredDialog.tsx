@@ -4,8 +4,6 @@ import { memo, useEffect, useRef } from 'react';
 
 import { X } from 'lucide-react';
 
-const liquidGlassTextClassName = 'aglit-liquid-glass-text';
-
 export const anchoredDialogTopSectionClassName = 'border-b border-neutral-200 bg-white';
 export const anchoredDialogFooterSectionClassName = 'border-t border-neutral-200 bg-white';
 export const anchoredDialogSecondaryButtonClassName =
@@ -137,13 +135,13 @@ export const AnchoredDialog = memo(function AnchoredDialog({
             <X className="h-4 w-4" />
           </button>
           <div
-            className={`${liquidGlassTextClassName} dashboard-title pr-10 font-semibold text-neutral-950 ${compact ? 'text-sm' : 'text-lg'}`}
+            className={`pr-10 font-semibold text-neutral-950 [text-shadow:none] ${compact ? 'text-sm' : 'text-lg'}`}
           >
             {title}
           </div>
           {description ? (
             <div
-              className={`${liquidGlassTextClassName} mt-1 text-neutral-600 ${compact ? 'text-[11px] leading-4' : 'text-xs leading-5'}`}
+              className={`mt-1 text-neutral-600 [text-shadow:none] ${compact ? 'text-[11px] leading-4' : 'text-xs leading-5'}`}
             >
               {description}
             </div>

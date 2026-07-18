@@ -53,6 +53,20 @@ describe('sanitizeToolResponseForStorage credential redaction', () => {
     expect(result.title).not.toContain('S304532333:1784234191088705');
   });
 
+  it('redacts case-insensitive query keys while preserving public context', () => {
+    const result = sanitizeToolResponseForStorage({
+      title:
+        'accounts.example.test/sessionexpired?client_id=public-client&DSH=UPPERCASE_MARKER&State=STATE_MARKER&service=mail',
+    }) as any;
+
+    expect(result.title).toContain('client_id=public-client');
+    expect(result.title).toContain('DSH=%5BREDACTED%5D');
+    expect(result.title).toContain('State=%5BREDACTED%5D');
+    expect(result.title).toContain('service=mail');
+    expect(result.title).not.toContain('UPPERCASE_MARKER');
+    expect(result.title).not.toContain('STATE_MARKER');
+  });
+
   it('redacts credentials in commands, JSON, authorization, and embedded URLs', () => {
     const result = sanitizeToolResponseForStorage({
       output:

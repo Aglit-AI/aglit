@@ -7,7 +7,7 @@ import { memo } from 'react';
 
 import { Bell, Calendar, Image, Mail, StickyNote, Users } from 'lucide-react';
 
-import { SecureImage } from '../../../../shared/SecureMedia';
+import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { BaseResponsePreview } from '../../components/BaseToolPreview';
 import { resolvePhotoPreviewUrl } from '../../photosShared';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
@@ -370,85 +370,37 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
   }>(_meta?.result, _meta);
   const photoCount = Array.isArray(result?.photos) ? result.photos.length : 0;
   const albumCount = Array.isArray(result?.albums) ? result.albums.length : 0;
-  const previewAlbums = Array.isArray(result?.albums) ? result.albums.slice(0, 4) : [];
-  const previewPhotos = Array.isArray(result?.photos) ? result.photos.slice(0, 4) : [];
+  const previewPhotos = Array.isArray(result?.photos) ? result.photos.slice(0, 1) : [];
+  const previewPhoto = previewPhotos[0];
+  const previewUrl = previewPhoto ? resolvePhotoPreviewUrl(previewPhoto) : null;
+  const previewLabel = previewPhoto
+    ? previewPhoto.filename || previewPhoto.name || previewPhoto.title || t('toolResponse.photo')
+    : null;
   return (
-    <BaseResponsePreview
-      icon={<Image size={12} className={isError ? 'text-rose-400' : 'text-pink-400'} />}
+    <ScreenshotPreview
+      screenshotUrl={previewUrl ?? undefined}
+      icon={<Image size={12} />}
       title={t('toolResponse.photosAction', { action: action || 'View' })}
-      isError={isError}
+      description={
+        previewLabel ? (
+          <span className="text-[10px] text-black/65">
+            {previewLabel}
+            {previewPhoto?.date ? ` · ${previewPhoto.date}` : ''}
+          </span>
+        ) : undefined
+      }
     >
-      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
-        <span className="rounded-full bg-slate-800 px-2 py-0.5">
-          {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
-        </span>
-        {result?.operation && (
-          <span className="rounded-full bg-pink-500/10 px-2 py-0.5 text-pink-200">
-            {result.operation}
-          </span>
-        )}
-        {albumCount > 0 && (
-          <span className="rounded-full bg-slate-800 px-2 py-0.5">
-            {t('toolResponse.albumCount', { count: albumCount })}
-          </span>
-        )}
-        {photoCount > 0 && (
-          <span className="rounded-full bg-slate-800 px-2 py-0.5">
-            {t('toolResponse.photoCount', { count: photoCount })}
-          </span>
-        )}
+      <div className="text-[10px] text-black/65">
+        {result?.message ||
+          [
+            albumCount > 0 ? t('toolResponse.albumCount', { count: albumCount }) : null,
+            photoCount > 0 ? t('toolResponse.photoCount', { count: photoCount }) : null,
+          ]
+            .filter(Boolean)
+            .join(' · ') ||
+          (isError ? t('toolResponse.failed') : t('toolResponse.success'))}
       </div>
-      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
-      {previewAlbums.length > 0 && (
-        <div className="grid gap-1.5 text-[10px] text-slate-300 sm:grid-cols-2">
-          {previewAlbums.map((album, index) => (
-            <div
-              key={`${album.id || album.name || index}`}
-              className="rounded border border-slate-700/60 bg-slate-900/60 p-2"
-            >
-              <div className="font-semibold text-slate-100">
-                {album.name || t('toolResponse.album')}
-              </div>
-              <div className="text-slate-400">
-                {t('toolResponse.photoCount', { count: album.photoCount ?? 0 })}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {previewPhotos.length > 0 && (
-        <div className="-mx-0.5 flex gap-2 overflow-x-auto pb-1">
-          {previewPhotos.map((photo, index) =>
-            (() => {
-              const previewUrl = resolvePhotoPreviewUrl(photo);
-              const label = photo.filename || photo.name || photo.title || t('toolResponse.photo');
-              return (
-                <div
-                  key={`${photo.id || photo.filename || photo.filePath || index}`}
-                  className="w-32 shrink-0"
-                >
-                  {previewUrl ? (
-                    <SecureImage
-                      src={previewUrl}
-                      alt={label}
-                      className="h-24 w-full rounded object-cover bg-slate-900"
-                    />
-                  ) : (
-                    <div className="flex h-24 w-full items-end rounded bg-gradient-to-br from-pink-500/20 via-slate-900/70 to-slate-950/80 p-2 text-[11px] text-slate-300">
-                      <div className="font-semibold text-slate-100">{label}</div>
-                    </div>
-                  )}
-                  <div className="space-y-0.5 px-0.5 py-1 text-[11px] text-slate-300">
-                    <div className="truncate font-semibold text-slate-100">{label}</div>
-                    {photo.date && <div className="truncate text-slate-400">{photo.date}</div>}
-                  </div>
-                </div>
-              );
-            })()
-          )}
-        </div>
-      )}
-    </BaseResponsePreview>
+    </ScreenshotPreview>
   );
 });
 PhotosResponse.displayName = 'PhotosResponse';
