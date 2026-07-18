@@ -120,8 +120,6 @@ import {
   DesktopWindowResponse,
   ExecuteToolsRequest,
   ExecuteToolsResponse,
-  FileAnnotateRequest,
-  FileAnnotateResponse,
   // File
   FileImageAnalyzeRequest,
   FileImageAnalyzeResponse,
@@ -1053,18 +1051,6 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <FileImageToTextRequest args={args} />;
-        case 'annotate':
-          if (showResponse) {
-            return (
-              <FileAnnotateResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <FileAnnotateRequest args={args} />;
         case 'search':
         case 'search_paths':
         case 'search_content':
