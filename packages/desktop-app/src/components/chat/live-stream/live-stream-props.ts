@@ -92,6 +92,8 @@ export interface LiveStreamWindowBaseProps {
   hideUserActionsFromAgent?: boolean;
   /** Display variant - 'preview' for dock/compact view, 'full' for expanded window */
   variant?: LiveStreamWindowVariant;
+  /** Allow an explicitly selected compact preview to own the single dedicated WebRTC viewer. */
+  allowPreviewWebRtc?: boolean;
   /** Callback when window is closed */
   onClose?: () => void;
   /** Whether to show window control buttons */

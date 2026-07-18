@@ -2954,8 +2954,6 @@ export const useWebRtcLiveStreamViewer = ({
       if (stalledReported) {
         return;
       }
-      stalledReported = true;
-      clearProgressTimers();
       recordViewerDebugStep('media-progress-stalled-observed', {
         reason,
         currentTime: sample.currentTime,
@@ -2996,8 +2994,15 @@ export const useWebRtcLiveStreamViewer = ({
             lastTransportProgressAt,
           }
         );
+        // The first flat-video threshold can arrive before the independent
+        // transport-stall grace period expires. Keep sampling so a genuinely
+        // frozen rollout track is reclassified once that grace elapses.
+        stalledSampleCount = 0;
+        lastProgressSample = sample;
         return;
       }
+      stalledReported = true;
+      clearProgressTimers();
       console.warn('[WebRTCLiveStreamWindow] Native desktop WebRTC capture stalled; reconnecting', {
         reason,
         sessionId,

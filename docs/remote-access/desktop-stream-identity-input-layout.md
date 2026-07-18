@@ -87,6 +87,15 @@ fingerprint to that generation. This forces an overlapping publisher replacement
 source fingerprint already matches a locally built candidate while the live renderer still has
 the previous canonical bundle in memory.
 
+Cloudflare may reject a recorded publisher with `track not found` even while that publisher's
+local peer still reports a live track. The worker removes that invalid source record. When the next
+viewer observes that no source record remains, its normal publisher orchestration carries a
+one-shot `forceRestart` recovery signal. The supervisor replaces an already-ready publisher, but
+does not replace a publisher which is still bootstrapping; this prevents parallel viewers from
+churning cold capture. Viewer-side `track not found` and `publisher_not_ready` failures remain in
+bounded backoff until the replacement registers. No agent, workspace, or chat identifier is added
+to transport identity by this recovery path.
+
 Canonical macOS promotion stages and validates the complete replacement bundle before changing
 `/Applications/Aglit AI.app`. Commit uses the same-volume `renameatx_np(RENAME_SWAP)` operation so
 the canonical path is never absent. Moving the live bundle to backup and then copying the new app
@@ -99,10 +108,38 @@ grant genuinely changes, dialog cleanup is limited to permission-warning process
 that reload; pre-existing dialogs are never terminated. Publisher readiness, rather than helper
 startup alone, is the final capture proof.
 
+The supervisor-owned publisher is also the capture-readiness authority during a runtime
+generation rotation. When that publisher is alive, the replaceable API/UI candidate is gated on
+its private health checks and public canary without starting a competing generation-local capture
+helper. The same publisher remains available through the atomic cutover. A generation-local native
+helper probe is used only when no persistent publisher lifecycle is available; running both capture
+owners during promotion can make a healthy candidate fail with ScreenCaptureKit contention.
+
 A browser tab owns a local WebRTC media peer only while it is visible. When the document becomes
 hidden, the viewer closes its peer but preserves the last decoded frame and does not
 terminate the remote signaling session. Returning to the tab performs one foreground reconnect.
 Reconnect timers, startup loops, and focus retries must remain idle while the document is hidden.
+
+Sending a chat message must not unmount or restart an already-open desktop viewer. Message dispatch
+can briefly expose an empty or ended live-stream snapshot while the session transitions back to
+streaming. The chat stream selector retains the last running visual stream through that transient
+state and replaces it only when a current running snapshot arrives or the session is explicitly
+ended/stopped. This retention applies to both local desktop chat and public remote layouts.
+
+```mermaid
+sequenceDiagram
+  participant User
+  participant Chat as Chat runtime
+  participant Store as Live-stream store
+  participant View as Stream selector
+  participant RTC as Mounted WebRTC viewer
+  User->>Chat: Send message
+  Chat->>Store: Mark session streaming
+  Store-->>View: Transient empty / ended snapshot
+  View-->>RTC: Retain last running desktop stream
+  Store-->>View: Current running snapshot
+  View-->>RTC: Reconcile without remount
+```
 
 Every publisher/viewer disconnect records a reason-coded diagnostic. It includes the peer, ICE,
 signaling, and gathering states; reconnect delay and attempt; online/visibility state; capture-track
@@ -171,6 +208,12 @@ emit slate utility classes are normalized only inside `.aglit-new-chat-embedded-
 `.aglit-remote-chat-light-theme`; the normalization must not leak into unrelated dark application
 surfaces.
 
+Visual tool previews use one compact black icon/text header followed by one primary screenshot or
+live surface. When an image is available, implementation IDs, window IDs, coordinate cards, raw
+JSON, duplicate structured-preview images, and secondary image galleries are omitted. Text-first
+results such as task details, todo lists, OCR text, and code/terminal output remain structured text
+because that content is the result rather than redundant image metadata.
+
 ## Verification
 
 - Employee rows: verify one row per `deviceId`, workspace buttons remain navigable, and same-name
@@ -183,6 +226,9 @@ surfaces.
 - Publisher recovery: terminate the hidden publisher renderer, confirm status does not report PID
   `0` as alive, and verify the next orchestration creates one replacement and returns advancing
   video.
+- Stale provider recovery: invalidate a published Cloudflare track, verify the worker removes the
+  source, the next viewer replaces the already-ready publisher exactly once, and the same visible
+  tab advances again without employee reselection.
 - Publisher authorization: send a signed orchestration POST without a viewer remote-session
   cookie, verify the consolidated middleware accepts it, and verify an unsigned request still
   receives `401`/`403` before the supervisor handler.

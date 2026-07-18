@@ -16,6 +16,10 @@ import {
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 import { getMCPRouterManager } from './remote-access-mcp-router';
+import {
+  compactRemoteSnapshot,
+  isRemoteSnapshotFresh,
+} from '../services/remote/remote-snapshot-cache';
 
 export interface RemoteAccessManagementRouterConfig extends BaseRouterConfig {}
 
@@ -318,14 +322,17 @@ export function createRemoteAccessManagementRouter(
         });
       }
       const storageManager = getStorageManager();
+      const storageKey = snapshotStorageKey(req);
       const record = await storageManager.get<{
         snapshot?: Record<string, unknown>;
         savedAt?: number;
-      }>('remote-access/snapshots', snapshotStorageKey(req));
+      }>('remote-access/snapshots', storageKey);
+      const fresh = isRemoteSnapshotFresh(record?.savedAt);
+      if (record && !fresh) void storageManager.delete('remote-access/snapshots', storageKey);
       res.json({
         success: true,
-        snapshot: record?.snapshot ?? null,
-        savedAt: typeof record?.savedAt === 'number' ? record.savedAt : null,
+        snapshot: fresh ? (record?.snapshot ?? null) : null,
+        savedAt: fresh ? record?.savedAt : null,
       });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to load remote snapshot:', error);
@@ -359,7 +366,7 @@ export function createRemoteAccessManagementRouter(
           : Date.now();
       const storageManager = getStorageManager();
       await storageManager.put('remote-access/snapshots', snapshotStorageKey(req), {
-        snapshot,
+        snapshot: compactRemoteSnapshot(req.params.kind, snapshot, savedAt),
         savedAt,
       });
       res.json({ success: true, savedAt });

@@ -791,16 +791,17 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     }
 
     const interactiveStartedAt = Date.now();
-    const interactiveStartPromise: Promise<DesktopStreamStartResult> = desktopService.startInteractiveCapture({
-      agentId: requestedAgentId,
-      sessionId,
-      streamId,
-      streamType: 'desktop',
-      captureTarget,
-      streamTransport,
-      label,
-      intervalMs: 66,
-    });
+    const interactiveStartPromise: Promise<DesktopStreamStartResult> =
+      desktopService.startInteractiveCapture({
+        agentId: requestedAgentId,
+        sessionId,
+        streamId,
+        streamType: 'desktop',
+        captureTarget,
+        streamTransport,
+        label,
+        intervalMs: 66,
+      });
     const interactiveResult = await withTimeout(
       interactiveStartPromise,
       3500,
@@ -948,10 +949,7 @@ const lazyMount = (factory: () => Router) => {
 const createSurfaceApiRouter = (): Router => {
   const router = Router();
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
-  const tryHandleWorkspaceTaskFastPath = async (
-    req: Request,
-    res: Response
-  ): Promise<boolean> => {
+  const tryHandleWorkspaceTaskFastPath = async (req: Request, res: Response): Promise<boolean> => {
     const body = req.body;
     const params =
       body && typeof body === 'object' && !Array.isArray(body)
@@ -965,9 +963,8 @@ const createSurfaceApiRouter = (): Router => {
       return false;
     }
     const workspaceId = getRemoteWorkspaceIdFromRequest(req) ?? undefined;
-    const { tryHandleDirectWorkspaceTaskToolExecution } = await import(
-      './remote-access-workspace-task-fast-path'
-    );
+    const { tryHandleDirectWorkspaceTaskToolExecution } =
+      await import('./remote-access-workspace-task-fast-path');
     return tryHandleDirectWorkspaceTaskToolExecution(req.body, workspaceId, res);
   };
 
@@ -1184,10 +1181,10 @@ const createSurfaceApiRouter = (): Router => {
       .getConversationById(sessionId, agentId, {
         includeMessages: getBooleanQueryValue(req.query, 'includeMessages') ?? true,
         includeToolExecutions: getBooleanQueryValue(req.query, 'includeToolExecutions') ?? true,
-        includeFullToolData: getBooleanQueryValue(req.query, 'includeFullToolData') ?? true,
-        messageLimit: getPositiveIntQueryValue(req.query, 'messageLimit'),
+        includeFullToolData: getBooleanQueryValue(req.query, 'includeFullToolData') ?? false,
+        messageLimit: getPositiveIntQueryValue(req.query, 'messageLimit') ?? 100,
         messageOffset: getPositiveIntQueryValue(req.query, 'messageOffset'),
-        toolExecutionLimit: getPositiveIntQueryValue(req.query, 'toolExecutionLimit'),
+        toolExecutionLimit: getPositiveIntQueryValue(req.query, 'toolExecutionLimit') ?? 100,
         toolExecutionOffset: getPositiveIntQueryValue(req.query, 'toolExecutionOffset'),
       });
     if (!conversation) {

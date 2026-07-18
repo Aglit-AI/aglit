@@ -34,6 +34,7 @@ import {
 interface CollapsedStreamPreviewProps {
   sessionId: string;
   streamId: string;
+  stream?: NonNullable<SessionStreamMap[string]> | null;
   onExpand: () => void;
   displayName?: string | null;
   emphasized?: boolean;
@@ -54,6 +55,7 @@ const stableCollapsedPreviewFrames = new Map<string, { path: string; src: string
 export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   sessionId,
   streamId,
+  stream,
   onExpand,
   displayName,
   emphasized = false,
@@ -61,9 +63,13 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   workspaceId,
   deviceId,
 }: CollapsedStreamPreviewProps) {
-  const liveEntry = useLiveStreamStore(
+  const storedLiveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
   );
+  // Remote hydration can provide a normalized backend stream before the local live-stream store
+  // receives its first event. Keep store updates authoritative once present, but do not discard
+  // the backend object and regress the selected card to an inert placeholder in that interval.
+  const liveEntry = storedLiveEntry ?? stream ?? null;
   const previewEntry = useLiveStreamStore(
     useCallback(
       state => {
@@ -288,7 +294,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const { appIcon } = displayEntry ?? {};
   const isDesktopPreviewStream = displayEntry ? isDesktopLiveStream(displayEntry) : false;
   const shouldRenderLiveWebRtcPreview = displayEntry
-    ? shouldUseCollapsedWebRtcPreview(displayEntry)
+    ? shouldUseCollapsedWebRtcPreview(displayEntry, selected)
     : false;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
@@ -334,6 +340,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         >
           <WebRTCLiveStreamWindow
             event={displayEntry}
+            allowPreviewWebRtc={isDesktopPreviewStream && selected}
             attachmentSessionId={displayEntry.sessionId ?? sessionId}
             workspaceId={workspaceId}
             deviceId={deviceId}
@@ -429,7 +436,18 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   );
 });
 
-function shouldUseCollapsedWebRtcPreview(entry: NonNullable<SessionStreamMap[string]>): boolean {
+function shouldUseCollapsedWebRtcPreview(
+  entry: NonNullable<SessionStreamMap[string]>,
+  selected: boolean
+): boolean {
+  // Desktop thumbnails are often present in many restored chat tabs. Only the selected desktop
+  // preview should own a WebRTC peer; unselected cards retain their cheap persisted frame. A
+  // restored desktop snapshot can still say `ended` while the explicit start request is bringing
+  // its publisher back. Selection is the connection intent, so do not let stale persisted status
+  // prevent the viewer from mounting and completing that recovery.
+  if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+    return selected;
+  }
   if (entry.status !== 'running') {
     return false;
   }

@@ -39,7 +39,10 @@ import {
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 import {
   resolveWebRtcLiveStreamRenderState,
+  shouldRevealWebRtcVideoSurface,
   shouldShowWebRtcFallbackFrame,
+  shouldShowPreservedWebRtcFrame,
+  shouldSuppressSnapshotFallbackStatus,
 } from './webRtcLiveStreamRenderState';
 
 type WebRTCLiveStreamPlayerProps = {
@@ -701,6 +704,43 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   }, [webRtcRemoteStream]);
 
   useEffect(() => {
+    if (webRtcConnected && !webRtcBootstrapping) {
+      return;
+    }
+    const video = webRtcVideoElement ?? webRtcVideoRef.current;
+    if (video) {
+      preserveCurrentVideoFrame(video);
+    }
+  }, [
+    preserveCurrentVideoFrame,
+    webRtcBootstrapping,
+    webRtcConnected,
+    webRtcVideoElement,
+    webRtcVideoRef,
+  ]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const preserveBeforeBackgrounding = () => {
+      if (document.visibilityState !== 'hidden') {
+        return;
+      }
+      const video = webRtcVideoElement ?? webRtcVideoRef.current;
+      if (video) {
+        preserveCurrentVideoFrame(video);
+      }
+    };
+    document.addEventListener('visibilitychange', preserveBeforeBackgrounding);
+    window.addEventListener('pagehide', preserveBeforeBackgrounding);
+    return () => {
+      document.removeEventListener('visibilitychange', preserveBeforeBackgrounding);
+      window.removeEventListener('pagehide', preserveBeforeBackgrounding);
+    };
+  }, [preserveCurrentVideoFrame, webRtcVideoElement, webRtcVideoRef]);
+
+  useEffect(() => {
     if (!webRtcRemoteStream) {
       setRenderSurfaceSize(null);
     }
@@ -908,7 +948,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
   const hasLiveRemoteVideoTrack = hasLiveVideoTrack(webRtcRemoteStream);
   const hasConnectedRemoteVideoTrack = Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack;
-  const shouldRevealVideoSurface = hasRenderableVideo;
+  const shouldRevealVideoSurface = shouldRevealWebRtcVideoSurface({
+    webRtcConnected,
+    webRtcBootstrapping,
+    hasRenderableVideo,
+  });
+  const showPreservedDecodedFrame = shouldShowPreservedWebRtcFrame({
+    hasPreservedFrame: Boolean(lastDecodedFrameDataUrl),
+    webRtcConnected,
+    webRtcBootstrapping,
+    hasRenderableVideo,
+  });
   const prefersConnectedVideoSurface = shouldRevealVideoSurface;
 
   const { waitingForDecodedVideo, showStatusOverlay: shouldShowStatusOverlay } =
@@ -1041,7 +1091,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           transformOrigin: 'center center',
         }
       : null;
+  const suppressSnapshotFallbackStatus = shouldSuppressSnapshotFallbackStatus({
+    showFallbackFrame,
+    hasConnectedRemoteVideoTrack,
+    webRtcBootstrapping,
+    webRtcUnavailableMessage,
+  });
   const effectiveSuppressStatusOverlay =
+    suppressSnapshotFallbackStatus ||
     (suppressStatusOverlay && hasRenderableVideo) ||
     (mobileClient && hasRenderableVideo && Boolean(fallbackFramePath || webRtcRemoteStream));
   const showStatusOverlay =
@@ -1589,7 +1646,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     : { height: '100%', width: '100%' }),
             }}
           >
-            {!hasRenderableVideo && lastDecodedFrameDataUrl ? (
+            {showPreservedDecodedFrame && lastDecodedFrameDataUrl ? (
               <img
                 src={lastDecodedFrameDataUrl}
                 alt={`${streamType} live stream last rendered frame`}

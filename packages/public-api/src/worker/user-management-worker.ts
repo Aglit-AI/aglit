@@ -1347,6 +1347,9 @@ function buildFcmData(payload: PushNotificationPayload): Record<string, string> 
   if (payload.category) {
     data.categoryId = payload.category;
   }
+  if (payload.autoDismiss !== undefined) {
+    data.autoDismiss = payload.autoDismiss ? 'true' : 'false';
+  }
   if (payload.imageUrl) {
     data.imageUrl = payload.imageUrl;
   }
@@ -1372,6 +1375,7 @@ function buildFcmData(payload: PushNotificationPayload): Record<string, string> 
     imageUrl: payload.imageUrl,
     categoryId: payload.category,
     actionable: payload.actionable,
+    autoDismiss: payload.autoDismiss,
   };
   data.body = JSON.stringify(bodyPayload);
 

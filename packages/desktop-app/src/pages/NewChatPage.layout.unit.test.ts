@@ -7,6 +7,17 @@ const webRtcPlayerSource = fs.readFileSync(
   'utf8'
 );
 const newChatPageSource = fs.readFileSync(path.resolve(__dirname, './NewChatPage.tsx'), 'utf8');
+const mobileAppSource = fs.readFileSync(
+  path.resolve(__dirname, '../../../mobile-app/App.tsx'),
+  'utf8'
+);
+const mobileWebViewSurfaceSource = fs.readFileSync(
+  path.resolve(
+    __dirname,
+    '../../../mobile-app/components/pages/MobileAuthenticatedWebViewPage.tsx'
+  ),
+  'utf8'
+);
 const chatDialogSource = fs.readFileSync(
   path.resolve(__dirname, '../components/chat/dialog/ChatDialog.tsx'),
   'utf8'
@@ -43,6 +54,40 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain("} else {\n      url.pathname = '/tasks';\n    }");
   });
 
+  it('uses the resolved selected-agent phrases in the rotating composer placeholder', () => {
+    const resolvedPhraseReferences =
+      newChatPageSource.match(/remoteResolvedContext\?\.resolvedAgentExamplePhrases/g) ?? [];
+
+    expect(resolvedPhraseReferences.length).toBeGreaterThanOrEqual(4);
+    expect(newChatPageSource).toContain(
+      'const rotatingComposerExamplePhrase = useIntervalRotation('
+    );
+    expect(newChatPageSource).toContain("return buildTryPhraseLabel(\n        'Try asking'");
+    expect(newChatPageSource).toContain('return `Message ${agentDisplayName}`;');
+  });
+
+  it('keeps mobile loading truthful until the embedded chat reports render readiness', () => {
+    expect(mobileAppSource).toContain(
+      'const [isMobileWebViewRenderReady, setIsMobileWebViewRenderReady] = useState(false);'
+    );
+    expect(mobileAppSource).toContain('setChatReady: handleMobileWebViewRenderReady,');
+    expect(mobileAppSource).toContain('isReady={isMobileWebViewRenderReady}');
+    expect(mobileAppSource).toContain('handleMobileWebViewRenderReady(false);');
+    expect(mobileAppSource).not.toContain('handleMobileWebViewRenderReady(true, {');
+    expect(mobileAppSource).not.toContain(
+      'onLoadEnd={() => {\n          setIsRestoringSession(false);'
+    );
+    expect(mobileWebViewSurfaceSource).toContain('{!isReady ? (');
+    expect(mobileWebViewSurfaceSource).toContain("pointerEvents={isReady ? 'auto' : 'none'}");
+  });
+
+  it('clears mobile restore state only after render readiness', () => {
+    expect(mobileAppSource).toMatch(/if \(ready\) \{\s+setIsRestoringSession\(false\);/);
+    expect(mobileAppSource).toContain(
+      'setIsMobileWebViewRenderReady(false);\n  }, [mobileWebChatStableTargetKey, webViewReloadKey]);'
+    );
+  });
+
   it('keeps the employee shell visible while a concrete chat waits for device runtime auth', () => {
     expect(newChatPageSource).toContain('const isConcreteChatRuntimePending = Boolean(');
     expect(newChatPageSource).toContain('title="Loading conversation"');
@@ -69,6 +114,11 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).not.toContain('new-chat-compact-stream-thumbnails');
   });
 
+  it('only exposes stream thumbnails when more than one live stream exists', () => {
+    expect(newChatPageSource).toContain('if (liveStreams.length <= 1) {');
+    expect(newChatPageSource).toContain('return [];');
+  });
+
   it('marks the desktop stream session active as soon as autostart resolves it', () => {
     expect(newChatPageSource).toContain(
       'markOptimisticRemoteSessionActive(sessionId, targetAgentId, agentDisplayName);'
@@ -86,9 +136,7 @@ describe('NewChatPage stream and composer layout', () => {
   });
 
   it('keeps the split stream gutter black inside the light chat shell', () => {
-    expect(chatDialogSource).toContain(
-      'aglit-public-stream-resize-handle relative z-20 flex w-7'
-    );
+    expect(chatDialogSource).toContain('aglit-public-stream-resize-handle relative z-20 flex w-7');
     expect(chatDialogSource).toContain(
       'aglit-public-stream-resize-handle relative z-20 hidden w-7'
     );
@@ -237,6 +285,15 @@ describe('NewChatPage stream and composer layout', () => {
     );
   });
 
+  it('hydrates and retries WebRTC immediately when a visual stream is selected', () => {
+    expect(newChatPageSource).toContain(
+      'requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, streamId));'
+    );
+    expect(newChatPageSource).toContain(
+      'forceHydrateLiveStreams(targetSessionId, stableSessionLaunchAgentId);'
+    );
+  });
+
   it('shows the OS-level keyboard hint only while the primary stream is loading', () => {
     expect(newChatPageSource).toContain(
       "const isPrimaryStreamStageLoading = streamStagePrimaryLaunchState === 'starting'"
@@ -334,6 +391,12 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain('scheduleFailureRetry();');
     expect(newChatPageSource).not.toContain(
       "console.warn('[NewChatPage] Failed to autostart desktop stream:', error);\n        desktopStreamAutostartSessionRef.current = null"
+    );
+  });
+
+  it('leaves concrete existing-chat desktop startup to the mounted chat surface', () => {
+    expect(newChatPageSource).toContain(
+      '!shouldAutostartDesktopStream ||\n      concreteRouteSessionId ||'
     );
   });
 

@@ -723,6 +723,11 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
     message.includes('webrtc stream not ready') ||
     message.includes('no healthy runtime generation is available') ||
     message.includes('no ready publisher exists') ||
+    // Cloudflare can briefly expose a newly-published session before its media
+    // track is subscribable. Keep discovering the replacement publisher instead
+    // of leaving the viewer permanently unavailable during a rotation.
+    message.includes('not_found_track') ||
+    message.includes('track not found') ||
     isStaleWebRtcSessionFailure(error) ||
     message.includes('load failed') ||
     message.includes('failed to fetch') ||

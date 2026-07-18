@@ -41,6 +41,31 @@ export const filterPublicStreamsForSession = (
   sessionId: string | null | undefined
 ): LiveStream[] => streams.filter(stream => publicStreamMatchesSession(stream, sessionId));
 
+export const mergeLiveStreamsWithRetainedVisuals = (
+  currentStreams: LiveStream[],
+  retainedVisualStreams: LiveStream[],
+  retainDuringTransition: boolean
+): LiveStream[] => {
+  if (!retainDuringTransition || retainedVisualStreams.length === 0) {
+    return currentStreams;
+  }
+
+  const mergedByIdentity = new Map<string, LiveStream>();
+  currentStreams.forEach(stream => {
+    mergedByIdentity.set(`${stream.sessionId ?? 'unknown-session'}:${stream.streamId}`, stream);
+  });
+
+  retainedVisualStreams.forEach(retainedStream => {
+    const identity = `${retainedStream.sessionId ?? 'unknown-session'}:${retainedStream.streamId}`;
+    const currentStream = mergedByIdentity.get(identity);
+    if (!currentStream || (!isStreamRunning(currentStream) && isStreamRunning(retainedStream))) {
+      mergedByIdentity.set(identity, retainedStream);
+    }
+  });
+
+  return Array.from(mergedByIdentity.values());
+};
+
 export type UseChatDialogLiveStreamsViewParams = {
   liveStreamMap: Record<string, LiveStream> | null | undefined;
   sessionId: string | null;
@@ -48,7 +73,7 @@ export type UseChatDialogLiveStreamsViewParams = {
   agentId: string | null | undefined;
   workspaceId?: string | null | undefined;
   isPublicLayout: boolean;
-  storeActiveSession: { status?: string } | undefined;
+  storeActiveSession: { status?: string; isStreaming?: boolean } | undefined;
   storeSessionEnded: boolean;
   storeSessionStopped: boolean;
   applySnapshotsToLiveStreamStore: (
@@ -68,6 +93,9 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     agentId,
     workspaceId,
     isPublicLayout,
+    storeActiveSession,
+    storeSessionEnded,
+    storeSessionStopped,
     applySnapshotsToLiveStreamStore,
     sessionContextRef,
   } = params;
@@ -122,7 +150,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
   }, [liveStreamMap, resolveActivityTimestamp]);
 
   useEffect(() => {
-    if (!isPublicLayout || storeLiveStreams.length === 0) {
+    if (storeLiveStreams.length === 0) {
       return;
     }
     const visualStoreStreams = storeLiveStreams.filter(
@@ -131,21 +159,42 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     if (visualStoreStreams.length > 0) {
       setRetainedPublicStreams(visualStoreStreams);
     }
-  }, [isPublicLayout, matchesRetainedPublicStreamSession, storeLiveStreams]);
+  }, [matchesRetainedPublicStreamSession, storeLiveStreams]);
 
   useEffect(() => {
     setRetainedPublicStreams(current => current.filter(matchesRetainedPublicStreamSession));
   }, [matchesRetainedPublicStreamSession]);
 
   const liveStreams = useMemo<LiveStream[]>(() => {
-    if (!isPublicLayout) {
-      return storeLiveStreams;
-    }
-    if (storeLiveStreams.length > 0) {
-      return filterPublicStreamsForSession(storeLiveStreams, retainedPublicStreamSessionId);
-    }
-    return filterPublicStreamsForSession(retainedPublicStreams, retainedPublicStreamSessionId);
-  }, [isPublicLayout, retainedPublicStreamSessionId, retainedPublicStreams, storeLiveStreams]);
+    const currentStreams = isPublicLayout
+      ? filterPublicStreamsForSession(storeLiveStreams, retainedPublicStreamSessionId)
+      : storeLiveStreams;
+    const retainedVisualStreams = filterPublicStreamsForSession(
+      retainedPublicStreams,
+      retainedPublicStreamSessionId
+    );
+    const explicitlyInactive =
+      storeSessionEnded ||
+      storeSessionStopped ||
+      storeActiveSession?.status === 'ended' ||
+      storeActiveSession?.status === 'stopped';
+    const retainDuringTransition = storeActiveSession?.isStreaming === true || !explicitlyInactive;
+
+    return mergeLiveStreamsWithRetainedVisuals(
+      currentStreams,
+      retainedVisualStreams,
+      retainDuringTransition
+    );
+  }, [
+    isPublicLayout,
+    retainedPublicStreamSessionId,
+    retainedPublicStreams,
+    storeActiveSession?.isStreaming,
+    storeActiveSession?.status,
+    storeLiveStreams,
+    storeSessionEnded,
+    storeSessionStopped,
+  ]);
 
   const resolveStreamEntryRecency = useCallback((entry: LiveStream): number => {
     if (

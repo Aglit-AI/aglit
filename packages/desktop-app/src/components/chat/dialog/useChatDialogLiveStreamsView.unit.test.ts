@@ -1,0 +1,74 @@
+jest.mock('../../../api/runtime-api', () => ({
+  runtimeAPI: {},
+}));
+
+import {
+  filterPublicStreamsForSession,
+  mergeLiveStreamsWithRetainedVisuals,
+} from './useChatDialogLiveStreamsView';
+
+describe('filterPublicStreamsForSession', () => {
+  it('keeps retained public stream frames scoped to the selected session', () => {
+    const currentSessionStream = {
+      streamId: 'display-1',
+      sessionId: 'session-current',
+    } as any;
+    const sharedSessionlessStream = {
+      streamId: 'display-shared',
+    } as any;
+    const stalePreviousSessionStream = {
+      streamId: 'display-previous',
+      sessionId: 'session-previous',
+    } as any;
+
+    expect(
+      filterPublicStreamsForSession(
+        [stalePreviousSessionStream, currentSessionStream, sharedSessionlessStream],
+        'session-current'
+      ).map(stream => stream.streamId)
+    ).toEqual(['display-1']);
+  });
+
+  it('keeps sessionless streams only before the scoped session resolves', () => {
+    const sessionlessStream = {
+      streamId: 'display-shared',
+    } as any;
+
+    expect(
+      filterPublicStreamsForSession([sessionlessStream], null).map(stream => stream.streamId)
+    ).toEqual(['display-shared']);
+  });
+});
+
+describe('mergeLiveStreamsWithRetainedVisuals', () => {
+  const runningDesktopStream = {
+    streamId: 'display-1',
+    sessionId: 'session-current',
+    appId: 'desktop',
+    type: 'desktop',
+    status: 'running',
+    frames: [{ type: 'visual', path: 'desktop-frame.jpg', timestamp: 1 }],
+  } as any;
+
+  it('keeps the mounted desktop stream across an empty message-send rollover', () => {
+    expect(mergeLiveStreamsWithRetainedVisuals([], [runningDesktopStream], true)).toEqual([
+      runningDesktopStream,
+    ]);
+  });
+
+  it('prefers the retained running stream over a transient ended snapshot', () => {
+    const transientEndedStream = { ...runningDesktopStream, status: 'ended', frames: [] };
+
+    expect(
+      mergeLiveStreamsWithRetainedVisuals(
+        [transientEndedStream],
+        [runningDesktopStream],
+        true
+      )
+    ).toEqual([runningDesktopStream]);
+  });
+
+  it('allows the desktop stream to close after the session actually ends', () => {
+    expect(mergeLiveStreamsWithRetainedVisuals([], [runningDesktopStream], false)).toEqual([]);
+  });
+});

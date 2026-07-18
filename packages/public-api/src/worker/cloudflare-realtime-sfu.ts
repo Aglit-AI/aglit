@@ -387,6 +387,19 @@ export const callCloudflareRealtime = async (
           : typeof firstProviderError?.code === 'string'
             ? firstProviderError.code
             : null;
+      console.error('[CloudflareRealtime] provider-rejection', {
+        action: operation.action,
+        providerStatus: response.status,
+        providerCode,
+        trackCount:
+          operation.action === 'add-tracks' && Array.isArray(operation.body.tracks)
+            ? operation.body.tracks.length
+            : undefined,
+        hasSessionDescription:
+          operation.action === 'add-tracks'
+            ? Boolean(operation.body.sessionDescription)
+            : undefined,
+      });
       throw new CloudflareRealtimeApiError(
         response.status,
         providerCode

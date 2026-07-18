@@ -60,6 +60,7 @@ import {
   RuntimeApiEndpoint,
   buildRuntimeApiPath,
   createRuntimeApiClient,
+  isBrowserHostedAppHostname,
   type GetAgentOutput,
   type ListAgentsOutput,
   type ProviderStreamPublicInput,
@@ -73,6 +74,7 @@ import {
 import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { HomePersonalization } from '@aglit-ai/types';
 import type { ApiAgent } from '../types/api';
+import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 
@@ -815,7 +817,7 @@ const isTransientRemoteTunnelErrorValue = (error: unknown): boolean => {
 // Context Detection
 // ============================================================================
 
-const detectContext = (): ChatContext => {
+const detectContext = (locationOverride?: { hostname?: string; pathname?: string }): ChatContext => {
   if (typeof window === 'undefined') {
     return 'desktop';
   }
@@ -833,7 +835,9 @@ const detectContext = (): ChatContext => {
     return 'remote';
   }
 
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  const runtimeLocation = locationOverride ?? window.location;
+  const pathname =
+    typeof runtimeLocation?.pathname === 'string' ? runtimeLocation.pathname : '';
   // In Electron, prefer desktop context unless we're explicitly on a remote-access route.
   // This prevents leaked remote globals from forcing desktop pages into remote mode.
   if (
@@ -849,6 +853,16 @@ const detectContext = (): ChatContext => {
     return 'remote';
   }
   if (pathname === '/remote-access' || pathname.startsWith('/remote-access/')) {
+    return 'remote';
+  }
+
+  // app.aglit.ai (and its app.localhost development equivalent) always serves
+  // browser traffic through the protected remote-access proxy. The hosted home
+  // route can render before a device/workspace scope hydrates, so hostname is
+  // the only stable signal preventing chat mutations from falling through to
+  // the public `/api` namespace (where POST /api/chats/init is not supported).
+  const hostname = runtimeLocation?.hostname?.trim().toLowerCase() || '';
+  if (isBrowserHostedAppHostname(hostname)) {
     return 'remote';
   }
 
@@ -2476,6 +2490,55 @@ const makeRawRequest = async (
 // RuntimeAPI Class
 // ============================================================================
 
+const desktopStreamStartRequests = new Map<
+  string,
+  { promise: Promise<unknown>; expiresAt: number }
+>();
+const chatReadRequests = new Map<string, { promise: Promise<unknown>; expiresAt: number }>();
+
+export const resetDesktopStreamStartRequestCoalescingForTests = (): void => {
+  desktopStreamStartRequests.clear();
+  chatReadRequests.clear();
+};
+
+const coalesceChatRead = <T>(key: string, request: () => Promise<T>): Promise<T> => {
+  const now = Date.now();
+  const existing = chatReadRequests.get(key);
+  if (existing && existing.expiresAt > now) {
+    return existing.promise as Promise<T>;
+  }
+  if (existing) {
+    chatReadRequests.delete(key);
+  }
+
+  const entry = {
+    promise: Promise.resolve(undefined) as Promise<unknown>,
+    expiresAt: Number.POSITIVE_INFINITY,
+  };
+  const promise = request();
+  entry.promise = promise;
+  chatReadRequests.set(key, entry);
+  void promise.then(
+    () => {
+      if (chatReadRequests.get(key) !== entry) {
+        return;
+      }
+      entry.expiresAt = Date.now() + 250;
+      globalThis.setTimeout(() => {
+        if (chatReadRequests.get(key) === entry && entry.expiresAt <= Date.now()) {
+          chatReadRequests.delete(key);
+        }
+      }, 300);
+    },
+    () => {
+      if (chatReadRequests.get(key) === entry) {
+        chatReadRequests.delete(key);
+      }
+    }
+  );
+  return promise;
+};
+
 export class RuntimeAPI {
   private context: ChatContext;
   private agentId: string | null;
@@ -2485,6 +2548,65 @@ export class RuntimeAPI {
     this.context = config.context ?? detectContext();
     this.agentId = normalizeRuntimeAgentId(config.agentId ?? getExplicitAgentIdFromLocation());
     this.sessionId = config.sessionId ?? null;
+  }
+
+  private coalesceDesktopStreamStart<T>(
+    input: Record<string, unknown>,
+    request: () => Promise<T>
+  ): Promise<T> {
+    const sessionId = typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
+    const displayId =
+      typeof input.displayId === 'number' && Number.isFinite(input.displayId)
+        ? Math.trunc(input.displayId)
+        : 1;
+    if (!sessionId) {
+      return request();
+    }
+
+    const key = `${this.context}:${sessionId}:display-${displayId}`;
+    const now = Date.now();
+    const existing = desktopStreamStartRequests.get(key);
+    if (existing && existing.expiresAt > now) {
+      return existing.promise as Promise<T>;
+    }
+    if (existing) {
+      desktopStreamStartRequests.delete(key);
+    }
+
+    const entry = {
+      promise: Promise.resolve(undefined) as Promise<unknown>,
+      expiresAt: Number.POSITIVE_INFINITY,
+    };
+    const promise = request();
+    entry.promise = promise;
+    desktopStreamStartRequests.set(key, entry);
+    void promise.then(
+      result => {
+        if (desktopStreamStartRequests.get(key) !== entry) {
+          return;
+        }
+        if (
+          !result ||
+          typeof result !== 'object' ||
+          (result as { success?: unknown }).success !== true
+        ) {
+          desktopStreamStartRequests.delete(key);
+          return;
+        }
+        entry.expiresAt = Date.now() + 10_000;
+        globalThis.setTimeout(() => {
+          if (desktopStreamStartRequests.get(key) === entry && entry.expiresAt <= Date.now()) {
+            desktopStreamStartRequests.delete(key);
+          }
+        }, 10_050);
+      },
+      () => {
+        if (desktopStreamStartRequests.get(key) === entry) {
+          desktopStreamStartRequests.delete(key);
+        }
+      }
+    );
+    return promise;
   }
 
   // ---------------------------------------------------------------------------
@@ -2755,14 +2877,11 @@ export class RuntimeAPI {
       });
     }
 
-    return makeRequest<GetChatResponse>(
-      this.context,
-      'GET',
-      appendWorkspaceIdIfProvided(path, workspaceId),
-      undefined,
-      {
+    const scopedPath = appendWorkspaceIdIfProvided(path, workspaceId);
+    return coalesceChatRead(`${this.context}:${scopedPath}`, () =>
+      makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
-      }
+      })
     );
   }
 
@@ -3049,6 +3168,7 @@ export class RuntimeAPI {
           undefined,
           {
             sessionId,
+            transport: 'http',
           }
         );
       } catch {
@@ -3067,6 +3187,7 @@ export class RuntimeAPI {
             events?: any[];
           }>(this.context, 'GET', fallbackRequestPath, undefined, {
             sessionId,
+            transport: 'http',
           });
           return fallbackResponse?.snapshots ?? null;
         } catch {
@@ -3164,6 +3285,12 @@ export class RuntimeAPI {
   ): Promise<AuthCheckResponse> {
     const forceScopedRemoteAuth = typeof window !== 'undefined' && hasRemoteAccessContext();
     const effectiveContext: ChatContext = forceScopedRemoteAuth ? 'remote' : this.context;
+    if (effectiveContext !== 'remote' && isElectronDesktopContext()) {
+      // The local Electron renderer is already inside the authenticated desktop
+      // runtime. There is no local `/auth` surface, and retrying that remote-only
+      // route creates an error/toast loop that can saturate the renderer.
+      return { authenticated: true };
+    }
     const routePath = this.getRoutePath(RuntimeApiEndpoint.CHECK_AUTH);
     const path = routePath;
     const pathWithSession = (() => {
@@ -3880,19 +4007,24 @@ export class RuntimeAPI {
         extractSessionIdFromPath(prepared.path) ??
         extractSessionIdFromRequestBody(prepared.body);
 
-      return makeRequest<RuntimeApiOutput<typeof endpoint>>(
-        this.context,
-        prepared.method,
-        prepared.path,
-        prepared.body,
-        {
-          sessionId: resolvedSessionId ?? undefined,
-          headers,
-          cache,
-          signal,
-          transport,
-        }
-      ) as Promise<T>;
+      const dispatch = () =>
+        makeRequest<RuntimeApiOutput<typeof endpoint>>(
+          this.context,
+          prepared.method,
+          prepared.path,
+          prepared.body,
+          {
+            sessionId: resolvedSessionId ?? undefined,
+            headers,
+            cache,
+            signal,
+            transport,
+          }
+        );
+      if (endpoint === RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM) {
+        return this.coalesceDesktopStreamStart(inputRecord, dispatch) as Promise<T>;
+      }
+      return dispatch() as Promise<T>;
     }
 
     const { method, params, body, sessionId, query, headers, cache, signal, transport } = options;

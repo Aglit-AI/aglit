@@ -175,7 +175,11 @@ import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { clearRemoteSessionId, clearRemoteSessionToken } from '../config/api';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
-import { RuntimeAPI, detectContext } from './runtime-api';
+import {
+  RuntimeAPI,
+  detectContext,
+  resetDesktopStreamStartRequestCoalescingForTests,
+} from './runtime-api';
 
 const createMockResponse = (status: number, body: unknown) =>
   ({
@@ -192,6 +196,7 @@ const createMockResponse = (status: number, body: unknown) =>
 describe('RuntimeAPI remote encrypted auth repair', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetDesktopStreamStartRequestCoalescingForTests();
     window.localStorage.clear();
     window.sessionStorage.clear();
     mockRemoteSessionToken = 'initial-token';
@@ -215,6 +220,14 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     window.history.replaceState({}, '', '/');
 
     expect(detectContext()).toBe('remote');
+  });
+
+  it('keeps the hosted app home route on the remote API before scope hydration', () => {
+    mockRemoteRuntimeEnabled = false;
+    mockRemoteScopeDeviceId = null;
+    window.history.replaceState({}, '', '/');
+
+    expect(detectContext({ hostname: 'app.aglit.ai', pathname: '/' })).toBe('remote');
   });
 
   it('encrypts empty mutating typed requests so DELETE cleanup satisfies remote E2E enforcement', async () => {
@@ -599,9 +612,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       }
 
       if (
-        String(url).includes(
-          '/remote-access/api/chats/session-test/live-streams/desktop/start'
-        )
+        String(url).includes('/remote-access/api/chats/session-test/live-streams/desktop/start')
       ) {
         if (
           init.headers &&
@@ -657,6 +668,101 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     });
   });
 
+  it('coalesces duplicate desktop start requests across mounted chat surfaces', async () => {
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+      if (
+        String(url).includes(
+          '/remote-access/api/chats/session-coalesced/live-streams/desktop/start'
+        )
+      ) {
+        return createMockResponse(200, {
+          success: true,
+          streamId: 'display-1',
+          displayId: 1,
+          streamTransport: 'webrtc',
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const request = (api: RuntimeAPI, reason: string, includeDevice: boolean) =>
+      api.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
+        input: {
+          sessionId: 'session-coalesced',
+          displayId: 1,
+          streamTransport: 'webrtc',
+          agentId: 'agent-test',
+          reason,
+        },
+        query: {
+          workspaceId: 'workspace-test',
+          ...(includeDevice ? { deviceId: 'device-test' } : {}),
+        },
+      });
+
+    const [first, second] = await Promise.all([
+      request(
+        new RuntimeAPI({ context: 'remote', agentId: 'agent-test' }),
+        'New chat shell autostart',
+        true
+      ),
+      request(
+        new RuntimeAPI({ context: 'remote', agentId: 'agent-test' }),
+        'Chat dialog autostart',
+        false
+      ),
+    ]);
+    const immediateFollowUp = await request(
+      new RuntimeAPI({ context: 'remote', agentId: 'agent-test' }),
+      'Selected desktop preview mount',
+      false
+    );
+
+    const startCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/chats/session-coalesced/live-streams/desktop/start')
+    );
+    expect(startCalls).toHaveLength(1);
+    expect(first).toEqual(second);
+    expect(second).toEqual(immediateFollowUp);
+  });
+
+  it('coalesces identical bounded chat reads across mounted surfaces', async () => {
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+      if (String(url).includes('/remote-access/api/chats/session-chat-read?')) {
+        return createMockResponse(200, {
+          success: true,
+          conversation: { id: 'session-chat-read', messages: [] },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const read = () =>
+      new RuntimeAPI({ context: 'remote', agentId: 'agent-test' }).getChat(
+        'session-chat-read',
+        'agent-test',
+        {
+          includeMessages: true,
+          includeToolExecutions: true,
+          includeFullToolData: false,
+          messageLimit: 40,
+          messageOffset: 0,
+          toolExecutionLimit: 40,
+          toolExecutionOffset: 0,
+        },
+        'workspace-test'
+      );
+
+    const [first, second] = await Promise.all([read(), read()]);
+    const immediateFollowUp = await read();
+    const chatCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/chats/session-chat-read?')
+    );
+    expect(chatCalls).toHaveLength(1);
+    expect(first).toEqual(second);
+    expect(second).toEqual(immediateFollowUp);
+  });
+
   it('repairs and retries desktop stream start after opaque protected remote 401', async () => {
     (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
       if (String(url).includes('/remote-access/api/auth')) {
@@ -671,9 +777,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       }
 
       if (
-        String(url).includes(
-          '/remote-access/api/chats/session-test/live-streams/desktop/start'
-        )
+        String(url).includes('/remote-access/api/chats/session-test/live-streams/desktop/start')
       ) {
         if (
           init.headers &&

@@ -161,6 +161,22 @@ describe('shouldUseDedicatedWebRtcVisualStream', () => {
     ).toBe(false);
     delete (window as any).__CHAT_MODE__;
   });
+
+  it('allows an explicitly selected preview to own the dedicated desktop viewer', () => {
+    mockNavigator('MacIntel', 'Mozilla/5.0 (Macintosh; Intel Mac OS X)');
+    mockWebRtcSupport();
+    expect(
+      shouldUseDedicatedWebRtcVisualStream({
+        variant: 'preview',
+        allowPreviewWebRtc: true,
+        status: 'running',
+        sessionId: 'session-1',
+        streamId: 'display-1',
+        streamType: 'desktop',
+        windowId: 'display:1',
+      })
+    ).toBe(true);
+  });
 });
 
 describe('resolveBrowserStreamTarget', () => {

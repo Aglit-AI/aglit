@@ -735,7 +735,7 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
-  it('uses a stable frame thumbnail for running desktop streams instead of a WebRTC preview', async () => {
+  it('keeps unselected desktop previews on their cheap stable frame', async () => {
     mockLiveStreamState = {
       streams: {
         'session-1': {
@@ -755,6 +755,74 @@ describe('CollapsedStreamPreview', () => {
       '/frames/desktop-last-frame.png'
     );
     expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
+    await cleanup();
+  });
+
+  it('connects the selected desktop preview through WebRTC', async () => {
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'desktop-stream': buildDesktopStream('/frames/desktop-last-frame.png'),
+        },
+      },
+    };
+
+    const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'desktop-stream',
+      workspaceId: 'workspace-1',
+      deviceId: 'device-1',
+      selected: true,
+    });
+
+    expect(queryByTestId('collapsed-preview-frame')).toBeNull();
+    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
+      'desktop-stream'
+    );
+    await cleanup();
+  });
+
+  it('connects a selected restored desktop preview even when persisted status is stale', async () => {
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'desktop-stream': {
+            ...buildDesktopStream('/frames/desktop-restored-frame.png'),
+            status: 'ended',
+          } as LiveStream,
+        },
+      },
+    };
+
+    const { getByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'desktop-stream',
+      selected: true,
+    });
+
+    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
+      'desktop-stream'
+    );
+    await cleanup();
+  });
+
+  it('uses the backend stream while the local store is still hydrating', async () => {
+    mockLiveStreamState = { streams: { 'session-1': {} } };
+    const backendStream = buildDesktopStream('/frames/desktop-backend-frame.png');
+
+    const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'desktop-stream',
+      stream: backendStream,
+      workspaceId: 'workspace-1',
+      deviceId: 'device-1',
+      selected: true,
+    });
+
+    expect(queryByTestId('collapsed-preview-frame')).toBeNull();
+    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
+      'desktop-stream'
+    );
     await cleanup();
   });
 });

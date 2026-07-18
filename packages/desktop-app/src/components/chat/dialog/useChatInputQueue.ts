@@ -341,6 +341,7 @@ export const useChatInputQueue = (runtime: any) => {
         action: 'queue_message' as const,
         session_id: activeSessionId,
         message: trimmed,
+        client_message_id: clientMessageId,
         resume_inactive_session: true,
         ...(activeAgentId ? { agent_id: activeAgentId } : {}),
       };

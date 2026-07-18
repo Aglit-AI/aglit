@@ -172,6 +172,14 @@ const normalizeSessionInitAgentId = (value: unknown): string | null => {
   return trimString(value);
 };
 
+const resolvePatchedSessionInitAgentId = (
+  patch: { sessionInitAgentId?: string | null },
+  currentSessionInitAgentId: string | null
+): string | null =>
+  Object.prototype.hasOwnProperty.call(patch, 'sessionInitAgentId')
+    ? normalizeSessionInitAgentId(patch.sessionInitAgentId)
+    : normalizeSessionInitAgentId(currentSessionInitAgentId);
+
 const areRemoteRouteSnapshotsEqual = (
   left: RemoteRouteSnapshot,
   right: RemoteRouteSnapshot
@@ -314,6 +322,15 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     url.searchParams.delete('mode');
   }
 
+  const agentId = trimString(nextState.agentId);
+  const sessionInitAgentId = trimString(nextState.sessionInitAgentId);
+  if (agentId) {
+    url.searchParams.set('agentId', agentId);
+  }
+  if (sessionInitAgentId && sessionInitAgentId !== agentId) {
+    url.searchParams.set('sessionInitAgentId', sessionInitAgentId);
+  }
+
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
   const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (nextUrl === currentPath) {
@@ -446,9 +463,10 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
     const nextState = normalizeRemoteRouteState({
       ...currentSnapshot,
       ...patch,
-      sessionInitAgentId:
-        normalizeSessionInitAgentId(patch.sessionInitAgentId) ??
-        normalizeSessionInitAgentId(currentSnapshot.sessionInitAgentId),
+      sessionInitAgentId: resolvePatchedSessionInitAgentId(
+        patch,
+        currentSnapshot.sessionInitAgentId
+      ),
     });
     writeRemoteRouteDebug('replaceRoute', {
       patch,
@@ -473,9 +491,10 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
     const nextState = normalizeRemoteRouteState({
       ...currentSnapshot,
       ...patch,
-      sessionInitAgentId:
-        normalizeSessionInitAgentId(patch.sessionInitAgentId) ??
-        normalizeSessionInitAgentId(currentSnapshot.sessionInitAgentId),
+      sessionInitAgentId: resolvePatchedSessionInitAgentId(
+        patch,
+        currentSnapshot.sessionInitAgentId
+      ),
     });
     writeRemoteRouteDebug('pushRoute', {
       patch,

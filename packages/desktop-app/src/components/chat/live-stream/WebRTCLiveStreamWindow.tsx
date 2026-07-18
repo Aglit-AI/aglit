@@ -16,10 +16,7 @@ import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
-import {
-  detectMobileEmbed,
-  hasMobileRemoteRequestAuthMaterial,
-} from '../../../utils/mobileEmbed';
+import { detectMobileEmbed, hasMobileRemoteRequestAuthMaterial } from '../../../utils/mobileEmbed';
 import {
   AppControlPickerDialog,
   type AppControlTarget,
@@ -40,7 +37,6 @@ import {
   useWebRtcLiveStreamInteractions,
 } from './useWebRtcLiveStreamInteractions';
 import { useWebRtcLiveStreamViewer } from './useWebRtcLiveStreamViewer';
-import { resolveWebRtcSignalingSessionId } from './webRtcLiveStreamSessionScope';
 import { useWebRtcViewerState } from './useWebRtcViewerState';
 import {
   hasVisualStreamInteractionContext,
@@ -48,6 +44,7 @@ import {
   resolveDesktopDisplayId,
   shouldUseDedicatedWebRtcVisualStream,
 } from './visualStreamIdentity';
+import { resolveWebRtcSignalingSessionId } from './webRtcLiveStreamSessionScope';
 import {
   formatFooterText,
   getLatestAnnotation,
@@ -165,6 +162,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 ) {
   const {
     event,
+    allowPreviewWebRtc = false,
     interactionBlocked = false,
     suppressInteractionBlockedNotice = false,
     variant = 'full',
@@ -218,10 +216,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
-  const webRtcSignalingSessionId = resolveWebRtcSignalingSessionId(
-    signalingSessionId,
-    sessionId
-  );
+  const webRtcSignalingSessionId = resolveWebRtcSignalingSessionId(signalingSessionId, sessionId);
   const containerHeight = previewHeight - 10;
   const previewBodyHeight = borderless ? containerHeight : containerHeight - PREVIEW_FOOTER_HEIGHT;
 
@@ -278,6 +273,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     normalizedStreamStatus === 'error';
   const shouldUseDedicatedWebRtc = shouldUseDedicatedWebRtcVisualStream({
     appId,
+    allowPreviewWebRtc,
     variant,
     status,
     sessionId,
@@ -351,6 +347,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       appId: appId ?? null,
       streamType,
       status,
+      allowPreviewWebRtc,
       shouldUseDedicatedWebRtc,
       canAttachDedicatedWebRtcViewer,
       shouldAttachDedicatedWebRtc,
@@ -380,6 +377,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     }
   }, [
     appId,
+    allowPreviewWebRtc,
     isDeadStreamStatus,
     canAttachDedicatedWebRtcViewer,
     shouldReconnectScopedRemoteDesktop,
@@ -868,7 +866,30 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             : typeof data?.windowId === 'string' && data.windowId.trim().length > 0
               ? data.windowId.trim()
               : String(target.tab.tabId);
-        onOpenStream?.(sessionId, nextStreamId, 'browser_stream_app_control_picker');
+        const tabId = String(target.tab.tabId);
+        const resultWindowId =
+          typeof data?.windowId === 'string' && data.windowId.trim().length > 0
+            ? data.windowId.trim()
+            : target.tab.windowId;
+        publishSelectedControlStream({
+          streamId: nextStreamId,
+          appId: 'com.google.Chrome',
+          appName: 'Chrome',
+          appIcon: null,
+          windowId: resultWindowId ?? nextStreamId,
+          tabId,
+          tabName: target.tab.title,
+          windowName: target.tab.title || target.tab.url || 'Browser Tab',
+          timestamp: now,
+          createdAt: now,
+          updatedAt: now,
+          status: 'running',
+          frames: [],
+          annotations: [],
+          sessionId,
+          agentId,
+          type: 'browser',
+        });
         return;
       }
 
@@ -928,7 +949,27 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             ? data.windowId.trim()
             : windowId;
       if (nextStreamId) {
-        onOpenStream?.(sessionId, nextStreamId, 'desktop_stream_app_control_picker');
+        const resultWindowId =
+          typeof data?.windowId === 'string' && data.windowId.trim().length > 0
+            ? data.windowId.trim()
+            : windowId;
+        publishSelectedControlStream({
+          streamId: nextStreamId,
+          appId: app.appId,
+          appName: app.name,
+          appIcon: app.icon ?? null,
+          windowId: resultWindowId ?? nextStreamId,
+          windowName: windowTitle ?? app.windows?.[0]?.title ?? app.name,
+          timestamp: now,
+          createdAt: now,
+          updatedAt: now,
+          status: 'running',
+          frames: [],
+          annotations: [],
+          sessionId,
+          agentId,
+          type: 'app',
+        });
       }
     },
     [agentId, desktopDisplayId, onOpenStream, publishSelectedControlStream, sessionId, workspaceId]

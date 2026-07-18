@@ -78,7 +78,9 @@ import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter'
 import { createSessionEventsSseLifecycle } from './session-events-sse-lifecycle';
 
 type DesktopDisplayBounds = { x?: number; y?: number; width: number; height: number };
-type DesktopStartInteractiveResult = Awaited<ReturnType<DesktopService['startInteractiveCapture']>> & {
+type DesktopStartInteractiveResult = Awaited<
+  ReturnType<DesktopService['startInteractiveCapture']>
+> & {
   pending?: boolean;
 };
 
@@ -720,7 +722,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const MAX_CONSECUTIVE_FAILURES = 3;
       let currentStreamId: string | null = session?.streamId ?? null;
       let globalEventHandler: GlobalSessionEventSubscriber | null = null;
-      let idleSnapshotInterval: ReturnType<typeof setInterval> | null = null;
+      let unsubscribeIdleSnapshots: (() => void) | null = null;
       let sessionEventSubscribed = false;
       let keepAliveInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -743,9 +745,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             clearInterval(keepAliveInterval);
             keepAliveInterval = null;
           }
-          if (idleSnapshotInterval) {
-            clearInterval(idleSnapshotInterval);
-            idleSnapshotInterval = null;
+          if (unsubscribeIdleSnapshots) {
+            unsubscribeIdleSnapshots();
+            unsubscribeIdleSnapshots = null;
           }
           if (currentStreamId) {
             removeSubscriber(currentStreamId, sessionEventSubscriber);
@@ -884,19 +886,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
         if (liveStreamStateService) {
           const lastSnapshotSignatureByStream = new Map<string, string>();
-          idleSnapshotInterval = setInterval(() => {
-            if (res.writableEnded) {
-              if (idleSnapshotInterval) {
-                clearInterval(idleSnapshotInterval);
-                idleSnapshotInterval = null;
-              }
-              return;
-            }
+          const forwardChangedSnapshots = (snapshots: Record<string, any>) => {
+            if (res.writableEnded) return;
             try {
-              const snapshots = liveStreamStateService.loadStateWithFrames(
-                agentIdForSession,
-                sessionId
-              );
               if (!snapshots || Object.keys(snapshots).length === 0) {
                 return;
               }
@@ -921,11 +913,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
               }
             } catch (snapshotError) {
               console.warn(
-                `[SessionEventsStream] Idle snapshot poll failed for ${sessionId}:`,
+                `[SessionEventsStream] Idle snapshot delivery failed for ${sessionId}:`,
                 snapshotError
               );
             }
-          }, 2000);
+          };
+          forwardChangedSnapshots(
+            liveStreamStateService.loadStateWithFrames(agentIdForSession, sessionId)
+          );
+          unsubscribeIdleSnapshots = liveStreamStateService.subscribe(
+            agentIdForSession,
+            sessionId,
+            forwardChangedSnapshots
+          );
         }
       } else {
         // Active session found - subscribe to its stream
@@ -1519,10 +1519,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         {
           includeMessages: parseBooleanQuery('includeMessages', true),
           includeToolExecutions: parseBooleanQuery('includeToolExecutions', true),
-          includeFullToolData: parseBooleanQuery('includeFullToolData', true),
-          messageLimit: parsePositiveIntQuery('messageLimit'),
+          includeFullToolData: parseBooleanQuery('includeFullToolData', false),
+          messageLimit: parsePositiveIntQuery('messageLimit') ?? 100,
           messageOffset: parsePositiveIntQuery('messageOffset'),
-          toolExecutionLimit: parsePositiveIntQuery('toolExecutionLimit'),
+          toolExecutionLimit: parsePositiveIntQuery('toolExecutionLimit') ?? 100,
           toolExecutionOffset: parsePositiveIntQuery('toolExecutionOffset'),
         }
       );
@@ -1714,9 +1714,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       });
     }
   };
-
-
-
 
   baseRouter.registerRoutes([
     {

@@ -11726,6 +11726,14 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
     participantSubject,
   });
   try {
+    const forcePublisherRestart =
+      participantRole === 'viewer' &&
+      (
+        await listCloudflareRealtimeSessionsForSourceScope(env, {
+          deviceId,
+          streamId,
+        })
+      ).length === 0;
     const providerPayload = await callCloudflareRealtime(env, {
       action: 'create-session',
       correlationId: participantId,
@@ -11766,6 +11774,7 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
           sessionId,
           streamId,
           streamType: 'desktop' as const,
+          ...(forcePublisherRestart ? { forceRestart: true } : {}),
         };
         const orchestrationBody = JSON.stringify(orchestrationInput);
         const orchestrationRuntimeClient = createRuntimeApiClient({

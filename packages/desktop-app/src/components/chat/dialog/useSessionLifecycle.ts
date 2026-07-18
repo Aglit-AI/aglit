@@ -566,6 +566,25 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       if (!targetAgentId) {
         return;
       }
+
+      const matchingInitialSession =
+        initialSession?.id === targetSessionId && (initialSession.messages?.length ?? 0) > 0
+          ? initialSession
+          : null;
+      if (matchingInitialSession && !hydratedSessionsRef.current.has(targetSessionId)) {
+        // RemoteChatPage already owns the concrete route preload. Adopt that bounded message
+        // window synchronously instead of fetching the same offset again when ChatDialog mounts.
+        hydratedSessionsRef.current.add(targetSessionId);
+        hydrationCompletedAtRef.current[targetSessionId] = Date.now();
+        initializeSessionFromConversation(matchingInitialSession, { fromServer: true });
+        if ((matchingInitialSession.toolExecutions?.length ?? 0) > 0) {
+          recentToolHydratedSessionsRef.current.add(targetSessionId);
+          recentToolHydrationCompletedAtRef.current[targetSessionId] = Date.now();
+        } else {
+          void hydrateRecentToolWindow(targetSessionId, targetAgentId);
+        }
+        return;
+      }
       if (
         force &&
         existingConversation &&
@@ -756,6 +775,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       deriveHistoryPaginationState,
       hydrateRecentToolWindow,
       hydrateSessionLiveStreams,
+      initialSession,
       initialSession?.agentId,
       initializeSessionFromConversation,
       resolvedAgent?.id,

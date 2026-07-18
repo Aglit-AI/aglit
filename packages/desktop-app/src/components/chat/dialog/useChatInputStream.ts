@@ -4,6 +4,7 @@ import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/ty
 
 import { runtimeAPI } from '../../../api/runtime-api';
 import { typedApi } from '../../../api/desktop-api';
+import { getUserNotificationPreferences } from '../../../config/notificationPreferences';
 import analyticsService from '../../../analytics';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
@@ -309,6 +310,14 @@ export const useChatInputStream = (
                 ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
                 userInitiated: true,
                 remotelyInitiated: true,
+                ...(isRemoteChat
+                  ? {
+                      remoteAuth: {
+                        emailNotificationsEnabled: (await getUserNotificationPreferences())
+                          .emailNotifications,
+                      },
+                    }
+                  : {}),
               },
             });
           } else {
@@ -594,10 +603,13 @@ export const useChatInputStream = (
         }
 
         if (isScopedRemoteContext && runtimeAPI.isTransientRemoteTunnelError(error)) {
-          console.warn('[ChatDialogController] Stream interrupted by transient remote tunnel error; reconnecting silently', {
-            sessionId: resolvedSessionId,
-            error,
-          });
+          console.warn(
+            '[ChatDialogController] Stream interrupted by transient remote tunnel error; reconnecting silently',
+            {
+              sessionId: resolvedSessionId,
+              error,
+            }
+          );
           setErrorBanner(null);
           updateStreamingOutput(() => '');
           if (resolvedSessionId) {

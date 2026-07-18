@@ -1,4 +1,9 @@
-import { resolveWebRtcLiveStreamRenderState } from './webRtcLiveStreamRenderState';
+import {
+  resolveWebRtcLiveStreamRenderState,
+  shouldRevealWebRtcVideoSurface,
+  shouldShowPreservedWebRtcFrame,
+  shouldSuppressSnapshotFallbackStatus,
+} from './webRtcLiveStreamRenderState';
 
 describe('resolveWebRtcLiveStreamRenderState', () => {
   it('does not mask WebRTC decode failures with fallback frames by default', () => {
@@ -47,5 +52,90 @@ describe('resolveWebRtcLiveStreamRenderState', () => {
       waitingForDecodedVideo: false,
       showStatusOverlay: true,
     });
+  });
+});
+
+describe('snapshot fallback status visibility', () => {
+  it('suppresses the unavailable overlay for a healthy snapshot-only stream', () => {
+    expect(
+      shouldSuppressSnapshotFallbackStatus({
+        showFallbackFrame: true,
+        hasConnectedRemoteVideoTrack: false,
+        webRtcBootstrapping: false,
+        webRtcUnavailableMessage: null,
+      })
+    ).toBe(true);
+  });
+
+  it('keeps decode and handshake failures visible', () => {
+    expect(
+      shouldSuppressSnapshotFallbackStatus({
+        showFallbackFrame: true,
+        hasConnectedRemoteVideoTrack: true,
+        webRtcBootstrapping: false,
+        webRtcUnavailableMessage: null,
+      })
+    ).toBe(false);
+    expect(
+      shouldSuppressSnapshotFallbackStatus({
+        showFallbackFrame: true,
+        hasConnectedRemoteVideoTrack: false,
+        webRtcBootstrapping: false,
+        webRtcUnavailableMessage: 'Live stream unavailable.',
+      })
+    ).toBe(false);
+  });
+
+  it('keeps connecting status visible while WebRTC bootstraps', () => {
+    expect(
+      shouldSuppressSnapshotFallbackStatus({
+        showFallbackFrame: true,
+        hasConnectedRemoteVideoTrack: false,
+        webRtcBootstrapping: true,
+        webRtcUnavailableMessage: null,
+      })
+    ).toBe(false);
+  });
+});
+
+describe('preserved WebRTC frame visibility', () => {
+  it('keeps the last decoded frame visible while a foreground reconnect bootstraps', () => {
+    expect(
+      shouldShowPreservedWebRtcFrame({
+        hasPreservedFrame: true,
+        webRtcConnected: false,
+        webRtcBootstrapping: true,
+        hasRenderableVideo: true,
+      })
+    ).toBe(true);
+  });
+
+  it('keeps the last decoded frame visible after returning from a hidden tab', () => {
+    expect(
+      shouldShowPreservedWebRtcFrame({
+        hasPreservedFrame: true,
+        webRtcConnected: false,
+        webRtcBootstrapping: false,
+        hasRenderableVideo: false,
+      })
+    ).toBe(true);
+  });
+
+  it('reveals live video only after reconnection and decoding both complete', () => {
+    expect(
+      shouldRevealWebRtcVideoSurface({
+        webRtcConnected: true,
+        webRtcBootstrapping: false,
+        hasRenderableVideo: true,
+      })
+    ).toBe(true);
+    expect(
+      shouldShowPreservedWebRtcFrame({
+        hasPreservedFrame: true,
+        webRtcConnected: true,
+        webRtcBootstrapping: false,
+        hasRenderableVideo: true,
+      })
+    ).toBe(false);
   });
 });

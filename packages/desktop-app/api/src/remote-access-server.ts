@@ -50,10 +50,11 @@ import {
 } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service';
 import { ChatHistoryService } from './services/chat/chat-history-service';
-import { getDrainBlockingProviderInvocations } from './services/chat/chat-orchestrator-service';
+import { getActiveProviderInvocations } from './services/chat/chat-orchestrator-service';
 import { ComputerMetricsService } from './services/core/computer-metrics-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
 import { WindowRecordingService } from './services/core/window/window-recording-service';
+import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
 import { resolveManagedWorkspacePrimaryAgentId } from './services/workspace/workspace-service';
 import {
@@ -62,6 +63,10 @@ import {
 } from './services/remote/remote-access-service';
 import { RemoteSessionService } from './services/remote/remote-session-service';
 import { PushNotificationService } from './services/remote/push-notification-service';
+import {
+  compactRemoteSnapshot,
+  isRemoteSnapshotFresh,
+} from './services/remote/remote-snapshot-cache';
 import { PausedToolService } from './services/agent/paused-tool-service';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver';
 import {
@@ -2210,14 +2215,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
       const storageManager = getSnapshotStorageManager();
+      const storageKey = snapshotStorageKey(req);
       const record = await storageManager.get<{
         snapshot?: Record<string, unknown>;
         savedAt?: number;
-      }>('remote-access/snapshots', snapshotStorageKey(req));
+      }>('remote-access/snapshots', storageKey);
+      const fresh = isRemoteSnapshotFresh(record?.savedAt);
+      if (record && !fresh) void storageManager.delete('remote-access/snapshots', storageKey);
       res.json({
         success: true,
-        snapshot: record?.snapshot ?? null,
-        savedAt: typeof record?.savedAt === 'number' ? record.savedAt : null,
+        snapshot: fresh ? (record?.snapshot ?? null) : null,
+        savedAt: fresh ? record?.savedAt : null,
       });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to load remote snapshot:', error);
@@ -2250,7 +2258,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           : Date.now();
       const storageManager = getSnapshotStorageManager();
       await storageManager.put('remote-access/snapshots', snapshotStorageKey(req), {
-        snapshot,
+        snapshot: compactRemoteSnapshot(req.params.kind, snapshot, savedAt),
         savedAt,
       });
       res.json({ success: true, savedAt });
@@ -2649,7 +2657,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const timeoutMsRaw = Number.parseInt(String(req.query?.timeoutMs || ''), 10);
       const timeoutMs =
         Number.isFinite(timeoutMsRaw) && timeoutMsRaw > 0 ? Math.min(timeoutMsRaw, 60_000) : 30_000;
-      await container.resolve(WindowRecordingService).verifyScreenCaptureHelperReady(timeoutMs);
+      const recordingService = container.resolve(WindowRecordingService);
+      if (req.query?.fresh === '1' || req.query?.fresh === 'true') {
+        await recordingService.restartScreenCaptureHelper();
+      }
+      await recordingService.verifyScreenCaptureHelperReady(timeoutMs);
       res.json({
         success: true,
         status: 'ready',
@@ -2677,7 +2689,34 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return res.status(404).json({ error: 'Not Found' });
     }
 
-    const activeProviderInvocations = getDrainBlockingProviderInvocations();
+    // Draining is fail-closed and inclusive. Approval waits, paused sessions, hidden task agents,
+    // and prewarmed providers still own live state and must survive a generation rotation.
+    const activeProviderInvocations = getActiveProviderInvocations(true);
+    let activeTaskRuns = 0;
+    let activeToolExecutions = 0;
+    let activeToolExecutionDetails: ReturnType<
+      AgentManagementService['getActiveToolExecutionSummaries']
+    > = [];
+    try {
+      activeTaskRuns = container.resolve(TaskSchedulerService).getDrainBlockingRunCount();
+    } catch (error) {
+      console.warn('[RemoteAccess] Unable to read active task runs for drain status:', error);
+      return res.status(503).json({
+        error: 'active_work_state_unavailable',
+        generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
+      });
+    }
+    try {
+      const agentManagementService = container.resolve(AgentManagementService);
+      activeToolExecutions = agentManagementService.getActiveToolExecutionCount();
+      activeToolExecutionDetails = agentManagementService.getActiveToolExecutionSummaries();
+    } catch (error) {
+      console.warn('[RemoteAccess] Unable to read active tool executions for drain status:', error);
+      return res.status(503).json({
+        error: 'active_work_state_unavailable',
+        generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
+      });
+    }
     const activeProviderSessionIds = new Set<string>();
     const activeSessionIds = new Set<string>();
     activeProviderInvocations.forEach(invocation => {
@@ -2687,6 +2726,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     activeProviderSessionIds.forEach(sessionId => activeSessionIds.add(sessionId));
     return res.json({
       activeProviderInvocations: activeProviderInvocations.length,
+      activeTaskRuns,
+      activeToolExecutions,
+      activeToolExecutionDetails,
+      activeWorkCount:
+        activeProviderInvocations.length + activeTaskRuns + activeToolExecutions,
       activeTerminalSessions: 0,
       activeWebRtcSessions: 0,
       activeRemoteSessions: 0,

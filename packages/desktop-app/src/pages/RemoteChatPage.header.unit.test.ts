@@ -9,6 +9,10 @@ const chatDialogSource = fs.readFileSync(
   path.resolve(__dirname, '../components/chat/dialog/ChatDialog.tsx'),
   'utf8'
 );
+const sessionLifecycleSource = fs.readFileSync(
+  path.resolve(__dirname, '../components/chat/dialog/useSessionLifecycle.ts'),
+  'utf8'
+);
 
 describe('remote chat page header', () => {
   it('does not add a session-title row above the timeline on scoped chat routes', () => {
@@ -23,7 +27,19 @@ describe('remote chat page header', () => {
   });
 
   it('hydrates hosted concrete chats behind an accessible in-page loading state', () => {
+    expect(remoteChatPageSource).toContain(
+      'useState<string | null>(initialRouteSessionId)'
+    );
+    expect(remoteChatPageSource).toContain(
+      'new Set(initialRouteSessionId ? [initialRouteSessionId] : [])'
+    );
     expect(remoteChatPageSource).toContain('const shouldBlockOnInitialPreload = true;');
+    expect(sessionLifecycleSource).toContain(
+      'initialSession?.id === targetSessionId && (initialSession.messages?.length ?? 0) > 0'
+    );
+    expect(sessionLifecycleSource).toContain(
+      'initializeSessionFromConversation(matchingInitialSession, { fromServer: true })'
+    );
     expect(remoteChatPageSource).not.toContain(
       'if (isRemoteAccessPagePath(pathname)) {\n      setIsInitialSessionSnapshotLoading(false);'
     );

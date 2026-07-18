@@ -158,6 +158,11 @@ describe('WebRTC polling failure classification', () => {
     ).toBe(true);
   });
 
+  it('retries while a new Cloudflare publisher track is propagating', () => {
+    expect(isTransientWebRtcFailure(new Error('Track not found on remote peer'))).toBe(true);
+    expect(isTransientWebRtcFailure(new Error('not_found_track_error'))).toBe(true);
+  });
+
   it('does not schedule reconnects for stale WebRTC sessions', () => {
     expect(
       shouldScheduleWebRtcPollingFailureReconnect({

@@ -865,24 +865,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         onDragOver={interactive ? handleDragOver : undefined}
         onDrop={interactive ? handleDrop : undefined}
       >
-        {isCompact ? (
-          <style>
-            {`
-              .terminal-stream-host--compact .xterm {
-                padding-left: 4px !important;
-                width: calc(100% - 4px) !important;
-              }
-              .terminal-stream-host--compact .xterm-screen,
-              .terminal-stream-host--compact .xterm-viewport {
-                left: 4px !important;
-                width: calc(100% - 4px) !important;
-              }
-              .terminal-stream-host--compact .xterm-rows {
-                left: 4px !important;
-              }
-            `}
-          </style>
-        ) : null}
         <div
           ref={containerRef}
           className={`${TERMINAL_HOST_BASE_CLASSES} ${

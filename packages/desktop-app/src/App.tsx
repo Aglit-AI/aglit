@@ -6,8 +6,8 @@ import {
   P1DesktopInput,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
-  isBrowserHostedAppHostname,
   type TranslationKey,
+  isBrowserHostedAppHostname,
 } from '@aglit-ai/types';
 import { Copy, Eye } from 'lucide-react';
 
@@ -216,10 +216,7 @@ const isRetiredPageView = (view: View): boolean => RETIRED_PAGE_VIEWS.includes(v
 const resolveActiveView = (view: View): View => (isRetiredPageView(view) ? 'new-chat' : view);
 
 const isRemoteRouteBoundView = (view: View): boolean =>
-  view === 'new-chat' ||
-  view === 'home' ||
-  view === 'chat' ||
-  view === 'tasks';
+  view === 'new-chat' || view === 'home' || view === 'chat' || view === 'tasks';
 
 type WorkspaceAccessResponse = {
   success?: boolean;
@@ -2840,393 +2837,387 @@ function AppShell({
   }, [setCurrentView, skipSetupFlag]);
 
   return (
+    <div
+      className={`relative h-screen text-slate-900 dark:text-slate-100 overflow-hidden ${
+        isMockChatSurface ? 'aglit-mock-app-background' : 'app-background'
+      }`}
+      style={appShellStyle}
+    >
+      {/* The legacy app-shell glow must not bleed through the inset chat/task surfaces. */}
+      {!isMockChatSurface ? (
+        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+          <div
+            className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full blur-[125px]"
+            style={{ background: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.1)' }}
+          ></div>
+          <div
+            className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full blur-[160px]"
+            style={{ background: 'rgb(var(--aglit-theme-secondary-rgb, 37 99 235) / 0.1)' }}
+          ></div>
+          <div
+            className="absolute inset-0 bg-[size:100px_100px] opacity-30 [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]"
+            style={{
+              backgroundImage:
+                'linear-gradient(rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08) 1px, transparent 1px)',
+            }}
+          ></div>
+        </div>
+      ) : null}
+
       <div
-        className={`relative h-screen text-slate-900 dark:text-slate-100 overflow-hidden ${
-          isMockChatSurface ? 'aglit-mock-app-background' : 'app-background'
+        className={`relative z-10 flex h-full w-full ${
+          !showSharedShell
+            ? 'gap-0 p-0'
+            : sidebarCollapsed
+              ? 'gap-1.5 py-6 pl-1.5 pr-2 sm:pr-3 lg:py-8 lg:pr-4'
+              : 'gap-4 px-2 py-6 sm:px-3 lg:px-4 lg:py-8'
         }`}
-        style={appShellStyle}
       >
-        {/* The legacy app-shell glow must not bleed through the inset chat/task surfaces. */}
-        {!isMockChatSurface ? (
-          <div className="absolute inset-0 overflow-hidden pointer-events-none">
-            <div
-              className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full blur-[125px]"
-              style={{ background: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.1)' }}
-            ></div>
-            <div
-              className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full blur-[160px]"
-              style={{ background: 'rgb(var(--aglit-theme-secondary-rgb, 37 99 235) / 0.1)' }}
-            ></div>
-            <div
-              className="absolute inset-0 bg-[size:100px_100px] opacity-30 [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]"
-              style={{
-                backgroundImage:
-                  'linear-gradient(rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08) 1px, transparent 1px)',
-              }}
-            ></div>
-          </div>
+        {showSharedShell ? (
+          <Sidebar
+            onNavigate={handleSidebarClick}
+            currentView={effectiveView}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={handleToggleSidebarCollapse}
+            remoteScoped={remoteScoped}
+            remoteAccountLabel={effectiveRemoteAccountLabel}
+            remoteAccountSecondaryLabel={effectiveRemoteAccountSecondaryLabel}
+            onRemoteAccountLogout={effectiveOnRemoteAccountLogout}
+            canAccessWorkspacePage={canAccessWorkspacePage}
+          />
         ) : null}
 
-        <div
-          className={`relative z-10 flex h-full w-full ${
-            !showSharedShell
-              ? 'gap-0 p-0'
-              : sidebarCollapsed
-                ? 'gap-1.5 py-6 pl-1.5 pr-2 sm:pr-3 lg:py-8 lg:pr-4'
-                : 'gap-4 px-2 py-6 sm:px-3 lg:px-4 lg:py-8'
-          }`}
-        >
-          {showSharedShell ? (
-            <Sidebar
-              onNavigate={handleSidebarClick}
-              currentView={effectiveView}
-              collapsed={sidebarCollapsed}
-              onToggleCollapse={handleToggleSidebarCollapse}
-              remoteScoped={remoteScoped}
-              remoteAccountLabel={effectiveRemoteAccountLabel}
-              remoteAccountSecondaryLabel={effectiveRemoteAccountSecondaryLabel}
-              onRemoteAccountLogout={effectiveOnRemoteAccountLogout}
-              canAccessWorkspacePage={canAccessWorkspacePage}
-            />
-          ) : null}
+        <main className="relative flex-1">
+          <div className="relative flex h-full w-full">
+            {/* Keep app-shell decoration out of the remote chat/task canvas. */}
+            {!isMockChatSurface ? (
+              <div className="pointer-events-none absolute -inset-8">
+                <div
+                  className="absolute inset-0 rounded-[48px] opacity-70 blur-[110px]"
+                  style={{
+                    background:
+                      'radial-gradient(circle at 18% 18%, rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.34), transparent 60%)',
+                  }}
+                />
+                <div
+                  className="absolute inset-0 rounded-[52px] opacity-70 blur-[120px]"
+                  style={{
+                    background:
+                      'radial-gradient(circle at 80% 25%, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28), transparent 62%)',
+                  }}
+                />
+              </div>
+            ) : null}
 
-          <main className="relative flex-1">
-            <div className="relative flex h-full w-full">
-              {/* Keep app-shell decoration out of the remote chat/task canvas. */}
+            {/* Glass shell */}
+            <div className="relative h-full w-full">
               {!isMockChatSurface ? (
-                <div className="pointer-events-none absolute -inset-8">
-                  <div
-                    className="absolute inset-0 rounded-[48px] opacity-70 blur-[110px]"
-                    style={{
-                      background:
-                        'radial-gradient(circle at 18% 18%, rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.34), transparent 60%)',
-                    }}
-                  />
-                  <div
-                    className="absolute inset-0 rounded-[52px] opacity-70 blur-[120px]"
-                    style={{
-                      background:
-                        'radial-gradient(circle at 80% 25%, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28), transparent 62%)',
-                    }}
-                  />
-                </div>
+                <div
+                  className={`${isMobileEmbeddedRemote ? 'absolute inset-0 opacity-95 blur-xl' : 'absolute inset-0 rounded-[32px] opacity-95 blur-xl'}`}
+                  style={{
+                    background:
+                      'linear-gradient(135deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.35), rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.22), rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28))',
+                  }}
+                ></div>
               ) : null}
-
-              {/* Glass shell */}
-              <div className="relative h-full w-full">
+              <div
+                className={`relative flex h-full w-full flex-col overflow-hidden text-slate-900 dark:text-slate-100 ${
+                  isMockChatSurface
+                    ? 'border-0 bg-transparent shadow-none backdrop-blur-none'
+                    : isMobileEmbeddedRemote
+                      ? 'border-0 bg-slate-950 shadow-none backdrop-blur-none'
+                      : 'rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80'
+                }`}
+              >
                 {!isMockChatSurface ? (
                   <div
-                    className={`${isMobileEmbeddedRemote ? 'absolute inset-0 opacity-95 blur-xl' : 'absolute inset-0 rounded-[32px] opacity-95 blur-xl'}`}
+                    className="pointer-events-none absolute inset-0 opacity-75"
                     style={{
                       background:
-                        'linear-gradient(135deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.35), rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.22), rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28))',
+                        'radial-gradient(circle at top left, rgb(var(--aglit-theme-primary-rgb, 147 197 253) / 0.22), transparent 65%)',
                     }}
                   ></div>
                 ) : null}
-                <div
-                  className={`relative flex h-full w-full flex-col overflow-hidden text-slate-900 dark:text-slate-100 ${
-                    isMockChatSurface
-                      ? 'border-0 bg-transparent shadow-none backdrop-blur-none'
-                      : isMobileEmbeddedRemote
-                        ? 'border-0 bg-slate-950 shadow-none backdrop-blur-none'
-                        : 'rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80'
-                  }`}
-                >
-                  {!isMockChatSurface ? (
-                    <div
-                      className="pointer-events-none absolute inset-0 opacity-75"
-                      style={{
-                        background:
-                          'radial-gradient(circle at top left, rgb(var(--aglit-theme-primary-rgb, 147 197 253) / 0.22), transparent 65%)',
-                      }}
-                    ></div>
-                  ) : null}
 
-                  {/* macOS traffic light safe area with hover zone */}
-                  {!remoteScoped ? (
+                {/* macOS traffic light safe area with hover zone */}
+                {!remoteScoped ? (
+                  <div ref={trafficLightRef} className="absolute top-3 left-5 z-20 h-8 w-16 group">
+                    <div className="absolute inset-0 rounded-br-xl bg-black/5 opacity-0 transition-opacity duration-200 group-hover:opacity-100"></div>
+                  </div>
+                ) : null}
+
+                {/* Draggable zones for window movement */}
+                {!remoteScoped ? (
+                  <div
+                    className="absolute top-0 left-20 right-0 z-30 h-6 pointer-events-auto"
+                    style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+                  />
+                ) : null}
+
+                {/* Page content with transitions */}
+                <div
+                  className="relative z-10 h-full w-full"
+                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                >
+                  {isTasksSurface ? (
                     <div
-                      ref={trafficLightRef}
-                      className="absolute top-3 left-5 z-20 h-8 w-16 group"
+                      className={`absolute inset-0 ${
+                        remoteScoped ? '' : 'animate-page-transition'
+                      }`}
                     >
-                      <div className="absolute inset-0 rounded-br-xl bg-black/5 opacity-0 transition-opacity duration-200 group-hover:opacity-100"></div>
+                      <TasksPage />
                     </div>
                   ) : null}
-
-                  {/* Draggable zones for window movement */}
-                  {!remoteScoped ? (
-                    <div
-                      className="absolute top-0 left-20 right-0 z-30 h-6 pointer-events-auto"
-                      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-                    />
-                  ) : null}
-
-                  {/* Page content with transitions */}
-                  <div
-                    className="relative z-10 h-full w-full"
-                    style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                  >
-                    {isTasksSurface ? (
+                  {!isTasksSurface &&
+                    (effectiveView === 'new-chat' ||
+                      effectiveView === 'home' ||
+                      effectiveView === 'chat' ||
+                      isMockChatSurface) && (
                       <div
                         className={`absolute inset-0 ${
                           remoteScoped ? '' : 'animate-page-transition'
                         }`}
                       >
-                        <TasksPage />
-                      </div>
-                    ) : null}
-                    {!isTasksSurface &&
-                      (effectiveView === 'new-chat' ||
-                        effectiveView === 'home' ||
-                        effectiveView === 'chat' ||
-                        isMockChatSurface) && (
-                        <div
-                          className={`absolute inset-0 ${
-                            remoteScoped ? '' : 'animate-page-transition'
-                          }`}
-                        >
-                          {!remoteScoped && !hasMountedNewChatOnce ? (
-                            <div className="flex h-full w-full items-center justify-center px-6">
-                              <div
-                                className="aglit-remote-loading-mark"
-                                aria-label="Preparing chat"
-                              />
-                            </div>
-                          ) : (
-                            <NewChatPage />
-                          )}
-                        </div>
-                      )}
-                    {effectiveView === 'aglits' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <WorkspacePage />
+                        {!remoteScoped && !hasMountedNewChatOnce ? (
+                          <div className="flex h-full w-full items-center justify-center px-6">
+                            <div
+                              className="aglit-remote-loading-mark"
+                              aria-label="Preparing chat"
+                            />
+                          </div>
+                        ) : (
+                          <NewChatPage />
+                        )}
                       </div>
                     )}
-                    {effectiveView === 'skills' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <SkillsPage />
-                      </div>
-                    )}
-                    {effectiveView === 'devices' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <DevicesPage />
-                      </div>
-                    )}
-                    {effectiveView === 'devices-tv' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <DevicesTvPage />
-                      </div>
-                    )}
-                    {effectiveView === 'devices-printers' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <DevicesPrintersPage />
-                      </div>
-                    )}
-                    {effectiveView === 'devices-smart-home' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <DevicesSmartHomePage />
-                      </div>
-                    )}
-                    {effectiveView === 'apps' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <AppsPage />
-                      </div>
-                    )}
-                    {effectiveView === 'browser' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <BrowserPage />
-                      </div>
-                    )}
-                    {effectiveView === 'container' && !remoteScoped && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <ContainersPage />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Toast Notification Container - positioned within main content */}
-                  <ToastContainer toasts={toasts} onRemoveToast={removeToast} />
+                  {effectiveView === 'aglits' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <WorkspacePage />
+                    </div>
+                  )}
+                  {effectiveView === 'skills' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <SkillsPage />
+                    </div>
+                  )}
+                  {effectiveView === 'devices' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <DevicesPage />
+                    </div>
+                  )}
+                  {effectiveView === 'devices-tv' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <DevicesTvPage />
+                    </div>
+                  )}
+                  {effectiveView === 'devices-printers' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <DevicesPrintersPage />
+                    </div>
+                  )}
+                  {effectiveView === 'devices-smart-home' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <DevicesSmartHomePage />
+                    </div>
+                  )}
+                  {effectiveView === 'apps' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <AppsPage />
+                    </div>
+                  )}
+                  {effectiveView === 'browser' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <BrowserPage />
+                    </div>
+                  )}
+                  {effectiveView === 'container' && !remoteScoped && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <ContainersPage />
+                    </div>
+                  )}
                 </div>
+
+                {/* Toast Notification Container - positioned within main content */}
+                <ToastContainer toasts={toasts} onRemoveToast={removeToast} />
               </div>
             </div>
-          </main>
-        </div>
+          </div>
+        </main>
+      </div>
 
-        {/* Error Toast Container */}
-        <ErrorToastContainer errors={errors} onRemoveError={removeError} />
+      {/* Error Toast Container */}
+      <ErrorToastContainer errors={errors} onRemoveError={removeError} />
 
-        {/* Update Notification Container */}
-        {!remoteScoped ? (
-          <UpdateDialogContainer
-            notifications={updateNotifications}
-            onRemoveNotification={removeUpdateNotification}
-            onDownload={downloadUpdate}
-            onInstall={installUpdate}
-          />
-        ) : null}
+      {/* Update Notification Container */}
+      {!remoteScoped ? (
+        <UpdateDialogContainer
+          notifications={updateNotifications}
+          onRemoveNotification={removeUpdateNotification}
+          onDownload={downloadUpdate}
+          onInstall={installUpdate}
+        />
+      ) : null}
 
-        {!remoteScoped && initialSetupChecked && showProviderSetupDialog && (
-          <ProviderSetupDialog
-            isOpen={showProviderSetupDialog}
-            onClose={handleCloseProviderSetup}
-          />
-        )}
-        {!remoteScoped && initialSetupChecked && showVisionProviderSetupDialog && (
-          <VisionProviderSetupDialog
-            isOpen={showVisionProviderSetupDialog}
-            onClose={handleCloseVisionProviderSetup}
-          />
-        )}
+      {!remoteScoped && initialSetupChecked && showProviderSetupDialog && (
+        <ProviderSetupDialog isOpen={showProviderSetupDialog} onClose={handleCloseProviderSetup} />
+      )}
+      {!remoteScoped && initialSetupChecked && showVisionProviderSetupDialog && (
+        <VisionProviderSetupDialog
+          isOpen={showVisionProviderSetupDialog}
+          onClose={handleCloseVisionProviderSetup}
+        />
+      )}
 
-        <Dialog
-          isOpen={Boolean(activeChallenge && activeChallenge.code)}
-          onClose={handleDismissChallenge}
-          title={t('dialogs.remoteDevice.title')}
-          maxWidth="sm"
-        >
-          {activeChallenge ? (
-            <div className="space-y-6">
-              <p className="text-sm text-neutral-600 leading-relaxed">
-                {t('dialogs.remoteDevice.enterCode', {
-                  device: activeChallenge.deviceLabel || t('dialogs.remoteDevice.theRemoteDevice'),
-                })}
-              </p>
-              <div className="flex items-center gap-3">
-                <div className="flex-1 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-4xl font-semibold tracking-[0.45em] text-neutral-950">
-                  {activeChallenge.code ?? '------'}
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCopyChallengeCode}
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-neutral-200 bg-white text-neutral-700 transition hover:border-neutral-300 hover:text-neutral-950"
-                  title={t('common.action.copy')}
-                >
-                  <Copy className="h-4 w-4" />
-                </button>
+      <Dialog
+        isOpen={Boolean(activeChallenge && activeChallenge.code)}
+        onClose={handleDismissChallenge}
+        title={t('dialogs.remoteDevice.title')}
+        maxWidth="sm"
+      >
+        {activeChallenge ? (
+          <div className="space-y-6">
+            <p className="text-sm text-neutral-600 leading-relaxed">
+              {t('dialogs.remoteDevice.enterCode', {
+                device: activeChallenge.deviceLabel || t('dialogs.remoteDevice.theRemoteDevice'),
+              })}
+            </p>
+            <div className="flex items-center gap-3">
+              <div className="flex-1 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-4xl font-semibold tracking-[0.45em] text-neutral-950">
+                {activeChallenge.code ?? '------'}
               </div>
-              <div className="space-y-1 text-xs text-neutral-500">
+              <button
+                type="button"
+                onClick={handleCopyChallengeCode}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-neutral-200 bg-white text-neutral-700 transition hover:border-neutral-300 hover:text-neutral-950"
+                title={t('common.action.copy')}
+              >
+                <Copy className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-1 text-xs text-neutral-500">
+              <p>
+                {t('dialogs.remoteDevice.userEmail')}:{' '}
+                <span className="font-medium text-neutral-900">{activeChallenge.userEmail}</span>
+              </p>
+              <p>
+                {t('dialogs.remoteDevice.device')}:{' '}
+                <span className="font-medium text-neutral-900">
+                  {activeChallenge.deviceLabel || t('dialogs.remoteDevice.unnamedDevice')}
+                </span>
+              </p>
+              {activeChallenge.userAgentSummary ? (
                 <p>
-                  {t('dialogs.remoteDevice.userEmail')}:{' '}
-                  <span className="font-medium text-neutral-900">{activeChallenge.userEmail}</span>
-                </p>
-                <p>
-                  {t('dialogs.remoteDevice.device')}:{' '}
+                  {t('dialogs.remoteDevice.client')}:{' '}
                   <span className="font-medium text-neutral-900">
-                    {activeChallenge.deviceLabel || t('dialogs.remoteDevice.unnamedDevice')}
+                    {activeChallenge.userAgentSummary}
                   </span>
                 </p>
-                {activeChallenge.userAgentSummary ? (
-                  <p>
-                    {t('dialogs.remoteDevice.client')}:{' '}
-                    <span className="font-medium text-neutral-900">
-                      {activeChallenge.userAgentSummary}
-                    </span>
-                  </p>
-                ) : null}
+              ) : null}
+            </div>
+            <div className="flex justify-between gap-3 pt-4 border-t border-neutral-200">
+              <button
+                type="button"
+                onClick={handleDismissChallenge}
+                className="inline-flex items-center justify-center rounded-full border border-neutral-200 px-4 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100"
+              >
+                {t('common.action.hide')}
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelChallenge}
+                className="inline-flex items-center justify-center rounded-full border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-100 transition hover:border-red-400/60 hover:bg-red-500/20"
+              >
+                {t('dialogs.remoteDevice.cancelCode')}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
+
+      <ConfirmDialog
+        isOpen={pendingNavigationView !== null}
+        onClose={handleCancelNavigation}
+        onConfirm={handleConfirmNavigation}
+        title={t('dialogs.unsavedChanges.title')}
+        message={unsavedChangesMessage}
+        confirmText={t('dialogs.unsavedChanges.leavePage')}
+        cancelText={t('dialogs.unsavedChanges.stayHere')}
+      />
+
+      {!remoteScoped ? (
+        <UnifiedSetupWizard
+          initialSetupChecked={initialSetupChecked}
+          dependencyInstallChecked={dependencyInstallChecked}
+          skipSetupFlag={skipSetupFlag || isTasksSurface}
+          isWindows={isWindows}
+        />
+      ) : null}
+
+      {!remoteScoped ? (
+        <Dialog
+          isOpen={showProactiveAgentPrompt}
+          onClose={handleDismissProactiveAgentPrompt}
+          title={t('dialogs.proactiveAgentMode.title')}
+          maxWidth="sm"
+        >
+          <div className="space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-500/15">
+                <Eye className="h-4 w-4 text-violet-200" />
               </div>
-              <div className="flex justify-between gap-3 pt-4 border-t border-neutral-200">
-                <button
-                  type="button"
-                  onClick={handleDismissChallenge}
-                  className="inline-flex items-center justify-center rounded-full border border-neutral-200 px-4 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100"
-                >
-                  {t('common.action.hide')}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCancelChallenge}
-                  className="inline-flex items-center justify-center rounded-full border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-100 transition hover:border-red-400/60 hover:bg-red-500/20"
-                >
-                  {t('dialogs.remoteDevice.cancelCode')}
-                </button>
+              <div className="flex-1">
+                <p className="text-sm text-slate-100">
+                  {t('dialogs.proactiveAgentMode.description')}
+                </p>
+                <p className="mt-2 text-xs text-slate-400">
+                  {t('dialogs.proactiveAgentMode.disclaimer')}
+                </p>
               </div>
             </div>
-          ) : null}
+            <div className="flex items-center justify-end gap-2 border-t border-slate-700/60 pt-4">
+              <button
+                type="button"
+                onClick={handleDismissProactiveAgentPrompt}
+                className="inline-flex items-center justify-center rounded-full border border-slate-600/60 px-4 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-800/60"
+              >
+                {t('dialogs.proactiveAgentMode.later')}
+              </button>
+              <button
+                type="button"
+                onClick={handleEnableProactiveAgentMode}
+                className="inline-flex items-center justify-center rounded-full border border-violet-400/50 bg-violet-500/20 px-4 py-2 text-xs font-semibold text-violet-100 transition hover:border-violet-300/60 hover:bg-violet-500/30"
+              >
+                {t('dialogs.proactiveAgentMode.enable')}
+              </button>
+            </div>
+          </div>
         </Dialog>
+      ) : null}
 
-        <ConfirmDialog
-          isOpen={pendingNavigationView !== null}
-          onClose={handleCancelNavigation}
-          onConfirm={handleConfirmNavigation}
-          title={t('dialogs.unsavedChanges.title')}
-          message={unsavedChangesMessage}
-          confirmText={t('dialogs.unsavedChanges.leavePage')}
-          cancelText={t('dialogs.unsavedChanges.stayHere')}
-        />
+      <UpgradePlanDialog
+        currentTier={getUserTierFromPlan(subscription.plan)}
+        currentPlan={subscription.plan}
+        open={showWorkspacePlanUpgradeDialog}
+        onOpenChange={setShowWorkspacePlanUpgradeDialog}
+        hideTrigger
+        visiblePlanIds={
+          remoteScoped
+            ? (['Business', 'EnterpriseBasic', 'EnterprisePro'] as const)
+            : (['Free', 'Business', 'EnterpriseBasic', 'EnterprisePro'] as const)
+        }
+      />
 
-        {!remoteScoped ? (
-          <UnifiedSetupWizard
-            initialSetupChecked={initialSetupChecked}
-            dependencyInstallChecked={dependencyInstallChecked}
-            skipSetupFlag={skipSetupFlag || isTasksSurface}
-            isWindows={isWindows}
-          />
-        ) : null}
+      <UpgradePlanDialog
+        currentTier="free"
+        currentPlan={subscription.plan}
+        open={showTrialUpgradeDialog}
+        onOpenChange={setShowTrialUpgradeDialog}
+        hideTrigger
+      />
 
-        {!remoteScoped ? (
-          <Dialog
-            isOpen={showProactiveAgentPrompt}
-            onClose={handleDismissProactiveAgentPrompt}
-            title={t('dialogs.proactiveAgentMode.title')}
-            maxWidth="sm"
-          >
-            <div className="space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-500/15">
-                  <Eye className="h-4 w-4 text-violet-200" />
-                </div>
-                <div className="flex-1">
-                  <p className="text-sm text-slate-100">
-                    {t('dialogs.proactiveAgentMode.description')}
-                  </p>
-                  <p className="mt-2 text-xs text-slate-400">
-                    {t('dialogs.proactiveAgentMode.disclaimer')}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center justify-end gap-2 border-t border-slate-700/60 pt-4">
-                <button
-                  type="button"
-                  onClick={handleDismissProactiveAgentPrompt}
-                  className="inline-flex items-center justify-center rounded-full border border-slate-600/60 px-4 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-800/60"
-                >
-                  {t('dialogs.proactiveAgentMode.later')}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleEnableProactiveAgentMode}
-                  className="inline-flex items-center justify-center rounded-full border border-violet-400/50 bg-violet-500/20 px-4 py-2 text-xs font-semibold text-violet-100 transition hover:border-violet-300/60 hover:bg-violet-500/30"
-                >
-                  {t('dialogs.proactiveAgentMode.enable')}
-                </button>
-              </div>
-            </div>
-          </Dialog>
-        ) : null}
-
-        <UpgradePlanDialog
-          currentTier={getUserTierFromPlan(subscription.plan)}
-          currentPlan={subscription.plan}
-          open={showWorkspacePlanUpgradeDialog}
-          onOpenChange={setShowWorkspacePlanUpgradeDialog}
-          hideTrigger
-          visiblePlanIds={
-            remoteScoped
-              ? (['Business', 'EnterpriseBasic', 'EnterprisePro'] as const)
-              : (['Free', 'Business', 'EnterpriseBasic', 'EnterprisePro'] as const)
-          }
-        />
-
-        <UpgradePlanDialog
-          currentTier="free"
-          currentPlan={subscription.plan}
-          open={showTrialUpgradeDialog}
-          onOpenChange={setShowTrialUpgradeDialog}
-          hideTrigger
-        />
-
-        {shouldRedirectBrowserHostedLogin ? (
-          <div className="fixed inset-0 z-[2000] bg-white" aria-hidden="true" />
-        ) : null}
-      </div>
+      {shouldRedirectBrowserHostedLogin ? (
+        <div className="fixed inset-0 z-[2000] bg-white" aria-hidden="true" />
+      ) : null}
+    </div>
   );
 }

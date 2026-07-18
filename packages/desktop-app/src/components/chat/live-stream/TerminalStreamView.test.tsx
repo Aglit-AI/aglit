@@ -1,4 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   findLastAnchorableBufferLine,
@@ -37,6 +39,13 @@ function createMockTerminal(lines: string[], rows = 4) {
 }
 
 describe('TerminalStreamView helpers', () => {
+  it('does not offset compact terminal thumbnails from the left edge', () => {
+    const source = fs.readFileSync(path.resolve(__dirname, './TerminalStreamView.tsx'), 'utf8');
+
+    expect(source).not.toContain('padding-left: 4px');
+    expect(source).not.toContain('left: 4px !important');
+  });
+
   it('trims trailing invisible lines for compact previews', () => {
     expect(trimTrailingInvisibleLines('echo hello\nhello\n\n')).toBe('echo hello\nhello');
     expect(trimTrailingInvisibleLines('value\n\u001b[0m\n')).toBe('value');

@@ -6,9 +6,14 @@ import { LiveStream, type VisualFrame } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { Loader2, MonitorPlay, Smartphone, Terminal } from 'lucide-react';
 
-import { isFileStream, isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
+import {
+  isFileStream,
+  isTerminalStream,
+  useLiveStreamStore,
+} from '../../../stores/liveStreamStore';
 import { SecureImage, fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
+import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
 import { TerminalStreamView } from './TerminalStreamView';
 import { capTerminalContentForVariant } from './terminalContentLimits';
 import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './terminalPreviewState';
@@ -63,7 +68,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   overlay,
   streamLabel,
   streamSubLabel,
-  streamIcon,
   emptyLabel: rawEmptyLabel,
   className = '',
   footer,
@@ -520,9 +524,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         ? null
         : t('liveStream.preview.noFrameYet');
 
-  const headerClassName =
-    headerVariant === 'compact' ? 'px-3 py-1.5 text-[10px]' : 'px-4 py-2 text-[11px]';
-  const streamLabelTextClass = headerVariant === 'compact' ? 'text-[10px]' : 'text-[11px]';
+  const headerClassName = headerVariant === 'compact' ? 'text-[10px]' : '';
   const streamSubLabelTextClass = headerVariant === 'compact' ? 'text-[9px]' : 'text-[10px]';
   const parsedStreamLabels = useMemo(() => {
     const primary = typeof streamLabel === 'string' ? streamLabel.trim() : '';
@@ -590,49 +592,24 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     parsedStreamLabels.secondary,
     streamId,
   ]);
+  const previewTitle =
+    parsedStreamLabels.primary && parsedStreamLabels.primary !== title
+      ? `${title} · ${parsedStreamLabels.primary}`
+      : title;
 
   return (
-    <div className={`rounded-xl border border-slate-700/70 bg-slate-900/70 ${className}`}>
+    <div className={`space-y-2 text-black ${className}`}>
       {!hideHeader ? (
-        <div
-          className={`flex items-center justify-between border-b border-slate-700/60 text-blue-200/70 ${headerClassName}`}
-        >
-          <span className="flex min-w-0 items-center gap-1.5 font-medium leading-tight">
-            <MonitorPlay className="h-3 w-3 shrink-0" />
-            <span className="truncate">{title}</span>
-          </span>
-          {parsedStreamLabels.primary ? (
-            <span
-              className={`flex max-w-[68%] gap-1 normal-case tracking-normal text-slate-300/80 ${
-                parsedStreamLabels.secondary ? 'items-start' : 'items-center'
-              } ${streamLabelTextClass}`}
-            >
-              {streamIcon ? (
-                <img
-                  src={streamIcon}
-                  alt=""
-                  className={`h-3.5 w-3.5 shrink-0 object-contain ${
-                    parsedStreamLabels.secondary ? 'mt-0.5' : ''
-                  }`}
-                />
-              ) : null}
-              <span
-                className={`min-w-0 ${
-                  parsedStreamLabels.secondary ? 'flex flex-col leading-tight' : 'truncate'
-                }`}
-              >
-                <span className="truncate">{parsedStreamLabels.primary}</span>
-                {parsedStreamLabels.secondary ? (
-                  <span className={`truncate text-slate-400/80 ${streamSubLabelTextClass}`}>
-                    {parsedStreamLabels.secondary}
-                  </span>
-                ) : null}
-              </span>
-            </span>
+        <div className={headerClassName}>
+          <ToolPreviewHeader icon={<MonitorPlay size={12} />} title={previewTitle} />
+          {parsedStreamLabels.secondary ? (
+            <div className={`mt-0.5 truncate text-black/60 ${streamSubLabelTextClass}`}>
+              {parsedStreamLabels.secondary}
+            </div>
           ) : null}
         </div>
       ) : null}
-      <div className="relative bg-slate-950">
+      <div className="relative overflow-hidden rounded-lg border border-black/10 bg-black">
         {displayFrameSrc ? (
           <div className="relative w-full overflow-hidden bg-black">
             <SecureImage
@@ -740,7 +717,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                 {iPhoneEmptyPreview.primary}
               </div>
               {iPhoneEmptyPreview.secondary ? (
-                <div className="truncate text-xs text-slate-400">{iPhoneEmptyPreview.secondary}</div>
+                <div className="truncate text-xs text-slate-400">
+                  {iPhoneEmptyPreview.secondary}
+                </div>
               ) : null}
             </div>
           </div>
@@ -748,7 +727,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           <div className="px-4 py-6 text-center text-sm text-slate-400/80">{emptyLabel}</div>
         ) : null}
       </div>
-      {footer ? <StreamFooter className="py-2 bg-slate-900/95">{footer}</StreamFooter> : null}
+      {footer && !displayFrameSrc && !hasTerminalContent ? (
+        <StreamFooter className="bg-white py-2 text-black">{footer}</StreamFooter>
+      ) : null}
     </div>
   );
 });

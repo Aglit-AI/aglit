@@ -262,6 +262,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
           workspaceId: 'workspace-1',
           sessionId: 'chat-1',
           streamType: 'desktop',
+          forceRestart: true,
         });
         return new Response(JSON.stringify({ success: true }), {
           status: 200,

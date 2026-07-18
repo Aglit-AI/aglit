@@ -137,4 +137,71 @@ describe('useRemoteRouteStore', () => {
       sessionInitAgentId: 'thrshld-ai-iris-agent',
     });
   });
+
+  it('clears the previous launch agent when device routing explicitly resets it', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/devices/device-old/workspaces/workspace-old/chats?agentId=agent-old'
+    );
+    useRemoteRouteStore.setState({
+      deviceId: 'device-old',
+      workspaceId: 'workspace-old',
+      view: 'new-chat',
+      sessionId: null,
+      mode: 'text',
+      agentId: 'agent-old',
+      sessionInitAgentId: 'agent-old',
+      remoteSurfaceChatOpen: false,
+    });
+
+    useRemoteRouteStore.getState().pushRoute({
+      deviceId: 'device-new',
+      workspaceId: null,
+      view: 'new-chat',
+      sessionId: null,
+      agentId: null,
+      sessionInitAgentId: null,
+    });
+
+    expect(useRemoteRouteStore.getState()).toMatchObject({
+      deviceId: 'device-new',
+      workspaceId: null,
+      agentId: null,
+      sessionInitAgentId: null,
+    });
+    const routedUrl = new URL(window.location.href);
+    expect(routedUrl.pathname).toBe('/devices/device-new/chats');
+    expect(routedUrl.searchParams.has('agentId')).toBe(false);
+    expect(routedUrl.searchParams.has('sessionInitAgentId')).toBe(false);
+  });
+
+  it('serializes the selected employee so reload hydration preserves it', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/devices/device-1/workspaces/workspace-1/chats?client=mobile'
+    );
+    useRemoteRouteStore.setState({
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      view: 'new-chat',
+      sessionId: null,
+      mode: 'text',
+      agentId: null,
+      sessionInitAgentId: null,
+      remoteSurfaceChatOpen: false,
+    });
+
+    useRemoteRouteStore.getState().replaceRoute({
+      agentId: 'aglit-agle-agent',
+      sessionInitAgentId: 'aglit-agle-agent',
+    });
+
+    expect(new URL(window.location.href).searchParams.get('agentId')).toBe('aglit-agle-agent');
+    expect(parseRemoteRouteFromWindow()).toMatchObject({
+      agentId: 'aglit-agle-agent',
+      sessionInitAgentId: null,
+    });
+  });
 });

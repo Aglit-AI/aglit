@@ -6583,6 +6583,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ]
   );
   const visibleCollapsedStreams = useMemo(() => {
+    // A lone live stream is already represented by the primary stream surface. Rendering the
+    // same desktop stream again as a collapsed preview produces a misleading duplicate
+    // thumbnail; collapsed previews are only useful when there is another stream to switch to.
+    if (orderedStreams.length <= 1) {
+      return [];
+    }
     if (
       !shouldShowCollapsedStreamPreviews({
         isVoiceMode,
@@ -6639,6 +6645,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       key={`${previewSessionId}:${stream.streamId}`}
                       sessionId={previewSessionId}
                       streamId={stream.streamId}
+                      stream={stream}
                       displayName={
                         stream.displayName ?? stream.windowName ?? stream.appName ?? null
                       }
