@@ -57,8 +57,9 @@ import {
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
-import { collectCompletedTodoProofItems } from './completedTodoProofItems';
 import { MessageItem } from './TextMessageItem';
+import { collectCompletedTodoProofItems } from './completedTodoProofItems';
+import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
 
 const resolveSystemAction = (
@@ -270,7 +271,8 @@ export const buildTimelineItemKey = (
 ): string => {
   const timestampKey = item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
   const keyPrefix = item.type === 'message' ? 'message' : 'tool';
-  const data = item.data && typeof item.data === 'object' ? (item.data as Record<string, unknown>) : {};
+  const data =
+    item.data && typeof item.data === 'object' ? (item.data as Record<string, unknown>) : {};
   const metadata =
     data.metadata && typeof data.metadata === 'object'
       ? (data.metadata as Record<string, unknown>)
@@ -289,7 +291,8 @@ export const buildTimelineItemKey = (
   if (stableId) {
     return `${keyPrefix}-${sessionId}-${stableId.trim()}`;
   }
-  const role = typeof data.role === 'string' && data.role.trim().length > 0 ? data.role.trim() : 'entry';
+  const role =
+    typeof data.role === 'string' && data.role.trim().length > 0 ? data.role.trim() : 'entry';
   const messageType =
     typeof data.messageType === 'string' && data.messageType.trim().length > 0
       ? data.messageType.trim()
@@ -839,7 +842,8 @@ export function buildTimelineItems(
     });
   });
   const detachedTools = actionableTools.filter(
-    (tool, toolIndex) => !attachedToolKeys.has(resolveToolExecutionKey(tool, `detached-${toolIndex}`))
+    (tool, toolIndex) =>
+      !attachedToolKeys.has(resolveToolExecutionKey(tool, `detached-${toolIndex}`))
   );
   if (detachedTools.length > 0 && sortedUserItems.length > 0) {
     const sortedTools = [...detachedTools].sort(compareToolsByTimelineAsc);
@@ -3104,7 +3108,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         return;
       }
 
-      const updateScrollState = () => {
+      const updateScrollState = (allowOlderHistoryRequest = false) => {
         scrollUpdateFrameRef.current = null;
         const threshold = 200;
         const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
@@ -3115,11 +3119,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         }
 
         if (
-          node.scrollTop <= TIMELINE_OLDER_HISTORY_TRIGGER_PX &&
-          effectiveHasOlderHistory &&
-          canRequestOlderHistory &&
-          !effectiveLoadingOlderHistory &&
-          !olderHistoryLoadPendingRef.current
+          shouldRequestOlderTimelineHistory({
+            allowRequest: allowOlderHistoryRequest,
+            scrollTop: node.scrollTop,
+            triggerOffset: TIMELINE_OLDER_HISTORY_TRIGGER_PX,
+            hasOlderHistory: effectiveHasOlderHistory,
+            canRequestOlderHistory,
+            isLoadingOlderHistory: effectiveLoadingOlderHistory,
+            isRequestPending: olderHistoryLoadPendingRef.current,
+          })
         ) {
           olderHistoryLoadPendingRef.current = true;
           void handleLoadOlderHistory();
@@ -3130,7 +3138,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         if (scrollUpdateFrameRef.current !== null) {
           return;
         }
-        scrollUpdateFrameRef.current = requestAnimationFrame(updateScrollState);
+        scrollUpdateFrameRef.current = requestAnimationFrame(() => {
+          updateScrollState(true);
+        });
       };
 
       updateIsAtBottomRef.current = handleScroll;
