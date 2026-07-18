@@ -2,6 +2,17 @@ import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import { extractRemoteDeviceRouteParams, matchRemoteRoute } from './remote-route-paths';
 
 describe('remote route paths', () => {
+  it('matches the top-level Tasks route', () => {
+    expect(matchRemoteRoute('/tasks')).toMatchObject({
+      matched: true,
+      routeId: 'tasks',
+      page: 'tasks',
+      sessionId: null,
+      deviceId: null,
+      workspaceId: null,
+    });
+  });
+
   it('matches the personal device home route', () => {
     expect(matchRemoteRoute('/devices/device_123')).toMatchObject({
       matched: true,

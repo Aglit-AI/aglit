@@ -46,6 +46,9 @@ security:
   - oauth: []
     twoFactor: []
 x-aglit-browser-routes:
+  tasks:
+    path: /tasks
+    page: tasks
   deviceHome:
     path: /devices/{deviceId}
     page: home
