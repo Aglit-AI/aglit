@@ -73,7 +73,6 @@ module.exports = {
       {
         tsconfig: path.resolve(__dirname, 'tsconfig.test.json'),
         diagnostics: { warnOnly: true },
-        isolatedModules: true,
       },
     ],
   },

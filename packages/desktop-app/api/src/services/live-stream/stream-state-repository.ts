@@ -70,6 +70,8 @@ export class StreamStateRepository {
   // In-memory state storage - single source of truth
   // State is held in memory and periodically flushed to disk
   private readonly inMemoryState = new Map<string, Record<string, any>>();
+  private readonly diskHydratedStateKeys = new Set<string>();
+  private readonly stateSubscribers = new Map<string, Set<(state: Record<string, any>) => void>>();
   private readonly dirtyKeys = new Set<string>();
   private flushTimer: NodeJS.Timeout | null = null;
 
@@ -422,9 +424,9 @@ export class StreamStateRepository {
     const cacheKey = this.cacheKey(agent, session);
     const cached = this.inMemoryState.get(cacheKey);
     if (cached) {
-      const normalizedCached = this.sanitizeStateForLoad(cached);
-      this.inMemoryState.set(cacheKey, normalizedCached);
-      return normalizedCached;
+      // State is sanitized when it enters the cache. Recursively cloning and
+      // sanitizing it for every listener read caused substantial CPU and GC load.
+      return cached;
     }
 
     // Load from disk and cache
@@ -438,7 +440,11 @@ export class StreamStateRepository {
    * For visual streams without frames in state, discovers frame files from disk.
    */
   loadStateWithFrames(agent: string, session: string): Record<string, any> {
+    const cacheKey = this.cacheKey(agent, session);
     const state = this.loadState(agent, session);
+    if (this.diskHydratedStateKeys.has(cacheKey)) {
+      return state;
+    }
     const augmentedState: Record<string, any> = {};
 
     for (const [streamId, entry] of Object.entries(state)) {
@@ -513,7 +519,37 @@ export class StreamStateRepository {
       augmentedState[streamId] = normalizedEntry;
     }
 
+    this.inMemoryState.set(cacheKey, augmentedState);
+    this.diskHydratedStateKeys.add(cacheKey);
     return augmentedState;
+  }
+
+  subscribe(
+    agent: string,
+    session: string,
+    subscriber: (state: Record<string, any>) => void
+  ): () => void {
+    const key = this.cacheKey(agent, session);
+    const subscribers = this.stateSubscribers.get(key) ?? new Set();
+    subscribers.add(subscriber);
+    this.stateSubscribers.set(key, subscribers);
+    return () => {
+      const current = this.stateSubscribers.get(key);
+      current?.delete(subscriber);
+      if (current?.size === 0) this.stateSubscribers.delete(key);
+    };
+  }
+
+  private notifyStateSubscribers(agent: string, session: string, state: Record<string, any>): void {
+    const subscribers = this.stateSubscribers.get(this.cacheKey(agent, session));
+    if (!subscribers?.size) return;
+    for (const subscriber of subscribers) {
+      try {
+        subscriber(state);
+      } catch (error) {
+        console.warn('⚠️ [StreamStateRepository] State subscriber failed:', error);
+      }
+    }
   }
 
   private resolveStreamType(
@@ -1460,6 +1496,7 @@ export class StreamStateRepository {
       this.scheduleStateWrite(agent, session, state, shouldFlushImmediately);
 
       this.syncSnapshotWithRemote(agent, session, normalizedStreamId, next);
+      this.notifyStateSubscribers(agent, session, state);
     } catch (error) {
       console.warn(
         `⚠️ [StreamStateRepository] Failed to update live stream snapshot for ${agent}/${session}/${streamId}:`,

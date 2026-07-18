@@ -198,3 +198,28 @@ The strongest concise description of the current architecture is:
 - explicit separation between public control-plane APIs and device-scoped runtime APIs
 
 That combination matters more than any single feature. The system does not trust only the tunnel, only the browser session, only the API key, or only the desktop machine. It composes all of them.
+
+## Agent Settings metadata flow
+
+Agent Settings presents backend-owned agent configuration and live account capacity without inventing scoped metadata in the renderer.
+
+- `p1_agent get` remains the consolidated read boundary for agent configuration.
+- Callers may request `includeTeamEnergy`; the desktop backend resolves its existing model-proxy identity, reads `/status`, and returns a normalized summary without exposing credentials or raw provider payloads.
+- Agent `designArtifacts` are code-owned configuration. The renderer only presents their titles, descriptions, URLs, and inline diagram content.
+- Access cards are derived from resolved browser, terminal, desktop-app, and tool profiles. Equipment is limited to physical-device entries and physical device capabilities.
+
+```mermaid
+sequenceDiagram
+  participant UI as Agent Settings
+  participant Agent as p1_agent
+  participant Auth as Model proxy token resolver
+  participant Proxy as Public model proxy
+
+  UI->>Agent: get(agentId, includeTeamEnergy=true)
+  Agent->>Auth: resolve existing device/user token
+  Auth-->>Agent: scoped token or unavailable
+  Agent->>Proxy: GET /status
+  Proxy-->>Agent: pooled account usage
+  Agent-->>UI: agent config + normalized Team Energy
+  UI->>UI: render Access, Equipment, and clickable Designs
+```

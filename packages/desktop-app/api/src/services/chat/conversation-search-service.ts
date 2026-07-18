@@ -7,13 +7,18 @@ import { stripPastedTags } from '../../utils/text-utils';
 import {
   getSessionTimelineLastModified,
   hasSessionTimelineEntries,
-  readAllSessionTimelineEntries,
+  readRecentSessionTimelineEntries,
 } from './session-timeline-log';
 
 const VERBOSE_SEARCH_LOGS = process.env.AGLIT_VERBOSE_SEARCH_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_SEARCH_LOGS
   ? (...args) => console.log(...args)
   : () => {};
+
+const SEARCH_INDEX_SCHEMA_VERSION = 2;
+const MAX_INDEXED_ENTRIES_PER_SESSION = 512;
+const MAX_INDEXED_ENTRY_CHARS = 8 * 1024;
+const MAX_INDEXED_SESSION_CHARS = 512 * 1024;
 
 export interface SearchResult {
   sessionId: string;
@@ -87,6 +92,16 @@ export class ConversationSearchService {
           tokenize='porter unicode61'
         )
       `);
+
+      const currentSchemaVersion = Number(this.db.pragma('user_version', { simple: true })) || 0;
+      if (currentSchemaVersion < SEARCH_INDEX_SCHEMA_VERSION) {
+        // Version 1 indexed complete tool results, terminal buffers, and other generated output.
+        // Besides producing noisy search results, a single large session could retain gigabytes
+        // of duplicated strings while the startup indexer tokenized it. Rebuild lazily with the
+        // bounded human-conversation-only contract below.
+        this.db.exec('DELETE FROM conversations_fts; DELETE FROM indexed_sessions;');
+        this.db.pragma(`user_version = ${SEARCH_INDEX_SCHEMA_VERSION}`);
+      }
 
       verboseLog('🔍 [ConversationSearchService] Database initialized at:', this.dbPath);
       return this.db;
@@ -325,8 +340,29 @@ export class ConversationSearchService {
   private extractConversationText(sessionPath: string): string {
     try {
       const textParts: string[] = [];
+      let indexedChars = 0;
 
-      for (const entry of readAllSessionTimelineEntries(sessionPath)) {
+      const appendBoundedText = (value: unknown): void => {
+        if (typeof value !== 'string' || indexedChars >= MAX_INDEXED_SESSION_CHARS) {
+          return;
+        }
+        const remaining = MAX_INDEXED_SESSION_CHARS - indexedChars;
+        const bounded = stripPastedTags(value.slice(0, MAX_INDEXED_ENTRY_CHARS))
+          .trim()
+          .slice(0, Math.min(MAX_INDEXED_ENTRY_CHARS, remaining));
+        if (!bounded) {
+          return;
+        }
+        textParts.push(bounded);
+        indexedChars += bounded.length + 1;
+      };
+
+      const entries = readRecentSessionTimelineEntries(sessionPath, {
+        limit: MAX_INDEXED_ENTRIES_PER_SESSION,
+        newestFirst: false,
+        predicate: entry => entry.role === 'user' || entry.role === 'assistant',
+      });
+      for (const entry of entries) {
         try {
           const entryMetadata =
             entry.metadata && typeof entry.metadata === 'object'
@@ -343,27 +379,18 @@ export class ConversationSearchService {
           // Extract content from messages (strip pasted content tags)
           if (entry.content) {
             if (typeof entry.content === 'string') {
-              textParts.push(stripPastedTags(entry.content));
+              appendBoundedText(entry.content);
             } else if (typeof entry.content === 'object' && entry.content) {
               const contentRecord = entry.content as Record<string, unknown>;
               if (contentRecord.content !== undefined) {
-                textParts.push(stripPastedTags(String(contentRecord.content)));
+                appendBoundedText(String(contentRecord.content));
               }
             }
           }
 
-          // Extract tool names and arguments for searchability
-          if (entry.tool_name) {
-            textParts.push(entry.tool_name);
-          }
-          if (entry.arguments && typeof entry.arguments === 'object') {
-            const argValues = Object.values(entry.arguments)
-              .filter(v => typeof v === 'string')
-              .join(' ');
-            if (argValues) {
-              textParts.push(argValues);
-            }
-          }
+          // Tool results and arguments intentionally remain out of the conversation index. They
+          // commonly contain entire terminal buffers, generated build trees, coverage files, or
+          // nested task payloads and are not human chat content.
         } catch {
           // Skip malformed lines
         }
@@ -408,7 +435,11 @@ export class ConversationSearchService {
     // Try to get title from first user message if not in config
     if (hasSessionTimelineEntries(sessionPath)) {
       try {
-        const entries = readAllSessionTimelineEntries(sessionPath);
+        const entries = readRecentSessionTimelineEntries(sessionPath, {
+          limit: 1,
+          newestFirst: true,
+          predicate: entry => entry.role === 'user',
+        });
         lastActivity = getSessionTimelineLastModified(sessionPath);
 
         for (const entry of entries) {

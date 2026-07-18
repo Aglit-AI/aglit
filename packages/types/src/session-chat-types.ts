@@ -258,6 +258,8 @@ export interface SessionContext {
     apiKeyName?: string;
     apiKeyHint?: string;
     userEmail?: string;
+    /** Explicit user preference for email copies of non-email-originated responses. */
+    emailNotificationsEnabled?: boolean;
   };
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   /** Agent mode: auto-approve tools without user confirmation */
@@ -512,14 +514,13 @@ export type SessionTodoCancelledType =
 
 /**
  * Proof that a todo was completed.
- * Since tools already include frames (visual/terminal) in their result._meta.latestFrame,
- * proof is simply a reference to a ToolExecutionRecord. The UI can reuse ToolDetailDialog
- * to display the proof, including any frames captured during execution.
+ * Proof is image-first and persists the canonical agent/session-scoped asset directly.
+ * Legacy fields remain so existing stored todos can still render without migration.
  */
 export interface SessionTodoProof {
-  /** Tool execution ID (ToolExecutionRecord.id) */
+  /** Stable proof identifier. New image-first records use the source image asset URI. */
   id: string;
-  /** Tool name for display */
+  /** Proof source label for display; new image-first records use visual_proof. */
   toolName: string;
   /** Human-readable display name for the tool */
   displayName?: string;
@@ -648,6 +649,7 @@ export interface SanitizedSessionContext {
     apiKeyName?: string;
     apiKeyHint?: string;
     userEmail?: string;
+    emailNotificationsEnabled?: boolean;
   };
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   recentPreviewFramePath?: string;

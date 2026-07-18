@@ -32,6 +32,9 @@ export interface StorageInterface {
    */
   list?(database: string, prefix?: string): Promise<string[]>;
 
+  /** Read a namespace/prefix snapshot in one backend round trip. */
+  entries?<T>(database: string, prefix?: string): Promise<Array<[string, T]>>;
+
   /**
    * Check if storage backend is available/connected
    */

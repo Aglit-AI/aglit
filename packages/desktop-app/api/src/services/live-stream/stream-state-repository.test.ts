@@ -25,6 +25,49 @@ const stopRepositoryFlushTimer = (repository: StreamStateRepository): void => {
 };
 
 describe('StreamStateRepository browser frame hydration', () => {
+  it('hydrates disk frames once and serves subsequent reads from memory', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-cache-'));
+    const storageManager = createStorageManager(tempRoot);
+    const repository = new StreamStateRepository(storageManager as any);
+    const stateDir = path.join(tempRoot, 'sessions', 'session-cache', 'live-streams');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(stateDir, 'state.json'),
+      JSON.stringify({
+        stream: {
+          streamId: 'stream',
+          appId: 'com.google.Chrome',
+          appName: 'Chrome',
+          windowId: '1',
+          tabId: 'stream',
+          windowName: 'Window',
+          frames: [],
+        },
+      })
+    );
+    const framesDir = path.join(
+      tempRoot,
+      'sessions',
+      'session-cache',
+      'browsers',
+      'stream',
+      'live-stream',
+      'browser',
+      'stream'
+    );
+    fs.mkdirSync(framesDir, { recursive: true });
+    fs.writeFileSync(path.join(framesDir, 'frame-1.png'), '');
+
+    const first = repository.loadStateWithFrames('agent-cache', 'session-cache');
+    fs.writeFileSync(path.join(framesDir, 'frame-2.png'), '');
+    const second = repository.loadStateWithFrames('agent-cache', 'session-cache');
+
+    expect(first.stream.frames).toHaveLength(1);
+    expect(second.stream.frames).toHaveLength(1);
+    expect(second.stream.frames[0].path).toContain('frame-1.png');
+    stopRepositoryFlushTimer(repository);
+  });
+
   it('hydrates frames for extension streams keyed by tab id', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-'));
     const storageManager = createStorageManager(tempRoot);

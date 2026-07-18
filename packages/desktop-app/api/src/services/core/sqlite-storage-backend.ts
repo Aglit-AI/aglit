@@ -1,0 +1,206 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { Worker } from 'node:worker_threads';
+
+type StorageOperation = 'get' | 'put' | 'delete' | 'list' | 'entries' | 'health';
+
+type PendingRequest = {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+  operation: StorageOperation;
+  namespace: string;
+  startedAt: number;
+};
+
+type WorkerResponse = {
+  id?: number;
+  ready?: boolean;
+  result?: unknown;
+  error?: string;
+};
+
+const resolveBetterSqlitePath = (): string => {
+  try {
+    return require.resolve('better-sqlite3');
+  } catch (error) {
+    const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+    const packagedCandidate = resourcesPath
+      ? path.join(resourcesPath, 'app', 'node_modules', 'better-sqlite3', 'lib', 'index.js')
+      : null;
+    if (packagedCandidate && fs.existsSync(packagedCandidate)) return packagedCandidate;
+    throw error;
+  }
+};
+
+const resolveStorageWorkerPath = (): string => {
+  const workerName = 'sqlite-storage-worker.cjs';
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const candidates = [
+    path.join(__dirname, workerName),
+    // The Electron build bundles this backend into the electron directory,
+    // while --copy-files keeps the worker beside the transpiled API sources.
+    path.resolve(__dirname, '..', 'api', 'src', 'services', 'core', workerName),
+    ...(resourcesPath
+      ? ['app.asar.unpacked', 'app'].map(appRoot =>
+          path.join(
+            resourcesPath,
+            appRoot,
+            'dist-electron',
+            'desktop-app',
+            'api',
+            'src',
+            'services',
+            'core',
+            workerName
+          )
+        )
+      : []),
+  ];
+  const resolved = candidates.find(candidate => fs.existsSync(candidate));
+  if (resolved) return resolved;
+  throw new Error(`SQLite storage worker is missing from ${candidates.length} packaged locations`);
+};
+
+export class SqliteStorageBackend {
+  private readonly worker: Worker;
+  private readonly pending = new Map<number, PendingRequest>();
+  private nextRequestId = 1;
+  private readyResolve!: () => void;
+  private readyReject!: (error: Error) => void;
+  private readonly ready: Promise<void>;
+  private failure: Error | null = null;
+  private closed = false;
+
+  constructor(
+    private readonly userDataRoot: string,
+    databasePath = path.join(userDataRoot, 'storage-v2.sqlite')
+  ) {
+    this.ready = new Promise<void>((resolve, reject) => {
+      this.readyResolve = resolve;
+      this.readyReject = reject;
+    });
+    // A native-module load failure can happen before the first request is made.
+    // Keep it observable to callers without creating a process-level unhandled rejection.
+    void this.ready.catch(() => undefined);
+    this.worker = new Worker(resolveStorageWorkerPath(), {
+      workerData: {
+        databasePath,
+        // Electron's main process adds packaged module lookup paths that plain
+        // worker_threads do not inherit. Resolve the native entry point here.
+        betterSqlitePath: resolveBetterSqlitePath(),
+      },
+    });
+    this.worker.unref();
+    this.worker.on('message', (response: WorkerResponse) => this.handleResponse(response));
+    this.worker.on('error', error => this.fail(error));
+    this.worker.on('exit', code => {
+      if (code !== 0) this.fail(new Error(`SQLite storage worker exited with code ${code}`));
+    });
+  }
+
+  async get<T>(namespace: string, key: string): Promise<T | null> {
+    const serialized = await this.request('get', namespace, { key });
+    return typeof serialized === 'string' ? (JSON.parse(serialized) as T) : null;
+  }
+
+  async put<T>(namespace: string, key: string, value: T): Promise<void> {
+    await this.request('put', namespace, {
+      key,
+      value: JSON.stringify(value) ?? 'null',
+      updatedAt: Date.now(),
+    });
+  }
+
+  async delete(namespace: string, key: string): Promise<void> {
+    await this.request('delete', namespace, { key, updatedAt: Date.now() });
+  }
+
+  async list(namespace: string, prefix?: string): Promise<string[]> {
+    return (await this.request('list', namespace, { prefix })) as string[];
+  }
+
+  async entries<T>(namespace: string, prefix?: string): Promise<Array<[string, T]>> {
+    const rows = (await this.request('entries', namespace, { prefix })) as Array<[string, string]>;
+    return rows.map(([key, value]) => [key, JSON.parse(value) as T]);
+  }
+
+  async health(): Promise<boolean> {
+    return (await this.request('health', '', {})) === true;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    const error = new Error('SQLite storage backend is closed');
+    this.failure = error;
+    this.readyReject(error);
+    for (const request of this.pending.values()) request.reject(error);
+    this.pending.clear();
+    this.worker.removeAllListeners();
+    await this.worker.terminate();
+  }
+
+  private request(
+    operation: StorageOperation,
+    namespace: string,
+    payload: Record<string, unknown>
+  ): Promise<unknown> {
+    if (this.closed) {
+      return Promise.reject(new Error('SQLite storage backend is closed'));
+    }
+    return this.ready.then(
+      () =>
+        new Promise((resolve, reject) => {
+          if (this.failure) {
+            reject(this.failure);
+            return;
+          }
+          const id = this.nextRequestId++;
+          this.pending.set(id, {
+            resolve,
+            reject,
+            operation,
+            namespace,
+            startedAt: performance.now(),
+          });
+          if (this.pending.size === 256) {
+            console.warn('[SqliteStorageBackend] Worker backlog reached 256 requests');
+          }
+          this.worker.postMessage({
+            id,
+            operation,
+            namespace,
+            legacyPath: path.join(this.userDataRoot, `${namespace}.json`),
+            ...payload,
+          });
+        })
+    );
+  }
+
+  private handleResponse(response: WorkerResponse): void {
+    if (response.ready) {
+      this.readyResolve();
+      return;
+    }
+    if (typeof response.id !== 'number') return;
+    const request = this.pending.get(response.id);
+    if (!request) return;
+    this.pending.delete(response.id);
+    const durationMs = performance.now() - request.startedAt;
+    if (durationMs >= 100) {
+      console.warn(
+        `[SqliteStorageBackend] Slow ${request.operation} for ${request.namespace || 'health'}: ${durationMs.toFixed(1)}ms (pending=${this.pending.size})`
+      );
+    }
+    if (response.error) request.reject(new Error(response.error));
+    else request.resolve(response.result);
+  }
+
+  private fail(error: Error): void {
+    if (this.failure) return;
+    this.failure = error;
+    this.readyReject(error);
+    for (const request of this.pending.values()) request.reject(error);
+    this.pending.clear();
+  }
+}

@@ -9,6 +9,10 @@ const SESSION_TIMELINE_CHUNK_PREFIX = 'chunk-';
 const SESSION_TIMELINE_CHUNK_SUFFIX = '.jsonl';
 const SESSION_TIMELINE_VERSION = 1;
 const DEFAULT_CHUNK_SIZE = 64;
+const MAX_CHUNK_BYTES = 1024 * 1024;
+const MAX_TIMELINE_ENTRY_BYTES = 512 * 1024;
+const MAX_TIMELINE_STRING_LENGTH = 64 * 1024;
+const REVERSE_READ_BLOCK_BYTES = 64 * 1024;
 
 type TimelineRoleCounts = {
   user: number;
@@ -47,6 +51,8 @@ type ReadTimelineOptions = {
   limit?: number;
   offset?: number;
   newestFirst?: boolean;
+  /** Use manifest role counts to skip chunks that cannot contain a requested entry. */
+  roles?: Array<keyof TimelineRoleCounts>;
   predicate?: (entry: SessionTimelineLogEntry) => boolean;
 };
 
@@ -205,7 +211,16 @@ const ensureActiveChunk = (
 
   const activeChunk = manifest.chunks[manifest.chunks.length - 1];
   if (activeChunk && activeChunk.entryCount < manifest.chunkSize) {
-    return { manifest, chunk: activeChunk };
+    const activeChunkPath = getSessionTimelineChunkPath(sessionPath, activeChunk.chunkId);
+    let activeChunkBytes = 0;
+    try {
+      activeChunkBytes = fs.statSync(activeChunkPath).size;
+    } catch {
+      // A missing active chunk is recreated below and remains eligible for writes.
+    }
+    if (activeChunkBytes < MAX_CHUNK_BYTES) {
+      return { manifest, chunk: activeChunk };
+    }
   }
 
   const nextChunkId = activeChunk ? activeChunk.chunkId + 1 : 0;
@@ -230,30 +245,155 @@ const ensureActiveChunk = (
   return { manifest: nextManifest, chunk };
 };
 
-const parseChunkEntries = (raw: string): SessionTimelineLogEntry[] => {
-  const lines = raw.split(/\r?\n/).filter(Boolean);
-  const entries: SessionTimelineLogEntry[] = [];
-
-  for (const line of lines) {
-    try {
-      const entry = JSON.parse(line) as SessionTimelineLogEntry;
-      if (
-        !entry ||
-        typeof entry !== 'object' ||
-        typeof entry.sequence !== 'number' ||
-        !Number.isFinite(entry.sequence) ||
-        typeof entry.role !== 'string' ||
-        typeof entry.timestamp !== 'string'
-      ) {
-        continue;
-      }
-      entries.push(entry);
-    } catch {
-      // Ignore malformed lines in history.
-    }
+const compactTimelineValue = (value: unknown, depth = 0): unknown => {
+  if (typeof value === 'string') {
+    return value.length <= MAX_TIMELINE_STRING_LENGTH
+      ? value
+      : `${value.slice(0, MAX_TIMELINE_STRING_LENGTH)}\n[Timeline value truncated; full tool data remains in the session artifact.]`;
   }
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= 12) return '[Timeline value omitted at maximum depth]';
+  if (Array.isArray(value)) {
+    return value.slice(0, 100).map(item => compactTimelineValue(item, depth + 1));
+  }
+  const compacted: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value as Record<string, unknown>).slice(0, 100)) {
+    compacted[key] = compactTimelineValue(child, depth + 1);
+  }
+  return compacted;
+};
 
-  return entries;
+const serializeTimelineEntry = (entry: SessionTimelineLogEntry): string => {
+  const original = JSON.stringify(entry);
+  const originalBytes = Buffer.byteLength(original);
+  if (originalBytes <= MAX_TIMELINE_ENTRY_BYTES) return original;
+
+  const compacted = compactTimelineValue(entry) as SessionTimelineLogEntry;
+  const metadata =
+    compacted.metadata && typeof compacted.metadata === 'object'
+      ? (compacted.metadata as Record<string, unknown>)
+      : {};
+  compacted.metadata = {
+    ...metadata,
+    timelineCompacted: true,
+    originalTimelineBytes: originalBytes,
+  } as SessionTimelineLogEntry['metadata'];
+  const compactedJson = JSON.stringify(compacted);
+  if (Buffer.byteLength(compactedJson) <= MAX_TIMELINE_ENTRY_BYTES) return compactedJson;
+
+  return JSON.stringify({
+    role: compacted.role,
+    timestamp: compacted.timestamp,
+    sequence: compacted.sequence,
+    ...(typeof compacted.tool_name === 'string' ? { tool_name: compacted.tool_name } : {}),
+    ...(typeof compacted.toolName === 'string' ? { toolName: compacted.toolName } : {}),
+    ...(typeof compacted.tool_use_id === 'string' ? { tool_use_id: compacted.tool_use_id } : {}),
+    ...(typeof compacted.is_error === 'boolean' ? { is_error: compacted.is_error } : {}),
+    content:
+      typeof compacted.content === 'string'
+        ? compacted.content.slice(0, MAX_TIMELINE_STRING_LENGTH)
+        : '[Oversized timeline entry compacted; full tool data remains in the session artifact.]',
+    metadata: {
+      timelineCompacted: true,
+      originalTimelineBytes: originalBytes,
+      ...(typeof metadata.toolUseFileName === 'string'
+        ? { toolUseFileName: metadata.toolUseFileName }
+        : {}),
+      ...(typeof metadata.toolUseFilePath === 'string'
+        ? { toolUseFilePath: metadata.toolUseFilePath }
+        : {}),
+    },
+  });
+};
+
+const parseTimelineLine = (line: string): SessionTimelineLogEntry | null => {
+  try {
+    const entry = JSON.parse(line) as SessionTimelineLogEntry;
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      typeof entry.sequence !== 'number' ||
+      !Number.isFinite(entry.sequence) ||
+      typeof entry.role !== 'string' ||
+      typeof entry.timestamp !== 'string'
+    ) {
+      return null;
+    }
+    return entry;
+  } catch {
+    return null;
+  }
+};
+
+const parseChunkEntries = (raw: string): SessionTimelineLogEntry[] =>
+  raw
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map(parseTimelineLine)
+    .filter((entry): entry is SessionTimelineLogEntry => entry !== null);
+
+const readRecentChunkMatches = (
+  chunkPath: string,
+  needed: number,
+  predicate?: (entry: SessionTimelineLogEntry) => boolean
+): SessionTimelineLogEntry[] => {
+  if (needed <= 0) return [];
+  const matches: SessionTimelineLogEntry[] = [];
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(chunkPath, 'r');
+    let position = fs.fstatSync(fd).size;
+    let carry = Buffer.alloc(0);
+    let dropCurrentLine = false;
+
+    const finishLine = () => {
+      if (!dropCurrentLine && carry.length > 0) {
+        const entry = parseTimelineLine(carry.toString('utf8').replace(/\r$/, ''));
+        if (entry && (!predicate || predicate(entry))) matches.push(entry);
+      }
+      carry = Buffer.alloc(0);
+      dropCurrentLine = false;
+    };
+
+    while (position > 0 && matches.length < needed) {
+      const readBytes = Math.min(REVERSE_READ_BLOCK_BYTES, position);
+      position -= readBytes;
+      const block = Buffer.allocUnsafe(readBytes);
+      fs.readSync(fd, block, 0, readBytes, position);
+      let segmentEnd = block.length;
+      for (let index = block.length - 1; index >= 0; index -= 1) {
+        if (block[index] !== 0x0a) continue;
+        const segment = block.subarray(index + 1, segmentEnd);
+        if (!dropCurrentLine) {
+          if (segment.length + carry.length > MAX_TIMELINE_ENTRY_BYTES) {
+            carry = Buffer.alloc(0);
+            dropCurrentLine = true;
+          } else if (segment.length > 0) {
+            carry = Buffer.concat([segment, carry]);
+          }
+        }
+        finishLine();
+        if (matches.length >= needed) break;
+        segmentEnd = index;
+      }
+      if (matches.length >= needed) break;
+      const leadingSegment = block.subarray(0, segmentEnd);
+      if (!dropCurrentLine) {
+        if (leadingSegment.length + carry.length > MAX_TIMELINE_ENTRY_BYTES) {
+          carry = Buffer.alloc(0);
+          dropCurrentLine = true;
+        } else if (leadingSegment.length > 0) {
+          carry = Buffer.concat([leadingSegment, carry]);
+        }
+      }
+    }
+    if (position === 0 && matches.length < needed) finishLine();
+  } catch {
+    return [];
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+  return matches;
 };
 
 export const ensureSessionTimeline = (sessionPath: string): void => {
@@ -304,7 +444,7 @@ export const appendSessionTimelineEntry = (
   } as SessionTimelineLogEntry;
 
   const chunkPath = getSessionTimelineChunkPath(sessionPath, ensured.chunk.chunkId);
-  fs.appendFileSync(chunkPath, `${JSON.stringify(normalizedEntry)}\n`, 'utf-8');
+  fs.appendFileSync(chunkPath, `${serializeTimelineEntry(normalizedEntry)}\n`, 'utf-8');
 
   const nextCounts = { ...ensured.chunk.counts };
   if (normalizedEntry.role === 'user') nextCounts.user += 1;
@@ -370,6 +510,9 @@ export const readRecentSessionTimelineEntries = (
 
   const collected: SessionTimelineLogEntry[] = [];
   const predicate = options.predicate;
+  const requestedRoles = options.roles?.filter(
+    (role, index, roles) => roles.indexOf(role) === index
+  );
   let skipped = 0;
 
   for (let chunkIndex = manifest.chunks.length - 1; chunkIndex >= 0; chunkIndex -= 1) {
@@ -377,24 +520,32 @@ export const readRecentSessionTimelineEntries = (
     if (!chunk) {
       continue;
     }
+    if (requestedRoles?.length && requestedRoles.every(role => (chunk.counts[role] ?? 0) <= 0)) {
+      continue;
+    }
     const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
     if (!fs.existsSync(chunkPath)) {
       continue;
     }
 
-    let parsedEntries: SessionTimelineLogEntry[] = [];
-    try {
-      parsedEntries = parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8'));
-    } catch {
-      parsedEntries = [];
-    }
+    const neededFromChunk = Number.isFinite(target)
+      ? Math.max(0, offset - skipped) + Math.max(0, target - collected.length)
+      : Number.POSITIVE_INFINITY;
+    const parsedEntries = Number.isFinite(neededFromChunk)
+      ? readRecentChunkMatches(chunkPath, neededFromChunk, predicate)
+      : (() => {
+          try {
+            return parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8')).reverse();
+          } catch {
+            return [];
+          }
+        })();
 
-    for (let entryIndex = parsedEntries.length - 1; entryIndex >= 0; entryIndex -= 1) {
-      const entry = parsedEntries[entryIndex];
+    for (const entry of parsedEntries) {
       if (!entry) {
         continue;
       }
-      if (predicate && !predicate(entry)) {
+      if (!Number.isFinite(neededFromChunk) && predicate && !predicate(entry)) {
         continue;
       }
       if (skipped < offset) {

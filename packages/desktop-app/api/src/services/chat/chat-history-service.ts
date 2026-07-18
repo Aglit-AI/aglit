@@ -88,6 +88,11 @@ const UPL_RECENT_SLOW_COOLDOWN_MS = Number.parseInt(
   process.env.AGLIT_UPL_RECENT_SLOW_COOLDOWN_MS || '30000',
   10
 );
+const RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS = Number.parseInt(
+  process.env.AGLIT_RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS || '60000',
+  10
+);
+const RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MAX_SIZE = 64;
 const LIGHTWEIGHT_TIMELINE_SCAN_LIMIT = Number.parseInt(
   process.env.AGLIT_LIGHTWEIGHT_TIMELINE_SCAN_LIMIT || '240',
   10
@@ -547,6 +552,12 @@ const sanitizeRecoveryScaffoldContent = (value: string): string => {
     .trim();
 };
 
+const INTERNAL_TASK_INSTRUCTION_LINE =
+  /^\s*(?:BACKGROUND TASK EXECUTION|PROOF RECOVERY|CLARIFICATION POLICY):[^\r\n]*(?:\r?\n|$)/gim;
+
+const sanitizeInternalTaskUserMessage = (value: string): string =>
+  value.replace(INTERNAL_TASK_INSTRUCTION_LINE, '').replace(/^\s+/, '').trimEnd();
+
 type ExtractedLLMInfo = {
   providerSettings: ProviderModelSettings;
   workspaceId?: string;
@@ -859,6 +870,11 @@ export class ChatHistoryService {
   > = new Map();
   private static readonly CONVERSATION_CACHE_MAX_SIZE = 100;
   private static readonly CONVERSATION_CACHE_VERSION = 2;
+  private readonly recentConversationInFlight = new Map<string, Promise<SessionHistoryResponse>>();
+  private readonly recentSessionDirectorySelectionCache = new Map<
+    string,
+    { directoryCount: number; names: string[]; timestamp: number }
+  >();
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
@@ -880,28 +896,41 @@ export class ChatHistoryService {
       return cached;
     }
 
-    const startedAt = Date.now();
-    try {
-      const response =
-        (await this.performanceMetrics?.time(
-          'ChatHistoryService.getRecentConversations',
-          async () => this._getRecentConversationsImpl(query),
-          { agentId: query.agentId, limit: query.limit }
-        )) ?? (await this._getRecentConversationsImpl(query));
-      const elapsedMs = Date.now() - startedAt;
-      this.rememberRecentConversationResponse(query, cacheKey, response, elapsedMs);
-      return response;
-    } catch (error) {
-      const fallback = this.getRecentConversationResponseFromCache(query, cacheKey);
-      if (fallback) {
-        console.warn('[SessionHistoryService] Serving stale recent conversations after error', {
-          cacheKey,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return fallback;
-      }
-      throw error;
+    const inFlight = this.recentConversationInFlight.get(cacheKey);
+    if (inFlight) {
+      return await inFlight;
     }
+
+    const startedAt = Date.now();
+    const request = (async (): Promise<SessionHistoryResponse> => {
+      try {
+        const response =
+          (await this.performanceMetrics?.time(
+            'ChatHistoryService.getRecentConversations',
+            async () => this._getRecentConversationsImpl(query),
+            { agentId: query.agentId, limit: query.limit }
+          )) ?? (await this._getRecentConversationsImpl(query));
+        const elapsedMs = Date.now() - startedAt;
+        this.rememberRecentConversationResponse(query, cacheKey, response, elapsedMs);
+        return response;
+      } catch (error) {
+        const fallback = this.getRecentConversationResponseFromCache(query, cacheKey);
+        if (fallback) {
+          console.warn('[SessionHistoryService] Serving stale recent conversations after error', {
+            cacheKey,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return fallback;
+        }
+        throw error;
+      } finally {
+        if (this.recentConversationInFlight.get(cacheKey) === request) {
+          this.recentConversationInFlight.delete(cacheKey);
+        }
+      }
+    })();
+    this.recentConversationInFlight.set(cacheKey, request);
+    return await request;
   }
 
   private isCacheableRecentConversationQuery(query: SessionHistoryQuery = {}): boolean {
@@ -1036,8 +1065,12 @@ export class ChatHistoryService {
 
     // Scan all sessions and group same-session records across participating agents.
     const startScan = Date.now();
+    const recentCandidateLimit = Math.min(
+      1_000,
+      Math.max(100, (Math.max(0, toNonNegativeInt(offset, 0)) + Math.max(1, limit) + 1) * 5)
+    );
     const metadataGroupsMatchingFilters = (
-      await this.collectRecentSessionMetadataGroups(agentId, includeHidden)
+      await this.collectRecentSessionMetadataGroups(agentId, includeHidden, recentCandidateLimit)
     ).filter(metadataGroup =>
       this.matchesRecentMetadataFilters(metadataGroup, {
         workspaceId: normalizedWorkspaceId,
@@ -1231,10 +1264,12 @@ export class ChatHistoryService {
 
   private async collectRecentSessionMetadataGroups(
     requestedAgentId?: string,
-    includeHidden: boolean = false
+    includeHidden: boolean = false,
+    candidateLimit?: number
   ): Promise<RecentSessionMetadata[][]> {
     const baseMetadata = await this.scanAllSessions(requestedAgentId, includeHidden, {
       lightweight: true,
+      candidateLimit,
     });
     const metadataGroups = new Map<string, RecentSessionMetadata[]>();
 
@@ -2152,6 +2187,22 @@ export class ChatHistoryService {
     );
 
     if (conversation) {
+      if (!hydrationOptions.includeMessages && !hydrationOptions.includeToolExecutions) {
+        if (this.conversationCache.size >= ChatHistoryService.CONVERSATION_CACHE_MAX_SIZE) {
+          const firstKey = this.conversationCache.keys().next().value;
+          if (firstKey) {
+            this.conversationCache.delete(firstKey);
+          }
+        }
+        this.conversationCache.set(buildScopedSessionKey(conversation.agentId, sessionId), {
+          conversation,
+          mtime: this.getSessionLastModified(conversation.sessionPath),
+          version: ChatHistoryService.CONVERSATION_CACHE_VERSION,
+          includesMessages: false,
+          includesToolExecutions: false,
+          includesFullToolData: false,
+        });
+      }
       logRecentChatHistoryDebug('getConversationById response', {
         sessionId,
         agentId: conversation.agentId,
@@ -2182,19 +2233,23 @@ export class ChatHistoryService {
   private async scanAllSessions(
     agentId?: string,
     includeHidden: boolean = false,
-    options?: { lightweight?: boolean }
+    options?: { lightweight?: boolean; candidateLimit?: number }
   ): Promise<SessionMetadata[]> {
     const now = Date.now();
     const lightweight = options?.lightweight === true;
+    const candidateLimit =
+      typeof options?.candidateLimit === 'number' && options.candidateLimit > 0
+        ? Math.max(1, Math.floor(options.candidateLimit))
+        : undefined;
 
-    if (agentId) {
+    if (!candidateLimit && agentId) {
       const cached = lightweight
         ? this.sessionMetadataCache.byAgentLightweight.get(agentId)
         : this.sessionMetadataCache.byAgent.get(agentId);
       if (cached && now - cached.timestamp < ChatHistoryService.SESSION_CACHE_TTL_MS) {
         return cached.data;
       }
-    } else {
+    } else if (!candidateLimit) {
       const cached = lightweight
         ? this.sessionMetadataCache.allAgentsLightweight
         : this.sessionMetadataCache.allAgents;
@@ -2211,9 +2266,13 @@ export class ChatHistoryService {
       // Older installs keep sessions under agents/<agentId>/sessions. Continue below so
       // those sessions remain visible while canonical session migration is in progress.
     }
-    const sessionDirs = entries
-      .filter(entry => entry.isDirectory() && (includeHidden || entry.name !== HIDDEN_SESSION_ID))
-      .map(entry => entry.name);
+    const sessionDirs = await this.selectRecentSessionDirectoryNames(
+      sessionsPath,
+      entries.filter(
+        entry => entry.isDirectory() && (includeHidden || entry.name !== HIDDEN_SESSION_ID)
+      ),
+      candidateLimit
+    );
 
     const sessionResults = await Promise.all(
       sessionDirs.map(async sessionDir => {
@@ -2255,39 +2314,37 @@ export class ChatHistoryService {
         .filter(candidateAgentId => includeHidden || !isHiddenAgentId(candidateAgentId));
       const legacyResultsByAgent = await Promise.all(
         candidateAgentIds.map(async candidateAgentId => {
-          const legacySessionsPath = path.join(
-            legacyAgentsPath,
-            candidateAgentId,
-            'sessions'
-          );
+          const legacySessionsPath = path.join(legacyAgentsPath, candidateAgentId, 'sessions');
           try {
             const legacyEntries = await fsPromises.readdir(legacySessionsPath, {
               withFileTypes: true,
             });
+            const recentLegacySessionNames = await this.selectRecentSessionDirectoryNames(
+              legacySessionsPath,
+              legacyEntries.filter(
+                entry => entry.isDirectory() && (includeHidden || entry.name !== HIDDEN_SESSION_ID)
+              ),
+              candidateLimit
+            );
             return await Promise.all(
-              legacyEntries
-                .filter(
-                  entry =>
-                    entry.isDirectory() && (includeHidden || entry.name !== HIDDEN_SESSION_ID)
-                )
-                .map(async entry => {
-                  const legacySessionPath = path.join(legacySessionsPath, entry.name);
-                  try {
-                    return await this.parseSessionMetadataAsync(
-                      legacySessionPath,
-                      candidateAgentId,
-                      entry.name,
-                      { lightweight }
-                    );
-                  } catch (error) {
-                    console.warn(
-                      '[SessionHistoryService] Failed to parse legacy session:',
-                      entry.name,
-                      error
-                    );
-                    return null;
-                  }
-                })
+              recentLegacySessionNames.map(async sessionName => {
+                const legacySessionPath = path.join(legacySessionsPath, sessionName);
+                try {
+                  return await this.parseSessionMetadataAsync(
+                    legacySessionPath,
+                    candidateAgentId,
+                    sessionName,
+                    { lightweight }
+                  );
+                } catch (error) {
+                  console.warn(
+                    '[SessionHistoryService] Failed to parse legacy session:',
+                    sessionName,
+                    error
+                  );
+                  return null;
+                }
+              })
             );
           } catch {
             return [];
@@ -2308,19 +2365,95 @@ export class ChatHistoryService {
     }
     const result = [...metadataByIdentity.values()];
 
-    if (agentId) {
+    if (!candidateLimit && agentId) {
       if (lightweight) {
         this.sessionMetadataCache.byAgentLightweight.set(agentId, { data: result, timestamp: now });
       } else {
         this.sessionMetadataCache.byAgent.set(agentId, { data: result, timestamp: now });
       }
-    } else if (lightweight) {
-      this.sessionMetadataCache.allAgentsLightweight = { data: result, timestamp: now };
-    } else {
-      this.sessionMetadataCache.allAgents = { data: result, timestamp: now };
+    } else if (!candidateLimit) {
+      if (lightweight) {
+        this.sessionMetadataCache.allAgentsLightweight = { data: result, timestamp: now };
+      } else {
+        this.sessionMetadataCache.allAgents = { data: result, timestamp: now };
+      }
     }
 
     return result;
+  }
+
+  /**
+   * Select a bounded recent candidate window before parsing session configs. Readdir is cheap,
+   * while parsing every historical session config creates hundreds of megabytes of short-lived
+   * objects and blocks health/WebRTC traffic. Directory stats are processed in small batches so
+   * a large archive never queues thousands of filesystem requests at once.
+   */
+  private async selectRecentSessionDirectoryNames(
+    parentPath: string,
+    entries: fs.Dirent[],
+    limit?: number
+  ): Promise<string[]> {
+    if (!limit || entries.length <= limit) {
+      return entries.map(entry => entry.name);
+    }
+
+    // Bounded recent-history requests used to rank every historical session directory on every
+    // poll. A device with thousands of sessions consequently queued thousands of stat calls and
+    // could starve health, WebRTC signalling, and chat dispatch. Directory membership changes
+    // whenever a session is added or removed, so count + a short TTL gives new sessions prompt
+    // visibility without repeatedly resolving the whole archive.
+    const normalizedCacheMs = Math.max(
+      0,
+      Number.isFinite(RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS)
+        ? RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS
+        : 60_000
+    );
+    const cacheKey = `${parentPath}\u0000${limit}`;
+    const cached = this.recentSessionDirectorySelectionCache.get(cacheKey);
+    const now = Date.now();
+    if (
+      cached &&
+      cached.directoryCount === entries.length &&
+      normalizedCacheMs > 0 &&
+      now - cached.timestamp < normalizedCacheMs
+    ) {
+      return cached.names;
+    }
+
+    const ranked: Array<{ name: string; mtimeMs: number }> = [];
+    const STAT_BATCH_SIZE = 32;
+    for (let index = 0; index < entries.length; index += STAT_BATCH_SIZE) {
+      const batch = entries.slice(index, index + STAT_BATCH_SIZE);
+      const batchStats = await Promise.all(
+        batch.map(async entry => ({
+          name: entry.name,
+          mtimeMs: await fsPromises
+            .stat(path.join(parentPath, entry.name))
+            .then(stat => stat.mtimeMs)
+            .catch(() => 0),
+        }))
+      );
+      ranked.push(...batchStats);
+    }
+
+    const names = ranked
+      .sort((left, right) => right.mtimeMs - left.mtimeMs)
+      .slice(0, limit)
+      .map(entry => entry.name);
+    this.recentSessionDirectorySelectionCache.set(cacheKey, {
+      directoryCount: entries.length,
+      names,
+      timestamp: now,
+    });
+    while (
+      this.recentSessionDirectorySelectionCache.size >
+      RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MAX_SIZE
+    ) {
+      const oldestKey = this.recentSessionDirectorySelectionCache.keys().next().value;
+      if (!oldestKey) break;
+      this.recentSessionDirectorySelectionCache.delete(oldestKey);
+    }
+    return names;
   }
 
   /**
@@ -3164,6 +3297,29 @@ export class ChatHistoryService {
         ? messageOffset + loadedMessageCount + (hasOlderMessages ? 1 : 0)
         : allMessages.length;
 
+    // A long assistant/recovery tail can otherwise make a bounded initial page look like it has
+    // no user conversation at all. Add one recent older user turn as a context anchor without
+    // expanding the requested page or advancing its offset. The role-indexed timeline read skips
+    // assistant-only chunks using manifest counts, so this remains cheap even for giant sessions.
+    if (
+      options.includeMessages &&
+      messageOffset === 0 &&
+      loadedMessageCount > 0 &&
+      hasOlderMessages &&
+      !messages.some(message => message.role === 'user')
+    ) {
+      const [userAnchor] = await this.loadConversationMessages(sessionPath, [], {
+        readLimit: 1,
+        onlyUserMessages: true,
+      });
+      if (
+        userAnchor &&
+        !messages.some(message => messageIdentityKey(message) === messageIdentityKey(userAnchor))
+      ) {
+        messages = [userAnchor, ...messages];
+      }
+    }
+
     // Treat both "unknown" and explicit MCP providers as external MCP
     const providerKey = providerSettings?.chatProvider
       ? String(providerSettings.chatProvider).toLowerCase()
@@ -3341,8 +3497,11 @@ ${toolsList}
       conversation.bugs = finalizationMetadata.bugs;
     }
 
-    // Cache only non-windowed responses to avoid polluting cache with partial windows.
-    if (!hasPagedRequest) {
+    // Retain only metadata-only conversations. Full messages/tool payloads can be
+    // many megabytes per session and a count-bounded cache still retains gigabytes.
+    // Windowed chat callers already read only the requested newest chunks.
+    const isLightweightConversation = !options.includeMessages && !options.includeToolExecutions;
+    if (isLightweightConversation) {
       // LRU-style cleanup: remove oldest entries if cache is too large
       if (this.conversationCache.size >= ChatHistoryService.CONVERSATION_CACHE_MAX_SIZE) {
         const firstKey = this.conversationCache.keys().next().value;
@@ -4049,7 +4208,7 @@ ${toolsList}
   private async loadConversationMessages(
     sessionPath: string,
     toolExecutions: ToolExecutionRecord[],
-    options: { readLimit?: number } = {}
+    options: { readLimit?: number; onlyUserMessages?: boolean } = {}
   ): Promise<SessionMessage[]> {
     const messages: SessionMessage[] = [];
     const sessionId = path.basename(sessionPath);
@@ -4059,15 +4218,20 @@ ${toolsList}
       'unknown-agent';
     const timelineRoleCounts = getSessionTimelineRoleCounts(sessionPath);
 
-    let timelineEntries =
+    const timelineEntries =
       options.readLimit !== undefined
         ? readRecentSessionTimelineEntries(sessionPath, {
             limit: options.readLimit,
+            ...(options.onlyUserMessages ? { roles: ['user'] as const } : {}),
             predicate: entry =>
-              (entry.role !== 'tool' &&
-                !this.isConversationEntryHidden(entry) &&
-                !isSyntheticChatHistoryReplay(entry)) ||
-              this.extractCompletedRespondToUserText(entry) !== null,
+              options.onlyUserMessages
+                ? entry.role === 'user' &&
+                  !this.isConversationEntryHidden(entry) &&
+                  !isSyntheticChatHistoryReplay(entry)
+                : (entry.role !== 'tool' &&
+                    !this.isConversationEntryHidden(entry) &&
+                    !isSyntheticChatHistoryReplay(entry)) ||
+                  this.extractCompletedRespondToUserText(entry) !== null,
           })
         : this.readSessionTimelineEntries(sessionPath);
 
@@ -4117,8 +4281,13 @@ ${toolsList}
         const content =
           entry.role === 'assistant'
             ? sanitizeRecoveryScaffoldContent(entry.content ?? '')
-            : entry.content;
-        if (entry.role === 'assistant' && (!content || !content.trim())) {
+            : entry.role === 'user'
+              ? sanitizeInternalTaskUserMessage(entry.content ?? '')
+              : entry.content;
+        if (
+          (entry.role === 'assistant' || entry.role === 'user') &&
+          (!content || !content.trim())
+        ) {
           continue;
         }
 
@@ -4801,10 +4970,11 @@ ${toolsList}
   }
 
   private readLightweightTimelineEntries(sessionPath: string): ConversationLogEntry[] {
-    if (
-      process.env.AGLIT_FULL_LIGHTWEIGHT_TIMELINE_SCAN === '1' ||
-      (process.env.AGLIT_FORCE_LIGHTWEIGHT_TIMELINE_TAIL !== '1' && !this.isUnderUplPressure())
-    ) {
+    // Recents and task cards must never hydrate a full session merely because the machine is
+    // currently healthy. Doing that creates the pressure which this path is intended to avoid:
+    // one list request can parse years of tool payloads before the pressure guard activates.
+    // Retain an explicit diagnostics-only escape hatch, but make bounded tail reads deterministic.
+    if (process.env.AGLIT_FULL_LIGHTWEIGHT_TIMELINE_SCAN === '1') {
       return this.readSessionTimelineEntries(sessionPath);
     }
     const limit = Math.max(40, positiveNumberOr(LIGHTWEIGHT_TIMELINE_SCAN_LIMIT, 240));
@@ -4819,7 +4989,9 @@ ${toolsList}
     if (recentEntries.length > 0) {
       return recentEntries;
     }
-    return this.readSessionTimelineEntries(sessionPath);
+    // A missing/legacy timeline can still be represented from session-config metadata. Never
+    // turn an empty tail into an unbounded legacy conversation.jsonl read on a list surface.
+    return [];
   }
 
   private async scanConversationLogLight(sessionPath: string): Promise<{

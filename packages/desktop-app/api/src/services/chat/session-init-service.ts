@@ -204,8 +204,16 @@ const normalizeRemoteAuthMetadata = (value: unknown): SessionContext['remoteAuth
     typeof record.userEmail === 'string' && record.userEmail.trim().length > 0
       ? record.userEmail.trim().toLowerCase()
       : undefined;
+  const emailNotificationsEnabled = record.emailNotificationsEnabled === true;
 
-  if (!authMode && !apiKeyId && !apiKeyName && !apiKeyHint && !userEmail) {
+  if (
+    !authMode &&
+    !apiKeyId &&
+    !apiKeyName &&
+    !apiKeyHint &&
+    !userEmail &&
+    !emailNotificationsEnabled
+  ) {
     return undefined;
   }
 
@@ -215,6 +223,7 @@ const normalizeRemoteAuthMetadata = (value: unknown): SessionContext['remoteAuth
     ...(apiKeyName ? { apiKeyName } : {}),
     ...(apiKeyHint ? { apiKeyHint } : {}),
     ...(userEmail ? { userEmail } : {}),
+    ...(emailNotificationsEnabled ? { emailNotificationsEnabled: true } : {}),
   };
 };
 

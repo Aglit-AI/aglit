@@ -56,7 +56,7 @@ import {
 
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
 import { startDevLogJanitor } from './services/dev/dev-log-janitor';
-import { getDesktopBuildInfo } from './build-info';
+import { getDesktopBuildInfoSummary } from './build-info';
 import { container } from 'tsyringe';
 import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';
@@ -592,7 +592,7 @@ export async function createApp(
       generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
       timestamp: new Date().toISOString(),
       mode: 'standalone',
-      buildInfo: getDesktopBuildInfo(),
+      buildInfo: getDesktopBuildInfoSummary(),
       services: ['agents', 'chat', 'tools'],
     });
   });

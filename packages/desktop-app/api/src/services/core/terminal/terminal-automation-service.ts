@@ -276,7 +276,8 @@ export class TerminalService {
   // Command history constants
   // Backlog/assets remain the auditable terminal surface. Keep these indexes compact:
   // they are rewritten as one JSON document and restored during session hydration.
-  private static readonly MAX_COMMAND_HISTORY = 200;
+  private static readonly MAX_COMMAND_HISTORY = 50;
+  private static readonly MAX_COMMAND_HISTORY_OUTPUT_CHARS = 64 * 1024;
   private static readonly MAX_EVENT_HISTORY = 800;
   private static readonly MAX_RAW_PTY_BACKLOG_CHARS = 200000;
 
@@ -299,6 +300,25 @@ export class TerminalService {
   private osaTerminalProvider: DesktopAutomationTerminalProvider | null = null;
   private osaProviderInitialized = false;
   private static readonly DEFAULT_EXEC_TIMEOUT_MS = 60000;
+
+  private compactCommandHistoryEntry(entry: CommandHistoryEntry): CommandHistoryEntry {
+    const compactText = (value: string | undefined): string | undefined => {
+      if (!value || value.length <= TerminalService.MAX_COMMAND_HISTORY_OUTPUT_CHARS) return value;
+      const omitted = value.length - TerminalService.MAX_COMMAND_HISTORY_OUTPUT_CHARS;
+      return `[${omitted} earlier characters omitted; full output is stored in the per-command record]\n${value.slice(-TerminalService.MAX_COMMAND_HISTORY_OUTPUT_CHARS)}`;
+    };
+    entry.output = compactText(entry.output);
+    // rawOutput duplicates the sanitized output and is retained only in the
+    // per-command audit record written before this compaction step.
+    delete entry.rawOutput;
+    return entry;
+  }
+
+  private compactCommandHistory(session: TerminalSession): void {
+    session.commandHistory = session.commandHistory
+      .slice(-TerminalService.MAX_COMMAND_HISTORY)
+      .map(entry => this.compactCommandHistoryEntry(entry));
+  }
 
   private resolveTimeoutMs(value?: number): number {
     if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
@@ -334,13 +354,12 @@ export class TerminalService {
       '🔧 [TerminalService] Initialized with StorageManager integration and session support'
     );
 
-    // Restore persisted terminal sessions from disk
-    this.restorePersistedSessions().catch(err => {
-      console.error(
-        '❌ [TerminalService] Failed to restore persisted sessions during initialization:',
-        err
-      );
-    });
+    // Historical terminal state is intentionally lazy. A previous implementation scanned every
+    // session and parsed every terminal backlog/history at startup, even though process-local PTYs
+    // cannot survive a runtime generation restart. On long-lived devices that meant hundreds of
+    // multi-megabyte JSON reads and gigabytes of transient heap before any task ran. Targeted
+    // getOrCreateSession calls restore the requested terminal on demand, while
+    // getTerminalIdsFromStorage provides metadata-only discovery for history views.
 
     this.prewarmNodePtyModule();
   }
@@ -2221,11 +2240,13 @@ export class TerminalService {
         session.windowId
       );
 
+      const fullCommandEntry = { ...commandEntry };
       await this.storageManager.put(`${baseKey}/commands`, commandEntry.id, {
-        ...commandEntry,
+        ...fullCommandEntry,
         savedAt: new Date().toISOString(),
       });
 
+      this.compactCommandHistory(session);
       await this.storageManager.put(baseKey, 'command-history', session.commandHistory);
 
       // Generate analysis guide if it doesn't exist
@@ -3299,15 +3320,13 @@ This README is generated once per session and provides guidance for analyzing te
         session.sessionId,
         session.windowId
       );
+      this.compactCommandHistory(session);
       await this.storageManager.put(baseKey, 'command-history', session.commandHistory);
     } catch (error) {
       console.warn(`⚠️ [TerminalService] Failed to persist terminal buffer entry:`, error);
     }
 
-    // Keep only last 100 entries in memory to avoid memory issues
-    if (session.commandHistory.length > TerminalService.MAX_COMMAND_HISTORY) {
-      session.commandHistory = session.commandHistory.slice(-TerminalService.MAX_COMMAND_HISTORY);
-    }
+    this.compactCommandHistory(session);
 
     return entry;
   }
@@ -3933,9 +3952,21 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       }
 
       if (commandHistory && Array.isArray(commandHistory)) {
+        const needsCompaction =
+          commandHistory.length > TerminalService.MAX_COMMAND_HISTORY ||
+          commandHistory.some(
+            entry =>
+              typeof entry.rawOutput === 'string' ||
+              (typeof entry.output === 'string' &&
+                entry.output.length > TerminalService.MAX_COMMAND_HISTORY_OUTPUT_CHARS)
+          );
         session.commandHistory = commandHistory;
+        this.compactCommandHistory(session);
+        if (needsCompaction) {
+          await this.storageManager.put(baseKey, 'command-history', session.commandHistory);
+        }
         verboseLog(
-          `✅ [TerminalService] Restored ${commandHistory.length} command history entries for ${session.windowId}`
+          `✅ [TerminalService] Restored ${session.commandHistory.length} compact command history entries for ${session.windowId}`
         );
         session.activeCommandEntryId = undefined;
         session.activeCommandStarted = false;

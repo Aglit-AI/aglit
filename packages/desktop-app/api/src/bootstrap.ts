@@ -452,7 +452,10 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     const settings = await systemSettingsService.getSettings();
     const workerEnabled = settings?.vmExecutionConfig?.workerMode !== false;
     void remoteAccessService.setWorkerModeEnabled(workerEnabled).catch(error => {
-      console.warn('[Bootstrap] Failed to configure remote access worker mode in background:', error);
+      console.warn(
+        '[Bootstrap] Failed to configure remote access worker mode in background:',
+        error
+      );
     });
   } catch (error) {
     console.warn('[Bootstrap] Failed to configure remote access worker mode:', error);
@@ -532,10 +535,11 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     WorkspaceStartStreamHeartbeatService
   );
 
-  const disableTaskScheduler =
-    process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' ||
-    (process.env.AGLIT_SUPERVISED_GENERATION === '1' &&
-      process.env.AGLIT_ENABLE_SUPERVISED_TASK_SCHEDULER !== '1');
+  // Every managed generation starts the scheduler, while TaskSchedulerService's shared PID
+  // lease elects exactly one owner. Disabling it in every supervised generation leaves managed
+  // deployments with no scheduler at all because the lightweight supervisor does not host app
+  // services.
+  const disableTaskScheduler = process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1';
   const disableSlackSocketMode =
     process.env.AGLIT_DISABLE_SLACK_SOCKET_MODE === '1' ||
     process.env.AGLIT_SUPERVISED_GENERATION === '1';

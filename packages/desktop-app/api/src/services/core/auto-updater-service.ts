@@ -103,10 +103,7 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   private isManagedDeviceRuntime(): boolean {
-    return (
-      process.env.AGLIT_MANAGED_DEVICE === '1' ||
-      process.argv.includes('--aglit-managed-start-hidden')
-    );
+    return process.env.AGLIT_MANAGED_DEVICE === '1';
   }
 
   private isManagedSupervisedRuntimeUpdate(): boolean {
@@ -1800,7 +1797,10 @@ export class AutoUpdaterService extends EventEmitter {
     try {
       await UserOAuthRouter.refreshAccessToken(this.storageManager);
     } catch (error) {
-      console.warn('⚠️ [AutoUpdater] Failed to refresh public API auth before update check:', error);
+      console.warn(
+        '⚠️ [AutoUpdater] Failed to refresh public API auth before update check:',
+        error
+      );
     }
   }
 

@@ -5,6 +5,7 @@ const { execFile } = require('child_process');
 const http = require('http');
 const https = require('https');
 const os = require('os');
+const { evaluateMemoryPressure, sampleMemoryPressure } = require('./resource-pressure');
 
 const separatorIndex = process.argv.indexOf('--');
 const commandArgs =
@@ -20,8 +21,7 @@ if (commandArgs.length === 0) {
 const isWin = process.platform === 'win32';
 const niceLevel = parseInt(process.env.AGLIT_LOW_RESOURCE_NICE || '18', 10);
 const alreadyActive = process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1';
-const throttleEnabled =
-  !isWin && !alreadyActive && process.env.AGLIT_LOW_RESOURCE_THROTTLE === '1';
+const throttleEnabled = !isWin && !alreadyActive && process.env.AGLIT_LOW_RESOURCE_THROTTLE === '1';
 const alwaysYield = process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD === '1';
 const highRunMs = Math.max(50, parseInt(process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS || '350', 10));
 const highPauseMs = Math.max(
@@ -53,6 +53,27 @@ const healthTimeoutMs = Math.max(
   250,
   parseInt(process.env.AGLIT_LOW_RESOURCE_HEALTH_TIMEOUT_MS || '1500', 10)
 );
+const memoryGuardEnabled = !alreadyActive && process.env.AGLIT_LOW_RESOURCE_MEMORY_GUARD === '1';
+const memoryThresholds = {
+  minAvailableBytes:
+    Math.max(0, Number.parseInt(process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB || '3072', 10)) *
+    1024 ** 2,
+  minAvailableRatio: Math.max(
+    0,
+    Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_RATIO || '0.2')
+  ),
+  maxSwapRatio: Math.min(
+    1,
+    Math.max(0, Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_MAX_SWAP_RATIO || '0.8'))
+  ),
+  hysteresisBytes:
+    Math.max(0, Number.parseInt(process.env.AGLIT_LOW_RESOURCE_MEMORY_HYSTERESIS_MB || '512', 10)) *
+    1024 ** 2,
+  swapHysteresis: Math.max(
+    0,
+    Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_SWAP_HYSTERESIS || '0.05')
+  ),
+};
 function quoteForShell(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
@@ -81,6 +102,21 @@ if (!isWin && !alreadyActive) {
       : `exec nice -n ${niceLevel} sh -c ${quoteForShell(commandLine)}`;
   childCommand = 'sh';
   childArgs = ['-c', priorityPrefix];
+}
+
+let memoryBlocked = false;
+if (memoryGuardEnabled) {
+  const admission = evaluateMemoryPressure(sampleMemoryPressure(), memoryThresholds, false);
+  memoryBlocked = admission.blocked;
+  if (admission.blocked && process.env.AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS !== '1') {
+    console.error(
+      `[low-resource-run] Refusing to start under memory pressure (${admission.reasons.join(', ')}): ` +
+        `available=${Math.round(admission.availableBytes / 1024 ** 2)}MB ` +
+        `availableRatio=${admission.availableRatio.toFixed(3)} swapRatio=${admission.swapRatio.toFixed(3)}. ` +
+        'Set AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS=1 only for an audited emergency override.'
+    );
+    process.exit(75);
+  }
 }
 
 const child = spawn(childCommand, childArgs, {
@@ -146,8 +182,25 @@ function scheduleGovernorRun() {
   }
   const cpuCount = Math.max(1, os.cpus().length);
   const loadRatio = os.loadavg()[0] / cpuCount;
-  const extreme = loadRatio >= extremeLoadRatio;
-  const shouldYield = alwaysYield || loadRatio >= highLoadRatio;
+  let memoryExtreme = false;
+  if (memoryGuardEnabled) {
+    const previousMemoryBlocked = memoryBlocked;
+    const pressure = evaluateMemoryPressure(
+      sampleMemoryPressure(),
+      memoryThresholds,
+      previousMemoryBlocked
+    );
+    memoryBlocked = pressure.blocked;
+    memoryExtreme = pressure.extreme;
+    if (previousMemoryBlocked !== memoryBlocked && process.env.AGLIT_LOW_RESOURCE_DEBUG === '1') {
+      console.error(
+        `[low-resource-run] Memory pressure ${memoryBlocked ? 'blocked' : 'cleared'}: ` +
+          `${pressure.reasons.join(', ') || 'reserve restored'}`
+      );
+    }
+  }
+  const extreme = memoryExtreme || loadRatio >= extremeLoadRatio;
+  const shouldYield = memoryBlocked || alwaysYield || loadRatio >= highLoadRatio;
   if (!shouldYield) {
     governorTimer = setTimeout(scheduleGovernorRun, 500);
     governorTimer.unref?.();

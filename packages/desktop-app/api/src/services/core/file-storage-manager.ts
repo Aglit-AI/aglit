@@ -1,13 +1,21 @@
-import { StorageInterface } from '@aglit-ai/types';
+import type { StorageInterface } from '@aglit-ai/types/storage-types';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as path from 'path';
 import { singleton } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
+import { SqliteStorageBackend } from './sqlite-storage-backend';
 
 const RENAME_RETRY_LIMIT = 6;
 const RENAME_RETRY_DELAY_MS = 40;
 const RETRYABLE_RENAME_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOENT']);
+const RECENT_VALUE_CACHE_MAX_ENTRIES = 256;
+const RECENT_VALUE_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+const RECENT_VALUE_CACHE_MAX_ENTRY_BYTES = 256 * 1024;
+const STORAGE_DIAGNOSTIC_MIN_BYTES = 256 * 1024;
+const STORAGE_DIAGNOSTIC_MAX_LOG_BYTES = 1024 * 1024;
+
+type RecentValueEntry = { value: unknown; estimatedBytes: number };
 
 const isRetryableRenameError = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') {
@@ -50,12 +58,20 @@ async function renameWithRetry(
 
 @singleton()
 export class FileStorageManager implements StorageInterface {
+  private static readonly sqliteBackends = new Map<string, SqliteStorageBackend>();
+  private static readonly sqliteBackendOwners = new Map<string, number>();
   private userDataRoot: string;
   private isElectronContext: boolean;
   private isDevelopment: boolean;
   private readonly suppressLogs: boolean;
   private readonly writeQueue = new Map<string, Promise<void>>();
   private readonly readQueue = new Map<string, Promise<Record<string, any> | null>>();
+  private sqliteBackend: SqliteStorageBackend | null = null;
+  private ownsSqliteBackend = false;
+  private readonly sqliteNamespaces: ReadonlySet<string>;
+  private readonly recentValues = new Map<string, RecentValueEntry>();
+  private recentValueBytes = 0;
+  private storageDiagnosticWrite: Promise<void> = Promise.resolve();
 
   constructor() {
     // Detect environment
@@ -69,6 +85,15 @@ export class FileStorageManager implements StorageInterface {
     // Initialize storage root path
     this.userDataRoot = this.initializeUserDataPath();
     this.ensureDirectory(this.userDataRoot);
+    this.sqliteNamespaces = new Set(
+      (
+        process.env.AGLIT_SQLITE_STORAGE_NAMESPACES ||
+        'tasks,task-runs/*,push-notification-dedupe,remote-access/snapshots,tool-metrics,managed-task-runtime,remote-access/mappings,remote-access/user-tunnels,workspaces'
+      )
+        .split(',')
+        .map(value => this.normalizeDatabaseName(value.trim()))
+        .filter(Boolean)
+    );
 
     if (!this.suppressLogs) {
       console.log('[FileStorageManager] Initialized with paths:', {
@@ -145,6 +170,11 @@ export class FileStorageManager implements StorageInterface {
   async get<T>(database: string, key: string): Promise<T | null> {
     try {
       const normalizedDatabase = this.normalizeDatabaseName(database);
+      if (this.usesSqlite(normalizedDatabase)) {
+        const value = await this.getSqliteBackend().get<T>(normalizedDatabase, key);
+        this.rememberValue(normalizedDatabase, key, value);
+        return value;
+      }
       const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
 
       const dbContent = await this.readDatabase(dbPath, database);
@@ -154,6 +184,7 @@ export class FileStorageManager implements StorageInterface {
       return dbContent[key] || null;
     } catch (error) {
       console.error(`[FileStorageManager] Failed to get ${database}.${key}:`, error);
+      if (this.usesSqlite(this.normalizeDatabaseName(database))) throw error;
       return null;
     }
   }
@@ -168,6 +199,11 @@ export class FileStorageManager implements StorageInterface {
   async put<T>(database: string, key: string, value: T): Promise<void> {
     try {
       const normalizedDatabase = this.normalizeDatabaseName(database);
+      if (this.usesSqlite(normalizedDatabase)) {
+        await this.getSqliteBackend().put(normalizedDatabase, key, value);
+        this.rememberValue(normalizedDatabase, key, value);
+        return;
+      }
       const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
       if (!this.suppressLogs) {
         console.log(`[FileStorageManager] put() called - database: ${database}, key: ${key}`);
@@ -240,6 +276,11 @@ export class FileStorageManager implements StorageInterface {
   async delete(database: string, key: string): Promise<void> {
     try {
       const normalizedDatabase = this.normalizeDatabaseName(database);
+      if (this.usesSqlite(normalizedDatabase)) {
+        await this.getSqliteBackend().delete(normalizedDatabase, key);
+        this.recentValues.delete(`${normalizedDatabase}\0${key}`);
+        return;
+      }
       const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
 
       await this.enqueueWrite(dbPath, async () => {
@@ -308,6 +349,9 @@ export class FileStorageManager implements StorageInterface {
   async list(database: string, prefix?: string): Promise<string[]> {
     try {
       const normalizedDatabase = this.normalizeDatabaseName(database);
+      if (this.usesSqlite(normalizedDatabase)) {
+        return await this.getSqliteBackend().list(normalizedDatabase, prefix);
+      }
       const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
 
       const dbContent = await this.readDatabase(dbPath, database);
@@ -324,6 +368,28 @@ export class FileStorageManager implements StorageInterface {
       return keys;
     } catch (error) {
       console.error(`[FileStorageManager] Failed to list keys for ${database}:`, error);
+      if (this.usesSqlite(this.normalizeDatabaseName(database))) throw error;
+      return [];
+    }
+  }
+
+  async entries<T>(database: string, prefix?: string): Promise<Array<[string, T]>> {
+    try {
+      const normalizedDatabase = this.normalizeDatabaseName(database);
+      if (this.usesSqlite(normalizedDatabase)) {
+        // Bulk reads are commonly used for task/session list enrichment. Caching every value here
+        // retained entire historical databases (including multi-megabyte task-run snapshots).
+        return this.getSqliteBackend().entries<T>(normalizedDatabase, prefix);
+      }
+      const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
+      const content = await this.readDatabase(dbPath, database);
+      if (!content) return [];
+      return Object.entries(content)
+        .filter(([key]) => !prefix || key.startsWith(prefix))
+        .map(([key, value]) => [key, value as T]);
+    } catch (error) {
+      console.error(`[FileStorageManager] Failed to read entries for ${database}:`, error);
+      if (this.usesSqlite(this.normalizeDatabaseName(database))) throw error;
       return [];
     }
   }
@@ -362,8 +428,34 @@ export class FileStorageManager implements StorageInterface {
         });
       }
       try {
+        const readStartedAt = performance.now();
         const data = await fsPromises.readFile(dbPath, 'utf8');
-        return JSON.parse(data) as Record<string, any>;
+        const readMs = performance.now() - readStartedAt;
+        const parseStartedAt = performance.now();
+        const parsed = JSON.parse(data) as Record<string, any>;
+        const parseMs = performance.now() - parseStartedAt;
+        const bytes = Buffer.byteLength(data);
+        if (bytes >= 1024 * 1024 || readMs + parseMs >= 100) {
+          console.warn('[FileStorageManager] Heavy JSON namespace read', {
+            database,
+            bytes,
+            readMs: Math.round(readMs),
+            parseMs: Math.round(parseMs),
+          });
+        }
+        if (bytes >= STORAGE_DIAGNOSTIC_MIN_BYTES || readMs + parseMs >= 100) {
+          this.enqueueStorageDiagnostic({
+            timestamp: new Date().toISOString(),
+            pid: process.pid,
+            generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
+            database: this.normalizeDatabaseName(database),
+            bytes,
+            readMs: Math.round(readMs),
+            parseMs: Math.round(parseMs),
+            heapUsedMb: Number((process.memoryUsage().heapUsed / 1024 / 1024).toFixed(1)),
+          });
+        }
+        return parsed;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException | undefined)?.code;
         if (code === 'ENOENT') {
@@ -394,6 +486,27 @@ export class FileStorageManager implements StorageInterface {
     });
   }
 
+  private enqueueStorageDiagnostic(entry: Record<string, unknown>): void {
+    this.storageDiagnosticWrite = this.storageDiagnosticWrite
+      .catch(() => undefined)
+      .then(async () => {
+        const logDirectory = path.join(this.userDataRoot, 'logs');
+        const logPath = path.join(logDirectory, 'storage-performance.jsonl');
+        await fsPromises.mkdir(logDirectory, { recursive: true });
+        const size = await fsPromises
+          .stat(logPath)
+          .then(stat => stat.size)
+          .catch(() => 0);
+        if (size >= STORAGE_DIAGNOSTIC_MAX_LOG_BYTES) {
+          await fsPromises.rename(logPath, `${logPath}.1`).catch(() => undefined);
+        }
+        await fsPromises.appendFile(logPath, `${JSON.stringify(entry)}\n`, 'utf8');
+      })
+      .catch(error => {
+        console.warn('[FileStorageManager] Failed to persist storage diagnostics:', error);
+      });
+  }
+
   /**
    * Check if file exists (async helper)
    */
@@ -411,7 +524,10 @@ export class FileStorageManager implements StorageInterface {
    */
   async health(): Promise<boolean> {
     try {
-      return await this.fileExists(this.userDataRoot);
+      return (
+        (await this.fileExists(this.userDataRoot)) &&
+        (!this.sqliteBackend || (await this.sqliteBackend.health()))
+      );
     } catch (error) {
       console.error('[FileStorageManager] Health check failed:', error);
       return false;
@@ -440,5 +556,112 @@ export class FileStorageManager implements StorageInterface {
 
   private normalizeDatabaseName(database: string): string {
     return database.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+  }
+
+  private usesSqlite(normalizedDatabase: string): boolean {
+    if (this.sqliteNamespaces.has('*') || this.sqliteNamespaces.has(normalizedDatabase))
+      return true;
+    for (const pattern of this.sqliteNamespaces) {
+      if (pattern.endsWith('/*') && normalizedDatabase.startsWith(pattern.slice(0, -1)))
+        return true;
+    }
+    return false;
+  }
+
+  private getSqliteBackend(): SqliteStorageBackend {
+    if (this.sqliteBackend) return this.sqliteBackend;
+    const existing = FileStorageManager.sqliteBackends.get(this.userDataRoot);
+    if (existing) {
+      this.sqliteBackend = existing;
+      this.ownsSqliteBackend = true;
+      FileStorageManager.sqliteBackendOwners.set(
+        this.userDataRoot,
+        (FileStorageManager.sqliteBackendOwners.get(this.userDataRoot) ?? 0) + 1
+      );
+      return existing;
+    }
+    const created = new SqliteStorageBackend(this.userDataRoot);
+    FileStorageManager.sqliteBackends.set(this.userDataRoot, created);
+    FileStorageManager.sqliteBackendOwners.set(this.userDataRoot, 1);
+    this.sqliteBackend = created;
+    this.ownsSqliteBackend = true;
+    return created;
+  }
+
+  /** Release the shared SQLite worker owned by this manager when its final owner exits. */
+  async dispose(): Promise<void> {
+    const backend = this.sqliteBackend;
+    if (!backend || !this.ownsSqliteBackend) return;
+    this.sqliteBackend = null;
+    this.ownsSqliteBackend = false;
+    const remaining = Math.max(
+      0,
+      (FileStorageManager.sqliteBackendOwners.get(this.userDataRoot) ?? 1) - 1
+    );
+    if (remaining > 0) {
+      FileStorageManager.sqliteBackendOwners.set(this.userDataRoot, remaining);
+      return;
+    }
+    FileStorageManager.sqliteBackendOwners.delete(this.userDataRoot);
+    if (FileStorageManager.sqliteBackends.get(this.userDataRoot) === backend) {
+      FileStorageManager.sqliteBackends.delete(this.userDataRoot);
+    }
+    await backend.close();
+  }
+
+  /**
+   * Return a recently read/written value without I/O. This is intentionally a
+   * cache-only compatibility hook for synchronous notification construction.
+   */
+  peek<T>(database: string, key: string): T | null {
+    return (
+      (this.recentValues.get(`${this.normalizeDatabaseName(database)}\0${key}`)?.value as T) ?? null
+    );
+  }
+
+  private rememberValue(database: string, key: string, value: unknown): void {
+    const cacheKey = `${database}\0${key}`;
+    const existing = this.recentValues.get(cacheKey);
+    if (existing) this.recentValueBytes -= existing.estimatedBytes;
+    if (value === null) {
+      this.recentValues.delete(cacheKey);
+      return;
+    }
+    this.recentValues.delete(cacheKey);
+    const estimatedBytes = this.estimateCacheValueBytes(value);
+    if (estimatedBytes > RECENT_VALUE_CACHE_MAX_ENTRY_BYTES) return;
+    this.recentValues.set(cacheKey, { value, estimatedBytes });
+    this.recentValueBytes += estimatedBytes;
+    while (
+      this.recentValues.size > RECENT_VALUE_CACHE_MAX_ENTRIES ||
+      this.recentValueBytes > RECENT_VALUE_CACHE_MAX_BYTES
+    ) {
+      const oldest = this.recentValues.keys().next().value as string | undefined;
+      if (!oldest) break;
+      const removed = this.recentValues.get(oldest);
+      if (removed) this.recentValueBytes -= removed.estimatedBytes;
+      this.recentValues.delete(oldest);
+    }
+  }
+
+  private estimateCacheValueBytes(value: unknown): number {
+    const seen = new Set<unknown>();
+    const visit = (candidate: unknown, depth: number): number => {
+      if (candidate === null || candidate === undefined) return 8;
+      if (typeof candidate === 'string') return candidate.length * 2;
+      if (typeof candidate === 'number' || typeof candidate === 'boolean') return 8;
+      if (typeof candidate !== 'object' || depth > 8 || seen.has(candidate)) return 32;
+      seen.add(candidate);
+      let bytes = 32;
+      const entries = Array.isArray(candidate)
+        ? candidate.map((item, index) => [String(index), item] as const)
+        : Object.entries(candidate as Record<string, unknown>);
+      for (const [entryKey, entryValue] of entries) {
+        bytes += entryKey.length * 2 + visit(entryValue, depth + 1);
+        if (bytes > RECENT_VALUE_CACHE_MAX_ENTRY_BYTES) return bytes;
+      }
+      return bytes;
+    };
+    return visit(value, 0);
   }
 }

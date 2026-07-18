@@ -5,13 +5,32 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
+import {
+  clearSessionPathResolverCache,
+  readSessionAgentIdFromPath,
+  resolveSessionPath,
+} from './session-path-resolver';
 
 describe('session-path-resolver', () => {
   let tmpRoot: string;
 
   beforeEach(() => {
+    clearSessionPathResolverCache();
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-path-resolver-'));
+  });
+
+  it('negative-caches missing legacy lookups instead of rescanning every agent on retries', () => {
+    const storageManager = createStorageManager();
+    fs.mkdirSync(path.join(tmpRoot, 'agents', 'agent-one', 'sessions'), { recursive: true });
+    const readdirSpy = jest.spyOn(fs, 'readdirSync');
+
+    const first = resolveSessionPath(storageManager, { sessionId: 'missing-session' });
+    const second = resolveSessionPath(storageManager, { sessionId: 'missing-session' });
+
+    expect(first).toBe(path.join(tmpRoot, 'sessions', 'missing-session'));
+    expect(second).toBe(first);
+    expect(readdirSpy).toHaveBeenCalledTimes(1);
+    readdirSpy.mockRestore();
   });
 
   afterEach(() => {

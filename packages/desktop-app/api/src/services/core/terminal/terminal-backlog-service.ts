@@ -126,9 +126,11 @@ export class TerminalBacklogService {
     try {
       if (fs.existsSync(persistPath)) {
         const content = fs.readFileSync(persistPath, 'utf-8');
-        this.backlogs.set(windowId, content);
+        const maxSize = this.maxSizes.get(windowId) || DEFAULT_MAX_BACKLOG_SIZE;
+        const boundedContent = content.slice(-maxSize);
+        this.backlogs.set(windowId, boundedContent);
         this.persistPaths.set(windowId, persistPath);
-        return content;
+        return boundedContent;
       }
     } catch (error) {
       console.warn(`⚠️ [TerminalBacklogService] Failed to load backlog for ${windowId}:`, error);
@@ -161,7 +163,9 @@ export class TerminalBacklogService {
       for (const persistPath of possiblePaths) {
         try {
           if (fs.existsSync(persistPath)) {
-            return fs.readFileSync(persistPath, 'utf-8');
+            return fs
+              .readFileSync(persistPath, 'utf-8')
+              .slice(-(this.maxSizes.get(windowId) || DEFAULT_MAX_BACKLOG_SIZE));
           }
         } catch {
           // Continue to next path

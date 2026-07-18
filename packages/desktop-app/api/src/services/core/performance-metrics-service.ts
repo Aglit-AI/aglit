@@ -1,5 +1,10 @@
 import { singleton } from 'tsyringe';
 import { EventEmitter } from 'events';
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
+import { Session } from 'node:inspector';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
+import { PathManager } from '../../utils/path-manager';
 
 export interface PerformanceMetric {
   name: string;
@@ -34,19 +39,46 @@ export interface MemoryMetric {
  */
 // Only enable performance metrics when AGLIT_PERF_LOGGING=1
 const PERF_ENABLED = process.env.AGLIT_PERF_LOGGING === '1';
+const ABNORMAL_RUNTIME_LOG_MAX_BYTES = 1024 * 1024;
+const HEAP_SAMPLING_INTERVAL_BYTES = 1024 * 1024;
+const HEAP_PROFILE_MAX_BYTES = 25 * 1024 * 1024;
+const autoHeapProfileThresholdValue = process.env.AGLIT_AUTO_HEAP_PROFILE_RSS_MB;
+const parsedAutoHeapProfileThreshold =
+  autoHeapProfileThresholdValue === undefined ? 1024 : Number(autoHeapProfileThresholdValue);
+const AUTO_HEAP_PROFILE_RSS_MB = Number.isFinite(parsedAutoHeapProfileThreshold)
+  ? Math.max(0, parsedAutoHeapProfileThreshold)
+  : 1024;
+const autoHeapUsedProfileThresholdValue = process.env.AGLIT_AUTO_HEAP_PROFILE_HEAP_MB;
+const parsedAutoHeapUsedProfileThreshold =
+  autoHeapUsedProfileThresholdValue === undefined ? 768 : Number(autoHeapUsedProfileThresholdValue);
+const AUTO_HEAP_PROFILE_HEAP_MB = Number.isFinite(parsedAutoHeapUsedProfileThreshold)
+  ? Math.max(0, parsedAutoHeapUsedProfileThreshold)
+  : 768;
 
 @singleton()
 export class PerformanceMetricsService extends EventEmitter {
   private metrics: Map<string, PerformanceMetric[]> = new Map();
   private memorySnapshots: MemoryMetric[] = [];
-  private maxMetricsPerName = 1000; // Keep last 1000 metrics per name
+  private maxMetricsPerName = 256;
+  private maxMetricNames = 250;
   private maxMemorySnapshots = 100;
   private isEnabled = PERF_ENABLED;
+  private readonly eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+  private previousEventLoopUtilization = performance.eventLoopUtilization();
+  private abnormalLogWrite: Promise<void> = Promise.resolve();
+  private heapSamplingSession: Session | null = null;
+  private heapSamplingReady: Promise<void> | null = null;
+  private heapProfileCaptured = false;
 
   constructor() {
     super();
-    if (PERF_ENABLED) {
-      this.startMemoryMonitoring();
+    this.eventLoopDelay.enable();
+    this.startMemoryMonitoring();
+    if (AUTO_HEAP_PROFILE_RSS_MB > 0 || AUTO_HEAP_PROFILE_HEAP_MB > 0) {
+      this.heapSamplingReady = this.startHeapSampling();
+    }
+    if (process.env.AGLIT_AUTO_PROFILE === '1') {
+      void this.captureStartupCpuProfile();
     }
   }
 
@@ -55,17 +87,16 @@ export class PerformanceMetricsService extends EventEmitter {
    */
   private startMemoryMonitoring() {
     // Take memory snapshot every 30 seconds
-    setInterval(() => {
+    const timer = setInterval(() => {
       this.recordMemorySnapshot();
     }, 30000);
+    timer.unref();
   }
 
   /**
    * Record a single memory snapshot
    */
   private recordMemorySnapshot() {
-    if (!this.isEnabled) return;
-
     const memUsage = process.memoryUsage();
     const snapshot: MemoryMetric = {
       heapUsed: memUsage.heapUsed,
@@ -75,12 +106,117 @@ export class PerformanceMetricsService extends EventEmitter {
       timestamp: Date.now(),
     };
 
-    this.memorySnapshots.push(snapshot);
-    if (this.memorySnapshots.length > this.maxMemorySnapshots) {
-      this.memorySnapshots.shift();
+    if (this.isEnabled) {
+      this.memorySnapshots.push(snapshot);
+      if (this.memorySnapshots.length > this.maxMemorySnapshots) {
+        this.memorySnapshots.shift();
+      }
+      this.emit('memory', snapshot);
     }
+    const elu = performance.eventLoopUtilization(this.previousEventLoopUtilization);
+    this.previousEventLoopUtilization = performance.eventLoopUtilization();
+    const p99DelayMs = this.eventLoopDelay.percentile(99) / 1_000_000;
+    const maxDelayMs = this.eventLoopDelay.max / 1_000_000;
+    this.eventLoopDelay.reset();
+    const rssMb = memUsage.rss / 1024 / 1024;
+    const heapUsedMb = memUsage.heapUsed / 1024 / 1024;
+    const isAbnormal =
+      rssMb >= 1024 || heapUsedMb >= 768 || p99DelayMs >= 100 || elu.utilization >= 0.9;
+    if (this.isEnabled || isAbnormal) {
+      const diagnostic = {
+        timestamp: new Date(snapshot.timestamp).toISOString(),
+        pid: process.pid,
+        generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
+        rssMb: Number(rssMb.toFixed(1)),
+        heapUsedMb: Number((memUsage.heapUsed / 1024 / 1024).toFixed(1)),
+        heapTotalMb: Number((memUsage.heapTotal / 1024 / 1024).toFixed(1)),
+        externalMb: Number((memUsage.external / 1024 / 1024).toFixed(1)),
+        arrayBuffersMb: Number((memUsage.arrayBuffers / 1024 / 1024).toFixed(1)),
+        eventLoopUtilization: Number(elu.utilization.toFixed(3)),
+        eventLoopDelayP99Ms: Number(p99DelayMs.toFixed(1)),
+        eventLoopDelayMaxMs: Number(maxDelayMs.toFixed(1)),
+      };
+      console.warn('[RuntimePerformance]', JSON.stringify(diagnostic));
+      if (isAbnormal) this.enqueueAbnormalRuntimeLog(diagnostic);
+    }
+    const rssThresholdReached = AUTO_HEAP_PROFILE_RSS_MB > 0 && rssMb >= AUTO_HEAP_PROFILE_RSS_MB;
+    const heapThresholdReached =
+      AUTO_HEAP_PROFILE_HEAP_MB > 0 && heapUsedMb >= AUTO_HEAP_PROFILE_HEAP_MB;
+    if (rssThresholdReached || heapThresholdReached) void this.captureHeapSamplingProfile();
+  }
 
-    this.emit('memory', snapshot);
+  private enqueueAbnormalRuntimeLog(diagnostic: Record<string, unknown>): void {
+    this.abnormalLogWrite = this.abnormalLogWrite
+      .catch(() => undefined)
+      .then(async () => {
+        const logsDirectory = PathManager.getHelperLogDirectory();
+        const logPath = path.join(logsDirectory, 'runtime-performance.jsonl');
+        await fs.mkdir(logsDirectory, { recursive: true });
+        const size = await fs
+          .stat(logPath)
+          .then(stat => stat.size)
+          .catch(() => 0);
+        if (size >= ABNORMAL_RUNTIME_LOG_MAX_BYTES) {
+          await fs.rename(logPath, `${logPath}.1`).catch(() => undefined);
+        }
+        await fs.appendFile(logPath, `${JSON.stringify(diagnostic)}\n`, 'utf8');
+      })
+      .catch(error => {
+        console.warn('[RuntimePerformance] Failed to persist bounded diagnostics:', error);
+      });
+  }
+
+  private async startHeapSampling(): Promise<void> {
+    const inspector = new Session();
+    try {
+      inspector.connect();
+      await new Promise<void>((resolve, reject) => {
+        inspector.post(
+          'HeapProfiler.startSampling',
+          { samplingInterval: HEAP_SAMPLING_INTERVAL_BYTES },
+          error => (error ? reject(error) : resolve())
+        );
+      });
+      this.heapSamplingSession = inspector;
+    } catch (error) {
+      try {
+        inspector.disconnect();
+      } catch {}
+      console.warn('[RuntimePerformance] Heap sampling unavailable:', error);
+    }
+  }
+
+  private async captureHeapSamplingProfile(): Promise<void> {
+    if (this.heapProfileCaptured) return;
+    this.heapProfileCaptured = true;
+    await this.heapSamplingReady;
+    const inspector = this.heapSamplingSession;
+    if (!inspector) return;
+    try {
+      const result = await new Promise<{ profile: unknown }>((resolve, reject) => {
+        inspector.post('HeapProfiler.stopSampling', (error, value) =>
+          error ? reject(error) : resolve(value as { profile: unknown })
+        );
+      });
+      const serialized = JSON.stringify(result.profile);
+      const size = Buffer.byteLength(serialized);
+      if (size > HEAP_PROFILE_MAX_BYTES) {
+        throw new Error(`sampled heap profile exceeded ${HEAP_PROFILE_MAX_BYTES} bytes`);
+      }
+      const logsDirectory = PathManager.getHelperLogDirectory();
+      await fs.mkdir(logsDirectory, { recursive: true });
+      const profilePath = path.join(
+        logsDirectory,
+        `heap-sampling-${process.pid}-${Date.now()}.heapprofile`
+      );
+      await fs.writeFile(profilePath, serialized);
+      console.warn(`[RuntimePerformance] Sampled heap profile written to ${profilePath}`);
+    } catch (error) {
+      console.warn('[RuntimePerformance] Sampled heap profile capture failed:', error);
+    } finally {
+      inspector.disconnect();
+      this.heapSamplingSession = null;
+    }
   }
 
   /**
@@ -104,12 +240,53 @@ export class PerformanceMetricsService extends EventEmitter {
       existing.shift();
     }
 
+    if (!this.metrics.has(name) && this.metrics.size >= this.maxMetricNames) {
+      const oldestName = this.metrics.keys().next().value as string | undefined;
+      if (oldestName) this.metrics.delete(oldestName);
+    }
     this.metrics.set(name, existing);
     this.emit('metric', metric);
 
     // Warn on slow operations (> 100ms) only when AGLIT_PERF_LOGGING=1
     if (duration > 100 && process.env.AGLIT_PERF_LOGGING === '1') {
       console.warn(`[Performance] Slow operation: ${name} took ${duration.toFixed(2)}ms`, metadata);
+    }
+  }
+
+  private async captureStartupCpuProfile(): Promise<void> {
+    const durationMs = Math.min(
+      120_000,
+      Math.max(5_000, Number(process.env.AGLIT_AUTO_PROFILE_DURATION_MS) || 30_000)
+    );
+    const inspector = new Session();
+    const post = <T>(method: string): Promise<T> =>
+      new Promise((resolve, reject) => {
+        inspector.post(method, (error, result) => {
+          if (error) reject(error);
+          else resolve(result as T);
+        });
+      });
+    try {
+      inspector.connect();
+      await post('Profiler.enable');
+      await post('Profiler.start');
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, durationMs);
+        timer.unref();
+      });
+      const result = await post<{ profile: unknown }>('Profiler.stop');
+      const logsDirectory = PathManager.getHelperLogDirectory();
+      await fs.mkdir(logsDirectory, { recursive: true });
+      const profilePath = path.join(
+        logsDirectory,
+        `cpu-profile-${process.pid}-${Date.now()}.cpuprofile`
+      );
+      await fs.writeFile(profilePath, JSON.stringify(result.profile));
+      console.warn(`[RuntimePerformance] CPU profile written to ${profilePath}`);
+    } catch (error) {
+      console.warn('[RuntimePerformance] CPU profile capture failed:', error);
+    } finally {
+      inspector.disconnect();
     }
   }
 

@@ -64,6 +64,37 @@ const createService = async (
 };
 
 describe('ChatHistoryService', () => {
+  it('coalesces concurrent identical recent-conversation scans', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const service = await createService(tmpRoot);
+    let resolveScan!: (value: any) => void;
+    const scanResult = new Promise(resolve => {
+      resolveScan = resolve;
+    });
+    const scanSpy = jest
+      .spyOn(service as any, '_getRecentConversationsImpl')
+      .mockReturnValue(scanResult);
+
+    const first = service.getRecentConversations({ agentId: 'root-agent', limit: 20 });
+    const second = service.getRecentConversations({ agentId: 'root-agent', limit: 20 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(scanSpy).toHaveBeenCalledTimes(1);
+
+    const response = {
+      conversations: [],
+      totalCount: 0,
+      hasMore: false,
+      scannedPaths: [],
+      lastScanTime: new Date(),
+    };
+    resolveScan(response);
+
+    await expect(first).resolves.toBe(response);
+    await expect(second).resolves.toBe(response);
+    expect(scanSpy).toHaveBeenCalledTimes(1);
+  });
+
   const toExpectedHostFilePreviewUri = (_agentId: string, sessionId: string, filePath: string) =>
     `/session-assets/sessions/${encodeURIComponent(sessionId)}/host-file?path=${encodeURIComponent(
       filePath
@@ -241,6 +272,84 @@ describe('ChatHistoryService', () => {
       expect(conversation?.sessionContext?.totalMessages).toBe(21);
       expect(conversation?.sessionContext?.nextToolExecutionOffset).toBe(10);
       expect(timelineChunkReads.length).toBeLessThanOrEqual(6);
+
+      await service.getConversationById(sessionId, agentId, {
+        includeMessages: true,
+        includeToolExecutions: true,
+        includeFullToolData: false,
+      });
+      expect((service as any).conversationCache.size).toBe(0);
+
+      await service.getConversationById(sessionId, agentId, {
+        includeMessages: false,
+        includeToolExecutions: false,
+        includeFullToolData: false,
+      });
+      expect((service as any).conversationCache.size).toBe(1);
+    } finally {
+      nodeFs.readFileSync = originalReadFileSync;
+    }
+  }, 30_000);
+
+  it('adds one role-indexed user anchor to an assistant-only initial tail', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'assistant-heavy-windowed-session';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ agentId, providerSettings: { chatProvider: 'codex' } }),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Keep this user request visible.',
+      timestamp: new Date(1780000000000).toISOString(),
+    });
+    for (let index = 1; index <= 200; index += 1) {
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'assistant',
+        content: `recovery-update-${index}`,
+        timestamp: new Date(1780000000000 + index).toISOString(),
+      });
+    }
+
+    const service = await createService(tmpRoot);
+    const nodeFs = require('fs') as typeof import('fs');
+    const originalReadFileSync = nodeFs.readFileSync;
+    const timelineChunkReads: string[] = [];
+    nodeFs.readFileSync = ((filePath: fs.PathOrFileDescriptor, ...args: any[]) => {
+      const normalizedPath = typeof filePath === 'string' ? filePath : String(filePath);
+      if (normalizedPath.includes(`${path.sep}timeline${path.sep}chunk-`)) {
+        timelineChunkReads.push(normalizedPath);
+      }
+      return originalReadFileSync.call(nodeFs, filePath as any, ...args);
+    }) as typeof nodeFs.readFileSync;
+
+    try {
+      const conversation = await service.getConversationById(sessionId, agentId, {
+        includeMessages: true,
+        includeToolExecutions: false,
+        messageLimit: 20,
+        messageOffset: 0,
+      });
+
+      expect(conversation?.messages).toHaveLength(21);
+      expect(conversation?.messages[0]?.role).toBe('user');
+      expect(conversation?.messages[0]?.content).toBe('Keep this user request visible.');
+      expect(conversation?.messages.slice(1).every(message => message.role === 'assistant')).toBe(
+        true
+      );
+      expect(conversation?.sessionContext?.loadedMessageCount).toBe(20);
+      expect(conversation?.sessionContext?.nextMessageOffset).toBe(20);
+      expect(conversation?.sessionContext?.hasOlderMessages).toBe(true);
+      expect(timelineChunkReads.length).toBeLessThanOrEqual(3);
     } finally {
       nodeFs.readFileSync = originalReadFileSync;
     }
@@ -307,6 +416,40 @@ describe('ChatHistoryService', () => {
         }),
       ])
     );
+  });
+
+  it('keeps lightweight recent previews on a bounded timeline tail without pressure', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const sessionPath = path.join(tmpRoot, 'sessions', 'bounded-lightweight-tail');
+    fs.mkdirSync(sessionPath, { recursive: true });
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    for (let index = 0; index < 500; index += 1) {
+      appendSessionTimelineEntry(sessionPath, {
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        content: `entry-${index}`,
+        timestamp: new Date(1780000000000 + index).toISOString(),
+      } as any);
+    }
+
+    const previousFullScan = process.env.AGLIT_FULL_LIGHTWEIGHT_TIMELINE_SCAN;
+    delete process.env.AGLIT_FULL_LIGHTWEIGHT_TIMELINE_SCAN;
+    const service = await createService(tmpRoot);
+    const fullRead = jest.spyOn(service as any, 'readSessionTimelineEntries');
+    try {
+      const entries = (service as any).readLightweightTimelineEntries(sessionPath);
+      expect(entries).toHaveLength(240);
+      expect(entries[0]?.content).toBe('entry-260');
+      expect(entries.at(-1)?.content).toBe('entry-499');
+      expect(fullRead).not.toHaveBeenCalled();
+    } finally {
+      if (previousFullScan === undefined) {
+        delete process.env.AGLIT_FULL_LIGHTWEIGHT_TIMELINE_SCAN;
+      } else {
+        process.env.AGLIT_FULL_LIGHTWEIGHT_TIMELINE_SCAN = previousFullScan;
+      }
+    }
   });
 
   it('canonicalizes legacy Handshake assistant names to Handy in conversation metadata', async () => {
@@ -636,6 +779,45 @@ describe('ChatHistoryService', () => {
     expect(result.conversations[0]?.sessionContext?.recentPreviewLatestKind).toBe(
       'respond_to_user'
     );
+  });
+
+  it('does not project historical background task policy into visible chat messages', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = 'session-background-task-policy';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        agentId,
+        providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+      }),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: [
+        'BACKGROUND TASK EXECUTION: internal runtime context',
+        'PROOF RECOVERY: internal proof policy',
+        'CLARIFICATION POLICY: internal clarification policy',
+        '',
+        'Deploy the mobile app.',
+      ].join('\n'),
+      timestamp: '2026-03-21T02:00:00.000Z',
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId);
+
+    expect(conversation?.messages.map(message => message.content)).toEqual([
+      'Deploy the mobile app.',
+    ]);
   });
 
   it('includes resume_user_message in LLM context by default', async () => {

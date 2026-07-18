@@ -3,6 +3,23 @@ import * as path from 'path';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
 
+type SessionPathCacheEntry = { path: string; found: boolean; expiresAt: number };
+const sessionPathCache = new Map<string, SessionPathCacheEntry>();
+const FOUND_SESSION_TTL_MS = 5 * 60_000;
+const MISSING_SESSION_TTL_MS = 5_000;
+const SESSION_PATH_CACHE_MAX_SIZE = 2_048;
+
+const rememberSessionPath = (sessionId: string, entry: SessionPathCacheEntry): void => {
+  if (sessionPathCache.size >= SESSION_PATH_CACHE_MAX_SIZE) {
+    const oldestKey = sessionPathCache.keys().next().value;
+    if (oldestKey) sessionPathCache.delete(oldestKey);
+  }
+  sessionPathCache.delete(sessionId);
+  sessionPathCache.set(sessionId, entry);
+};
+
+export const clearSessionPathResolverCache = (): void => sessionPathCache.clear();
+
 const readJsonObject = (filePath: string): Record<string, unknown> | null => {
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as unknown;
@@ -45,7 +62,29 @@ export const resolveSessionPath = (
     ensureParent: params.ensureDirectory,
   });
   if (fs.existsSync(canonicalPath)) {
+    rememberSessionPath(params.sessionId, {
+      path: canonicalPath,
+      found: true,
+      expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+    });
     return canonicalPath;
+  }
+
+  const cached = sessionPathCache.get(params.sessionId);
+  if (cached && cached.expiresAt > Date.now()) {
+    if (!cached.found || fs.existsSync(cached.path)) {
+      if (params.ensureDirectory && !cached.found) {
+        fs.mkdirSync(canonicalPath, { recursive: true });
+        rememberSessionPath(params.sessionId, {
+          path: canonicalPath,
+          found: true,
+          expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+        });
+        return canonicalPath;
+      }
+      return cached.path;
+    }
+    sessionPathCache.delete(params.sessionId);
   }
 
   try {
@@ -62,6 +101,11 @@ export const resolveSessionPath = (
         params.sessionId,
       ]);
       if (fs.existsSync(legacyPath)) {
+        rememberSessionPath(params.sessionId, {
+          path: legacyPath,
+          found: true,
+          expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+        });
         return legacyPath;
       }
     }
@@ -71,6 +115,17 @@ export const resolveSessionPath = (
 
   if (params.ensureDirectory) {
     fs.mkdirSync(canonicalPath, { recursive: true });
+    rememberSessionPath(params.sessionId, {
+      path: canonicalPath,
+      found: true,
+      expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+    });
+  } else {
+    rememberSessionPath(params.sessionId, {
+      path: canonicalPath,
+      found: false,
+      expiresAt: Date.now() + MISSING_SESSION_TTL_MS,
+    });
   }
   return canonicalPath;
 };

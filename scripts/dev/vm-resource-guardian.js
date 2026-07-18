@@ -10,6 +10,10 @@ const intervalMs = Math.max(
 const loadRatioThreshold = Number.parseFloat(process.env.AGLIT_VM_GUARDIAN_LOAD_RATIO || '0.9');
 const minFreeMemMb = Number.parseFloat(process.env.AGLIT_VM_GUARDIAN_MIN_FREE_MEM_MB || '1024');
 const heavyNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_HEAVY_NICE || '20', 10);
+const managedDeployNice = Number.parseInt(
+  process.env.AGLIT_VM_GUARDIAN_MANAGED_DEPLOY_NICE || '0',
+  10
+);
 const streamNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_STREAM_NICE || '-5', 10);
 const appControlNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_APP_CONTROL_NICE || '-2', 10);
 const appWorkerNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_APP_WORKER_NICE || '0', 10);
@@ -49,11 +53,18 @@ function runSudo(command, args) {
 
 function reniceAbsolute(niceValue, pids) {
   if (pids.length === 0) return false;
-  const pidArgs = pids.map(String);
-  const args =
-    process.platform === 'darwin'
-      ? [String(niceValue), '-p', ...pidArgs]
-      : ['-n', String(niceValue), '-p', ...pidArgs];
+  if (process.platform === 'darwin') {
+    // macOS renice accepts multiple ids syntactically but has proven unreliable
+    // for mixed inherited priorities. Apply each absolute priority separately so
+    // a successful first id cannot mask unchanged siblings in the same batch.
+    let changed = false;
+    for (const pid of pids) {
+      const args = [String(niceValue), '-p', String(pid)];
+      changed = (runSudo('renice', args) || run('renice', args)) || changed;
+    }
+    return changed;
+  }
+  const args = ['-n', String(niceValue), '-p', ...pids.map(String)];
   return runSudo('renice', args) || run('renice', args);
 }
 
@@ -115,6 +126,16 @@ function reportSiblingGuardians() {
 function isDeployTransport(proc) {
   const command = proc.command;
   return command.includes('/Applications/.aglit-deploys/');
+}
+
+function isManagedDeployProcess(proc) {
+  const command = proc.command;
+  return (
+    command.includes('with-heavy-deploy-lease.js --label desktop-managed') ||
+    (command.includes('packages/desktop-app/scripts/deploy.js') &&
+      command.includes('--managed-rollout')) ||
+    (command.includes('node scripts/deploy.js') && command.includes('--managed-rollout'))
+  );
 }
 
 function isCodexProcess(proc) {
@@ -210,11 +231,25 @@ function isHeavyRepoWork(proc) {
   if (proc.pid === myPid || proc.pgid === myPgid) return false;
   if (isCodexProcess(proc)) return false;
   if (isProtected(proc)) return false;
-  if (
-    !command.includes(projectRoot) &&
-    !command.includes('/Users/admin/Projects/aglit-ai/') &&
-    !command.includes('@aglit-ai/')
-  ) {
+  const hasRepoContext =
+    command.includes(projectRoot) ||
+    command.includes('/Users/admin/Projects/aglit-ai/') ||
+    command.includes('@aglit-ai/');
+  // Terminal commands launched by the packaged app often contain only a relative
+  // executable and arguments (for example `node ./node_modules/.bin/tsc ...`).
+  // They also inherit the app control process's negative nice value. Recognize
+  // unambiguously heavy commands without relying on an absolute cwd being present
+  // in `ps`, otherwise type checks and large Git operations can preempt chat and
+  // stream work during concurrent task runs.
+  const isExplicitHeavyCommand =
+    /(?:^|\s)(?:node\s+)?(?:\.\/)?node_modules\/\.bin\/(?:tsc|vite|esbuild|rollup|jest)\b/.test(
+      command
+    ) ||
+    /(?:^|[\/\s])(?:pnpm|npm|npx)\s+(?:exec\s+)?(?:tsc|vite|esbuild|rollup|jest)\b/.test(
+      command
+    ) ||
+    /(?:^|[\/\s])git(?:\s+-[^\s]+)*\s+(?:reset|worktree|clone|checkout)\b/.test(command);
+  if (!hasRepoContext && !isExplicitHeavyCommand) {
     return false;
   }
   if (command.includes('scripts/dev/vm-resource-guardian.js')) return false;
@@ -293,18 +328,38 @@ function tick() {
   const processes = listProcesses();
   const protectedProcesses = processes.filter(isProtected);
   protectProcesses(protectedProcesses);
+  const heavyProcesses = processes.filter(isHeavyRepoWork);
+
+  // Shells spawned by the desktop inherit the app-control nice value. Heavy child
+  // commands are not control-plane work, so never let them retain a negative nice
+  // value even before the machine crosses the pressure threshold.
+  setNiceForProcesses(
+    heavyProcesses.filter(proc => proc.nice < 0),
+    0,
+    'inherited-priority heavy repo processes'
+  );
 
   const pressure = pressureSnapshot();
   const isHigh = pressure.loadRatio >= loadRatioThreshold || pressure.freeMemMb < minFreeMemMb;
   if (isHigh) {
-    const heavyProcesses = processes.filter(isHeavyRepoWork);
+    const managedDeployPgids = new Set(
+      processes.filter(isManagedDeployProcess).map(proc => proc.pgid)
+    );
+    const managedDeployProcesses = processes.filter(proc => managedDeployPgids.has(proc.pgid));
+    const pressureHeavyProcesses = heavyProcesses.filter(
+      proc => !managedDeployPgids.has(proc.pgid)
+    );
     const chromeHelpers = Number.isFinite(chromeHelperNice) ? processes.filter(isChromeHelper) : [];
     const backgroundTooling = processes.filter(isBackgroundTooling);
     const directFormatterOrTests = processes.filter(isDirectFormatterOrTest);
-    reniceProcesses(heavyProcesses, heavyNice, 'heavy repo processes');
+    reniceProcesses(pressureHeavyProcesses, heavyNice, 'heavy repo processes');
     reniceProcesses(backgroundTooling, heavyNice, 'background tooling processes');
     reniceProcesses(directFormatterOrTests, heavyNice, 'direct formatter/test processes');
     reniceProcesses(chromeHelpers, chromeHelperNice, 'Chrome helper processes');
+    // Deploys retain background I/O policy. Pushing their entire process group to +20
+    // under pressure makes Vite retain a large module graph for much longer and can increase swap
+    // rather than reduce it. Keep the group below interactive work, but let it make forward progress.
+    setNiceForProcesses(managedDeployProcesses, managedDeployNice, 'managed deploy processes');
 
     logCount(
       'pressure',
