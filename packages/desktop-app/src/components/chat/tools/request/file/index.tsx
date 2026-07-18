@@ -8,22 +8,29 @@ import { memo } from 'react';
 
 import { FileText, ShieldAlert } from 'lucide-react';
 
-import { SecureImage } from '../../../../shared/SecureMedia';
-import { SplitDiffPreview } from '../../../live-stream/SplitDiffPreview';
+import {
+  extractPatchFilePath,
+  sanitizeDiffDisplayText,
+  SplitDiffPreview,
+} from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
+import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { RequestHeader } from '../../components/BaseToolPreview';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { ToolRequestProps } from '../../shared';
 
 function formatPath(path: string | undefined): string {
-  const redactedPath = redactSessionPathForDisplay(path);
+  const redactedPath = sanitizeDiffDisplayText(redactSessionPathForDisplay(path) ?? '').trim();
   if (!redactedPath) return '';
-  if (redactedPath.length <= 72) {
+  if (redactedPath.length <= 64) {
     return redactedPath;
   }
-  const keep = 34;
-  return `${redactedPath.slice(0, keep)}...${redactedPath.slice(-keep)}`;
+  const segments = redactedPath.split(/[\\/]/u).filter(Boolean);
+  if (segments.length >= 3) {
+    return `…/${segments.slice(-3).join('/')}`;
+  }
+  return `…${redactedPath.slice(-61)}`;
 }
 
 function isLikelyLocalAbsolutePath(path: string | undefined): boolean {
@@ -208,9 +215,10 @@ FileWriteRequest.displayName = 'FileWriteRequest';
 export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const displayFilePath = redactSessionPathForDisplay(filePath);
   const content = typeof args.content === 'string' ? args.content : undefined;
   const patchText = typeof args.patch === 'string' ? args.patch : undefined;
+  const effectiveFilePath = filePath ?? extractPatchFilePath(patchText);
+  const displayFilePath = formatPath(effectiveFilePath);
   const mode =
     typeof args.mode === 'string'
       ? args.mode
@@ -230,19 +238,22 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
           .join(', ')
       : undefined;
   return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+    <div className="space-y-1.5 rounded border border-border/60 bg-card/60 p-2">
       {mode === 'patch' && (
-        <div className="flex items-center gap-1 text-[10px] text-sky-700">
+        <div className="flex items-center gap-1 text-[10px] text-foreground/80">
           <FileText size={12} />
           <span className="font-medium">Patch</span>
         </div>
       )}
       <RequestHeader
-        title={`${t('toolRequest.updateFile')}${mode ? ` (${mode})` : ''}${filePath ? ` ${formatPath(filePath)}` : ''}`}
+        title={`${t('toolRequest.updateFile')}${mode ? ` (${mode})` : ''}`}
         reason={reason}
       />
       {displayFilePath && (
-        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
+        <div
+          className="max-w-full truncate rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-[10px] font-mono text-foreground/75"
+          title={sanitizeDiffDisplayText(effectiveFilePath ?? '')}
+        >
           {displayFilePath}
         </div>
       )}
@@ -308,19 +319,15 @@ export const FileImageAnalyzeRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   const imageUrl = resolvePreviewImageUrl([filePath]);
   return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-1.5">
-      <RequestHeader title={t('toolRequest.analyzeImage')} reason={reason} />
-      {imageUrl && (
-        <div className="rounded overflow-hidden border border-slate-700/60">
-          <SecureImage
-            src={imageUrl}
-            alt={t('toolRequest.analyzeImage')}
-            className="w-full h-auto max-h-[120px] object-contain bg-slate-900"
-          />
-        </div>
-      )}
-      {query && <div className="text-[9px] text-slate-400 line-clamp-2">{query}</div>}
-    </div>
+    <ScreenshotPreview
+      screenshotUrl={imageUrl ?? undefined}
+      icon={<FileText size={12} />}
+      title={t('toolRequest.analyzeImage')}
+      reason={reason}
+      description={
+        query ? <div className="line-clamp-2 text-[9px] text-black/65">{query}</div> : undefined
+      }
+    />
   );
 });
 FileImageAnalyzeRequest.displayName = 'FileImageAnalyzeRequest';
@@ -332,67 +339,15 @@ export const FileImageToTextRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   const imageUrl = resolvePreviewImageUrl([filePath]);
   return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-1.5">
-      <RequestHeader title={t('toolRequest.imageToText')} reason={reason} />
-      {imageUrl && (
-        <div className="rounded overflow-hidden border border-slate-700/60">
-          <SecureImage
-            src={imageUrl}
-            alt={t('toolRequest.imageToText')}
-            className="w-full h-auto max-h-[120px] object-contain bg-slate-900"
-          />
-        </div>
-      )}
-    </div>
+    <ScreenshotPreview
+      screenshotUrl={imageUrl ?? undefined}
+      icon={<FileText size={12} />}
+      title={t('toolRequest.imageToText')}
+      reason={reason}
+    />
   );
 });
 FileImageToTextRequest.displayName = 'FileImageToTextRequest';
-
-// p1_file_annotate
-export const FileAnnotateRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const assetPath = typeof args.assetPath === 'string' ? args.assetPath : undefined;
-  const displayAssetPath = redactSessionPathForDisplay(assetPath);
-  const label = typeof args.label === 'string' ? args.label : undefined;
-  const boundingBox =
-    args.boundingBox && typeof args.boundingBox === 'object'
-      ? (args.boundingBox as Record<string, unknown>)
-      : undefined;
-  const imageAnnotations = Array.isArray(args.imageAnnotations) ? args.imageAnnotations : undefined;
-  const textSpans = Array.isArray(args.textSpans) ? args.textSpans : undefined;
-  const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
-  return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
-      <RequestHeader
-        title={`${t('toolRequest.annotateAsset')}${assetPath ? ` ${formatPath(assetPath)}` : ''}`}
-        reason={reason}
-      />
-      {displayAssetPath && (
-        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {displayAssetPath}
-        </div>
-      )}
-      {label && (
-        <div className="text-[10px] text-slate-300">
-          {t('toolResponse.labels.name')}: {label}
-        </div>
-      )}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolRequest.labels.box'), value: boundingBox ? 'Defined' : undefined },
-          {
-            label: t('toolRequest.labels.regions'),
-            value: imageAnnotations ? imageAnnotations.length : undefined,
-          },
-          { label: t('toolRequest.labels.spans'), value: textSpans ? textSpans.length : undefined },
-          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
-        ]}
-      />
-    </div>
-  );
-});
-FileAnnotateRequest.displayName = 'FileAnnotateRequest';
 
 // p1_file_search
 export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {

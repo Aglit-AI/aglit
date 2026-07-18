@@ -97,8 +97,8 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
     'idle'
   );
 
-  const containerClass = `overflow-hidden rounded-lg border border-black/10 bg-white/55 text-black ${className ?? ''}`;
-  const markdownContainerClass = `overflow-hidden rounded-lg border border-black/10 bg-white/55 text-black ${className ?? ''}`;
+  const containerClass = `overflow-hidden rounded-lg border border-border/70 bg-card/60 text-foreground ${className ?? ''}`;
+  const markdownContainerClass = `overflow-hidden rounded-lg border border-border/70 bg-card/60 text-foreground ${className ?? ''}`;
   const mediaClass = `h-auto w-full object-contain bg-transparent ${maxHeightClassName}`;
 
   useEffect(() => {
@@ -189,7 +189,7 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
     return (
       <div className={markdownContainerClass}>
         <pre
-          className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-black ${maxHeightClassName}`}
+          className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-foreground ${maxHeightClassName}`}
         >
           {textContent}
         </pre>
@@ -204,7 +204,7 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
     return (
       <div className={containerClass}>
         <pre
-          className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-black ${maxHeightClassName}`}
+          className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-foreground ${maxHeightClassName}`}
         >
           {textContent}
         </pre>

@@ -7,6 +7,43 @@ interface SplitDiffPreviewProps {
   className?: string;
 }
 
+const PATCH_BOUNDARY_LINE = /^\*{3}\s+(?:Begin|End)\s+Patch\s*$/iu;
+const PATCH_FILE_HEADER_LINE =
+  /^\*{3}\s+(?:Update|Add|Delete)\s+File:\s*(?<path>.+?)\s*$/iu;
+const PATCH_MOVE_HEADER_LINE = /^\*{3}\s+Move to:\s*.+?\s*$/iu;
+const INVISIBLE_OR_CONTROL_CHARACTERS =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu;
+
+export const sanitizeDiffDisplayText = (value: string): string =>
+  value
+    .replace(INVISIBLE_OR_CONTROL_CHARACTERS, '')
+    .replace(/[\u00a0\u202f]/gu, ' ');
+
+export const extractPatchFilePath = (diffText: string | undefined): string | undefined => {
+  if (!diffText) return undefined;
+  for (const rawLine of diffText.split(/\r?\n/u)) {
+    const line = sanitizeDiffDisplayText(rawLine);
+    const match = PATCH_FILE_HEADER_LINE.exec(line);
+    const path = match?.groups?.path?.trim();
+    if (path) return path;
+  }
+  return undefined;
+};
+
+export const sanitizePatchDiffText = (diffText: string): string =>
+  sanitizeDiffDisplayText(diffText)
+    .split(/\r?\n/u)
+    .filter(line => {
+      const trimmed = line.trim();
+      return (
+        !PATCH_BOUNDARY_LINE.test(trimmed) &&
+        !PATCH_FILE_HEADER_LINE.test(trimmed) &&
+        !PATCH_MOVE_HEADER_LINE.test(trimmed)
+      );
+    })
+    .join('\n')
+    .trimEnd();
+
 type DiffVisualType = 'context' | 'removed' | 'added' | 'empty' | 'separator';
 
 type DiffRow = {
@@ -21,7 +58,7 @@ const normalizeLine = (value: string | undefined | null): string => {
   if (!value) {
     return '';
   }
-  return value.replace(/\t/g, '  ');
+  return sanitizeDiffDisplayText(value).replace(/\t/g, '  ');
 };
 
 const parseDiffRows = (diffText: string): DiffRow[] => {
@@ -41,7 +78,9 @@ const parseDiffRows = (diffText: string): DiffRow[] => {
     }
   };
 
-  diffText.split('\n').forEach((line, index) => {
+  sanitizePatchDiffText(diffText)
+    .split('\n')
+    .forEach((line, index) => {
     const trimmed = line.replace(/\r$/u, '');
 
     if (trimmed.startsWith('@@')) {
@@ -98,17 +137,17 @@ const parseDiffRows = (diffText: string): DiffRow[] => {
       leftType: 'context',
       rightType: 'context',
     });
-  });
+    });
 
   return rows;
 };
 
 const typeClasses: Record<DiffVisualType, string> = {
-  context: 'bg-slate-950/50 text-slate-100 border-slate-800/60',
-  removed: 'bg-rose-500/20 text-rose-100 border-rose-500/40',
-  added: 'bg-emerald-500/20 text-emerald-100 border-emerald-500/40',
-  empty: 'bg-slate-950/30 text-slate-600 border-transparent',
-  separator: 'bg-slate-900/80 text-slate-400 border-slate-800/80 font-semibold uppercase',
+  context: 'bg-card/70 text-foreground border-border/60',
+  removed: 'bg-rose-100/95 text-slate-950 border-rose-300/80',
+  added: 'bg-emerald-100/95 text-slate-950 border-emerald-300/80',
+  empty: 'bg-muted/35 text-muted-foreground border-transparent',
+  separator: 'bg-muted/70 text-foreground/70 border-border/70 font-semibold',
 };
 
 const DiffCell = ({ text, type }: { text: string | null; type: DiffVisualType }) => {
@@ -130,16 +169,16 @@ function SplitDiffPreviewComponent({ diffText, className }: SplitDiffPreviewProp
   if (rows.length === 0) {
     return (
       <div
-        className={`rounded-2xl border border-slate-800/70 bg-slate-950/60 p-4 ${className ?? ''}`}
+        className={`rounded-2xl border border-border/70 bg-card/60 p-4 ${className ?? ''}`}
       >
-        <p className="text-sm text-slate-400">{t('liveStream.splitDiff.noChanges')}</p>
+        <p className="text-sm text-muted-foreground">{t('liveStream.splitDiff.noChanges')}</p>
       </div>
     );
   }
 
   return (
     <div
-      className={`min-h-0 overflow-auto rounded-2xl border border-slate-800/70 bg-slate-900/40 ${className ?? ''}`}
+      className={`min-h-0 overflow-auto rounded-2xl border border-border/70 bg-card/40 ${className ?? ''}`}
     >
       <div className="grid grid-cols-2 gap-px">
         {rows.map(row => {

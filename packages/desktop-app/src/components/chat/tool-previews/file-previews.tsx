@@ -5,8 +5,13 @@ import { memo } from 'react';
 import { Eye, FileEdit, FilePlus, FileText, Trash2 } from 'lucide-react';
 
 import { CodePreview } from '../live-stream/CodePreview';
-import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
+import {
+  extractPatchFilePath,
+  sanitizeDiffDisplayText,
+  SplitDiffPreview,
+} from '../live-stream/SplitDiffPreview';
 import { Model3DPreview } from '../tools/response/file/Model3DPreview';
+import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
 import { shortenPath } from './helpers';
 
 interface FileWritePreviewProps {
@@ -51,9 +56,27 @@ const DiffStatsBadge = memo(function DiffStatsBadge({ stats }: { stats: DiffStat
     return null;
   }
   return (
-    <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-700/70 bg-slate-900/70 px-1.5 py-0.5 font-mono text-[10px] leading-none">
-      <span className="text-emerald-300">+{stats.added}</span>
-      <span className="text-rose-300">-{stats.removed}</span>
+    <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/55 px-1.5 py-0.5 font-mono text-[10px] leading-none">
+      <span className="text-emerald-700 dark:text-emerald-300">+{stats.added}</span>
+      <span className="text-rose-700 dark:text-rose-300">-{stats.removed}</span>
+    </span>
+  );
+});
+
+const compactDisplayPath = (filePath: string | undefined): string => {
+  const sanitized = sanitizeDiffDisplayText(filePath ?? '').trim();
+  return sanitized ? shortenPath(sanitized) : '';
+};
+
+const FilePathLabel = memo(function FilePathLabel({ filePath }: { filePath?: string }) {
+  const label = compactDisplayPath(filePath);
+  if (!label) return null;
+  return (
+    <span
+      className="min-w-0 truncate rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/75"
+      title={sanitizeDiffDisplayText(filePath ?? '')}
+    >
+      {label}
     </span>
   );
 });
@@ -64,17 +87,14 @@ export const FileWritePreview = memo(({ filePath, content }: FileWritePreviewPro
   const diff = content ? buildNewFileDiff(filePath, content) : '';
   const diffStats = summarizeDiff(diff);
   return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-1.5 text-emerald-300">
-        <FilePlus size={12} />
-        <span className="font-medium text-[11px]">{t('toolPreviews.file.create')}</span>
-        <span className="text-[10px] font-mono text-slate-400 truncate" title={filePath}>
-          {shortenPath(filePath)}
-        </span>
+    <div className="space-y-1 text-foreground">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <ToolPreviewHeader icon={<FilePlus size={12} />} title={t('toolPreviews.file.create')} />
+        <FilePathLabel filePath={filePath} />
         <DiffStatsBadge stats={diffStats} />
       </div>
       {content && (
-        <SplitDiffPreview diffText={diff} className="rounded border border-slate-700/60" />
+        <SplitDiffPreview diffText={diff} className="rounded border border-border/60" />
       )}
     </div>
   );
@@ -94,43 +114,38 @@ export const FileUpdatePreview = memo(
   ({ filePath, diff, content, language, action }: FileUpdatePreviewProps) => {
     const { t } = useTypedTranslation();
     const isPatch = typeof action === 'string' && action.trim().toLowerCase() === 'patch';
-    const diffStats = summarizeDiff(diff);
-    const leadingIcon = isPatch ? (
-      <FileText size={12} className="text-sky-400" />
-    ) : (
-      <FileEdit size={12} />
-    );
-    if (diff) {
+    const effectiveDiff = diff ?? (isPatch ? content : undefined);
+    const effectiveFilePath =
+      filePath && filePath !== 'Patch'
+        ? filePath
+        : extractPatchFilePath(effectiveDiff) ?? undefined;
+    const diffStats = summarizeDiff(effectiveDiff);
+    const leadingIcon = isPatch ? <FileText size={12} /> : <FileEdit size={12} />;
+    if (effectiveDiff) {
       return (
-        <div className="space-y-1">
-          <div className="flex items-center gap-1.5 text-amber-300">
-            {leadingIcon}
-            <span className="font-medium text-[11px]">{t('toolPreviews.file.edit')}</span>
-            <span className="text-[10px] font-mono text-slate-400 truncate" title={filePath}>
-              {shortenPath(filePath)}
-            </span>
+        <div className="space-y-1 text-foreground">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ToolPreviewHeader icon={leadingIcon} title={t('toolPreviews.file.edit')} />
+            <FilePathLabel filePath={effectiveFilePath} />
             <DiffStatsBadge stats={diffStats} />
           </div>
-          <SplitDiffPreview diffText={diff} className="rounded border border-slate-700/60" />
+          <SplitDiffPreview diffText={effectiveDiff} className="rounded border border-border/60" />
         </div>
       );
     }
 
     if (content) {
       return (
-        <div className="space-y-1">
-          <div className="flex items-center gap-1.5 text-amber-300">
-            {leadingIcon}
-            <span className="font-medium text-[11px]">{t('toolPreviews.file.edit')}</span>
-            <span className="text-[10px] font-mono text-slate-400 truncate" title={filePath}>
-              {shortenPath(filePath)}
-            </span>
+        <div className="space-y-1 text-foreground">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ToolPreviewHeader icon={leadingIcon} title={t('toolPreviews.file.edit')} />
+            <FilePathLabel filePath={effectiveFilePath} />
           </div>
           <CodePreview
             value={content}
             language={language}
             textSize="xs"
-            className="max-h-[200px] rounded border border-slate-700/60"
+            className="max-h-[200px] rounded border border-border/60"
           />
         </div>
       );
@@ -153,12 +168,9 @@ FileDeletePreview.displayName = 'FileDeletePreview';
 const FileDeletePreviewContent = ({ filePath }: FileDeletePreviewProps) => {
   const { t } = useTypedTranslation();
   return (
-    <div className="flex items-center gap-1.5 text-rose-300">
-      <Trash2 size={12} />
-      <span className="font-medium text-[11px]">{t('toolPreviews.file.delete')}</span>
-      <span className="text-[10px] font-mono text-rose-200 truncate" title={filePath}>
-        {filePath}
-      </span>
+    <div className="flex min-w-0 items-center gap-1.5 text-foreground">
+      <ToolPreviewHeader icon={<Trash2 size={12} />} title={t('toolPreviews.file.delete')} />
+      <FilePathLabel filePath={filePath} />
     </div>
   );
 };
@@ -187,13 +199,10 @@ export const FileViewPreview = memo(
       normalizedMime.includes('usdz');
 
     return (
-      <div className="space-y-1">
-        <div className="flex items-center gap-1.5 text-sky-300">
-          <Eye size={12} />
-          <span className="font-medium text-[11px]">{t('toolPreviews.file.read')}</span>
-          <span className="text-[10px] font-mono text-slate-400 truncate" title={filePath}>
-            {shortenPath(filePath)}
-          </span>
+      <div className="space-y-1 text-foreground">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <ToolPreviewHeader icon={<Eye size={12} />} title={t('toolPreviews.file.read')} />
+          <FilePathLabel filePath={filePath} />
         </div>
         {show3dPreview ? (
           <Model3DPreview filePath={filePath} mimeType={mimeType} />
@@ -203,7 +212,7 @@ export const FileViewPreview = memo(
               value={content}
               language={language}
               textSize="xs"
-              className="max-h-[200px] rounded border border-slate-700/60"
+              className="max-h-[200px] rounded border border-border/60"
             />
           )
         )}

@@ -13,21 +13,25 @@ import {
   FileEdit,
   FileText,
   ImageIcon,
-  Pencil,
   Trash2,
   XCircle,
 } from 'lucide-react';
 
 import { SecureImage } from '../../../../shared/SecureMedia';
-import { SplitDiffPreview } from '../../../live-stream/SplitDiffPreview';
+import {
+  extractPatchFilePath,
+  sanitizeDiffDisplayText,
+  SplitDiffPreview,
+} from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface, inferPreviewKind } from '../../../shared/FilePreviewSurface';
 import { KeyValueGrid } from '../../browserPreviewUtils';
+import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 import { Model3DPreview } from './Model3DPreview';
 
 function formatPath(path: string | undefined): string {
-  const redactedPath = redactSessionPathForDisplay(path);
+  const redactedPath = sanitizeDiffDisplayText(redactSessionPathForDisplay(path) ?? '').trim();
   if (!redactedPath) return '';
   const parts = redactedPath.split('/');
   if (parts.length > 4) {
@@ -35,6 +39,19 @@ function formatPath(path: string | undefined): string {
   }
   return redactedPath;
 }
+
+const FilePathLabel = ({ filePath }: { filePath?: string }) => {
+  const label = formatPath(filePath);
+  if (!label) return null;
+  return (
+    <div
+      className="max-w-full truncate rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-[10px] font-mono text-foreground/75"
+      title={sanitizeDiffDisplayText(redactSessionPathForDisplay(filePath) ?? '')}
+    >
+      {label}
+    </div>
+  );
+};
 
 function extractContentText(content: unknown): string | null {
   if (!Array.isArray(content)) return null;
@@ -116,22 +133,19 @@ export const FileViewResponse = memo(
     }
 
     return (
-      <div className="space-y-2 rounded-lg border border-black/10 bg-white/55 p-2 text-black">
-        <div className="flex items-center gap-1.5 text-black">
-          {hasError ? <XCircle size={12} /> : <Eye size={12} />}
-          <span className="font-medium text-xs">
-            {displayFilePath
-              ? t('toolResponse.fileViewPath', { path: formatPath(displayFilePath) })
-              : t('toolResponse.fileView')}
-          </span>
-        </div>
-        <div className="flex flex-wrap gap-2 text-[10px] text-black/60">
+      <div className="space-y-2 rounded-lg border border-border/70 bg-card/60 p-2 text-foreground">
+        <ToolPreviewHeader
+          icon={hasError ? <XCircle size={12} /> : <Eye size={12} />}
+          title={t('toolResponse.fileView')}
+        />
+        <FilePathLabel filePath={displayFilePath} />
+        <div className="flex flex-wrap gap-2 text-[10px] text-muted-foreground">
           {typeof totalLines === 'number' ? <span>{totalLines} lines</span> : null}
           {isTruncated ? <span>truncated</span> : null}
           {mimeType ? <span>{mimeType}</span> : null}
         </div>
         {content && !show3dPreview ? (
-          <pre className="max-h-[160px] overflow-x-auto rounded-lg border border-black/10 bg-white/55 px-3 py-2 font-mono text-[10px] text-black">
+          <pre className="max-h-[160px] overflow-x-auto rounded-lg border border-border/70 bg-card/60 px-3 py-2 font-mono text-[10px] text-foreground">
             {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
           </pre>
         ) : sourceUrl && hasSourcePreview && !show3dPreview ? (
@@ -172,23 +186,15 @@ export const FileWriteResponse = memo(({ args, isError, result, _meta }: ToolRes
   const success = !hasError;
   const bytesWritten = output?.bytesWritten;
   return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
-      <div
-        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-      >
-        {hasError ? <XCircle size={12} /> : <File size={12} />}
-        <span className="font-medium text-xs">
-          {success ? t('toolResponse.fileWritten') : t('toolResponse.writeFailed')}
-        </span>
-      </div>
-      {displayFilePath && (
-        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {displayFilePath}
-        </div>
-      )}
+    <div className="space-y-1.5 rounded border border-border/60 bg-card/60 p-2 text-foreground">
+      <ToolPreviewHeader
+        icon={hasError ? <XCircle size={12} /> : <File size={12} />}
+        title={success ? t('toolResponse.fileWritten') : t('toolResponse.writeFailed')}
+      />
+      <FilePathLabel filePath={displayFilePath} />
       <KeyValueGrid rows={[{ label: t('toolResponse.labels.bytes'), value: bytesWritten }]} />
       {contentText && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[100px]">
+        <pre className="max-h-[100px] overflow-x-auto rounded border border-border/70 bg-muted/40 px-3 py-2 font-mono text-xs text-foreground">
           {contentText.length > 600 ? contentText.slice(0, 600) + '\n...' : contentText}
         </pre>
       )}
@@ -214,43 +220,30 @@ export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolRe
   const contentItems = (output as { content?: unknown[] } | null)?.content;
   const contentText = extractContentText(contentItems);
   const rawIsError = (output as { isError?: boolean } | null)?.isError;
-  const filePath = output?.filePath || metaFilePath || argsPath;
+  const rawPatch = typeof args.patch === 'string' ? args.patch : undefined;
+  const diff = output?.diff ?? rawPatch;
+  const filePath = output?.filePath || metaFilePath || argsPath || extractPatchFilePath(diff);
   const displayFilePath = redactSessionPathForDisplay(filePath);
-  const diff = output?.diff;
   const linesModified = output?.linesModified;
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
   const isPatchAction = action === 'patch';
   return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
-      <div
-        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-      >
-        {hasError ? (
-          <XCircle size={12} />
-        ) : isPatchAction ? (
-          <FileText size={12} className="text-sky-700" />
-        ) : (
-          <FileEdit size={12} />
-        )}
-        <span className="font-medium text-xs">
-          {success ? t('toolResponse.fileUpdated') : t('toolResponse.updateFailed')}
-        </span>
-      </div>
-      {displayFilePath && (
-        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {displayFilePath}
-        </div>
-      )}
+    <div className="space-y-1.5 rounded border border-border/60 bg-card/60 p-2 text-foreground">
+      <ToolPreviewHeader
+        icon={hasError ? <XCircle size={12} /> : isPatchAction ? <FileText size={12} /> : <FileEdit size={12} />}
+        title={success ? t('toolResponse.fileUpdated') : t('toolResponse.updateFailed')}
+      />
+      <FilePathLabel filePath={displayFilePath} />
       <KeyValueGrid rows={[{ label: t('toolResponse.labels.lines'), value: linesModified }]} />
       {diff && (
         <SplitDiffPreview
           diffText={diff.length > 2000 ? diff.slice(0, 2000) + '\n...' : diff}
-          className="rounded border border-slate-800"
+          className="rounded border border-border/60"
         />
       )}
       {!diff && contentText && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[120px]">
+        <pre className="max-h-[120px] overflow-x-auto rounded border border-border/70 bg-muted/40 px-3 py-2 font-mono text-xs text-foreground">
           {contentText.length > 800 ? contentText.slice(0, 800) + '\n...' : contentText}
         </pre>
       )}
@@ -275,22 +268,14 @@ export const FileDeleteResponse = memo(({ args, isError, result, _meta }: ToolRe
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
   return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
-      <div
-        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-      >
-        {hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
-        <span className="font-medium text-xs">
-          {success ? t('toolResponse.fileDeleted') : t('toolResponse.deleteFailed')}
-        </span>
-      </div>
-      {displayFilePath && (
-        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {displayFilePath}
-        </div>
-      )}
+    <div className="space-y-1.5 rounded border border-border/60 bg-card/60 p-2 text-foreground">
+      <ToolPreviewHeader
+        icon={hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
+        title={success ? t('toolResponse.fileDeleted') : t('toolResponse.deleteFailed')}
+      />
+      <FilePathLabel filePath={displayFilePath} />
       {contentText && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[100px]">
+        <pre className="max-h-[100px] overflow-x-auto rounded border border-border/70 bg-muted/40 px-3 py-2 font-mono text-xs text-foreground">
           {contentText.length > 600 ? contentText.slice(0, 600) + '\n...' : contentText}
         </pre>
       )}
@@ -448,61 +433,6 @@ export const FileImageToTextResponse = memo(
   }
 );
 FileImageToTextResponse.displayName = 'FileImageToTextResponse';
-
-// p1_file_annotate
-export const FileAnnotateResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const argsPath = typeof args.assetPath === 'string' ? args.assetPath : undefined;
-  const label = typeof args.label === 'string' ? args.label : undefined;
-  const output = extractTypedOutput<{
-    success?: boolean;
-    annotatedAssetPath?: string;
-    annotationCount?: number;
-  }>(result, _meta);
-  const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
-  const metaWindowId =
-    meta && typeof meta.windowId === 'string' ? (meta.windowId as string) : undefined;
-  const contentItems = (output as { content?: unknown[] } | null)?.content;
-  const contentText = extractContentText(contentItems);
-  const rawIsError = (output as { isError?: boolean } | null)?.isError;
-  const annotatedAssetPath = output?.annotatedAssetPath;
-  const displayArgsPath = redactSessionPathForDisplay(argsPath);
-  const displayAnnotatedAssetPath = redactSessionPathForDisplay(annotatedAssetPath);
-  const annotationCount = output?.annotationCount;
-  const hasError = output?.success === false || rawIsError === true || isError;
-  const success = !hasError;
-  return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
-      <div
-        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-      >
-        {hasError ? <XCircle size={12} /> : <Pencil size={12} />}
-        <span className="font-medium text-xs">
-          {success ? t('toolResponse.assetAnnotated') : t('toolResponse.annotationFailed')}
-        </span>
-      </div>
-      {displayArgsPath && (
-        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {displayArgsPath}
-        </div>
-      )}
-      {label && (
-        <div className="text-[10px] text-slate-300">
-          {t('toolResponse.label')}: {label}
-        </div>
-      )}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolResponse.labels.count'), value: annotationCount },
-          { label: t('toolResponse.labels.output'), value: displayAnnotatedAssetPath, mono: true },
-          { label: t('toolResponse.labels.window'), value: metaWindowId, mono: true },
-        ]}
-      />
-      {contentText && <div className="text-[10px] text-slate-400">{contentText.slice(0, 200)}</div>}
-    </div>
-  );
-});
-FileAnnotateResponse.displayName = 'FileAnnotateResponse';
 
 // p1_file_search
 export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
