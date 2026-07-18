@@ -33,6 +33,8 @@ describe('local SDK server config publication', () => {
 
   beforeEach(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-ipc-test-'));
+    delete process.env.AGLIT_SUPERVISED_GENERATION;
+    delete process.env.AGLIT_DEPLOY_GENERATION_ID;
     process.env.AGLIT_USER_DATA_PATH = path.join(tempDir, 'user-data');
     process.env.AGLIT_SDK_IPC_DIR = path.join(tempDir, 'ipc');
     process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(tempDir, 'ipc', 'sdk-ipc.json');

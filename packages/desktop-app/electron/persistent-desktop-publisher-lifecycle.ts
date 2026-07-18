@@ -15,11 +15,13 @@ export type PersistentDesktopPublisherOrchestration = {
   appName?: string;
   windowId?: string;
   windowTitle?: string;
+  forceRestart?: boolean;
 };
 
 export type PersistentDesktopPublisherProcess = {
   readonly pid?: number;
   isAlive(): boolean;
+  isReady?(): boolean;
   updateRelease(release: PersistentDesktopPublisherRelease): void | Promise<void>;
   orchestrate?(request: PersistentDesktopPublisherOrchestration): void | Promise<void>;
   suspend?(): void | Promise<void>;
@@ -33,17 +35,17 @@ export type PersistentDesktopPublisherProcessFactory = (
 
 const DEFAULT_PUBLISHER_READY_TIMEOUT_MS = 45_000;
 
-const waitWithTimeout = async (
-  promise: Promise<void>,
-  timeoutMs: number
-): Promise<void> => {
+const waitWithTimeout = async (promise: Promise<void>, timeoutMs: number): Promise<void> => {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     await Promise.race([
       promise,
       new Promise<never>((_, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`Persistent desktop publisher readiness timed out after ${timeoutMs}ms`)),
+          () =>
+            reject(
+              new Error(`Persistent desktop publisher readiness timed out after ${timeoutMs}ms`)
+            ),
           timeoutMs
         );
         timer.unref?.();
@@ -103,10 +105,7 @@ export class PersistentDesktopPublisherLifecycle {
         throw new Error('Persistent desktop publisher lifecycle is closing');
       }
       const current = this.current;
-      if (
-        current?.process.isAlive() &&
-        current.release.fingerprint === release.fingerprint
-      ) {
+      if (current?.process.isAlive() && current.release.fingerprint === release.fingerprint) {
         current.release = release;
         await current.process.updateRelease(release);
         if (this.suspendedRelease && this.orchestration) {
@@ -142,6 +141,13 @@ export class PersistentDesktopPublisherLifecycle {
         await this.replaceCurrent(current.release, request);
         return;
       }
+      // A viewer only requests this after the public source index has no ready
+      // publisher. Replace a publisher which still thinks it is ready; leave a
+      // genuine in-flight bootstrap alone so parallel viewers cannot churn it.
+      if (request.forceRestart === true && current.process.isReady?.() === true) {
+        await this.replaceCurrent(current.release, request);
+        return;
+      }
       try {
         await current.process.orchestrate(request);
         await this.waitUntilReady(current.process);
@@ -156,7 +162,7 @@ export class PersistentDesktopPublisherLifecycle {
     return operation;
   }
 
-  getStatus(): { fingerprint: string; pid?: number; alive: boolean } | null {
+  getStatus(): { fingerprint: string; pid?: number; alive: boolean; ready?: boolean } | null {
     if (!this.current) {
       return null;
     }
@@ -164,6 +170,7 @@ export class PersistentDesktopPublisherLifecycle {
       fingerprint: this.current.release.fingerprint,
       pid: this.current.process.pid,
       alive: this.current.process.isAlive(),
+      ready: this.current.process.isReady?.(),
     };
   }
 

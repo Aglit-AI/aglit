@@ -22,7 +22,10 @@ let publisherSessionId: string | null = null;
 let operationTail = Promise.resolve();
 const orchestrationScopes = new Map<string, PersistentDesktopPublisherOrchestration>();
 const attachedViewers = new Set<string>();
-const CAPTURE_START_TIMEOUT_MS = 15_000;
+// ScreenCaptureKit source discovery can take 15–20 seconds on a cold or busy
+// managed macOS VM. Do not abort a healthy first capture and trigger a retry
+// loop just before the native picker resolves.
+const CAPTURE_START_TIMEOUT_MS = 40_000;
 
 const publisherSourceKey = (value: PersistentDesktopPublisherOrchestration): string =>
   [value.deviceId, value.streamId].join('\u001f');

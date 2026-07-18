@@ -139,7 +139,6 @@
     "@aglit-ai/types": "workspace:*",
     "@ai-sdk/openai": "^3.0.41",
     "@anthropic-ai/claude-code": "^2.1.116",
-    "@anthropic-ai/sdk": "^0.71.2",
     "@cartesia/cartesia-js": "^3.0.0",
     "@electron/asar": "^3.2.0",
     "@excalidraw/excalidraw": "^0.18.0",

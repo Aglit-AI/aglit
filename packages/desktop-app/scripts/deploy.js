@@ -23,8 +23,8 @@ function lowerDeployProcessPriority() {
     return;
   }
   try {
-    os.setPriority(process.pid, 10);
-    console.log('[Deploy] Running build/deploy process at lower OS priority (nice +10).');
+    os.setPriority(process.pid, 0);
+    console.log('[Deploy] Running build/deploy process at normal CPU priority with background I/O.');
   } catch (error) {
     console.warn(
       '[Deploy] Unable to lower build/deploy process priority:',
@@ -48,18 +48,40 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
     process.env.AGLIT_MANAGED_GENERATION_NICE ||
     '-20';
   process.env.AGLIT_DEPLOY_LOWER_PRIORITY = process.env.AGLIT_DEPLOY_LOWER_PRIORITY || '1';
+  // Managed rollouts patch a local bundle and do not benefit from spending most of the deploy
+  // window minifying UI assets. The production app does not require minification for correctness;
+  // keep it available as an explicit override for release packaging only.
+  process.env.AGLIT_VITE_MINIFY = process.env.AGLIT_VITE_MINIFY || '0';
+  process.env.AGLIT_VITE_REPORT_COMPRESSED_SIZE =
+    process.env.AGLIT_VITE_REPORT_COMPRESSED_SIZE || '0';
   lowerDeployProcessPriority();
 
-  // Low-resource mode can starve the replacement build when the currently
-  // installed generation is itself unhealthy. Keep it available as an
-  // explicit opt-in, but do not make managed process rotation depend on the
-  // old generation becoming idle or healthy first.
-  if (process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE !== '1') {
+  // Keep deterministic low-impact build settings without a SIGSTOP governor. The serving runtime
+  // is already protected by lower build priority and generation-aware handoff; repeatedly stopping
+  // the build process can deadlock a healthy deploy and prolong dual-generation memory usage.
+  process.env.NX_DAEMON = process.env.NX_DAEMON || 'false';
+  process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS =
+    process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || '4';
+  process.env.ROLLUP_MAX_PARALLEL_FILE_OPS =
+    process.env.ROLLUP_MAX_PARALLEL_FILE_OPS || process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS;
+  process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY =
+    process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY || '1';
+  process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB =
+    process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || '2048';
+
+  const resourceGuardRequested = process.env.AGLIT_DEPLOY_GUARD_RESOURCES === '1';
+  if (!resourceGuardRequested || process.env.AGLIT_DEPLOY_ALLOW_UNGUARDED_RESOURCES === '1') {
+    process.env.AGLIT_DEPLOY_CPU_GOVERNOR = '0';
+    process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD = '0';
+    log(
+      `Managed fast deploy lean mode enabled (background priority, no SIGSTOP governor, limited file/upload concurrency, managed generation nice ${process.env.AGLIT_MANAGED_GENERATION_NICE}).`
+    );
     return;
   }
 
+  process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE =
+    process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE || '1';
   process.env.AGLIT_DEPLOY_CPU_GOVERNOR = process.env.AGLIT_DEPLOY_CPU_GOVERNOR || '1';
-  process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB = process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || '2048';
   process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD =
     process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD || '1';
   process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS =
@@ -68,6 +90,18 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
     process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO || '0.75';
   process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD = process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD || '1';
   process.env.AGLIT_LOW_RESOURCE_THROTTLE = process.env.AGLIT_LOW_RESOURCE_THROTTLE || '1';
+  process.env.AGLIT_LOW_RESOURCE_MEMORY_GUARD =
+    process.env.AGLIT_LOW_RESOURCE_MEMORY_GUARD || '1';
+  process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB =
+    process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB || '3072';
+  process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_RATIO =
+    process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_RATIO || '0.2';
+  process.env.AGLIT_LOW_RESOURCE_MAX_SWAP_RATIO =
+    process.env.AGLIT_LOW_RESOURCE_MAX_SWAP_RATIO || '0.8';
+  process.env.AGLIT_LOW_RESOURCE_MEMORY_HYSTERESIS_MB =
+    process.env.AGLIT_LOW_RESOURCE_MEMORY_HYSTERESIS_MB || '512';
+  process.env.AGLIT_LOW_RESOURCE_SWAP_HYSTERESIS =
+    process.env.AGLIT_LOW_RESOURCE_SWAP_HYSTERESIS || '0.05';
   process.env.AGLIT_LOW_RESOURCE_HEALTH_URL =
     process.env.AGLIT_LOW_RESOURCE_HEALTH_URL || 'http://127.0.0.1:49118/health';
   process.env.AGLIT_LOW_RESOURCE_NICE = process.env.AGLIT_LOW_RESOURCE_NICE || '18';
@@ -78,18 +112,8 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
     process.env.AGLIT_LOW_RESOURCE_EXTREME_RUN_MS || '200';
   process.env.AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS =
     process.env.AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS || '2200';
-  process.env.NX_DAEMON = process.env.NX_DAEMON || 'false';
-  process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS =
-    process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || '1';
-  process.env.AGLIT_VITE_MINIFY = process.env.AGLIT_VITE_MINIFY || '0';
-  process.env.AGLIT_VITE_REPORT_COMPRESSED_SIZE =
-    process.env.AGLIT_VITE_REPORT_COMPRESSED_SIZE || '0';
-  process.env.ROLLUP_MAX_PARALLEL_FILE_OPS =
-    process.env.ROLLUP_MAX_PARALLEL_FILE_OPS || process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS;
-  process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY =
-    process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY || '1';
   log(
-    `Managed fast deploy low-resource mode enabled (background build priority, host pressure guard, CPU governor, NX_DAEMON=false, limited Vite/Rollup file parallelism, release upload concurrency ${process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY}, managed generation nice ${process.env.AGLIT_MANAGED_GENERATION_NICE}).`
+    `Managed fast deploy low-resource mode enabled (background build priority, host pressure guard, CPU and memory governor, NX_DAEMON=false, limited Vite/Rollup file parallelism, release upload concurrency ${process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY}, managed generation nice ${process.env.AGLIT_MANAGED_GENERATION_NICE}).`
   );
 }
 
@@ -120,9 +144,12 @@ function lowerPriorityCommand(command) {
   }
 
   if (process.platform === 'darwin') {
-    return `taskpolicy -b nice -n 10 sh -c ${shellQuote(command)}`;
+    // The deploy process already has its managed priority. Adding another `nice` layer here can push every
+    // build child to nice +20, where a multi-task workload can starve Vite for tens of minutes.
+    // Preserve the inherited CPU priority and apply only background I/O policy to the child.
+    return `taskpolicy -b sh -c ${shellQuote(command)}`;
   }
-  return `nice -n 10 sh -c ${shellQuote(command)}`;
+  return `sh -c ${shellQuote(command)}`;
 }
 
 function deployCommandEnv(env = process.env) {
@@ -490,7 +517,7 @@ const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
 const DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS = Math.max(
   1,
   Math.floor(
-    parseDeployNumber(process.env.AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 20 * 60 * 1000)
+    parseDeployNumber(process.env.AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 45 * 60 * 1000)
   )
 );
 const DEFAULT_DEPLOY_PREFLIGHT_TIMEOUT_MS = 60 * 1000;
@@ -4351,12 +4378,16 @@ function buildManagedFastPathArtifacts({
   const skipManagedUiBuild = process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1';
   if (skipManagedUiBuild) {
     const existingUiIndex = path.join(DESKTOP_APP_DIR, 'dist', 'index.html');
-    if (!fs.existsSync(existingUiIndex)) {
+    if (!fs.existsSync(existingUiIndex) && !useUnpackedRuntimeOnly) {
       throw new Error(
         'AGLIT_MANAGED_FAST_SKIP_UI_BUILD=1 requires an existing desktop dist/index.html.'
       );
     }
-    log('Skipping build-ui for managed fast path by explicit API-only deploy override.');
+    log(
+      fs.existsSync(existingUiIndex)
+        ? 'Skipping build-ui for managed fast path by explicit API-only deploy override.'
+        : 'Skipping build-ui for runtime-only delta; the guest preserves UI assets from its canonical app.'
+    );
   } else if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
     cleanedDist = true;
@@ -7041,15 +7072,22 @@ async function packageManagedMacBundle({
   };
 }
 
-function buildManagedDeployCommand({ host, sourceApp, mode = 'full', extraArgs = [] }) {
+function buildManagedDeployCommand({
+  host,
+  sourceApp,
+  mode = 'full',
+  extraArgs = [],
+  deployScriptPathOverride = null,
+}) {
   const deployScriptPath =
-    host.platform === 'mac'
+    deployScriptPathOverride ||
+    (host.platform === 'mac'
       ? REMOTE_MAC_DEPLOY_SCRIPT_PATH
       : host.platform === 'win'
         ? REMOTE_WINDOWS_DEPLOY_SCRIPT_PATH
         : host.platform === 'linux'
           ? REMOTE_LINUX_DEPLOY_SCRIPT_PATH
-          : null;
+          : null);
   if (!deployScriptPath) {
     throw new Error(`Unsupported managed rollout platform: ${host.platform}`);
   }
@@ -7144,10 +7182,19 @@ function fetchManagedHealth(deviceId, timeoutMs = 12_000, expectedBuildFingerpri
           } catch {}
           const actualBuildFingerprint =
             parsed && typeof parsed === 'object' ? parsed?.buildInfo?.fingerprint || null : null;
+          // The stable supervisor health contract may intentionally omit generation buildInfo;
+          // exact bundle identity is already verified by the supervised promote/canary path.
+          // Compare fingerprints when the endpoint exposes one, but keep this final watch focused
+          // on post-rollout availability instead of failing a healthy controller for absent metadata.
           const buildMatches =
-            !expectedBuildFingerprint || actualBuildFingerprint === expectedBuildFingerprint;
+            !expectedBuildFingerprint ||
+            !actualBuildFingerprint ||
+            actualBuildFingerprint === expectedBuildFingerprint;
+          const controllerAvailable =
+            response.statusCode === 200 &&
+            (parsed?.status === 'ok' || parsed?.status === 'degraded');
           resolve({
-            ok: response.statusCode === 200 && parsed?.status === 'ok' && buildMatches,
+            ok: controllerAvailable && buildMatches,
             statusCode: response.statusCode,
             body: parsed || body.slice(0, 300),
             expectedBuildFingerprint,
@@ -7264,6 +7311,126 @@ async function watchManagedDeviceHealth({
     })
     .join('\n');
   throw new Error(`Managed health watch failed for ${failed.length} device(s):\n${details}`);
+}
+
+function startManagedDeviceHealthSampler({
+  hosts,
+  label = 'managed devices',
+  intervalMs = Number.parseInt(
+    process.env.AGLIT_MANAGED_CONTINUOUS_HEALTH_INTERVAL_MS || '5000',
+    10
+  ),
+  outputPath = normalizeOptionalString(process.env.AGLIT_MANAGED_HEALTH_SAMPLE_LOG),
+} = {}) {
+  const targets = getManagedHealthWatchTargets(hosts);
+  if (targets.length === 0) {
+    log(`Skipping continuous ${label} health sampling; no device IDs were resolved.`);
+    return null;
+  }
+  const waitMs = Number.isFinite(intervalMs) && intervalMs >= 1000 ? intervalMs : 5000;
+  const sampleLogPath =
+    outputPath ||
+    path.join(
+      os.tmpdir(),
+      'aglit-managed-rollout-health',
+      `${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}.ndjson`
+    );
+  fs.mkdirSync(path.dirname(sampleLogPath), { recursive: true });
+  const samples = [];
+  const failures = [];
+  const baselineHealthyDeviceIds = new Set();
+  const consecutiveFailureCounts = new Map();
+  let stopped = false;
+  let timer = null;
+  let inFlight = Promise.resolve();
+
+  const sample = async () => {
+    const timestamp = new Date().toISOString();
+    const results = await Promise.all(
+      targets.map(async target => ({
+        target,
+        result: await fetchManagedHealth(target.deviceId, 12_000, null),
+      }))
+    );
+    for (const { target, result } of results) {
+      // The stable supervisor can intentionally report HTTP 200 + status=degraded while a live
+      // generation misses a transient probe. That is controller availability, not an outage;
+      // strict candidate/build validation is handled by the dedicated managed health watches.
+      // Also establish a healthy baseline before attributing failures to this deploy so a
+      // pre-existing network blip at sampler startup is not reported as deploy-caused downtime.
+      const controllerAvailable = result.statusCode === 200;
+      const baselineWasHealthy = baselineHealthyDeviceIds.has(target.deviceId);
+      if (controllerAvailable) {
+        baselineHealthyDeviceIds.add(target.deviceId);
+        consecutiveFailureCounts.delete(target.deviceId);
+      }
+      const record = {
+        timestamp,
+        deviceId: target.deviceId,
+        deviceName: target.deviceName,
+        platform: target.platform,
+        ok: controllerAvailable,
+        statusCode: result.statusCode || 0,
+        buildFingerprint: result.actualBuildFingerprint || null,
+        error: result.error || null,
+        url: result.url,
+      };
+      samples.push(record);
+      if (!record.ok && baselineWasHealthy) {
+        const consecutiveFailures = (consecutiveFailureCounts.get(target.deviceId) || 0) + 1;
+        consecutiveFailureCounts.set(target.deviceId, consecutiveFailures);
+        // A single transport timeout does not prove that the stable controller was unavailable.
+        // Confirm it with the next sample before reporting deploy-caused downtime. The raw failed
+        // probe is still retained in the NDJSON audit log for diagnosis.
+        if (consecutiveFailures >= 2) failures.push(record);
+      }
+      fs.appendFileSync(sampleLogPath, `${JSON.stringify(record)}\n`, 'utf8');
+    }
+  };
+
+  const schedule = () => {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      inFlight = sample()
+        .catch(error => {
+          const record = {
+            timestamp: new Date().toISOString(),
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          };
+          samples.push(record);
+          failures.push(record);
+          fs.appendFileSync(sampleLogPath, `${JSON.stringify(record)}\n`, 'utf8');
+        })
+        .finally(schedule);
+    }, waitMs);
+    timer.unref?.();
+  };
+
+  log(
+    `Continuously sampling ${targets.length} ${label} stable health endpoint(s) every ${waitMs}ms; evidence: ${sampleLogPath}`
+  );
+  inFlight = sample().finally(schedule);
+  return {
+    outputPath: sampleLogPath,
+    async stop({ failOnOutage = true } = {}) {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      await inFlight;
+      log(
+        `Continuous ${label} health sampling captured ${samples.length} sample(s) with ${failures.length} failure(s): ${sampleLogPath}`
+      );
+      if (failOnOutage && failures.length > 0) {
+        const first = failures[0];
+        throw new Error(
+          `Continuous managed health sampling observed ${failures.length} unapproved outage sample(s); ` +
+            `first=${first.timestamp} device=${first.deviceId || 'unknown'} status=${first.statusCode || 'error'} ` +
+            `details=${first.error || 'unhealthy response'} evidence=${sampleLogPath}`
+        );
+      }
+      return { samples, failures, outputPath: sampleLogPath };
+    },
+  };
 }
 
 function getManagedUserCanaryTargets(hosts) {
@@ -7464,11 +7631,26 @@ async function deployManagedHosts({ hosts, payloadsByPlatform, isDryRun = false 
     if (!payload?.sourceApp) {
       throw new Error(`Managed rollout payload missing for platform: ${host.platform}`);
     }
+    let deployScriptSnapshotPath = null;
+    let deployScriptPathOverride = null;
+    if (!isDryRun && host.platform === 'mac') {
+      // Bash reads large sourced scripts incrementally. A task editing the shared checkout during
+      // rollout can otherwise splice two revisions together and produce a late syntax error after
+      // the guest has already promoted. Execute an immutable per-rollout snapshot instead.
+      deployScriptSnapshotPath = path.join(
+        path.dirname(REMOTE_MAC_DEPLOY_SCRIPT_PATH),
+        `.deploy-remote-mac-app-${process.pid}-${Date.now()}.sh`
+      );
+      deployScriptPathOverride = deployScriptSnapshotPath;
+      fs.copyFileSync(REMOTE_MAC_DEPLOY_SCRIPT_PATH, deployScriptPathOverride);
+      fs.chmodSync(deployScriptPathOverride, 0o755);
+    }
     const command = buildManagedDeployCommand({
       host,
       sourceApp: payload.sourceApp,
       mode: payload.mode || 'full',
       extraArgs: payload.extraArgs || [],
+      deployScriptPathOverride,
     });
     if (isDryRun) {
       log(`DRY RUN managed rollout target: ${label}`);
@@ -7478,10 +7660,16 @@ async function deployManagedHosts({ hosts, payloadsByPlatform, isDryRun = false 
 
     log(`Starting managed rollout for ${label}...`);
     const startedAt = Date.now();
-    await runAsync(command, {
-      cwd: REPO_ROOT,
-      label: `managed rollout for ${label}`,
-    });
+    try {
+      await runAsync(command, {
+        cwd: REPO_ROOT,
+        label: `managed rollout for ${label}`,
+      });
+    } finally {
+      if (deployScriptSnapshotPath) {
+        fs.rmSync(deployScriptSnapshotPath, { force: true });
+      }
+    }
     const elapsedMs = Date.now() - startedAt;
     success(`Managed rollout succeeded for ${label} in ${(elapsedMs / 1000).toFixed(1)}s`);
     return {
@@ -8459,7 +8647,8 @@ async function main() {
     (process.env.AGLIT_SKIP_PUBLIC_API_REMOTE_ACCESS_DEPLOY || '').trim() === '1';
   const skipManagedEmailGroupCheck = args.includes('--skip-managed-email-group-check');
   const watchCanaryHealth =
-    args.includes('--watch-canary-health') || managedTags.includes('canary');
+    !args.includes('--skip-continuous-health-watch') &&
+    (process.env.AGLIT_MANAGED_CONTINUOUS_HEALTH_WATCH || '1').trim() !== '0';
   if (runtimeToolsOnly) {
     error(
       '--runtime-tools-only is disabled. Runtime tools are bundled in the main desktop app artifact.'
@@ -8736,6 +8925,12 @@ async function main() {
         managedOs,
         managedAll,
       });
+      const continuousHealthSampler = watchCanaryHealth
+        ? startManagedDeviceHealthSampler({
+            hosts: rolloutHosts,
+            label: managedTags.includes('canary') ? 'canary managed device' : 'managed device',
+          })
+        : null;
       runManagedEmailGroupSanityCheck({
         managedHostId,
         managedDeviceId,
@@ -8886,6 +9081,7 @@ async function main() {
           .map(([platform, payload]) => `${platform}: ${payload.sourceApp}`)
           .join(', ');
         success(`Managed build-only complete! Payloads: ${buildPaths}`);
+        await continuousHealthSampler?.stop({ failOnOutage: true });
         return;
       }
 
@@ -8957,6 +9153,7 @@ async function main() {
           'Skipping public API remote-access bundle deploy; frontend bundle inputs did not change.'
         );
       }
+      await continuousHealthSampler?.stop({ failOnOutage: true });
       if (watchCanaryHealth) {
         await watchManagedDeviceHealth({
           hosts: rolloutHosts,

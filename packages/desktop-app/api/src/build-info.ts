@@ -16,6 +16,11 @@ export type DesktopBuildInfo = {
   }>;
 };
 
+export type DesktopBuildInfoSummary = Omit<DesktopBuildInfo, 'files'> & {
+  fileCount?: number;
+  totalBytes?: number;
+};
+
 let cachedBuildInfo: DesktopBuildInfo | null | undefined;
 
 const readJsonFile = (filePath: string): DesktopBuildInfo | null => {
@@ -62,4 +67,28 @@ export const getDesktopBuildInfo = (): DesktopBuildInfo | null => {
 
   cachedBuildInfo = null;
   return null;
+};
+
+/**
+ * Constant-size build identity for hot health/readiness paths.
+ *
+ * The full file manifest is useful for deploy verification, but returning it from a frequently
+ * polled health endpoint makes every probe serialize tens of kilobytes and retain the manifest
+ * through proxy buffers. Keep detailed manifests on explicit diagnostics/control routes only.
+ */
+export const getDesktopBuildInfoSummary = (): DesktopBuildInfoSummary | null => {
+  const info = getDesktopBuildInfo();
+  if (!info) {
+    return null;
+  }
+  const { files, ...identity } = info;
+  return {
+    ...identity,
+    ...(files
+      ? {
+          fileCount: files.length,
+          totalBytes: files.reduce((total, file) => total + (file.bytes || 0), 0),
+        }
+      : {}),
+  };
 };

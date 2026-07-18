@@ -441,6 +441,40 @@ def ensure_vm_running(vm_name):
         time.sleep(2)
     raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to boot.')
 
+def stop_stale_dev_runtime_port_collisions(vm_name):
+    # macOS can reopen an Electron dev app that was running when Tart stopped the guest. Without
+    # its original dev-shell environment that restored process can bind the managed generation
+    # ports, consume gigabytes, and make the packaged supervisor probe an unrelated runtime. Stop
+    # only the exact dev bundle when it owns a managed runtime port; Chrome and valid dev servers
+    # remain untouched.
+    result = tart_shell(
+        vm_name,
+        r'''
+set -e
+stopped=""
+for pid in $(ps axo pid=,command= | awk 'index($0, "/packages/desktop-app/.cache/dev-electron-dist/Aglit AI (Dev).app/Contents/MacOS/Electron") { print $1 }'); do
+  if /usr/sbin/lsof -Pan -p "$pid" -iTCP -sTCP:LISTEN 2>/dev/null |
+    awk -F: 'NF > 1 { port=$NF + 0; if (port >= 49117 && port <= 49398) found=1 } END { exit(found ? 0 : 1) }'; then
+    kill -TERM "$pid" 2>/dev/null || true
+    stopped="$stopped $pid"
+  fi
+done
+if [ -n "$stopped" ]; then
+  sleep 2
+  printf 'stopped stale dev runtime port owner(s):%s\n' "$stopped"
+fi
+''',
+        timeout=15,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode(errors='replace').strip()
+        print(f'  stale dev runtime collision cleanup warning for {vm_name}: {detail or result.returncode}')
+        return
+    output = result.stdout.decode(errors='replace').strip()
+    if output:
+        print(f'  {output}')
+
 def assert_guest_display_capture_ready(vm_name):
     result = tart_shell(
         vm_name,
@@ -1134,6 +1168,7 @@ for target in guest_targets:
     ensure_vm_cpu_count(vm_name)
     ensure_vm_disk_size(vm_name)
     ensure_vm_running(vm_name)
+    stop_stale_dev_runtime_port_collisions(vm_name)
     sync_vm_guest_time(vm_name)
     ensure_guest_display_capture_ready(vm_name)
     bootstrap_guest_policy(vm_name)

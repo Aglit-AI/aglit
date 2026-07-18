@@ -11,16 +11,24 @@ import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
-import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { SystemSettingsService } from '../system-settings-service';
-import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-server';
+import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
 import { getDesktopBuildInfo } from '../../build-info';
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 
 type RuntimeDrainStatus = {
   activeProviderInvocations: number;
+  activeTaskRuns?: number;
+  activeToolExecutions?: number;
+  activeWorkCount?: number;
+  activeToolExecutionDetails?: Array<{
+    toolExecutionId: string;
+    sessionId: string;
+    toolName: string | null;
+    action: string | null;
+    startedAt: number;
+  }>;
   activeProviderSessionIds?: string[];
   activeSessionIds?: string[];
 };
@@ -94,7 +102,9 @@ export const requiresLocalSdkAuthorization = (pathname: string): boolean =>
 
 const readLocalSdkAuthorizationToken = (): string | null => {
   try {
-    const raw = fs.readFileSync(path.join(PathManager.getUserDataPath(), 'ipc', 'sdk-token.json'), 'utf8');
+    const ipcDir =
+      process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(PathManager.getUserDataPath(), 'ipc');
+    const raw = fs.readFileSync(path.join(ipcDir, 'sdk-token.json'), 'utf8');
     const parsed = JSON.parse(raw) as { token?: string };
     const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
     return token || null;
@@ -152,11 +162,12 @@ export type SupervisorOptions = {
       appName?: string;
       windowId?: string;
       windowTitle?: string;
+      forceRestart?: boolean;
     }): Promise<void>;
     close(): Promise<void>;
     suspend?(): Promise<void>;
     resume?(): Promise<void>;
-    getStatus(): { fingerprint: string; pid?: number; alive: boolean } | null;
+    getStatus(): { fingerprint: string; pid?: number; alive: boolean; ready?: boolean } | null;
   };
 };
 
@@ -189,13 +200,42 @@ const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
 const ROUTING_HEALTH_TIMEOUT_MS = 2_500;
 const SUPERVISOR_INLINE_HEALTH_TIMEOUT_MS = 2_000;
 const PROXY_REQUEST_TIMEOUT_MS = 30_000;
+const configuredMaxInFlightShortProxyRequests = Number.parseInt(
+  process.env.AGLIT_MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS || '',
+  10
+);
+const MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS =
+  Number.isFinite(configuredMaxInFlightShortProxyRequests) &&
+  configuredMaxInFlightShortProxyRequests > 0
+    ? configuredMaxInFlightShortProxyRequests
+    : 64;
 const PROMOTE_TIMEOUT_MS = 180_000;
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
 const PUBLIC_CANARY_VERIFY_TIMEOUT_MS = 120_000;
 const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
 const GENERATION_SWAP_GRACE_MS = 15_000;
-const UNREADABLE_DRAIN_STATUS_TTL_MS = 30 * 60_000;
+const configuredOrphanToolOnlyDrainMaxMs = Number.parseInt(
+  process.env.AGLIT_ORPHAN_TOOL_ONLY_DRAIN_MAX_MS || '',
+  10
+);
+// A task or provider remains protected without a time cap. A detached direct-tool invocation,
+// however, must not retain an entire obsolete Electron generation forever after its caller is
+// gone. Twenty minutes is deliberately longer than ordinary browser/desktop calls and deploy
+// health checks while still bounding the overlap footprint.
+const ORPHAN_TOOL_ONLY_DRAIN_MAX_MS =
+  Number.isFinite(configuredOrphanToolOnlyDrainMaxMs) &&
+  configuredOrphanToolOnlyDrainMaxMs > 0
+    ? configuredOrphanToolOnlyDrainMaxMs
+    : 20 * 60_000;
+const configuredUnreadableDrainMaxMs = Number.parseInt(
+  process.env.AGLIT_UNREADABLE_GENERATION_DRAIN_MAX_MS || '',
+  10
+);
+const UNREADABLE_GENERATION_DRAIN_MAX_MS =
+  Number.isFinite(configuredUnreadableDrainMaxMs) && configuredUnreadableDrainMaxMs > 0
+    ? configuredUnreadableDrainMaxMs
+    : 30 * 60_000;
 const STALE_STARTING_GENERATION_REAP_MS = 2 * 60_000;
 const ORPHAN_GENERATION_PROFILE_MIN_AGE_MS = 30 * 60_000;
 const ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT = 64;
@@ -238,8 +278,12 @@ export const isLongLivedRemoteProxyRequest = (requestUrl: string): boolean => {
 const TERMINAL_GENERATION_RETENTION = 0;
 const CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS = 10_000;
 const CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS = 2_500;
-const CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_RESTART_THRESHOLD = 3;
-const CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_WINDOW_MS = 30_000;
+// cloudflared reconnects its own edge sessions. Replacing a live connector after three short
+// alias-probe misses causes stream churn whenever the VM is CPU pressured. Require a sustained
+// 90-second failure before treating a still-live connector as wedged; a dead process is still
+// replaced immediately.
+const CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_RESTART_THRESHOLD = 9;
+const CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_WINDOW_MS = 2 * 60_000;
 const CLOUDFLARE_TUNNEL_STARTUP_VERIFY_TIMEOUT_MS = 45_000;
 const CLOUDFLARE_TUNNEL_STARTUP_VERIFY_INTERVAL_MS = 1_000;
 const RSA_KEY_SIZE = 4096;
@@ -317,6 +361,30 @@ const listListeningPidsForPort = (port: number): number[] => {
     .split(/\r?\n/)
     .map(line => Number.parseInt(line.trim(), 10))
     .filter(pid => Number.isFinite(pid) && pid > 0);
+};
+
+export const selectAvailableRuntimeGenerationPortPair = (options: {
+  baseMainPort: number;
+  baseRemotePort: number;
+  usedPorts: ReadonlySet<number>;
+  isPortOccupied: (port: number) => boolean;
+  maxPairs?: number;
+}): { mainPort: number; remotePort: number } => {
+  const maxPairs = options.maxPairs ?? 40;
+  for (let offset = 0; offset < maxPairs; offset += 1) {
+    const mainPort = options.baseMainPort + offset * GENERATION_PORT_STRIDE;
+    const remotePort = options.baseRemotePort + offset * GENERATION_PORT_STRIDE;
+    if (
+      options.usedPorts.has(mainPort) ||
+      options.usedPorts.has(remotePort) ||
+      options.isPortOccupied(mainPort) ||
+      options.isPortOccupied(remotePort)
+    ) {
+      continue;
+    }
+    return { mainPort, remotePort };
+  }
+  throw new Error('No free supervised generation port pair available');
 };
 
 const isAglitRuntimeSupervisorCommand = (command: string): boolean => {
@@ -1366,6 +1434,8 @@ export class RuntimeGenerationSupervisor {
   private managedGenerationPriorityTimer: NodeJS.Timeout | null = null;
   private activeRecoveryPromise: Promise<void> | null = null;
   private readonly generationHealthChecks = new Map<string, Promise<RuntimeHealth>>();
+  private readonly unreadableDrainSince = new Map<string, number>();
+  private activeShortProxyRequests = 0;
   private activeRestartAttempts: number[] = [];
   private readonly activeHealthFailures = new Map<
     string,
@@ -1407,14 +1477,59 @@ export class RuntimeGenerationSupervisor {
     });
   }
 
-  private resolveStorageManagerSafe(): FileStorageManager {
-    try {
-      return container.resolve(FileStorageManager);
-    } catch {
-      // In unit tests or early contexts without container registration, fall back to a fresh instance.
-      // This keeps load/persist tolerant while still exercising the unified path when available.
-      return new FileStorageManager();
+  /**
+   * Keep persistent-publisher input on localhost and let the active generation own
+   * platform input dispatch. This avoids loading the full desktop/tool graph into
+   * the stable supervisor while preserving the same chat-scoped input route.
+   */
+  async dispatchPersistentPublisherInput(
+    request: {
+      agentId: string;
+      sessionId: string;
+    },
+    packet: Record<string, unknown>
+  ): Promise<void> {
+    const generation = this.getActiveGeneration();
+    if (!generation || generation.status === 'stopped' || generation.status === 'failed') {
+      throw new Error('No active runtime generation is available for desktop input');
     }
+    const body = Buffer.from(JSON.stringify({ ...packet, agentId: request.agentId }), 'utf8');
+    const route = `/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/webrtc/input`;
+    await new Promise<void>((resolve, reject) => {
+      const upstream = http.request(
+        {
+          host: '127.0.0.1',
+          port: generation.remotePort,
+          method: 'POST',
+          path: route,
+          headers: {
+            host: `127.0.0.1:${generation.remotePort}`,
+            'content-type': 'application/json',
+            'content-length': body.length,
+          },
+        },
+        response => {
+          response.resume();
+          response.on('end', () => {
+            const status = response.statusCode ?? 500;
+            if (status >= 200 && status < 300) {
+              resolve();
+              return;
+            }
+            reject(new Error(`Desktop input dispatch returned HTTP ${status}`));
+          });
+        }
+      );
+      upstream.setTimeout(5_000, () => {
+        upstream.destroy(new Error('Desktop input dispatch timed out'));
+      });
+      upstream.on('error', reject);
+      upstream.end(body);
+    });
+  }
+
+  private resolveStorageManagerSafe(): FileStorageManager {
+    return new FileStorageManager();
   }
 
   async start(): Promise<void> {
@@ -1441,8 +1556,10 @@ export class RuntimeGenerationSupervisor {
     // We only write the default here to help legacy children that read from storage.
     if (readBoolEnv('AGLIT_MANAGED_DEVICE') || !!process.env.AGLIT_MANAGED_DEVICE_ID) {
       try {
-        const settings = container.resolve(SystemSettingsService);
-        const current = await settings.getSetting<boolean>('requireAnywhereAccessTwoFactor');
+        const settings =
+          (await this.storageManager.get<Record<string, unknown>>('system-settings', 'settings')) ||
+          {};
+        const current = settings.requireAnywhereAccessTwoFactor;
         // Sync per-device managed config from the registry-provided launch env. When the
         // env is present it is the source of truth, and must override stale local UI state.
         const perDevice = process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR;
@@ -1455,7 +1572,10 @@ export class RuntimeGenerationSupervisor {
         const desiredValue = registryValue ?? false;
         if (registryValue !== null || current === undefined || current === null) {
           if (current !== desiredValue) {
-            await settings.updateSettings({ requireAnywhereAccessTwoFactor: desiredValue });
+            await this.storageManager.put('system-settings', 'settings', {
+              ...settings,
+              requireAnywhereAccessTwoFactor: desiredValue,
+            });
             console.log(
               `[DeploySupervisor] Synced requireAnywhereAccessTwoFactor=${desiredValue} from managed device config.`
             );
@@ -1989,14 +2109,12 @@ export class RuntimeGenerationSupervisor {
       used.add(generation.mainPort);
       used.add(generation.remotePort);
     }
-    for (let offset = 0; offset < 40; offset += 1) {
-      const mainPort = baseMainPort + offset * GENERATION_PORT_STRIDE;
-      const remotePort = baseRemotePort + offset * GENERATION_PORT_STRIDE;
-      if (!used.has(mainPort) && !used.has(remotePort)) {
-        return { mainPort, remotePort };
-      }
-    }
-    throw new Error('No free supervised generation port pair available');
+    return selectAvailableRuntimeGenerationPortPair({
+      baseMainPort,
+      baseRemotePort,
+      usedPorts: used,
+      isPortOccupied: port => listListeningPidsForPort(port).length > 0,
+    });
   }
 
   private async spawnGeneration(options: {
@@ -2005,28 +2123,35 @@ export class RuntimeGenerationSupervisor {
     mainPort?: number;
     remotePort?: number;
   }): Promise<RuntimeGeneration> {
-    const ports =
+    const requestedPorts =
       options.mainPort && options.remotePort
         ? { mainPort: options.mainPort, remotePort: options.remotePort }
-        : this.nextPortPair();
+        : null;
+    const requestedPortsOccupied = Boolean(
+      requestedPorts &&
+        (listListeningPidsForPort(requestedPorts.mainPort).length > 0 ||
+          listListeningPidsForPort(requestedPorts.remotePort).length > 0)
+    );
+    const ports = requestedPorts && !requestedPortsOccupied ? requestedPorts : this.nextPortPair();
+    if (requestedPorts && requestedPortsOccupied) {
+      console.warn(
+        `[DeploySupervisor] Requested generation ports ${requestedPorts.mainPort}/${requestedPorts.remotePort} are owned outside supervisor state; using ${ports.mainPort}/${ports.remotePort}`
+      );
+    }
     const id = options.id || `gen-${Date.now().toString(36)}`;
     const appPath = options.appPath || this.appPath;
     assertLaunchableAppPath(appPath);
     const executablePath = resolveAppExecutable(appPath);
     const runtimeRoot = resolveRuntimeRootForAppPath(appPath);
     const args = process.argv.filter(
-      arg => arg !== '--aglit-runtime-supervisor' && arg !== '--aglit-managed-start-hidden'
+      arg =>
+        arg !== '--aglit-runtime-supervisor' && !arg.startsWith('--js-flags=--max-old-space-size=')
     );
-    const shouldStartHidden =
-      readBoolEnv('AGLIT_MANAGED_DEVICE') ||
-      readBoolEnv('AGLIT_MANAGED_START_HIDDEN') ||
-      process.argv.includes('--aglit-managed-start-hidden');
-    if (shouldStartHidden) {
-      args.push('--aglit-managed-start-hidden');
-    }
-    if (!args.includes('--aglit-supervised-generation')) {
-      args.push('--aglit-supervised-generation');
-    }
+    // Packaged Electron defaults to roughly 2 GB of V8 old space even with no explicit flag.
+    // Keep candidate parity with the currently stable managed generation until the heavy
+    // application bootstrap is split from the stream host.
+    args.push('--js-flags=--max-old-space-size=4096');
+    const managedRuntime = isManagedRuntimeSupervisor();
     const managedDeviceId = getManagedRemoteAccessDeviceId();
     const managedDeviceName = getManagedRemoteAccessDeviceName();
     const niceValue = getManagedGenerationNiceValue();
@@ -2054,10 +2179,9 @@ export class RuntimeGenerationSupervisor {
       env: {
         ...process.env,
         AGLIT_SUPERVISED_GENERATION: '1',
-        ...(shouldStartHidden
+        ...(managedRuntime
           ? {
               AGLIT_MANAGED_DEVICE: process.env.AGLIT_MANAGED_DEVICE || '1',
-              AGLIT_MANAGED_START_HIDDEN: process.env.AGLIT_MANAGED_START_HIDDEN || '1',
               ...(managedDeviceId
                 ? {
                     AGLIT_REMOTE_ACCESS_DEVICE_ID: managedDeviceId,
@@ -2072,17 +2196,9 @@ export class RuntimeGenerationSupervisor {
                 : {}),
             }
           : {}),
-        ...(process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1'
-          ? { AGLIT_DISABLE_TASK_SCHEDULER: '1' }
-          : {}),
-        AGLIT_DISABLE_SLACK_SOCKET_MODE: '1',
-        AGLIT_DISABLE_EVALUATION_PUBLISHER: '1',
-        AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT:
-          process.env.AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT || '0',
         ...managedWebRtcFanoutEnv,
         AGLIT_DEPLOY_GENERATION_ID: id,
         AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
-        AGLIT_RUNTIME_SUPERVISOR: '0',
         AGLIT_MANAGED_APP_PATH: appPath,
         AGLIT_RUNTIME_ROOT: runtimeRoot,
         AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
@@ -2415,6 +2531,50 @@ export class RuntimeGenerationSupervisor {
     }
     if (this.activeRecoveryPromise) {
       return this.activeRecoveryPromise;
+    }
+
+    // A timed-out localhost health probe is not evidence that a live Electron process is safe
+    // to replace. In particular, model/provider calls deliberately outlive deploy rotations.
+    // Starting another full generation while one of those calls is active multiplies memory and
+    // CPU pressure, which can make the replacement miss the same probes and create a recovery
+    // loop. Preserve live work (and unknown work) here; an actual child exit still takes the
+    // unconditional recovery path below.
+    if (isPidAlive(failedGeneration.pid)) {
+      const protectedGenerations = Object.values(this.state.generations).filter(
+        generation =>
+          (generation.id === failedGeneration.id || generation.status === 'draining') &&
+          isPidAlive(generation.pid)
+      );
+      const drainStatuses = await Promise.all(
+        protectedGenerations.map(async generation => ({
+          generation,
+          status: await this.getDrainStatus(generation, ROUTING_HEALTH_TIMEOUT_MS).catch(
+            () => null
+          ),
+        }))
+      );
+      const unreadable = drainStatuses.find(item => !item.status);
+      const activeWorkCount = drainStatuses.reduce(
+        (total, item) =>
+          total +
+          (item.status
+            ? (item.status.activeWorkCount ??
+              (item.status.activeProviderInvocations || 0) +
+                (item.status.activeTaskRuns || 0) +
+                (item.status.activeToolExecutions || 0))
+            : 0),
+        0
+      );
+      if (unreadable || activeWorkCount > 0) {
+        this.activeHealthFailures.delete(failedGeneration.id);
+        console.warn(
+          `[DeploySupervisor] Preserving live generation ${failedGeneration.id} after health uncertainty; ` +
+            (unreadable
+              ? `work state is unreadable for ${unreadable.generation.id}`
+              : `${activeWorkCount} provider/task/tool operation(s) are still active`)
+        );
+        return;
+      }
     }
 
     const existingStartingGeneration = Object.values(this.state.generations).find(
@@ -2980,10 +3140,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     );
   }
 
-  private recordLiveDesktopCaptureProbe(
-    generation: RuntimeGeneration,
-    ready: boolean
-  ): boolean {
+  private recordLiveDesktopCaptureProbe(generation: RuntimeGeneration, ready: boolean): boolean {
     if (ready) {
       const readinessChanged = generation.desktopCaptureReady !== true;
       const failureCountChanged = Boolean(generation.desktopCaptureProbeFailureCount);
@@ -3023,6 +3180,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     await this.verifyDesktopCaptureReadyBeforePromotion(id, previousId);
     await this.promoteGeneration(id);
     try {
+      // Promotion is only complete after the canonical runtime proves that a newly spawned
+      // helper can capture a real frame. A helper warmed before the bundle swap can otherwise
+      // leave the generation marked ready even though its next capture fails TCC.
+      await this.verifyDesktopCaptureReadyAfterPromotion(id);
       await this.verifyActiveGenerationRouting(id, ROUTED_VERIFY_TIMEOUT_MS);
       return {
         requestedGenerationId: id,
@@ -3071,6 +3232,35 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
   }
 
+  private async verifyDesktopCaptureReadyAfterPromotion(id: string): Promise<void> {
+    if (process.platform !== 'darwin') {
+      return;
+    }
+    const generation = this.state.generations[id];
+    if (!generation) {
+      throw new Error(`Generation not found: ${id}`);
+    }
+    const publisherStatus = this.options.persistentPublisherLifecycle?.getStatus();
+    if (publisherStatus?.alive === true) {
+      // The stable supervisor owns ScreenCaptureKit and WebRTC publication. Runtime
+      // generations only serve APIs/UI, so restarting a generation-local helper here
+      // competes with the live publisher and can make a healthy zero-downtime deploy fail.
+      this.markDesktopCaptureReady(id);
+      return;
+    }
+    this.clearDesktopCaptureReady(generation, 'requiring a fresh canonical helper after promotion');
+    const timeoutMs = readPositiveIntEnv(
+      DESKTOP_CAPTURE_READY_GATE_TIMEOUT_ENV,
+      DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS
+    );
+    if (!(await this.probeGenerationDesktopCaptureReady(generation, timeoutMs, true))) {
+      throw new Error(
+        `Generation ${id} could not capture a desktop frame with a fresh helper after promotion`
+      );
+    }
+    this.markDesktopCaptureReady(id);
+  }
+
   private async verifyDesktopCaptureReadyBeforePromotion(
     id: string,
     previousId: string | null
@@ -3082,6 +3272,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const generation = this.state.generations[id];
     if (!generation) {
       throw new Error(`Generation not found: ${id}`);
+    }
+
+    const publisherStatus = this.options.persistentPublisherLifecycle?.getStatus();
+    if (publisherStatus?.alive === true) {
+      // Capture no longer belongs to the replaceable generation. Preserve the
+      // supervisor-owned publisher across the API/UI rotation and gate the candidate
+      // on its own health/public canary checks instead.
+      this.markDesktopCaptureReady(id);
+      return;
     }
 
     const timeoutMs = readPositiveIntEnv(
@@ -3114,15 +3313,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async probeGenerationDesktopCaptureReady(
     generation: RuntimeGeneration,
-    timeoutMs: number
+    timeoutMs: number,
+    freshHelper = false
   ): Promise<boolean> {
     if (timeoutMs <= 0) {
       return false;
     }
-    const probeUrl = `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/desktop-capture-ready?timeoutMs=${Math.max(
-      1,
-      Math.floor(timeoutMs)
-    )}`;
+    const probeUrl =
+      `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/desktop-capture-ready?timeoutMs=${Math.max(
+        1,
+        Math.floor(timeoutMs)
+      )}` + (freshHelper ? '&fresh=1' : '');
     const result = await fetchJsonResult<{
       success?: unknown;
       status?: unknown;
@@ -3389,10 +3590,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       } as any);
       candidateTunnelProcess = tunnelProcess;
       tunnelProcess.on('exit', () => {
-        if (this.tunnelProcess === tunnelProcess) {
+        const wasActiveTunnel = this.tunnelProcess === tunnelProcess;
+        if (wasActiveTunnel) {
           this.tunnelProcess = null;
         }
-        if (!this.isClosing) {
+        // Replacing a verified connector intentionally terminates the previous child. Its exit
+        // must not schedule another replacement after the candidate has already become active;
+        // doing so creates a permanent spawn/verify/kill loop that saturates the runtime and
+        // makes otherwise healthy controller requests time out.
+        if (!this.isClosing && wasActiveTunnel) {
           setTimeout(() => {
             void this.ensureCloudflareTunnel('connector exited');
           }, 1000).unref?.();
@@ -3730,6 +3936,57 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return null;
   }
 
+  private async selectSdkGeneration(): Promise<RuntimeGeneration | null> {
+    const active = this.getActiveGeneration();
+    if (!active || !this.isGenerationRoutable(active)) {
+      this.maybeRecoverMissingActiveGeneration('local SDK request routing');
+      return null;
+    }
+
+    const cachedHealth = active.lastHealth;
+    const health =
+      cachedHealth && now() - cachedHealth.checkedAt <= SUPERVISOR_HEALTH_REFRESH_MS
+        ? cachedHealth
+        : await this.checkGenerationHealth(active, {
+            includePublicAlias: false,
+            timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
+            recoveryMode: 'none',
+          }).catch(() => null);
+    if (health?.mainOk === true) {
+      return active;
+    }
+
+    // A localhost health deadline can be missed while the VM is signing/copying a candidate or
+    // while a provider/tool is consuming the event loop. The active process is still the only
+    // authoritative owner of those in-flight calls. Keep routing new SDK requests to it and let
+    // the upstream request timeout communicate a real handler failure; returning
+    // `runtime_unavailable` here turns transient pressure into a false controller outage.
+    if (active.status === 'ready' && this.isGenerationRoutable(active)) {
+      this.refreshActiveGenerationHealthInBackground(active);
+      console.warn(
+        `[DeploySupervisor] Routing SDK request to live active generation ${active.id} during transient main-health uncertainty: ${health?.error || 'main health probe failed'}`
+      );
+      return active;
+    }
+
+    // The supervisor still owns the untouched request body here. Start exactly one replacement,
+    // wait for its atomic promotion, and dispatch the request once to the new main server.
+    await this.recoverActiveGeneration(
+      active,
+      `main tool server unavailable: ${health?.error || 'main health failed'}`
+    );
+    const recovered = this.getActiveGeneration();
+    if (!recovered || !this.isGenerationRoutable(recovered)) {
+      return null;
+    }
+    const recoveredHealth = await this.checkGenerationHealth(recovered, {
+      includePublicAlias: false,
+      timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
+      recoveryMode: 'none',
+    }).catch(() => null);
+    return recoveredHealth?.mainOk === true ? recovered : null;
+  }
+
   private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
     const requestUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     if (requiresLocalSdkAuthorization(requestUrl.pathname)) {
@@ -3737,12 +3994,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // identifiers are request context, not permission to pin localhost tooling to a draining
       // generation-specific port. Existing proxied requests may finish during the short drain
       // overlap; every new request goes directly to the current active runtime.
-      const active = this.getActiveGeneration();
-      if (active && this.isGenerationRoutable(active)) {
-        return active;
-      }
-      this.maybeRecoverMissingActiveGeneration('local SDK request routing');
-      return null;
+      return this.selectSdkGeneration();
     }
 
     for (const key of resolveRoutingPinKeys(req)) {
@@ -3767,7 +4019,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const routeIds = extractRuntimeRouteIds(req);
     if (routeIds.length > 0) {
       const drainingGenerations = Object.values(this.state.generations)
-        .filter(generation => generation.status === 'draining' && this.isGenerationRoutable(generation))
+        .filter(
+          generation => generation.status === 'draining' && this.isGenerationRoutable(generation)
+        )
         .sort((a, b) => (b.drainingSince ?? 0) - (a.drainingSince ?? 0));
       for (const generation of drainingGenerations) {
         const drainStatus = await this.getDrainStatus(generation, ROUTING_HEALTH_TIMEOUT_MS).catch(
@@ -3942,6 +4196,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         ...(typeof body.windowTitle === 'string' && body.windowTitle.trim()
           ? { windowTitle: body.windowTitle.trim() }
           : {}),
+        ...(body.forceRestart === true ? { forceRestart: true } : {}),
       };
       await this.options.persistentPublisherLifecycle.orchestrate(orchestration);
       jsonResponse(res, 202, {
@@ -3987,8 +4242,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         );
         const useCanonicalReplacement =
           requiresCanonicalMacApp ||
-          (!preserveCanonicalApp &&
-            shouldInstallManagedAppViaCanonicalPath(appPath, this.appPath));
+          (!preserveCanonicalApp && shouldInstallManagedAppViaCanonicalPath(appPath, this.appPath));
         preparedApp = useCanonicalReplacement
           ? await this.prepareCanonicalAppReplacement(appPath, generationId)
           : await this.prepareGenerationAppPath(appPath, generationId, {
@@ -4218,6 +4472,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       let generationHealth = active?.lastHealth ?? null;
       if (
         active &&
+        !isPublicAliasProbe &&
         (!generationHealth || now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS)
       ) {
         try {
@@ -4239,8 +4494,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           publicAliasUrl: getPublicAliasHealthUrl() ?? generationHealth.publicAliasUrl,
           checkedAt: now(),
         };
-        active.lastHealth = generationHealth;
-        this.persistState();
       }
       const desktopCaptureReady = active?.desktopCaptureReady === true;
       if (generationHealth) {
@@ -4253,9 +4506,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // is ready, while capture cannot become ready until that probe creates a session.
       // Keep capture readiness in the payload for deploy/promotion and stream-routing
       // decisions, but report origin availability from the runtime health itself.
-      const healthy = isRemoteAccessHealthAvailable(generationHealth);
-      jsonResponse(res, healthy ? 200 : 503, {
-        status: healthy ? 'ok' : 'unavailable',
+      const runtimeHealthy = isRemoteAccessHealthAvailable(generationHealth);
+      // This is the stable controller/origin health endpoint, not a strict candidate probe.
+      // A live active generation can briefly miss localhost health deadlines while a bundle is
+      // copied, signed, indexed, or while provider work is consuming the VM. Request routing
+      // already keeps that ready generation selected and recovery is threshold-gated, so
+      // returning 503 here would falsely advertise a controller outage and make Cloudflare/UI
+      // clients tear down otherwise recoverable connections. Strict generation validation uses
+      // the generation-specific canary/control routes instead.
+      const activeRuntimeAvailable = Boolean(active && this.isGenerationRoutable(active));
+      jsonResponse(res, activeRuntimeAvailable ? 200 : 503, {
+        status: runtimeHealthy ? 'ok' : activeRuntimeAvailable ? 'degraded' : 'unavailable',
         server: 'deploy-supervisor',
         activeGenerationId: active?.id ?? null,
         generationHealth,
@@ -4294,6 +4555,31 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     generation: RuntimeGeneration
   ): void {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    const isLongLivedRequest = isLongLivedRemoteProxyRequest(req.url || '');
+    const isShortRemoteRequest = !requiresLocalSdkAuthorization(url.pathname) && !isLongLivedRequest;
+    if (
+      isShortRemoteRequest &&
+      this.activeShortProxyRequests >= MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS
+    ) {
+      res.setHeader('Retry-After', '2');
+      jsonResponse(res, 503, {
+        error: 'runtime_busy',
+        message: 'The runtime is draining an existing request backlog. Retry with backoff.',
+      });
+      return;
+    }
+    let releaseAdmission = () => {};
+    if (isShortRemoteRequest) {
+      this.activeShortProxyRequests += 1;
+      let released = false;
+      releaseAdmission = () => {
+        if (released) return;
+        released = true;
+        this.activeShortProxyRequests = Math.max(0, this.activeShortProxyRequests - 1);
+      };
+      res.once('finish', releaseAdmission);
+      res.once('close', releaseAdmission);
+    }
     const targetPort = requiresLocalSdkAuthorization(url.pathname)
       ? generation.mainPort
       : generation.remotePort;
@@ -4327,7 +4613,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     // task launches appear to fail and causes callers to retry them.
     if (
       !requiresLocalSdkAuthorization(url.pathname) &&
-      !isLongLivedRemoteProxyRequest(req.url || '')
+      !isLongLivedRequest
     ) {
       upstream.setTimeout(PROXY_REQUEST_TIMEOUT_MS, () => {
         proxyTimedOut = true;
@@ -4335,6 +4621,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       });
     }
     upstream.on('error', error => {
+      releaseAdmission();
       if (!clientClosed && this.state.activeGenerationId === generation.id) {
         const message = proxyTimedOut
           ? `generation proxy timed out after ${PROXY_REQUEST_TIMEOUT_MS}ms`
@@ -4355,6 +4642,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     });
     res.on('close', () => {
       clientClosed = true;
+      releaseAdmission();
       if (!res.writableEnded) {
         upstream.destroy();
       }
@@ -4425,18 +4713,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const currentTime = now();
     if (
       lastOrphanGenerationProfileReapAt > 0 &&
-      currentTime - lastOrphanGenerationProfileReapAt <
-        ORPHAN_GENERATION_PROFILE_REAP_INTERVAL_MS
+      currentTime - lastOrphanGenerationProfileReapAt < ORPHAN_GENERATION_PROFILE_REAP_INTERVAL_MS
     ) {
       return 0;
     }
     lastOrphanGenerationProfileReapAt = currentTime;
 
-    const profileRoot = path.join(
-      PathManager.getUserDataPath(),
-      'deploy',
-      'electron-profiles'
-    );
+    const profileRoot = path.join(PathManager.getUserDataPath(), 'deploy', 'electron-profiles');
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(profileRoot, { withFileTypes: true });
@@ -4577,28 +4860,73 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (!force && !alreadyTerminal && !graceElapsed) {
         continue;
       }
-      if (!force && isDraining && !alreadyTerminal) {
+      if (isDraining && !alreadyTerminal) {
         const drainStatus = await this.getDrainStatus(generation).catch(() => null);
-        if ((drainStatus?.activeProviderInvocations ?? 0) > 0) {
+        const activeWorkCount = drainStatus
+          ? (drainStatus.activeWorkCount ??
+            (drainStatus.activeProviderInvocations || 0) +
+              (drainStatus.activeTaskRuns || 0) +
+              (drainStatus.activeToolExecutions || 0))
+          : null;
+        const activeProviderInvocations = drainStatus?.activeProviderInvocations ?? 0;
+        const activeTaskRuns = drainStatus?.activeTaskRuns ?? 0;
+        const activeToolExecutions = drainStatus?.activeToolExecutions ?? 0;
+        const toolOnlyWork =
+          activeToolExecutions > 0 &&
+          activeProviderInvocations === 0 &&
+          activeTaskRuns === 0 &&
+          activeWorkCount === activeToolExecutions;
+        const oldestToolStartedAt = drainStatus?.activeToolExecutionDetails
+          ?.map(detail => detail.startedAt)
+          .filter(startedAt => Number.isFinite(startedAt) && startedAt > 0)
+          .sort((a, b) => a - b)[0];
+        // Old generations cannot report per-tool timestamps. Falling back to drainingSince also
+        // ensures the migration itself can clean up a legacy ghost instead of preserving it.
+        const toolOnlyAgeMs = now() - (oldestToolStartedAt ?? retiredAt);
+        const staleToolOnlyWork =
+          toolOnlyWork && toolOnlyAgeMs >= ORPHAN_TOOL_ONLY_DRAIN_MAX_MS;
+        if (activeWorkCount !== null && activeWorkCount > 0 && !staleToolOnlyWork) {
+          this.unreadableDrainSince.delete(generation.id);
           shouldRetryDrain = true;
           console.log(
             `[DeploySupervisor] Preserving draining generation ${generation.id}; ` +
-              `${drainStatus?.activeProviderInvocations} provider invocation(s) are still active.`
+              `${activeWorkCount} provider/task/tool operation(s) are still active.`
           );
           continue;
         }
-        if (!drainStatus && now() - retiredAt < UNREADABLE_DRAIN_STATUS_TTL_MS) {
-          shouldRetryDrain = true;
-          console.warn(
-            `[DeploySupervisor] Drain status is unreadable for ${generation.id}; ` +
-              'preserving the generation because unknown provider state is not idle.'
+        if (staleToolOnlyWork) {
+          console.error(
+            `[DeploySupervisor] Retiring draining generation ${generation.id}; ` +
+              `${activeToolExecutions} detached tool execution(s) remained without provider or task ownership ` +
+              `for ${Math.round(toolOnlyAgeMs / 1000)}s. Details: ${JSON.stringify(
+                drainStatus?.activeToolExecutionDetails ?? []
+              )}`
           );
-          continue;
+        }
+        if (!drainStatus) {
+          const unreadableSince = this.unreadableDrainSince.get(generation.id) ?? now();
+          this.unreadableDrainSince.set(generation.id, unreadableSince);
+          const unreadableForMs = now() - unreadableSince;
+          if (unreadableForMs < UNREADABLE_GENERATION_DRAIN_MAX_MS) {
+            shouldRetryDrain = true;
+            console.warn(
+              `[DeploySupervisor] Drain status is unreadable for ${generation.id}; ` +
+                `preserving it for ${(UNREADABLE_GENERATION_DRAIN_MAX_MS - unreadableForMs) / 1000}s more.`
+            );
+            continue;
+          }
+          console.error(
+            `[DeploySupervisor] Retiring unresponsive draining generation ${generation.id} after ` +
+              `${Math.round(unreadableForMs / 1000)}s without a readable work status.`
+          );
+        } else {
+          this.unreadableDrainSince.delete(generation.id);
         }
       }
       await terminateCloudflaredDescendants(child?.pid || generation.pid);
       await terminateProcessTree(child?.pid || generation.pid);
       this.children.delete(generation.id);
+      this.unreadableDrainSince.delete(generation.id);
       generation.status = 'stopped';
       generation.stoppedAt = now();
       generation.requiresReplacementWebRtcPeer = false;

@@ -76,6 +76,35 @@ test('falls back to the active generation credential after supervisor authorizat
   }
 });
 
+test('reloads the stable supervisor credential after token rotation', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-rotation-'));
+  const configPath = path.join(tempDir, 'sdk-ipc.json');
+  const stableTokenPath = path.join(tempDir, 'sdk-token.json');
+  fs.writeFileSync(configPath, JSON.stringify({ token: 'generation-token' }));
+  fs.writeFileSync(stableTokenPath, JSON.stringify({ token: 'stable-token-before' }));
+
+  const previousBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+  process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49118';
+  const seenTokens: string[] = [];
+  const fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const token = new Headers(init?.headers).get('x-aglit-sdk-authorization') ?? '';
+    seenTokens.push(token);
+    return new Response('{"status":"ok"}', { status: 200 });
+  };
+
+  try {
+    await callLocalSdkHttp({ method: 'GET', path: '/user/tools' }, { configPath, fetch });
+    fs.writeFileSync(stableTokenPath, JSON.stringify({ token: 'stable-token-after' }));
+    await callLocalSdkHttp({ method: 'GET', path: '/system/settings' }, { configPath, fetch });
+
+    assert.deepEqual(seenTokens, ['stable-token-before', 'stable-token-after']);
+  } finally {
+    if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+    else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 test('does not replay a timed-out mutating request against fallback ports', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-timeout-'));
   const configPath = path.join(tempDir, 'sdk-ipc.json');

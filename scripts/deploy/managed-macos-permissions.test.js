@@ -36,6 +36,22 @@ test('permissions-only bootstrap seeds TCC before any VM sizing or restart work'
   );
 });
 
+test('managed VM bootstrap removes only dev Electron processes that collide with managed ports', () => {
+  assert.match(bootstrapScript, /def stop_stale_dev_runtime_port_collisions\(vm_name\):/);
+  assert.match(bootstrapScript, /Aglit AI \(Dev\)\.app\/Contents\/MacOS\/Electron/);
+  assert.match(bootstrapScript, /port >= 49117 && port <= 49398/);
+  assert.match(
+    bootstrapScript,
+    /ensure_vm_running\(vm_name\)\s+stop_stale_dev_runtime_port_collisions\(vm_name\)\s+sync_vm_guest_time\(vm_name\)/
+  );
+  assert.doesNotMatch(
+    bootstrapScript.match(
+      /def stop_stale_dev_runtime_port_collisions[\s\S]*?(?=\ndef assert_guest_display_capture_ready)/
+    )?.[0] ?? '',
+    /Google Chrome|pkill/
+  );
+});
+
 test('managed permission setup is canonical, signed, idempotent, and verified', () => {
   const permissionScript = fs.readFileSync(
     path.join(repoRoot, 'scripts/deploy/managed-macos-tcc.py'),

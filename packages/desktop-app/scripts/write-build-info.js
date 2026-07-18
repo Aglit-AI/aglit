@@ -12,7 +12,8 @@ const outputPath = path.join(distDesktopDir, 'build-info.json');
 
 const trackedSupervisorSourceFiles = [
   'api/src/services/deploy/runtime-generation-supervisor.ts',
-  'electron/runtime-supervisor-launch.ts',
+  'electron/runtime-supervisor.ts',
+  'electron-bootstrap.js',
 ];
 
 const publisherSourceRoots = [

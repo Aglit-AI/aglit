@@ -16,6 +16,10 @@ const lowResourceRunner = fs.readFileSync(
   path.join(repoRoot, 'scripts/dev/low-resource-run.js'),
   'utf8'
 );
+const vmResourceGuardian = fs.readFileSync(
+  path.join(repoRoot, 'scripts/dev/vm-resource-guardian.js'),
+  'utf8'
+);
 const windowsInstallScript = fs.readFileSync(
   path.join(repoRoot, 'scripts/deploy/install-managed-windows-app.ps1'),
   'utf8'
@@ -39,7 +43,10 @@ test('fast canary aliases target only the Agle device ID', () => {
   }
 });
 
-test('managed fast deploys protect a serving VM from build CPU starvation', () => {
+test('managed fast deploys use low priority without enabling the SIGSTOP guard by default', () => {
+  assert.match(deployScript, /AGLIT_DEPLOY_GUARD_RESOURCES === '1'/);
+  assert.match(deployScript, /AGLIT_DEPLOY_CPU_GOVERNOR = '0'/);
+  assert.match(deployScript, /AGLIT_DEPLOY_HOST_PRESSURE_GUARD = '0'/);
   assert.match(
     deployScript,
     /AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO\s*=\s*\n\s*process\.env\.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO \|\| '0\.75'/
@@ -57,7 +64,24 @@ test('managed fast deploys protect a serving VM from build CPU starvation', () =
   assert.match(lowResourceRunner, /const loadRatio = os\.loadavg\(\)\[0\] \/ cpuCount/);
   assert.match(
     deployScript,
-    /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 20 \* 60 \* 1000/
+    /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 45 \* 60 \* 1000/
+  );
+  assert.match(
+    deployScript,
+    /AGLIT_VITE_MAX_PARALLEL_FILE_OPS\s*=\s*\n\s*process\.env\.AGLIT_VITE_MAX_PARALLEL_FILE_OPS \|\| '4'/
+  );
+  assert.match(
+    deployScript,
+    /AGLIT_DEPLOY_NODE_OLD_SPACE_MB\s*=\s*\n\s*process\.env\.AGLIT_DEPLOY_NODE_OLD_SPACE_MB \|\| '2048'/
+  );
+  assert.match(deployScript, /return `taskpolicy -b sh -c/);
+  assert.doesNotMatch(deployScript, /taskpolicy -b nice -n 10 sh -c/);
+  assert.match(vmResourceGuardian, /AGLIT_VM_GUARDIAN_MANAGED_DEPLOY_NICE \|\| '0'/);
+  assert.match(vmResourceGuardian, /managedDeployPgids\.has\(proc\.pgid\)/);
+  assert.match(deployScript, /!fs\.existsSync\(existingUiIndex\) && !useUnpackedRuntimeOnly/);
+  assert.match(
+    deployScript,
+    /the guest preserves UI assets from its canonical app/
   );
 });
 
@@ -77,6 +101,10 @@ test('runtime-only mac staging uses an APFS clone instead of copying the full se
     /\/bin\/cp -cR \{q\(target_app\)\} \{q\(stage_app_path\)\}[\s\S]*?\/usr\/bin\/ditto \{q\(target_app\)\} \{q\(stage_app_path\)\}/g
   );
   assert.equal(cloneStages?.length, 2);
+  const enabledStagePaths = macDeployScript.match(
+    /use_asar_patch = False\s+if not use_asar_patch:[\s\S]*?sync_host_app_to_guest\(vm_name, stage_dir, http_port\)/g
+  );
+  assert.equal(enabledStagePaths?.length, 2);
 });
 
 test('runtime-only host payload does not require a redundant full app skeleton', () => {
@@ -84,6 +112,9 @@ test('runtime-only host payload does not require a redundant full app skeleton',
     macDeployScript,
     /Host payload cache contains a runtime delta only; the guest will clone its canonical app/
   );
+  assert.match(macDeployScript, /AGLIT_MANAGED_HOST_TRANSFER_TIMEOUT_SECONDS:-300/);
+  assert.match(macDeployScript, /run_host_transfer_ssh\(\)/);
+  assert.doesNotMatch(macDeployScript, /\|\s*\\\n\s*ssh "\$TAILSCALE_HOST"/);
   assert.doesNotMatch(
     macDeployScript,
     /ERROR: Host payload cache is missing the full app skeleton required by an unpacked-runtime delta/
@@ -241,7 +272,7 @@ test('mac delta stages from a complete canonical bundle without stopping the liv
   }
 });
 
-test('successful promotion recovers state and updates the supervisor only when its code changed', () => {
+test('successful promotion recovers state and defers safe supervisor rotation', () => {
   assert.match(macDeployScript, /"promotionResponseRecovered": True/);
   assert.match(macDeployScript, /snapshot\.get\("activeGenerationId"\) == requested_id/);
   const prePromotionSupervisorVersionChecks = macDeployScript.match(
@@ -254,11 +285,21 @@ test('successful promotion recovers state and updates the supervisor only when i
   assert.equal(postPromotionSections?.length, 2);
   for (const section of postPromotionSections) {
     assert.match(section, /preflight_managed_supervisor_handoff\(/);
-    assert.match(section, /if handoff\.get\('updateRequired'\):[\s\S]*restart_supervisor\(/);
+    assert.match(
+      section,
+      /if handoff\.get\('updateRequired'\):[\s\S]*supervisor update is installed but deferred until the next natural process [\s\S]*?f'start; stable listener remains/
+    );
+    assert.doesNotMatch(section, /restart_supervisor\(vm_name, supervisor_port\)/);
     assert.match(
       section,
       /else:[\s\S]*supervisor build is unchanged; preserving the current supervisor process/
     );
+  }
+  const bootstrapRecoverySections = macDeployScript.match(
+    /if supervisor_lacks_safe_promotion:[\s\S]*?except Exception as handoff_error:[\s\S]*?safe-promotion supervisor bootstrap failed and was rolled back/g
+  );
+  assert.equal(bootstrapRecoverySections?.length, 2);
+  for (const section of bootstrapRecoverySections) {
     assert.match(
       section,
       /except Exception as handoff_error:[\s\S]*set_managed_supervisor_app_path\(vm_name, previous_supervisor_app\)[\s\S]*reload_managed_supervisor_launch_agent\(vm_name\)[\s\S]*verify_managed_supervisor_handoff/
@@ -391,27 +432,29 @@ test('supervisor handoff preflight is deterministic and defers launch verificati
       /current_build\['supervisorFingerprint'\] == candidate_build\['supervisorFingerprint'\]/
     );
     assert.match(preflight, /perform the one real launch from the canonical path/);
-    assert.ok(
-      preflight.indexOf('raise SystemExit(0)\n\nwith open(main_plist') >= 0,
-      'the staged Electron launch must be unreachable after deterministic fingerprint preflight'
-    );
+    assert.doesNotMatch(preflight, /managed-supervisor-candidate/);
+    assert.doesNotMatch(preflight, /runtime-supervisor-standby/);
   }
 });
 
-test('managed mac rollout upgrades changed supervisor code before candidate promotion', () => {
+test('managed mac rollout upgrades changed supervisor only to bootstrap safe promotion', () => {
   const fingerprintPreflights = macDeployScript.match(
     /pre_promotion_handoff = preflight_managed_supervisor_handoff\([\s\S]*?supervisor_fingerprint_changed = bool\(pre_promotion_handoff\.get\('updateRequired'\)\)/g
   );
   assert.equal(fingerprintPreflights?.length, 2);
 
   const guardedPromotions = macDeployScript.match(
-    /if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:[\s\S]*?verify_managed_supervisor_handoff\([\s\S]*?if not supervisor_supports_safe_promotion\(vm_name, supervisor_port\):/g
+    /if supervisor_lacks_safe_promotion:[\s\S]*?if not supervisor_fingerprint_changed:[\s\S]*?verify_managed_supervisor_handoff\([\s\S]*?if not supervisor_supports_safe_promotion\(vm_name, supervisor_port\):/g
   );
   assert.equal(guardedPromotions?.length, 2);
+  assert.doesNotMatch(
+    macDeployScript,
+    /if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:/
+  );
   for (const promotion of guardedPromotions) {
     assert.match(promotion, /install_staged_app_for_supervised_promotion/);
     assert.match(promotion, /restore_supervised_canonical_app/);
-    assert.match(promotion, /pre-promotion supervisor update failed and was rolled back/);
+    assert.match(promotion, /safe-promotion supervisor bootstrap failed and was rolled back/);
   }
 });
 
@@ -451,16 +494,22 @@ test('uncertain canonical promotion verifies restarted supervisor before rollbac
   }
 });
 
-test('unchanged supervisor promotes the isolated stage without restarting the stable listener', () => {
+test('safe supervisor promotes the isolated stage without restarting the stable listener', () => {
   const zeroDowntimePromotions = macDeployScript.match(
-    /promotion_app_path = stage_app[\s\S]*?if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:[\s\S]*?promotion_app_path = target_app[\s\S]*?else:[\s\S]*?promoting the isolated stage without restart[\s\S]*?result = promote_supervised_generation\(\s*vm_name,\s*promotion_app_path,/g
+    /promotion_app_path = stage_app[\s\S]*?if supervisor_lacks_safe_promotion:[\s\S]*?promotion_app_path = target_app[\s\S]*?supervised_promote_attempted = True[\s\S]*?result = promote_supervised_generation\(\s*vm_name,\s*promotion_app_path,/g
   );
   assert.equal(zeroDowntimePromotions?.length, 2);
   for (const promotion of zeroDowntimePromotions) {
-    const unchangedBranch = promotion.slice(promotion.lastIndexOf('else:'));
-    assert.doesNotMatch(unchangedBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
-    assert.doesNotMatch(unchangedBranch, /install_staged_app_for_supervised_promotion/);
+    assert.match(promotion, /promotion_app_path = stage_app/);
+    assert.doesNotMatch(
+      promotion,
+      /if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:/
+    );
   }
+  const naturalRestartPolicies = macDeployScript.match(
+    /the newer supervisor binary is picked up only on a later natural process start\./g
+  );
+  assert.equal(naturalRestartPolicies?.length, 2);
 });
 
 test('canonical promotion never restarts an unchanged session-owning supervisor', () => {
@@ -479,8 +528,9 @@ test('canonical promotion never restarts an unchanged session-owning supervisor'
 test('supervisor updates are keyed independently from UI and API build fingerprints', () => {
   assert.match(
     buildInfoScript,
-    /trackedSupervisorSourceFiles = \[[\s\S]*runtime-generation-supervisor\.ts[\s\S]*runtime-supervisor-launch\.ts[\s\S]*\]/
+    /trackedSupervisorSourceFiles = \[[\s\S]*runtime-generation-supervisor\.ts[\s\S]*\]/
   );
+  assert.doesNotMatch(buildInfoScript, /runtime-supervisor-launch\.ts/);
   assert.match(buildInfoScript, /supervisorFingerprint,/);
   const identityReaders = macDeployScript.match(
     /parsed\.get\('supervisorFingerprint'\) or main_bundle\.get\('sha256'\)/g

@@ -241,6 +241,12 @@ function writeHelperAppBundle(appPath, appBinaryPath) {
   <string>1</string>
   <key>LSBackgroundOnly</key>
   <true/>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Aglit AI uses this helper to share the desktop with authenticated remote viewers.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Aglit AI uses this helper to share desktop audio with authenticated remote viewers.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Aglit AI uses audio input only when a user starts a recording or voice workflow.</string>
 </dict>
 </plist>
 `

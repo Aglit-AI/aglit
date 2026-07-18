@@ -101,6 +101,9 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
       this.pid !== undefined
     );
   }
+  isReady() {
+    return this.published;
+  }
   updateRelease() {}
   async orchestrate(request: PersistentDesktopPublisherOrchestration) {
     const reusesPublishedCapture =

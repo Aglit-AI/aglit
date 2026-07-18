@@ -2522,7 +2522,7 @@ try {
       if (-not [string]::IsNullOrWhiteSpace($env:AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL)) {
         $webRtcFanoutCmd += "set `"AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=$env:AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL`" && "
       }
-      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_MANAGED_START_HIDDEN=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --enable-logging --v=1 --aglit-managed-start-hidden 1>`"$stdout`" 2>`"$stderr`""
+      $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}${webRtcFanoutCmd}`"$exe`" --enable-logging --v=1 1>`"$stdout`" 2>`"$stderr`""
       $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
       Add-Content -Path $log -Value ("pid=" + $p.Id)
       Set-AglitManagedProcessPolicy -Process $p -Label 'cmd'

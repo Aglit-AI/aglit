@@ -23,22 +23,14 @@ const restoreEnvValue = (key: string) => {
 const resetPreservationEnv = () => {
   restoreEnvValue('AGLIT_MANAGED_DEVICE');
   restoreEnvValue('AGLIT_SUPERVISED_GENERATION');
-  restoreEnvValue('AGLIT_DEPLOY_GENERATION_ID');
   restoreEnvValue('AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART');
-  restoreEnvValue('AGLIT_PRESERVE_TOOL_RESOURCES_ON_APP_RESTART');
-  restoreEnvValue('AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART');
-  restoreEnvValue('AGLIT_PRESERVE_CODEX_ON_APP_RESTART');
 };
 
 describe('restart resource preservation', () => {
   beforeEach(() => {
     delete process.env.AGLIT_MANAGED_DEVICE;
     delete process.env.AGLIT_SUPERVISED_GENERATION;
-    delete process.env.AGLIT_DEPLOY_GENERATION_ID;
     delete process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART;
-    delete process.env.AGLIT_PRESERVE_TOOL_RESOURCES_ON_APP_RESTART;
-    delete process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART;
-    delete process.env.AGLIT_PRESERVE_CODEX_ON_APP_RESTART;
   });
 
   afterEach(resetPreservationEnv);
@@ -97,17 +89,6 @@ describe('restart resource preservation', () => {
     );
   });
 
-  it('keeps backward provider preservation env names working for restart resources', () => {
-    process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART = '1';
-
-    expect(shouldPreserveRestartResourcesOnAppRestart()).toBe(true);
-    expect(
-      isPreservedRestartResourceProcessCommand(
-        '/Users/admin/Library/Application Support/Aglit AI/chrome-extension/chrome-native-host.js'
-      )
-    ).toBe(true);
-  });
-
   it('keeps bridge resources alive during updates while a provider process is still running', () => {
     const staleCandidates = selectStaleBridgeResourcePids([
       {
@@ -153,7 +134,7 @@ describe('restart resource preservation', () => {
       {
         pid: 204,
         stat: 'S',
-        command: '/Applications/Aglit AI.app/Contents/MacOS/Aglit AI --aglit-managed-start-hidden',
+        command: '/Applications/Aglit AI.app/Contents/MacOS/Aglit AI --aglit-runtime-supervisor',
       },
     ]);
 

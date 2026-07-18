@@ -15,7 +15,7 @@ import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
 import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
-import { getDesktopBuildInfo } from '../api/src/build-info';
+import { getDesktopBuildInfoSummary } from '../api/src/build-info';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
 import {
   dispatchWebRtcInput,
@@ -34,10 +34,6 @@ import {
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
-import {
-  isRuntimeSupervisorStandbyRequested,
-  resolveRuntimeSupervisorLaunchOptions,
-} from './runtime-supervisor-launch';
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
 import {
   setupSessionOverlayHandlers,
@@ -482,10 +478,27 @@ function configureRuntimeNodePath(logLabel: string): void {
 }
 
 const STARTUP_PROFILE_PATH = path.join(getUserDataPathEarly(), 'logs', 'startup-profile.jsonl');
+const STARTUP_PROFILE_MAX_BYTES = 4 * 1024 * 1024;
+let startupProfilePrepared = false;
+
+function prepareStartupProfile(): void {
+  if (startupProfilePrepared) return;
+  startupProfilePrepared = true;
+  fs.mkdirSync(path.dirname(STARTUP_PROFILE_PATH), { recursive: true });
+  try {
+    const stats = fs.statSync(STARTUP_PROFILE_PATH);
+    if (stats.size < STARTUP_PROFILE_MAX_BYTES) return;
+    const rotatedPath = `${STARTUP_PROFILE_PATH}.1`;
+    fs.rmSync(rotatedPath, { force: true });
+    fs.renameSync(STARTUP_PROFILE_PATH, rotatedPath);
+  } catch {
+    // Missing files and concurrent generation rotation are both safe.
+  }
+}
 
 function appendStartupProfile(event: string, extra?: Record<string, unknown>): void {
   try {
-    fs.mkdirSync(path.dirname(STARTUP_PROFILE_PATH), { recursive: true });
+    prepareStartupProfile();
     const entry = {
       t: new Date().toISOString(),
       msSinceStart: Date.now() - STARTUP_PROFILE_T0_MS,
@@ -3548,16 +3561,8 @@ const shouldStartHiddenForManagedRuntime = (): boolean => {
   }
   const managedRuntime =
     parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) ||
-    hasProcessFlag('--aglit-managed-start-hidden') ||
     readBooleanSystemSetting('runInVirtualMachine') === true;
-  if (!managedRuntime) {
-    return false;
-  }
-  return (
-    parseBoolEnv(process.env.AGLIT_MANAGED_START_HIDDEN, false) ||
-    hasProcessFlag('--aglit-managed-start-hidden') ||
-    readBooleanSystemSetting('managedStartHidden') === true
-  );
+  return managedRuntime;
 };
 
 const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
@@ -3614,7 +3619,7 @@ const appendRendererJsHeapLimit = (): void => {
   const defaultLimit =
     readBooleanSystemSetting('runInVirtualMachine') === true ||
     process.env.AGLIT_MANAGED_RUNTIME === '1'
-      ? '2048'
+      ? '1024'
       : '';
   const rawLimit = configuredLimit || defaultLimit;
   const limitMb = Number.parseInt(rawLimit, 10);
@@ -3634,11 +3639,7 @@ appendRendererJsHeapLimit();
 
 const disableElectronHardwareAcceleration = (): void => {
   const launchedAsManagedRuntime = process.argv.some(arg =>
-    [
-      '--aglit-managed-start-hidden',
-      '--aglit-runtime-supervisor',
-      '--aglit-managed-runtime',
-    ].includes(arg)
+    ['--aglit-runtime-supervisor', '--aglit-managed-runtime'].includes(arg)
   );
   const managedRuntime =
     readBooleanSystemSetting('runInVirtualMachine') === true ||
@@ -7011,9 +7012,96 @@ const allowMultipleInstances = parseBoolEnv(
   allowMultipleInstancesDefault
 );
 const isSupervisedRuntimeGeneration =
-  process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
-  !!(process.env.AGLIT_DEPLOY_GENERATION_ID || '').trim() ||
-  process.argv.includes('--aglit-supervised-generation');
+  process.env.AGLIT_SUPERVISED_GENERATION === '1';
+
+let staleCodexRecoveryScheduled = false;
+
+const scheduleStaleCodexRecoveryPasses = (): void => {
+  if (staleCodexRecoveryScheduled || process.env.AGLIT_DISABLE_STALE_CODEX_RECOVERY === '1') {
+    return;
+  }
+  staleCodexRecoveryScheduled = true;
+  void recoverStaleCodexProviderInvocations()
+    .then(result => {
+      console.log('[Startup] Codex native recovery result:', result);
+    })
+    .catch(error => {
+      console.warn('⚠️ [Startup] Codex native recovery failed:', error);
+    });
+  setTimeout(() => {
+    void recoverStaleCodexProviderInvocations()
+      .then(result => {
+        console.log('[Startup] Delayed Codex native recovery result:', result);
+      })
+      .catch(error => {
+        console.warn('⚠️ [Startup] Delayed Codex native recovery failed:', error);
+      });
+  }, 10_000).unref?.();
+};
+
+const scheduleStaleCodexRecoveryWhenActive = (): void => {
+  if (process.env.AGLIT_DISABLE_STALE_CODEX_RECOVERY === '1') {
+    return;
+  }
+  if (!isSupervisedRuntimeGeneration) {
+    scheduleStaleCodexRecoveryPasses();
+    return;
+  }
+
+  const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
+  const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '', 10);
+  const supervisorHost = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
+  if (!generationId || !Number.isFinite(supervisorPort) || supervisorPort <= 0) {
+    console.warn(
+      '[Startup] Supervised Codex recovery is waiting for valid generation/supervisor identity.'
+    );
+    return;
+  }
+
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let checkInFlight = false;
+  const checkActiveGeneration = async (): Promise<void> => {
+    if (staleCodexRecoveryScheduled || checkInFlight) {
+      return;
+    }
+    checkInFlight = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1_000);
+    timeout.unref?.();
+    try {
+      const response = await fetch(
+        `http://${supervisorHost}:${supervisorPort}/__aglit/deploy/status`,
+        { signal: controller.signal, headers: { Accept: 'application/json' } }
+      );
+      if (!response.ok) {
+        return;
+      }
+      const payload = (await response.json()) as {
+        supervisor?: { activeGenerationId?: unknown };
+      };
+      if (payload.supervisor?.activeGenerationId !== generationId) {
+        return;
+      }
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      scheduleStaleCodexRecoveryPasses();
+    } catch {
+      // Promotion can briefly make the supervisor status endpoint unavailable. Keep polling the
+      // stable endpoint; a candidate must never recover sessions before it becomes active.
+    } finally {
+      clearTimeout(timeout);
+      checkInFlight = false;
+    }
+  };
+
+  void checkActiveGeneration();
+  pollTimer = setInterval(() => {
+    void checkActiveGeneration();
+  }, 2_000);
+  pollTimer.unref?.();
+};
 if (isElectronContext && app?.isPackaged) {
   console.log('[Startup] Single-instance policy', {
     allowMultipleInstances,
@@ -7025,10 +7113,7 @@ if (isElectronContext && app?.isPackaged) {
 }
 const shouldRunRuntimeSupervisor =
   !isSupervisedRuntimeGeneration &&
-  (process.argv.includes('--aglit-runtime-supervisor') ||
-    process.env.AGLIT_RUNTIME_SUPERVISOR === '1');
-const shouldRunRuntimeSupervisorStandby =
-  shouldRunRuntimeSupervisor && isRuntimeSupervisorStandbyRequested();
+  process.argv.includes('--aglit-runtime-supervisor');
 const shouldUseStartupPortIsolation = (): boolean =>
   isLocalDevRuntime ||
   allowMultipleInstances ||
@@ -8078,10 +8163,9 @@ async function initializeServices() {
       const chatsRouter = createChatsRouter();
       console.log('✅ Chats router created');
 
-      // Trigger background indexing of conversations for search
-      conversationSearchService.indexAllConversations().catch(error => {
-        console.warn('⚠️ Background conversation indexing failed:', error);
-      });
+      // Conversation search indexing is lazy. Eager startup indexing used to hydrate complete
+      // tool outputs and terminal buffers from every changed session before the app was usable.
+      // Search requests invoke the bounded indexer only when the user actually searches.
 
       console.log('🔧 Creating session assets router...');
       const liveStreamStateServiceForAssets =
@@ -8142,10 +8226,10 @@ async function initializeServices() {
       const workspaceStartStreamHeartbeatService = container.resolve(
         WorkspaceStartStreamHeartbeatService
       );
-      const disableTaskScheduler =
-        process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' ||
-        (process.env.AGLIT_SUPERVISED_GENERATION === '1' &&
-          process.env.AGLIT_ENABLE_SUPERVISED_TASK_SCHEDULER !== '1');
+      // TaskSchedulerService uses a cross-generation PID lease, so candidates may start it
+      // safely. Disabling every supervised generation leaves managed deployments without any
+      // scheduler because the lightweight supervisor intentionally does not load app services.
+      const disableTaskScheduler = process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1';
       const disableEvaluationPublisher =
         process.env.AGLIT_DISABLE_EVALUATION_PUBLISHER === '1' ||
         process.env.AGLIT_MANAGED_DEVICE === '1' ||
@@ -8354,7 +8438,7 @@ async function initializeServices() {
           status: 'ok',
           generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
           timestamp: new Date().toISOString(),
-          buildInfo: getDesktopBuildInfo(),
+          buildInfo: getDesktopBuildInfoSummary(),
           mcpServer: 'running',
           services: ['mcp', 'agents', 'models', 'chat'],
         });
@@ -9286,6 +9370,7 @@ async function initializeServices() {
                     const targetFrame = rendererFrame || webContents?.mainFrame;
                     const frameDestroyed =
                       !targetFrame ||
+                      (targetFrame as any)?.detached === true ||
                       (typeof (targetFrame as any).isDestroyed === 'function'
                         ? (targetFrame as any).isDestroyed()
                         : (targetFrame as any)?.destroyed === true);
@@ -9532,6 +9617,7 @@ async function initializeServices() {
                 let writableEnded = false;
                 let streamTerminated = false;
                 let sendFailureLogged = false;
+                let handleRendererDestroyed: (() => void) | null = null;
 
                 const terminateStream = () => {
                   if (streamTerminated) {
@@ -9539,34 +9625,39 @@ async function initializeServices() {
                   }
                   streamTerminated = true;
                   writableEnded = true;
+                  if (handleRendererDestroyed) {
+                    webContents?.removeListener?.('destroyed', handleRendererDestroyed);
+                    handleRendererDestroyed = null;
+                  }
                   requestEmitter.emit('aborted');
                   responseEmitter.emit('close');
                 };
 
-                const sendToRenderer = (payload: any) => {
+                const sendToRenderer = (payload: any): boolean => {
                   if (!streamId) {
-                    return;
+                    return false;
                   }
 
                   if (webContents?.isDestroyed?.()) {
                     terminateStream();
-                    return;
+                    return false;
                   }
 
                   try {
                     const targetFrame = rendererFrame || webContents?.mainFrame;
                     const frameDestroyed =
                       !targetFrame ||
+                      (targetFrame as any)?.detached === true ||
                       (typeof (targetFrame as any).isDestroyed === 'function'
                         ? (targetFrame as any).isDestroyed()
                         : (targetFrame as any)?.destroyed === true);
                     if (frameDestroyed) {
                       terminateStream();
-                      return;
+                      return false;
                     }
                   } catch {
                     terminateStream();
-                    return;
+                    return false;
                   }
 
                   try {
@@ -9576,10 +9667,11 @@ async function initializeServices() {
                     } else {
                       webContents.send(streamId, payload);
                     }
+                    return true;
                   } catch (sendError) {
                     if (sendFailureLogged) {
                       terminateStream();
-                      return;
+                      return false;
                     }
                     sendFailureLogged = true;
                     console.warn(
@@ -9587,6 +9679,7 @@ async function initializeServices() {
                       sendError
                     );
                     terminateStream();
+                    return false;
                   }
                 };
 
@@ -9619,7 +9712,9 @@ async function initializeServices() {
                       if (streamTerminated) {
                         return;
                       }
-                      sendToRenderer(JSON.parse(payload));
+                      if (!sendToRenderer(JSON.parse(payload))) {
+                        return;
+                      }
                     } catch (parseError) {
                       console.warn(
                         '[IPC] Failed to parse active sessions stream event:',
@@ -9659,7 +9754,7 @@ async function initializeServices() {
                     }
                     streamBuffer += chunk;
                     flushStreamBuffer();
-                    return true;
+                    return !streamTerminated;
                   },
                   end: (chunk?: string) => {
                     if (chunk) {
@@ -9685,7 +9780,7 @@ async function initializeServices() {
                 responseEmitter.on('finish', () => sendDisconnect('stream_end'));
                 responseEmitter.on('close', () => sendDisconnect('stream_end'));
                 requestEmitter.on('aborted', () => sendDisconnect('stream_aborted'));
-                const handleRendererDestroyed = () => terminateStream();
+                handleRendererDestroyed = () => terminateStream();
                 webContents?.once?.('destroyed', handleRendererDestroyed);
 
                 try {
@@ -9697,7 +9792,10 @@ async function initializeServices() {
                     error: error instanceof Error ? error.message : 'Unknown error',
                   });
                 } finally {
-                  webContents?.removeListener?.('destroyed', handleRendererDestroyed);
+                  if (streamTerminated && handleRendererDestroyed) {
+                    webContents?.removeListener?.('destroyed', handleRendererDestroyed);
+                    handleRendererDestroyed = null;
+                  }
                 }
               }
             );
@@ -9732,6 +9830,7 @@ async function initializeServices() {
                 let parsedCount = 0;
                 let streamTerminated = false;
                 let sendFailureLogged = false;
+                let handleRendererDestroyed: (() => void) | null = null;
 
                 const terminateStream = () => {
                   if (streamTerminated) {
@@ -9739,34 +9838,39 @@ async function initializeServices() {
                   }
                   streamTerminated = true;
                   writableEnded = true;
+                  if (handleRendererDestroyed) {
+                    webContents?.removeListener?.('destroyed', handleRendererDestroyed);
+                    handleRendererDestroyed = null;
+                  }
                   requestEmitter.emit('aborted');
                   responseEmitter.emit('close');
                 };
 
-                const sendToRenderer = (payload: any) => {
+                const sendToRenderer = (payload: any): boolean => {
                   if (!sessionId) {
-                    return;
+                    return false;
                   }
 
                   if (webContents?.isDestroyed?.()) {
                     terminateStream();
-                    return;
+                    return false;
                   }
 
                   try {
                     const targetFrame = rendererFrame || webContents?.mainFrame;
                     const frameDestroyed =
                       !targetFrame ||
+                      (targetFrame as any)?.detached === true ||
                       (typeof (targetFrame as any).isDestroyed === 'function'
                         ? (targetFrame as any).isDestroyed()
                         : (targetFrame as any)?.destroyed === true);
                     if (frameDestroyed) {
                       terminateStream();
-                      return;
+                      return false;
                     }
                   } catch {
                     terminateStream();
-                    return;
+                    return false;
                   }
 
                   try {
@@ -9776,10 +9880,11 @@ async function initializeServices() {
                     } else {
                       webContents.send(sessionId, payload);
                     }
+                    return true;
                   } catch (sendError) {
                     if (sendFailureLogged) {
                       terminateStream();
-                      return;
+                      return false;
                     }
                     sendFailureLogged = true;
                     console.warn(
@@ -9787,6 +9892,7 @@ async function initializeServices() {
                       sendError
                     );
                     terminateStream();
+                    return false;
                   }
                 };
 
@@ -9830,7 +9936,9 @@ async function initializeServices() {
                       if (streamTerminated) {
                         return;
                       }
-                      sendToRenderer(parsedPayload);
+                      if (!sendToRenderer(parsedPayload)) {
+                        return;
+                      }
                     } catch (parseError) {
                       console.warn(
                         '[IPC] Failed to parse session events stream event:',
@@ -9870,7 +9978,7 @@ async function initializeServices() {
                     }
                     streamBuffer += chunk;
                     flushStreamBuffer();
-                    return true;
+                    return !streamTerminated;
                   },
                   end: (chunk?: string) => {
                     if (chunk) {
@@ -9896,7 +10004,7 @@ async function initializeServices() {
                 responseEmitter.on('finish', () => sendDisconnect('stream_end'));
                 responseEmitter.on('close', () => sendDisconnect('stream_end'));
                 requestEmitter.on('aborted', () => sendDisconnect('stream_aborted'));
-                const handleRendererDestroyed = () => terminateStream();
+                handleRendererDestroyed = () => terminateStream();
                 webContents?.once?.('destroyed', handleRendererDestroyed);
 
                 try {
@@ -9908,7 +10016,10 @@ async function initializeServices() {
                     error: error instanceof Error ? error.message : 'Unknown error',
                   });
                 } finally {
-                  webContents?.removeListener?.('destroyed', handleRendererDestroyed);
+                  if (streamTerminated && handleRendererDestroyed) {
+                    webContents?.removeListener?.('destroyed', handleRendererDestroyed);
+                    handleRendererDestroyed = null;
+                  }
                 }
               }
             );
@@ -10052,6 +10163,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
     shouldKeepManagedRendererHotWhenHidden();
   const startHidden = isAppShellHiddenForStartup();
+  const managedHostOnlyWindow =
+    mode === 'local' && startHidden && isSupervisedRuntimeGeneration;
   if (
     process.platform === 'darwin' &&
     !startHidden &&
@@ -10074,7 +10187,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     height: 700,
     // Match the light application shell so native rounded window corners never
     // reveal a dark backing layer before or around the renderer surface.
-    backgroundColor: '#fbfbfc',
+    backgroundColor: managedHostOnlyWindow ? '#000000' : '#fbfbfc',
     title: windowTitle,
     // On Windows, use hidden title bar with native overlay controls for a modern look.
     // On macOS, use hiddenInset with traffic light positioning.
@@ -10475,8 +10588,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     const devFrontendHost = process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
     const devFrontendPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
     const serverPort = process.env.SERVER_PORT || '49117';
-    const devURL =
+    const devAppURL =
       process.env.VITE_DEV_SERVER_URL || `http://${devFrontendHost}:${devFrontendPort}`;
+    const devURL = managedHostOnlyWindow ? buildRemoteDesktopHostUrl(devAppURL) : devAppURL;
     const devFallbackUrl = `http://127.0.0.1:${serverPort}`;
 
     // Wait for frontend server to be available
@@ -10614,7 +10728,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     }
     // Load from Express server (avoids file:// protocol CSP issues)
     const serverPort = parseInt(process.env.SERVER_PORT || '49117', 10);
-    const productionURL = `http://localhost:${serverPort}`;
+    const productionAppURL = `http://localhost:${serverPort}`;
+    const productionURL = managedHostOnlyWindow
+      ? buildRemoteDesktopHostUrl(productionAppURL)
+      : productionAppURL;
 
     console.log(`📁 Loading built frontend from Express server: ${productionURL}`);
 
@@ -10765,7 +10882,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     console.log('✅ Auto-updater enabled for main window');
   }
 
-  if (mode !== 'remote') {
+  if (mode !== 'remote' && !managedHostOnlyWindow) {
     try {
       const loadedOrigin = new URL(mainWindow.webContents.getURL()).origin;
       await ensureRemoteDesktopHostWindow(loadedOrigin);
@@ -10786,16 +10903,13 @@ if (shouldRunRuntimeSupervisor) {
       if (process.platform === 'darwin' && shouldStartHiddenForManagedRuntime()) {
         applyManagedHiddenAppShellForStartup('supervisor-ready');
       }
-      const launchOptions = resolveRuntimeSupervisorLaunchOptions(
-        shouldRunRuntimeSupervisorStandby
-      );
       const managedDeviceId = (
         process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
         process.env.AGLIT_MANAGED_DEVICE_ID ||
         ''
       ).trim();
       let persistentPublisherLifecycle;
-      if (!shouldRunRuntimeSupervisorStandby && managedDeviceId) {
+      if (managedDeviceId) {
         configureDesktopDisplayMediaRequestHandler();
         persistentPublisherLifecycle = createElectronPersistentDesktopPublisherLifecycle({
           BrowserWindow,
@@ -10834,7 +10948,6 @@ if (shouldRunRuntimeSupervisor) {
         });
       }
       const supervisor = await startRuntimeGenerationSupervisor({
-        ...(launchOptions ?? {}),
         ...(persistentPublisherLifecycle ? { persistentPublisherLifecycle } : {}),
       });
       app.on('activate', () => {
@@ -11134,24 +11247,7 @@ if (shouldRunRuntimeSupervisor) {
       servicesInitialized = true;
       ensureSupervisedGenerationKeepAlive();
       startStaleRestartResourceReaper();
-      if (process.env.AGLIT_DISABLE_STALE_CODEX_RECOVERY !== '1') {
-        void recoverStaleCodexProviderInvocations()
-          .then(result => {
-            console.log('[Startup] Codex native recovery result:', result);
-          })
-          .catch(error => {
-            console.warn('⚠️ [Startup] Codex native recovery failed:', error);
-          });
-        setTimeout(() => {
-          void recoverStaleCodexProviderInvocations()
-            .then(result => {
-              console.log('[Startup] Delayed Codex native recovery result:', result);
-            })
-            .catch(error => {
-              console.warn('⚠️ [Startup] Delayed Codex native recovery failed:', error);
-            });
-        }, 10_000).unref?.();
-      }
+      scheduleStaleCodexRecoveryWhenActive();
 
       const demoModeState = await syncMacDemoModeForStartup();
       if (!demoModeState.success) {
@@ -11852,6 +11948,17 @@ if (shouldStartElectronApp) {
   app.on('activate', () => {
     if (isMacDemoModeHidden()) {
       logMacDockState('app:activate:demo-mode-hidden');
+      return;
+    }
+    if (
+      shouldStartHiddenForManagedRuntime() &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.webContents.getURL().includes('aglitRemoteDesktopHost=1')
+    ) {
+      // Managed generations intentionally keep only the dedicated WebRTC host renderer alive.
+      // A local app shell is opt-in through AGLIT_MANAGED_CREATE_LOCAL_WINDOW=1.
+      logMacDockState('app:activate:managed-host-only');
       return;
     }
     // Restore window when app is activated (e.g., clicking dock icon on macOS)

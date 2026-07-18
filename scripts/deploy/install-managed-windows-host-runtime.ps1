@@ -241,7 +241,6 @@ $startupPowerShell = @"
 `$env:AGLIT_RUNTIME_MODE = 'production'
 `$env:AGLIT_IS_PACKAGED = '1'
 `$env:AGLIT_MANAGED_DEVICE = '1'
-`$env:AGLIT_MANAGED_START_HIDDEN = '1'
 `$env:AGLIT_DISABLE_BACKGROUND_THROTTLING = '1'
 `$env:AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS = '1'
 `$env:AGLIT_SKIP_STARTUP_RUNTIME_ENSURE = '1'
@@ -249,7 +248,7 @@ $startupPowerShell = @"
 `$env:AGLIT_MANAGED_DEVICE_ID = '$($ManagedDeviceId.Replace("'", "''"))'
 `$env:AGLIT_REMOTE_ACCESS_DEVICE_NAME = '$($ManagedDeviceName.Replace("'", "''"))'
 `$env:AGLIT_MANAGED_WORKSPACE_IDS = '$($ManagedWorkspaceIds.Replace("'", "''"))'
-Start-Process -FilePath '$($appExe.Replace("'", "''"))' -ArgumentList @('--aglit-managed-start-hidden') -WindowStyle Hidden
+Start-Process -FilePath '$($appExe.Replace("'", "''"))' -WindowStyle Hidden
 "@
 $startupPowerShell | Set-Content -LiteralPath $startupScriptPath -Encoding UTF8
 

@@ -1,0 +1,43 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const repoRoot = path.resolve(__dirname, '..', '..');
+const deployScript = fs.readFileSync(
+  path.join(repoRoot, 'packages/desktop-app/scripts/deploy.js'),
+  'utf8'
+);
+const lowResourceRunner = fs.readFileSync(
+  path.join(repoRoot, 'scripts/dev/low-resource-run.js'),
+  'utf8'
+);
+
+test('managed rollouts keep memory admission as an explicit opt-in guard', () => {
+  assert.match(deployScript, /AGLIT_DEPLOY_GUARD_RESOURCES === '1'/);
+  assert.match(deployScript, /AGLIT_DEPLOY_ALLOW_UNGUARDED_RESOURCES === '1'/);
+  assert.match(deployScript, /AGLIT_LOW_RESOURCE_MEMORY_GUARD[\s\S]*?\|\| '1'/);
+  assert.match(deployScript, /AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB[\s\S]*?\|\| '3072'/);
+  assert.match(deployScript, /AGLIT_LOW_RESOURCE_MAX_SWAP_RATIO[\s\S]*?\|\| '0\.8'/);
+  assert.match(lowResourceRunner, /evaluateMemoryPressure\(sampleMemoryPressure\(\)/);
+  assert.match(lowResourceRunner, /process\.exit\(75\)/);
+  assert.match(lowResourceRunner, /previousMemoryBlocked/);
+});
+
+test('continuous stable health sampling spans build and managed promotion', () => {
+  const samplerStart = deployScript.indexOf('const continuousHealthSampler = watchCanaryHealth');
+  const managedPromotion = deployScript.indexOf(
+    'const rolloutResults = await deployManagedHosts',
+    samplerStart
+  );
+  const samplerStop = deployScript.indexOf(
+    'await continuousHealthSampler?.stop({ failOnOutage: true });',
+    managedPromotion
+  );
+  assert.ok(samplerStart > 0, 'continuous sampler must start after rollout targets resolve');
+  assert.ok(managedPromotion > samplerStart, 'sampler must start before managed promotion');
+  assert.ok(samplerStop > managedPromotion, 'sampler must stop only after managed promotion');
+  assert.match(deployScript, /fs\.appendFileSync\(sampleLogPath/);
+  assert.match(deployScript, /timestamp,[\s\S]*?buildFingerprint/);
+  assert.match(deployScript, /observed \$\{failures\.length\} unapproved outage sample/);
+});

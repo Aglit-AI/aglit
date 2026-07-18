@@ -50,11 +50,15 @@ class ManagedMacosTccTest(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_grants_and_verifies_screen_and_audio_for_app_and_helper(self):
+    def test_grants_and_verifies_screen_and_audio_for_every_capture_process(self):
         grants = [
             (service, client, f"{service}:{client}".encode("utf-8"))
             for service in MODULE.CAPTURE_SERVICES
-            for client in (MODULE.APP_BUNDLE_ID, MODULE.HELPER_BUNDLE_ID)
+            for client in (
+                MODULE.APP_BUNDLE_ID,
+                MODULE.HELPER_BUNDLE_ID,
+                MODULE.RENDERER_HELPER_BUNDLE_ID,
+            )
         ]
 
         MODULE.grant_permissions(self.db_path, grants)
@@ -65,7 +69,7 @@ class ManagedMacosTccTest(unittest.TestCase):
             "select service, client, auth_value, auth_reason from access order by service, client"
         ).fetchall()
         connection.close()
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 6)
         self.assertEqual({row[0] for row in rows}, set(MODULE.CAPTURE_SERVICES))
         self.assertTrue(all(row[2:] == (2, 4) for row in rows))
 
@@ -86,7 +90,6 @@ class ManagedMacosTccTest(unittest.TestCase):
             "ProgramArguments": [
                 "/Applications/.aglit-deploys/generations/deploy-1/Aglit AI.app/Contents/MacOS/Aglit AI",
                 "--aglit-runtime-supervisor",
-                "--aglit-managed-start-hidden",
             ],
         }
         with plist_path.open("wb") as handle:
@@ -104,7 +107,6 @@ class ManagedMacosTccTest(unittest.TestCase):
             [
                 "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI",
                 "--aglit-runtime-supervisor",
-                "--aglit-managed-start-hidden",
             ],
         )
 

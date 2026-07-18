@@ -5,6 +5,7 @@ import path from 'path';
 
 import { BaseRouter } from '../../utils/base-router';
 import { PathManager } from '../../utils/path-manager';
+export { publishLocalSdkConfigForGeneration } from './local-sdk-generation-config';
 
 type IpcTransport = 'pipe' | 'unix' | 'xpc';
 
@@ -136,10 +137,7 @@ const shouldRotateTokenOnStart = (): boolean => {
   // it must inherit that credential instead of rotating the shared token file.
   // Otherwise merely starting a candidate generation invalidates sdk-ipc.json
   // before promotion and every existing MCP/SDK client starts receiving 401s.
-  if (
-    process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
-    process.argv.includes('--aglit-supervised-generation')
-  ) {
+  if (process.env.AGLIT_SUPERVISED_GENERATION === '1') {
     return false;
   }
   const raw = process.env.AGLIT_SDK_ROTATE_TOKEN_ON_START?.trim().toLowerCase();
@@ -209,13 +207,7 @@ const writeConfig = (configPath: string, config: LocalSdkIpcConfig): void => {
 };
 
 const shouldPublishConfigOnStart = (): boolean => {
-  if (process.env.AGLIT_SDK_PUBLISH_SUPERVISED_CONFIG === '1') {
-    return true;
-  }
-  const isSupervisedGeneration =
-    process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
-    process.argv.includes('--aglit-supervised-generation');
-  return !isSupervisedGeneration;
+  return process.env.AGLIT_SUPERVISED_GENERATION !== '1';
 };
 
 const ensureConfigOnDisk = (config: LocalSdkIpcConfig): void => {
@@ -275,8 +267,14 @@ const createConflictRecoveryConfig = (
   const tokenPath = resolveTokenPath(ipcDir);
   const now = new Date().toISOString();
   const { transport, endpoint } = resolveConflictRecoveryEndpoint(ipcDir);
-  const token = crypto.randomBytes(32).toString('hex');
-  writeToken(tokenPath, token);
+  // Endpoint conflicts and unlinked Unix sockets require a new address, not a new credential.
+  // The stable supervisor owns the shared localhost HTTP token; rotating it here invalidates
+  // already-running MCP clients even though their stable supervisor address never changed.
+  const persistedToken = loadToken(tokenPath);
+  const token = persistedToken || previous.token || crypto.randomBytes(32).toString('hex');
+  if (!persistedToken) {
+    writeToken(tokenPath, token);
+  }
   let helperPath = previous.helperPath;
   try {
     helperPath = PathManager.getSdkIpcHelperPath();
@@ -417,56 +415,6 @@ const loadOrCreateConfig = (
   } else if (publishConfig) {
     writeConfig(configPath, config);
   }
-  return config;
-};
-
-export const publishLocalSdkConfigForGeneration = (
-  generationId: string,
-  appPath: string
-): LocalSdkIpcConfig | null => {
-  const trimmedGenerationId = generationId.trim();
-  if (!trimmedGenerationId) {
-    return null;
-  }
-  const ipcDir = resolveIpcDir();
-  ensureIpcDir(ipcDir);
-  const configPath = resolveConfigPath();
-  const tokenPath = resolveTokenPath(ipcDir);
-  const xpcEndpointPath = resolveXpcEndpointPath(ipcDir);
-  const xpcServiceName = resolveXpcServiceName();
-  let token = loadToken(tokenPath);
-  if (!token) {
-    token = crypto.randomBytes(32).toString('hex');
-    writeToken(tokenPath, token);
-  }
-  const { transport, endpoint } = resolveEndpoint(ipcDir, trimmedGenerationId);
-  const now = new Date().toISOString();
-  const existing = loadConfig(configPath);
-  const helperPath =
-    process.platform === 'darwin'
-      ? path.join(
-          appPath,
-          'Contents',
-          'Resources',
-          'app',
-          'dist-electron',
-          'desktop-app',
-          'bin',
-          'sdk-xpc-client'
-        )
-      : undefined;
-  const config: LocalSdkIpcConfig = {
-    version: IPC_VERSION,
-    transport,
-    endpoint,
-    token,
-    helperPath,
-    xpcEndpointPath: isXpcOnly() ? xpcEndpointPath : undefined,
-    xpcServiceName: isXpcOnly() ? xpcServiceName : undefined,
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
-  };
-  ensureConfigOnDisk(config);
   return config;
 };
 

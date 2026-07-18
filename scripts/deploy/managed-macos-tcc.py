@@ -13,6 +13,7 @@ from pathlib import Path
 
 APP_BUNDLE_ID = "ai.aglit.desktop"
 HELPER_BUNDLE_ID = "ai.aglit.desktop.screen-capture-helper"
+RENDERER_HELPER_BUNDLE_ID = "ai.aglit.desktop.helper.Renderer"
 CAPTURE_SERVICES = (
     "kTCCServiceScreenCapture",
     "kTCCServiceAudioCapture",
@@ -76,6 +77,13 @@ def find_capture_helpers(app_path):
     if not existing:
         raise RuntimeError(f"screen capture helper is missing from canonical app: {app_path}")
     return existing
+
+
+def find_renderer_helper(app_path):
+    renderer = app_path / "Contents/Frameworks/Aglit AI Helper (Renderer).app"
+    if not renderer.is_dir():
+        raise RuntimeError(f"Electron renderer helper is missing from canonical app: {app_path}")
+    return renderer
 
 
 def repair_supervisor_launch_identity(plist_path, app_path):
@@ -329,12 +337,18 @@ def main():
     if len(helper_requirements) != 1:
         raise RuntimeError("packaged screen capture helpers do not share one stable identity")
     helper_csreq = next(iter(helper_requirements))
+    _, renderer_helper_csreq = signing_details(
+        find_renderer_helper(signing_app_path),
+        RENDERER_HELPER_BUNDLE_ID,
+        team_id,
+    )
     repaired_supervisor_identity = repair_supervisor_launch_identity(launch_agent_plist, app_path)
 
     grants = []
     for service in CAPTURE_SERVICES:
         grants.append((service, APP_BUNDLE_ID, app_csreq))
         grants.append((service, HELPER_BUNDLE_ID, helper_csreq))
+        grants.append((service, RENDERER_HELPER_BUNDLE_ID, renderer_helper_csreq))
 
     permission_dialog_baseline = permission_dialog_pids(os.getuid())
     permissions_changed = grant_permissions(tcc_db, grants)
@@ -355,7 +369,7 @@ def main():
                 "signingApp": str(signing_app_path),
                 "teamId": team_id,
                 "services": list(CAPTURE_SERVICES),
-                "clients": [APP_BUNDLE_ID, HELPER_BUNDLE_ID],
+                "clients": [APP_BUNDLE_ID, HELPER_BUNDLE_ID, RENDERER_HELPER_BUNDLE_ID],
                 "permissionsChanged": permissions_changed,
                 "reloadedUserTccd": reloaded_user_tccd,
                 "dismissedStalePermissionDialog": stale_permission_dialog_cleanup["dismissed"],

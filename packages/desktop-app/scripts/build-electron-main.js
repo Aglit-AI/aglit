@@ -13,6 +13,7 @@ const outDir = path.join(distDir, 'desktop-app', 'electron');
 
 const entryPoints = {
   main: path.join(electronDir, 'main.ts'),
+  'runtime-supervisor': path.join(electronDir, 'runtime-supervisor.ts'),
   preload: path.join(electronDir, 'preload.ts'),
   'preload-session-overlay': path.join(electronDir, 'preload-session-overlay.ts'),
   'preload-screen-overlay': path.join(electronDir, 'preload-screen-overlay.ts'),
@@ -57,6 +58,7 @@ const externalModules = [
   'onnxruntime-node',
   '@xenova/transformers',
   '@aglit-ai/sdk',
+  'pdf-parse',
   '@hurdlegroup/robotjs',
 ];
 

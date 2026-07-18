@@ -19,7 +19,7 @@ function writeBootstrapLog(message) {
   }
 }
 
-const candidates = [
+const mainCandidates = [
   path.join(
     process.resourcesPath || '',
     'app.asar.unpacked',
@@ -49,7 +49,47 @@ const candidates = [
   path.join(__dirname, 'dist-electron', 'desktop-app', 'electron', 'main.js'),
 ].filter(candidate => candidate && path.resolve(candidate) !== path.resolve(__filename));
 
-const target = candidates.find(candidate => fs.existsSync(candidate));
+const supervisorCandidates = [
+  path.join(
+    process.resourcesPath || '',
+    'app.asar.unpacked',
+    'dist-electron',
+    'desktop-app',
+    'electron',
+    'runtime-supervisor.js'
+  ),
+  path.join(__dirname, 'runtime-supervisor.js'),
+  path.join(
+    process.resourcesPath || '',
+    'app.asar',
+    'dist-electron',
+    'desktop-app',
+    'electron',
+    'runtime-supervisor.js'
+  ),
+  path.join(
+    __dirname,
+    '..',
+    'app.asar.unpacked',
+    'dist-electron',
+    'desktop-app',
+    'electron',
+    'runtime-supervisor.js'
+  ),
+  path.join(
+    __dirname,
+    'dist-electron',
+    'desktop-app',
+    'electron',
+    'runtime-supervisor.js'
+  ),
+].filter(candidate => candidate && path.resolve(candidate) !== path.resolve(__filename));
+
+const wantsRuntimeSupervisor = process.argv.includes('--aglit-runtime-supervisor');
+const targetCandidates = wantsRuntimeSupervisor
+  ? [...supervisorCandidates, ...mainCandidates]
+  : mainCandidates;
+const target = targetCandidates.find(candidate => fs.existsSync(candidate));
 
 writeBootstrapLog(
   `resourcesPath=${process.resourcesPath || ''} dirname=${__dirname} target=${target || ''}`
@@ -57,7 +97,7 @@ writeBootstrapLog(
 
 if (!target) {
   throw new Error(
-    `Unable to locate Electron runtime entrypoint. Checked: ${candidates.join(', ')}`
+    `Unable to locate Electron runtime entrypoint. Checked: ${targetCandidates.join(', ')}`
   );
 }
 

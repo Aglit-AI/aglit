@@ -509,6 +509,9 @@ paths:
                 streamId: { type: string }
                 streamType: { type: string, enum: [desktop, app, browser] }
                 displayId: { type: integer, nullable: true }
+                forceRestart:
+                  type: boolean
+                  description: Replace an already-ready publisher after its provider source was invalidated.
       responses:
         '202':
           description: Publisher orchestration accepted by the persistent supervisor.
@@ -653,6 +656,50 @@ paths:
           in: query
           schema:
             $ref: '#/components/schemas/AgentId'
+        - name: includeMessages
+          in: query
+          schema:
+            type: boolean
+            default: true
+        - name: includeToolExecutions
+          in: query
+          schema:
+            type: boolean
+            default: true
+        - name: includeFullToolData
+          in: query
+          description: Include unbounded raw tool payloads. Disabled by default; fetch tool details separately.
+          schema:
+            type: boolean
+            default: false
+        - name: messageLimit
+          in: query
+          description: Newest message window to hydrate.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+        - name: messageOffset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: toolExecutionLimit
+          in: query
+          description: Newest tool execution window to hydrate.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+        - name: toolExecutionOffset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         '200':
           description: Chat details
