@@ -17,6 +17,7 @@ import type {
   TypedToolExecutionArguments,
   TypedToolId,
 } from '@aglit-ai/types';
+import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 
 import { createPublicRemoteRuntimeAPI, getRuntimeAPI } from '../api/runtime-api';
 import { getRemoteDeviceId } from '../config/api';
@@ -291,6 +292,9 @@ export async function executeTool<
         remoteRuntimeEnabled,
         remoteDeviceId: getRemoteDeviceId(),
         hasElectronInvoke: Boolean(window.electronAPI?.invoke),
+        isHostedBrowserApp:
+          !window.electronAPI?.invoke &&
+          isBrowserHostedAppHostname(window.location.hostname),
       });
 
     if (shouldUseRemoteRuntimeApi) {

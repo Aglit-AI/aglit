@@ -12,6 +12,7 @@ describe('shouldUseRemoteRuntimeForToolExecution', () => {
         remoteRuntimeEnabled: true,
         remoteDeviceId: 'device-1',
         hasElectronInvoke: true,
+        isHostedBrowserApp: false,
       })
     ).toBe(true);
   });
@@ -25,7 +26,22 @@ describe('shouldUseRemoteRuntimeForToolExecution', () => {
         remoteRuntimeEnabled: false,
         remoteDeviceId: null,
         hasElectronInvoke: true,
+        isHostedBrowserApp: false,
       })
     ).toBe(false);
+  });
+
+  it('uses the public remote runtime for hosted Tasks create before scope hydration', () => {
+    expect(
+      shouldUseRemoteRuntimeForToolExecution({
+        toolName: 'p1_task' as TypedToolId,
+        args: { action: 'create', title: 'Production QA' },
+        isRemoteChatMode: false,
+        remoteRuntimeEnabled: false,
+        remoteDeviceId: null,
+        hasElectronInvoke: false,
+        isHostedBrowserApp: true,
+      })
+    ).toBe(true);
   });
 });

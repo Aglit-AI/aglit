@@ -7,6 +7,7 @@ export const shouldUseRemoteRuntimeForToolExecution = (input: {
   remoteRuntimeEnabled: boolean;
   remoteDeviceId?: string | null;
   hasElectronInvoke: boolean;
+  isHostedBrowserApp: boolean;
 }): boolean => {
   const action =
     typeof input.args?.action === 'string' ? input.args.action.trim().toLowerCase() : '';
@@ -20,6 +21,7 @@ export const shouldUseRemoteRuntimeForToolExecution = (input: {
 
   return (
     input.isRemoteChatMode ||
+    input.isHostedBrowserApp ||
     isRemoteTaskReadOrRun ||
     (!input.hasElectronInvoke && hasRemoteRuntime)
   );
