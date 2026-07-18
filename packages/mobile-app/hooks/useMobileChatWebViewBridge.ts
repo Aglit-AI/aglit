@@ -61,6 +61,7 @@ export function useMobileChatWebViewBridge(props: any) {
     setRemoteSurfaceChatOpen,
     setWebViewDebugLabel,
     onMobileDesktopStreamStateChange,
+    onMobileSessionReplyResult,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
@@ -883,8 +884,18 @@ export function useMobileChatWebViewBridge(props: any) {
             reconcileNotificationSessionTarget(nextSessionId, nextAgentId);
           }
         }
-        setChatReady(true);
+        setChatReady(true, {
+          sessionId: typeof parsed.sessionId === 'string' ? parsed.sessionId : null,
+          agentId: typeof parsed.agentId === 'string' ? parsed.agentId : null,
+        });
         logAppEvent('chat_webview_ready');
+        return;
+      }
+
+      if (parsed.type === 'mobileSessionReplyResult') {
+        if (typeof onMobileSessionReplyResult === 'function') {
+          onMobileSessionReplyResult(parsed);
+        }
         return;
       }
 
@@ -1016,8 +1027,7 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'publicAuthSessionId') {
-        const authSessionId =
-          typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
+        const authSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
         if (authSessionId && typeof transferPublicAuthSession === 'function') {
           await transferPublicAuthSession(authSessionId);
         }
@@ -1515,6 +1525,7 @@ export function useMobileChatWebViewBridge(props: any) {
       notificationsEnabled,
       openedAnywhereAccessDialogRef,
       onMobileDesktopStreamStateChange,
+      onMobileSessionReplyResult,
       pendingSilentTwoFactorRequestRef,
       reconnectAttemptRef,
       reconnectTimeoutRef,

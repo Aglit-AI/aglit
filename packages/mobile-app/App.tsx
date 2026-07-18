@@ -18,10 +18,12 @@ import {
   generateEd25519KeyPair,
   generateNonce,
   isEncryptedEnvelope,
+  prepareEncryptedRemoteSessionRequest,
   signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
+import * as ExpoCrypto from 'expo-crypto';
 import { useFonts } from 'expo-font';
 import { useKeepAwake } from 'expo-keep-awake';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -84,6 +86,7 @@ import { normalizeAgentIdForMatch } from './links/mobileWebNavigation';
 import {
   buildMobileNotificationResponseDeepLink,
   buildMobileNotificationResponseKey,
+  resolveMobileNotificationReplyText,
 } from './notifications/mobileNotificationTarget';
 import {
   requestCameraPermission,
@@ -98,6 +101,7 @@ import { useMobileRemoteAuthStore } from './stores/mobile-remote-auth-store';
 import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-store';
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type { ActiveChatTarget } from './types/mobileApp';
+import { injectSafeMobileJavaScript } from './utils/mobileInjectedJavaScript';
 import {
   matchesNotificationChatScope,
   reconcileNotificationChatTargetForUrl,
@@ -153,22 +157,34 @@ function normalizeMobileWebWorkspaceId(workspaceId: string | null | undefined): 
   return trimmed;
 }
 
-function parseScopedMobileChatUrl(url: string): { deviceId: string; workspaceId: string } | null {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'aglit-ai:' || parsed.hostname !== 'devices') {
-      return null;
-    }
-    const pathParts = parsed.pathname.split('/').filter(Boolean);
-    if (pathParts.length < 4 || pathParts[1] !== 'workspaces' || pathParts[3] !== 'chats') {
-      return null;
-    }
-    const deviceId = pathParts[0]?.trim();
-    const workspaceId = pathParts[2]?.trim();
-    return deviceId && workspaceId ? { deviceId, workspaceId } : null;
-  } catch {
+type ScopedMobileChatTarget = ActiveChatTarget & { deviceId: string; workspaceId: string };
+
+function parseScopedMobileChatUrl(url: string): ScopedMobileChatTarget | null {
+  const target = parseDeepLink(url);
+  if (!target || (target.type !== 'start' && target.type !== 'session')) {
     return null;
   }
+  const deviceId = target.deviceId?.trim();
+  const workspaceId = target.workspaceId?.trim();
+  if (!deviceId || !workspaceId) {
+    return null;
+  }
+  return {
+    agentId: target.agentId?.trim() || '',
+    title: 'Chat',
+    deviceId,
+    workspaceId,
+    surface: 'chat',
+    mode: target.mode,
+    ...(target.type === 'session'
+      ? {
+          sessionId: target.sessionId,
+          audit: target.audit,
+          loginToken: target.loginToken,
+          pendingLaunchMessage: target.followUp,
+        }
+      : {}),
+  };
 }
 
 function buildMobileWebSessionSyncSource(params: {
@@ -369,6 +385,7 @@ function AppContent(): React.JSX.Element {
   const [accessTokenVersion, setAccessTokenVersion] = useState(0);
   const [hasSession, setHasSession] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
+  const [initialLinkHydrationReady, setInitialLinkHydrationReady] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -377,6 +394,10 @@ function AppContent(): React.JSX.Element {
     Record<string, RemoteSessionRecord>
   >({});
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
+  const [isMobileWebViewRenderReady, setIsMobileWebViewRenderReady] = useState(false);
+  const [mobileWebViewReadySessionId, setMobileWebViewReadySessionId] = useState<string | null>(
+    null
+  );
   const [webViewDebugLabel, setWebViewDebugLabel] = useState<string | null>(null);
   const [mobileDesktopStreamFullscreen, setMobileDesktopStreamFullscreen] = useState(false);
   const [remoteSessionCookieResetKey, setRemoteSessionCookieResetKey] = useState(0);
@@ -385,7 +406,23 @@ function AppContent(): React.JSX.Element {
   const [notificationChatTarget, setNotificationChatTarget] = useState<ActiveChatTarget | null>(
     null
   );
+  const [scopedChatTarget, setScopedChatTarget] = useState<ActiveChatTarget | null>(null);
   const handledNotificationResponsesRef = useRef<Map<string, number>>(new Map());
+  const coldRemoteSessionRepairKeyRef = useRef<string | null>(null);
+  const handleMobileWebViewRenderReady = useCallback(
+    (ready: boolean, target?: { sessionId?: string | null }) => {
+      setIsMobileWebViewRenderReady(ready);
+      setMobileWebViewReadySessionId(
+        ready && typeof target?.sessionId === 'string' && target.sessionId.trim().length > 0
+          ? target.sessionId.trim()
+          : null
+      );
+      if (ready) {
+        setIsRestoringSession(false);
+      }
+    },
+    []
+  );
 
   const remoteAuthBootstrapReady = useMobileRemoteAuthStore(
     state => state.remoteAuthBootstrapReady
@@ -426,7 +463,12 @@ function AppContent(): React.JSX.Element {
         signingKeysRef.current?.privateKeyBase64 &&
         encryptionKeysRef.current?.privateKeyBase64
       );
-      const routeKey = [target.deviceId, target.workspaceId].join('|');
+      const routeKey = [
+        target.deviceId,
+        target.workspaceId,
+        target.agentId,
+        target.sessionId ?? '',
+      ].join('|');
       const isAlreadySelected =
         activeRemoteDeviceIdRef.current === target.deviceId &&
         selectedWorkspaceId === target.workspaceId;
@@ -441,6 +483,7 @@ function AppContent(): React.JSX.Element {
       activeRemoteDeviceIdRef.current = target.deviceId;
       setActiveRemoteDeviceId(target.deviceId);
       setSelectedWorkspaceId(target.workspaceId);
+      setScopedChatTarget(target);
       void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, target.deviceId).catch(
         () => {}
       );
@@ -503,7 +546,8 @@ function AppContent(): React.JSX.Element {
 
     void Linking.getInitialURL()
       .then(openScopedChatUrl)
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setInitialLinkHydrationReady(true));
 
     return () => {
       subscription.remove();
@@ -658,7 +702,7 @@ function AppContent(): React.JSX.Element {
   }, [shouldShowNativeLogin]);
 
   const mobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
-    if (!hasSession || !mobileWebChatDeviceId) {
+    if (!hasSession || !initialLinkHydrationReady || !mobileWebChatDeviceId) {
       return null;
     }
     return {
@@ -668,7 +712,13 @@ function AppContent(): React.JSX.Element {
       workspaceId: mobileWebChatWorkspaceId ?? undefined,
       surface: 'chat',
     };
-  }, [hasSession, mobileWebChatDeviceId, mobileWebChatWorkspaceId, mobileWebRouteAgentId]);
+  }, [
+    hasSession,
+    initialLinkHydrationReady,
+    mobileWebChatDeviceId,
+    mobileWebChatWorkspaceId,
+    mobileWebRouteAgentId,
+  ]);
 
   const {
     emailAddress,
@@ -742,7 +792,7 @@ function AppContent(): React.JSX.Element {
     webViewUserEmailRef,
     setWebViewReloadKey,
     setAppLifecycleState,
-    setChatReady: noop,
+    setChatReady: handleMobileWebViewRenderReady,
     setNotificationChatTarget,
     refreshAccessTokenSafely,
     finalizeWithAuthorizationCodeRef,
@@ -917,7 +967,12 @@ function AppContent(): React.JSX.Element {
     remoteDevicesLoading;
   const effectiveMobileWebRouteAgentId = effectiveMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID;
   const effectiveMobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
-    if (!hasSession || !mobileWebChatDeviceId || isWaitingForManagedWorkspaceSelection) {
+    if (
+      !hasSession ||
+      !initialLinkHydrationReady ||
+      !mobileWebChatDeviceId ||
+      isWaitingForManagedWorkspaceSelection
+    ) {
       return null;
     }
     if (
@@ -928,6 +983,13 @@ function AppContent(): React.JSX.Element {
       )
     ) {
       return notificationChatTarget;
+    }
+    if (
+      scopedChatTarget?.deviceId?.trim() === mobileWebChatDeviceId &&
+      normalizeMobileWebWorkspaceId(scopedChatTarget.workspaceId) ===
+        effectiveMobileWebChatWorkspaceId
+    ) {
+      return scopedChatTarget;
     }
     return {
       agentId: effectiveMobileWebRouteAgentId,
@@ -940,12 +1002,19 @@ function AppContent(): React.JSX.Element {
     effectiveMobileWebChatWorkspaceId,
     effectiveMobileWebRouteAgentId,
     hasSession,
+    initialLinkHydrationReady,
     isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
     notificationChatTarget,
+    scopedChatTarget,
   ]);
   const mobileWebChatSource = useMemo(() => {
-    if (!hasSession || !mobileWebChatDeviceId || isWaitingForManagedWorkspaceSelection) {
+    if (
+      !hasSession ||
+      !initialLinkHydrationReady ||
+      !mobileWebChatDeviceId ||
+      isWaitingForManagedWorkspaceSelection
+    ) {
       return null;
     }
     const routeTarget = effectiveMobileWebChatTarget;
@@ -990,6 +1059,7 @@ function AppContent(): React.JSX.Element {
     effectiveMobileWebRouteAgentId,
     effectiveMobileWebChatTarget,
     hasSession,
+    initialLinkHydrationReady,
     isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
     webViewReloadKey,
@@ -1027,6 +1097,9 @@ function AppContent(): React.JSX.Element {
     isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
   ]);
+  useEffect(() => {
+    setIsMobileWebViewRenderReady(false);
+  }, [mobileWebChatStableTargetKey, webViewReloadKey]);
   const mobileWebRemoteSession = mobileWebChatDeviceId
     ? (remoteSessionByDevice[mobileWebChatDeviceId] ??
       remoteSessionByDeviceRef.current[mobileWebChatDeviceId])
@@ -1315,6 +1388,39 @@ function AppContent(): React.JSX.Element {
   }, [repairMobileWebRemoteSessionAuth, setAnywhereAccessDialogBindings]);
 
   useEffect(() => {
+    if (!hasSession || !remoteAuthBootstrapReady || !mobileWebChatDeviceId) {
+      return;
+    }
+
+    const repairKey = [
+      mobileWebChatDeviceId,
+      effectiveMobileWebChatWorkspaceId ?? '',
+      publicSessionIdRef.current ?? '',
+    ].join('|');
+    if (coldRemoteSessionRepairKeyRef.current === repairKey) {
+      return;
+    }
+    coldRemoteSessionRepairKeyRef.current = repairKey;
+
+    void repairMobileWebRemoteSessionAuth('cold_restore').then(repaired => {
+      console.log('[mobile-web-shell] Cold remote session repair result', {
+        deviceId: mobileWebChatDeviceId,
+        workspaceId: effectiveMobileWebChatWorkspaceId,
+        repaired,
+      });
+      if (!repaired && coldRemoteSessionRepairKeyRef.current === repairKey) {
+        coldRemoteSessionRepairKeyRef.current = null;
+      }
+    });
+  }, [
+    effectiveMobileWebChatWorkspaceId,
+    hasSession,
+    mobileWebChatDeviceId,
+    remoteAuthBootstrapReady,
+    repairMobileWebRemoteSessionAuth,
+  ]);
+
+  useEffect(() => {
     if (Platform.OS === 'web') {
       return;
     }
@@ -1362,13 +1468,15 @@ function AppContent(): React.JSX.Element {
       }
     };
 
-    const handleNotificationResponse = async (response: Notifications.NotificationResponse) => {
+    const handleNotificationResponse = async (
+      response: Notifications.NotificationResponse
+    ): Promise<boolean> => {
       const responseKey = buildMobileNotificationResponseKey(response);
       const handledAt = responseKey
         ? handledNotificationResponsesRef.current.get(responseKey)
         : undefined;
       if (handledAt && Date.now() - handledAt < 60_000) {
-        return;
+        return false;
       }
       if (responseKey) {
         handledNotificationResponsesRef.current.set(responseKey, Date.now());
@@ -1397,20 +1505,228 @@ function AppContent(): React.JSX.Element {
         }
         if (!decryptedData) {
           console.warn('[Notifications] Encrypted notification remained unavailable after repair');
-          return;
+          return false;
         }
       }
 
       const notificationData = decryptedData ? { ...rawData, ...decryptedData } : rawData;
-      const userText = (response as { userText?: unknown }).userText;
-      const deepLink = buildMobileNotificationResponseDeepLink(
-        notificationData,
-        response.actionIdentifier,
-        typeof userText === 'string' ? userText : null
-      );
+      const actionIdentifier = response.actionIdentifier;
+      const isDefaultTap = actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER;
+      const notificationAgentId =
+        typeof notificationData.agentId === 'string' ? notificationData.agentId.trim() : '';
+      const notificationSessionId =
+        typeof notificationData.sessionId === 'string' ? notificationData.sessionId.trim() : '';
+      const notificationWorkspaceId =
+        typeof notificationData.workspaceId === 'string' ? notificationData.workspaceId.trim() : '';
+      const notificationDeviceId =
+        (typeof notificationData.deviceId === 'string' ? notificationData.deviceId.trim() : '') ||
+        activeRemoteDeviceIdRef.current?.trim() ||
+        pickStoredDeviceId(null, activeRemoteDeviceIdRef, remoteSessionByDeviceRef.current);
+
+      const prepareActionRequest = async (body: unknown) => {
+        if (!notificationDeviceId) {
+          throw new Error('Notification action is missing its device scope');
+        }
+        activeRemoteDeviceIdRef.current = notificationDeviceId;
+        setActiveRemoteDeviceId(notificationDeviceId);
+        if (notificationWorkspaceId) {
+          setSelectedWorkspaceId(notificationWorkspaceId);
+        }
+
+        let remoteSession = remoteSessionByDeviceRef.current[notificationDeviceId];
+        let signingKeys = signingKeysRef.current;
+        let encryptionKeys = encryptionKeysRef.current;
+        if (
+          !remoteSession?.sessionToken ||
+          !remoteSession.serverPublicKey ||
+          !signingKeys?.privateKeyBase64 ||
+          !encryptionKeys?.privateKeyBase64
+        ) {
+          const repaired = await bootstrapOrRepairAnywhereAccessSession('notification_action');
+          if (!repaired) {
+            throw new Error('Unable to restore Anywhere Access for the notification action');
+          }
+          remoteSession = remoteSessionByDeviceRef.current[notificationDeviceId];
+          signingKeys = signingKeysRef.current;
+          encryptionKeys = encryptionKeysRef.current;
+        }
+        if (
+          !remoteSession?.sessionToken ||
+          !remoteSession.serverPublicKey ||
+          !signingKeys?.privateKeyBase64 ||
+          !encryptionKeys?.privateKeyBase64
+        ) {
+          throw new Error('Notification action credentials are incomplete after repair');
+        }
+
+        return prepareEncryptedRemoteSessionRequest(body, {
+          signing: signingKeys,
+          encryption: {
+            ...encryptionKeys,
+            serverPublicKeyBase64: remoteSession.serverPublicKey,
+          },
+          remoteSessionToken: remoteSession.sessionToken,
+          bearerToken: accessTokenRef.current,
+          headers: buildAuthHeaders(),
+          randomBytes: ExpoCrypto.getRandomBytes,
+          generateNonce,
+          signRequest: ({ privateKeyBase64, body: requestBody, nonce, algorithm }) =>
+            signRequestWithKey(privateKeyBase64, requestBody, nonce, algorithm),
+          getCachedAesKey: () => null,
+        });
+      };
+
+      if (actionIdentifier === 'approve' || actionIdentifier === 'reject') {
+        const notificationType =
+          typeof notificationData.type === 'string' ? notificationData.type : '';
+        const toolExecutionId =
+          typeof notificationData.id === 'string' ? notificationData.id.trim() : '';
+        if (
+          notificationType !== 'tool_approval_required' ||
+          !toolExecutionId ||
+          !notificationAgentId ||
+          !notificationDeviceId
+        ) {
+          console.warn('[Notifications] Ignoring incomplete approval action payload', {
+            actionIdentifier,
+            notificationType,
+            hasToolExecutionId: Boolean(toolExecutionId),
+            hasAgentId: Boolean(notificationAgentId),
+            hasDeviceId: Boolean(notificationDeviceId),
+          });
+          return false;
+        }
+        try {
+          const approvalPayload = {
+            ...(notificationSessionId ? { targetSessionId: notificationSessionId } : {}),
+            reason: `${actionIdentifier === 'approve' ? 'Approved' : 'Denied'} from mobile notification`,
+          };
+          const prepared = await prepareActionRequest(approvalPayload);
+          const approvalUrl = remoteRuntimeClient.url(
+            actionIdentifier === 'approve'
+              ? RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC
+              : RuntimeApiEndpoint.REJECT_TOOL_PUBLIC,
+            { toolExecutionId },
+            { query: { deviceId: notificationDeviceId } }
+          );
+          const approvalResponse = await fetch(approvalUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...prepared.headers,
+            },
+            body: JSON.stringify(prepared.jsonBody),
+          });
+          if (!approvalResponse.ok) {
+            throw new Error(`Approval endpoint returned ${approvalResponse.status}`);
+          }
+          console.log('[Notifications] Completed approval action', {
+            actionIdentifier,
+            toolExecutionId,
+          });
+          if (responseKey) {
+            await SecureStore.setItemAsync(
+              'aglit_last_handled_notification_response',
+              JSON.stringify({ key: responseKey, handledAt: Date.now() })
+            );
+          }
+        } catch (error) {
+          console.warn('[Notifications] Approval action failed', {
+            actionIdentifier,
+            toolExecutionId,
+            error,
+          });
+        }
+        return false;
+      }
+
+      const isSuggestedFollowUp = /^followup_[1-3]$/.test(actionIdentifier);
+      if (actionIdentifier === 'reply' || isSuggestedFollowUp) {
+        const userText = (response as { userText?: unknown }).userText;
+        const replyText =
+          resolveMobileNotificationReplyText(
+            notificationData,
+            actionIdentifier,
+            typeof userText === 'string' ? userText : null
+          ) ?? '';
+        if (!replyText || !notificationAgentId || !notificationSessionId || !notificationDeviceId) {
+          console.warn('[Notifications] Ignoring incomplete native reply payload', {
+            hasReply: Boolean(replyText),
+            hasAgentId: Boolean(notificationAgentId),
+            hasSessionId: Boolean(notificationSessionId),
+            hasDeviceId: Boolean(notificationDeviceId),
+          });
+          return false;
+        }
+        try {
+          const replyPayload = {
+            agentId: notificationAgentId,
+            query: replyText,
+            message: replyText,
+            sessionId: notificationSessionId,
+          };
+          const prepared = await prepareActionRequest(replyPayload);
+          const replyUrl = remoteRuntimeClient.url(
+            RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC,
+            {},
+            {
+              query: {
+                deviceId: notificationDeviceId,
+                ...(notificationWorkspaceId ? { workspaceId: notificationWorkspaceId } : {}),
+              },
+            }
+          );
+          const replyResponse = await fetch(replyUrl, {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+              ...prepared.headers,
+            },
+            body: JSON.stringify(prepared.jsonBody),
+          });
+          if (!replyResponse.ok) {
+            throw new Error(`Reply endpoint returned ${replyResponse.status}`);
+          }
+          const replyResult = (await replyResponse.json().catch(() => null)) as {
+            success?: boolean;
+            sessionId?: string;
+          } | null;
+          if (replyResult?.success === false) {
+            throw new Error('The runtime did not accept the notification reply');
+          }
+          if (replyResult?.sessionId && replyResult.sessionId !== notificationSessionId) {
+            throw new Error('The notification reply was routed to a different session');
+          }
+          console.log('[Notifications] Sent native reply', {
+            sessionId: notificationSessionId,
+          });
+          if (responseKey) {
+            await SecureStore.setItemAsync(
+              'aglit_last_handled_notification_response',
+              JSON.stringify({ key: responseKey, handledAt: Date.now() })
+            );
+          }
+        } catch (error) {
+          console.warn('[Notifications] Native reply failed', {
+            sessionId: notificationSessionId,
+            error,
+          });
+        }
+        return false;
+      }
+
+      if (!isDefaultTap) {
+        console.warn('[Notifications] Ignoring unknown non-navigation action', {
+          actionIdentifier,
+        });
+        return false;
+      }
+
+      const deepLink = buildMobileNotificationResponseDeepLink(notificationData);
       const parsedTarget = deepLink ? parseDeepLink(deepLink) : null;
       if (!parsedTarget || parsedTarget.type !== 'session') {
-        return;
+        return false;
       }
       const payloadAgentId =
         typeof notificationData.agentId === 'string' ? notificationData.agentId.trim() : '';
@@ -1424,7 +1740,7 @@ function AppContent(): React.JSX.Element {
         console.warn('[Notifications] Cannot open session notification without a device', {
           sessionId: target.sessionId,
         });
-        return;
+        return false;
       }
 
       activeRemoteDeviceIdRef.current = targetDeviceId;
@@ -1447,7 +1763,7 @@ function AppContent(): React.JSX.Element {
             deviceId: targetDeviceId,
             sessionId: target.sessionId,
           });
-          return;
+          return false;
         }
       }
 
@@ -1460,16 +1776,24 @@ function AppContent(): React.JSX.Element {
         mode: target.mode,
         audit: target.audit === true,
         loginToken: target.loginToken,
-        pendingLaunchMessage: target.followUp,
+        pendingSessionReply: target.followUp
+          ? {
+              id:
+                responseKey ?? `notification-reply:${target.sessionId}:${Date.now().toString(36)}`,
+              responseKey,
+              message: target.followUp,
+            }
+          : null,
         surface: 'chat',
         openLoadingImmediately: true,
       });
-      if (responseKey) {
+      if (responseKey && !target.followUp) {
         void SecureStore.setItemAsync(
           'aglit_last_handled_notification_response',
           JSON.stringify({ key: responseKey, handledAt: Date.now() })
         ).catch(() => {});
       }
+      return Boolean(target.followUp);
     };
 
     const handleResponseOnce = async (response: Notifications.NotificationResponse) => {
@@ -1492,8 +1816,10 @@ function AppContent(): React.JSX.Element {
           }
         }
       }
-      await handleNotificationResponse(response);
-      await Notifications.clearLastNotificationResponseAsync();
+      const awaitingSessionReplyDispatch = await handleNotificationResponse(response);
+      if (!awaitingSessionReplyDispatch) {
+        await Notifications.clearLastNotificationResponseAsync();
+      }
     };
 
     const subscription = Notifications.addNotificationResponseReceivedListener(response => {
@@ -1555,7 +1881,7 @@ function AppContent(): React.JSX.Element {
     toAbsoluteUrl,
     setRemoteSessionCookieResetKey,
     setLoadedChatTargetKey: noop,
-    setChatReady: noop,
+    setChatReady: handleMobileWebViewRenderReady,
     markChatHtmlTargetFailed: noop,
     setActiveChat: noop,
     normalizeAgentIdForMatch,
@@ -1570,6 +1896,29 @@ function AppContent(): React.JSX.Element {
     mountedChatTarget: effectiveMobileWebChatTarget,
     setRemoteSurfaceChatOpen: noop,
     setWebViewDebugLabel: SHOW_WEBVIEW_DEBUG_OVERLAY ? setWebViewDebugLabel : undefined,
+    onMobileSessionReplyResult: (result: {
+      status?: string;
+      replyId?: string;
+      responseKey?: string | null;
+      sessionId?: string | null;
+    }) => {
+      if (result.status !== 'sent' || !result.replyId) {
+        return;
+      }
+      setNotificationChatTarget(previous => {
+        if (!previous || previous.pendingSessionReply?.id !== result.replyId) {
+          return previous;
+        }
+        return { ...previous, pendingSessionReply: null };
+      });
+      if (result.responseKey) {
+        void SecureStore.setItemAsync(
+          'aglit_last_handled_notification_response',
+          JSON.stringify({ key: result.responseKey, handledAt: Date.now() })
+        ).catch(() => {});
+      }
+      void Notifications.clearLastNotificationResponseAsync().catch(() => {});
+    },
     onMobileDesktopStreamStateChange: (fullscreen: boolean) => {
       setMobileDesktopStreamFullscreen(fullscreen);
       injectMobileWebViewBridgeRepair(
@@ -1579,6 +1928,42 @@ function AppContent(): React.JSX.Element {
     },
     runtime,
   });
+
+  useEffect(() => {
+    const target = effectiveMobileWebChatTarget;
+    const pendingReply = target?.pendingSessionReply;
+    const targetSessionId = target?.sessionId?.trim() || null;
+    if (
+      !target ||
+      !pendingReply?.id ||
+      !pendingReply.message.trim() ||
+      !targetSessionId ||
+      !isMobileWebViewRenderReady ||
+      mobileWebViewReadySessionId !== targetSessionId ||
+      !chatWebViewRef.current?.injectJavaScript
+    ) {
+      return;
+    }
+
+    injectSafeMobileJavaScript(
+      chatWebViewRef.current,
+      'notification-existing-session-reply',
+      `
+        var pendingReply = ${JSON.stringify({
+          id: pendingReply.id,
+          responseKey: pendingReply.responseKey ?? null,
+          sessionId: targetSessionId,
+          agentId: target.agentId,
+          workspaceId: target.workspaceId ?? null,
+          message: pendingReply.message.trim(),
+          createdAt: Date.now(),
+        })};
+        window.__AGLIT_MOBILE_PENDING_SESSION_REPLY__ = pendingReply;
+        window.dispatchEvent(new CustomEvent('aglitMobileSessionReply', { detail: pendingReply }));
+        true;
+      `
+    );
+  }, [effectiveMobileWebChatTarget, isMobileWebViewRenderReady, mobileWebViewReadySessionId]);
 
   if (shouldShowNativeLogin) {
     return (
@@ -1641,11 +2026,13 @@ function AppContent(): React.JSX.Element {
         webViewRef={chatWebViewRef}
         bridgeScript={mobileWebBridgeScript}
         reloadKey={webViewReloadKey}
-        loadingLabel={isRestoringSession || !remoteAuthBootstrapReady ? 'Opening chat' : 'Chat'}
+        loadingLabel="Opening chat"
+        isReady={isMobileWebViewRenderReady}
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
         safeAreaInsets={authenticatedWebContentInset}
         onMessage={handleWebViewMessage}
         onLoadStart={event => {
+          handleMobileWebViewRenderReady(false);
           if (!SHOW_WEBVIEW_DEBUG_OVERLAY) {
             return;
           }
@@ -1656,7 +2043,7 @@ function AppContent(): React.JSX.Element {
           const nativeEvent = event?.nativeEvent;
           if (SHOW_WEBVIEW_DEBUG_OVERLAY) {
             const url = nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
-            setWebViewDebugLabel(`Loaded ${url}`);
+            setWebViewDebugLabel(`Document loaded; waiting for chat UI ${url}`);
           }
           setNotificationChatTarget(currentTarget =>
             reconcileNotificationChatTargetForUrl(
@@ -1664,7 +2051,6 @@ function AppContent(): React.JSX.Element {
               nativeEvent?.url ?? mobileWebChatSource?.uri ?? null
             )
           );
-          setIsRestoringSession(false);
         }}
         onError={event => {
           const nativeEvent = event?.nativeEvent;
@@ -1676,6 +2062,7 @@ function AppContent(): React.JSX.Element {
               }`.trim()
             );
           }
+          handleMobileWebViewRenderReady(true);
           setIsRestoringSession(false);
         }}
         onHttpError={event => {
@@ -1688,6 +2075,7 @@ function AppContent(): React.JSX.Element {
               }`.trim()
             );
           }
+          handleMobileWebViewRenderReady(true);
           setIsRestoringSession(false);
         }}
       />

@@ -172,6 +172,11 @@ export type ActiveChatTarget = {
   loginToken?: string | null;
   initialSessionSnapshot?: SessionConversation | null;
   pendingLaunchMessage?: string | null;
+  pendingSessionReply?: {
+    id: string;
+    responseKey?: string | null;
+    message: string;
+  } | null;
   launchIntent?: MobileChatLaunchIntent | null;
   openLoadingImmediately?: boolean;
   surface?: 'chat' | 'computer' | 'terminal';

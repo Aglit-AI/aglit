@@ -272,6 +272,23 @@ export function buildMobileNotificationResponseDeepLink(
   }
 }
 
+export function resolveMobileNotificationReplyText(
+  notificationData: NotificationTargetData,
+  actionIdentifier?: string | null,
+  userText?: string | null
+): string | undefined {
+  if (actionIdentifier === 'reply') {
+    return typeof userText === 'string' && userText.trim().length > 0
+      ? userText.trim()
+      : undefined;
+  }
+  const followUpMatch = /^followup_([1-3])$/.exec(actionIdentifier ?? '');
+  if (!followUpMatch) {
+    return undefined;
+  }
+  return readNonEmptyString(notificationData, `followUp${followUpMatch[1]}`);
+}
+
 export function buildMobileNotificationResponseKey(
   response: NotificationResponseIdentity
 ): string | undefined {

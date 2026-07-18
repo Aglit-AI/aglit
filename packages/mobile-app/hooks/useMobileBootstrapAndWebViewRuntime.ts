@@ -5,6 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
+import { readMobileBootstrapStorage } from './mobileBootstrapStorage';
 import {
   arrayBufferToBase64,
   deriveECDHPublicKeyBase64,
@@ -498,22 +499,44 @@ true;
     didBootstrapRef.current = true;
 
     const bootstrap = async () => {
+      const bootstrapStartedAt = Date.now();
       try {
-        const storedRefreshToken = await SecureStore.getItemAsync(refreshTokenStorageKey);
-        const storedEmail = await SecureStore.getItemAsync(userEmailStorageKey);
-        const storedProvider = await SecureStore.getItemAsync(oauthProviderStorageKey);
-        const storedPublicSessionId = await SecureStore.getItemAsync('aglit_public_session_id');
-        const storedCsrfToken = await SecureStore.getItemAsync(csrfTokenStorageKey);
-        const storedRemoteSessionToken = await SecureStore.getItemAsync(
-          remoteSessionTokenStorageKey
+        const {
+          storedRefreshToken,
+          storedEmail,
+          storedProvider,
+          storedPublicSessionId,
+          storedCsrfToken,
+          storedRemoteSessionToken,
+          storedRemoteSessionId,
+          storedSessionMap,
+          storedActiveDeviceId,
+          storedActiveWorkspaceId,
+          storedClientInstanceId,
+          storedSigningKeys,
+          storedEncryptionKeys,
+        } = await readMobileBootstrapStorage(
+          {
+            refreshToken: refreshTokenStorageKey,
+            userEmail: userEmailStorageKey,
+            oauthProvider: oauthProviderStorageKey,
+            csrfToken: csrfTokenStorageKey,
+            remoteSessionToken: remoteSessionTokenStorageKey,
+            remoteSessionId: remoteSessionIdStorageKey,
+            remoteSessionMap: remoteSessionMapStorageKey,
+            activeRemoteDevice: activeRemoteDeviceStorageKey,
+            activeRemoteWorkspace: activeRemoteWorkspaceStorageKey,
+            clientInstance: clientInstanceStorageKey,
+            signingKeys: signingKeysStorageKey,
+            encryptionKeys: encryptionKeysStorageKey,
+          },
+          SecureStore.getItemAsync
         );
-        const storedRemoteSessionId = await SecureStore.getItemAsync(remoteSessionIdStorageKey);
-        const storedSessionMap = await SecureStore.getItemAsync(remoteSessionMapStorageKey);
-        const storedActiveDeviceId = await SecureStore.getItemAsync(activeRemoteDeviceStorageKey);
-        const storedActiveWorkspaceId = activeRemoteWorkspaceStorageKey
-          ? await SecureStore.getItemAsync(activeRemoteWorkspaceStorageKey)
-          : null;
-        const storedClientInstanceId = await SecureStore.getItemAsync(clientInstanceStorageKey);
+        console.info('[bootstrap] secure storage restored', {
+          durationMs: Date.now() - bootstrapStartedAt,
+          readCount: 13,
+          concurrency: 'parallel',
+        });
 
         if (storedEmail && !userEmail) {
           setUserEmail(storedEmail);
@@ -611,7 +634,6 @@ true;
           void SecureStore.setItemAsync(clientInstanceStorageKey, newClientId).catch(() => {});
         }
 
-        const storedSigningKeys = await SecureStore.getItemAsync(signingKeysStorageKey);
         if (storedSigningKeys) {
           try {
             const parsed = JSON.parse(storedSigningKeys);
@@ -637,7 +659,6 @@ true;
           }
         }
 
-        const storedEncryptionKeys = await SecureStore.getItemAsync(encryptionKeysStorageKey);
         if (storedEncryptionKeys) {
           try {
             const parsed = JSON.parse(storedEncryptionKeys);
@@ -953,7 +974,7 @@ true;
             } else {
               if (hasRecoverableLocalSessionState()) {
                 console.warn(
-                  `[auth] /users/me bootstrap probe returned ${response.status}; remote material is present but public login is required`
+                  `[auth] /users/me bootstrap probe returned ${response.status}; preserving the chat surface while public auth is repaired`
                 );
                 markBootstrapPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`, {
                   preserveChatSurface: true,

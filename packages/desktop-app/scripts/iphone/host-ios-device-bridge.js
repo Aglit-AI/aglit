@@ -2813,7 +2813,7 @@ async function mobileActionUnlocked(payload) {
       sleep: 'lock',
     };
     if (coreDeviceButtonMap[button]) {
-      return await pressHidButton(udid, coreDeviceButtonMap[button]);
+      return await pressHidButtonBestEffort(udid, coreDeviceButtonMap[button]);
     }
     return resultPayload(
       await runPymobiledevice3(['developer', 'wda', 'press', button, '--udid', udid], {

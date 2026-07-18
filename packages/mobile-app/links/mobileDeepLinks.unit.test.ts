@@ -31,6 +31,21 @@ test('keeps scoped mobile chat collection routes as start targets', () => {
   });
 });
 
+test('preserves an explicit agent on scoped mobile chat collection routes', () => {
+  assert.deepEqual(
+    parseDeepLink(
+      'aglit-ai://devices/device-1/workspaces/workspace-1/chats?agentId=aglit-agle-agent'
+    ),
+    {
+      type: 'start',
+      agentId: 'aglit-agle-agent',
+      deviceId: 'device-1',
+      mode: 'chat',
+      workspaceId: 'workspace-1',
+    }
+  );
+});
+
 test('uses root-agent when scoped session routes omit agentId', () => {
   assert.deepEqual(
     parseDeepLink('aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1'),

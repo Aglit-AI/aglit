@@ -173,6 +173,7 @@ export function parseDeepLink(url: string): DeepLinkTarget {
         }
         return {
           type: 'start',
+          ...(agentIdFromQuery ? { agentId: agentIdFromQuery } : {}),
           deviceId: deviceIdFromPath.trim(),
           mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
           workspaceId: workspaceIdFromPath.trim(),

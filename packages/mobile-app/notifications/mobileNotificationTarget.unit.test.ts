@@ -5,6 +5,7 @@ import {
   buildMobileNotificationDeepLink,
   buildMobileNotificationResponseDeepLink,
   buildMobileNotificationResponseKey,
+  resolveMobileNotificationReplyText,
 } from './mobileNotificationTarget';
 
 test('preserves an explicit notification deep link without additional context', () => {
@@ -99,4 +100,20 @@ test('uses notification request and action identity to deduplicate tap replay', 
     }),
     'notification-1:view'
   );
+});
+
+test('resolves typed native replies without treating notification taps as messages', () => {
+  assert.equal(resolveMobileNotificationReplyText({}, 'reply', '  Continue  '), 'Continue');
+  assert.equal(resolveMobileNotificationReplyText({}, 'default', 'Do not send'), undefined);
+});
+
+test('resolves suggested follow-up actions from their matching payload field', () => {
+  assert.equal(
+    resolveMobileNotificationReplyText(
+      { followUp1: 'First choice', followUp2: 'Second choice' },
+      'followup_2'
+    ),
+    'Second choice'
+  );
+  assert.equal(resolveMobileNotificationReplyText({ followUp4: 'Invalid' }, 'followup_4'), undefined);
 });

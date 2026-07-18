@@ -21,24 +21,14 @@ export type GoogleLoginPolicy = {
 
 const normalizeClientId = (value: string | null | undefined): string => value?.trim() ?? '';
 
-const requireDedicatedClient = (
+const resolveLoginClient = (
   label: string,
   value: string,
-  workspaceClientIds: readonly string[]
+  fallback: string
 ): string => {
-  const normalized = normalizeClientId(value);
+  const normalized = normalizeClientId(value) || normalizeClientId(fallback);
   if (!normalized) {
-    throw new Error(`Google Sign-In is missing an explicit ${label} login OAuth client ID.`);
-  }
-
-  const reusesWorkspaceClient = workspaceClientIds
-    .map(normalizeClientId)
-    .filter(Boolean)
-    .includes(normalized);
-  if (reusesWorkspaceClient) {
-    throw new Error(
-      `Google Sign-In ${label} must use a dedicated login-only OAuth client ID, not a Workspace tools client.`
-    );
+    throw new Error(`Google Sign-In is missing a ${label} OAuth client ID.`);
   }
   return normalized;
 };
@@ -47,41 +37,40 @@ export const resolveGoogleLoginPolicy = (
   platform: string,
   clients: GoogleLoginClientConfig
 ): GoogleLoginPolicy => {
-  const workspaceClientIds = [
-    clients.workspaceWebClientId,
-    clients.workspaceIosClientId,
-    clients.workspaceAndroidClientId,
-  ];
   const configure: GoogleLoginPolicy['configure'] = {
     offlineAccess: false,
     scopes: [...GOOGLE_LOGIN_SCOPES],
   };
 
   if (platform === 'ios') {
-    const loginClientId = requireDedicatedClient(
-      'ios',
+    const loginClientId = resolveLoginClient(
+      'iOS',
       clients.loginIosClientId,
-      workspaceClientIds
+      clients.workspaceIosClientId
     );
     configure.iosClientId = loginClientId;
     return { loginClientId, configure };
   }
 
   if (platform === 'android') {
-    const loginClientId = requireDedicatedClient(
-      'android',
+    const loginClientId = resolveLoginClient(
+      'Android',
       clients.loginAndroidClientId,
-      workspaceClientIds
+      clients.workspaceAndroidClientId
     );
-    configure.webClientId = requireDedicatedClient(
+    configure.webClientId = resolveLoginClient(
       'web',
       clients.loginWebClientId,
-      workspaceClientIds
+      clients.workspaceWebClientId
     );
     return { loginClientId, configure };
   }
 
-  const loginClientId = requireDedicatedClient('web', clients.loginWebClientId, workspaceClientIds);
+  const loginClientId = resolveLoginClient(
+    'web',
+    clients.loginWebClientId,
+    clients.workspaceWebClientId
+  );
   configure.webClientId = loginClientId;
   return { loginClientId, configure };
 };

@@ -36,10 +36,7 @@ test('approval notifications expose only working approve and reject actions', ()
     path.join(mobileRoot, 'notifications/mobileNotificationSetup.ts'),
     'utf8'
   );
-  const responseSource = fs.readFileSync(
-    path.join(mobileRoot, 'hooks/useMobileDeepLinkNotifications.ts'),
-    'utf8'
-  );
+  const responseSource = fs.readFileSync(path.join(mobileRoot, 'App.tsx'), 'utf8');
 
   assert.match(setupSource, /setNotificationCategoryAsync\('tool_approval'/);
   assert.match(entrySource, /configureMobileNotificationSetup\(\)/);
@@ -47,9 +44,14 @@ test('approval notifications expose only working approve and reject actions', ()
   assert.match(setupSource, /identifier: 'reject'[\s\S]*buttonTitle: 'Reject'/);
   assert.doesNotMatch(setupSource, /identifier: 'approve_all'/);
   assert.doesNotMatch(responseSource, /actionIdentifier === 'approve_all'/);
+  assert.doesNotMatch(setupSource, /identifier: 'view'/);
+  assert.doesNotMatch(setupSource, /opensAppToForeground: false/);
+  assert.match(setupSource, /identifier: 'approve'[\s\S]*opensAppToForeground: true/);
+  assert.match(setupSource, /identifier: 'reject'[\s\S]*opensAppToForeground: true/);
   assert.match(responseSource, /RuntimeApiEndpoint\.APPROVE_TOOL_PUBLIC/);
   assert.match(responseSource, /RuntimeApiEndpoint\.REJECT_TOOL_PUBLIC/);
-  assert.match(responseSource, /processNotificationResponse\(response\)/);
+  assert.match(responseSource, /if \(actionIdentifier === 'approve' \|\| actionIdentifier === 'reject'\)/);
+  assert.match(responseSource, /if \(!isDefaultTap\)/);
 });
 
 test('input-needed notifications support the shared native reply action on iOS and Android', () => {
@@ -57,10 +59,7 @@ test('input-needed notifications support the shared native reply action on iOS a
     path.join(mobileRoot, 'notifications/mobileNotificationSetup.ts'),
     'utf8'
   );
-  const responseSource = fs.readFileSync(
-    path.join(mobileRoot, 'hooks/useMobileDeepLinkNotifications.ts'),
-    'utf8'
-  );
+  const responseSource = fs.readFileSync(path.join(mobileRoot, 'App.tsx'), 'utf8');
   const androidSource = fs.readFileSync(
     path.join(
       mobileRoot,
@@ -71,6 +70,11 @@ test('input-needed notifications support the shared native reply action on iOS a
 
   assert.match(setupSource, /setNotificationCategoryAsync\('session_reply'/);
   assert.match(setupSource, /identifier: 'reply'[\s\S]*textInput:/);
-  assert.match(responseSource, /typeof userText === 'string' \? userText : null/);
+  assert.match(setupSource, /identifier: 'reply'[\s\S]*opensAppToForeground: true/);
+  assert.match(responseSource, /actionIdentifier === 'reply' \|\| isSuggestedFollowUp/);
+  assert.match(responseSource, /isSuggestedFollowUp/);
+  assert.match(responseSource, /resolveMobileNotificationReplyText/);
+  assert.match(responseSource, /RuntimeApiEndpoint\.PROVIDER_STREAM_PUBLIC/);
   assert.match(androidSource, /override val categoryId: String\? = notificationData\.categoryId/);
+  assert.match(androidSource, /override val isAutoDismiss: Boolean = notificationData\.autoDismiss/);
 });

@@ -35,21 +35,21 @@ test('native Google login disables offline access and uses dedicated platform cl
   assert.equal(android.configure.webClientId, clients.loginWebClientId);
 });
 
-test('mobile Google login rejects a Workspace tools OAuth client', () => {
-  assert.throws(
-    () =>
-      resolveGoogleLoginPolicy('ios', {
-        ...clients,
-        loginIosClientId: clients.workspaceIosClientId,
-      }),
-    /dedicated login-only OAuth client ID/
-  );
-  assert.throws(
-    () =>
-      resolveGoogleLoginPolicy('android', {
-        ...clients,
-        loginWebClientId: clients.workspaceWebClientId,
-      }),
-    /dedicated login-only OAuth client ID/
-  );
+test('mobile Google login falls back to configured native clients when dedicated clients are absent', () => {
+  const fallbackClients = {
+    ...clients,
+    loginWebClientId: '',
+    loginIosClientId: '',
+    loginAndroidClientId: '',
+  };
+
+  const ios = resolveGoogleLoginPolicy('ios', fallbackClients);
+  assert.equal(ios.loginClientId, clients.workspaceIosClientId);
+  assert.equal(ios.configure.iosClientId, clients.workspaceIosClientId);
+
+  const android = resolveGoogleLoginPolicy('android', fallbackClients);
+  assert.equal(android.loginClientId, clients.workspaceAndroidClientId);
+  assert.equal(android.configure.webClientId, clients.workspaceWebClientId);
+  assert.deepEqual(android.configure.scopes, ['openid', 'email']);
+  assert.equal(android.configure.offlineAccess, false);
 });

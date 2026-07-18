@@ -11,6 +11,7 @@ type WebViewNavigationEvent = Parameters<NonNullable<WebViewProps['onLoadStart']
 
 type MobileAuthenticatedWebViewStyles = {
   mobileWebShellLoading: StyleProp<ViewStyle>;
+  mobileWebShellLoadingOverlay: StyleProp<ViewStyle>;
   mobileWebShellLoadingText: StyleProp<TextStyle>;
   mobileWebShellWebView: StyleProp<ViewStyle>;
   mobileWebShellDebugOverlay?: StyleProp<ViewStyle>;
@@ -24,6 +25,7 @@ type MobileAuthenticatedWebViewPageProps = {
   bridgeScript: string;
   reloadKey: number;
   loadingLabel: string;
+  isReady: boolean;
   debugLabel?: string | null;
   safeAreaInsets?: { top: number; right: number; bottom: number; left: number };
   onMessage: (event: WebViewMessageEvent) => void;
@@ -40,6 +42,7 @@ export function MobileAuthenticatedWebViewPage({
   bridgeScript,
   reloadKey,
   loadingLabel,
+  isReady,
   debugLabel,
   safeAreaInsets,
   onMessage,
@@ -128,6 +131,7 @@ export function MobileAuthenticatedWebViewPage({
         key={`mobile-auth-webview-${reloadKey}`}
         ref={webViewRef}
         source={source}
+        pointerEvents={isReady ? 'auto' : 'none'}
         style={styles.mobileWebShellWebView}
         containerStyle={styles.mobileWebShellWebView}
         injectedJavaScriptBeforeContentLoaded={`${bridgeScript}\n${safeAreaScript}`}
@@ -163,6 +167,12 @@ export function MobileAuthenticatedWebViewPage({
         onError={onError}
         onHttpError={onHttpError}
       />
+      {!isReady ? (
+        <View style={[styles.mobileWebShellLoading, styles.mobileWebShellLoadingOverlay]}>
+          <ActivityIndicator color="#0ea5e9" />
+          <Text style={styles.mobileWebShellLoadingText}>{loadingLabel}</Text>
+        </View>
+      ) : null}
       {debugLabel ? (
         <View pointerEvents="none" style={styles.mobileWebShellDebugOverlay}>
           <Text style={styles.mobileWebShellDebugText}>{debugLabel}</Text>

@@ -31,6 +31,9 @@ export function configureMobileNotificationSetup(): void {
       identifier: 'approve',
       buttonTitle: 'Approve',
       options: {
+        // Expo cannot deliver a response listener event for a non-foreground
+        // iOS action when the app was terminated. Wake the app so the action
+        // always executes; App.tsx deliberately does not navigate for actions.
         opensAppToForeground: true,
       },
     },
@@ -56,26 +59,12 @@ export function configureMobileNotificationSetup(): void {
         placeholder: 'Type your reply...',
       },
     },
-    {
-      identifier: 'view',
-      buttonTitle: 'View',
-      options: {
-        opensAppToForeground: true,
-      },
-    },
   ]);
 
   void Notifications.setNotificationCategoryAsync('session_reply_1', [
     {
       identifier: 'followup_1',
       buttonTitle: 'Follow-up',
-      options: {
-        opensAppToForeground: true,
-      },
-    },
-    {
-      identifier: 'view',
-      buttonTitle: 'View',
       options: {
         opensAppToForeground: true,
       },
@@ -93,13 +82,6 @@ export function configureMobileNotificationSetup(): void {
     {
       identifier: 'followup_2',
       buttonTitle: 'Option 2',
-      options: {
-        opensAppToForeground: true,
-      },
-    },
-    {
-      identifier: 'view',
-      buttonTitle: 'View',
       options: {
         opensAppToForeground: true,
       },
@@ -124,13 +106,6 @@ export function configureMobileNotificationSetup(): void {
     {
       identifier: 'followup_3',
       buttonTitle: 'Option 3',
-      options: {
-        opensAppToForeground: true,
-      },
-    },
-    {
-      identifier: 'view',
-      buttonTitle: 'View',
       options: {
         opensAppToForeground: true,
       },
