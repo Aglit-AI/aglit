@@ -28,10 +28,15 @@ import {
   AppTypePreview,
   AppViewPreview,
   BrowserCheckDownloadProgressPreview,
+  BrowserClickPreview,
   BrowserDownloadPreview,
   BrowserJavaScriptPreview,
   BrowserJavaScriptResponsePreview,
+  BrowserScrollPreview,
+  BrowserSnapshotPreview,
+  BrowserTypePreview,
   DesktopClickPreview,
+  DesktopDragPreview,
   DesktopScreenshotPreview,
   DesktopScrollPreview,
   DesktopViewPreview,
@@ -41,6 +46,11 @@ import {
   TerminalSnapshotPreview,
   getLanguageFromPath,
 } from './tool-previews';
+import {
+  ToolPreviewFocusButton,
+  ToolPreviewFocusProvider,
+  resolveToolPreviewFocusTarget,
+} from './tool-previews/preview-focus';
 import { normalizeToolIdentifier } from './toolIdentifiers';
 // New tool components - organized by provider and request/response
 import {
@@ -155,6 +165,8 @@ import {
   GetTerminalProfileResponse,
   GetTerminalProfileSessionsRequest,
   GetTerminalProfileSessionsResponse,
+  InitializeTaskRequest,
+  InitializeTaskResponse,
   IntegrateWithMcpRequest,
   IntegrateWithMcpResponse,
   LaunchBrowserProfileRequest,
@@ -199,7 +211,6 @@ import {
   RemindersResponse,
   SearchMcpServersRequest,
   SearchMcpServersResponse,
-  SetChatTitleRequest,
   SpeakRequest,
   SpeakResponse,
   TerminalTypeRequest,
@@ -226,6 +237,7 @@ import {
   WaitRequest,
   WaitResponse,
 } from './tools';
+import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
 import { KeyValueGrid } from './tools/browserPreviewUtils';
 import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
@@ -506,10 +518,19 @@ function getExecutionPreviewMeta(execution: ToolExecutionRecord): Record<string,
     execution.metadata && typeof execution.metadata === 'object'
       ? (execution.metadata as Record<string, any>)
       : undefined;
+  const resultRecord =
+    execution.result && typeof execution.result === 'object'
+      ? (execution.result as Record<string, unknown>)
+      : undefined;
+  const resultMeta =
+    resultRecord?._meta && typeof resultRecord._meta === 'object'
+      ? (resultRecord._meta as Record<string, any>)
+      : undefined;
   const directMeta = (execution as Record<string, unknown>)._meta;
   if (directMeta && typeof directMeta === 'object') {
     return {
       ...(metadata ?? {}),
+      ...(resultMeta ?? {}),
       ...(directMeta as Record<string, any>),
     };
   }
@@ -525,10 +546,17 @@ function getExecutionPreviewMeta(execution: ToolExecutionRecord): Record<string,
   if (responseMeta && typeof responseMeta === 'object') {
     return {
       ...(metadata ?? {}),
+      ...(resultMeta ?? {}),
       ...(responseMeta as Record<string, any>),
     };
   }
-  return metadata;
+  if (metadata || resultMeta) {
+    return {
+      ...(metadata ?? {}),
+      ...(resultMeta ?? {}),
+    };
+  }
+  return undefined;
 }
 
 export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): boolean => {
@@ -621,7 +649,7 @@ function FormattedToolRequestAndResponseComponent({
   const effectiveLiveStreams = storeLiveStreams;
   const soleTerminalPreviewStreamId = useMemo(() => {
     const terminalStreams = effectiveLiveStreams.filter(isTerminalStream);
-    return terminalStreams.length === 1 ? terminalStreams[0]?.streamId ?? null : null;
+    return terminalStreams.length === 1 ? (terminalStreams[0]?.streamId ?? null) : null;
   }, [effectiveLiveStreams]);
   const effectiveResolveStreamById = useMemo(() => {
     return (streamId: string): LiveStream | null => {
@@ -853,7 +881,6 @@ function FormattedToolRequestAndResponseComponent({
     p1_file_search_content: 'search_content',
     p1_file_open: 'open',
     p1_file_patch: 'patch',
-    p1_file_annotate: 'annotate',
     p1_file_image_analyze: 'image_analyze',
     p1_file_image_to_text: 'image_to_text',
   };
@@ -1303,6 +1330,63 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <BrowserNavigateRequest args={args} />;
+        case 'click': {
+          const frameSrc =
+            previewFrame && typeof previewFrame.path === 'string'
+              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+              : extractScreenshotUrl(result, previewMeta);
+          return (
+            <BrowserClickPreview
+              reason={args.x_aglit_ai_tool_reason as string | undefined}
+              x={typeof args.x === 'number' ? args.x : undefined}
+              y={typeof args.y === 'number' ? args.y : undefined}
+              selector={args.selector as string | undefined}
+              screenshotUrl={frameSrc}
+            />
+          );
+        }
+        case 'type_text': {
+          const frameSrc =
+            previewFrame && typeof previewFrame.path === 'string'
+              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+              : extractScreenshotUrl(result, previewMeta);
+          return (
+            <BrowserTypePreview
+              reason={args.x_aglit_ai_tool_reason as string | undefined}
+              text={((args.text ?? args.value) as string | undefined) ?? ''}
+              selector={args.selector as string | undefined}
+              screenshotUrl={frameSrc}
+            />
+          );
+        }
+        case 'scroll': {
+          const frameSrc =
+            previewFrame && typeof previewFrame.path === 'string'
+              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+              : extractScreenshotUrl(result, previewMeta);
+          return (
+            <BrowserScrollPreview
+              reason={args.x_aglit_ai_tool_reason as string | undefined}
+              direction={args.direction as string | undefined}
+              amount={(args.amount ?? args.distance) as number | undefined}
+              screenshotUrl={frameSrc}
+            />
+          );
+        }
+        case 'view': {
+          const frameSrc =
+            previewFrame && typeof previewFrame.path === 'string'
+              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+              : extractScreenshotUrl(result, previewMeta);
+          return (
+            <BrowserSnapshotPreview
+              reason={args.x_aglit_ai_tool_reason as string | undefined}
+              url={(previewMeta?.url ?? args.url) as string | undefined}
+              title={previewMeta?.title as string | undefined}
+              screenshotUrl={frameSrc}
+            />
+          );
+        }
         case 'execute_javascript':
           return renderBrowserExecuteJavascript();
         case 'attach_debugger': {
@@ -1311,21 +1395,10 @@ function FormattedToolRequestAndResponseComponent({
               ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
               : undefined;
           const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
-          const attachAppId =
-            (previewMeta?.appId as string | undefined) ||
-            (previewMeta?.desktopAppleBundleId as string | undefined) ||
-            (previewMeta?.browserBundleId as string | undefined) ||
-            (previewStream?.appId as string | undefined) ||
-            undefined;
           const attachAppName =
             (previewMeta?.appName as string | undefined) ||
             (previewMeta?.displayName as string | undefined) ||
             previewStream?.appName ||
-            undefined;
-          const attachWindowTitle =
-            (previewMeta?.title as string | undefined) ||
-            (previewMeta?.windowName as string | undefined) ||
-            previewStream?.windowName ||
             undefined;
           const attachReason =
             (args.x_aglit_ai_tool_reason as string | undefined) ||
@@ -1347,12 +1420,10 @@ function FormattedToolRequestAndResponseComponent({
 
           return (
             <AppViewPreview
-              appId={attachAppId}
               appIcon={attachAppIcon}
               appName={attachAppName}
               reason={attachReason}
               screenshotUrl={screenshotUrl}
-              windowTitle={attachWindowTitle}
             />
           );
         }
@@ -1452,7 +1523,6 @@ function FormattedToolRequestAndResponseComponent({
           if (frameSrc) {
             return (
               <AppViewPreview
-                appId={(previewMeta?.appId as string | undefined) ?? previewStream?.appId}
                 appName={
                   previewWebsiteName ??
                   (previewMeta?.appName as string | undefined) ??
@@ -1461,7 +1531,6 @@ function FormattedToolRequestAndResponseComponent({
                 }
                 reason={args.x_aglit_ai_tool_reason as string | undefined}
                 screenshotUrl={frameSrc}
-                windowTitle={previewTabTitle ?? undefined}
               />
             );
           }
@@ -1603,11 +1672,9 @@ function FormattedToolRequestAndResponseComponent({
           if (appId || appName || windowTitle) {
             return (
               <AppViewPreview
-                appId={appId}
                 appName={appName}
                 reason={args.x_aglit_ai_tool_reason}
                 screenshotUrl={screenshotUrl}
-                windowTitle={windowTitle}
               />
             );
           }
@@ -1723,6 +1790,24 @@ function FormattedToolRequestAndResponseComponent({
               reason={args.x_aglit_ai_tool_reason}
               direction={direction}
               amount={amount}
+              screenshotUrl={screenshotUrl}
+            />
+          );
+        }
+
+        case 'drag': {
+          const frameSrc =
+            previewFrame && typeof previewFrame.path === 'string'
+              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+              : undefined;
+          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
+          return (
+            <DesktopDragPreview
+              reason={args.x_aglit_ai_tool_reason}
+              startX={(args.startX ?? args.start_x) as number | undefined}
+              startY={(args.startY ?? args.start_y) as number | undefined}
+              endX={(args.endX ?? args.end_x) as number | undefined}
+              endY={(args.endY ?? args.end_y) as number | undefined}
               screenshotUrl={screenshotUrl}
             />
           );
@@ -1908,7 +1993,17 @@ function FormattedToolRequestAndResponseComponent({
           }
           return <FinalizeMessageRequest args={args} />;
         case 'set_chat_title':
-          return <SetChatTitleRequest args={args} />;
+          if (showResponse) {
+            return (
+              <InitializeTaskResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={componentPreviewMeta}
+              />
+            );
+          }
+          return <InitializeTaskRequest args={args} />;
         case 'speak':
           if (showResponse) {
             return (
@@ -1976,6 +2071,18 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <PreviewAgentRequest args={args} />;
+        case 'computer_metrics':
+          if (showResponse) {
+            return (
+              <ComputerMetricsResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={componentPreviewMeta}
+              />
+            );
+          }
+          return fallbackRequest;
         default:
           return showResponse ? fallbackResponse : fallbackRequest;
       }
@@ -2824,5 +2931,41 @@ function FormattedToolRequestAndResponseComponent({
   }
 }
 
-export const FormattedToolRequestAndResponse = memo(FormattedToolRequestAndResponseComponent);
+const FormattedToolRequestAndResponseContent = memo(FormattedToolRequestAndResponseComponent);
+
+export const FormattedToolRequestAndResponse = memo(
+  (props: FormattedToolRequestAndResponseProps) => {
+    const previewMeta = getExecutionPreviewMeta(props.execution);
+    const args =
+      props.execution.arguments && typeof props.execution.arguments === 'object'
+        ? (props.execution.arguments as Record<string, unknown>)
+        : undefined;
+    const hasBackendProof = Boolean(
+      props.showResponse && extractScreenshotUrl(props.execution.result, previewMeta)
+    );
+    const target = hasBackendProof
+      ? resolveToolPreviewFocusTarget({ args, metadata: previewMeta })
+      : null;
+    const executionMetadata =
+      props.execution.metadata && typeof props.execution.metadata === 'object'
+        ? (props.execution.metadata as Record<string, unknown>)
+        : undefined;
+    const agentId = toTrimmedString(executionMetadata?.agentId) ?? undefined;
+    const executionSessionId =
+      props.sessionId ?? toTrimmedString(executionMetadata?.sessionId) ?? undefined;
+
+    return (
+      <ToolPreviewFocusProvider
+        target={target}
+        agentId={agentId}
+        sessionId={executionSessionId ?? undefined}
+      >
+        <div className="relative">
+          <FormattedToolRequestAndResponseContent {...props} />
+          <ToolPreviewFocusButton />
+        </div>
+      </ToolPreviewFocusProvider>
+    );
+  }
+);
 FormattedToolRequestAndResponse.displayName = 'FormattedToolRequestAndResponse';

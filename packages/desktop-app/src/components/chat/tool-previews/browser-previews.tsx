@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useState } from 'react';
+import { memo } from 'react';
 
 import {
   Camera,
@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 
 import { openExternalUrl } from '../../../utils/externalLinks';
-import { SecureImage } from '../../shared/SecureMedia';
 import { CodePreview } from '../live-stream/CodePreview';
 import { ScreenshotPreview } from './screenshot-preview';
 
@@ -79,71 +78,34 @@ interface BrowserNavigateResponsePreviewProps {
 
 /** Response preview for p1_browser (action=navigate) */
 export const BrowserNavigateResponsePreview = memo(
-  ({
-    url,
-    title,
-    screenshotUrl,
-    windowId,
-    success = true,
-  }: BrowserNavigateResponsePreviewProps) => {
+  ({ url, title, screenshotUrl, success = true }: BrowserNavigateResponsePreviewProps) => {
     const { t } = useTypedTranslation();
-    const [imageError, setImageError] = useState(false);
 
     return (
-      <div className="space-y-3">
-        <div
-          className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+      <ScreenshotPreview
+        title={
+          success
+            ? title || t('toolPreviews.browser.navigateToUrl')
+            : t('toolPreviews.browser.navigationFailed')
+        }
+        icon={<Globe size={16} />}
+        description={success && title ? url : undefined}
+        screenshotUrl={screenshotUrl}
+      >
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block break-all text-xs text-black/70 underline hover:text-black"
+          onClick={event => {
+            if (openExternalUrl(url)) {
+              event.preventDefault();
+            }
+          }}
         >
-          {success ? <CheckCircle size={16} /> : <XCircle size={16} />}
-          <span className="font-medium">
-            {success
-              ? t('toolPreviews.browser.pageLoaded')
-              : t('toolPreviews.browser.navigationFailed')}
-          </span>
-        </div>
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-4 py-3 space-y-2">
-          <div className="flex items-start gap-2 text-sm">
-            <ExternalLink size={14} className="text-blue-400 shrink-0 mt-0.5" />
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-mono text-blue-200 hover:text-blue-100 underline break-all text-xs"
-              onClick={event => {
-                if (openExternalUrl(url)) {
-                  event.preventDefault();
-                }
-              }}
-            >
-              {url}
-            </a>
-          </div>
-          {title && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">{t('toolPreviews.browser.titleLabel')}</span>
-              <span className="text-slate-300 truncate">{title}</span>
-            </div>
-          )}
-          {windowId && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">{t('toolPreviews.browser.browserLabel')}</span>
-              <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
-                {windowId}
-              </code>
-            </div>
-          )}
-        </div>
-        {screenshotUrl && !imageError && (
-          <div className="rounded-lg border border-slate-700/60 overflow-hidden">
-            <SecureImage
-              src={screenshotUrl}
-              alt={title || t('toolPreviews.browser.pageScreenshotAlt')}
-              className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
-              onError={() => setImageError(true)}
-            />
-          </div>
-        )}
-      </div>
+          {url}
+        </a>
+      </ScreenshotPreview>
     );
   }
 );

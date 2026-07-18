@@ -112,7 +112,6 @@ export const DesktopClickPreview = memo(
               </div>
             }
           />
-          {reason ? <p className="text-sm text-slate-400 italic">{reason}</p> : null}
         </div>
       );
     }

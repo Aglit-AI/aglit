@@ -7,8 +7,8 @@ interface ScreenshotPreviewProps {
   screenshotUrl?: string;
   title: string;
   icon: React.ReactNode;
-  description?: string;
-  reason?: string;
+  description?: React.ReactNode;
+  reason?: React.ReactNode;
   children?: React.ReactNode;
 }
 
@@ -31,7 +31,9 @@ export const ScreenshotPreview = memo(
             />
           </div>
         )}
-        {children}
+        {/* Visual previews intentionally use one proof surface. Keep structured/textual
+            details only as the fallback when no image can be rendered. */}
+        {(!screenshotUrl || imageError) && children}
       </div>
     );
   }

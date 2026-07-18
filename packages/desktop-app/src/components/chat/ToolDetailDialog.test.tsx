@@ -1,8 +1,16 @@
-import type { ReactElement } from 'react';
+import { type ReactElement, cloneElement } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { act } from 'react-dom/test-utils';
 
 import { describe, expect, it, jest } from '@jest/globals';
+
+jest.mock('@/i18n', () => ({
+  useTypedTranslation: () => ({ t: (key: string) => key }),
+}));
+
+jest.mock('../../utils/debugFlags', () => ({
+  ENABLE_TOOL_APPROVAL_DEBUG_LOGS: false,
+}));
 
 jest.mock('../Dialog', () => ({
   Dialog: ({
@@ -48,8 +56,18 @@ jest.mock('../shared/SecureMedia', () => ({
 }));
 
 jest.mock('./FormattedToolRequestAndResponse', () => ({
-  FormattedToolRequestAndResponse: () => <div>FormattedTool</div>,
-  hasFormattedView: () => false,
+  __esModule: true,
+  FormattedToolRequestAndResponse: ({ execution, showResponse }: any) => (
+    <div>
+      {showResponse
+        ? (execution?.result?.content?.find((item: any) => item?.type === 'text')?.text ??
+          'Formatted response')
+        : 'FormattedTool'}
+    </div>
+  ),
+  hasFormattedView: (execution: any) =>
+    Boolean(execution?.result?.content?.some((item: any) => item?.type === 'text')),
+  hasMeaningfulFormattedRequest: () => false,
 }));
 
 jest.mock('./live-stream/ToolLiveStreamPreview', () => ({
@@ -86,6 +104,7 @@ jest.mock('../../stores/toolPresentationStore', () => ({
               toolId:
                 pendingApproval.tool.presentation?.resolvedToolId ?? pendingApproval.tool.name,
               presentation: pendingApproval.tool.presentation,
+              displayName: pendingApproval.tool.displayName,
               arguments: pendingApproval.tool.arguments ?? {},
               metadata: pendingApproval.tool.metadata ?? {},
               result: null,
@@ -136,14 +155,21 @@ const renderDialog = async (element: ReactElement) => {
   document.body.appendChild(host);
   const root = createRoot(host);
 
-  await act(async () => {
-    root.render(element);
+  flushSync(() => {
+    root.render(
+      cloneElement(element as ReactElement<any>, {
+        renderInline: true,
+        forceFormattedTabsReady: true,
+      })
+    );
   });
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
+  flushSync(() => undefined);
 
   return {
     host,
     cleanup: async () => {
-      await act(async () => {
+      flushSync(() => {
         root.unmount();
       });
       host.remove();
@@ -193,7 +219,7 @@ describe('ToolDetailDialog', () => {
     );
     expect(responseTab).not.toBeNull();
 
-    await act(async () => {
+    flushSync(() => {
       responseTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -223,19 +249,20 @@ describe('ToolDetailDialog', () => {
       />
     );
 
-    const approveButton = Array.from(host.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Approve')
+    const approveButton = host.querySelector<HTMLButtonElement>(
+      '[data-testid="tool-approval-approve-button"]'
     );
-    const rejectButton = Array.from(host.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Reject')
+    const rejectButton = host.querySelector<HTMLButtonElement>(
+      '[data-testid="tool-approval-reject-button"]'
     );
     expect(approveButton).not.toBeNull();
     expect(rejectButton).not.toBeNull();
     expect(host.textContent).toContain('Wait');
 
-    await act(async () => {
+    flushSync(() => {
       rejectButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
 
     expect(onClose).toHaveBeenCalled();
     expect(onReject).toHaveBeenCalled();

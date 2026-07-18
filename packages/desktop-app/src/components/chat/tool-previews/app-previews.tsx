@@ -10,16 +10,14 @@ import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { ScreenshotPreview } from './screenshot-preview';
 
 interface AppViewPreviewProps {
-  appId?: string;
   appName?: string;
   appIcon?: string;
   reason?: string;
   screenshotUrl?: string;
-  windowTitle?: string;
 }
 
 export const AppViewPreview = memo(
-  ({ appId, appName, appIcon, reason, screenshotUrl, windowTitle }: AppViewPreviewProps) => {
+  ({ appName, appIcon, reason, screenshotUrl }: AppViewPreviewProps) => {
     const { t } = useTypedTranslation();
     const previewIcon = appIcon ? (
       <ToolPillIcon
@@ -41,24 +39,7 @@ export const AppViewPreview = memo(
         icon={previewIcon}
         reason={reason}
         screenshotUrl={screenshotUrl}
-      >
-        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-          {appId && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">{t('toolPreviews.app.appIdLabel')}</span>
-              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-                {appId}
-              </code>
-            </div>
-          )}
-          {windowTitle && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">{t('toolPreviews.app.windowLabel')}</span>
-              <span className="text-slate-300 truncate max-w-[300px]">{windowTitle}</span>
-            </div>
-          )}
-        </div>
-      </ScreenshotPreview>
+      />
     );
   }
 );
@@ -127,23 +108,8 @@ export const AppClickPreview = memo(
             resolveStreamById={resolveStreamById}
             resolveAssetUrl={resolveAssetUrl}
             preferLiveStreamFrames
-            hideHeader
             className="border-slate-700/60 bg-slate-950/60"
           />
-          {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
-          {appId || coordinateBlock ? (
-            <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2 text-sm">
-              {appId && (
-                <div className="flex items-center gap-2">
-                  <span className="text-slate-500">{t('toolPreviews.app.appIdLabel')}</span>
-                  <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-                    {appId}
-                  </code>
-                </div>
-              )}
-              {coordinateBlock}
-            </div>
-          ) : null}
         </div>
       );
     }
