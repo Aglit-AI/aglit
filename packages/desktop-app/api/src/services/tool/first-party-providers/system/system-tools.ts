@@ -2509,15 +2509,11 @@ export class SystemToolsProvider {
         args.proof && typeof args.proof === 'object' && !Array.isArray(args.proof)
           ? (args.proof as Record<string, unknown>)
           : null;
-      const explicitProofExecutionId =
-        typeof explicitProof?.toolExecutionId === 'string'
-          ? explicitProof.toolExecutionId.trim()
-          : '';
       const explicitProofImageAssetUri =
         typeof explicitProof?.imageAssetUri === 'string' ? explicitProof.imageAssetUri.trim() : '';
-      if (!explicitProofExecutionId || !explicitProofImageAssetUri) {
+      if (!explicitProofImageAssetUri) {
         return this.createErrorResult(
-          'respond_to_user requires proof.toolExecutionId and proof.imageAssetUri from the exact completed image-producing execution.'
+          'respond_to_user requires proof.imageAssetUri for an explicit session-scoped proof image.'
         );
       }
       if (!explicitProofImageAssetUri.startsWith('/session-assets/')) {
@@ -2654,8 +2650,14 @@ export class SystemToolsProvider {
 
         if (!todoCheck.canFinalize) {
           const unresolvedUserInputTodos = extractUserInputTodoContents(todoCheck.summary);
-          const clarificationHint =
-            unresolvedUserInputTodos.length > 0
+          const unresolvedItems = Array.isArray(todoCheck.summary?.unresolvedItems)
+            ? todoCheck.summary.unresolvedItems
+            : [];
+          const hasStaleAllPendingState =
+            unresolvedItems.length > 0 && unresolvedItems.every(item => item.status === 'pending');
+          const clarificationHint = hasStaleAllPendingState
+            ? 'Todo state is stale: every unresolved item is still pending. Call p1_todo view and complete each evidence-backed item with completionSummary and its exact imageAssetUri before respond_to_user; leave unfinished items pending.'
+            : unresolvedUserInputTodos.length > 0
               ? 'Hint: unresolved todos require user input. Call p1_system action="request_clarification" with a concise summary/details of what you need from the user.'
               : 'Hint: complete or cancel the remaining todos first. If blocked on user input, call p1_system action="request_clarification" instead of respond_to_user.';
           let deferredToolHint: string | null = null;
@@ -2830,13 +2832,12 @@ export class SystemToolsProvider {
       const proofImageForRelays = await this.resolveRespondToUserProofImage({
         targetAgentId,
         sessionId: context.sessionId,
-        explicitProofExecutionId,
         explicitProofImageAssetUri,
         proofBoundingBox,
       });
       if (!proofImageForRelays.path || !proofImageForRelays.url) {
         return this.createErrorResult(
-          'The explicit proof image could not be validated. Use an exact non-black /session-assets/... image emitted by proof.toolExecutionId.'
+          'The explicit proof image could not be validated. Use an exact non-black /session-assets/... image from this agent session.'
         );
       }
 
@@ -2854,7 +2855,6 @@ export class SystemToolsProvider {
               : undefined,
           bugs,
           proof: {
-            toolExecutionId: explicitProofExecutionId,
             imageAssetUri: proofImageForRelays.url,
             sourceImageAssetUri: explicitProofImageAssetUri,
             caption:
@@ -2942,7 +2942,6 @@ export class SystemToolsProvider {
               metadata: {
                 messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
                 proof: {
-                  toolExecutionId: explicitProofExecutionId,
                   imageAssetUri: proofImageForRelays.url,
                   sourceImageAssetUri: explicitProofImageAssetUri,
                   caption:
@@ -3218,7 +3217,6 @@ export class SystemToolsProvider {
           toolName: 'p1_system',
           finalMessage: finalMessage.trim(),
           proof: {
-            toolExecutionId: explicitProofExecutionId,
             imageAssetUri: proofImageForRelays.url,
             sourceImageAssetUri: explicitProofImageAssetUri,
             caption:
@@ -4320,7 +4318,8 @@ export class SystemToolsProvider {
   }
 
   private sanitizeToolResultPayloadForModel(
-    payload: Record<string, unknown> | null
+    payload: Record<string, unknown> | null,
+    options: { redactPresentation?: boolean } = { redactPresentation: true }
   ): Record<string, unknown> | null {
     if (!payload) {
       return null;
@@ -4338,28 +4337,55 @@ export class SystemToolsProvider {
       'requiresapproval',
     ]);
 
+    const MAX_STRING_CHARS = 16_000;
+    const MAX_ARRAY_ENTRIES = 100;
+    const MAX_OBJECT_ENTRIES = 200;
+    const MAX_VISITED_VALUES = 2_000;
+    let visitedValues = 0;
+
     const sanitizeValue = (value: unknown, depth: number): unknown => {
+      visitedValues += 1;
+      if (visitedValues > MAX_VISITED_VALUES) {
+        return '[Truncated: result value limit reached]';
+      }
       if (depth > 20) {
         return '[Truncated]';
       }
 
       if (Array.isArray(value)) {
-        return value.map(entry => sanitizeValue(entry, depth + 1));
+        const bounded = value
+          .slice(0, MAX_ARRAY_ENTRIES)
+          .map(entry => sanitizeValue(entry, depth + 1));
+        if (value.length > MAX_ARRAY_ENTRIES) {
+          bounded.push(`[Truncated: ${value.length - MAX_ARRAY_ENTRIES} more entries]`);
+        }
+        return bounded;
       }
 
       if (value && typeof value === 'object') {
         const next: Record<string, unknown> = {};
-        for (const [rawKey, entryValue] of Object.entries(value as Record<string, unknown>)) {
+        const entries = Object.entries(value as Record<string, unknown>);
+        for (const [rawKey, entryValue] of entries.slice(0, MAX_OBJECT_ENTRIES)) {
           const key = rawKey.toLowerCase();
-          if (REDACTED_KEYS.has(key)) {
+          if (options.redactPresentation !== false && REDACTED_KEYS.has(key)) {
             continue;
           }
-          if (key.startsWith('x_aglit_') || key.startsWith('x_aglit_ai_')) {
+          if (
+            options.redactPresentation !== false &&
+            (key.startsWith('x_aglit_') || key.startsWith('x_aglit_ai_'))
+          ) {
             continue;
           }
           next[rawKey] = sanitizeValue(entryValue, depth + 1);
         }
+        if (entries.length > MAX_OBJECT_ENTRIES) {
+          next.__truncatedKeys = entries.length - MAX_OBJECT_ENTRIES;
+        }
         return next;
+      }
+
+      if (typeof value === 'string' && value.length > MAX_STRING_CHARS) {
+        return `${value.slice(0, MAX_STRING_CHARS)}\n[Truncated: ${value.length - MAX_STRING_CHARS} more characters]`;
       }
 
       return value;
@@ -4471,7 +4497,7 @@ export class SystemToolsProvider {
         .map(async name => {
           const filePath = path.join(toolUseDir, name);
           const stats = await fs.promises.stat(filePath);
-          return { filePath, mtimeMs: stats.mtimeMs };
+          return { filePath, mtimeMs: stats.mtimeMs, size: stats.size };
         })
     );
 
@@ -4489,6 +4515,32 @@ export class SystemToolsProvider {
 
     const latestMatch = matchingPaths.sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
     const toolUseFilePath = latestMatch.filePath;
+    const MAX_TOOL_RESULT_READ_BYTES = 4 * 1024 * 1024;
+    if (latestMatch.size > MAX_TOOL_RESULT_READ_BYTES) {
+      const resultPayload = {
+        action: 'view_tool_result',
+        success: false,
+        agentId,
+        sessionId,
+        toolExecutionId,
+        toolName: 'unknown',
+        isExecuting: false,
+        isError: true,
+        oversized: true,
+        sizeBytes: latestMatch.size,
+        maxReadableBytes: MAX_TOOL_RESULT_READ_BYTES,
+        toolUseFilePath,
+        responsePreview:
+          'The persisted tool result is too large to load safely. Use the originating tool with pagination, a narrower query, or an artifact/file path instead of materializing the full result.',
+        nextStepHint:
+          'Do not call view_tool_result again for this execution. Re-run the originating read with explicit limits or inspect a bounded artifact range.',
+      };
+      return {
+        content: [{ type: 'text', text: JSON.stringify(resultPayload) }],
+        isError: false,
+        _meta: { result: resultPayload },
+      };
+    }
     let parsed: Record<string, unknown>;
     try {
       const raw = await fs.promises.readFile(toolUseFilePath, 'utf-8');
@@ -4615,6 +4667,14 @@ export class SystemToolsProvider {
       ...(assistantMessage ? { assistantMessage } : {}),
       ...(parsedPayload ? { responsePayload: parsedPayload } : {}),
     };
+    const uiResultPayload = parsedPayload
+      ? {
+          ...resultPayload,
+          responsePayload: this.sanitizeToolResultPayloadForModel(parsedPayload, {
+            redactPresentation: false,
+          }),
+        }
+      : resultPayload;
     const modelResultPayload = parsedPayload
       ? {
           ...resultPayload,
@@ -4627,10 +4687,13 @@ export class SystemToolsProvider {
       isError: false,
       _meta: {
         result: {
-          ...resultPayload,
-          request,
-          response,
-          metadata,
+          ...uiResultPayload,
+          request: this.sanitizeToolResultPayloadForModel(request, {
+            redactPresentation: false,
+          }),
+          metadata: this.sanitizeToolResultPayloadForModel(metadata, {
+            redactPresentation: false,
+          }),
         },
       },
     };
@@ -5592,6 +5655,7 @@ export class SystemToolsProvider {
     const { sessionPath } = this.ensureSessionPaths(agentId, sessionId, explicitSessionPath);
     const createTask = args.createTask === true;
     let linkedTaskId: string | undefined;
+    let linkedTicketId: string | undefined;
     if (createTask) {
       const sessionConfig = readSessionConfig(sessionPath);
       const taskMetadata = await this.taskService.ensureTaskForChatSession({
@@ -5606,6 +5670,11 @@ export class SystemToolsProvider {
             : undefined,
       });
       linkedTaskId = taskMetadata?.taskId;
+      linkedTicketId = taskMetadata?.ticketId;
+    } else {
+      const linkedTask = await this.taskService.resolveTaskBySessionId(sessionId);
+      linkedTaskId = linkedTask?.id;
+      linkedTicketId = linkedTask?.ticketId;
     }
     setSessionTitle(sessionId, title);
     emitEventToSession(sessionId, {
@@ -5629,20 +5698,27 @@ export class SystemToolsProvider {
         console.warn('[SystemTools] Failed to persist chat title:', error);
       });
 
+    const output = {
+      action: 'set_chat_title' as const,
+      success: true,
+      title,
+      createTask,
+      ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
+      ...(linkedTicketId ? { ticketId: linkedTicketId } : {}),
+    };
+
     return {
       content: [
         {
           type: 'text',
-          text: JSON.stringify({
-            action: 'set_chat_title',
-            success: true,
-            title,
-            createTask,
-            ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
-          }),
+          text: JSON.stringify(output),
         },
       ],
       isError: false,
+      _meta: {
+        toolName: 'p1_system',
+        result: output,
+      },
     };
   }
 
@@ -6750,17 +6826,10 @@ export class SystemToolsProvider {
   private async resolveRespondToUserProofImage(options: {
     targetAgentId: string;
     sessionId: string;
-    explicitProofExecutionId: string;
     explicitProofImageAssetUri: string;
     proofBoundingBox?: NormalizedProofBoundingBox;
   }): Promise<{ path?: string; url?: string }> {
-    const {
-      targetAgentId,
-      sessionId,
-      explicitProofExecutionId,
-      explicitProofImageAssetUri,
-      proofBoundingBox,
-    } = options;
+    const { targetAgentId, sessionId, explicitProofImageAssetUri, proofBoundingBox } = options;
 
     try {
       const parseSessionAssetPath = (
@@ -6877,202 +6946,20 @@ export class SystemToolsProvider {
         return null;
       };
 
-      const asRecord = (value: unknown): Record<string, unknown> | null => {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) {
-          return null;
-        }
-        return value as Record<string, unknown>;
-      };
-
-      const resolvePathForExtensionCheck = (rawPath: string): string => {
-        if (isAnySessionAssetUri(rawPath)) {
-          const withoutScheme = stripAnySessionAssetScheme(rawPath);
-          return withoutScheme ? `/${withoutScheme}` : rawPath;
-        }
-        const withoutFragment = rawPath.split('#', 1)[0] ?? rawPath;
-        const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
-        try {
-          return new URL(rawPath).pathname;
-        } catch {
-          return withoutQuery;
-        }
-      };
-
-      const isImageProofPath = (rawPath: string): boolean => {
-        const normalized = resolvePathForExtensionCheck(rawPath).replace(/\\/g, '/');
-        const ext = path.extname(normalized).toLowerCase();
-        return ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext);
-      };
-
-      const getFramePathForExecutionId = async (
-        toolExecutionId: string,
-        requiredImageAssetUri: string
-      ): Promise<string | undefined> => {
-        const topLevelToolUseDir = path.join(
-          PathManager.getUserDataPath(),
-          'sessions',
-          sessionId,
-          'tool-use'
-        );
-        const toolUseDir = fs.existsSync(topLevelToolUseDir)
-          ? topLevelToolUseDir
-          : path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              targetAgentId,
-              'sessions',
-              sessionId,
-              'tool-use'
-            );
-
-        let toolUseEntries: string[];
-        try {
-          toolUseEntries = await fs.promises.readdir(toolUseDir);
-        } catch (error: any) {
-          if (error?.code === 'ENOENT') {
-            return undefined;
-          }
-          throw error;
-        }
-
-        const suffix = `_${toolExecutionId}.json`;
-        const matchingPaths = (
-          await Promise.all(
-            toolUseEntries
-              .filter(name => name.endsWith(suffix))
-              .map(async name => {
-                const filePath = path.join(toolUseDir, name);
-                try {
-                  const stats = await fs.promises.stat(filePath);
-                  return { filePath, mtimeMs: stats.mtimeMs };
-                } catch {
-                  return null;
-                }
-              })
-          )
-        ).filter(
-          (entry): entry is { filePath: string; mtimeMs: number } =>
-            entry !== null && Number.isFinite(entry.mtimeMs)
-        );
-
-        if (matchingPaths.length === 0) {
-          return undefined;
-        }
-
-        const latestMatch = matchingPaths.sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
-        let parsedToolUse: Record<string, unknown>;
-        try {
-          parsedToolUse = JSON.parse(
-            await fs.promises.readFile(latestMatch.filePath, 'utf-8')
-          ) as Record<string, unknown>;
-        } catch (error) {
-          console.warn(
-            `[SystemTools] Failed to parse tool-use record for proof execution ${toolExecutionId}:`,
-            error
-          );
-          return undefined;
-        }
-
-        const response = asRecord(parsedToolUse.response);
-        const responseMeta = asRecord(response?._meta);
-        const afterFrame = asRecord(responseMeta?.afterFrame);
-        const latestFrame = asRecord(responseMeta?.latestFrame);
-        const framePathCandidates = [
-          afterFrame?.path,
-          latestFrame?.path,
-          responseMeta?.latestFramePath,
-        ];
-        const framePath = framePathCandidates.find(
-          candidate => typeof candidate === 'string' && candidate.trim().length > 0
-        ) as string | undefined;
-        if (framePath === requiredImageAssetUri) {
-          console.log(
-            `[SystemTools] Resolved proof frame from toolExecutionId=${toolExecutionId} via tool-use metadata`
-          );
-          return framePath;
-        }
-
-        const collectNestedFramePaths = (
-          value: unknown,
-          depth = 0,
-          seen = new WeakSet<object>()
-        ): string[] => {
-          if (depth > 10 || !value || typeof value !== 'object') {
-            return [];
-          }
-          if (seen.has(value)) {
-            return [];
-          }
-          seen.add(value);
-
-          const record = Array.isArray(value) ? null : (value as Record<string, unknown>);
-          const candidates: string[] = [];
-          if (record) {
-            const meta = asRecord(record._meta);
-            const recordAfterFrame = asRecord(record.afterFrame) ?? asRecord(meta?.afterFrame);
-            const recordLatestFrame = asRecord(record.latestFrame) ?? asRecord(meta?.latestFrame);
-            const stringCandidates = [
-              recordAfterFrame?.path,
-              recordLatestFrame?.path,
-              record.framePath,
-              record.latestFramePath,
-              record.screenshotPath,
-              record.sessionAssetUri,
-              record.proofFramePath,
-              meta?.latestFramePath,
-              meta?.latestFrameHostPath,
-            ];
-            for (const candidate of stringCandidates) {
-              if (typeof candidate === 'string' && candidate.trim().length > 0) {
-                candidates.push(candidate.trim());
-              }
-            }
-
-            const resourceType = String(
-              meta?.['x-type-subtype'] ?? record.type ?? ''
-            ).toLowerCase();
-            const looksImageResource = resourceType === 'image' || resourceType.includes('image');
-            if (looksImageResource) {
-              for (const candidate of [meta?.sessionAssetUri, meta?.localPath, record.uri]) {
-                if (typeof candidate === 'string' && candidate.trim().length > 0) {
-                  candidates.push(candidate.trim());
-                }
-              }
-            }
-          }
-
-          const children = Array.isArray(value) ? value : Object.values(value);
-          for (const child of children) {
-            candidates.push(...collectNestedFramePaths(child, depth + 1, seen));
-          }
-          return candidates;
-        };
-
-        const nestedFramePath = collectNestedFramePaths(parsedToolUse).find(
-          candidate => candidate === requiredImageAssetUri && isImageProofPath(candidate)
-        );
-        if (nestedFramePath) {
-          console.log(
-            `[SystemTools] Resolved proof frame from nested result metadata for toolExecutionId=${toolExecutionId}`
-          );
-          return nestedFramePath;
-        }
-
-        console.log(
-          `[SystemTools] Explicit image asset was not emitted by proof execution ${toolExecutionId}`
-        );
-        return undefined;
-      };
-
-      const selectedFramePath = await getFramePathForExecutionId(
-        explicitProofExecutionId,
-        explicitProofImageAssetUri
-      );
+      // Validate the exact scoped image directly; completion does not depend on tool-use history.
+      const selectedFramePath = explicitProofImageAssetUri;
 
       if (selectedFramePath) {
         let parsedPath = parseSessionAssetPath(selectedFramePath);
         if (parsedPath) {
           let { agentId, sessionId: proofSessionId, restOfPath } = parsedPath;
+          if (
+            proofSessionId !== sessionId ||
+            (agentId !== targetAgentId && agentId !== 'sessions')
+          ) {
+            console.warn('[SystemTools] Rejecting proof image outside the active agent session');
+            return {};
+          }
           let proofImagePath =
             agentId === 'sessions'
               ? path.join(PathManager.getUserDataPath(), 'sessions', proofSessionId, restOfPath)
@@ -7158,10 +7045,6 @@ export class SystemToolsProvider {
 
         console.warn(
           `[SystemTools] Could not parse proof frame path for respond_to_user: ${selectedFramePath}`
-        );
-      } else {
-        console.log(
-          `[SystemTools] Explicit proof image was unavailable for respond_to_user (execution=${explicitProofExecutionId})`
         );
       }
     } catch (proofError) {

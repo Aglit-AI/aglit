@@ -10,6 +10,10 @@ $defs:
         type: string
         const: get
         description: Action to perform.
+        x_aglit_ai_action_presentation:
+          get:
+            actionLabel: View Task
+            resolvedToolId: p1_task
       workspaceId:
         type: string
         description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
@@ -34,6 +38,6 @@ $defs:
         type: string
         description: Task ID.
       task:
-        $ref: "#/$defs/TaskDef"
+        $ref: '#/$defs/TaskDef'
         description: Task.
     additionalProperties: false

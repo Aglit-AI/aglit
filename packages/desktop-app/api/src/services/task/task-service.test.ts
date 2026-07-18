@@ -139,7 +139,7 @@ describe('TaskService email trigger runtime state', () => {
     taskService = new TaskService(storageManager);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     if (originalUserDataPath === undefined) {
       delete process.env.AGLIT_USER_DATA_PATH;
     } else {
@@ -166,6 +166,7 @@ describe('TaskService email trigger runtime state', () => {
       process.env.AGLIT_MANAGED_WORKSPACE_IDS = originalManagedWorkspaceIds;
     }
     invalidateManagedResourcesSnapshotCache(storageManager);
+    await storageManager.dispose();
     fs.rmSync(tempRoot, { recursive: true, force: true });
     jest.restoreAllMocks();
   });
@@ -266,9 +267,19 @@ describe('TaskService email trigger runtime state', () => {
       resolution: 'completed',
       lastRunAt: '2026-07-16T16:34:05.501Z',
     });
+    const fullyHydrated = await (taskService as any).attachLatestRun({
+      id: 'completed-task',
+      name: 'Completed task',
+      status: 'completed',
+      resolution: 'completed',
+      lastRunAt: '2026-07-16T16:34:05.501Z',
+    });
 
     expect(projected.latestRunStatus).toBe('succeeded');
     expect(projected.latestRunFinishedAt).toBe('2026-07-16T16:34:05.501Z');
+    expect(fullyHydrated.latestRun.status).toBe('succeeded');
+    expect(fullyHydrated.latestRunStatus).toBe('succeeded');
+    expect(fullyHydrated.latestRunFinishedAt).toBe('2026-07-16T16:34:05.501Z');
     expect(runningRun.status).toBe('running');
   });
 
@@ -684,6 +695,41 @@ describe('TaskService email trigger runtime state', () => {
     expect(repairedTask.ticketId).toBe('AGLE-1');
     expect(repairedTask.ticketNumber).toBe(1);
     expect(repairedTask.previousTicketIds).toEqual(['TASK-1']);
+    await expect(taskService.resolveTaskByTicketId('TASK-1', 'ws_aglit')).resolves.toEqual(
+      expect.objectContaining({ id: sourceTask.id, ticketId: 'AGLE-1' })
+    );
+  });
+
+  it('preserves an existing ticket when managed workspace metadata is temporarily unavailable', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Preserve stable workspace ticket',
+      status: 'active',
+    } as any);
+    await storageManager.put('tasks', `task:${sourceTask.id}`, {
+      ...sourceTask,
+      workspaceId: 'ws_temporarily_unavailable',
+      ticketId: 'AGLE-41',
+      ticketNumber: 41,
+    } as any);
+
+    const metadata = await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'stable-ticket-chat-session',
+      agentId: 'aglit-agle-agent',
+      workspaceId: 'ws_temporarily_unavailable',
+      title: 'Preserve stable workspace ticket',
+    });
+
+    expect(metadata).toEqual(
+      expect.objectContaining({
+        taskId: sourceTask.id,
+        ticketId: 'AGLE-41',
+        ticketNumber: 41,
+      })
+    );
+    await expect(taskService.getTask(sourceTask.id)).resolves.toEqual(
+      expect.objectContaining({ ticketId: 'AGLE-41', ticketNumber: 41 })
+    );
   });
 
   it('reissues malformed tickets when a chat task is repaired into a workspace scope', async () => {

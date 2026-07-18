@@ -1031,7 +1031,7 @@ export class ChatHistoryTool extends BaseTool {
     const includeToolExecutions =
       typeof args.includeToolExecutions === 'boolean' ? args.includeToolExecutions : true;
     const includeFullToolData =
-      typeof args.includeFullToolData === 'boolean' ? args.includeFullToolData : true;
+      typeof args.includeFullToolData === 'boolean' ? args.includeFullToolData : false;
     const parseNonNegativeInt = (value: unknown): number | undefined => {
       if (typeof value !== 'number' || !Number.isFinite(value)) {
         return undefined;
@@ -1039,9 +1039,11 @@ export class ChatHistoryTool extends BaseTool {
       const normalized = Math.trunc(value);
       return normalized >= 0 ? normalized : undefined;
     };
-    const messageLimit = parseNonNegativeInt(args.messageLimit);
+    const requestedMessageLimit = parseNonNegativeInt(args.messageLimit);
+    const messageLimit = Math.min(requestedMessageLimit ?? 100, 500);
     const messageOffset = parseNonNegativeInt(args.messageOffset) ?? 0;
-    const toolExecutionLimit = parseNonNegativeInt(args.toolExecutionLimit);
+    const requestedToolExecutionLimit = parseNonNegativeInt(args.toolExecutionLimit);
+    const toolExecutionLimit = Math.min(requestedToolExecutionLimit ?? 50, 200);
     const toolExecutionOffset = parseNonNegativeInt(args.toolExecutionOffset) ?? 0;
 
     if (!sessionId || !agentId) {

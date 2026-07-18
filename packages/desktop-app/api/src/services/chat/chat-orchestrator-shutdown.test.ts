@@ -12,7 +12,8 @@ type OrchestratorModule = typeof import('./chat-orchestrator-service');
 let orchestrator: OrchestratorModule;
 
 const TEST_STREAM_PREFIX = 'test-orchestrator-shutdown-stream-';
-const originalPreserveProvidersEnv = process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART;
+const originalPreserveResourcesEnv =
+  process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART;
 
 const cleanupTestStreams = () => {
   if (!orchestrator) {
@@ -33,10 +34,11 @@ describe('chat-orchestrator shutdown cleanup', () => {
 
   afterEach(() => {
     cleanupTestStreams();
-    if (originalPreserveProvidersEnv === undefined) {
-      delete process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART;
+    if (originalPreserveResourcesEnv === undefined) {
+      delete process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART;
     } else {
-      process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART = originalPreserveProvidersEnv;
+      process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART =
+        originalPreserveResourcesEnv;
     }
     const registry = (globalThis as any).__AGLIT_DESKTOP_RECORDINGS__;
     if (registry instanceof Map) {
@@ -81,7 +83,7 @@ describe('chat-orchestrator shutdown cleanup', () => {
   });
 
   it('preserves CLI provider invocations during env-enabled app shutdown', () => {
-    process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART = '1';
+    process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART = '1';
     const codexKill = jest.fn();
     const geminiKill = jest.fn();
     const mockKill = jest.fn();
@@ -137,7 +139,7 @@ describe('chat-orchestrator shutdown cleanup', () => {
   });
 
   it('kills preserved provider invocations when explicitly included', () => {
-    process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART = '1';
+    process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART = '1';
     const geminiKill = jest.fn();
     const geminiStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-gemini-include`;
 

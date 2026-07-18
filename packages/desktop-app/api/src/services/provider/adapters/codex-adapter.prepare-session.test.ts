@@ -688,6 +688,7 @@ describe('CodexAdapter prepareSession', () => {
     });
 
     expect(config).toContain('computer_use = true');
+    expect(config).toContain('plugins = true');
     expect(config).toContain('AGLIT_CODEX_COMPUTER_USE_ENABLED = "1"');
     expect(config).toContain('[marketplaces.openai-bundled]');
     expect(config).toContain(
@@ -699,7 +700,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('enabled = true');
   });
 
-  it('disables bundled Codex Browser plugin in generated config', () => {
+  it('disables the Codex plugin subsystem when native Computer Use is off', () => {
     const adapter = new CodexAdapter();
 
     const config = adapter.buildConfig({
@@ -712,9 +713,10 @@ describe('CodexAdapter prepareSession', () => {
       },
     });
 
-    expect(config).toContain('[plugins."browser@openai-bundled"]');
-    expect(config).toContain('[plugins."browser@openai-bundled"]\nenabled = false');
-    expect(config).not.toContain('[plugins."chrome@openai-bundled"]');
+    expect(config).toContain('plugins = false');
+    expect(config).not.toContain('[marketplaces.openai-bundled]');
+    expect(config).not.toContain('[plugins."browser@openai-bundled"]');
+    expect(config).not.toContain('[plugins."computer-use@openai-bundled"]');
   });
 
   it('links the shared bundled Codex Computer Use plugin without copying it per session', () => {
@@ -844,6 +846,48 @@ describe('CodexAdapter prepareSession', () => {
         )
         .isSymbolicLink()
     ).toBe(true);
+  });
+
+  it('detaches a legacy expanded plugin copy before removing it asynchronously', () => {
+    const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
+    const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+    const sessionPath = path.join(tempRoot, 'session');
+    const sharedPluginsDir = path.join(appCodexDir, '.tmp', 'plugins');
+    const sessionPluginsDir = path.join(
+      sessionPath,
+      '.codex-home',
+      '.codex',
+      '.tmp',
+      'plugins'
+    );
+
+    fs.mkdirSync(sharedPluginsDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(sessionPluginsDir, 'legacy', 'nested'), {
+      recursive: true,
+      mode: 0o700,
+    });
+    fs.writeFileSync(path.join(sharedPluginsDir, 'shared-marker'), 'shared', 'utf8');
+    fs.writeFileSync(
+      path.join(sessionPluginsDir, 'legacy', 'nested', 'copied-marker'),
+      'copied',
+      'utf8'
+    );
+
+    jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
+    jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
+    const asyncRemoveSpy = jest.spyOn(fs.promises, 'rm').mockResolvedValue(undefined);
+
+    const adapter = new CodexAdapter();
+    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+
+    expect(fs.existsSync(sessionPluginsDir)).toBe(false);
+    expect(asyncRemoveSpy).toHaveBeenCalledWith(
+      expect.stringContaining(`${sessionPluginsDir}.aglit-stale-`),
+      { recursive: true, force: true }
+    );
   });
 
   it('emits exactly one deterministic Aglit MCP server in generated config', () => {

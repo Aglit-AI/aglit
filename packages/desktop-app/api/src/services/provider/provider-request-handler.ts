@@ -86,6 +86,7 @@ import {
   emitEventToSession,
   getActiveProviderInvocations,
   getActiveToolCount,
+  hasProviderInvocationOwnerForSession,
   getProviderInvocationEntry,
   ProviderInvocationHandle,
   resumePausedSession,
@@ -331,7 +332,11 @@ export const isAglitNonRetriableProviderError = (options: {
   ) {
     return false;
   }
-  const detail = sanitizeProviderErrorDetail(options.detail ?? '', MAX_PROVIDER_ERROR_DETAIL_CHARS, true);
+  const detail = sanitizeProviderErrorDetail(
+    options.detail ?? '',
+    MAX_PROVIDER_ERROR_DETAIL_CHARS,
+    true
+  );
   if (!detail) {
     return false;
   }
@@ -356,7 +361,9 @@ const extractRetryableProviderHttpStatus = (value: unknown, depth: number = 0): 
   }
   if (typeof value === 'string') {
     const normalized = value.toLowerCase();
-    const explicitStatusMatch = normalized.match(/\b(?:status|http|code)\s*[:=]?\s*(429|502|503|504)\b/);
+    const explicitStatusMatch = normalized.match(
+      /\b(?:status|http|code)\s*[:=]?\s*(429|502|503|504)\b/
+    );
     if (explicitStatusMatch) {
       return Number.parseInt(explicitStatusMatch[1], 10);
     }
@@ -486,9 +493,9 @@ export const getTransientProviderRetryDirective = (options: {
   const statusCode =
     options.providerEventType === 'provider_quota_exceeded'
       ? 429
-      : extractRetryableProviderHttpStatus(options.details) ??
+      : (extractRetryableProviderHttpStatus(options.details) ??
         extractRetryableProviderHttpStatus(options.detail) ??
-        extractRetryableProviderHttpStatus(options.errorMessage);
+        extractRetryableProviderHttpStatus(options.errorMessage));
   if (!statusCode || !TRANSIENT_PROVIDER_HTTP_STATUSES.has(statusCode)) {
     return { shouldRetry: false, statusCode: null, retryAfterMs: null };
   }
@@ -3075,13 +3082,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             if (placeholderAgeMs > 2 * 60_000) {
               unregisterProviderInvocation(existing.streamId, { persist: false });
             } else {
-            res.status(202).json({
-              status: 'in_progress',
-              sessionId,
-              streamId: existing.streamId,
-              reused: true,
-            });
-            return;
+              res.status(202).json({
+                status: 'in_progress',
+                sessionId,
+                streamId: existing.streamId,
+                reused: true,
+              });
+              return;
             }
           } else {
             if (query) {
@@ -3881,10 +3888,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (typeof parsed.taskId === 'string' && parsed.taskId.trim().length > 0) {
             sessionConfigTaskId = parsed.taskId.trim();
           }
-          if (
-            typeof parsed.parentTaskId === 'string' &&
-            parsed.parentTaskId.trim().length > 0
-          ) {
+          if (typeof parsed.parentTaskId === 'string' && parsed.parentTaskId.trim().length > 0) {
             sessionConfigParentTaskId = parsed.parentTaskId.trim();
           }
         } catch {
@@ -4988,7 +4992,10 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             'utf8'
           );
         } catch (error) {
-          console.warn('[ProviderInvocationRouter] Failed to persist Codex resume disposition:', error);
+          console.warn(
+            '[ProviderInvocationRouter] Failed to persist Codex resume disposition:',
+            error
+          );
         }
       }
 
@@ -5131,12 +5138,25 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           resolve();
           return;
         }
-        try {
+        if (hasProviderInvocationOwnerForSession(actualSessionId)) {
+          releaseProviderSessionLaunch(actualSessionId, launchClaim);
+          safeWrite({
+            type: 'provider_invocation_in_progress',
+            sessionId: actualSessionId,
+            streamId: registryStreamId,
+            status: 'running',
+            reused: true,
+          });
+          if (!res.writableEnded) res.end();
+          resolve();
+          return;
+        }
+        {
           const existingLaunch = getActiveProviderInvocations(true).find(
-            invocation =>
-              invocation.sessionId === actualSessionId && invocation.status === 'active'
+            invocation => invocation.sessionId === actualSessionId && invocation.status === 'active'
           );
           if (existingLaunch) {
+            releaseProviderSessionLaunch(actualSessionId, launchClaim);
             safeWrite({
               type: 'provider_invocation_in_progress',
               sessionId: actualSessionId,
@@ -5151,31 +5171,36 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           registerProviderInvocation(
             registryStreamId,
             {
-            agentId,
-            startTime,
-            lastUserMessageAt: userMessageTimestamp,
-            sessionId: actualSessionId,
-            sessionPath,
-            writeEvent: safeWrite,
-            lastActivity: Date.now(),
-            agentName: agentConfig?.name,
-            title: isRecoverySession
-              ? String(agentConfig?.name || 'Session')
-              : String(query || agentConfig?.name || 'Session'),
-            provider: effectiveProviderForAgent,
-            model: effectiveModelForAgent ?? undefined,
-            autoApproveTools: sessionAutoApproveTools,
-            ...(effectiveCodexResumeSessionId
-              ? { codexSessionId: effectiveCodexResumeSessionId }
-              : {}),
-            ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true, prewarm: true } : {}),
-            // Status left undefined until process details are available
-          },
+              agentId,
+              startTime,
+              lastUserMessageAt: userMessageTimestamp,
+              sessionId: actualSessionId,
+              sessionPath,
+              writeEvent: safeWrite,
+              lastActivity: Date.now(),
+              agentName: agentConfig?.name,
+              title: isRecoverySession
+                ? String(agentConfig?.name || 'Session')
+                : String(query || agentConfig?.name || 'Session'),
+              provider: effectiveProviderForAgent,
+              model: effectiveModelForAgent ?? undefined,
+              autoApproveTools: sessionAutoApproveTools,
+              ...(effectiveCodexResumeSessionId
+                ? { codexSessionId: effectiveCodexResumeSessionId }
+                : {}),
+              ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true, prewarm: true } : {}),
+              // Status left undefined until process details are available
+            },
             { persist: false } // Don't persist until we have the full entry with process details
           );
-        } finally {
-          releaseProviderSessionLaunch(actualSessionId, launchClaim);
         }
+
+        let launchClaimReleased = false;
+        const releaseLaunchClaim = (): void => {
+          if (launchClaimReleased) return;
+          launchClaimReleased = true;
+          releaseProviderSessionLaunch(actualSessionId, launchClaim);
+        };
 
         const startInvocationAttempt = (
           capacityRetryAttempt: number,
@@ -5397,8 +5422,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   5_000,
                   Math.max(
                     150,
-                    retryDirective.retryAfterMs ??
-                      (retryDirective.statusCode === 429 ? 1_500 : 500)
+                    retryDirective.retryAfterMs ?? (retryDirective.statusCode === 429 ? 1_500 : 500)
                   )
                 );
                 if (aglitRoutedAttempt && hasRemainingAglitFailoverCandidates()) {
@@ -5537,6 +5561,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   return;
                 }
                 resourcesCleaned = true;
+                releaseLaunchClaim();
                 unregisterProviderInvocation(registryStreamId, { persist: false });
               };
 
@@ -5570,7 +5595,6 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 // Do not re-apply prewarm hidden flags here: the entry may have already been
                 // claimed/unhidden by an incoming user message while the invocation was starting.
               });
-
               let jsonLineBuffer = '';
               let firstParsedEventLogged = false;
               let firstContentEventLogged = false;
@@ -6357,6 +6381,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 }, 150);
                 return;
               }
+              releaseLaunchClaim();
               safeWrite({
                 type:
                   extractRetryableProviderHttpStatus(

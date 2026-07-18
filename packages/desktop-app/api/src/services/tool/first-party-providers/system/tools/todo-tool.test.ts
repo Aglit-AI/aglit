@@ -53,6 +53,9 @@ describe('TodoTool', () => {
     const todoId = 'todo-1';
 
     const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(
+        path.join(os.tmpdir(), 'aglit-missing-todo-proof-session')
+      ),
       getItem: jest.fn().mockResolvedValue({
         id: todoId,
         content: 'Do the thing',
@@ -92,17 +95,20 @@ describe('TodoTool', () => {
 
     expect(result.isError).toBe(true);
     expect(String((result.content as any[])?.[0]?.text)).toMatch(
-      /requires proof\.toolExecutionId and proof\.imageAssetUri/i
+      /requires proof\.imageAssetUri and completionSummary/i
     );
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
-  it('rejects using an executing tool execution as completion proof', async () => {
+  it('rejects a proof image that does not exist in the active session', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';
     const todoId = 'todo-1';
     const toolExecutionId = 'tool-1';
     const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(
+        path.join(os.tmpdir(), 'aglit-missing-todo-proof-session')
+      ),
       getItem: jest.fn().mockResolvedValue({
         id: todoId,
         content: 'Do the thing',
@@ -137,9 +143,9 @@ describe('TodoTool', () => {
         action: 'mark_done',
         todoId,
         proof: {
-          toolExecutionId,
           imageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/pending.png`,
         },
+        completionSummary: 'Checked the completed visual result.',
       } as any,
       { agentId, sessionId, id: 'exec-1' } as any
     );
@@ -147,7 +153,7 @@ describe('TodoTool', () => {
     expect(result.isError).toBe(true);
     expect((result.content as any[])?.[0]?.type).toBe('text');
     expect(String((result.content as any[])?.[0]?.text)).toMatch(
-      /still executing|pending approval/i
+      /missing or outside this session/i
     );
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
@@ -216,10 +222,10 @@ describe('TodoTool', () => {
         action: 'mark_done',
         todoId,
         proof: {
-          toolExecutionId,
           imageAssetUri: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
           caption: 'Mobile stream is visible',
         },
+        completionSummary: 'Verified the mobile stream is visible and stable.',
         notes: 'Proof checked',
       } as any,
       { agentId, sessionId, id: 'exec-1' } as any
@@ -230,7 +236,7 @@ describe('TodoTool', () => {
       agentId,
       sessionId,
       todoContent: completedTodo.content,
-      proofLabel: 'Tool: Browser (tool-1)',
+      completionSummary: 'Verified the mobile stream is visible and stable.',
       imageUrl: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
     });
     fs.rmSync(sessionPath, { recursive: true, force: true });
@@ -294,7 +300,8 @@ describe('TodoTool', () => {
         {
           action: 'mark_done',
           todoId,
-          proof: { toolExecutionId, imageAssetUri: proofImageAssetUri },
+          proof: { imageAssetUri: proofImageAssetUri },
+          completionSummary: 'Captured the terminal output as an image proof.',
         } as any,
         { agentId, sessionId, id: 'exec-terminal' } as any
       );
@@ -366,7 +373,8 @@ describe('TodoTool', () => {
       {
         action: 'mark_done',
         todoId: 'todo-iphone',
-        proof: { toolExecutionId: 'iphone-proof', imageAssetUri: proofImageAssetUri },
+        proof: { imageAssetUri: proofImageAssetUri },
+        completionSummary: 'Verified the updated iPhone interface visually.',
       } as any,
       { agentId, sessionId, id: 'exec-iphone' } as any
     );
@@ -382,7 +390,7 @@ describe('TodoTool', () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('resolves wrapper proof execution ids to the underlying completed execution', async () => {
+  it('persists the exact image asset without an execution lookup', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';
     const todoId = 'todo-1';
@@ -455,7 +463,8 @@ describe('TodoTool', () => {
       {
         action: 'mark_done',
         todoId,
-        proof: { toolExecutionId: wrapperExecutionId, imageAssetUri: proofImageAssetUri },
+        proof: { imageAssetUri: proofImageAssetUri },
+        completionSummary: 'Verified the browser result using the exact scoped image.',
       } as any,
       { agentId, sessionId, id: 'exec-1' } as any
     );
@@ -465,14 +474,15 @@ describe('TodoTool', () => {
       sessionId,
       todoId,
       expect.objectContaining({
-        id: proofExecutionId,
-        toolName: 'p1_browser',
+        id: proofImageAssetUri,
+        toolName: 'visual_proof',
       }),
+      'Verified the browser result using the exact scoped image.',
       undefined
     );
     expect(notifyTodoCompleted).toHaveBeenCalledWith(
       expect.objectContaining({
-        proofLabel: 'Tool: Browser (browser-proof-1)',
+        completionSummary: 'Verified the browser result using the exact scoped image.',
       })
     );
     fs.rmSync(sessionPath, { recursive: true, force: true });

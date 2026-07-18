@@ -8,7 +8,7 @@
  * to access your tools while keeping your existing frontend/backend architecture.
  */
 
-import { closeLocalSdkIpcConnections, executeTool } from '@aglit-ai/sdk';
+import { callLocalSdkHttp, closeLocalSdkIpcConnections, executeTool } from '@aglit-ai/sdk';
 import {
   AgentToolContext,
   ALWAYS_ENABLED_TOOL_IDS,
@@ -28,6 +28,7 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
 import * as path from 'path';
+import { randomUUID } from 'crypto';
 import { URL } from 'url';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../services/tool/tool-response-size';
 import { runWithSessionId } from '../utils/logging-context';
@@ -44,6 +45,7 @@ import {
   materializeLocalImageResourceLinks,
   McpStdioResponseSizeLimiter,
 } from './mcp-stdio-response-size';
+import { executeToolWithPersistedResultRecovery } from './mcp-stdio-persisted-result';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -53,6 +55,8 @@ const SDK_TRANSPORT_WATCHDOG_MS =
   Number.parseInt(process.env.AGLIT_MCP_SDK_TRANSPORT_WATCHDOG_MS || '', 10) || 15_000;
 const SDK_HANDOFF_GRACE_MS =
   Number.parseInt(process.env.AGLIT_MCP_SDK_HANDOFF_GRACE_MS || '', 10) || 2_000;
+const SDK_PERSISTED_RESULT_TIMEOUT_MS =
+  Number.parseInt(process.env.AGLIT_MCP_PERSISTED_RESULT_TIMEOUT_MS || '', 10) || 300_000;
 process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
 process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK =
   process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '0';
@@ -616,8 +620,26 @@ function resolveTargetUrl(pathOrUrl: string): URL {
 
 // HTTP client helper function
 function makeHttpRequest(pathOrUrl: string, options: any = {}): Promise<any> {
+  const parsedUrl = resolveTargetUrl(pathOrUrl);
+  const normalizedHostname = parsedUrl.hostname.toLowerCase();
+  const isLocalSdkTarget =
+    normalizedHostname === 'localhost' ||
+    normalizedHostname === '127.0.0.1' ||
+    normalizedHostname === '::1' ||
+    normalizedHostname === '[::1]';
+
+  // Tool discovery, settings, version checks, and cleanup are SDK-scoped routes too. Keep them
+  // on the same authenticated, token-rotation-aware localhost transport as tool execution.
+  if (isLocalSdkTarget) {
+    return callLocalSdkHttp({
+      method: options.method || 'GET',
+      path: parsedUrl.pathname + parsedUrl.search,
+      body: options.body,
+      headers: options.headers,
+    });
+  }
+
   return new Promise((resolve, reject) => {
-    const parsedUrl = resolveTargetUrl(pathOrUrl);
     const requestOptions = {
       hostname: parsedUrl.hostname,
       port: parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80),
@@ -1274,6 +1296,7 @@ function setupMCPHandlers(server: Server) {
         process.stderr.write(`🔑 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
         process.stderr.write(`📂 [MCP Stdio] Session path: ${effectiveSessionPath || 'NONE'}\n`);
 
+        const requestedToolExecutionId = randomUUID();
         const executeToolRequest: Parameters<typeof executeTool>[0] = {
           agentId,
           agentVersion,
@@ -1302,20 +1325,32 @@ function setupMCPHandlers(server: Server) {
               sessionPath: effectiveSessionPath,
               conversationSessionPath: effectiveSessionPath,
               useDesktopApprovals: useDesktopApprovals,
+              requestedToolExecutionId,
             },
           },
         };
         await refreshActiveServerPort();
-        const toolExecution =
-          isReadOnlyTaskToolAction(toolId, args)
-            ? executeReadOnlyToolAcrossRuntimeHandoff(
+        const response = isReadOnlyTaskToolAction(toolId, args)
+          ? (
+              await executeReadOnlyToolAcrossRuntimeHandoff(
                 executeToolRequest,
                 `tool p1_task ${String(args.action)}`
               )
-            : shouldUseTransportWatchdogForTool(toolId, args)
-              ? executeToolWithTransportWatchdog(executeToolRequest, `tool ${toolId}`)
-              : executeTool(executeToolRequest);
-        const { data: response } = await toolExecution;
+            ).data
+          : shouldUseTransportWatchdogForTool(toolId, args)
+            ? (await executeToolWithTransportWatchdog(executeToolRequest, `tool ${toolId}`)).data
+            : effectiveSessionPath
+              ? await executeToolWithPersistedResultRecovery({
+                  executeOnce: async () => {
+                    const { data } = await executeTool(executeToolRequest);
+                    return { data: data as ToolExecutionResponse };
+                  },
+                  sessionPath: effectiveSessionPath,
+                  toolExecutionId: requestedToolExecutionId,
+                  timeoutMs: SDK_PERSISTED_RESULT_TIMEOUT_MS,
+                  log: message => process.stderr.write(`✅ [MCP Stdio] ${message}\n`),
+                })
+              : (await executeTool(executeToolRequest)).data;
 
         process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
 

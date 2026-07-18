@@ -855,7 +855,11 @@ export class TaskTool extends BaseTool {
     };
 
     const task = materializeTaskForOutput(await this.taskService.createTask(payload));
-    this.notifyTaskCreated(task, args._publicApiAccessToken);
+    this.notifyTaskCreated(
+      task,
+      args._publicApiAccessToken,
+      parseOptionalNonEmptyString((args as Record<string, unknown>).x_aglit_ai_tool_reason)
+    );
     const strongestExisting = continuationCandidates[0];
     const continuationGuidance = strongestExisting
       ? `Existing unfinished work may already cover this: ${
@@ -880,7 +884,11 @@ export class TaskTool extends BaseTool {
     );
   }
 
-  private notifyTaskCreated(task: Task, publicApiAccessToken?: string): void {
+  private notifyTaskCreated(
+    task: Task,
+    publicApiAccessToken?: string,
+    toolReason?: string
+  ): void {
     if (!this.agentManagementService?.sendTaskCreatedPushNotification) {
       return;
     }
@@ -900,6 +908,7 @@ export class TaskTool extends BaseTool {
           ticketId: taskRecord.ticketId,
           workspaceId: taskRecord.workspaceId,
           sessionId: taskRecord.chatSessionId,
+          toolReason,
           accessToken: publicApiAccessToken,
         }
       )
@@ -1749,20 +1758,6 @@ export class TaskTool extends BaseTool {
       typeof args.provider === 'string' && args.provider.trim().length > 0
         ? args.provider.trim()
         : undefined;
-    const requestedByEmail =
-      parseOptionalNonEmptyString(
-        (args as Record<string, unknown>).requestedByEmail
-      )?.toLowerCase() ??
-      parseOptionalNonEmptyString(
-        (task as unknown as Record<string, unknown>).requestedByEmail
-      )?.toLowerCase();
-    const allowedNotificationRecipientEmails =
-      readStringList((args as Record<string, unknown>).allowedNotificationRecipientEmails)?.map(
-        value => value.toLowerCase()
-      ) ??
-      readStringList(
-        (task as unknown as Record<string, unknown>).allowedNotificationRecipientEmails
-      )?.map(value => value.toLowerCase());
 
     const baseToolArguments =
       args.arguments && typeof args.arguments === 'object' && !Array.isArray(args.arguments)
@@ -1790,15 +1785,8 @@ export class TaskTool extends BaseTool {
         autoApproveTools,
       },
       toolExecutionContext: {
-        ...(requestedByEmail
-          ? {
-              requestedByEmail,
-              remoteAuth: { authMode: 'email' as const, userEmail: requestedByEmail },
-            }
-          : {}),
-        ...(allowedNotificationRecipientEmails && allowedNotificationRecipientEmails.length > 0
-          ? { allowedNotificationRecipientEmails }
-          : {}),
+        // A direct p1_task run has manual/scenario provenance. Email reply context is injected only
+        // by the authenticated email-trigger path; stored requester metadata is not provenance.
         ...(typeof executionContext?.sessionId === 'string'
           ? { sessionId: executionContext.sessionId }
           : {}),
@@ -1883,9 +1871,12 @@ export class TaskTool extends BaseTool {
     }
 
     const scheduler = container.resolve(TaskSchedulerService);
-    const cancelled =
-      scheduler.requestCancel(task.id) ||
-      (await scheduler.reconcileOrphanedRunningRunCancellation(task));
+    const providerCancelled = scheduler.terminateTaskProviderInvocations(task);
+    const schedulerCancelled = scheduler.requestCancel(task.id);
+    const orphanCancelled = schedulerCancelled
+      ? false
+      : await scheduler.reconcileOrphanedRunningRunCancellation(task);
+    const cancelled = providerCancelled || schedulerCancelled || orphanCancelled;
 
     return this.createSuccessResult({
       success: true,

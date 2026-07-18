@@ -24,9 +24,6 @@ $defs:
         type: string
         format: date-time
         description: When the todo was completed.
-      proofToolExecutionId:
-        type: string
-        description: Tool execution ID that proves completion.
       completionSummary:
         type: string
         description: Concise agent-provided explanation of what changed and how the todo was completed.
@@ -77,22 +74,15 @@ $defs:
       todoId:
         type: string
         description: ID of the todo to mark.
-      toolExecutionId:
-        type: string
-        description: Deprecated. Use proof.toolExecutionId.
       userCompleted:
         type: boolean
         description: Deprecated and rejected. Todo completion now requires explicit image proof.
       proof:
         type: object
-        description: Required for completion. The image must be a session-scoped asset produced by the referenced completed tool execution.
+        description: Required for completion. The image must be an existing agent/session-scoped proof asset.
         required:
-          - toolExecutionId
           - imageAssetUri
         properties:
-          toolExecutionId:
-            type: string
-            minLength: 1
           imageAssetUri:
             type: string
             minLength: 1
@@ -156,22 +146,6 @@ $defs:
       - required:
           - cancelledType
           - cancelledReason
-    additionalProperties: false
-  TodoMarkInProgressInput:
-    type: object
-    description: Mark the active unresolved todo as in progress without relaxing proof requirements for completion.
-    properties:
-      action:
-        type: string
-        const: mark_in_progress
-        description: Mark a todo as the active in-progress item.
-      todoId:
-        type: string
-        minLength: 1
-        description: ID of the todo to mark in progress.
-    required:
-      - action
-      - todoId
     additionalProperties: false
   TodoViewInput:
     type: object
@@ -239,26 +213,6 @@ $defs:
       - action
       - success
     additionalProperties: false
-  TodoMarkInProgressOutput:
-    type: object
-    properties:
-      action:
-        type: string
-        const: mark_in_progress
-        description: Action performed.
-      success:
-        type: boolean
-        description: Operation success status.
-      todo:
-        $ref: "#/$defs/TodoItem"
-        description: The updated todo item.
-      message:
-        type: string
-        description: Status message.
-    required:
-      - action
-      - success
-    additionalProperties: false
   TodoViewOutput:
     type: object
     properties:
@@ -302,21 +256,18 @@ p1_todo:
     type: object
     oneOf:
       - $ref: "#/$defs/TodoAddInput"
-      - $ref: "#/$defs/TodoMarkInProgressInput"
       - $ref: "#/$defs/TodoMarkDoneInput"
       - $ref: "#/$defs/TodoViewInput"
     discriminator:
       propertyName: action
       mapping:
         add: "#/$defs/TodoAddInput"
-        mark_in_progress: "#/$defs/TodoMarkInProgressInput"
         mark_done: "#/$defs/TodoMarkDoneInput"
         view: "#/$defs/TodoViewInput"
   outputSchema:
     type: object
     oneOf:
       - $ref: "#/$defs/TodoAddOutput"
-      - $ref: "#/$defs/TodoMarkInProgressOutput"
       - $ref: "#/$defs/TodoMarkDoneOutput"
       - $ref: "#/$defs/TodoViewOutput"
     discriminator:

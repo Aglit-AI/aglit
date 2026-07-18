@@ -282,11 +282,9 @@ const parseProviderPreservationBoolEnv = (
 const shouldPreserveProviderInvocationsOnAppRestart = (): boolean => {
   const managedDefault =
     process.env.AGLIT_MANAGED_DEVICE === '1' ||
-    process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
-    Boolean(process.env.AGLIT_DEPLOY_GENERATION_ID?.trim());
+    process.env.AGLIT_SUPERVISED_GENERATION === '1';
   return parseProviderPreservationBoolEnv(
-    process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART ??
-      process.env.AGLIT_PRESERVE_CODEX_ON_APP_RESTART,
+    process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART,
     managedDefault
   );
 };
@@ -1380,6 +1378,21 @@ export const hasLiveInvocationForSession = (sessionId: string): boolean => {
   );
 };
 
+/**
+ * Cross-generation ownership check used before launching a provider. During a
+ * seamless deploy the old and candidate app hosts may overlap, but a chat
+ * session must still have exactly one provider owner.
+ */
+export const hasProviderInvocationOwnerForSession = (sessionId: string): boolean => {
+  if (hasLiveInvocationForSession(sessionId)) return true;
+  return readPersistedInvocationRecords().some(record => {
+    if (record.sessionId !== sessionId || (record.status && record.status !== 'active')) {
+      return false;
+    }
+    return isProcessAlive(record.pid);
+  });
+};
+
 const readJsonObjectFile = (filePath: string): Record<string, unknown> | null => {
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
@@ -2034,6 +2047,7 @@ if (hmrState.inactiveCodexRecoveryTimer) {
 }
 if (
   process.env.NODE_ENV !== 'test' &&
+  process.env.AGLIT_SUPERVISED_GENERATION !== '1' &&
   process.env.AGLIT_DISABLE_INACTIVE_CODEX_RECOVERY_LOOP !== '1'
 ) {
   hmrState.inactiveCodexRecoveryTimer = setInterval(
@@ -3811,7 +3825,8 @@ export function sendDesktopSessionCompletedNotification(
   const safeAgentName = agentName?.trim() || 'Agent';
   const taskTicketId = taskContext?.taskTicketId?.trim();
   const taskName = taskContext?.taskName?.trim();
-  const taskIdentity = taskTicketId && taskName ? `${taskTicketId}: ${taskName}` : taskTicketId || taskName;
+  const taskIdentity =
+    taskTicketId && taskName ? `${taskTicketId}: ${taskName}` : taskTicketId || taskName;
   const title = taskIdentity
     ? `${taskContext?.isRecurring ? '🔁' : '✨'} ${safeAgentName} finished task (${taskIdentity})`
     : `${safeAgentName} replied`;
@@ -5200,8 +5215,7 @@ export class ChatOrchestratorService {
     // Provider subprocesses and their MCP stdio bridges know exactly one localhost address.
     // Generation ports are private supervisor implementation details and must never be written
     // into provider config or inherited by a long-running native session.
-    const stableSupervisorPort =
-      process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim() || '49118';
+    const stableSupervisorPort = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim() || '49118';
     providerEnv.AGLIT_RUNTIME_SUPERVISOR_PORT = stableSupervisorPort;
     providerEnv.SERVER_PORT = stableSupervisorPort;
     providerEnv.AGLIT_SDK_TRANSPORT = 'http';

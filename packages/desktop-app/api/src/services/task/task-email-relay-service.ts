@@ -2534,21 +2534,18 @@ export class TaskEmailRelayService {
     }
     const existing = this.sessionTargets.get(trimmedSessionId);
     if (existing) {
-      return existing;
+      if (this.isSessionRelayTargetAllowed(trimmedSessionId, existing)) {
+        return existing;
+      }
+      this.sessionTargets.delete(trimmedSessionId);
+      return null;
     }
 
     const persisted = this.loadPersistedSessionRelayTarget(trimmedSessionId);
-    if (persisted) {
+    if (persisted && this.isSessionRelayTargetAllowed(trimmedSessionId, persisted)) {
       this.sessionTargets.set(trimmedSessionId, persisted);
       this.threadToSession.set(persisted.threadId, trimmedSessionId);
       return persisted;
-    }
-
-    const derived = this.deriveRelayTargetFromSessionTimeline(trimmedSessionId);
-    if (derived) {
-      this.sessionTargets.set(trimmedSessionId, derived);
-      this.threadToSession.set(derived.threadId, trimmedSessionId);
-      return derived;
     }
 
     const configDerived = this.deriveRelayTargetFromSessionConfig(trimmedSessionId);
@@ -2559,6 +2556,31 @@ export class TaskEmailRelayService {
     }
 
     return null;
+  }
+
+  private isSessionRelayTargetAllowed(sessionId: string, target: EmailSessionRelayTarget): boolean {
+    // Real inbound Gmail thread ids are always reply-authorized. Synthetic
+    // `session:` ids are notification-only targets and require explicit opt-in,
+    // including for legacy targets persisted before this guard existed.
+    if (!target.threadId.startsWith('session:')) {
+      return true;
+    }
+    const sessionDir = this.findSessionDirectory(sessionId, false);
+    if (!sessionDir) return false;
+    try {
+      const parsed = JSON.parse(
+        fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf8')
+      ) as Record<string, unknown>;
+      const remoteAuth =
+        parsed.remoteAuth &&
+        typeof parsed.remoteAuth === 'object' &&
+        !Array.isArray(parsed.remoteAuth)
+          ? (parsed.remoteAuth as Record<string, unknown>)
+          : null;
+      return remoteAuth?.emailNotificationsEnabled === true;
+    } catch {
+      return false;
+    }
   }
 
   public resolveAgentIdForSession(sessionId: string): string | null {
@@ -4022,50 +4044,6 @@ export class TaskEmailRelayService {
     return null;
   }
 
-  private deriveRelayTargetFromSessionTimeline(sessionId: string): EmailSessionRelayTarget | null {
-    const sessionDir = this.findSessionDirectory(sessionId, false);
-    if (!sessionDir) {
-      return null;
-    }
-
-    const timelinePath = path.join(sessionDir, 'timeline', 'chunk-000000.jsonl');
-    if (!fs.existsSync(timelinePath)) {
-      return null;
-    }
-
-    try {
-      const [firstLine] = fs.readFileSync(timelinePath, 'utf8').split('\n').filter(Boolean);
-      if (!firstLine) {
-        return null;
-      }
-      const entry = JSON.parse(firstLine) as { content?: unknown };
-      const content = typeof entry.content === 'string' ? entry.content : '';
-      if (!content) {
-        return null;
-      }
-
-      const threadId = content.match(/Email thread:\s*([^\n]+)/)?.[1]?.trim();
-      const toEmail =
-        content.match(/Reply-To:\s*([^\n]+)/)?.[1]?.trim() ||
-        content.match(/From:\s*([^\n]+)/)?.[1]?.trim();
-      const subject = content.match(/Subject:\s*([^\n]+)/)?.[1]?.trim() ?? '';
-
-      if (!threadId || !toEmail) {
-        return null;
-      }
-
-      return {
-        threadId,
-        toEmail,
-        replyMailboxEmail: undefined,
-        subject,
-        references: [],
-      };
-    } catch {
-      return null;
-    }
-  }
-
   private deriveRelayTargetFromSessionConfig(sessionId: string): EmailSessionRelayTarget | null {
     const sessionDir = this.findSessionDirectory(sessionId, false);
     if (!sessionDir) {
@@ -4086,6 +4064,13 @@ export class TaskEmailRelayService {
         parsed.remoteAuth && typeof parsed.remoteAuth === 'object'
           ? (parsed.remoteAuth as Record<string, unknown>)
           : null;
+      // A remotely authenticated email address identifies the user; it does not
+      // authorize an outbound email. Only create a notification relay target
+      // after the user explicitly opts in. Inbound-email sessions use their
+      // explicitly persisted relay target and remain unaffected.
+      if (remoteAuth?.emailNotificationsEnabled !== true) {
+        return null;
+      }
       const toEmail = normalizeEmailAddress(remoteAuth?.userEmail);
       if (!toEmail) {
         return null;

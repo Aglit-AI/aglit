@@ -9,6 +9,20 @@ if (typeof ROOT_AGENT.systemPrompt !== 'string') {
 }
 const systemPrompt: string = ROOT_AGENT.systemPrompt;
 
+test('Root agent prompt does not introduce itself as Lucas', () => {
+  assert.doesNotMatch(systemPrompt, /You are Lucas/i);
+});
+
+test('Root agent exposes reviewable design artifacts', () => {
+  assert.ok(ROOT_AGENT.designArtifacts?.some(artifact => artifact.kind === 'document'));
+  assert.ok(ROOT_AGENT.designArtifacts?.some(artifact => artifact.kind === 'diagram'));
+  assert.ok(
+    ROOT_AGENT.designArtifacts?.every(
+      artifact => Boolean(artifact.url?.trim()) || Boolean(artifact.content?.trim())
+    )
+  );
+});
+
 test('Root agent includes default custom Google tools', () => {
   const requiredGoogleTools = [
     'custom_web_gmail',
@@ -53,10 +67,7 @@ test('Root agent prompt includes proactive environment recovery guidance', () =>
 
 test('Root agent prompt requires proof for visible bugfix and stream validation work', () => {
   assert.match(systemPrompt, /For bug fixes, UI\/runtime repairs/i);
-  assert.match(
-    systemPrompt,
-    /treat proof as required before calling `respond_to_user`/i
-  );
+  assert.match(systemPrompt, /treat proof as required before calling `respond_to_user`/i);
   assert.match(
     systemPrompt,
     /If a hint names proof, screenshots, artifacts, validation, or evidence/i
@@ -67,7 +78,10 @@ test('Root agent prompt requires proof for visible bugfix and stream validation 
 });
 
 test('Root agent prompt requires completed todos to be marked done with proof immediately', () => {
-  assert.match(systemPrompt, /Mark each todo done with `p1_todo` `action: "mark_done"` immediately/i);
+  assert.match(
+    systemPrompt,
+    /Mark each todo done with `p1_todo` `action: "mark_done"` immediately/i
+  );
   assert.match(systemPrompt, /best proof-producing `toolExecutionId`/i);
   assert.match(systemPrompt, /Do not leave completed work pending until the final response/i);
 });
@@ -75,8 +89,14 @@ test('Root agent prompt requires completed todos to be marked done with proof im
 test('Root agent prompt keeps repairable blockers unresolved', () => {
   assert.match(systemPrompt, /Never mark or accept a todo as `not_possible`/i);
   assert.match(systemPrompt, /permission, deployment, authentication, transport, tool, runtime/i);
-  assert.match(systemPrompt, /Rewording a transient or repairable blocker does not make it permanent/i);
-  assert.match(systemPrompt, /reject completion if required implementation, deployment, or proof todos were cancelled/i);
+  assert.match(
+    systemPrompt,
+    /Rewording a transient or repairable blocker does not make it permanent/i
+  );
+  assert.match(
+    systemPrompt,
+    /reject completion if required implementation, deployment, or proof todos were cancelled/i
+  );
   assert.match(systemPrompt, /deterministic proof ladder/i);
   assert.match(systemPrompt, /shared local development runtime/i);
   assert.match(systemPrompt, /validate the same behavior in the real local product UI/i);
@@ -87,23 +107,29 @@ test('Root agent prompt keeps repairable blockers unresolved', () => {
 
 test('Root agent delegation prompt inherits provider settings by default', () => {
   assert.match(systemPrompt, /Omit provider\/model arguments by default/i);
-  assert.match(
-    systemPrompt,
-    /inherits the target agent's configured provider settings/i
-  );
+  assert.match(systemPrompt, /inherits the target agent's configured provider settings/i);
   assert.match(systemPrompt, /pass provider\/model only when the user explicitly asks/i);
   assert.doesNotMatch(systemPrompt, /Prefer `provider: "aglit"`/i);
 });
 
 test('Root agent prompt keeps architecture documentation current during implementation', () => {
-  assert.match(systemPrompt, /update the relevant versioned documentation while the work is still in progress/i);
+  assert.match(
+    systemPrompt,
+    /update the relevant versioned documentation while the work is still in progress/i
+  );
   assert.match(systemPrompt, /architecture or sequence diagram/i);
-  assert.match(systemPrompt, /multi-service flow, security boundary, state transition, or failure recovery path/i);
+  assert.match(
+    systemPrompt,
+    /multi-service flow, security boundary, state transition, or failure recovery path/i
+  );
   assert.match(systemPrompt, /not an optional final cleanup step/i);
 });
 
 test('Root agent completion requires authenticated real-feature proof and applicable diagrams', () => {
-  assert.match(systemPrompt, /Do not mark a feature task complete until the changed feature itself has been exercised/i);
+  assert.match(
+    systemPrompt,
+    /Do not mark a feature task complete until the changed feature itself has been exercised/i
+  );
   assert.match(systemPrompt, /real authenticated product path/i);
   assert.match(systemPrompt, /browser, terminal, desktop, mobile, API, MCP/i);
   assert.match(systemPrompt, /fixture\/component pages, static reproductions/i);
@@ -113,10 +139,16 @@ test('Root agent completion requires authenticated real-feature proof and applic
 });
 
 test('Root agent delegates managed-device and production regressions to Agle with proof', () => {
-  assert.match(systemPrompt, /managed-device issues, deploy verification, or app\.aglit\.ai behavior/i);
+  assert.match(
+    systemPrompt,
+    /managed-device issues, deploy verification, or app\.aglit\.ai behavior/i
+  );
   assert.match(systemPrompt, /delegate the repair and verification run to Agle first/i);
   assert.match(systemPrompt, /Monitor Agle's evidence/i);
-  assert.match(systemPrompt, /changed files or artifacts when applicable, exact commands or actions run/i);
+  assert.match(
+    systemPrompt,
+    /changed files or artifacts when applicable, exact commands or actions run/i
+  );
 });
 
 test('Background agents request clarification instead of pretending a blocker is final', () => {
@@ -130,19 +162,13 @@ test('Root agent image-to-3D workflow prefers provider-native imagegen over Chat
   assert.match(systemPrompt, /native `imagegen` skill/i);
   assert.match(systemPrompt, /not an Aglit MCP tool/i);
   assert.match(systemPrompt, /Only fall back to `custom_web_chatgpt` image editing/i);
-  assert.doesNotMatch(
-    systemPrompt,
-    /Use `custom_web_chatgpt` first to clean the source image/i
-  );
+  assert.doesNotMatch(systemPrompt, /Use `custom_web_chatgpt` first to clean the source image/i);
   assert.doesNotMatch(systemPrompt, /skip ChatGPT cleanup/i);
 });
 
 test('Root agent image-to-3D workflow has deterministic managed-session verification rules', () => {
   assert.match(systemPrompt, /finished 3D model itself/i);
-  assert.match(
-    systemPrompt,
-    /Do not use the 2D source, cleanup, reference, or texture image/i
-  );
+  assert.match(systemPrompt, /Do not use the 2D source, cleanup, reference, or texture image/i);
   assert.match(systemPrompt, /`meshy_image_to_3d`/i);
   assert.match(
     systemPrompt,
@@ -163,10 +189,7 @@ test('Root agent image-to-3D workflow has deterministic managed-session verifica
     /source image, imagegen output, ChatGPT cleanup image, or texture\/reference image is intermediate proof only/i
   );
   assert.match(systemPrompt, /downloaded non-empty GLB\/STL\/OBJ artifact/i);
-  assert.match(
-    systemPrompt,
-    /only after one concrete attempt to capture a model preview\/render/i
-  );
+  assert.match(systemPrompt, /only after one concrete attempt to capture a model preview\/render/i);
   assert.match(systemPrompt, /do not start a localhost HTTP server/i);
   assert.match(systemPrompt, /file:\/\/` preview/i);
   assert.match(systemPrompt, /finish the response with the model artifact/i);
@@ -181,10 +204,7 @@ test('Root agent prompt scores reversible Google workspace edits below approval 
   );
   assert.match(systemPrompt, /Creating a new spreadsheet/i);
   assert.match(systemPrompt, /entering known credentials into an expected login form/i);
-  assert.match(
-    systemPrompt,
-    /Inputting known credentials, verification codes, account names/i
-  );
+  assert.match(systemPrompt, /Inputting known credentials, verification codes, account names/i);
   assert.match(systemPrompt, /use `p1_passwords` to retrieve configured credentials/i);
   assert.match(systemPrompt, /never include it in messages, tool reasons/i);
   assert.match(systemPrompt, /sharing externally/i);

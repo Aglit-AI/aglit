@@ -9,10 +9,14 @@ $defs:
       action:
         type: string
         const: set_chat_title
-        description: Set the chat session title.
+        description: Initialize or update the task context for this session.
+        x_aglit_ai_action_presentation:
+          set_chat_title:
+            actionLabel: Initialize Task
+            resolvedToolId: p1_system
       title:
         type: string
-        description: Short descriptive title for the chat session.
+        description: Short descriptive task title for the session.
       createTask:
         type: boolean
         default: false
@@ -32,13 +36,16 @@ $defs:
         description: Success.
       title:
         type: string
-        description: The applied title.
+        description: The applied task title.
       createTask:
         type: boolean
         description: Whether this call explicitly requested tracked task creation.
       taskId:
         type: string
         description: The linked task id when createTask was true or the chat was already linked.
+      ticketId:
+        type: string
+        description: The public, human-readable task id when a task is linked.
     required:
       - action
       - success

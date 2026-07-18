@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { execFileSync } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import os from 'os';
 import * as fs from 'fs';
 import path from 'path';
@@ -20,6 +20,7 @@ import {
 import {
   getActiveProviderInvocations,
   killProviderInvocation,
+  markSessionAsUserCancelled,
   recordSessionActivity,
   registerProviderInvocation,
   resumePausedSession,
@@ -43,6 +44,7 @@ import {
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
 import { PathManager } from '../../utils/path-manager';
+import { getFetch } from '../../utils/fetch';
 
 type WorkflowContext = {
   taskId: string;
@@ -113,22 +115,36 @@ function readPersistedChatDispatchEvidence(
   if (!agentId || !sessionId) {
     return { sessionPresent: false, hasUserTurn: false, hasAgentTurn: false };
   }
-  const sessionPath = path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    agentId,
-    'sessions',
-    sessionId
-  );
-  const sessionPresent = fs.existsSync(sessionPath);
-  if (!hasSessionTimelineEntries(sessionPath)) {
-    return { sessionPresent, hasUserTurn: false, hasAgentTurn: false };
+  const userDataPath = PathManager.getUserDataPath();
+  const sessionPaths = [
+    path.join(userDataPath, 'agents', agentId, 'sessions', sessionId),
+    path.join(userDataPath, 'sessions', sessionId),
+  ];
+  let sessionPresent = false;
+  let hasUserTurn = false;
+  let hasAgentTurn = false;
+  for (const sessionPath of sessionPaths) {
+    if (!fs.existsSync(sessionPath)) {
+      continue;
+    }
+    sessionPresent = true;
+    if (!hasSessionTimelineEntries(sessionPath)) {
+      continue;
+    }
+    // Read only a bounded tail from each supported storage location. During the
+    // canonical-session migration, an older task may have its user turn in the
+    // agent-scoped timeline and its provider response in the canonical timeline.
+    const entries = readRecentSessionTimelineEntries(sessionPath, { limit: 200 });
+    hasUserTurn ||= entries.some(entry => entry?.role === 'user');
+    hasAgentTurn ||= entries.some(entry => entry?.role === 'assistant' || entry?.role === 'tool');
+    if (hasUserTurn && hasAgentTurn) {
+      break;
+    }
   }
-  const entries = readRecentSessionTimelineEntries(sessionPath, { limit: 200 });
   return {
     sessionPresent,
-    hasUserTurn: entries.some(entry => entry?.role === 'user'),
-    hasAgentTurn: entries.some(entry => entry?.role === 'assistant' || entry?.role === 'tool'),
+    hasUserTurn,
+    hasAgentTurn,
   };
 }
 
@@ -158,11 +174,22 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
   autoApproveTools: true,
 };
 const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
+const LIVE_TASK_PROCESS_SCAN_TTL_MS = 30_000;
 const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
-const DEFAULT_TASK_UNRESOLVED_TODOS_CONTINUATION_DELAY_MS = 10_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
+const DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS = 2 * 60_000;
+const DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS = 60_000;
+const DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS = 60_000;
+const TASK_SCHEDULER_DEBUG_LOG_MAX_BYTES = 8 * 1024 * 1024;
+const TASK_SCHEDULER_DEBUG_LOG_SIZE_REFRESH_WRITES = 64;
+
+type TaskSchedulerDebugLogState = { bytes: number; writes: number };
+const taskSchedulerDebugLogStates = new Map<string, TaskSchedulerDebugLogState>();
 const DEFAULT_TASK_LAUNCH_RESERVATION_TTL_MS = 30_000;
 const DEFAULT_TASK_TICK_STALE_TIMEOUT_MS = 2 * 60_000;
+// Bound automatic scheduling so a stale backlog or recovery burst cannot exhaust the device.
+// Explicit environment overrides remain available for deliberate load tests, while direct user
+// launches can still make progress through the normal task execution path.
 const DEFAULT_MAX_SCHEDULED_TASK_RUNS = 3;
 const DEFAULT_MAX_SCHEDULED_TASK_STARTS_PER_TICK = 1;
 const DEFAULT_MAX_AUTOMATIC_TASK_FAILURE_RETRIES = 3;
@@ -211,11 +238,43 @@ function appendTaskSchedulerDebugLog(event: string, payload: Record<string, unkn
       logFilePath = path.join('/tmp', 'aglit-task-scheduler-debug.jsonl');
     }
     fs.mkdirSync(path.dirname(logFilePath), { recursive: true });
-    fs.appendFileSync(
-      logFilePath,
-      `${JSON.stringify({ ts: new Date().toISOString(), event, pid: process.pid, ...payload })}\n`,
-      'utf8'
-    );
+    const line = `${JSON.stringify({ ts: new Date().toISOString(), event, pid: process.pid, ...payload })}\n`;
+    const lineBytes = Buffer.byteLength(line);
+    let state = taskSchedulerDebugLogStates.get(logFilePath);
+    if (!state || state.writes >= TASK_SCHEDULER_DEBUG_LOG_SIZE_REFRESH_WRITES) {
+      let bytes = 0;
+      try {
+        bytes = fs.statSync(logFilePath).size;
+      } catch {
+        // The log is created by the append below.
+      }
+      state = { bytes, writes: 0 };
+    }
+    if (state.bytes + lineBytes > TASK_SCHEDULER_DEBUG_LOG_MAX_BYTES) {
+      const rotatedPath = `${logFilePath}.1`;
+      try {
+        fs.rmSync(rotatedPath, { force: true });
+        fs.renameSync(logFilePath, rotatedPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          // Another generation may rotate the shared log concurrently. Refresh the actual size
+          // and continue; diagnostics must never affect task execution.
+          try {
+            state.bytes = fs.statSync(logFilePath).size;
+          } catch {
+            state.bytes = 0;
+          }
+        } else {
+          state.bytes = 0;
+        }
+      }
+      state.bytes = 0;
+      state.writes = 0;
+    }
+    fs.appendFileSync(logFilePath, line, 'utf8');
+    state.bytes += lineBytes;
+    state.writes += 1;
+    taskSchedulerDebugLogStates.set(logFilePath, state);
   } catch {
     // Debug logging must never affect task execution.
   }
@@ -226,6 +285,38 @@ function getTaskSchedulerLeasePath(): string {
     return path.join(PathManager.getUserDataPath(), 'runtime', 'task-scheduler-owner.json');
   } catch {
     return path.join('/tmp', 'aglit-task-scheduler-owner.json');
+  }
+}
+
+async function getActiveRuntimeGenerationId(): Promise<string | null> {
+  if (process.env.AGLIT_SUPERVISED_GENERATION !== '1') {
+    return null;
+  }
+  const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT ?? '', 10);
+  if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
+    return null;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2_000);
+  try {
+    const fetchImpl = await getFetch();
+    const response = await fetchImpl(
+      `http://127.0.0.1:${supervisorPort}/remote-access/api/health`,
+      { signal: controller.signal }
+    );
+    if (!response.ok) {
+      return null;
+    }
+    const parsed = (await response.json()) as {
+      activeGenerationId?: unknown;
+    };
+    return typeof parsed.activeGenerationId === 'string' && parsed.activeGenerationId.trim()
+      ? parsed.activeGenerationId.trim()
+      : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -1062,7 +1153,9 @@ function getToolRuntimeFailureMessage(result: unknown): string | null {
   }
 
   for (const text of collectToolResultText(result)) {
-    if (/^\s*(?:process\s+)?(?:was\s+)?(?:killed|terminated)\s+(?:by|with)\s+SIGKILL\s*$/im.test(text)) {
+    if (
+      /^\s*(?:process\s+)?(?:was\s+)?(?:killed|terminated)\s+(?:by|with)\s+SIGKILL\s*$/im.test(text)
+    ) {
       return 'Tool process terminated by signal SIGKILL';
     }
     if (/^\s*timed out waiting for (?:a )?final response\.?\s*$/im.test(text)) {
@@ -1181,36 +1274,6 @@ function isAwaitFinalMessageBlockedByUnresolvedTodos(result: unknown): boolean {
   );
 }
 
-function getAwaitFinalMessageUnresolvedTodosMessage(result: unknown): string | null {
-  if (!isRecord(result)) {
-    return null;
-  }
-  const rawMeta = result['_meta'];
-  const meta = isRecord(rawMeta) ? rawMeta : null;
-  if (!meta) {
-    return null;
-  }
-  const raw =
-    meta['awaitFinalMessageUnresolvedTodosMessage'] ??
-    meta['await_final_message_unresolved_todos_message'];
-  if (typeof raw !== 'string') {
-    return null;
-  }
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function buildUnresolvedTodosContinuationMessage(result: unknown): string {
-  const unresolvedMessage = getAwaitFinalMessageUnresolvedTodosMessage(result);
-  return [
-    'Continue this existing task session and finish the unresolved todos before finalizing.',
-    'Use the existing todo list in this session as the source of truth. Do not start a replacement session.',
-    unresolvedMessage ? `Current finalization blocker: ${unresolvedMessage}` : null,
-  ]
-    .filter((line): line is string => Boolean(line))
-    .join('\n');
-}
-
 const TASK_CONTEXT_TEXT_LIMIT = 8_000;
 const TASK_EVIDENCE_REFERENCE_KEYS = new Set([
   'executionId',
@@ -1223,11 +1286,7 @@ const TASK_EVIDENCE_REFERENCE_KEYS = new Set([
   'url',
 ]);
 
-function collectTaskEvidenceReferences(
-  value: unknown,
-  output: string[],
-  depth = 0
-): void {
+function collectTaskEvidenceReferences(value: unknown, output: string[], depth = 0): void {
   if (depth > 4 || output.length >= 20 || !isRecord(value)) {
     return;
   }
@@ -1262,6 +1321,9 @@ function buildScopedTaskSessionContext(task: Task, context: WorkflowContext): st
   collectTaskEvidenceReferences(context.results, evidenceReferences);
   return [
     'TASK-SCOPED CONTEXT (bounded; no parent/root conversation history is inherited)',
+    'Execution policy: This is a scheduled/delegated task run, not a live voice turn. Do not call p1_avatar merely to acknowledge the task. Start the requested work directly and keep todos current.',
+    'Proof policy: Validate the requested outcome in the real product surface. Try production first when it is the target. If proof tooling, auth restore, transport, deployment, or the production runtime fails, repair the repo-owned failure, validate through the real local product UI, deploy the validated fix, and retry production proof. Do not cancel todos or claim completion until these checks pass.',
+    'Clarification policy: Request clarification only for a genuinely unavailable new credential, MFA, CAPTCHA, or physical/external approval. Repair and retry recoverable runtime, authentication, tooling, development, deployment, and proof failures.',
     `Task ID: ${task.id}`,
     `Run ID: ${context.runId}`,
     `Objective: ${String(objective).slice(0, 6_000)}`,
@@ -1317,6 +1379,7 @@ export class TaskSchedulerService {
   private disposed = false;
   private tickInFlight: Promise<void> | null = null;
   private tickInFlightStartedAt = 0;
+  private leaseCheckInFlight: Promise<void> | null = null;
   private emailTriggerTickInFlight: Promise<void> | null = null;
   private readonly runningTaskCounts = new Map<string, number>();
   private readonly runningTaskKeyCounts = new Map<string, number>();
@@ -1324,6 +1387,11 @@ export class TaskSchedulerService {
   private readonly cancelRequested = new Set<string>();
   private readonly cancellationWaiters = new Map<string, Set<() => void>>();
   private readonly inFlightEmailMessageIds = new Set<string>();
+  private readonly inspectedOneTimeTaskRunFingerprints = new Map<string, string>();
+  private inactiveGenerationLogAt = 0;
+  private liveTaskProcessSessionIds = new Set<string>();
+  private liveTaskProcessScanStartedAt = 0;
+  private liveTaskProcessScanInFlight: Promise<void> | null = null;
 
   constructor(
     @inject(TaskService) private readonly taskService: TaskService,
@@ -1380,9 +1448,36 @@ export class TaskSchedulerService {
     }
   }
 
-  private tryOwnSchedulerLease(source: string): boolean {
+  private async tryOwnSchedulerLease(source: string): Promise<boolean> {
     const nowMs = Date.now();
     const existing = this.readSchedulerLease();
+    const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || null;
+    const activeGenerationId = await getActiveRuntimeGenerationId();
+    if (currentGenerationId && activeGenerationId && currentGenerationId !== activeGenerationId) {
+      if (existing?.pid === process.pid) {
+        try {
+          fs.unlinkSync(this.leasePath);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            appendTaskSchedulerDebugLog('tick.inactive_generation.release_error', {
+              source,
+              currentGenerationId,
+              activeGenerationId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+      }
+      if (nowMs - this.inactiveGenerationLogAt >= DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS) {
+        this.inactiveGenerationLogAt = nowMs;
+        appendTaskSchedulerDebugLog('tick.skip.inactive_generation', {
+          source,
+          currentGenerationId,
+          activeGenerationId,
+        });
+      }
+      return false;
+    }
     if (existing?.pid && existing.pid !== process.pid) {
       const updatedAtMs = existing.updatedAt ? Date.parse(existing.updatedAt) : Number.NaN;
       const fresh = Number.isFinite(updatedAtMs) && nowMs - updatedAtMs < this.leaseStaleMs;
@@ -1405,6 +1500,7 @@ export class TaskSchedulerService {
             pid: process.pid,
             updatedAt: new Date(nowMs).toISOString(),
             supervisedGeneration: process.env.AGLIT_SUPERVISED_GENERATION ?? null,
+            generationId: currentGenerationId,
           },
           null,
           2
@@ -1525,10 +1621,37 @@ export class TaskSchedulerService {
       clearInterval(this.timer);
       this.timer = null;
     }
+    const lease = this.readSchedulerLease();
+    if (lease?.pid === process.pid) {
+      try {
+        fs.unlinkSync(this.leasePath);
+        appendTaskSchedulerDebugLog('stop.lease_released', { pid: process.pid });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          appendTaskSchedulerDebugLog('stop.lease_release_error', {
+            pid: process.pid,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
     console.log('🛑 [TaskScheduler] Stopped');
   }
 
   private runTickIfIdle(source: 'Initial' | 'Scheduled'): void {
+    if (this.leaseCheckInFlight) {
+      appendTaskSchedulerDebugLog('tick.skip.lease_check_in_flight', { source });
+      return;
+    }
+    const leaseCheck = this.runTickIfIdleAfterLeaseCheck(source).finally(() => {
+      if (this.leaseCheckInFlight === leaseCheck) {
+        this.leaseCheckInFlight = null;
+      }
+    });
+    this.leaseCheckInFlight = leaseCheck;
+  }
+
+  private async runTickIfIdleAfterLeaseCheck(source: 'Initial' | 'Scheduled'): Promise<void> {
     if (this.tickInFlight) {
       const elapsedMs =
         this.tickInFlightStartedAt > 0 ? Date.now() - this.tickInFlightStartedAt : 0;
@@ -1544,7 +1667,7 @@ export class TaskSchedulerService {
       this.tickInFlight = null;
       this.tickInFlightStartedAt = 0;
     }
-    if (!this.tryOwnSchedulerLease(source)) {
+    if (!(await this.tryOwnSchedulerLease(source))) {
       return;
     }
     appendTaskSchedulerDebugLog('tick.schedule', { source });
@@ -1713,19 +1836,37 @@ export class TaskSchedulerService {
   }
 
   private getLiveTaskProcessSessionIds(): Set<string> {
-    const sessionIds = new Set<string>();
-    let output = '';
-    try {
-      output = execFileSync('/bin/ps', ['-axo', 'command='], {
-        encoding: 'utf8',
-        timeout: 1_000,
-        maxBuffer: 1024 * 1024,
+    const scanAgeMs = Date.now() - this.liveTaskProcessScanStartedAt;
+    if (!this.liveTaskProcessScanInFlight && scanAgeMs >= LIVE_TASK_PROCESS_SCAN_TTL_MS) {
+      this.liveTaskProcessScanStartedAt = Date.now();
+      this.liveTaskProcessScanInFlight = this.refreshLiveTaskProcessSessionIds().finally(() => {
+        this.liveTaskProcessScanInFlight = null;
       });
-    } catch (error) {
-      console.warn('[TaskSchedulerService] Failed to inspect live task processes:', error);
-      return sessionIds;
+    }
+    return new Set(this.liveTaskProcessSessionIds);
+  }
+
+  private async refreshLiveTaskProcessSessionIds(): Promise<void> {
+    const output = await new Promise<string>(resolve => {
+      execFile(
+        '/bin/ps',
+        ['-axo', 'command='],
+        { encoding: 'utf8', timeout: 1_000, maxBuffer: 1024 * 1024 },
+        (error, stdout) => {
+          if (error) {
+            console.warn('[TaskSchedulerService] Failed to inspect live task processes:', error);
+            resolve('');
+            return;
+          }
+          resolve(stdout);
+        }
+      );
+    });
+    if (!output) {
+      return;
     }
 
+    const sessionIds = new Set<string>();
     const sessionPattern = /--session-id\s+([0-9a-f-]{36})/i;
     for (const line of output.split('\n')) {
       if (!line.includes('--session-id')) {
@@ -1755,8 +1896,7 @@ export class TaskSchedulerService {
         sessionIds.add(sessionId);
       }
     }
-
-    return sessionIds;
+    this.liveTaskProcessSessionIds = sessionIds;
   }
 
   private hasActiveProviderForTask(task: Task): boolean {
@@ -1764,6 +1904,9 @@ export class TaskSchedulerService {
     if (taskKeys.size === 0) {
       return false;
     }
+    const linkedChatSessionId = coerceOptionalString(
+      (task as Task & { chatSessionId?: string }).chatSessionId
+    );
 
     for (const invocation of getActiveProviderInvocations(true)) {
       if (invocation.provider === 'task') {
@@ -1778,6 +1921,9 @@ export class TaskSchedulerService {
         .filter(value => value.length > 0);
       if (!this.isFreshTaskProviderInvocation(invocation, new Set(sessionIds))) {
         continue;
+      }
+      if (linkedChatSessionId && sessionIds.includes(linkedChatSessionId)) {
+        return true;
       }
       for (const sessionId of sessionIds) {
         const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
@@ -1825,7 +1971,7 @@ export class TaskSchedulerService {
     return parsed;
   }
 
-  private getActiveRunCount(): number {
+  public getActiveRunCount(): number {
     let count = 0;
     const now = Date.now();
     for (const [taskId, value] of this.runningTaskCounts.entries()) {
@@ -1867,6 +2013,19 @@ export class TaskSchedulerService {
       });
     }
     return activeRunCount;
+  }
+
+  /**
+   * Deployment drain accounting is intentionally stricter than scheduler capacity accounting.
+   * A long-running orchestration remains live between provider/tool turns even after the short
+   * launch-reservation TTL, so every unreleased in-memory run blocks generation reaping.
+   */
+  public getDrainBlockingRunCount(): number {
+    let inMemoryCount = 0;
+    for (const value of this.runningTaskCounts.values()) {
+      inMemoryCount += Math.max(0, value);
+    }
+    return Math.max(inMemoryCount, this.getActiveRunCount());
   }
 
   private isScheduledTaskSession(sessionId: string): boolean {
@@ -1916,6 +2075,22 @@ export class TaskSchedulerService {
       cancel();
     }
     return true;
+  }
+
+  public terminateTaskProviderInvocations(task: Task): boolean {
+    const taskKeys = this.getTaskIdentityKeys(task);
+    let terminated = false;
+    for (const invocation of getActiveProviderInvocations(true)) {
+      if (invocation.provider === 'task' || invocation.status !== 'active') continue;
+      const streamId = typeof invocation.streamId === 'string' ? invocation.streamId.trim() : '';
+      const sessionId = typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
+      if (!streamId || !sessionId) continue;
+      const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
+      if (![...sessionKeys].some(key => taskKeys.has(key))) continue;
+      markSessionAsUserCancelled(sessionId);
+      terminated = killProviderInvocation(streamId, 'SIGTERM') || terminated;
+    }
+    return terminated;
   }
 
   public async reconcileOrphanedRunningRunCancellation(task: Task): Promise<boolean> {
@@ -2012,10 +2187,12 @@ export class TaskSchedulerService {
         continue;
       }
       const streamId = typeof invocation.streamId === 'string' ? invocation.streamId.trim() : '';
-      const sessionId =
-        typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
+      const sessionId = typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
       if (!candidateIds.has(streamId) && !candidateIds.has(sessionId)) {
         continue;
+      }
+      if (sessionId) {
+        markSessionAsUserCancelled(sessionId);
       }
       if (killProviderInvocation(streamId || sessionId, 'SIGTERM')) {
         terminated = true;
@@ -2042,8 +2219,7 @@ export class TaskSchedulerService {
         cleanup();
         callback();
       };
-      const cancel = () =>
-        finish(() => reject(new TaskCancelledError(taskId)));
+      const cancel = () => finish(() => reject(new TaskCancelledError(taskId)));
       waiters.add(cancel);
       cancellationWaiters.set(taskId, waiters);
       operation.then(
@@ -2103,11 +2279,17 @@ export class TaskSchedulerService {
       : undefined;
 
     this.incrementActiveRun(task.id);
-    const execution = await this.startTaskExecution(task, {
-      triggerSource: options?.triggerSource ?? 'manual',
-      triggerEvent,
-      runtime: options?.runtime,
-    });
+    let execution: Awaited<ReturnType<TaskSchedulerService['startTaskExecution']>>;
+    try {
+      execution = await this.startTaskExecution(task, {
+        triggerSource: options?.triggerSource ?? 'manual',
+        triggerEvent,
+        runtime: options?.runtime,
+      });
+    } catch (error) {
+      this.decrementActiveRun(task.id);
+      throw error;
+    }
     void execution.completion.finally(() => {
       this.decrementActiveRun(task.id);
     });
@@ -2278,6 +2460,7 @@ export class TaskSchedulerService {
       tasks = await this.taskService.listTasks({
         includeLatestRuns: false,
         includeFastRunState: false,
+        includeSessionMetadata: false,
       });
     } catch (error) {
       console.error('❌ [TaskScheduler] Failed to list tasks for webhook:', error);
@@ -2496,9 +2679,7 @@ export class TaskSchedulerService {
               'email_trigger',
               {
                 task,
-                ...(mappedReplyMailboxEmail
-                  ? { replyMailboxEmail: mappedReplyMailboxEmail }
-                  : {}),
+                ...(mappedReplyMailboxEmail ? { replyMailboxEmail: mappedReplyMailboxEmail } : {}),
               }
             );
             if (routedMappedEmail) {
@@ -2607,6 +2788,7 @@ export class TaskSchedulerService {
       tasks = await this.taskService.listTasks({
         includeLatestRuns: false,
         includeFastRunState: false,
+        includeSessionMetadata: false,
       });
       appendTaskSchedulerDebugLog('tick.list_tasks.end', { taskCount: tasks.length });
     } catch (error) {
@@ -2733,14 +2915,13 @@ export class TaskSchedulerService {
           !timeTrigger &&
           typeof task.nextRunAt === 'string' &&
           Date.parse(task.nextRunAt) <= now.getTime();
-        const next =
-          isDueTriggerlessContinuation
-            ? task.nextRunAt
-            : timeTrigger?.frequency === 'once' && timeTrigger.runOnNextAvailability === true
-              ? now.toISOString()
-              : timeTrigger
-                ? computeNextRunAt(timeTrigger, now)?.toISOString() ?? null
-                : null;
+        const next = isDueTriggerlessContinuation
+          ? task.nextRunAt
+          : timeTrigger?.frequency === 'once' && timeTrigger.runOnNextAvailability === true
+            ? now.toISOString()
+            : timeTrigger
+              ? (computeNextRunAt(timeTrigger, now)?.toISOString() ?? null)
+              : null;
         await this.taskService.updateTask(task.id, { nextRunAt: next });
         continue;
       }
@@ -2772,9 +2953,11 @@ export class TaskSchedulerService {
         sessionId: execution.sessionId,
         agentId: execution.agentId ?? null,
       });
-      execution.completion.finally(() => this.decrementActiveRun(task.id)).catch(error => {
-        console.error(`❌ [TaskScheduler] Scheduled task ${task.id} failed:`, error);
-      });
+      execution.completion
+        .finally(() => this.decrementActiveRun(task.id))
+        .catch(error => {
+          console.error(`❌ [TaskScheduler] Scheduled task ${task.id} failed:`, error);
+        });
       if (scheduledStartsReservedThisTick >= maxStartsThisTick) {
         break;
       }
@@ -2897,6 +3080,12 @@ export class TaskSchedulerService {
       emailReplyMailbox?: string | null;
     }
   ): Promise<{ runId: string; sessionId: string; agentId?: string; completion: Promise<void> }> {
+    const executableNode = task.sequence?.tool as TaskActionNode | undefined;
+    if (!executableNode || executableNode.type !== 'call-tool' || !executableNode.config?.toolId) {
+      throw new Error(
+        `Task "${task.name || task.id}" has no executable tool sequence. Repair the legacy task definition before running it.`
+      );
+    }
     const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
     if (incompleteDependencyIds.length > 0) {
       throw new Error(
@@ -2906,11 +3095,7 @@ export class TaskSchedulerService {
     const startedAt = new Date();
     const runId = randomUUID();
     const triggerSource = options?.triggerSource ?? 'time';
-    if (
-      isTaskResumptionDisabled() &&
-      triggerSource !== 'manual' &&
-      triggerSource !== 'scenario'
-    ) {
+    if (isTaskResumptionDisabled() && triggerSource !== 'manual' && triggerSource !== 'scenario') {
       throw new Error(
         `Automatic task execution is disabled by AGLIT_DISABLE_TASK_RESUMPTION for task ${task.id}`
       );
@@ -2955,8 +3140,7 @@ export class TaskSchedulerService {
       runId,
       sessionId: taskSessionId,
       resumedExisting: taskSessionId !== runId,
-      discardedMissingChatSession:
-        Boolean(reusableTaskSessionId) && !reusableChatSessionExists,
+      discardedMissingChatSession: Boolean(reusableTaskSessionId) && !reusableChatSessionExists,
     });
     const workflowContext: WorkflowContext = {
       taskId: task.id,
@@ -2997,21 +3181,21 @@ export class TaskSchedulerService {
     try {
       const persistInitialRun = async () => {
         await this.taskService.recordTaskRun(task.id, {
-        id: workflowContext.runId,
-        status: 'running',
-        chatSessionId: taskSessionId,
-        startedAt: startedAt.toISOString(),
-        summary: `Task "${task.name}" is running.`,
-        triggerSnapshot: {
-          triggerSource,
-          triggers: task.trigger,
-          scheduledNextRun: task.nextRunAt ?? null,
-          event: options?.triggerEvent ?? null,
-        },
-        actionSnapshot: {
-          workflowContext,
-        },
-        logs: workflowContext.logs,
+          id: workflowContext.runId,
+          status: 'running',
+          chatSessionId: taskSessionId,
+          startedAt: startedAt.toISOString(),
+          summary: `Task "${task.name}" is running.`,
+          triggerSnapshot: {
+            triggerSource,
+            triggers: task.trigger,
+            scheduledNextRun: task.nextRunAt ?? null,
+            event: options?.triggerEvent ?? null,
+          },
+          actionSnapshot: {
+            workflowContext,
+          },
+          logs: workflowContext.logs,
         });
         await this.taskService.updateTask(task.id, {
           chatSessionId: taskSessionId,
@@ -3116,7 +3300,7 @@ export class TaskSchedulerService {
       text.includes('process was dead') ||
       text.includes('stopped unexpectedly') ||
       text.includes('ended before reaching respond_to_user') ||
-      text.includes('still has unresolved todos after automatic resume') ||
+      text.includes('provider lifecycle did not finalize unresolved todos') ||
       text.includes('task todos are still unresolved')
     );
   }
@@ -3131,6 +3315,14 @@ export class TaskSchedulerService {
     );
   }
 
+  private isUnresolvedTodoFailure(run: TaskRunDetail | null | undefined): boolean {
+    const text = this.getTaskRunFailureText(run);
+    return (
+      text.includes('provider lifecycle did not finalize unresolved todos') ||
+      text.includes('task todos are still unresolved')
+    );
+  }
+
   private async shouldHoldAutomaticTaskRetry(
     task: Task,
     currentFailure?: TaskRunDetail
@@ -3138,8 +3330,18 @@ export class TaskSchedulerService {
     const timeTrigger = getTimeTrigger(task.trigger);
     const shouldRetryFailedOnceTask =
       timeTrigger?.frequency === 'once' && timeTrigger.runOnNextAvailability === true;
-    if (currentFailure && this.isProviderLimitFailure(currentFailure) && !shouldRetryFailedOnceTask) {
+    if (
+      currentFailure &&
+      this.isProviderLimitFailure(currentFailure) &&
+      !shouldRetryFailedOnceTask
+    ) {
       return { hold: true, reason: 'provider_limit' };
+    }
+
+    // Unresolved todos are durable user/agent work state, not a transient launch failure. Starting
+    // another run against the same chat session only creates recovery spam and competing owners.
+    if (currentFailure && this.isUnresolvedTodoFailure(currentFailure)) {
+      return { hold: true, reason: 'unresolved_todos' };
     }
 
     if (currentFailure && this.isRuntimeInterruptionFailure(currentFailure)) {
@@ -3497,6 +3699,37 @@ export class TaskSchedulerService {
     return Array.from(new Set(candidates.map(value => value.trim())));
   }
 
+  private getRecentTaskRunSessionActivityMs(run: TaskRunDetail): number {
+    const runStartedAtMs = Date.parse(run.startedAt ?? '');
+    let latestActivityMs = 0;
+    for (const sessionId of this.getTaskRunSessionIds(run)) {
+      for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
+        // Keep this bounded. These files are updated by normal provider/timeline activity;
+        // recursively resolving a large session would recreate the I/O problem this guard
+        // is intended to prevent.
+        for (const activityPath of [
+          path.join(sessionPath, 'timeline', 'manifest.json'),
+          path.join(sessionPath, 'codex-cli.log'),
+          path.join(sessionPath, 'provider-routing-debug.jsonl'),
+          path.join(sessionPath, 'todo-list.json'),
+        ]) {
+          try {
+            const mtimeMs = fs.statSync(activityPath).mtimeMs;
+            if (
+              Number.isFinite(mtimeMs) &&
+              (!Number.isFinite(runStartedAtMs) || mtimeMs >= runStartedAtMs)
+            ) {
+              latestActivityMs = Math.max(latestActivityMs, mtimeMs);
+            }
+          } catch {
+            // Each activity artifact is optional.
+          }
+        }
+      }
+    }
+    return latestActivityMs;
+  }
+
   private getTaskRunSessionPaths(sessionId: string): string[] {
     let userDataPath: string;
     try {
@@ -3521,70 +3754,45 @@ export class TaskSchedulerService {
     return Array.from(new Set(candidates)).filter(sessionPath => fs.existsSync(sessionPath));
   }
 
-  private getSessionTimelineDirs(sessionId: string): string[] {
-    return this.getTaskRunSessionPaths(sessionId)
-      .map(sessionPath => path.join(sessionPath, 'timeline'))
-      .filter(timelineDir => fs.existsSync(timelineDir));
-  }
-
   private readTaskRunUserHandoff(run: TaskRunDetail): {
     action: 'respond_to_user' | 'request_clarification';
     timestamp?: string;
   } | null {
+    const runStartedAtMs = Date.parse(run.startedAt ?? '');
     for (const sessionId of this.getTaskRunSessionIds(run)) {
-      for (const timelineDir of this.getSessionTimelineDirs(sessionId)) {
-        let entries: string[];
-        try {
-          entries = fs.readdirSync(timelineDir).filter(fileName => fileName.endsWith('.jsonl'));
-        } catch {
-          continue;
-        }
-        for (const fileName of entries.sort()) {
-          const filePath = path.join(timelineDir, fileName);
-          let content: string;
-          try {
-            content = fs.readFileSync(filePath, 'utf8');
-          } catch {
+      for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
+        // Reused task sessions can contain years of prior turns. Only inspect a bounded recent
+        // tail, newest first, and never let a handoff from an older run finalize the current run.
+        const entries = readRecentSessionTimelineEntries(sessionPath, {
+          limit: 200,
+          newestFirst: true,
+        });
+        for (const event of entries) {
+          if (
+            event.role !== 'tool' ||
+            event.tool_name !== 'p1_system' ||
+            event.is_error === true ||
+            event.content === 'PENDING_EXECUTION'
+          ) {
             continue;
           }
-          for (const line of content.split(/\r?\n/)) {
-            if (!line.trim()) {
-              continue;
-            }
-            let event: {
-              role?: unknown;
-              tool_name?: unknown;
-              content?: unknown;
-              arguments?: unknown;
-              is_error?: unknown;
-              timestamp?: unknown;
+          const eventTimestampMs = Date.parse(event.timestamp);
+          if (
+            Number.isFinite(runStartedAtMs) &&
+            (!Number.isFinite(eventTimestampMs) || eventTimestampMs < runStartedAtMs)
+          ) {
+            continue;
+          }
+          const args =
+            event.arguments && typeof event.arguments === 'object'
+              ? (event.arguments as Record<string, unknown>)
+              : {};
+          const action = typeof args.action === 'string' ? args.action : '';
+          if (action === 'respond_to_user' || action === 'request_clarification') {
+            return {
+              action,
+              ...(event.timestamp.trim() ? { timestamp: event.timestamp } : {}),
             };
-            try {
-              event = JSON.parse(line) as typeof event;
-            } catch {
-              continue;
-            }
-            if (
-              event.role !== 'tool' ||
-              event.tool_name !== 'p1_system' ||
-              event.is_error === true ||
-              event.content === 'PENDING_EXECUTION'
-            ) {
-              continue;
-            }
-            const args =
-              event.arguments && typeof event.arguments === 'object'
-                ? (event.arguments as Record<string, unknown>)
-                : {};
-            const action = typeof args.action === 'string' ? args.action : '';
-            if (action === 'respond_to_user' || action === 'request_clarification') {
-              return {
-                action,
-                ...(typeof event.timestamp === 'string' && event.timestamp.trim()
-                  ? { timestamp: event.timestamp }
-                  : {}),
-              };
-            }
           }
         }
       }
@@ -3823,83 +4031,176 @@ export class TaskSchedulerService {
     }
 
     if (timeTrigger.frequency === 'once' && task.lastRunAt) {
-      const latestRun = await this.getLatestTaskRun(task.id);
-      const latestRunStatus = latestRun?.status ?? null;
-      if (latestRun && latestRunStatus === 'running') {
-        if (this.isTaskRunProviderActive(latestRun)) {
-          await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
-          return null;
-        }
-        const handoff = this.readTaskRunUserHandoff(latestRun);
-        if (handoff) {
-          await this.recordUserHandoffRunningTaskRun(
-            task,
-            latestRun,
-            { type: 'handoff', ...handoff },
-            now
-          );
-          return null;
-        }
-        if (this.readTaskRunTodosResolved(latestRun)) {
-          await this.recordUserHandoffRunningTaskRun(
-            task,
-            latestRun,
-            { type: 'todos_resolved' },
-            now
-          );
-          return null;
-        }
-        if (this.readTaskRunFinalMessageCompletion(latestRun)) {
-          await this.recordUserHandoffRunningTaskRun(
-            task,
-            latestRun,
-            { type: 'final_message' },
-            now
-          );
-          return null;
-        }
-        return this.recordOrphanedRunningTaskRun(task, latestRun, now);
-      }
-      if (latestRunStatus !== 'failed') {
-        if (task.nextRunAt) {
-          await this.taskService.updateTask(task.id, { nextRunAt: null });
-        }
+      const inspectionFingerprint = [
+        task.lastRunAt,
+        task.updatedAt,
+        task.nextRunAt,
+        task.status,
+      ].join('|');
+      const cacheInspection = !task.nextRunAt;
+      if (
+        cacheInspection &&
+        this.inspectedOneTimeTaskRunFingerprints.get(task.id) === inspectionFingerprint
+      ) {
         return null;
       }
-      if (latestRun && timeTrigger.runOnNextAvailability === true) {
-        if (this.isRuntimeInterruptionFailure(latestRun)) {
-          const existingRetryAt = task.nextRunAt ? new Date(task.nextRunAt) : null;
-          if (existingRetryAt && Number.isFinite(existingRetryAt.getTime())) {
-            return existingRetryAt.getTime() > now.getTime() ? existingRetryAt : now;
-          }
-          const retryAt = new Date(now.getTime() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS);
-          await this.taskService.updateTask(task.id, {
-            nextRunAt: retryAt.toISOString(),
-            status: 'active',
-          });
-          appendTaskSchedulerDebugLog('task.retry.scheduled', {
-            taskId: task.id,
-            ticketId: task.ticketId,
-            name: task.name,
-            reason: 'runtime_interruption_latest_failed_run',
-            latestRunId: latestRun.id,
-            nextRunAt: retryAt.toISOString(),
-          });
-          return retryAt;
-        }
-        const retryHold = await this.shouldHoldAutomaticTaskRetry(task, latestRun);
-        if (retryHold.hold) {
-          if (task.nextRunAt) {
+
+      const latestRun = await this.getLatestTaskRun(task.id);
+      if (cacheInspection) {
+        // A one-time task with no explicit nextRunAt only needs lifecycle reconciliation once
+        // per persisted task revision. Re-reading every historical run on each scheduler tick
+        // rewrites the full task database and stalls desktop input under larger task boards.
+        this.inspectedOneTimeTaskRunFingerprints.set(task.id, inspectionFingerprint);
+      }
+      try {
+        const latestRunStatus = latestRun?.status ?? null;
+        if (latestRun && latestRunStatus === 'running') {
+          if (this.isTaskRunProviderActive(latestRun)) {
             await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
+            return null;
           }
-          appendTaskSchedulerDebugLog('task.retry.held', {
+          const handoff = this.readTaskRunUserHandoff(latestRun);
+          if (handoff) {
+            await this.recordUserHandoffRunningTaskRun(
+              task,
+              latestRun,
+              { type: 'handoff', ...handoff },
+              now
+            );
+            return null;
+          }
+          if (this.readTaskRunTodosResolved(latestRun)) {
+            await this.recordUserHandoffRunningTaskRun(
+              task,
+              latestRun,
+              { type: 'todos_resolved' },
+              now
+            );
+            return null;
+          }
+          if (this.readTaskRunFinalMessageCompletion(latestRun)) {
+            await this.recordUserHandoffRunningTaskRun(
+              task,
+              latestRun,
+              { type: 'final_message' },
+              now
+            );
+            return null;
+          }
+          const runStartedAtMs = Date.parse(latestRun.startedAt ?? '');
+          if (
+            Number.isFinite(runStartedAtMs) &&
+            now.getTime() - runStartedAtMs < DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS
+          ) {
+            appendTaskSchedulerDebugLog('task.provider_startup_grace', {
+              taskId: task.id,
+              ticketId: task.ticketId,
+              runId: latestRun.id,
+              ageMs: Math.max(0, now.getTime() - runStartedAtMs),
+            });
+            return null;
+          }
+          const latestSessionActivityMs = this.getRecentTaskRunSessionActivityMs(latestRun);
+          if (
+            latestSessionActivityMs > 0 &&
+            now.getTime() - latestSessionActivityMs < DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS
+          ) {
+            appendTaskSchedulerDebugLog('task.provider_restart_grace', {
+              taskId: task.id,
+              ticketId: task.ticketId,
+              runId: latestRun.id,
+              activityAgeMs: Math.max(0, now.getTime() - latestSessionActivityMs),
+            });
+            return null;
+          }
+          return this.recordOrphanedRunningTaskRun(task, latestRun, now);
+        }
+        if (latestRun && latestRunStatus === 'failed' && this.isTaskRunProviderActive(latestRun)) {
+          const {
+            finishedAt: _finishedAt,
+            errorDetails: _errorDetails,
+            ...resumedRun
+          } = latestRun;
+          await this.taskService.recordTaskRun(task.id, {
+            ...resumedRun,
+            status: 'running',
+            summary: `Task "${task.name || task.id}" resumed provider execution.`,
+          });
+          await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
+          appendTaskSchedulerDebugLog('task.provider_resume_restored', {
             taskId: task.id,
             ticketId: task.ticketId,
-            name: task.name,
-            reason: retryHold.reason ?? 'failed_latest_run',
+            runId: latestRun.id,
           });
           return null;
         }
+        if (
+          latestRun &&
+          latestRunStatus === 'succeeded' &&
+          this.isTaskRunProviderActive(latestRun) &&
+          !this.readTaskRunUserHandoff(latestRun) &&
+          !this.readTaskRunFinalMessageCompletion(latestRun)
+        ) {
+          const { finishedAt: _finishedAt, ...resumedRun } = latestRun;
+          await this.taskService.recordTaskRun(task.id, {
+            ...resumedRun,
+            status: 'running',
+            summary: `Task "${task.name || task.id}" is awaiting its live provider's terminal response.`,
+          });
+          await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
+          appendTaskSchedulerDebugLog('task.provider_completion_reopened', {
+            taskId: task.id,
+            ticketId: task.ticketId,
+            runId: latestRun.id,
+          });
+          return null;
+        }
+        if (latestRunStatus !== 'failed') {
+          if (task.nextRunAt) {
+            await this.taskService.updateTask(task.id, { nextRunAt: null });
+          }
+          return null;
+        }
+        if (latestRun && timeTrigger.runOnNextAvailability === true) {
+          if (this.isRuntimeInterruptionFailure(latestRun)) {
+            const existingRetryAt = task.nextRunAt ? new Date(task.nextRunAt) : null;
+            if (existingRetryAt && Number.isFinite(existingRetryAt.getTime())) {
+              return existingRetryAt.getTime() > now.getTime() ? existingRetryAt : now;
+            }
+            const retryAt = new Date(now.getTime() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS);
+            await this.taskService.updateTask(task.id, {
+              nextRunAt: retryAt.toISOString(),
+              status: 'active',
+            });
+            appendTaskSchedulerDebugLog('task.retry.scheduled', {
+              taskId: task.id,
+              ticketId: task.ticketId,
+              name: task.name,
+              reason: 'runtime_interruption_latest_failed_run',
+              latestRunId: latestRun.id,
+              nextRunAt: retryAt.toISOString(),
+            });
+            return retryAt;
+          }
+          const retryHold = await this.shouldHoldAutomaticTaskRetry(task, latestRun);
+          if (retryHold.hold) {
+            if (task.nextRunAt) {
+              await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
+            }
+            appendTaskSchedulerDebugLog('task.retry.held', {
+              taskId: task.id,
+              ticketId: task.ticketId,
+              name: task.name,
+              reason: retryHold.reason ?? 'failed_latest_run',
+            });
+            return null;
+          }
+        }
+      } catch (error) {
+        if (cacheInspection) {
+          this.inspectedOneTimeTaskRunFingerprints.delete(task.id);
+        }
+        throw error;
       }
     }
 
@@ -3907,7 +4208,10 @@ export class TaskSchedulerService {
     if (existing && Number.isFinite(existing.getTime())) {
       if (existing <= now && timeTrigger.runOnNextAvailability !== true) {
         const next = computeNextRunAt(timeTrigger, now);
-        await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
+        const nextRunAt = next ? next.toISOString() : null;
+        if ((task.nextRunAt ?? null) !== nextRunAt) {
+          await this.taskService.updateTask(task.id, { nextRunAt });
+        }
         return next;
       }
 
@@ -3925,7 +4229,10 @@ export class TaskSchedulerService {
     }
 
     const next = computeNextRunAt(timeTrigger, now);
-    await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
+    const nextRunAt = next ? next.toISOString() : null;
+    if ((task.nextRunAt ?? null) !== nextRunAt) {
+      await this.taskService.updateTask(task.id, { nextRunAt });
+    }
     return next;
   }
 
@@ -4005,7 +4312,14 @@ export class TaskSchedulerService {
       runStatus === 'failed' &&
       isChatSendMessageTask &&
       typeof failureReason === 'string' &&
-      /still has unresolved todos after automatic resume/.test(failureReason);
+      /provider lifecycle did not finalize unresolved todos/.test(failureReason);
+    // Resolve provider ownership before considering todo-only completion. A provider can finish
+    // its last todo while it is still composing the terminal response. Marking the task complete
+    // at that instant leaves visible background execution attached to a completed task and keeps
+    // its retired runtime generation alive without an auditable task owner.
+    const providerStillActive =
+      (runStatus === 'failed' || (runStatus === 'succeeded' && isChatSendMessageTask)) &&
+      this.isTaskRunProviderActive(provisionalRun);
 
     if (runStatus === 'succeeded' && isChatSendMessageTask && !isAsyncChatLaunchTask) {
       const handoff = this.readTaskRunUserHandoff(provisionalRun);
@@ -4019,7 +4333,7 @@ export class TaskSchedulerService {
         this.unregisterSyntheticTaskSession(workflowContext.sessionId);
         return;
       }
-      if (this.readTaskRunTodosResolved(provisionalRun)) {
+      if (this.readTaskRunTodosResolved(provisionalRun) && !providerStillActive) {
         await this.recordUserHandoffRunningTaskRun(
           task,
           provisionalRun,
@@ -4041,10 +4355,12 @@ export class TaskSchedulerService {
       }
     }
 
-    const providerStillActive =
-      !chatFinalMessageBlockedByUnresolvedTodos &&
-      (runStatus === 'failed' || (runStatus === 'succeeded' && isChatSendMessageTask)) &&
-      this.isTaskRunProviderActive(provisionalRun);
+    // An await timeout is only an observation timeout. In particular, the chat tool reports
+    // unresolved todos while the provider continues working in the same native session. During a
+    // generation promotion the old scheduler can receive that result just before it drains. Do
+    // not finalize the durable run as failed while the provider is still alive: the replacement
+    // generation uses that running record to reattach lifecycle ownership without launching a
+    // duplicate recovery session.
     const queuedChatAwaitingAssistant = runStatus === 'succeeded' && isAsyncChatLaunchTask;
 
     if (providerStillActive || queuedChatAwaitingAssistant) {
@@ -4058,7 +4374,7 @@ export class TaskSchedulerService {
             ? `Task "${task.name || task.id}" is still running after the final-message wait timed out.`
             : queuedChatAwaitingAssistant
               ? `Task "${task.name || task.id}" queued its chat and is awaiting assistant execution.`
-            : `Task "${task.name || task.id}" is still running in Codex.`,
+              : `Task "${task.name || task.id}" is still running in Codex.`,
           triggerSnapshot,
           actionSnapshot,
           logs: workflowContext.logs,
@@ -4131,20 +4447,15 @@ export class TaskSchedulerService {
     }
 
     const timeTrigger = getTimeTrigger(task.trigger);
-    const shouldContinueUnresolvedTodosTask = chatFinalMessageBlockedByUnresolvedTodos;
     const shouldRetryFailedOnceTask =
       runStatus === 'failed' &&
-      !shouldContinueUnresolvedTodosTask &&
+      !chatFinalMessageBlockedByUnresolvedTodos &&
       timeTrigger?.frequency === 'once' &&
       timeTrigger.runOnNextAvailability === true;
-    const retryHold = shouldContinueUnresolvedTodosTask || shouldRetryFailedOnceTask
+    const retryHold = shouldRetryFailedOnceTask
       ? await this.shouldHoldAutomaticTaskRetry(task, recordedRun)
       : { hold: false as const };
-    const next = shouldContinueUnresolvedTodosTask
-      ? retryHold.hold
-        ? null
-        : new Date(Date.now() + DEFAULT_TASK_UNRESOLVED_TODOS_CONTINUATION_DELAY_MS)
-      : shouldRetryFailedOnceTask
+    const next = shouldRetryFailedOnceTask
       ? retryHold.hold
         ? null
         : new Date(Date.now() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS)
@@ -4164,9 +4475,7 @@ export class TaskSchedulerService {
           taskId: task.id,
           ticketId: task.ticketId,
           name: task.name,
-          reason: shouldContinueUnresolvedTodosTask
-            ? 'unresolved_todos_continuation'
-            : (retryHold.reason ?? failureReason ?? 'failed_run'),
+          reason: retryHold.reason ?? failureReason ?? 'failed_run',
           ...(next ? { nextRunAt: next.toISOString() } : {}),
         });
       }
@@ -4351,13 +4660,10 @@ export class TaskSchedulerService {
           inboundPrompt
         );
       } else if (inboundPrompt) {
-        toolArgs.message = [
-          'BACKGROUND TASK EXECUTION: This is a scheduled/delegated task run, not a live voice turn. Do not call p1_avatar just to acknowledge the task. Start the requested work directly and keep todos current.',
-          'PROOF RECOVERY: Validate the requested outcome in the real product surface. Try the production proof path first when production is the target. If proof tooling, auth restore, transport, deployment, or the production runtime fails, do not cancel todos, mark the task complete, or stop with a proof-blocker report. Diagnose the repo-owned failure, start or repair the shared local development runtime, validate the same behavior through the real local product UI (never a fixture, static reproduction, or component harness), deploy the validated fix, and retry production proof. Keep implementation, deployment, and proof todos unresolved until those checks actually pass.',
-          'CLARIFICATION POLICY: Use p1_system request_clarification only when progress requires a genuinely unavailable new credential, MFA, CAPTCHA, or physical/external approval. Missing proof, a broken browser/desktop tool, local-dev failure, deployment failure, authentication refresh using already available credentials, or other repairable runtime failures are not clarification conditions. Repair and retry them. Finish with p1_system respond_to_user only after semantic success and resolved todos.',
-          '',
-          inboundPrompt,
-        ].join('\n');
+        // Keep orchestration policy in the hidden session context above. The message is a
+        // human-readable record and feeds chat previews and notification surfaces, so internal
+        // runtime instructions must never be persisted as part of the visible user turn.
+        toolArgs.message = inboundPrompt;
       }
       if (typeof toolArgs.focus !== 'boolean') {
         toolArgs.focus =
@@ -4529,7 +4835,7 @@ export class TaskSchedulerService {
         const seededSessionId =
           getSessionIdFromToolResult(seedResult) ?? ensuredTaskSessionId ?? context.sessionId;
         ensuredTaskSessionId = seededSessionId;
-        this.ensureTaskSessionRegistered(task, context, {
+        await this.ensureTaskSessionRegistered(task, context, {
           agentId: seedAgentId,
           sessionId: seededSessionId,
           autoApproveTools: taskExecution.autoApproveTools,
@@ -4668,59 +4974,10 @@ export class TaskSchedulerService {
         sessionId: createChatSessionId ? executionContext.sessionId : ensuredTaskSessionId,
       })
     );
-    let autoResumedAfterUnresolvedTodos = false;
-    let autoResumeUnresolvedTodosSessionId: string | null = null;
-
-    if (
-      isChatSendMessage &&
-      isAwaitFinalMessageRequested(toolArgs) &&
-      !isTaskResumptionDisabled() &&
-      !isToolError(result) &&
-      isAwaitFinalMessageBlockedByUnresolvedTodos(result)
-    ) {
-      const sessionId = getSessionIdFromToolResult(result) ?? ensuredTaskSessionId;
-      const chatAgentId = getAgentIdFromToolResult(result) ?? configuredTaskAgentId;
-      if (sessionId && chatAgentId) {
-        autoResumedAfterUnresolvedTodos = true;
-        autoResumeUnresolvedTodosSessionId = sessionId;
-        this.appendLog(
-          context,
-          'info',
-          `Task chat session ${sessionId} had unresolved todos; resuming the same session once before finalizing.`,
-          { agentId: chatAgentId, sessionId }
-        );
-        const resumeArgs = {
-          action: 'send_message',
-          agent_id: chatAgentId,
-          session_id: sessionId,
-          message: buildUnresolvedTodosContinuationMessage(result),
-          completion_mode: 'finalized',
-          resume_inactive_session: true,
-          enable_agent_mode: taskExecution.autoApproveTools,
-          focus: false,
-        } as SendMessageInput & Record<string, unknown>;
-        result = await this.raceWithTaskCancellation(
-          task.id,
-          this.toolsProviderService.executeTool(TOOL_IDS.chat, resumeArgs, {
-            ...baseExecutionContext,
-            id: `${baseExecutionContext.id}:resume_unresolved_todos`,
-            agentId: chatAgentId,
-            sessionId,
-          })
-        );
-      } else {
-        this.appendLog(
-          context,
-          'warn',
-          'Task chat session reported unresolved todos but did not return enough metadata to resume it.',
-          { result }
-        );
-      }
-    }
-
     const resultIsError = isToolError(result);
     const nonzeroExitMessage = getNonzeroToolExitMessage(result);
     const providerLimitMessage = getProviderLimitMessage(result);
+    const preDispatchRuntimeFailureMessage = getToolRuntimeFailureMessage(result);
     const awaitFinalMessageRequested = isChatSendMessage && isAwaitFinalMessageRequested(toolArgs);
     const awaitFinalMessageBlockedByUnresolvedTodos =
       awaitFinalMessageRequested && isAwaitFinalMessageBlockedByUnresolvedTodos(result);
@@ -4740,14 +4997,20 @@ export class TaskSchedulerService {
     let autopilotEnforcementError: string | null = null;
     let autopilotSessionId: string | null = null;
 
-    if (!resultIsError && isChatSendMessage) {
+    if (
+      !resultIsError &&
+      !nonzeroExitMessage &&
+      !providerLimitMessage &&
+      !preDispatchRuntimeFailureMessage &&
+      isChatSendMessage
+    ) {
       const sessionId = getSessionIdFromToolResult(result);
       const chatAgentId = getAgentIdFromToolResult(result) ?? configuredTaskAgentId;
       if (!chatAgentId) {
         throw new Error(`Task ${task.id} is missing sequence.tool.config.agentId`);
       }
       autopilotSessionId = sessionId;
-      this.ensureTaskSessionRegistered(task, context, {
+      await this.ensureTaskSessionRegistered(task, context, {
         agentId: chatAgentId,
         sessionId: sessionId ?? ensuredTaskSessionId,
         autoApproveTools: taskExecution.autoApproveTools,
@@ -4806,7 +5069,6 @@ export class TaskSchedulerService {
       }
     }
     let persistedDispatchError: string | null = null;
-    const preDispatchRuntimeFailureMessage = getToolRuntimeFailureMessage(result);
     if (
       !resultIsError &&
       !nonzeroExitMessage &&
@@ -4815,7 +5077,8 @@ export class TaskSchedulerService {
       isChatSendMessage &&
       awaitFinalMessageRequested
     ) {
-      const dispatchSessionId = autopilotSessionId ?? getSessionIdFromToolResult(result) ?? ensuredTaskSessionId;
+      const dispatchSessionId =
+        autopilotSessionId ?? getSessionIdFromToolResult(result) ?? ensuredTaskSessionId;
       const dispatchAgentId = getAgentIdFromToolResult(result) ?? configuredTaskAgentId;
       let evidence = readPersistedChatDispatchEvidence(dispatchAgentId, dispatchSessionId);
       for (
@@ -4891,7 +5154,7 @@ export class TaskSchedulerService {
       (isChatSendMessage ? undefined : executionContext.agentId) ??
       configuredTaskAgentId ??
       undefined;
-    this.ensureTaskSessionRegistered(task, context, {
+    await this.ensureTaskSessionRegistered(task, context, {
       agentId: postToolAgentId,
       sessionId: autopilotSessionId ?? ensuredTaskSessionId,
       autoApproveTools: taskExecution.autoApproveTools,
@@ -4913,10 +5176,7 @@ export class TaskSchedulerService {
               chatAutopilotEnforcementError: autopilotEnforcementError ?? undefined,
               chatPersistedDispatchError: persistedDispatchError ?? undefined,
               chatAwaitFinalMessageTimedOut: awaitFinalMessageFailed,
-              chatAwaitFinalMessageBlockedByUnresolvedTodos:
-                awaitFinalMessageUnresolvedTodosFailed,
-              chatAutoResumedAfterUnresolvedTodos: autoResumedAfterUnresolvedTodos,
-              chatAutoResumeUnresolvedTodosSessionId: autoResumeUnresolvedTodosSessionId,
+              chatAwaitFinalMessageBlockedByUnresolvedTodos: awaitFinalMessageUnresolvedTodosFailed,
               chatEmailRelayFinalResponseMissing: emailRelayFinalResponseMissing,
               chatProviderLimitMessage: providerLimitMessage ?? undefined,
             }
@@ -4955,7 +5215,7 @@ export class TaskSchedulerService {
         return {
           status: 'failed',
           error: new Error(
-            `Task chat session ${ensuredTaskSessionId} still has unresolved todos after automatic resume`
+            `Task chat session ${ensuredTaskSessionId} provider lifecycle did not finalize unresolved todos before the await timeout`
           ),
           result,
         };
@@ -5020,7 +5280,7 @@ export class TaskSchedulerService {
     context.logs.push(entry);
   }
 
-  private ensureTaskSessionRegistered(
+  private async ensureTaskSessionRegistered(
     task: Task,
     context: WorkflowContext,
     options?: {
@@ -5028,7 +5288,7 @@ export class TaskSchedulerService {
       sessionId?: string;
       autoApproveTools?: boolean;
     }
-  ): void {
+  ): Promise<void> {
     const sessionId = coerceOptionalString(options?.sessionId) ?? context.sessionId;
     if (!sessionId || sessionId === 'hidden') {
       return;
@@ -5075,7 +5335,7 @@ export class TaskSchedulerService {
         'sessions',
         sessionId
       );
-      void updateSessionAgentMode(sessionPath, {
+      await updateSessionAgentMode(sessionPath, {
         autoApproveTools: options.autoApproveTools,
       });
     }

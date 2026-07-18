@@ -14,27 +14,16 @@ $defs:
       finalMessage:
         type: string
         description: Final message that is displayed to the user. Make sure the users request is fully addressed here and include all details the user requested.
-      toolExecutionId:
-        type: string
-        description: Optional proof execution ID to attach a deterministic completion frame to notifications. Should reference a completed tool execution (typically the final verification step).
-      tool_execution_id:
-        type: string
-        description: Deprecated snake_case alias for toolExecutionId. Use proof.toolExecutionId.
       proof:
         type: object
-        description: Required explicit image proof for this reply. The image must be a session-scoped asset produced by the referenced completed tool execution; ambient/latest stream frames are never inferred.
+        description: Required explicit image proof for this reply. The image must be an existing agent/session-scoped asset; ambient/latest stream frames are never inferred.
         required:
-          - toolExecutionId
           - imageAssetUri
         properties:
-          toolExecutionId:
-            type: string
-            minLength: 1
-            description: Completed proof-producing tool execution ID.
           imageAssetUri:
             type: string
             minLength: 1
-            description: Exact agent/session-scoped /session-assets/... image returned by that execution.
+            description: Exact agent/session-scoped /session-assets/... proof image.
           caption:
             type: string
             description: Concise explanation of what the selected image proves.

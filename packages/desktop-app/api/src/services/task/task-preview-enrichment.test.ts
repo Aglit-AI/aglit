@@ -12,6 +12,20 @@ describe('sanitizeTaskPreviewText', () => {
     ).toBe('Deploy the mobile app.');
   });
 
+  it('removes every historical scheduler policy line from task previews', () => {
+    expect(
+      sanitizeTaskPreviewText(
+        [
+          'BACKGROUND TASK EXECUTION: internal runtime context',
+          'PROOF RECOVERY: internal proof context',
+          'CLARIFICATION POLICY: internal clarification context',
+          '',
+          'Deploy the mobile app.',
+        ].join('\n')
+      )
+    ).toBe('Deploy the mobile app.');
+  });
+
   it('preserves ordinary task text', () => {
     expect(sanitizeTaskPreviewText('Update the workspace')).toBe('Update the workspace');
   });

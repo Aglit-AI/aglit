@@ -228,42 +228,85 @@ function linkRelativeDirectoryFromSources(
   targetParent: string
 ): void {
   const target = path.join(targetParent, relativePath);
-  let linked = false;
+  const source = sources
+    .map(sourceDir => path.join(sourceDir, relativePath))
+    .find(candidate => {
+      try {
+        return fs.lstatSync(candidate).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+
+  const detachExistingTarget = (): boolean => {
+    let targetStats: fs.Stats;
+    try {
+      targetStats = fs.lstatSync(target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return true;
+      console.warn(`⚠️ [CodexAdapter] Failed to inspect stale session ${relativePath}/:`, error);
+      return false;
+    }
+
+    if (targetStats.isSymbolicLink() || !targetStats.isDirectory()) {
+      try {
+        fs.rmSync(target, { force: true });
+        return true;
+      } catch (error) {
+        console.warn(`⚠️ [CodexAdapter] Failed to unlink stale session ${relativePath}/:`, error);
+        return false;
+      }
+    }
+
+    // Old releases copied the entire expanded plugin marketplace into every session.
+    // Recursively deleting that tree on Electron's main thread can block health, chat,
+    // and stream requests for seconds. Rename it out of the hot path atomically, then
+    // let libuv remove the detached tree without blocking the event loop.
+    const detachedTarget = `${target}.aglit-stale-${process.pid}-${Date.now()}-${crypto
+      .randomBytes(4)
+      .toString('hex')}`;
+    try {
+      fs.renameSync(target, detachedTarget);
+    } catch (error) {
+      console.warn(
+        `⚠️ [CodexAdapter] Failed to detach stale session ${relativePath}/ at ${target}:`,
+        error
+      );
+      return false;
+    }
+    void fs.promises.rm(detachedTarget, { recursive: true, force: true }).catch(error => {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+      console.warn(
+        `⚠️ [CodexAdapter] Failed to asynchronously remove stale session ${relativePath}/ at ${detachedTarget}:`,
+        error
+      );
+    });
+    return true;
+  };
+
+  if (source) {
+    try {
+      const targetStats = fs.lstatSync(target);
+      if (targetStats.isSymbolicLink()) {
+        const currentSource = path.resolve(path.dirname(target), fs.readlinkSync(target));
+        if (currentSource === path.resolve(source)) return;
+      }
+    } catch {
+      // Missing or unreadable targets are repaired below.
+    }
+  }
+
+  if (!detachExistingTarget()) return;
+  if (!source) return;
+
   try {
-    fs.rmSync(target, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir');
   } catch (error) {
     console.warn(
-      `⚠️ [CodexAdapter] Failed to clear stale session ${relativePath}/ at ${target}:`,
+      `⚠️ [CodexAdapter] Failed to link shared ${relativePath}/ from ${source} into session HOME:`,
       error
     );
-  }
-
-  for (const sourceDir of sources) {
-    const source = path.join(sourceDir, relativePath);
-    try {
-      if (fs.existsSync(source) && fs.lstatSync(source).isDirectory()) {
-        fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-        fs.symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir');
-        linked = true;
-        break;
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️ [CodexAdapter] Failed to link shared ${relativePath}/ from ${sourceDir} into session HOME:`,
-        error
-      );
-    }
-  }
-
-  if (!linked) {
-    try {
-      fs.rmSync(target, { recursive: true, force: true });
-    } catch (error) {
-      console.warn(
-        `⚠️ [CodexAdapter] Failed to remove stale session ${relativePath}/ at ${target}:`,
-        error
-      );
-    }
   }
 }
 
@@ -913,7 +956,12 @@ ${computerUseEnabled ? `[plugins."computer-use@openai-bundled"]
 enabled = true
 ` : ''}
 `;
-    const computerUsePluginConfig = bundledPluginConfig;
+    // Aglit sessions use first-party p1_* tools. Loading Codex's bundled plugin
+    // marketplace when native Computer Use is disabled expands ~78 MB into every
+    // session and performs thousands of file operations during startup for no
+    // user-visible capability. Keep the plugin subsystem off by default and only
+    // configure the marketplace for the explicit native Computer Use escape hatch.
+    const computerUsePluginConfig = computerUseEnabled ? bundledPluginConfig : '';
     const mcpArgs = [
       `"${escapedCommandPath}"`,
       '"--agent-id"',
@@ -951,6 +999,7 @@ apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
 image_generation = true
 memories = true
+plugins = ${computerUseEnabled ? 'true' : 'false'}
 shell_tool = false
 unified_exec = true
 view_image_tool = true
@@ -1004,6 +1053,7 @@ apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
 image_generation = true
 memories = true
+plugins = ${computerUseEnabled ? 'true' : 'false'}
 shell_tool = false
 unified_exec = true
 view_image_tool = true
@@ -1255,20 +1305,22 @@ trust_level = "trusted"
         // Codex expands the bundled marketplace into .tmp/plugins. That checkout is immutable
         // runtime content (and includes its own Git object database), not session trace data.
         // Reuse the host checkout so thousands of durable sessions do not each retain ~50 MB.
-        try {
-          fs.mkdirSync(path.join(appCodexDir, '.tmp', 'plugins'), {
-            recursive: true,
-            mode: 0o700,
-          });
-        } catch (error) {
-          console.warn(
-            '⚠️ [CodexAdapter] Failed to ensure shared Codex plugin runtime cache:',
-            error
-          );
+        if (codexComputerUseEnabled) {
+          try {
+            fs.mkdirSync(path.join(appCodexDir, '.tmp', 'plugins'), {
+              recursive: true,
+              mode: 0o700,
+            });
+          } catch (error) {
+            console.warn(
+              '⚠️ [CodexAdapter] Failed to ensure shared Codex plugin runtime cache:',
+              error
+            );
+          }
         }
         linkRelativeDirectoryFromSources(
           path.join('.tmp', 'plugins'),
-          seedSourceDirs,
+          codexComputerUseEnabled ? seedSourceDirs : [],
           sessionCodexDir
         );
         if (codexComputerUseEnabled) {

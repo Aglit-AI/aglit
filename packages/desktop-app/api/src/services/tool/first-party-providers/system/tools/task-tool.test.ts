@@ -134,9 +134,10 @@ describe('TaskTool', () => {
         action: 'create',
         name: 'Agent-created task',
         description: 'Continue the mobile QA work.',
+        x_aglit_ai_tool_reason: 'Track the requested mobile QA follow-up.',
         status: 'draft',
         trigger: [],
-      },
+      } as any,
       {
         agentId: 'workspace-agent',
         sessionId: 'creating-session',
@@ -184,6 +185,7 @@ describe('TaskTool', () => {
       expect.objectContaining({
         workspaceId: 'workspace-agent-home',
         sessionId: 'creating-session',
+        toolReason: 'Track the requested mobile QA follow-up.',
         accessToken: 'create-request-token',
       })
     );
@@ -602,7 +604,7 @@ describe('TaskTool', () => {
     );
   });
 
-  it('threads notification recipients into task run execution context', async () => {
+  it('does not turn stored notification recipients into email reply context for a manual run', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
@@ -655,20 +657,16 @@ describe('TaskTool', () => {
       } as any
     );
 
+    expect(result.isError).toBe(false);
     expect(scheduler.runTaskNow).toHaveBeenCalledWith(
       'task-recipient-run',
-      expect.objectContaining({
-        runtime: expect.objectContaining({
-          toolExecutionContext: expect.objectContaining({
-            requestedByEmail: 'stored-requester@example.com',
-            remoteAuth: {
-              authMode: 'email',
-              userEmail: 'stored-requester@example.com',
-            },
-            allowedNotificationRecipientEmails: ['stored-member@example.com'],
-          }),
-        }),
-      })
+      expect.objectContaining({ triggerSource: 'manual' })
+    );
+    const runOptions = scheduler.runTaskNow.mock.calls[0]?.[1];
+    expect(runOptions).not.toHaveProperty('runtime.toolExecutionContext.requestedByEmail');
+    expect(runOptions).not.toHaveProperty('runtime.toolExecutionContext.remoteAuth');
+    expect(runOptions).not.toHaveProperty(
+      'runtime.toolExecutionContext.allowedNotificationRecipientEmails'
     );
   });
 

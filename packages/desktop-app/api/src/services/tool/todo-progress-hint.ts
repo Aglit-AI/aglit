@@ -1,4 +1,16 @@
 const DOCUMENTATION_PROGRESS_HINT_PROBABILITY = 0.2;
+export const TODO_STATE_CHECK_INTERVAL = 4;
+
+export const TODO_STATE_CHECK_REQUIRED_HINT =
+  '[TODO STATE CHECK REQUIRED] Several non-todo tools completed while unresolved todos remain. Call p1_todo view now and mark every genuinely completed item done with completionSummary plus its exact imageAssetUri before continuing; leave unfinished items pending.';
+
+export const shouldRequireTodoStateCheck = (
+  nonTodoCompletionCount: number,
+  summary: { unresolvedItems?: Array<{ status?: string }> } | null | undefined
+): boolean =>
+  nonTodoCompletionCount >= TODO_STATE_CHECK_INTERVAL &&
+  Array.isArray(summary?.unresolvedItems) &&
+  summary.unresolvedItems.length > 0;
 
 export const TODO_PROGRESS_HINT =
   'Progress checkpoint: Check the current todos after this tool result. Mark each genuinely completed todo done immediately with completionSummary plus the best matching proof. Never defer todo updates until the final response; leave unfinished or unverified todos unresolved.';

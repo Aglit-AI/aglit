@@ -319,6 +319,21 @@ export type ApiKey = components['schemas']['ApiKey'];
 /**
  * Persisted configuration for an agent, including metadata, tools, and security posture.
  */
+export interface AgentDesignArtifact {
+  /** Stable identifier used for selection and analytics. */
+  id: string;
+  /** Human-readable artifact title. */
+  title: string;
+  /** Short explanation of what the artifact contains. */
+  description?: string;
+  /** Determines whether the artifact opens externally or expands as a diagram. */
+  kind: 'document' | 'diagram';
+  /** Reviewable external URL for documents. */
+  url?: string;
+  /** Inline diagram source, such as Mermaid text. */
+  content?: string;
+}
+
 export interface AgentConfig extends Omit<
   AgentConfigReference,
   | 'toolIds'
@@ -354,6 +369,8 @@ export interface AgentConfig extends Omit<
 
   /** Supporting resources associated with this agent. */
   assets?: AgentAsset[];
+  /** Reviewable product and architecture artifacts surfaced in Agent Settings. */
+  designArtifacts?: AgentDesignArtifact[];
   /**
    * Maximum time (in seconds) a tool is allowed to run before it is aborted.
    * Use null for no limit, or omit to inherit the global default.

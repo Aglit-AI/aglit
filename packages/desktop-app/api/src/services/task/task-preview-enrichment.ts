@@ -35,8 +35,8 @@ export type TaskPreviewEnrichmentOptions = {
 };
 
 const TASK_PREVIEW_HISTORY_LIMIT = 40;
-const BACKGROUND_TASK_EXECUTION_PREFIX =
-  /^BACKGROUND TASK EXECUTION:[^\n]*(?:\n\s*)?/i;
+const INTERNAL_TASK_INSTRUCTION_LINE =
+  /^\s*(?:BACKGROUND TASK EXECUTION|PROOF RECOVERY|CLARIFICATION POLICY):[^\r\n]*(?:\r?\n|$)/gim;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -49,7 +49,7 @@ const readTrimmedString = (value: unknown): string | undefined =>
 export const sanitizeTaskPreviewText = (value: unknown): string | undefined => {
   const text = readTrimmedString(value);
   if (!text) return undefined;
-  const sanitized = text.replace(BACKGROUND_TASK_EXECUTION_PREFIX, '').trim();
+  const sanitized = text.replace(INTERNAL_TASK_INSTRUCTION_LINE, '').trim();
   return sanitized || undefined;
 };
 

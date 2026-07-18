@@ -79,33 +79,6 @@ const pickFirstNonEmptyString = (...values: unknown[]): string | undefined => {
   return undefined;
 };
 
-const collectReferencedExecutionIds = (value: unknown, target: Set<string>): void => {
-  if (!value || typeof value !== 'object') {
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      collectReferencedExecutionIds(item, target);
-    }
-    return;
-  }
-
-  const record = value as Record<string, unknown>;
-  for (const [key, childValue] of Object.entries(record)) {
-    if (
-      /^(?:toolExecutionId|tool_execution_id|targetToolExecutionId|target_tool_execution_id|proofToolExecutionId|proof_tool_execution_id)$/i.test(
-        key
-      ) &&
-      typeof childValue === 'string' &&
-      childValue.trim().length > 0
-    ) {
-      target.add(childValue.trim());
-      continue;
-    }
-    collectReferencedExecutionIds(childValue, target);
-  }
-};
-
 const normalizeTodoAddItem = (item: unknown): string | null => {
   if (typeof item === 'string') {
     const trimmed = item.trim();
@@ -115,78 +88,6 @@ const normalizeTodoAddItem = (item: unknown): string | null => {
   const record = asRecord(item);
   const text = pickFirstNonEmptyString(record?.content, record?.text, record?.title, record?.step);
   return text ?? null;
-};
-
-const extractFramePathFromRecord = (
-  record: Record<string, unknown> | undefined
-): string | undefined => {
-  if (!record) {
-    return undefined;
-  }
-
-  const latestFrame = asRecord(record.latestFrame);
-  const afterFrame = asRecord(record.afterFrame);
-  const beforeFrame = asRecord(record.beforeFrame);
-  const frame = asRecord(record.frame);
-  const screenshot = asRecord(record.screenshot);
-  const screenshotMeta = asRecord(screenshot?.metadata);
-
-  return pickFirstNonEmptyString(
-    screenshot?.sessionAssetUri,
-    screenshot?.screenshotPath,
-    screenshotMeta?.sessionAssetUri,
-    screenshotMeta?.screenshotPath,
-    record.sessionAssetUri,
-    record.screenshotPath,
-    record.latestScreenshot,
-    record.thumbnailPath,
-    afterFrame?.path,
-    afterFrame?.sessionAssetUri,
-    afterFrame?.localPath,
-    afterFrame?.hostPath,
-    latestFrame?.path,
-    latestFrame?.sessionAssetUri,
-    latestFrame?.localPath,
-    latestFrame?.hostPath,
-    beforeFrame?.path,
-    beforeFrame?.sessionAssetUri,
-    frame?.path,
-    frame?.sessionAssetUri,
-    record.framePath,
-    record.latestFramePath,
-    record.latestFrameHostPath,
-    record.latestFrameLocalPath,
-    record.capturePath,
-    record.outputPath,
-    record.localPath,
-    record.hostPath,
-    record.path
-  );
-};
-
-const resolveProofFramePath = (execution: Record<string, unknown>): string | undefined => {
-  const executionMeta = asRecord(execution._meta);
-  const executionMetadata = asRecord(execution.metadata);
-  const result = asRecord(execution.result);
-  const resultMeta = asRecord(result?._meta);
-  const resultMetadata = asRecord(result?.metadata);
-  const fullToolData = asRecord(execution.fullToolData);
-  const response = asRecord(fullToolData?.response);
-  const responseMeta = asRecord(response?._meta);
-  const responseMetaResult = asRecord(responseMeta?.result);
-  const responseMetadata = asRecord(response?.metadata);
-
-  return (
-    extractFramePathFromRecord(executionMeta) ??
-    extractFramePathFromRecord(responseMeta) ??
-    extractFramePathFromRecord(responseMetaResult) ??
-    extractFramePathFromRecord(resultMeta) ??
-    extractFramePathFromRecord(responseMetadata) ??
-    extractFramePathFromRecord(resultMetadata) ??
-    extractFramePathFromRecord(executionMetadata) ??
-    extractFramePathFromRecord(response) ??
-    extractFramePathFromRecord(result)
-  );
 };
 
 // Exhaustive check helper
@@ -201,7 +102,7 @@ function assertNever(x: never): never {
 export class TodoTool extends BaseTool {
   constructor(
     private todoService: SessionTodoService,
-    private chatHistoryService: ChatHistoryService,
+    _chatHistoryService: ChatHistoryService,
     private notifyTodoCompleted?: TodoCompletedNotifier,
     private notifyTodoCancelled?: TodoCancelledNotifier
   ) {
@@ -326,7 +227,6 @@ export class TodoTool extends BaseTool {
   ): Promise<CallToolResult> {
     const {
       todoId,
-      toolExecutionId,
       userCompleted,
       proof: explicitProofInput,
       windowId,
@@ -341,18 +241,17 @@ export class TodoTool extends BaseTool {
     }
 
     const explicitProof = asRecord(explicitProofInput);
-    const proofExecutionId = pickFirstNonEmptyString(explicitProof?.toolExecutionId);
     const proofImageAssetUri = pickFirstNonEmptyString(explicitProof?.imageAssetUri);
     const proofCaption = pickFirstNonEmptyString(explicitProof?.caption);
     const proofBoundingBox = normalizeProofBoundingBox(explicitProof?.boundingBox);
-    const hasToolProof = Boolean(proofExecutionId && proofImageAssetUri);
+    const hasImageProof = Boolean(proofImageAssetUri);
     const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
     const trimmedCancellationReason = cancelledReason?.trim();
     const trimmedCompletionSummary = completionSummary?.trim();
 
-    if (userCompleted === true || (toolExecutionId && toolExecutionId.trim().length > 0)) {
+    if (userCompleted === true) {
       return this.createErrorResult(
-        'Todo completion requires proof.toolExecutionId and proof.imageAssetUri. Manual or execution-only completion is no longer accepted.',
+        'Todo completion requires proof.imageAssetUri and completionSummary. Manual completion without image proof is not accepted.',
         { windowId: 'system' }
       );
     }
@@ -362,9 +261,9 @@ export class TodoTool extends BaseTool {
         { windowId: 'system' }
       );
     }
-    if (explicitProof && (!proofExecutionId || !proofImageAssetUri)) {
+    if (explicitProof && !proofImageAssetUri) {
       return this.createErrorResult(
-        'proof.toolExecutionId and proof.imageAssetUri are both required for todo completion.',
+        'proof.imageAssetUri is required for todo completion.',
         { windowId: 'system' }
       );
     }
@@ -375,7 +274,7 @@ export class TodoTool extends BaseTool {
       );
     }
 
-    const actionCount = [hasToolProof, hasCancellation].filter(Boolean).length;
+    const actionCount = [hasImageProof, hasCancellation].filter(Boolean).length;
 
     if (actionCount === 0) {
       return this.createErrorResult(
@@ -390,7 +289,7 @@ export class TodoTool extends BaseTool {
       });
     }
 
-    if (hasToolProof && !trimmedCompletionSummary) {
+    if (hasImageProof && !trimmedCompletionSummary) {
       return this.createErrorResult(
         'completionSummary is required for todo completion and must explain what changed and how the todo was completed.',
         { windowId: 'system' }
@@ -508,19 +407,15 @@ export class TodoTool extends BaseTool {
       const proof = await this.resolveProof(
         agentId,
         sessionId,
-        proofExecutionId!,
         proofImageAssetUri!,
         proofBoundingBox,
-        proofCaption,
-        undefined,
-        undefined,
-        windowId
+        proofCaption
       );
 
       if (!proof.proof) {
         return this.createErrorResult(
           proof.error ||
-            `Could not find tool execution '${toolExecutionId}' for proof. Ensure the ID is correct.`,
+            'Could not validate the session-scoped proof image.',
           { windowId: 'system' }
         );
       }
@@ -540,7 +435,7 @@ export class TodoTool extends BaseTool {
 
       await this.emitTodosUpdated(agentId, sessionId);
 
-      const proofSummary = `Tool: ${proof.proof.displayName || proof.proof.toolName} (${proof.proof.id})`;
+      const proofSummary = proof.proof.description || 'Visual proof';
       const proofFrameSummary = proof.proof.framePath
         ? `\nScreenshot: ${proof.proof.framePath}`
         : '';
@@ -562,6 +457,7 @@ export class TodoTool extends BaseTool {
             id: proof.proof.id,
             toolName: proof.proof.toolName,
             displayName: proof.proof.displayName,
+            imageAssetUri: proof.proof.framePath,
             framePath: proof.proof.framePath,
           },
         },
@@ -831,78 +727,16 @@ export class TodoTool extends BaseTool {
   private async resolveProof(
     agentId: string,
     sessionId: string,
-    executionId: string,
     imageAssetUri: string,
     boundingBox?: { x: number; y: number; width: number; height: number },
     caption?: string,
-    fallbackDisplayName?: string,
-    fallbackToolName?: string,
-    fallbackWindowId?: string
   ): Promise<ProofResolutionResult> {
     try {
-      const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);
-      const executions = Array.isArray(conversation?.toolExecutions)
-        ? (conversation.toolExecutions as any[])
-        : [];
-      const execution = this.resolveProofExecution(executions, executionId);
-
-      if (!execution) {
-        return { proof: null };
-      }
-
-      const executionStatus = execution.toolExecutionContext?.status;
-      const executionMeta = (execution.metadata as Record<string, unknown> | undefined) || {};
-      const isExecutingMeta = executionMeta.isExecuting === true;
-      const rawContent = typeof execution.result === 'string' ? execution.result : '';
-
-      // Do not allow placeholder tool executions (still running / awaiting approval) as todo proof.
-      if (
-        executionStatus === 'pending' ||
-        executionStatus === 'executing' ||
-        isExecutingMeta ||
-        rawContent === 'PENDING_EXECUTION' ||
-        rawContent === 'PENDING_APPROVAL'
-      ) {
-        const statusLabel =
-          executionStatus === 'pending'
-            ? 'pending approval'
-            : executionStatus === 'executing'
-              ? 'still executing'
-              : isExecutingMeta || rawContent === 'PENDING_EXECUTION'
-                ? 'still executing'
-                : rawContent === 'PENDING_APPROVAL'
-                  ? 'pending approval'
-                  : 'not completed';
-        return {
-          proof: null,
-          error: `Tool execution '${executionId}' is ${statusLabel}. Wait for it to finish before using it as proof.`,
-        };
-      }
-
-      const meta = (execution as any)._meta || {};
-      const metadata = (execution.metadata as Record<string, unknown> | undefined) || {};
-      const timestamp =
-        execution.timestamp instanceof Date
-          ? execution.timestamp.getTime()
-          : new Date(execution.timestamp).getTime();
-      const executionFramePath = resolveProofFramePath(execution as Record<string, unknown>);
       const localImagePath = this.resolveSessionImageAssetPath(imageAssetUri, agentId, sessionId);
       if (!localImagePath) {
         return {
           proof: null,
           error: 'The explicit proof image is missing or outside this session.',
-        };
-      }
-      const executionLocalImagePath = executionFramePath
-        ? this.resolveSessionImageAssetPath(executionFramePath, agentId, sessionId)
-        : undefined;
-      if (
-        !executionLocalImagePath ||
-        path.resolve(executionLocalImagePath) !== path.resolve(localImagePath)
-      ) {
-        return {
-          proof: null,
-          error: `Image proof '${imageAssetUri}' was not emitted by tool execution '${executionId}'.`,
         };
       }
       let framePath = imageAssetUri;
@@ -928,34 +762,25 @@ export class TodoTool extends BaseTool {
         };
       }
 
-      const streamId =
-        meta?.latestFrame?.streamId ||
-        meta?.afterFrame?.streamId ||
-        meta?.streamId ||
-        meta?.windowId ||
-        (metadata.windowId as string | undefined) ||
-        fallbackWindowId;
-
       return {
         proof: {
-          id: execution.id || executionId,
-          toolName: execution.toolName || fallbackToolName || 'unknown_tool',
-          displayName:
-            execution.presentation.displayName ||
-            (metadata.displayName as string | undefined) ||
-            fallbackDisplayName,
-          timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
-          description: caption || (metadata.description as string | undefined) || undefined,
-          success: execution.isError === true ? false : true,
+          id: imageAssetUri,
+          toolName: 'visual_proof',
+          displayName: 'Visual proof',
+          timestamp: Date.now(),
+          description: caption,
+          success: true,
           framePath,
           sourceFramePath: imageAssetUri,
           boundingBox,
-          streamId,
         },
       };
     } catch (error) {
-      console.warn('[TodoTool] Failed to resolve proof from toolExecutionId:', executionId, error);
-      return { proof: null };
+      console.warn('[TodoTool] Failed to resolve image proof:', imageAssetUri, error);
+      return {
+        proof: null,
+        error: `Failed to inspect explicit proof image: ${error instanceof Error ? error.message : String(error)}`,
+      };
     }
   }
 
@@ -1007,26 +832,6 @@ export class TodoTool extends BaseTool {
     return fs.existsSync(localPath) ? localPath : undefined;
   }
 
-  private resolveProofExecution(executions: any[], executionId: string): any | undefined {
-    const direct = executions.find(execution => execution?.id === executionId);
-    if (!direct) {
-      return undefined;
-    }
-
-    const referencedIds = new Set<string>();
-    collectReferencedExecutionIds(direct, referencedIds);
-    referencedIds.delete(executionId);
-
-    for (const referencedId of referencedIds) {
-      const referenced = executions.find(execution => execution?.id === referencedId);
-      if (referenced) {
-        return referenced;
-      }
-    }
-
-    return direct;
-  }
-
   private formatTodoItem(item: SessionTodoItem, includeProofs: boolean): Record<string, unknown> {
     const formatted: Record<string, unknown> = {
       id: item.id,
@@ -1040,6 +845,9 @@ export class TodoTool extends BaseTool {
 
     if (item.completedAt) {
       formatted.completedAt = item.completedAt;
+    }
+    if (item.completionSummary) {
+      formatted.completionSummary = item.completionSummary;
     }
 
     if (item.metadata?.notes) {

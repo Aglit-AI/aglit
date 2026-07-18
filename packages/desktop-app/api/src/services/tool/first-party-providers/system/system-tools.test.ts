@@ -255,13 +255,13 @@ function attachRespondProof(
   provider: TestSystemToolsProvider,
   agentId: string,
   sessionId: string
-): { toolExecutionId: string; imageAssetUri: string } {
+): { imageAssetUri: string } {
   const imageAssetUri = `/session-assets/${agentId}/${sessionId}/proofs/test-proof.png`;
   (provider as any).resolveRespondToUserProofImage = jest.fn().mockResolvedValue({
     path: path.join(os.tmpdir(), `${sessionId}-test-proof.png`),
     url: imageAssetUri,
   });
-  return { toolExecutionId: `proof-${sessionId}`, imageAssetUri };
+  return { imageAssetUri };
 }
 
 describe('SystemToolsProvider voice helpers', () => {
@@ -1836,7 +1836,6 @@ describe('SystemToolsProvider approval gating', () => {
           action: 'respond_to_user',
           finalMessage: 'Here is the proof.',
           proof: {
-            toolExecutionId,
             imageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/proof.png`,
             caption: 'Visible completion proof',
           },
@@ -1906,7 +1905,6 @@ describe('SystemToolsProvider approval gating', () => {
       const proofImage = await (provider as any).resolveRespondToUserProofImage({
         targetAgentId: agentId,
         sessionId,
-        explicitProofExecutionId: toolExecutionId,
         explicitProofImageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/proof%20image.png`,
       });
 
@@ -1946,7 +1944,6 @@ describe('SystemToolsProvider approval gating', () => {
       const proofImage = await (provider as any).resolveRespondToUserProofImage({
         targetAgentId: agentId,
         sessionId,
-        explicitProofExecutionId: toolExecutionId,
         explicitProofImageAssetUri: sourceAssetUri,
         proofBoundingBox: { x: 0.25, y: 0.2, width: 0.5, height: 0.6 },
       });
@@ -2020,7 +2017,6 @@ describe('SystemToolsProvider approval gating', () => {
           action: 'respond_to_user',
           finalMessage: 'Here is the model.',
           proof: {
-            toolExecutionId,
             imageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/proof.png`,
           },
           attachments: [{ label: 'preview.png', path: previewPath }],
@@ -2110,7 +2106,6 @@ describe('SystemToolsProvider approval gating', () => {
           action: 'respond_to_user',
           finalMessage: 'Here is the proof.',
           proof: {
-            toolExecutionId,
             imageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/browser-proof.png`,
           },
         },
@@ -2266,9 +2261,14 @@ describe('SystemToolsProvider approval gating', () => {
 
   it('does not create a task for an ordinary chat title', async () => {
     const ensureTaskForChatSession = jest.fn();
+    const resolveTaskBySessionId = jest.fn().mockResolvedValue(null);
     const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
     const provider = createProviderWithStubs({
-      taskService: { ensureTaskForChatSession, syncChatSessionTaskMetadata },
+      taskService: {
+        ensureTaskForChatSession,
+        resolveTaskBySessionId,
+        syncChatSessionTaskMetadata,
+      },
     });
 
     const result = await provider.executeTool(
@@ -2283,7 +2283,9 @@ describe('SystemToolsProvider approval gating', () => {
   });
 
   it('creates a linked task only when set_chat_title explicitly requests it', async () => {
-    const ensureTaskForChatSession = jest.fn().mockResolvedValue({ taskId: 'task-explicit' });
+    const ensureTaskForChatSession = jest
+      .fn()
+      .mockResolvedValue({ taskId: 'task-explicit', ticketId: 'AGLE-42' });
     const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
     const provider = createProviderWithStubs({
       taskService: { ensureTaskForChatSession, syncChatSessionTaskMetadata },
@@ -2306,6 +2308,7 @@ describe('SystemToolsProvider approval gating', () => {
     expect(parseToolJson<any>(result)).toMatchObject({
       createTask: true,
       taskId: 'task-explicit',
+      ticketId: 'AGLE-42',
     });
   });
 

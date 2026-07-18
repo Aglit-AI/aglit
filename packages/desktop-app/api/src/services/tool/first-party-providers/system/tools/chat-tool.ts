@@ -225,6 +225,21 @@ import {
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task-service';
 import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
+import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
+
+const getTaskDispatchVisibilityMetadata = (
+  context?: ToolExecutionContext
+): Record<string, unknown> => {
+  const metadata = context?.metadata;
+  const isBackgroundTaskDispatch =
+    typeof metadata?.taskId === 'string' && typeof metadata?.taskRunId === 'string';
+  return isBackgroundTaskDispatch
+    ? {
+        hiddenFromConversation: true,
+        sourceDetail: 'background_task_execution',
+      }
+    : {};
+};
 
 /**
  * Unified tool for chat management
@@ -301,8 +316,16 @@ export class ChatTool extends ChatInvocationTool {
       // Direct actions
       case 'send_message':
         return this.sendMessage(normalizedArgs as SendMessageInput, context);
-      case 'queue_message':
-        return this.queueMessage(normalizedArgs as QueueMessageInput, context);
+      case 'queue_message': {
+        const queueArgs = normalizedArgs as QueueMessageInput & { client_message_id?: string };
+        const clientMessageId = queueArgs.client_message_id?.trim();
+        const sessionId = this.resolveSessionId(queueArgs.session_id, context);
+        const idempotencyKey =
+          clientMessageId && sessionId ? `${sessionId}:${clientMessageId}` : null;
+        return runIdempotentQueuedChatMessage(idempotencyKey, () =>
+          this.queueMessage(queueArgs, context)
+        );
+      }
       case 'view':
         return this.viewChat(normalizedArgs as ViewInput, context);
       case 'set_agent_mode':
@@ -1000,6 +1023,7 @@ export class ChatTool extends ChatInvocationTool {
         metadata: {
           provider: providerForSession,
           source: this.id,
+          ...getTaskDispatchVisibilityMetadata(context),
           attachments: attachmentMetadata,
           imageAttachment: imageAttachment
             ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
@@ -1337,6 +1361,7 @@ export class ChatTool extends ChatInvocationTool {
         metadata: {
           provider,
           source: this.id,
+          ...getTaskDispatchVisibilityMetadata(context),
           attachments: attachmentMetadata,
           imageAttachment: imageAttachment
             ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
@@ -1440,9 +1465,9 @@ export class ChatTool extends ChatInvocationTool {
         sessionId,
         sessionPath,
         prompt,
-          provider,
-          model,
-          agentConfig,
+        provider,
+        model,
+        agentConfig,
         context,
         imageAttachment,
         reasoningEffort,
@@ -1893,61 +1918,15 @@ export class ChatTool extends ChatInvocationTool {
     let settleTimeoutId: NodeJS.Timeout | null = null;
     let timelinePollIntervalId: NodeJS.Timeout | null = null;
     let deferredStopMessage: string | undefined;
-    let unresolvedTodoAutoResumeAttempted = false;
 
     const buildUnresolvedTodosResumeHint = () =>
       [
         `The child session ${options.sessionId} stopped before a final response because unresolved todos still block finalization.`,
-        'Queue a follow-up on the existing session instead of starting a new one:',
-        `p1_chat queue_message with session_id: "${options.sessionId}", resume_inactive_session: true, and message: "Continue this existing session and finish the unresolved todos before finalizing."`,
+        'The provider lifecycle owns same-session recovery; do not start a replacement session.',
         unresolvedTodosMessage ? `\n${unresolvedTodosMessage}` : '',
       ]
         .filter(Boolean)
         .join('\n');
-
-    const tryAutoResumeUnresolvedTodos = async (): Promise<boolean> => {
-      if (!unresolvedTodosPreventedFinalization || unresolvedTodoAutoResumeAttempted) {
-        return false;
-      }
-      if (this.hasActiveProviderInvocation(options.sessionId)) {
-        return false;
-      }
-      if (wasSessionUserCancelled(options.sessionId)) {
-        return false;
-      }
-
-      unresolvedTodoAutoResumeAttempted = true;
-      const sessionConfig = options.sessionPath ? readSessionConfig(options.sessionPath) : null;
-      const sessionProvider = normalizeProviderInput(
-        sessionConfig?.providerSettings?.chatProvider
-      ) as Provider | null;
-      const sessionModel =
-        typeof sessionConfig?.providerSettings?.chatModel === 'string'
-          ? sessionConfig.providerSettings.chatModel
-          : null;
-      const resumed = await invokeSession({
-        agentId: options.agentId,
-        sessionId: options.sessionId,
-        query: 'Continue this existing session and finish the unresolved todos before finalizing.',
-        provider: sessionProvider ?? undefined,
-        model: sessionModel,
-        suppressUserMessageLog: true,
-        recordUserMessage: false,
-        isRecoverySession: true,
-      }).catch(error => {
-        console.warn(
-          `[ChatTool] Failed to auto-resume unresolved-todo session ${options.sessionId}:`,
-          error
-        );
-        return false;
-      });
-      if (resumed) {
-        console.log(
-          `[ChatTool] Auto-resumed unresolved-todo session ${options.sessionId} while awaiting final response`
-        );
-      }
-      return resumed;
-    };
 
     const canResolveVisibleAssistantMessage = async () => {
       if (wasSessionClarificationRequested(options.sessionId)) {
@@ -2219,10 +2198,6 @@ export class ChatTool extends ChatInvocationTool {
         if (!(await canResolveVisibleAssistantMessage())) {
           lastAssistantMessage = undefined;
           deferredStopMessage = undefined;
-          if (await tryAutoResumeUnresolvedTodos()) {
-            armTimeout();
-            return;
-          }
         }
         timedOut = true;
         resolveFinal?.();
@@ -2665,7 +2640,10 @@ export class ChatTool extends ChatInvocationTool {
       try {
         existing = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
       } catch (error) {
-        console.warn('[ChatTool] Failed to parse session config while persisting requester:', error);
+        console.warn(
+          '[ChatTool] Failed to parse session config while persisting requester:',
+          error
+        );
       }
     }
     const metadataRemoteAuth =
@@ -2744,7 +2722,10 @@ export class ChatTool extends ChatInvocationTool {
       try {
         existing = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
       } catch (error) {
-        console.warn('[ChatTool] Failed to parse session config while persisting workspace:', error);
+        console.warn(
+          '[ChatTool] Failed to parse session config while persisting workspace:',
+          error
+        );
       }
     }
 
@@ -2805,9 +2786,10 @@ export class ChatTool extends ChatInvocationTool {
         ? params.context.metadata.taskId.trim()
         : null;
     let parentTaskId: string | null = null;
-    let workspaceId = typeof params.workspaceId === 'string' && params.workspaceId.trim()
-      ? params.workspaceId.trim()
-      : null;
+    let workspaceId =
+      typeof params.workspaceId === 'string' && params.workspaceId.trim()
+        ? params.workspaceId.trim()
+        : null;
     let requestedByEmail = this.readSessionRequestedByEmail(params.sessionPath);
 
     if (parentSessionId && parentSessionId !== 'hidden' && parentSessionId !== params.sessionId) {
@@ -3548,10 +3530,7 @@ export class ChatTool extends ChatInvocationTool {
     return sections.join('\n\n');
   }
 
-  private buildNativeFollowUpPrompt(
-    message: string,
-    attachments: ProcessedAttachment[]
-  ): string {
+  private buildNativeFollowUpPrompt(message: string, attachments: ProcessedAttachment[]): string {
     return [message.trim(), ...this.buildAttachmentSection(attachments)].join('\n\n');
   }
 

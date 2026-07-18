@@ -56,10 +56,18 @@ const EMAIL_TRIGGER_RUNTIME_DATABASE = 'task-email-runtime';
 const EMAIL_TRIGGER_RUNTIME_KEY_PREFIX = 'email:';
 const EMAIL_MESSAGE_CONSUMPTION_KEY_PREFIX = 'consumed:';
 const MAX_PROCESSED_EMAIL_MESSAGE_IDS = 200;
-const TASK_LIST_CACHE_TTL_MS = 10_000;
+// Writes invalidate the cache immediately. A longer TTL prevents the scheduler's
+// ten-second poll from rebuilding the complete task catalog on every tick while
+// preserving immediate task-page updates after mutations.
+const TASK_LIST_CACHE_TTL_MS = 60_000;
 const TASK_LIST_CACHE_STALE_MS = 60_000;
 const TASK_LIST_CACHE_REFRESH_TIMEOUT_MS = 15_000;
 const TASK_FAST_RUN_STATE_CONCURRENCY = 8;
+const TASK_RUN_STORAGE_VERSION = 2;
+const TASK_RUN_MAX_LOG_ENTRIES = 100;
+const TASK_RUN_MAX_TEXT_BYTES = 8 * 1024;
+const TASK_RUN_MAX_CONTENT_BLOCKS = 20;
+const TASK_RUN_MAX_METADATA_KEYS = 64;
 
 function appendTaskServiceDebugLog(event: string, details: Record<string, unknown> = {}): void {
   // This diagnostic runs on hot listTasks paths and uses synchronous file I/O.
@@ -110,6 +118,12 @@ type ListTasksOptions = {
   defaultWorkspaceId?: string;
   includeLatestRuns?: boolean;
   includeFastRunState?: boolean;
+  /**
+   * Attach chat-session titles, timeline previews, and todo summaries.
+   * Scheduler polling does not render these fields and must leave this disabled
+   * to avoid opening hundreds of session files on every tick.
+   */
+  includeSessionMetadata?: boolean;
 };
 
 type CachedTaskList = {
@@ -326,9 +340,7 @@ const getTaskAwareLatestRun = (task: Task, run: TaskRunDetail): TaskRunDetail =>
   const taskRecord = task as Record<string, unknown>;
   const resolution = toTrimmedString(taskRecord.resolution)?.toLowerCase();
   const status: TaskRunDetail['status'] =
-    resolution && resolution !== 'completed' && resolution !== 'merged'
-      ? 'cancelled'
-      : 'succeeded';
+    resolution && resolution !== 'completed' && resolution !== 'merged' ? 'cancelled' : 'succeeded';
   const finishedAt =
     run.finishedAt ??
     toTrimmedString(taskRecord.lastRunAt) ??
@@ -448,6 +460,126 @@ function toTrimmedString(value: unknown): string | null {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function truncateTaskRunText(value: string, maxBytes = TASK_RUN_MAX_TEXT_BYTES): string {
+  if (Buffer.byteLength(value, 'utf8') <= maxBytes) return value;
+  let end = Math.min(value.length, maxBytes);
+  while (end > 0 && Buffer.byteLength(value.slice(0, end), 'utf8') > maxBytes) end -= 256;
+  return `${value.slice(0, Math.max(0, end))}\n…[truncated]`;
+}
+
+function compactTaskRunMetadata(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'number') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    if (/^data:/i.test(value)) return '[embedded data omitted]';
+    return truncateTaskRunText(value, 4 * 1024);
+  }
+  if (depth >= 3) return '[nested data omitted]';
+  if (Array.isArray(value)) {
+    return value.slice(0, 20).map(item => compactTaskRunMetadata(item, depth + 1));
+  }
+  const record = asRecord(value);
+  if (!record) return String(value);
+  const compacted: Record<string, unknown> = {};
+  for (const [key, entryValue] of Object.entries(record).slice(0, TASK_RUN_MAX_METADATA_KEYS)) {
+    if (/(authorization|cookie|password|private.?key|secret|token)$/i.test(key)) continue;
+    compacted[key] = compactTaskRunMetadata(entryValue, depth + 1);
+  }
+  return compacted;
+}
+
+function compactTaskToolResult(value: unknown): unknown {
+  const result = asRecord(value);
+  if (!result) return compactTaskRunMetadata(value);
+  const compacted: Record<string, unknown> = {};
+  for (const key of ['success', 'status', 'isError', 'error']) {
+    if (result[key] !== undefined) compacted[key] = compactTaskRunMetadata(result[key]);
+  }
+  if (result._meta !== undefined) compacted._meta = compactTaskRunMetadata(result._meta);
+  if (Array.isArray(result.content)) {
+    compacted.content = result.content.slice(0, TASK_RUN_MAX_CONTENT_BLOCKS).map(block => {
+      const record = asRecord(block);
+      if (!record) return compactTaskRunMetadata(block);
+      const compactBlock: Record<string, unknown> = {};
+      if (typeof record.type === 'string') compactBlock.type = record.type;
+      if (typeof record.text === 'string') compactBlock.text = truncateTaskRunText(record.text);
+      if (typeof record.image_url === 'string' && !/^data:/i.test(record.image_url)) {
+        compactBlock.image_url = truncateTaskRunText(record.image_url, 2 * 1024);
+      }
+      return compactBlock;
+    });
+  }
+  return compacted;
+}
+
+function compactTaskRunActionSnapshot(value: unknown): unknown {
+  const snapshot = asRecord(value);
+  const context = asRecord(snapshot?.workflowContext);
+  if (!context) return compactTaskRunMetadata(value);
+  const compactNodes: Record<string, unknown> = {};
+  const nodes = asRecord(context.nodes);
+  for (const [nodeId, nodeValue] of Object.entries(nodes ?? {}).slice(-8)) {
+    const node = asRecord(nodeValue);
+    if (!node) continue;
+    compactNodes[nodeId] = {
+      id: node.id,
+      type: node.type,
+      startedAt: node.startedAt,
+      finishedAt: node.finishedAt,
+      status: node.status,
+      ...(typeof node.error === 'string' ? { error: truncateTaskRunText(node.error) } : {}),
+      ...(node.metadata !== undefined ? { metadata: compactTaskRunMetadata(node.metadata) } : {}),
+      ...(node.result !== undefined ? { result: compactTaskToolResult(node.result) } : {}),
+    };
+  }
+  return {
+    workflowContext: {
+      taskId: context.taskId,
+      taskName:
+        typeof context.taskName === 'string' ? truncateTaskRunText(context.taskName, 1024) : undefined,
+      runId: context.runId,
+      sessionId: context.sessionId,
+      triggeredAt: context.triggeredAt,
+      triggerSource: context.triggerSource,
+      trigger: compactTaskRunMetadata(context.trigger),
+      nodes: compactNodes,
+      // Results duplicate node.result and logs duplicate the top-level run logs. Neither belongs in
+      // the persisted workflow snapshot.
+      results: {},
+      logs: [],
+    },
+  };
+}
+
+function compactTaskRunLogs(value: unknown): unknown[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(-TASK_RUN_MAX_LOG_ENTRIES).map(logValue => {
+    const log = asRecord(logValue);
+    if (!log) return { message: truncateTaskRunText(String(logValue)) };
+    return {
+      timestamp: log.timestamp,
+      level: log.level,
+      message:
+        typeof log.message === 'string' ? truncateTaskRunText(log.message) : String(log.message ?? ''),
+      ...(log.metadata !== undefined ? { metadata: compactTaskRunMetadata(log.metadata) } : {}),
+    };
+  });
+}
+
+function compactTaskRunForPersistence(run: TaskRunDetail): TaskRunDetail {
+  return {
+    ...run,
+    actionSnapshot: compactTaskRunActionSnapshot(run.actionSnapshot) as TaskRunDetail['actionSnapshot'],
+    logs: compactTaskRunLogs(run.logs) as TaskRunDetail['logs'],
+    storageVersion: TASK_RUN_STORAGE_VERSION,
+  } as TaskRunDetail;
+}
+
+function taskRunNeedsStorageCompaction(run: TaskRunDetail): boolean {
+  return (run as Record<string, unknown>).storageVersion !== TASK_RUN_STORAGE_VERSION;
 }
 
 const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
@@ -848,6 +980,7 @@ export class TaskService {
       defaultWorkspaceId: toTrimmedString(options?.defaultWorkspaceId) ?? null,
       includeLatestRuns: options?.includeLatestRuns !== false,
       includeFastRunState: options?.includeFastRunState === true,
+      includeSessionMetadata: options?.includeSessionMetadata !== false,
     });
   }
 
@@ -1031,14 +1164,8 @@ export class TaskService {
 
   private async listLocalTasks(): Promise<Task[]> {
     await this.migrateLegacyBareTaskKeys();
-    const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
-    const tasks = await Promise.all(
-      keys.map(async key => {
-        const task = await this.storageManager.get<Task>(TASK_DATABASE, key);
-        return task ? normalizeTask(task) : null;
-      })
-    );
-    return tasks.filter((task): task is Task => task !== null);
+    const entries = await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX);
+    return entries.map(([, task]) => normalizeTask(task));
   }
 
   private async withTaskCounterLock<T>(
@@ -1094,7 +1221,9 @@ export class TaskService {
     }
   }
 
-  private async resolveWorkspaceTicketPrefix(workspaceId: string | undefined): Promise<string> {
+  private async resolveConfiguredWorkspaceTicketPrefix(
+    workspaceId: string | undefined
+  ): Promise<string | null> {
     const workspaceKey = normalizeWorkspaceCounterKey(workspaceId);
     if (workspaceKey !== 'default') {
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);
@@ -1108,6 +1237,13 @@ export class TaskService {
         return configuredPrefix;
       }
     }
+
+    return null;
+  }
+
+  private async resolveWorkspaceTicketPrefix(workspaceId: string | undefined): Promise<string> {
+    const configuredPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId);
+    if (configuredPrefix) return configuredPrefix;
 
     return deriveWorkspaceTicketPrefix(workspaceId);
   }
@@ -1161,9 +1297,13 @@ export class TaskService {
 
     if (existingTicketId && resolvedExistingTicketNumber) {
       if (workspaceId) {
-        const expectedPrefix = await this.resolveWorkspaceTicketPrefix(workspaceId);
+        const expectedPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(workspaceId);
         const existingPrefix = getTaskTicketPrefix(existingTicketId);
-        if (existingPrefix !== expectedPrefix) {
+        // A derived workspace-id prefix is only a creation fallback. Managed workspace
+        // metadata can be briefly unavailable during generation startup; reissuing a
+        // valid ticket from AGLE-* to 5C38-* in that window causes endless ticket churn
+        // and breaks existing task links. Repair prefixes only from an explicit source.
+        if (expectedPrefix && existingPrefix !== expectedPrefix) {
           const ticketNumber = await this.getNextTicketNumber(workspaceId);
           const previousTicketIds = Array.isArray(record.previousTicketIds)
             ? record.previousTicketIds.filter(
@@ -1667,7 +1807,16 @@ export class TaskService {
     const localTasks = await this.listLocalTasks();
     return (
       localTasks.find(task => {
-        if (getTaskTicketId(task) !== normalizedTicketId) {
+        const record = task as Record<string, unknown>;
+        const previousTicketIds = Array.isArray(record.previousTicketIds)
+          ? record.previousTicketIds
+              .filter((value): value is string => typeof value === 'string')
+              .map(value => value.trim())
+          : [];
+        if (
+          getTaskTicketId(task) !== normalizedTicketId &&
+          !previousTicketIds.includes(normalizedTicketId)
+        ) {
           return false;
         }
         return !normalizedWorkspaceId || getTaskWorkspaceId(task) === normalizedWorkspaceId;
@@ -2101,7 +2250,11 @@ export class TaskService {
     await this.migrateLegacyBareTaskKeys();
     appendTaskServiceDebugLog('list_tasks.phase.end', { phase: 'migrate_legacy_bare_keys' });
     appendTaskServiceDebugLog('list_tasks.phase.start', { phase: 'list_local_task_keys' });
-    const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
+    const localTaskEntries = await this.storageManager.entries<Task>(
+      TASK_DATABASE,
+      TASK_KEY_PREFIX
+    );
+    const keys = localTaskEntries.map(([key]) => key);
     const listedKeysAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     appendTaskServiceDebugLog('list_tasks.phase.end', {
       phase: 'list_local_task_keys',
@@ -2114,11 +2267,7 @@ export class TaskService {
       keyCount: keys.length,
     });
     const localTaskReads = await Promise.all(
-      keys.map(async key => {
-        const task = await this.storageManager.get<Task>(TASK_DATABASE, key);
-        if (!task) {
-          return { task: null, expiredTaskId: null as string | null };
-        }
+      localTaskEntries.map(async ([key, task]) => {
         const normalizedTask = normalizeTask(task);
         if (normalizedTask !== task) {
           await this.storageManager.put(TASK_DATABASE, key, normalizedTask);
@@ -2127,6 +2276,7 @@ export class TaskService {
           return { task: null, expiredTaskId: normalizedTask.id };
         }
         const enrichedTask =
+          options?.includeSessionMetadata !== false &&
           getTaskChatSessionId(normalizedTask) &&
           asRecord(normalizedTask)?.source === 'chat-session'
             ? await this.enrichChatSessionTaskFromSessionConfig(normalizedTask)
@@ -2251,7 +2401,9 @@ export class TaskService {
       ? await Promise.all(deduped.map(task => this.attachLatestRun(task)))
       : includeFastRunState
         ? await this.attachFastRunStates(deduped)
-        : deduped.map(task => this.attachSessionTodoSummary(task));
+        : options?.includeSessionMetadata === false
+          ? deduped
+          : deduped.map(task => this.attachSessionTodoSummary(task));
     const enrichedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     appendTaskServiceDebugLog('list_tasks.phase.end', {
@@ -2741,9 +2893,9 @@ export class TaskService {
         updateRecord.resolution === undefined
           ? undefined
           : toOptionalTaskResolution(updateRecord.resolution);
-      const nextStatus = (requestedResolution
-        ? 'completed'
-        : (updates.status ?? runtime.status ?? existing.status)) as TaskStatus;
+      const nextStatus = (
+        requestedResolution ? 'completed' : (updates.status ?? runtime.status ?? existing.status)
+      ) as TaskStatus;
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
         status: nextStatus,
@@ -2760,10 +2912,7 @@ export class TaskService {
           : {}),
         updatedAt: now,
       };
-      if (
-        nextStatus !== 'completed' &&
-        updateRecord.resolution === undefined
-      ) {
+      if (nextStatus !== 'completed' && updateRecord.resolution === undefined) {
         delete nextRuntime.resolution;
         delete nextRuntime.resolutionNote;
       }
@@ -2833,9 +2982,9 @@ export class TaskService {
       updateRecord.resolution === undefined
         ? undefined
         : toOptionalTaskResolution(updateRecord.resolution);
-    const resolvedStatus = (requestedResolution
-      ? 'completed'
-      : (updates.status ?? existing.status)) as TaskStatus;
+    const resolvedStatus = (
+      requestedResolution ? 'completed' : (updates.status ?? existing.status)
+    ) as TaskStatus;
     const clearsResolutionForReopen = resolvedStatus !== 'completed';
     const resolution = clearsResolutionForReopen
       ? undefined
@@ -3025,26 +3174,18 @@ export class TaskService {
    * needlessly reloads managed resources and the task database for every task.
    */
   private async listTaskRunsForCanonicalTaskId(canonicalTaskId: string): Promise<TaskRun[]> {
-    // FileStorageManager persists each task's run database as this exact JSON file. Reading the
-    // bounded file directly avoids queueing list/get operations for every visible task. Those
-    // queued reads outlive caller timeouts and can starve unrelated task storage operations.
-    const runFilePath = this.getTaskRunFilePath(canonicalTaskId);
-    if (runFilePath) {
-      return fs.existsSync(runFilePath)
-        ? this.sortRuns(this.readLegacyTaskRunArray(canonicalTaskId))
-        : [];
-    }
-
     const runsDb = this.getRunsDatabase(canonicalTaskId);
-    const keys = await this.storageManager.list(runsDb, RUN_KEY_PREFIX);
+    const entries = await this.storageManager.entries<TaskRunDetail>(runsDb, RUN_KEY_PREFIX);
     const runs: TaskRun[] = [];
-
-    for (const key of keys) {
-      const run = await this.storageManager.get<TaskRun>(runsDb, key);
-      if (run) {
-        runs.push(run);
+    const compactionWrites: Promise<void>[] = [];
+    for (const [key, storedRun] of entries) {
+      const run = compactTaskRunForPersistence(storedRun);
+      runs.push(run);
+      if (taskRunNeedsStorageCompaction(storedRun)) {
+        compactionWrites.push(this.storageManager.put(runsDb, key, run));
       }
     }
+    if (compactionWrites.length > 0) await Promise.all(compactionWrites);
 
     if (runs.length === 0) {
       runs.push(...this.readLegacyTaskRunArray(canonicalTaskId));
@@ -3068,13 +3209,15 @@ export class TaskService {
       if (!Array.isArray(candidates)) {
         return [];
       }
-      return candidates.filter((run): run is TaskRun => {
-        if (!run || typeof run !== 'object') {
-          return false;
-        }
-        const record = run as Record<string, unknown>;
-        return typeof record.id === 'string' && typeof record.status === 'string';
-      });
+      return candidates
+        .filter((run): run is TaskRunDetail => {
+          if (!run || typeof run !== 'object') {
+            return false;
+          }
+          const record = run as Record<string, unknown>;
+          return typeof record.id === 'string' && typeof record.status === 'string';
+        })
+        .map(compactTaskRunForPersistence);
     } catch {
       return [];
     }
@@ -3088,8 +3231,12 @@ export class TaskService {
   async getTaskRun(taskId: string, runId: string): Promise<TaskRunDetail | null> {
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const runsDb = this.getRunsDatabase(canonicalTaskId);
-    const run = await this.storageManager.get<TaskRunDetail>(runsDb, this.getRunKey(runId));
-    return run ?? null;
+    const key = this.getRunKey(runId);
+    const storedRun = await this.storageManager.get<TaskRunDetail>(runsDb, key);
+    if (!storedRun) return null;
+    const run = compactTaskRunForPersistence(storedRun);
+    if (taskRunNeedsStorageCompaction(storedRun)) await this.storageManager.put(runsDb, key, run);
+    return run;
   }
 
   async recordTaskRun(
@@ -3123,7 +3270,7 @@ export class TaskService {
     const canonicalTaskChatSessionId =
       toTrimmedString((task as Record<string, unknown>).chatSessionId) ?? resolvedChatSessionId;
 
-    const run = {
+    const run = compactTaskRunForPersistence({
       id: runId,
       taskId: ensureTaskId(canonicalTaskId),
       startedAt: partialRun.startedAt ?? now,
@@ -3135,7 +3282,7 @@ export class TaskService {
       actionSnapshot: partialRun.actionSnapshot,
       logs: partialRun.logs ?? [],
       ...(resolvedChatSessionId ? { chatSessionId: resolvedChatSessionId } : {}),
-    } as TaskRunDetail;
+    } as TaskRunDetail);
 
     await this.storageManager.put(runsDb, this.getRunKey(runId), run);
 

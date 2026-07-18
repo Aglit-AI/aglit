@@ -20,6 +20,9 @@ $defs:
       message:
         type: string
         description: Message to queue.
+      client_message_id:
+        type: string
+        description: Stable client-generated identifier used to deduplicate delivery retries.
   P1ChatQueueMessageOutput:
     type: object
     additionalProperties: false

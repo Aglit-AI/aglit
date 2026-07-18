@@ -123,6 +123,30 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => undefined;
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 const DEBUG_CUSTOM_TOOL_PREVIEW = process.env.AGLIT_DEBUG_CUSTOM_TOOL_PREVIEW === '1';
+const TOOL_PERFORMANCE_LOG_MAX_BYTES = 8 * 1024 * 1024;
+let toolPerformanceLogWrite: Promise<void> = Promise.resolve();
+
+const appendToolPerformanceLog = (line: string): void => {
+  toolPerformanceLogWrite = toolPerformanceLogWrite
+    .catch(() => undefined)
+    .then(async () => {
+      const logDirectory = path.join(PathManager.getUserDataPath(), 'logs');
+      const logPath = path.join(logDirectory, 'perf.log');
+      const rotatedPath = `${logPath}.1`;
+      await fs.promises.mkdir(logDirectory, { recursive: true });
+      const size = await fs.promises
+        .stat(logPath)
+        .then(stat => stat.size)
+        .catch(() => 0);
+      if (size >= TOOL_PERFORMANCE_LOG_MAX_BYTES) {
+        await fs.promises.rm(rotatedPath, { force: true }).catch(() => undefined);
+        await fs.promises.rename(logPath, rotatedPath).catch(() => undefined);
+      }
+      await fs.promises.appendFile(logPath, line, 'utf8');
+    })
+    .catch(() => undefined);
+};
+
 const customToolPreviewDebugLog = (...args: unknown[]): void => {
   if (!DEBUG_CUSTOM_TOOL_PREVIEW) {
     return;
@@ -1239,6 +1263,10 @@ export class AgentManagementService {
   private sseResponseRegistry: Map<string, Response> = new Map();
   private toolExecutionFileMap: Map<string, string> = new Map();
   private activeToolExecutions: Map<string, Map<string, AbortController>> = new Map();
+  private activeToolExecutionMetadata = new Map<
+    string,
+    { sessionId: string; toolName: string | null; action: string | null; startedAt: number }
+  >();
   private agentsReloadInFlight: Promise<void> | null = null;
   private rootAgentSyncInFlight: Promise<void> | null = null;
   private systemAgentsSyncInFlight: Promise<void> | null = null;
@@ -5672,9 +5700,7 @@ export class AgentManagementService {
       const preExecMs = toolStartTimeMs - executeStart;
       // Log ALL tool timings to file for debugging (async to not block)
       const perfLog = `[${new Date().toISOString()}] ${toolName}: preExec=${preExecMs}ms\n`;
-      fs.promises
-        .appendFile(path.join(PathManager.getUserDataPath(), 'logs/perf.log'), perfLog)
-        .catch(() => {});
+      appendToolPerformanceLog(perfLog);
       const toolExecutionId = toolExecutionIdForNonStreaming;
       const toolStartIso = new Date(toolStartTimeMs).toISOString();
       const hideToolExecutionFromConversation = this.shouldHideToolExecutionFromConversation(
@@ -6137,7 +6163,9 @@ export class AgentManagementService {
 
       const cancellationController = this.registerActiveToolExecution(
         requestSessionId,
-        toolExecutionId
+        toolExecutionId,
+        toolName,
+        args
       );
       const abortSignal = cancellationController?.signal;
       let abortListener: (() => void) | null = null;
@@ -6281,12 +6309,9 @@ export class AgentManagementService {
           racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
         const execMs = Date.now() - toolStartTimeMs;
         // Log tool execution time to file (async to not block)
-        fs.promises
-          .appendFile(
-            path.join(PathManager.getUserDataPath(), 'logs/perf.log'),
-            `[${new Date().toISOString()}] ${toolName}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
-          )
-          .catch(() => {});
+        appendToolPerformanceLog(
+          `[${new Date().toISOString()}] ${toolName}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
+        );
         return executionResult;
       })().finally(() => {
         if (timeoutHandle) {
@@ -7072,7 +7097,9 @@ export class AgentManagementService {
 
   private registerActiveToolExecution(
     sessionId: string | undefined,
-    toolExecutionId: string | null
+    toolExecutionId: string | null,
+    toolName?: string,
+    toolArgs?: Record<string, any> | null
   ): AbortController | null {
     if (!sessionId || !toolExecutionId) {
       return null;
@@ -7087,6 +7114,15 @@ export class AgentManagementService {
     }
     const controller = new AbortController();
     sessionMap.set(toolExecutionId, controller);
+    this.activeToolExecutionMetadata.set(toolExecutionId, {
+      sessionId,
+      toolName: typeof toolName === 'string' && toolName.trim() ? toolName.trim() : null,
+      action:
+        typeof toolArgs?.action === 'string' && toolArgs.action.trim()
+          ? toolArgs.action.trim()
+          : null,
+      startedAt: Date.now(),
+    });
     return controller;
   }
 
@@ -7099,12 +7135,40 @@ export class AgentManagementService {
     }
     const sessionMap = this.activeToolExecutions.get(sessionId);
     if (!sessionMap) {
+      this.activeToolExecutionMetadata.delete(toolExecutionId);
       return;
     }
     sessionMap.delete(toolExecutionId);
+    this.activeToolExecutionMetadata.delete(toolExecutionId);
     if (sessionMap.size === 0) {
       this.activeToolExecutions.delete(sessionId);
     }
+  }
+
+  /**
+   * Deployment drain accounting must include tools between provider turns. A generation is not
+   * idle merely because its provider registry is temporarily empty while an approved tool is
+   * still executing.
+   */
+  public getActiveToolExecutionCount(): number {
+    let count = 0;
+    for (const sessionMap of this.activeToolExecutions.values()) {
+      count += sessionMap.size;
+    }
+    return count;
+  }
+
+  /** Loopback-only deployment diagnostics; never include tool arguments or credentials. */
+  public getActiveToolExecutionSummaries(): Array<{
+    toolExecutionId: string;
+    sessionId: string;
+    toolName: string | null;
+    action: string | null;
+    startedAt: number;
+  }> {
+    return Array.from(this.activeToolExecutionMetadata.entries()).map(
+      ([toolExecutionId, metadata]) => ({ toolExecutionId, ...metadata })
+    );
   }
 
   /**
@@ -7224,6 +7288,7 @@ export class AgentManagementService {
       try {
         controller.abort(new ToolExecutionCancelledError(reason));
         sessionMap.delete(toolExecutionId);
+        this.activeToolExecutionMetadata.delete(toolExecutionId);
         cancelled += 1;
       } catch (error) {
         console.warn('⚠️ [AgentManagementService] Failed to abort tool execution:', error);
@@ -9815,6 +9880,7 @@ export class AgentManagementService {
           agentName,
           finalMessage,
           imageUrl,
+          followUpSuggestions,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           taskName: taskContext.taskName,
           taskTicketId: taskContext.taskTicketId,
@@ -9924,10 +9990,13 @@ export class AgentManagementService {
         notificationAgentId === agentId
           ? null
           : await this.getAgent(notificationAgentId).catch(() => null);
+      const mayUseSessionOwnerName =
+        !taskContext.assignedAgentId && sessionOwner.agentId === notificationAgentId;
       const notificationAgentName =
-        (sessionOwner.agentId === notificationAgentId ? sessionOwner.agentName : undefined) ||
+        (notificationAgentId === agentId ? agentName : undefined) ||
         notificationAgent?.name ||
-        (notificationAgentId === agentId ? agentName : notificationAgentId);
+        (mayUseSessionOwnerName ? sessionOwner.agentName : undefined) ||
+        notificationAgentId;
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
         notificationAgentId,
@@ -9968,6 +10037,7 @@ export class AgentManagementService {
       ticketId?: string;
       workspaceId?: string;
       sessionId?: string;
+      toolReason?: string;
       accessToken?: string;
     }
   ): Promise<void> {
@@ -10003,6 +10073,7 @@ export class AgentManagementService {
           deviceId: sessionScope.deviceId,
           workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
           sessionId: options?.sessionId,
+          toolReason: options?.toolReason,
         }
       );
 
@@ -10383,7 +10454,12 @@ export class AgentManagementService {
 
       this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
 
-      const cancellationController = this.registerActiveToolExecution(sessionId, toolExecutionId);
+      const cancellationController = this.registerActiveToolExecution(
+        sessionId,
+        toolExecutionId,
+        resolvedToolId,
+        toolArgs
+      );
       const abortSignal = cancellationController?.signal;
       let abortListener: (() => void) | null = null;
       const cancellationPromise =
@@ -10864,7 +10940,12 @@ export class AgentManagementService {
 
       this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
 
-      const cancellationController = this.registerActiveToolExecution(sessionId, toolExecutionId);
+      const cancellationController = this.registerActiveToolExecution(
+        sessionId,
+        toolExecutionId,
+        toolName,
+        toolArgs
+      );
       const abortSignal = cancellationController?.signal;
 
       let tool: ProviderTool | null | undefined;

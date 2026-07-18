@@ -2304,13 +2304,8 @@ describe('ChatTool', () => {
       jest.useRealTimers();
     });
 
-    it('auto-resumes an idle delegated session once when unresolved todos block finalization', async () => {
+    it('reports unresolved todos without launching a second recovery owner', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
-      const { readSessionConfig } = await import('../../../../chat/chat-history-service');
-      (invokeSession as jest.Mock).mockResolvedValue(true);
-      (readSessionConfig as jest.Mock).mockReturnValue({
-        providerSettings: { chatProvider: 'aglit', chatModel: 'gpt-5.6' },
-      });
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
@@ -2342,24 +2337,11 @@ describe('ChatTool', () => {
       });
 
       await jest.advanceTimersByTimeAsync(10);
-      expect(invokeSession).toHaveBeenCalledWith(
-        expect.objectContaining({
-          agentId: 'aglit-agle-agent',
-          sessionId: 'delegated-session-123',
-          query: 'Continue this existing session and finish the unresolved todos before finalizing.',
-          provider: 'aglit',
-          model: 'gpt-5.6',
-          isRecoverySession: true,
-        })
-      );
-
-      await jest.advanceTimersByTimeAsync(10);
       const result = await resultPromise;
       expect(result.timedOut).toBe(true);
       expect(result.unresolvedTodosPreventedFinalization).toBe(true);
-      expect(result.unresolvedTodosResumeHint).toContain('Queue a follow-up');
-      expect(invokeSession).toHaveBeenCalledTimes(1);
-      (readSessionConfig as jest.Mock).mockReturnValue(null);
+      expect(result.unresolvedTodosResumeHint).toContain('provider lifecycle owns');
+      expect(invokeSession).not.toHaveBeenCalled();
 
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
       readFileSyncMock.mockImplementation(previousReadFileSyncImpl ?? (() => '[]'));

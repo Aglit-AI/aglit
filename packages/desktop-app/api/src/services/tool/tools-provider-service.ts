@@ -21,10 +21,15 @@ import type { AgentManagementService } from '../agent/agent-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 import { ToolMetricsService } from './tool-metrics-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
+import { SessionTodoService } from '../chat/session-todo-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { SemanticMatchingService } from './semantic-matching-service';
 import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
-import { appendTodoProgressHint } from './todo-progress-hint';
+import {
+  appendTodoProgressHint,
+  shouldRequireTodoStateCheck,
+  TODO_STATE_CHECK_REQUIRED_HINT,
+} from './todo-progress-hint';
 const RECOMMENDED_TOOL_STOPWORDS = new Set([
   'about',
   'after',
@@ -190,6 +195,7 @@ export class ToolsProviderService {
   private dependencyInjectionComplete = false;
   private refreshPromise: Promise<void> | null = null;
   private readonly resourceHintLastEmittedAtBySession = new Map<string, number>();
+  private readonly nonTodoToolCompletionsBySession = new Map<string, number>();
   private readonly RECOMMENDED_CUSTOM_TOOLS_LIMIT = 5;
 
   constructor(
@@ -210,7 +216,9 @@ export class ToolsProviderService {
     @inject(delay(() => ComputerMetricsService))
     private readonly computerMetricsService?: ComputerMetricsService,
     @inject(SemanticMatchingService)
-    private readonly semanticService?: SemanticMatchingService
+    private readonly semanticService?: SemanticMatchingService,
+    @inject(delay(() => SessionTodoService))
+    private readonly sessionTodoService?: SessionTodoService
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
@@ -661,10 +669,39 @@ export class ToolsProviderService {
           };
         }
 
-        const todoProgressHint = appendTodoProgressHint(finalResult._meta?.x_aglit_ai_hint);
+        let requiredTodoStateHint: string | undefined;
+        const todoSessionId = enrichedContext?.sessionId?.toString();
+        const todoAgentId = enrichedContext?.agentId?.toString();
+        if (todoSessionId && todoAgentId && this.sessionTodoService) {
+          if (toolId === 'p1_todo') {
+            this.nonTodoToolCompletionsBySession.set(todoSessionId, 0);
+          } else {
+            const completionCount =
+              (this.nonTodoToolCompletionsBySession.get(todoSessionId) ?? 0) + 1;
+            this.nonTodoToolCompletionsBySession.set(todoSessionId, completionCount);
+            const summary =
+              completionCount >= 4
+                ? await this.sessionTodoService.getSummary(todoAgentId, todoSessionId)
+                : null;
+            if (shouldRequireTodoStateCheck(completionCount, summary)) {
+              requiredTodoStateHint = TODO_STATE_CHECK_REQUIRED_HINT;
+              this.nonTodoToolCompletionsBySession.set(todoSessionId, 0);
+            }
+          }
+        }
+        const todoProgressHint = [
+          appendTodoProgressHint(finalResult._meta?.x_aglit_ai_hint),
+          requiredTodoStateHint,
+        ]
+          .filter((hint): hint is string => Boolean(hint))
+          .join('\n\n');
         if (todoProgressHint !== finalResult._meta?.x_aglit_ai_hint) {
+          const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
           finalResult = {
             ...finalResult,
+            content: requiredTodoStateHint
+              ? [...existingContent, { type: 'text', text: requiredTodoStateHint }]
+              : existingContent,
             _meta: {
               ...finalResult._meta,
               x_aglit_ai_hint: todoProgressHint,

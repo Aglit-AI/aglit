@@ -1246,7 +1246,7 @@ describe('TaskEmailRelayService', () => {
     expect(resolved).toBe('session-followup-1');
   });
 
-  it('derives relay targets from the first session timeline message when no cache exists', async () => {
+  it('does not treat email-like timeline text as proof of an inbound email', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
     const sessionDir = path.join(tempRoot, 'agents', 'root-agent', 'sessions', 'session-3');
     fs.mkdirSync(path.join(sessionDir, 'timeline'), { recursive: true });
@@ -1261,27 +1261,8 @@ describe('TaskEmailRelayService', () => {
     );
 
     const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
-    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
-      ok: true,
-      accessToken: 'ya29.test',
-      scopes: ['https://www.googleapis.com/auth/gmail.send'],
-    });
-
-    const fetchMock = jest.fn(async () => ({
-      ok: true,
-      json: async () => ({ id: 'sent-3' }),
-    })) as unknown as typeof fetch;
-    global.fetch = fetchMock;
-
     const result = await service.postSessionMessage('session-3', 'Hello from timeline');
-
-    expect(result.sent).toBe(true);
-    const [, init] = (fetchMock as unknown as jest.Mock).mock.calls[0] as [
-      string,
-      RequestInit | undefined,
-    ];
-    const body = JSON.parse(String(init?.body ?? '{}'));
-    expect(body.threadId).toBe('thread-3');
+    expect(result).toEqual({ sent: false, reason: 'no_target' });
   });
 
   it('blocks stale timeline-derived replies to the backing Gmail mailbox', async () => {
@@ -1315,14 +1296,64 @@ describe('TaskEmailRelayService', () => {
     expect(result).toEqual(
       expect.objectContaining({
         sent: false,
-        reason: 'loop_prevention',
+        reason: 'no_target',
       })
     );
     expect(tokenSpy).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('omits Gmail threadId for relay targets derived from remote session config', async () => {
+  it('does not derive an email target from remote authentication by default', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
+    const sessionDir = path.join(
+      tempRoot,
+      'agents',
+      'root-agent',
+      'sessions',
+      'session-remote-off'
+    );
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'session-config.json'),
+      JSON.stringify({
+        title: 'Ordinary Iris chat',
+        remoteAuth: { authMode: 'email', userEmail: 'allen@aglit.ai' },
+      }),
+      'utf8'
+    );
+
+    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    await expect(
+      service.postSessionMessage('session-remote-off', 'Chat response')
+    ).resolves.toEqual({ sent: false, reason: 'no_target' });
+  });
+
+  it('blocks a legacy persisted notification target unless the session is opted in', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
+    const sessionId = 'session-remote-legacy-off';
+    const sessionDir = path.join(tempRoot, 'agents', 'root-agent', 'sessions', sessionId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'session-config.json'),
+      JSON.stringify({ remoteAuth: { authMode: 'email', userEmail: 'allen@aglit.ai' } }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(sessionDir, 'email-relay-target.json'),
+      JSON.stringify({
+        threadId: `session:${sessionId}`,
+        toEmail: 'allen@aglit.ai',
+        subject: 'Legacy notification',
+        references: [],
+      }),
+      'utf8'
+    );
+
+    const service = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    expect(service.getSessionRelayTarget(sessionId)).toBeNull();
+  });
+
+  it('omits Gmail threadId for opted-in notification targets from remote session config', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
     const sessionDir = path.join(tempRoot, 'agents', 'root-agent', 'sessions', 'session-remote-1');
     fs.mkdirSync(sessionDir, { recursive: true });
@@ -1334,6 +1365,7 @@ describe('TaskEmailRelayService', () => {
           remoteAuth: {
             authMode: 'email',
             userEmail: 'allen@aglit.ai',
+            emailNotificationsEnabled: true,
           },
         },
         null,
@@ -1387,6 +1419,7 @@ describe('TaskEmailRelayService', () => {
           remoteAuth: {
             authMode: 'email',
             userEmail: 'allen@aglit.ai',
+            emailNotificationsEnabled: true,
           },
         },
         null,
