@@ -303,6 +303,11 @@ type SnapshotAnnotation = {
 const LIVE_STREAM_STATE_SEGMENTS = ['live-streams', 'state.json'] as const;
 const LIVE_STREAM_EVENTS_SEGMENTS = ['live-streams', 'events.jsonl'] as const;
 const LIVE_STREAM_EVENT_FALLBACK_MAX_BYTES = 512 * 1024;
+// The state route bootstraps presentation; it is not a history API. Keeping a tiny tail preserves
+// the latest frame plus a little transition context without serializing entire long-running
+// desktop sessions into every chat load.
+const LIVE_STREAM_STATE_RESPONSE_FRAME_LIMIT = 4;
+const LIVE_STREAM_STATE_RESPONSE_ANNOTATION_LIMIT = 20;
 const HOST_FILE_SEGMENT = 'host-file' as const;
 const PHOTO_STREAM_ICON_FALLBACK = (() => {
   const svg = `
@@ -499,6 +504,18 @@ const mergeArrayUnique = (a: unknown, b: unknown): unknown[] => {
   return merged;
 };
 
+const compactSnapshotForStateResponse = (snapshot: LiveStreamSnapshot): LiveStreamSnapshot => ({
+  ...snapshot,
+  ...(Array.isArray(snapshot.frames)
+    ? { frames: snapshot.frames.slice(-LIVE_STREAM_STATE_RESPONSE_FRAME_LIMIT) }
+    : {}),
+  ...(Array.isArray(snapshot.annotations)
+    ? {
+        annotations: snapshot.annotations.slice(-LIVE_STREAM_STATE_RESPONSE_ANNOTATION_LIMIT),
+      }
+    : {}),
+});
+
 const mergeSnapshotEntries = (
   existing: LiveStreamSnapshot,
   incoming: LiveStreamSnapshot
@@ -508,7 +525,7 @@ const mergeSnapshotEntries = (
   const newest = incomingTime > existingTime ? incoming : existing;
   const oldest = incomingTime > existingTime ? existing : incoming;
 
-  return {
+  return compactSnapshotForStateResponse({
     ...oldest,
     ...newest,
     streamId: preferRequiredString(newest.streamId, oldest.streamId),
@@ -532,7 +549,7 @@ const mergeSnapshotEntries = (
     ),
     frames: mergeArrayUnique(existing.frames, incoming.frames),
     annotations: mergeArrayUnique(existing.annotations, incoming.annotations),
-  };
+  });
 };
 
 const normalizeAssetPathForRequest = (
@@ -762,20 +779,28 @@ const filterExistingSnapshotFrames = (
   storageManager: FileStorageManager
 ): LiveStreamSnapshot | null => {
   const frames = Array.isArray(snapshot.frames) ? snapshot.frames : [];
-  const existingFrames = frames.filter(frame => {
+  const existingFrames: unknown[] = [];
+  for (
+    let index = frames.length - 1;
+    index >= 0 && existingFrames.length < LIVE_STREAM_STATE_RESPONSE_FRAME_LIMIT;
+    index -= 1
+  ) {
+    const frame = frames[index];
     if (!frame || typeof frame !== 'object') {
-      return false;
+      continue;
     }
     const record = frame as Record<string, unknown>;
     const framePath = typeof record.path === 'string' ? record.path : '';
-    return framePathExistsForSession(framePath, sessionId, storageManager);
-  });
+    if (framePathExistsForSession(framePath, sessionId, storageManager)) {
+      existingFrames.push(frame);
+    }
+  }
   if (existingFrames.length === 0) {
     return null;
   }
   return {
     ...snapshot,
-    frames: existingFrames,
+    frames: existingFrames.reverse(),
   };
 };
 
@@ -858,13 +883,14 @@ const loadMergedLiveStreamState = (
   let foundAny = false;
 
   const mergeSnapshot = (streamId: string, snapshot: LiveStreamSnapshot): void => {
+    const compactSnapshot = compactSnapshotForStateResponse(snapshot);
     const mergeKey = snapshotMergeKey(snapshot, streamId);
     const existing = merged.get(mergeKey);
     if (!existing) {
-      merged.set(mergeKey, snapshot);
+      merged.set(mergeKey, compactSnapshot);
       return;
     }
-    merged.set(mergeKey, mergeSnapshotEntries(existing, snapshot));
+    merged.set(mergeKey, mergeSnapshotEntries(existing, compactSnapshot));
   };
 
   if (liveStreamStateService) {
@@ -937,6 +963,12 @@ export function createSessionAssetsRouter(
   deps: SessionAssetsRouterDependencies,
   config?: BaseRouterConfig
 ) {
+  const liveStreamStateResponseCache = new Map<
+    string,
+    { expiresAt: number; value: Record<string, LiveStreamSnapshot> | null }
+  >();
+  const liveStreamStateResponseCacheTtlMs = 1_000;
+  const liveStreamStateResponseCacheMaxSize = 64;
   let latestDeviceFrameCache: { buffer: Buffer; capturedAt: number } | null = null;
   let latestDeviceFrameInFlight: Promise<Buffer> | null = null;
   let latestDeviceFrameLastFailure: { failedAt: number; message: string } | null = null;
@@ -1114,12 +1146,33 @@ export function createSessionAssetsRouter(
       }
 
       if (isLiveStreamStateRequest(relativeSegments)) {
-        const mergedState = loadMergedLiveStreamState(
-          agentId,
-          sessionId,
-          deps.storageManager,
-          deps.liveStreamStateService
-        );
+        // Frame fallback clients can poll several times per second. Re-reading state/events and
+        // stat'ing every historical frame on each request blocks the Electron main event loop and
+        // provides no benefit to WebRTC, which is the live transport. Keep disk fallback fresh to
+        // one second while coalescing the repeated filesystem work.
+        const cacheKey = `${agentId}\u0000${sessionId}`;
+        const now = Date.now();
+        const cachedState = liveStreamStateResponseCache.get(cacheKey);
+        const mergedState =
+          cachedState && cachedState.expiresAt > now
+            ? cachedState.value
+            : loadMergedLiveStreamState(
+                agentId,
+                sessionId,
+                deps.storageManager,
+                deps.liveStreamStateService
+              );
+        if (!cachedState || cachedState.expiresAt <= now) {
+          liveStreamStateResponseCache.set(cacheKey, {
+            expiresAt: now + liveStreamStateResponseCacheTtlMs,
+            value: mergedState,
+          });
+          while (liveStreamStateResponseCache.size > liveStreamStateResponseCacheMaxSize) {
+            const oldestKey = liveStreamStateResponseCache.keys().next().value;
+            if (!oldestKey) break;
+            liveStreamStateResponseCache.delete(oldestKey);
+          }
+        }
         if (mergedState) {
           res.setHeader('Cache-Control', 'no-store');
           return res.json(mergedState);

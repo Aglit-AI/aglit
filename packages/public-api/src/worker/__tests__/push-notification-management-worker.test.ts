@@ -62,7 +62,7 @@ describe('createPushNotificationManagementWorker', () => {
     };
   });
 
-  it('defaults every notification preference on and persists user-global updates', async () => {
+  it('defaults email notifications off and persists user-global updates', async () => {
     const app = createTestApp();
     const initial = await app.request('/me/push/preferences', {}, env);
     expect(initial.status).toBe(200);
@@ -77,6 +77,7 @@ describe('createPushNotificationManagementWorker', () => {
         approvals: true,
         clarifications: true,
         chatReplies: true,
+        emailNotifications: false,
       },
     });
 
@@ -314,7 +315,9 @@ describe('createPushNotificationManagementWorker', () => {
       resolveAuthorizedNotificationRecipients: async () => [],
       resolveFcmServiceAccount: () => null,
       resolveWebPushPublicKey: () => null,
-      buildAPNsPayload: payload => ({ aps: { alert: { title: payload.title, body: payload.body } } }),
+      buildAPNsPayload: payload => ({
+        aps: { alert: { title: payload.title, body: payload.body } },
+      }),
       sendAPNsNotification: jest.fn(async () => ({ success: true, statusCode: 200 })),
       sendFcmNotification: jest.fn(async () => ({ success: false, error: 'not configured' })),
       sendWebPushNotification: jest.fn(async () => ({ success: false, error: 'not configured' })),

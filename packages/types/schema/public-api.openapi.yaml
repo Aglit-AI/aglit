@@ -2509,6 +2509,7 @@ components:
         - approvals
         - clarifications
         - chatReplies
+        - emailNotifications
       properties:
         taskCreated: { type: boolean, default: true }
         taskCompleted: { type: boolean, default: true }
@@ -2518,6 +2519,10 @@ components:
         approvals: { type: boolean, default: true }
         clarifications: { type: boolean, default: true }
         chatReplies: { type: boolean, default: true }
+        emailNotifications:
+          type: boolean
+          default: false
+          description: Send email copies for non-email-originated chat and task responses.
     PublicApiPushNotificationPreferencesUpdateRequest:
       type: object
       additionalProperties: false

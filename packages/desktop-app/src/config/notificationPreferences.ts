@@ -1,0 +1,50 @@
+import { createDesktopPublicApiClient } from '../lib/publicApiClient';
+
+export type UserNotificationPreferences = {
+  taskCreated: boolean;
+  taskCompleted: boolean;
+  taskUpdates: boolean;
+  todoCompleted: boolean;
+  todoCancelled: boolean;
+  approvals: boolean;
+  clarifications: boolean;
+  chatReplies: boolean;
+  emailNotifications: boolean;
+};
+
+export const DEFAULT_USER_NOTIFICATION_PREFERENCES: UserNotificationPreferences = {
+  taskCreated: true,
+  taskCompleted: true,
+  taskUpdates: true,
+  todoCompleted: true,
+  todoCancelled: true,
+  approvals: true,
+  clarifications: true,
+  chatReplies: true,
+  emailNotifications: false,
+};
+
+const client = createDesktopPublicApiClient();
+let cachedPreferences: UserNotificationPreferences | null = null;
+
+export const cacheUserNotificationPreferences = (
+  value: Partial<UserNotificationPreferences> | null | undefined
+): UserNotificationPreferences => {
+  cachedPreferences = {
+    ...DEFAULT_USER_NOTIFICATION_PREFERENCES,
+    ...(value ?? {}),
+    // Missing legacy values must remain deny-by-default.
+    emailNotifications: value?.emailNotifications === true,
+  };
+  return cachedPreferences;
+};
+
+export const getUserNotificationPreferences = async (): Promise<UserNotificationPreferences> => {
+  if (cachedPreferences) return cachedPreferences;
+  try {
+    const response = await client.invoke('/users/me/push/preferences', {});
+    return cacheUserNotificationPreferences(response?.preferences);
+  } catch {
+    return cacheUserNotificationPreferences(null);
+  }
+};

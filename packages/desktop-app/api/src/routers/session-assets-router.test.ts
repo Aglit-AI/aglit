@@ -131,4 +131,65 @@ describe('session-assets-router host-file text serving', () => {
     }
     expect(fs.readFileSync(persistedPath).toString()).toBe('png-bytes');
   });
+
+  it('returns only a bounded live-stream state tail for large persisted sessions', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const sessionId = 'large-stream-session';
+    const statePath = path.join(tempRoot, 'sessions', sessionId, 'live-streams', 'state.json');
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(
+      statePath,
+      JSON.stringify({
+        'display-1': {
+          streamId: 'display-1',
+          sessionId,
+          agentId: 'root-agent',
+          appId: 'desktop',
+          appName: 'Desktop',
+          windowId: 'display:1',
+          windowName: 'Desktop',
+          status: 'running',
+          updatedAt: Date.now(),
+          frames: Array.from({ length: 100 }, (_, index) => ({
+            type: 'visual',
+            path: `/session-assets/sessions/${sessionId}/frames/frame-${index}.png`,
+            timestamp: index,
+          })),
+          annotations: Array.from({ length: 100 }, (_, index) => ({
+            timestamp: index,
+            action: `action-${index}`,
+          })),
+        },
+      }),
+      'utf8'
+    );
+
+    const storageManager = {
+      userDataPath: tempRoot,
+      getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+    } as any;
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        { storageManager },
+        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+      )
+    );
+
+    const response = await request(app)
+      .get(`/session-assets/sessions/${sessionId}/live-streams/state.json`)
+      .set('x-aglit-vm-proxy', '1')
+      .query({ agentId: 'root-agent' });
+
+    expect(response.status).toBe(200);
+    expect(response.body['display-1']).toMatchObject({
+      status: 'running',
+      appId: 'desktop',
+      appName: 'Desktop',
+    });
+    expect(response.body['display-1'].frames).toHaveLength(4);
+    expect(response.body['display-1'].frames[3].timestamp).toBe(99);
+    expect(response.body['display-1'].annotations).toHaveLength(20);
+  });
 });

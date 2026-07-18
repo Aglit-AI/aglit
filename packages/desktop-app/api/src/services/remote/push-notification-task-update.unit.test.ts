@@ -1,9 +1,22 @@
 import 'reflect-metadata';
 
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { PushNotificationService } from './push-notification-service';
+
+const testStorageRoots: string[] = [];
+
+afterEach(() => {
+  for (const root of testStorageRoots.splice(0)) {
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+});
 
 const createService = () => {
   const values = new Map<string, unknown>();
+  const storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-update-'));
+  testStorageRoots.push(storageRoot);
   const service = new PushNotificationService({
     get: async (_namespace: string, key: string) => values.get(key) ?? null,
     put: async (_namespace: string, key: string, value: unknown) => {
@@ -11,6 +24,11 @@ const createService = () => {
     },
     delete: async (_namespace: string, key: string) => {
       values.delete(key);
+    },
+    getFullFilePath: (segments: string[]) => {
+      const filePath = path.join(storageRoot, ...segments);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      return filePath;
     },
   } as any);
   const calls: unknown[][] = [];
@@ -74,14 +92,14 @@ test('recurring completed tasks use the recurring icon and respond-to-user body'
   });
 
   const payload = calls[0]?.[1] as any;
-  expect(payload.title).toBe('🔁 Agle finished task (AGLE-901: Daily handoff)');
+  expect(payload.title).toBe('🔁 Agle finished task (AGLE-901)');
   expect(payload.body).toBe('The daily handoff is ready for review.');
   expect(payload.imageUrl).toBe(
     '/session-assets/aglit-agle-agent/session-1/proofs/frame.png'
   );
 });
 
-test('todo completion uses the task-scoped title and completion summary body', async () => {
+test('todo completion uses the compact task id title and todo name body', async () => {
   const { service, calls } = createService();
   await service.sendTodoCompletedNotification('token', 'aglit-agle-agent', 'session-1', {
     agentName: 'Agle',
@@ -93,10 +111,8 @@ test('todo completion uses the task-scoped title and completion summary body', a
   });
 
   const payload = calls[0]?.[1] as any;
-  expect(payload.title).toBe(
-    '✅ Agle finished Verify approval on the physical iPhone of task AGLE-902: Fix physical iPhone approval flow'
-  );
-  expect(payload.body).toBe('Verified approval on the physical iPhone.');
+  expect(payload.title).toBe('✅ Agle finished todo (AGLE-902)');
+  expect(payload.body).toBe('Verify approval on the physical iPhone');
   expect(payload.imageUrl).toBe('/session-assets/aglit-agle-agent/session-1/proofs/frame.png');
 });
 

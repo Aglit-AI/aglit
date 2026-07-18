@@ -101,6 +101,12 @@ const readLinkedTaskRecord = (
   if (!taskId) {
     return null;
   }
+  const cached = storageManager.peek<UnknownRecord>('tasks', `${TASK_KEY_PREFIX}${taskId}`);
+  if (cached) {
+    return asRecord(cached);
+  }
+  // Compatibility for pre-migration installs. The SQLite-backed task service
+  // populates the bounded cache above during normal task loading and updates.
   const tasksDatabasePath = storageManager.getFullFilePath([TASK_DATABASE_FILENAME], {
     ensureParent: false,
   });
@@ -138,7 +144,8 @@ export function resolveNotificationSessionScope(
       : undefined;
   const configRecord = asRecord(config);
   const linkedTaskRecord = readLinkedTaskRecord(storageManager, readLinkedTaskId(configRecord));
-  const requestedByEmail = readRequestedByEmail(configRecord) ?? readRequestedByEmail(linkedTaskRecord);
+  const requestedByEmail =
+    readRequestedByEmail(configRecord) ?? readRequestedByEmail(linkedTaskRecord);
   const explicitRecipients = [
     ...readAllowedNotificationRecipients(linkedTaskRecord),
     ...readAllowedNotificationRecipients(configRecord),

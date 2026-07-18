@@ -66,6 +66,7 @@ type PushNotificationPreferences = {
   approvals: boolean;
   clarifications: boolean;
   chatReplies: boolean;
+  emailNotifications: boolean;
 };
 
 const DEFAULT_PUSH_NOTIFICATION_PREFERENCES: PushNotificationPreferences = {
@@ -77,14 +78,14 @@ const DEFAULT_PUSH_NOTIFICATION_PREFERENCES: PushNotificationPreferences = {
   approvals: true,
   clarifications: true,
   chatReplies: true,
+  emailNotifications: false,
 };
 
-const normalizePushNotificationPreferences = (
-  value: unknown
-): PushNotificationPreferences => {
-  const record = value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+const normalizePushNotificationPreferences = (value: unknown): PushNotificationPreferences => {
+  const record =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
   return Object.fromEntries(
     Object.entries(DEFAULT_PUSH_NOTIFICATION_PREFERENCES).map(([key, defaultValue]) => [
       key,
@@ -178,13 +179,17 @@ const listActivePushDevices = async (
     if (!normalizedUserId) {
       continue;
     }
-    const existingDevices = await pushDevices.get(`${deps.pushUserDevicesPrefix}${normalizedUserId}`);
+    const existingDevices = await pushDevices.get(
+      `${deps.pushUserDevicesPrefix}${normalizedUserId}`
+    );
     if (!existingDevices) {
       continue;
     }
     const deviceIds: string[] = JSON.parse(existingDevices);
     for (const deviceId of deviceIds) {
-      const deviceData = await pushDevices.get(`${deps.pushDevicePrefix}${normalizedUserId}:${deviceId}`);
+      const deviceData = await pushDevices.get(
+        `${deps.pushDevicePrefix}${normalizedUserId}:${deviceId}`
+      );
       if (!deviceData) {
         continue;
       }

@@ -26,7 +26,10 @@ const ENCRYPTED_NOTIFICATION_ASSET_MAX_BYTES = 8 * 1024 * 1024;
 const CLARIFICATION_NOTIFICATION_COOLDOWN_MS = 30 * 60 * 1000;
 const APPROVAL_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const TODO_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
+const SESSION_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
+const NOTIFICATION_AUDIT_LOG_MAX_BYTES = 1024 * 1024;
+const NOTIFICATION_AUDIT_TEXT_MAX_LENGTH = 500;
 
 // Bundle ID for the mobile app (must match app.json)
 // Loaded from env (set in root .env.shared), falls back to production value
@@ -69,6 +72,13 @@ interface StoredNotificationDedupe {
   sentAtMs: number;
 }
 
+type NotificationAuditTarget = {
+  deviceId: string;
+  platform?: string;
+  service?: string;
+  name?: string;
+};
+
 /**
  * Check if we're running in development mode
  */
@@ -103,8 +113,44 @@ function isProductionPushBaseUrl(url: string): boolean {
   }
 }
 
+export function stripNotificationMarkdown(message: string): string {
+  return message
+    .replace(/```(?:[\w-]+)?\s*([\s\S]*?)```/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '$1')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 — $2')
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
+    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-+*]\s+|\d+[.)]\s+)/gm, '')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/__([^_\n]+)__/g, '$1')
+    .replace(/~~([^~\n]+)~~/g, '$1')
+    .replace(/(^|[\s([{])\*([^*\n]+)\*(?=$|[\s)\]},.!?:;])/gm, '$1$2')
+    .replace(/(^|[\s([{])_([^_\n]+)_(?=$|[\s)\]},.!?:;])/gm, '$1$2')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\\([\\`*_[\]{}()#+\-.!>])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const INTERNAL_TASK_INSTRUCTION_LINE =
+  /^\s*(?:BACKGROUND TASK EXECUTION|PROOF RECOVERY|CLARIFICATION POLICY):[^\r\n]*(?:\r?\n|$)/gim;
+
+/**
+ * Remove scheduler-only instructions from text that can reach a human-facing surface.
+ * New task runs keep these instructions in hidden session context, but this also protects
+ * notifications built from historical timelines and callers running an older generation.
+ */
+export function stripInternalTaskInstructions(message: string): string {
+  return message.replace(INTERNAL_TASK_INSTRUCTION_LINE, '').trim();
+}
+
 function notificationFallbackBody(message: string | undefined, fallback: string): string {
-  const trimmed = typeof message === 'string' ? message.trim().replace(/\s+/g, ' ') : '';
+  const withoutInternalTaskPreamble =
+    typeof message === 'string' ? stripInternalTaskInstructions(message) : message;
+  const trimmed =
+    typeof withoutInternalTaskPreamble === 'string'
+      ? stripNotificationMarkdown(withoutInternalTaskPreamble)
+      : '';
   if (!trimmed) {
     return fallback;
   }
@@ -113,6 +159,15 @@ function notificationFallbackBody(message: string | undefined, fallback: string)
     return trimmed;
   }
   return `${trimmed.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+function truncateAuditText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  if (!normalized) return undefined;
+  return normalized.length <= NOTIFICATION_AUDIT_TEXT_MAX_LENGTH
+    ? normalized
+    : `${normalized.slice(0, NOTIFICATION_AUDIT_TEXT_MAX_LENGTH - 1)}…`;
 }
 
 function notificationTaskIdentity(
@@ -417,13 +472,131 @@ export class PushNotificationService {
   private readonly recentClarificationNotifications = new Map<string, number>();
   private readonly recentApprovalNotifications = new Map<string, number>();
   private readonly recentTodoCompletionNotifications = new Map<string, number>();
+  private readonly recentSessionCompletionNotifications = new Map<string, number>();
+  private notificationAuditWrite: Promise<void> = Promise.resolve();
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     console.log('🔔 [PushNotificationService] Initialized');
   }
 
+  private sanitizeNotificationAuditImage(value: unknown): string | undefined {
+    if (typeof value !== 'string' || !value.trim()) return undefined;
+    const trimmed = value.trim();
+    if (/^data:/i.test(trimmed)) return '[embedded image omitted]';
+    try {
+      const parsed = new URL(trimmed);
+      return `${parsed.origin}${parsed.pathname}`;
+    } catch {
+      return truncateAuditText(trimmed);
+    }
+  }
+
+  private enqueueNotificationAudit(params: {
+    payload: PushNotificationPayload;
+    sensitivePayload?: Record<string, unknown>;
+    recipientEmails: string[];
+    targets?: NotificationAuditTarget[];
+    results: PushNotificationDeliveryResult[];
+    mode: 'simulator' | 'relay' | 'blocked';
+    error?: string;
+  }): void {
+    const sensitive = params.sensitivePayload ?? {};
+    const data =
+      params.payload.data && typeof params.payload.data === 'object' ? params.payload.data : {};
+    const title = typeof sensitive.title === 'string' ? sensitive.title : params.payload.title;
+    const body = typeof sensitive.body === 'string' ? sensitive.body : params.payload.body;
+    const image =
+      sensitive.imageUrl ??
+      sensitive.proofImageUrl ??
+      params.payload.imageUrl ??
+      (data as Record<string, unknown>).proofImageUrl;
+    const record = {
+      timestamp: new Date().toISOString(),
+      mode: params.mode,
+      recipients:
+        params.recipientEmails.length > 0 ? params.recipientEmails : ['authenticated-owner'],
+      content: {
+        title: truncateAuditText(title),
+        body: truncateAuditText(body),
+        category: truncateAuditText(params.payload.category),
+        imageReference: this.sanitizeNotificationAuditImage(image),
+        taskId: truncateAuditText((data as Record<string, unknown>).taskId),
+        ticketId: truncateAuditText((data as Record<string, unknown>).ticketId),
+        sessionId: truncateAuditText((data as Record<string, unknown>).sessionId),
+        workspaceId: truncateAuditText((data as Record<string, unknown>).workspaceId),
+        remoteDeviceId: truncateAuditText((data as Record<string, unknown>).deviceId),
+      },
+      targets: (params.targets ?? []).map(target => ({
+        deviceId: target.deviceId,
+        platform: target.platform,
+        service: target.service,
+        name: target.name,
+      })),
+      results: params.results.map(result => ({
+        deviceId: result.deviceId,
+        success: result.success,
+        error: truncateAuditText(result.error),
+      })),
+      error: truncateAuditText(params.error),
+    };
+    this.notificationAuditWrite = this.notificationAuditWrite
+      .catch(() => undefined)
+      .then(async () => {
+        const logDirectory = PathManager.getHelperLogDirectory();
+        const logPath = path.join(logDirectory, 'notification-delivery.jsonl');
+        await fs.promises.mkdir(logDirectory, { recursive: true });
+        const size = await fs.promises
+          .stat(logPath)
+          .then(stat => stat.size)
+          .catch(() => 0);
+        if (size >= NOTIFICATION_AUDIT_LOG_MAX_BYTES) {
+          await fs.promises.rename(logPath, `${logPath}.1`).catch(() => undefined);
+        }
+        await fs.promises.appendFile(logPath, `${JSON.stringify(record)}\n`, 'utf8');
+      })
+      .catch(error => {
+        console.warn('[PushNotificationService] Failed to append notification audit log:', error);
+      });
+  }
+
   private notificationDedupeStorageKey(kind: string, value: string): string {
     return `${kind}-${crypto.createHash('sha256').update(value).digest('hex')}`;
+  }
+
+  private notificationDedupeLockPath(storageKey: string): string {
+    return this.storageManager.getFullFilePath(
+      ['locks', 'push-notification-dedupe', `${storageKey}.lock`],
+      { ensureParent: true }
+    );
+  }
+
+  private async claimNotificationDedupeLock(
+    storageKey: string,
+    now: number,
+    ttlMs: number
+  ): Promise<boolean> {
+    const lockPath = this.notificationDedupeLockPath(storageKey);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const handle = await fs.promises.open(lockPath, 'wx');
+        try {
+          await handle.writeFile(JSON.stringify({ claimedAtMs: now }), 'utf8');
+        } finally {
+          await handle.close();
+        }
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+          throw error;
+        }
+        const stat = await fs.promises.stat(lockPath).catch(() => null);
+        if (stat && now - stat.mtimeMs < ttlMs) {
+          return false;
+        }
+        await fs.promises.rm(lockPath, { force: true }).catch(() => undefined);
+      }
+    }
+    return false;
   }
 
   private async reserveNotificationDedupe(
@@ -450,6 +623,19 @@ export class PushNotificationService {
       return { reserved: false, storageKey };
     }
 
+    let claimed = false;
+    try {
+      claimed = await this.claimNotificationDedupeLock(storageKey, now, ttlMs);
+    } catch (error) {
+      cache.delete(storageKey);
+      console.warn('[PushNotificationService] Failed to claim notification dedupe:', error);
+      return { reserved: false, storageKey };
+    }
+    if (!claimed) {
+      cache.delete(storageKey);
+      return { reserved: false, storageKey };
+    }
+
     await this.storageManager
       .put(NOTIFICATION_DEDUPE_NAMESPACE, storageKey, { sentAtMs: now })
       .catch(error => {
@@ -463,6 +649,9 @@ export class PushNotificationService {
     cache: Map<string, number>
   ): Promise<void> {
     cache.delete(storageKey);
+    await fs.promises
+      .rm(this.notificationDedupeLockPath(storageKey), { force: true })
+      .catch(() => undefined);
     await this.storageManager
       .delete(NOTIFICATION_DEDUPE_NAMESPACE, storageKey)
       .catch(() => undefined);
@@ -844,6 +1033,26 @@ export class PushNotificationService {
     sensitivePayload?: Record<string, unknown>,
     options?: { recipientEmails?: string[] }
   ): Promise<PushNotificationDeliveryResult[]> {
+    // This is the last shared boundary before simulator, web push, APNs and audit delivery.
+    // Sanitize presentation fields even when a caller bypasses the higher-level helpers.
+    payload = {
+      ...payload,
+      title: notificationFallbackBody(payload.title, 'Aglit AI'),
+      body: notificationFallbackBody(payload.body, 'Open Aglit AI for details'),
+    };
+    if (sensitivePayload) {
+      sensitivePayload = {
+        ...sensitivePayload,
+        ...(typeof sensitivePayload.title === 'string'
+          ? { title: notificationFallbackBody(sensitivePayload.title, 'Aglit AI') }
+          : {}),
+        ...(typeof sensitivePayload.body === 'string'
+          ? {
+              body: notificationFallbackBody(sensitivePayload.body, 'Open Aglit AI for details'),
+            }
+          : {}),
+      };
+    }
     const results: PushNotificationDeliveryResult[] = [];
     const sensitiveRecipientEmails =
       sensitivePayload && typeof sensitivePayload === 'object'
@@ -858,6 +1067,26 @@ export class PushNotificationService {
     const recipientEmails = normalizeNotificationRecipientEmails(
       options?.recipientEmails ?? sensitiveRecipientEmails ?? payloadRecipientEmails
     );
+    let auditTargets: NotificationAuditTarget[] = [];
+    const auditAndReturn = (
+      deliveryResults: PushNotificationDeliveryResult[],
+      mode: 'simulator' | 'relay' | 'blocked',
+      error?: string
+    ): PushNotificationDeliveryResult[] => {
+      this.enqueueNotificationAudit({
+        payload,
+        sensitivePayload,
+        recipientEmails,
+        targets:
+          auditTargets.length > 0
+            ? auditTargets
+            : deliveryResults.map(result => ({ deviceId: result.deviceId })),
+        results: deliveryResults,
+        mode,
+        error,
+      });
+      return deliveryResults;
+    };
 
     // Simulator delivery is opt-in. Development otherwise follows the relay path below.
     if (shouldUseSimulatorPushDelivery()) {
@@ -867,7 +1096,7 @@ export class PushNotificationService {
         console.log(
           `🔔 [PushNotificationService] Dev mode: No booted simulators found for push notifications`
         );
-        return results;
+        return auditAndReturn(results, 'simulator', 'no_booted_simulators');
       }
 
       console.log(
@@ -900,7 +1129,12 @@ export class PushNotificationService {
         });
       }
 
-      return results;
+      auditTargets = simulatorUdids.map(udid => ({
+        deviceId: `simulator_${udid.slice(0, 8)}`,
+        platform: 'ios-simulator',
+        service: 'simctl',
+      }));
+      return auditAndReturn(results, 'simulator');
     }
 
     try {
@@ -914,14 +1148,18 @@ export class PushNotificationService {
         const error =
           'Refusing to send push notifications to production from development. Set AGLIT_ALLOW_PROD_PUSH_IN_DEV=1 to override.';
         console.error(`❌ [PushNotificationService] ${error} base=${pushSendBaseUrl}`);
-        return [
-          {
-            deviceId: 'push-base-guard',
-            success: false,
-            error,
-            timestamp: new Date().toISOString(),
-          },
-        ];
+        return auditAndReturn(
+          [
+            {
+              deviceId: 'push-base-guard',
+              success: false,
+              error,
+              timestamp: new Date().toISOString(),
+            },
+          ],
+          'blocked',
+          error
+        );
       }
       const pushRelayClient = createDesktopPublicApiClient(pushSendBaseUrl);
       const devicesUrl = new URL(pushRelayClient.resolveUrl('/users/me/push/devices', {}));
@@ -956,6 +1194,14 @@ export class PushNotificationService {
           devices?: RegisteredPushDevice[];
         };
         const devices = devicesData.devices ?? [];
+        auditTargets = devices
+          .filter(device => device.status === 'active')
+          .map(device => ({
+            deviceId: device.deviceId,
+            platform: device.platform,
+            service: device.service,
+            name: device.deviceLabel,
+          }));
         const baseData = payload.data ?? {};
         const resolvedLocalImageSource =
           typeof payload.imageUrl === 'string' && payload.imageUrl.trim().length > 0
@@ -1072,7 +1318,7 @@ export class PushNotificationService {
           console.warn(
             '🔔 [PushNotificationService] No encrypted payloads could be created for devices'
           );
-          return results;
+          return auditAndReturn(results, 'relay', 'no_encryptable_targets');
         }
       }
 
@@ -1112,18 +1358,23 @@ export class PushNotificationService {
         });
       }
 
-      return results;
+      return auditAndReturn(results, 'relay');
     } catch (error) {
       console.error(`❌ [PushNotificationService] Failed to send notifications:`, error);
 
-      return [
-        {
-          deviceId: 'cloud-api',
-          success: false,
-          error: error instanceof Error ? error.message : 'Unknown error',
-          timestamp: new Date().toISOString(),
-        },
-      ];
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      return auditAndReturn(
+        [
+          {
+            deviceId: 'cloud-api',
+            success: false,
+            error: errorMessage,
+            timestamp: new Date().toISOString(),
+          },
+        ],
+        'relay',
+        errorMessage
+      );
     }
   }
 
@@ -1170,9 +1421,7 @@ export class PushNotificationService {
     const taskTicketId = options?.taskTicketId?.trim();
     const taskName = options?.taskName?.trim();
     const taskIdentity = [taskTicketId, taskName].filter(Boolean).join(': ');
-    const genericTitle = taskIdentity
-      ? `⚠️ ${taskIdentity}`
-      : `⚠️ ${agentLabel} needs approval`;
+    const genericTitle = taskIdentity ? `⚠️ ${taskIdentity}` : `⚠️ ${agentLabel} needs approval`;
     const genericBody = 'Needs your approval';
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
@@ -1222,6 +1471,7 @@ export class PushNotificationService {
       body: genericBody,
       actionable: false,
       category: 'tool_approval',
+      autoDismiss: false,
       data: {
         agentId,
         sessionId,
@@ -1257,10 +1507,12 @@ export class PushNotificationService {
       workspaceId?: string;
       imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
+      followUpSuggestions?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
-    const normalizedSummary = summary.trim().toLowerCase().replace(/\s+/g, ' ');
-    const dedupeKey = [agentId, sessionId, options?.taskId ?? '', normalizedSummary].join(':');
+    const dedupeKey = options?.taskId?.trim()
+      ? `${agentId.trim()}:task:${options.taskId.trim()}`
+      : `${agentId.trim()}:session:${sessionId.trim()}`;
     const clarificationDedupe = await this.reserveNotificationDedupe(
       'clarification',
       dedupeKey,
@@ -1282,6 +1534,16 @@ export class PushNotificationService {
       ...options,
       ticketId: options?.taskTicketId,
     });
+    const followUpSuggestions = (options?.followUpSuggestions ?? [])
+      .map(suggestion => notificationFallbackBody(suggestion, ''))
+      .filter(Boolean)
+      .slice(0, 3);
+    const followUpData = Object.fromEntries(
+      followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
+    ) as { followUp1?: string; followUp2?: string; followUp3?: string };
+    const followUpCategory = (
+      [undefined, 'session_reply_1', 'session_reply_2', 'session_reply_3'] as const
+    )[followUpSuggestions.length];
     const sensitivePayload = {
       type: 'task_clarification_required',
       title,
@@ -1295,6 +1557,7 @@ export class PushNotificationService {
       workspaceId: options?.workspaceId,
       allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
       deepLink,
+      ...followUpData,
       urgent: true,
       ...notificationProofImagePayload(options?.imageUrl),
     };
@@ -1306,6 +1569,7 @@ export class PushNotificationService {
         body: 'Open Aglit AI to continue this task',
         actionable: true,
         category: 'session_reply',
+        autoDismiss: false,
         data: {
           agentId,
           sessionId,
@@ -1342,12 +1606,14 @@ export class PushNotificationService {
       deviceId?: string;
       workspaceId?: string;
       sessionId?: string;
+      toolReason?: string;
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const taskLabel = notificationFallbackBody(options.taskName, 'New task');
-    const title = taskLabel;
-    const body = `${agentLabel} created this task`;
+    const publicTaskId = notificationFallbackBody(options.ticketId, taskId);
+    const title = `${agentLabel} created task ${publicTaskId}: ${taskLabel}`;
+    const body = notificationFallbackBody(options.toolReason, taskLabel);
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options.deviceId,
       options.workspaceId
@@ -1384,6 +1650,7 @@ export class PushNotificationService {
       deviceId: notificationDeviceId,
       workspaceId: options.workspaceId,
       sessionId: options.sessionId,
+      toolReason: options.toolReason,
       deepLink,
     };
 
@@ -1441,12 +1708,11 @@ export class PushNotificationService {
       ? 'taskCompleted'
       : 'taskUpdates';
     const taskIdentity = notificationTaskIdentity(options.ticketId, options.taskName);
+    const taskPublicId = options.ticketId?.trim();
     const title = isCompleted
-      ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskIdentity ? ` (${taskIdentity})` : ''}`
+      ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskPublicId ? ` (${taskPublicId})` : ''}`
       : taskLabel;
-    const body = isCompleted
-      ? completionMessage
-      : `${agentLabel} updated this task`;
+    const body = isCompleted ? completionMessage : `${agentLabel} updated this task`;
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options.deviceId,
       options.workspaceId
@@ -1511,11 +1777,13 @@ export class PushNotificationService {
       workspaceId?: string;
       imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
+      followUpSuggestions?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     // Generic title/body for unencrypted envelope (what Apple servers see)
     const agentLabel = notificationFallbackBody(options?.agentName, 'Aglit AI');
     const taskIdentity = notificationTaskIdentity(options?.taskTicketId, options?.taskName);
+    const taskPublicId = options?.taskTicketId?.trim();
     const taskFinalMessage = notificationFallbackBody(options?.finalMessage, '');
     const taskProofImageUrl = notificationFallbackBody(options?.imageUrl, '');
     if (taskIdentity && (!taskFinalMessage || !taskProofImageUrl)) {
@@ -1525,9 +1793,32 @@ export class PushNotificationService {
       return [];
     }
     const genericTitle = taskIdentity
-      ? `${options?.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task (${taskIdentity})`
+      ? `${options?.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskPublicId ? ` (${taskPublicId})` : ''}`
       : `${agentLabel} replied`;
     const genericBody = notificationFallbackBody(options?.finalMessage, 'Your task is complete');
+    const followUpSuggestions = (options?.followUpSuggestions ?? [])
+      .map(suggestion => notificationFallbackBody(suggestion, ''))
+      .filter(Boolean)
+      .slice(0, 3);
+    const followUpData = Object.fromEntries(
+      followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
+    ) as { followUp1?: string; followUp2?: string; followUp3?: string };
+    const followUpCategory = (
+      [undefined, 'session_reply_1', 'session_reply_2', 'session_reply_3'] as const
+    )[followUpSuggestions.length];
+    const completionDedupeValue = taskIdentity
+      ? `task:${sessionId}:${taskPublicId ?? taskIdentity}`
+      : `chat:${sessionId}:${crypto
+          .createHash('sha256')
+          .update(`${genericTitle}\0${genericBody}\0${options?.imageUrl ?? ''}`)
+          .digest('hex')}`;
+    const completionDedupe = await this.reserveNotificationDedupe(
+      'session-completed',
+      completionDedupeValue,
+      SESSION_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS,
+      this.recentSessionCompletionNotifications
+    );
+    if (!completionDedupe.reserved) return [];
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options?.deviceId,
       options?.workspaceId
@@ -1554,6 +1845,7 @@ export class PushNotificationService {
       isRecurring: options?.isRecurring,
       allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
       deepLink,
+      ...followUpData,
       ...notificationProofImagePayload(options?.imageUrl),
     };
 
@@ -1561,7 +1853,8 @@ export class PushNotificationService {
       type: 'session_completed',
       title: genericTitle,
       body: genericBody,
-      actionable: false,
+      actionable: followUpSuggestions.length > 0,
+      ...(followUpCategory ? { category: followUpCategory, autoDismiss: false } : {}),
       data: {
         agentId,
         sessionId,
@@ -1569,14 +1862,22 @@ export class PushNotificationService {
         workspaceId: options?.workspaceId,
         deepLink,
         preferenceCategory: options?.taskName ? 'taskCompleted' : 'chatReplies',
+        ...followUpData,
         ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
       ...notificationProofImagePayload(options?.imageUrl),
     };
 
-    return this.sendToUser(accessToken, payload, sensitivePayload, {
+    const results = await this.sendToUser(accessToken, payload, sensitivePayload, {
       recipientEmails: options?.allowedNotificationRecipientEmails,
     });
+    if (!results.some(result => result.success)) {
+      await this.releaseNotificationDedupe(
+        completionDedupe.storageKey,
+        this.recentSessionCompletionNotifications
+      );
+    }
+    return results;
   }
 
   async sendTodoCompletedNotification(
@@ -1613,12 +1914,8 @@ export class PushNotificationService {
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const todoLabel = notificationFallbackBody(options.todoContent, 'Todo completed');
     const taskTicketId = options.taskTicketId?.trim();
-    const taskName = options.taskName?.trim();
-    const taskIdentity = [taskTicketId, taskName].filter(Boolean).join(': ');
-    const title = taskIdentity
-      ? `✅ ${agentLabel} finished ${todoLabel} of task ${taskIdentity}`
-      : `✅ ${agentLabel} finished ${todoLabel}`;
-    const body = notificationFallbackBody(options.completionSummary, todoLabel);
+    const title = `✅ ${agentLabel} finished todo${taskTicketId ? ` (${taskTicketId})` : ''}`;
+    const body = todoLabel;
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options.deviceId,
       options.workspaceId

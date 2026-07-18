@@ -39,7 +39,7 @@ export class AssetProvider {
   ) {}
 
   getTools(): ProviderTool[] {
-    // Asset tools have been moved to the file provider (p1_file_annotate, p1_file_image_analyze)
+    // Legacy asset annotations remain executable for persisted history only; no tools are exposed.
     return [];
   }
 

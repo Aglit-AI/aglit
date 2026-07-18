@@ -208,10 +208,7 @@ export interface PushNotificationAction {
   };
 }
 
-/**
- * Categories define which action buttons appear for notification types
- * session_reply_1/2/3 include follow-up suggestion buttons
- */
+/** Categories define which action buttons appear for notification types. */
 export type PushNotificationCategory =
   | 'tool_approval'
   | 'session_reply'
@@ -233,6 +230,8 @@ export interface PushNotificationPayload {
   actionable?: boolean;
   /** Category identifier for action buttons (e.g., 'tool_approval', 'session_reply') */
   category?: PushNotificationCategory;
+  /** Keep the delivered notification visible after interaction where the platform supports it. */
+  autoDismiss?: boolean;
   /**
    * URL to an image to display in the notification (rich notification).
    * On iOS, requires a Notification Service Extension to download and attach.
