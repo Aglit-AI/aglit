@@ -333,3 +333,6 @@ packages/public-api/remote-access-dist/remote-access/assets/.company-assets-stag
 .aglit-deploys/
 deploy-*/
 *.deploy-*
+
+# Local managed-deploy locks, state, and logs
+.build-locks/deploy/
