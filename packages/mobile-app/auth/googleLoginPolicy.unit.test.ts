@@ -53,3 +53,27 @@ test('mobile Google login falls back to configured native clients when dedicated
   assert.deepEqual(android.configure.scopes, ['openid', 'email']);
   assert.equal(android.configure.offlineAccess, false);
 });
+
+test('mobile Google login accepts a platform client supplied through the optional login override', () => {
+  const ios = resolveGoogleLoginPolicy('ios', {
+    ...clients,
+    loginIosClientId: clients.workspaceIosClientId,
+  });
+
+  assert.equal(ios.loginClientId, clients.workspaceIosClientId);
+  assert.equal(ios.configure.iosClientId, clients.workspaceIosClientId);
+  assert.deepEqual(ios.configure.scopes, ['openid', 'email']);
+  assert.equal(ios.configure.offlineAccess, false);
+});
+
+test('mobile Google login still fails when neither an override nor a platform client exists', () => {
+  assert.throws(
+    () =>
+      resolveGoogleLoginPolicy('ios', {
+        ...clients,
+        loginIosClientId: '',
+        workspaceIosClientId: '',
+      }),
+    /missing an iOS OAuth client ID/
+  );
+});

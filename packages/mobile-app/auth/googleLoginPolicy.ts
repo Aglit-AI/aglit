@@ -28,7 +28,8 @@ const resolveLoginClient = (
 ): string => {
   const normalized = normalizeClientId(value) || normalizeClientId(fallback);
   if (!normalized) {
-    throw new Error(`Google Sign-In is missing a ${label} OAuth client ID.`);
+    const article = /^[aeiou]/i.test(label) ? 'an' : 'a';
+    throw new Error(`Google Sign-In is missing ${article} ${label} OAuth client ID.`);
   }
   return normalized;
 };
