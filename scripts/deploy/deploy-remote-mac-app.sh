@@ -3746,43 +3746,10 @@ def matching_active_generation():
         return None
     active_app = active.get("appPath")
     if active_app and os.path.normpath(active_app) != os.path.normpath(requested_app):
-        # A supervisor restart can close the promotion response after it has
-        # launched the requested build from the canonical path, while its
-        # rollback puts the previous bundle back on disk. A subsequent deploy
-        # has a fresh requested stage and the matching build is already live.
-        # Persist that stage at the active canonical path atomically before
-        # treating the matching recovery generation as success.
-        AT_FDCWD = -2
-        RENAME_SWAP = 0x00000002
-        libc = ctypes.CDLL(None, use_errno=True)
-        renameatx_np = libc.renameatx_np
-        renameatx_np.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-        renameatx_np.restype = ctypes.c_int
-        if renameatx_np(
-            AT_FDCWD,
-            os.fsencode(requested_app),
-            AT_FDCWD,
-            os.fsencode(active_app),
-            RENAME_SWAP,
-        ) != 0:
-            error_number = ctypes.get_errno()
-            raise OSError(error_number, os.strerror(error_number), requested_app, active_app)
-        persisted_fingerprint = None
-        for build_path in (
-            os.path.join(active_app, "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
-            os.path.join(active_app, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
-        ):
-            try:
-                with open(build_path, "r", encoding="utf-8") as handle:
-                    persisted_fingerprint = json.load(handle).get("fingerprint")
-                if persisted_fingerprint:
-                    break
-            except (FileNotFoundError, json.JSONDecodeError):
-                continue
-        if persisted_fingerprint != requested_fingerprint:
-            raise RuntimeError(
-                "matching live recovery build could not be persisted at its active app path"
-            )
+        # Matching bytes do not make a mutable bundle path safe. Let the supervisor create and
+        # promote the requested immutable generation instead of swapping files underneath the
+        # active process.
+        return None
     return {
         "success": True,
         "requestedGenerationId": payload.get("generationId"),
@@ -7817,43 +7784,10 @@ def matching_active_generation():
         return None
     active_app = active.get("appPath")
     if active_app and os.path.normpath(active_app) != os.path.normpath(requested_app):
-        # A supervisor restart can close the promotion response after it has
-        # launched the requested build from the canonical path, while its
-        # rollback puts the previous bundle back on disk. A subsequent deploy
-        # has a fresh requested stage and the matching build is already live.
-        # Persist that stage at the active canonical path atomically before
-        # treating the matching recovery generation as success.
-        AT_FDCWD = -2
-        RENAME_SWAP = 0x00000002
-        libc = ctypes.CDLL(None, use_errno=True)
-        renameatx_np = libc.renameatx_np
-        renameatx_np.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-        renameatx_np.restype = ctypes.c_int
-        if renameatx_np(
-            AT_FDCWD,
-            os.fsencode(requested_app),
-            AT_FDCWD,
-            os.fsencode(active_app),
-            RENAME_SWAP,
-        ) != 0:
-            error_number = ctypes.get_errno()
-            raise OSError(error_number, os.strerror(error_number), requested_app, active_app)
-        persisted_fingerprint = None
-        for build_path in (
-            os.path.join(active_app, "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
-            os.path.join(active_app, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
-        ):
-            try:
-                with open(build_path, "r", encoding="utf-8") as handle:
-                    persisted_fingerprint = json.load(handle).get("fingerprint")
-                if persisted_fingerprint:
-                    break
-            except (FileNotFoundError, json.JSONDecodeError):
-                continue
-        if persisted_fingerprint != requested_fingerprint:
-            raise RuntimeError(
-                "matching live recovery build could not be persisted at its active app path"
-            )
+        # Matching bytes do not make a mutable bundle path safe. Let the supervisor create and
+        # promote the requested immutable generation instead of swapping files underneath the
+        # active process.
+        return None
     return {
         "success": True,
         "requestedGenerationId": payload.get("generationId"),

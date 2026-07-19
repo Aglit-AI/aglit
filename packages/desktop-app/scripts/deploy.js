@@ -4978,22 +4978,19 @@ function computeManagedFastBuildSignature({ changedFiles, skipInterfaceSync }) {
     return null;
   }
   const hash = crypto.createHash('sha256');
-  hash.update('managed-fast-build-v2\0');
-  hash.update(`commit=${getCurrentCommitSha()}\0`);
+  hash.update('managed-fast-build-v3\0');
   hash.update(`skipInterfaceSync=${skipInterfaceSync ? '1' : '0'}\0`);
-  for (const filePath of [...changedFiles].sort()) {
-    const normalized = normalizeOptionalString(filePath);
-    if (!normalized) {
-      return null;
-    }
-    const absolutePath = path.join(REPO_ROOT, normalized);
-    if (!fs.existsSync(absolutePath) || !fs.statSync(absolutePath).isFile()) {
-      return null;
-    }
-    hash.update(normalized);
-    hash.update('\0');
-    hash.update(fs.readFileSync(absolutePath));
-    hash.update('\0');
+  try {
+    const pathspecs = MANAGED_FAST_PATH_ALLOWED_PREFIXES.map(prefix =>
+      prefix.endsWith('.') ? `${prefix}*` : prefix
+    );
+    const trackedRuntimeTree = execSync(
+      `git ls-tree -r HEAD -- ${pathspecs.map(pathspec => quote(pathspec)).join(' ')}`,
+      { cwd: REPO_ROOT, encoding: 'utf8' }
+    );
+    hash.update(trackedRuntimeTree);
+  } catch {
+    return null;
   }
   return hash.digest('hex');
 }
