@@ -107,7 +107,6 @@ export const shouldReconnectWebRtcAfterMediaStall = ({
 
 export const shouldUseCloudflareRealtimeDesktopFanout = ({
   captureSpeakerAudio,
-  controlPlaneEnabled,
   deviceId,
   streamId,
   streamType,
@@ -115,7 +114,6 @@ export const shouldUseCloudflareRealtimeDesktopFanout = ({
   workspaceId,
 }: {
   captureSpeakerAudio: boolean;
-  controlPlaneEnabled: boolean;
   deviceId?: string | null;
   streamId?: string | null;
   streamType: VisualStreamType;
@@ -124,7 +122,6 @@ export const shouldUseCloudflareRealtimeDesktopFanout = ({
 }): boolean =>
   Boolean(deviceId?.trim() && workspaceId?.trim() && streamId?.trim()) &&
   streamType === 'desktop' &&
-  controlPlaneEnabled &&
   !captureSpeakerAudio &&
   !viewerMicrophoneEnabled;
 

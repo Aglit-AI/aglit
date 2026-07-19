@@ -76,7 +76,6 @@ describe('Cloudflare desktop fanout selection', () => {
     expect(
       shouldUseCloudflareRealtimeDesktopFanout({
         captureSpeakerAudio: false,
-        controlPlaneEnabled: true,
         deviceId: 'device_demo',
         streamId: 'display-1',
         streamType: 'desktop',
@@ -90,21 +89,6 @@ describe('Cloudflare desktop fanout selection', () => {
     expect(
       shouldUseCloudflareRealtimeDesktopFanout({
         captureSpeakerAudio: true,
-        controlPlaneEnabled: true,
-        deviceId: 'device_demo',
-        streamId: 'display-1',
-        streamType: 'desktop',
-        viewerMicrophoneEnabled: false,
-        workspaceId: 'workspace_demo',
-      })
-    ).toBe(false);
-  });
-
-  it('keeps desktop viewers on direct WebRTC until fanout controls are enabled', () => {
-    expect(
-      shouldUseCloudflareRealtimeDesktopFanout({
-        captureSpeakerAudio: false,
-        controlPlaneEnabled: false,
         deviceId: 'device_demo',
         streamId: 'display-1',
         streamType: 'desktop',

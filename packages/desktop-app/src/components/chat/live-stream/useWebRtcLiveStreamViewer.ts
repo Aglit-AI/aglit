@@ -61,7 +61,6 @@ import {
 import { getContainedMediaContentRect } from './mediaContentRect';
 import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
 import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealtimePublicApi';
-import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from './cloudflareRealtimeProtocol';
 import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
 
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
@@ -1083,7 +1082,6 @@ export const useWebRtcLiveStreamViewer = ({
         isStreamOnlyDesktopSession && desktopDisplayId == null ? 1 : desktopDisplayId;
       const shouldUseCloudflareRealtimeFanout = shouldUseCloudflareRealtimeDesktopFanout({
         captureSpeakerAudio,
-        controlPlaneEnabled: CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
         deviceId,
         streamId: normalizedStreamId,
         streamType: normalizedStreamType,
@@ -1101,7 +1099,6 @@ export const useWebRtcLiveStreamViewer = ({
         windowName: normalizedWindowName ?? null,
         desktopDisplayId: normalizedDesktopDisplayId ?? null,
         captureSpeakerAudio,
-        controlPlaneEnabled: CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
         viewerMicrophoneEnabled,
         transport: shouldUseCloudflareRealtimeFanout ? 'cloudflare-realtime-sfu' : 'direct-webrtc',
       });
