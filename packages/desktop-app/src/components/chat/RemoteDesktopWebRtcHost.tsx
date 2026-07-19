@@ -24,6 +24,7 @@ import {
   REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
   isDefaultSelfViewerSessionId,
 } from './remoteDesktopSessionIds';
+import { resolveRemoteDesktopPeerPinReleaseState } from './remoteDesktopWebRtcHostLifecycle';
 
 type RemoteDesktopWebRtcRequest = {
   streamId: string;
@@ -1211,27 +1212,23 @@ const startHostCursorMetadataPublisher = (
     try {
       const result = (await electronInvoke('remote-desktop:get-cursor-position', {
         displayId: connection.request.displayId ?? null,
-      })) as
-        | {
-            success?: boolean;
-            x?: number;
-            y?: number;
-            cursorShape?: unknown;
-            displayId?: number | null;
-            displayBounds?: WebRtcHostCursorMessage['displayBounds'];
-            updatedAt?: number;
-            error?: string;
-          }
-        | null;
+      })) as {
+        success?: boolean;
+        x?: number;
+        y?: number;
+        cursorShape?: unknown;
+        displayId?: number | null;
+        displayBounds?: WebRtcHostCursorMessage['displayBounds'];
+        updatedAt?: number;
+        error?: string;
+      } | null;
       if (!result?.success || typeof result.x !== 'number' || typeof result.y !== 'number') {
         throw new Error(result?.error || 'No cursor position returned');
       }
 
       const previous = connection.lastCursorMetadataMessage;
       const updatedAt = typeof result.updatedAt === 'number' ? result.updatedAt : Date.now();
-      const cursorShape = isWebRtcHostCursorShape(result.cursorShape)
-        ? result.cursorShape
-        : null;
+      const cursorShape = isWebRtcHostCursorShape(result.cursorShape) ? result.cursorShape : null;
       const moved = !previous || previous.x !== result.x || previous.y !== result.y;
       const shapeChanged = previous?.cursorShape !== cursorShape;
       const stale =
@@ -2179,14 +2176,9 @@ export function RemoteDesktopWebRtcHostProvider({
                 window.electronAPI!.invoke!(
                   'desktop-capture:set-display-media-target-for-stream',
                   payload
-                )) as (
-                payload: typeof sourceLookupPayload
-              ) => Promise<DesktopCaptureTargetResult>)
+                )) as (payload: typeof sourceLookupPayload) => Promise<DesktopCaptureTargetResult>)
             : null);
-        if (
-          setDisplayMediaTarget &&
-          typeof navigator.mediaDevices.getDisplayMedia === 'function'
-        ) {
+        if (setDisplayMediaTarget && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
           const targetResult = await setDisplayMediaTarget(sourceLookupPayload);
           if (targetResult?.success) {
             const resolutionHint = getCaptureResolutionHintFromSource(targetResult);
@@ -2899,13 +2891,16 @@ export function RemoteDesktopWebRtcHostProvider({
                   resolutionHint ?? undefined
                 );
                 if (!fallbackReady.ok) {
-                  console.warn('[RemoteDesktopWebRtcHost] Display media produced no frame progress', {
-                    sessionId: currentSessionId,
-                    webrtcSessionId: request.webrtcSessionId,
-                    streamId: request.streamId,
-                    progress: displayMediaProgress,
-                    track: summarizeVideoTrackQuality(displayMediaTrack),
-                  });
+                  console.warn(
+                    '[RemoteDesktopWebRtcHost] Display media produced no frame progress',
+                    {
+                      sessionId: currentSessionId,
+                      webrtcSessionId: request.webrtcSessionId,
+                      streamId: request.streamId,
+                      progress: displayMediaProgress,
+                      track: summarizeVideoTrackQuality(displayMediaTrack),
+                    }
+                  );
                 }
               }
             } catch (error) {
@@ -3265,7 +3260,8 @@ export function RemoteDesktopWebRtcHostProvider({
               maxRetransmits: 0,
             });
             connection.cursorMetadataChannel = cursorChannel;
-            cursorChannel.onopen = () => startHostCursorMetadataPublisher(connection, cursorChannel);
+            cursorChannel.onopen = () =>
+              startHostCursorMetadataPublisher(connection, cursorChannel);
             cursorChannel.onclose = () => {
               if (connection.cursorMetadataTimer != null) {
                 window.clearInterval(connection.cursorMetadataTimer);
@@ -3279,11 +3275,14 @@ export function RemoteDesktopWebRtcHostProvider({
               }
             };
           } catch (error) {
-            console.warn('[RemoteDesktopWebRtcHost] Failed to create host cursor metadata channel', {
-              webrtcSessionId: request.webrtcSessionId,
-              streamId: request.streamId,
-              error,
-            });
+            console.warn(
+              '[RemoteDesktopWebRtcHost] Failed to create host cursor metadata channel',
+              {
+                webrtcSessionId: request.webrtcSessionId,
+                streamId: request.streamId,
+                error,
+              }
+            );
           }
         }
         activeHostsRef.current.set(request.webrtcSessionId, connection);
@@ -3302,16 +3301,33 @@ export function RemoteDesktopWebRtcHostProvider({
           void logWebRtcHostPerfStats(connection);
         }, WEBRTC_HOST_PERF_LOG_INTERVAL_MS);
         void logWebRtcHostPerfStats(connection);
+        const reportPeerState = (
+          connectionState: 'connected' | 'disconnected' | 'failed' | 'closed'
+        ): void => {
+          const invokePeerState = getElectronInvoke();
+          if (!invokePeerState) {
+            return;
+          }
+          void invokePeerState('remote-desktop:webrtc-peer-state', {
+            webrtcSessionId: request.webrtcSessionId,
+            connectionState,
+          }).catch(() => {});
+        };
 
         for (const track of displayStream.getVideoTracks()) {
           track.contentHint = 'detail';
           track.addEventListener(
             'ended',
             () => {
+              const currentHost = activeHostsRef.current.get(request.webrtcSessionId);
+              if (currentHost?.token !== hostToken || currentHost.peer !== peer) {
+                return;
+              }
               console.warn('[RemoteDesktopWebRtcHost] Capture track ended', {
                 streamId: request.streamId,
                 webrtcSessionId: request.webrtcSessionId,
               });
+              reportPeerState('closed');
               markHostSessionClosed(request.webrtcSessionId);
               cleanupHostConnection(request.webrtcSessionId);
             },
@@ -3360,9 +3376,7 @@ export function RemoteDesktopWebRtcHostProvider({
               return { ok: false, error: 'IPC frame fallback returned no video track' };
             }
             fallbackVideoTrack.contentHint = 'detail';
-            const videoSenders = peer
-              .getSenders()
-              .filter(sender => sender.track?.kind === 'video');
+            const videoSenders = peer.getSenders().filter(sender => sender.track?.kind === 'video');
             if (videoSenders.length === 0) {
               fallbackCapture.cleanup();
               return { ok: false, error: 'No video sender was available for fallback replacement' };
@@ -3391,13 +3405,16 @@ export function RemoteDesktopWebRtcHostProvider({
             return { ok: true };
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            console.warn('[RemoteDesktopWebRtcHost] Failed to replace stalled capture with fallback', {
-              sessionId: currentSessionId,
-              webrtcSessionId: request.webrtcSessionId,
-              streamId: request.streamId,
-              reason,
-              error: message,
-            });
+            console.warn(
+              '[RemoteDesktopWebRtcHost] Failed to replace stalled capture with fallback',
+              {
+                sessionId: currentSessionId,
+                webrtcSessionId: request.webrtcSessionId,
+                streamId: request.streamId,
+                reason,
+                error: message,
+              }
+            );
             return { ok: false, error: message };
           }
         };
@@ -3437,14 +3454,17 @@ export function RemoteDesktopWebRtcHostProvider({
               code: 'ipc_frame_fallback_failed',
               recoverable: true,
             }).catch(() => {});
-            console.warn('[RemoteDesktopWebRtcHost] Closing stalled host session after fallback failed', {
-              sessionId: currentSessionId,
-              streamId: request.streamId,
-              webrtcSessionId: request.webrtcSessionId,
-              reason,
-              fallbackError: result.error,
-              ...payload,
-            });
+            console.warn(
+              '[RemoteDesktopWebRtcHost] Closing stalled host session after fallback failed',
+              {
+                sessionId: currentSessionId,
+                streamId: request.streamId,
+                webrtcSessionId: request.webrtcSessionId,
+                reason,
+                fallbackError: result.error,
+                ...payload,
+              }
+            );
             stopHostForCurrentRequest({ markSessionClosed: true });
           });
         };
@@ -3563,6 +3583,9 @@ export function RemoteDesktopWebRtcHostProvider({
         };
 
         peer.onconnectionstatechange = () => {
+          if (!isCurrentHost()) {
+            return;
+          }
           if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
             logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Peer connection state changed', {
               streamId: request.streamId,
@@ -3571,6 +3594,7 @@ export function RemoteDesktopWebRtcHostProvider({
             });
           }
           if (peer.connectionState === 'connected') {
+            reportPeerState('connected');
             clearDisconnectedGrace();
             return;
           }
@@ -3579,14 +3603,25 @@ export function RemoteDesktopWebRtcHostProvider({
             if (disconnectedCleanupTimer == null) {
               disconnectedCleanupTimer = window.setTimeout(() => {
                 disconnectedCleanupTimer = null;
-                if (peer.connectionState === 'disconnected') {
+                const releaseState = resolveRemoteDesktopPeerPinReleaseState({
+                  connectionState: peer.connectionState,
+                  disconnectedGraceExpired: true,
+                });
+                if (isCurrentHost() && releaseState) {
+                  // Keep the supervisor pin during transient ICE loss. Releasing it before
+                  // the recovery grace expires lets a concurrent rollout reap this host.
+                  reportPeerState(releaseState);
                   stopHostForCurrentRequest();
                 }
               }, DISCONNECTED_GRACE_PERIOD_MS);
             }
             return;
           }
-          if (peer.connectionState === 'closed' || peer.connectionState === 'failed') {
+          const releaseState = resolveRemoteDesktopPeerPinReleaseState({
+            connectionState: peer.connectionState,
+          });
+          if (releaseState) {
+            reportPeerState(releaseState);
             stopHostForCurrentRequest();
           }
         };

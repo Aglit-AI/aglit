@@ -6202,7 +6202,7 @@ const registerAppLevelIpcHandlers = () => {
     }
   );
 
-+  ipcMain.removeHandler('remote-desktop:webrtc-list-pending-sessions');
+  +ipcMain.removeHandler('remote-desktop:webrtc-list-pending-sessions');
   ipcMain.handle(
     'remote-desktop:webrtc-list-pending-sessions',
     async (_event: IpcMainInvokeEvent, payload?: { since?: number }) => {
@@ -6471,7 +6471,71 @@ const registerAppLevelIpcHandlers = () => {
     }
   );
 
-
+  ipcMain.removeHandler('remote-desktop:webrtc-peer-state');
+  ipcMain.handle(
+    'remote-desktop:webrtc-peer-state',
+    async (
+      _event: IpcMainInvokeEvent,
+      payload?: {
+        webrtcSessionId?: string;
+        connectionState?: 'connected' | 'disconnected' | 'failed' | 'closed';
+      }
+    ) => {
+      const sessionId =
+        typeof payload?.webrtcSessionId === 'string' ? payload.webrtcSessionId.trim() : '';
+      const connectionState = payload?.connectionState;
+      if (
+        !sessionId ||
+        (connectionState !== 'connected' &&
+          connectionState !== 'disconnected' &&
+          connectionState !== 'failed' &&
+          connectionState !== 'closed')
+      ) {
+        return { success: false, error: 'webrtcSessionId and connectionState are required' };
+      }
+      const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
+      const supervisorPort = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim();
+      if (!generationId || !supervisorPort) {
+        return { success: true, reported: false };
+      }
+      const supervisorHost = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
+      const url = `http://${supervisorHost}:${supervisorPort}/__aglit/deploy/report-webrtc-peer-state`;
+      const body = JSON.stringify({ generationId, sessionId, connectionState });
+      try {
+        if (typeof fetch === 'function') {
+          await fetch(url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+          });
+        } else {
+          await new Promise<void>((resolve, reject) => {
+            const httpMod = require('http');
+            const req = httpMod.request(
+              url,
+              { method: 'POST', headers: { 'content-type': 'application/json' } },
+              () => resolve()
+            );
+            req.on('error', reject);
+            req.write(body);
+            req.end();
+          });
+        }
+        return { success: true, reported: true };
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] failed to report peer state to supervisor', {
+          generationId,
+          sessionId,
+          connectionState,
+          error,
+        });
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
   ipcMain.removeHandler('remote-desktop:webrtc-capture-frame');
   ipcMain.handle(
     'remote-desktop:webrtc-capture-frame',
@@ -7011,8 +7075,7 @@ const allowMultipleInstances = parseBoolEnv(
   process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES,
   allowMultipleInstancesDefault
 );
-const isSupervisedRuntimeGeneration =
-  process.env.AGLIT_SUPERVISED_GENERATION === '1';
+const isSupervisedRuntimeGeneration = process.env.AGLIT_SUPERVISED_GENERATION === '1';
 
 let staleCodexRecoveryScheduled = false;
 
@@ -7112,8 +7175,7 @@ if (isElectronContext && app?.isPackaged) {
   });
 }
 const shouldRunRuntimeSupervisor =
-  !isSupervisedRuntimeGeneration &&
-  process.argv.includes('--aglit-runtime-supervisor');
+  !isSupervisedRuntimeGeneration && process.argv.includes('--aglit-runtime-supervisor');
 const shouldUseStartupPortIsolation = (): boolean =>
   isLocalDevRuntime ||
   allowMultipleInstances ||
@@ -10163,8 +10225,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
     shouldKeepManagedRendererHotWhenHidden();
   const startHidden = isAppShellHiddenForStartup();
-  const managedHostOnlyWindow =
-    mode === 'local' && startHidden && isSupervisedRuntimeGeneration;
+  const managedHostOnlyWindow = mode === 'local' && startHidden && isSupervisedRuntimeGeneration;
   if (
     process.platform === 'darwin' &&
     !startHidden &&
@@ -10916,8 +10977,7 @@ if (shouldRunRuntimeSupervisor) {
           ipcMain,
           userDataPath: PathManager.getUserDataPath(),
           deviceId: managedDeviceId,
-          publicApiBaseUrl:
-            process.env.AGLIT_PUBLIC_API_BASE_URL?.trim() || 'https://app.aglit.ai',
+          publicApiBaseUrl: process.env.AGLIT_PUBLIC_API_BASE_URL?.trim() || 'https://app.aglit.ai',
           prepareCapture(webContentsId, request) {
             pendingDisplayMediaTargetsByWebContentsId.set(webContentsId, {
               streamId: request.streamId,

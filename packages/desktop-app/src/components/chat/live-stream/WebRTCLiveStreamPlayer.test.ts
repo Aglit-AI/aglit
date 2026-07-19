@@ -2,7 +2,7 @@ import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualS
 import { shouldUseEmbeddedDesktopFullscreenActivation } from './embeddedDesktopStreamActivation';
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 import { shouldShowWebRtcFallbackFrame } from './webRtcLiveStreamRenderState';
-import { shouldRenderLocalCursorOverlay } from './localCursorOverlay';
+import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCursorOverlay';
 import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
 import {
   resolveContainedDesktopSurfaceSize,
@@ -310,5 +310,17 @@ describe('shouldRenderLocalCursorOverlay', () => {
     expect(
       shouldRenderLocalCursorOverlay({ ...baseCursor, cursorShape: 'text', pressed: true }, true)
     ).toBe(true);
+  });
+  it('keeps passive text and host cursor state from becoming a native I-beam', () => {
+    expect(resolveLocalCursorCss({ ...baseCursor, cursorShape: 'text' }, true)).toBe('default');
+    expect(
+      resolveLocalCursorCss({ ...baseCursor, cursorShape: 'text', source: 'host' }, true)
+    ).toBe('default');
+  });
+  it('uses one synthetic cursor while direct input is active', () => {
+    expect(resolveLocalCursorCss(baseCursor, true)).toBe('none');
+    expect(resolveLocalCursorCss({ ...baseCursor, cursorShape: 'text', pressed: true }, true)).toBe(
+      'none'
+    );
   });
 });

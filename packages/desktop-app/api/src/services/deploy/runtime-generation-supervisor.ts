@@ -55,7 +55,7 @@ type RuntimeGeneration = {
   desktopCaptureProbeFailureCount?: number;
   /** WebRTC peers reported connected by this generation's renderer host. */
   connectedWebRtcPeerSessionIds?: string[];
-  /** Preserve this generation until a viewer has actually connected to its replacement. */
+  /** Records that this generation owned a peer when it was demoted. */
   requiresReplacementWebRtcPeer?: boolean;
 };
 
@@ -224,8 +224,7 @@ const configuredOrphanToolOnlyDrainMaxMs = Number.parseInt(
 // gone. Twenty minutes is deliberately longer than ordinary browser/desktop calls and deploy
 // health checks while still bounding the overlap footprint.
 const ORPHAN_TOOL_ONLY_DRAIN_MAX_MS =
-  Number.isFinite(configuredOrphanToolOnlyDrainMaxMs) &&
-  configuredOrphanToolOnlyDrainMaxMs > 0
+  Number.isFinite(configuredOrphanToolOnlyDrainMaxMs) && configuredOrphanToolOnlyDrainMaxMs > 0
     ? configuredOrphanToolOnlyDrainMaxMs
     : 20 * 60_000;
 const configuredUnreadableDrainMaxMs = Number.parseInt(
@@ -2129,8 +2128,8 @@ export class RuntimeGenerationSupervisor {
         : null;
     const requestedPortsOccupied = Boolean(
       requestedPorts &&
-        (listListeningPidsForPort(requestedPorts.mainPort).length > 0 ||
-          listListeningPidsForPort(requestedPorts.remotePort).length > 0)
+      (listListeningPidsForPort(requestedPorts.mainPort).length > 0 ||
+        listListeningPidsForPort(requestedPorts.remotePort).length > 0)
     );
     const ports = requestedPorts && !requestedPortsOccupied ? requestedPorts : this.nextPortPair();
     if (requestedPorts && requestedPortsOccupied) {
@@ -3063,7 +3062,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (previous && previous.id !== id && previous.status !== 'stopped') {
       previous.status = 'draining';
       previous.drainingSince = now();
-      previous.requiresReplacementWebRtcPeer = false;
+      previous.requiresReplacementWebRtcPeer =
+        (previous.connectedWebRtcPeerSessionIds?.length ?? 0) > 0;
     }
     next.status = 'ready';
     next.promotedAt = now();
@@ -3118,8 +3118,24 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (connectionState === 'connected') {
       connected.add(sessionId);
       generation.desktopCaptureReady = true;
+      for (const key of buildRoutingPinKeysForId(sessionId)) {
+        this.state.sessionPins[key] = generation.id;
+      }
+      if (generation.id === this.state.activeGenerationId) {
+        for (const retired of Object.values(this.state.generations)) {
+          if (
+            retired.id !== generation.id &&
+            retired.status === 'draining' &&
+            retired.requiresReplacementWebRtcPeer === true &&
+            retired.connectedWebRtcPeerSessionIds?.includes(sessionId)
+          ) {
+            retired.requiresReplacementWebRtcPeer = false;
+          }
+        }
+      }
     } else {
       connected.delete(sessionId);
+      this.clearRoutingPinsForGeneration(generation.id, buildRoutingPinKeysForId(sessionId));
     }
     generation.connectedWebRtcPeerSessionIds = [...connected];
     this.persistState();
@@ -4556,7 +4572,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   ): void {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     const isLongLivedRequest = isLongLivedRemoteProxyRequest(req.url || '');
-    const isShortRemoteRequest = !requiresLocalSdkAuthorization(url.pathname) && !isLongLivedRequest;
+    const isShortRemoteRequest =
+      !requiresLocalSdkAuthorization(url.pathname) && !isLongLivedRequest;
     if (
       isShortRemoteRequest &&
       this.activeShortProxyRequests >= MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS
@@ -4611,10 +4628,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     // session starts, waits for approval, or completes a long-running tool. The SDK caller owns
     // that operation timeout. Cutting the supervisor socket off after 30 seconds makes healthy
     // task launches appear to fail and causes callers to retry them.
-    if (
-      !requiresLocalSdkAuthorization(url.pathname) &&
-      !isLongLivedRequest
-    ) {
+    if (!requiresLocalSdkAuthorization(url.pathname) && !isLongLivedRequest) {
       upstream.setTimeout(PROXY_REQUEST_TIMEOUT_MS, () => {
         proxyTimedOut = true;
         upstream.destroy(new Error('generation proxy timed out'));
@@ -4861,6 +4875,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         continue;
       }
       if (isDraining && !alreadyTerminal) {
+        const connectedWebRtcPeerCount = generation.connectedWebRtcPeerSessionIds?.length ?? 0;
+        if (connectedWebRtcPeerCount > 0) {
+          shouldRetryDrain = true;
+          console.log(
+            `[DeploySupervisor] Preserving draining generation ${generation.id}; ` +
+              `${connectedWebRtcPeerCount} desktop WebRTC peer(s) are still connected.`
+          );
+          continue;
+        }
         const drainStatus = await this.getDrainStatus(generation).catch(() => null);
         const activeWorkCount = drainStatus
           ? (drainStatus.activeWorkCount ??
@@ -4883,8 +4906,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         // Old generations cannot report per-tool timestamps. Falling back to drainingSince also
         // ensures the migration itself can clean up a legacy ghost instead of preserving it.
         const toolOnlyAgeMs = now() - (oldestToolStartedAt ?? retiredAt);
-        const staleToolOnlyWork =
-          toolOnlyWork && toolOnlyAgeMs >= ORPHAN_TOOL_ONLY_DRAIN_MAX_MS;
+        const staleToolOnlyWork = toolOnlyWork && toolOnlyAgeMs >= ORPHAN_TOOL_ONLY_DRAIN_MAX_MS;
         if (activeWorkCount !== null && activeWorkCount > 0 && !staleToolOnlyWork) {
           this.unreadableDrainSince.delete(generation.id);
           shouldRetryDrain = true;

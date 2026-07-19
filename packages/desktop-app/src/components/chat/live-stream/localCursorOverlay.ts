@@ -16,3 +16,19 @@ export const shouldRenderLocalCursorOverlay = (
   }
   return cursorOverlay.cursorShape !== 'text' || cursorOverlay.pressed;
 };
+
+export const resolveLocalCursorCss = (
+  cursorOverlay: LocalCursorOverlayState | undefined,
+  isInteractive: boolean
+): string => {
+  if (shouldRenderLocalCursorOverlay(cursorOverlay, isInteractive)) {
+    return 'none';
+  }
+  if (!isInteractive || !cursorOverlay?.visible || cursorOverlay.source === 'host') {
+    return 'default';
+  }
+  if (cursorOverlay.cursorShape === 'text' && !cursorOverlay.pressed) {
+    return 'default';
+  }
+  return cursorOverlay.cursorShape ?? 'default';
+};

@@ -27,7 +27,7 @@ import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { MobileDraggableActionRail } from './MobileDraggableActionRail';
 import { shouldUseEmbeddedDesktopFullscreenActivation } from './embeddedDesktopStreamActivation';
 import type { LiveStreamWindowVariant } from './live-stream-props';
-import { shouldRenderLocalCursorOverlay } from './localCursorOverlay';
+import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCursorOverlay';
 import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import type { VisualStreamType } from './useVisualStreamInteraction';
@@ -40,8 +40,8 @@ import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 import {
   resolveWebRtcLiveStreamRenderState,
   shouldRevealWebRtcVideoSurface,
-  shouldShowWebRtcFallbackFrame,
   shouldShowPreservedWebRtcFrame,
+  shouldShowWebRtcFallbackFrame,
   shouldSuppressSnapshotFallbackStatus,
 } from './webRtcLiveStreamRenderState';
 
@@ -199,40 +199,6 @@ const renderCursorOverlayGlyph = (cursorOverlay: LocalCursorOverlayState): React
   );
 };
 
-const getNativeCursorForOverlay = (
-  cursorOverlay: LocalCursorOverlayState | undefined
-): string | undefined => {
-  if (!cursorOverlay?.visible) {
-    return undefined;
-  }
-  switch (cursorOverlay.cursorShape) {
-    case 'pointer':
-      return 'pointer';
-    case 'text':
-      return 'text';
-    case 'crosshair':
-      return 'crosshair';
-    case 'grab':
-      return 'grab';
-    case 'grabbing':
-      return 'grabbing';
-    case 'move':
-      return 'move';
-    case 'not-allowed':
-      return 'not-allowed';
-    case 'ew-resize':
-      return 'ew-resize';
-    case 'ns-resize':
-      return 'ns-resize';
-    case 'nesw-resize':
-      return 'nesw-resize';
-    case 'nwse-resize':
-      return 'nwse-resize';
-    default:
-      return 'default';
-  }
-};
-
 const toPositiveNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
 
@@ -360,11 +326,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const mobileClient = detectMobileEmbed();
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
   const useStableDesktopMediaSurface = streamType === 'desktop' && !isPreview;
-  const nativeCursor = getNativeCursorForOverlay(localCursorOverlay);
   const shouldRenderSyntheticCursorOverlay = shouldRenderLocalCursorOverlay(
     localCursorOverlay,
     isInteractive
   );
+  const localCursorCss = resolveLocalCursorCss(localCursorOverlay, isInteractive);
   const [hasRenderableVideo, setHasRenderableVideo] = useState(false);
   const [renderSurfaceSize, setRenderSurfaceSize] = useState<{
     width: number;
@@ -1524,7 +1490,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             : {}),
           ...(tinyLandscapeContentStyle ?? {}),
           ...(shouldUseTinyLandscapeStreamLayout ? { zIndex: 0 } : {}),
-          cursor: shouldRenderSyntheticCursorOverlay ? 'none' : (nativeCursor ?? 'default'),
+          cursor: localCursorCss,
         }}
         onClick={onClick}
         onClickCapture={handleInteractiveClickCapture}
@@ -1631,7 +1597,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             className={`relative z-10 flex items-center justify-center overflow-hidden bg-black ${streamSurfaceRadiusClass}`}
             style={{
               ...(isInteractive ? { touchAction: 'none' as const } : null),
-              cursor: shouldRenderSyntheticCursorOverlay ? 'none' : (nativeCursor ?? 'default'),
+              cursor: localCursorCss,
               ...(useStableDesktopMediaSurface
                 ? stableDesktopSurfaceStyle
                 : mobileClient

@@ -2999,7 +2999,7 @@ export const useWebRtcLiveStreamInteractions = ({
           ? target
           : screen;
 
-      queueScroll({
+      void interactionRef.current.scroll({
         deltaX: event.deltaX,
         deltaY: event.deltaY,
         x: scrollOrigin?.x,
@@ -3011,7 +3011,6 @@ export const useWebRtcLiveStreamInteractions = ({
       convertToVideoCoordinates,
       interaction.isReady,
       isInteractive,
-      queueScroll,
       resolveInteractionPoints,
       updateZoom,
     ]

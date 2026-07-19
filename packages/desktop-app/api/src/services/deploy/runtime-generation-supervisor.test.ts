@@ -27,10 +27,8 @@ const restoreEnv = () => {
 let RuntimeGenerationSupervisor: RuntimeGenerationSupervisorModule['RuntimeGenerationSupervisor'];
 let isLongLivedRemoteProxyRequest: RuntimeGenerationSupervisorModule['isLongLivedRemoteProxyRequest'];
 let requiresLocalSdkAuthorization: RuntimeGenerationSupervisorModule['requiresLocalSdkAuthorization'];
-let shouldInstallManagedAppViaCanonicalPath:
-  RuntimeGenerationSupervisorModule['shouldInstallManagedAppViaCanonicalPath'];
-let selectAvailableRuntimeGenerationPortPair:
-  RuntimeGenerationSupervisorModule['selectAvailableRuntimeGenerationPortPair'];
+let shouldInstallManagedAppViaCanonicalPath: RuntimeGenerationSupervisorModule['shouldInstallManagedAppViaCanonicalPath'];
+let selectAvailableRuntimeGenerationPortPair: RuntimeGenerationSupervisorModule['selectAvailableRuntimeGenerationPortPair'];
 let tempSdkRoot = '';
 
 beforeEach(async () => {
@@ -305,7 +303,10 @@ describe('RuntimeGenerationSupervisor process handoff', () => {
     try {
       process.env.AGLIT_USER_DATA_PATH = tempRoot;
       fs.mkdirSync(path.join(tempRoot, 'ipc'), { recursive: true });
-      fs.writeFileSync(path.join(tempRoot, 'ipc', 'sdk-token.json'), JSON.stringify({ token: 'sdk-token' }));
+      fs.writeFileSync(
+        path.join(tempRoot, 'ipc', 'sdk-token.json'),
+        JSON.stringify({ token: 'sdk-token' })
+      );
       const supervisor = new RuntimeGenerationSupervisor({
         autostartGeneration: false,
         startTunnel: false,
@@ -578,9 +579,9 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         },
       },
     };
-    supervisor.checkGenerationHealth = jest.fn().mockImplementation(
-      () => new Promise(() => undefined)
-    );
+    supervisor.checkGenerationHealth = jest
+      .fn()
+      .mockImplementation(() => new Promise(() => undefined));
     const res = {
       statusCode: 0,
       setHeader: jest.fn(),
@@ -890,7 +891,10 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
   it('serves SDK requests before and after an atomic swap through the same stable listener', async () => {
     const sdkTokenDir = path.join(process.env.AGLIT_USER_DATA_PATH!, 'ipc');
     fs.mkdirSync(sdkTokenDir, { recursive: true });
-    fs.writeFileSync(path.join(sdkTokenDir, 'sdk-token.json'), JSON.stringify({ token: 'sdk-token' }));
+    fs.writeFileSync(
+      path.join(sdkTokenDir, 'sdk-token.json'),
+      JSON.stringify({ token: 'sdk-token' })
+    );
     const supervisor = makeSupervisor();
     const old = {
       id: 'old',
@@ -1914,6 +1918,144 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       )
     ).resolves.toMatchObject({ id: 'active' });
     expect(supervisor.selectCaptureReadyGeneration).not.toHaveBeenCalled();
+  });
+  it('pins a connected desktop WebRTC session to its draining generation until replacement', async () => {
+    const supervisor = makeSupervisor();
+    await supervisor.stateLoadPromise;
+    supervisor.state = {
+      activeGenerationId: 'old',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'ready',
+          startedAt: Date.now() - 120_000,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+      },
+    };
+    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
+      activeProviderInvocations: 0,
+      activeTaskRuns: 0,
+      activeToolExecutions: 0,
+      activeWorkCount: 0,
+      activeSessionIds: [],
+    });
+
+    supervisor.markWebRtcPeerState('old', 'session-1', 'connected');
+    await supervisor.promoteGeneration('next');
+
+    expect(supervisor.state.generations.old).toMatchObject({
+      status: 'draining',
+      requiresReplacementWebRtcPeer: true,
+      connectedWebRtcPeerSessionIds: ['session-1'],
+    });
+    await expect(
+      supervisor.selectGeneration(
+        request('/remote-access/api/chats/chat-1/remote-desktop/webrtc/sessions/session-1/offer')
+      )
+    ).resolves.toMatchObject({ id: 'old' });
+    await supervisor.reapDrainedGenerations(true);
+    expect(supervisor.state.generations.old.status).toBe('draining');
+
+    supervisor.markWebRtcPeerState('next', 'session-1', 'connected');
+    supervisor.markWebRtcPeerState('old', 'session-1', 'disconnected');
+    await supervisor.reapDrainedGenerations(true);
+
+    expect(supervisor.state.generations.old.status).toBe('stopped');
+    expect(supervisor.state.sessionPins['sessionId:session-1']).toBe('next');
+  });
+  it('rolls back to the still-live stream generation when routed verification fails', async () => {
+    const supervisor = makeSupervisor();
+    await supervisor.stateLoadPromise;
+    supervisor.state = {
+      activeGenerationId: 'old',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'ready',
+          startedAt: Date.now() - 120_000,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+        candidate: {
+          id: 'candidate',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+      },
+    };
+    supervisor.markWebRtcPeerState('old', 'session-1', 'connected');
+    supervisor.verifyCandidateGenerationRouting = jest.fn().mockResolvedValue(undefined);
+    supervisor.verifyPublicCandidateCanary = jest.fn().mockResolvedValue(undefined);
+    supervisor.verifyDesktopCaptureReadyBeforePromotion = jest.fn().mockResolvedValue(undefined);
+    supervisor.verifyDesktopCaptureReadyAfterPromotion = jest.fn().mockResolvedValue(undefined);
+    supervisor.checkGenerationHealth = jest.fn().mockResolvedValue({
+      ok: true,
+      mainOk: true,
+      remoteOk: true,
+      checkedAt: Date.now(),
+    });
+    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
+      activeProviderInvocations: 0,
+      activeTaskRuns: 0,
+      activeToolExecutions: 0,
+      activeWorkCount: 0,
+      activeSessionIds: [],
+    });
+    supervisor.verifyActiveGenerationRouting = jest.fn().mockImplementation(async () => {
+      await supervisor.reapDrainedGenerations(true);
+      throw new Error('candidate routed verification failed');
+    });
+
+    await expect(supervisor.promoteGenerationWithRollback('candidate')).rejects.toThrow(
+      'candidate routed verification failed'
+    );
+
+    expect(supervisor.state.activeGenerationId).toBe('old');
+    expect(supervisor.state.generations.old.status).toBe('ready');
+    expect(supervisor.state.generations.candidate.status).toBe('failed');
   });
   it('does not keep a draining generation alive for terminal-only activity', async () => {
     const supervisor = makeSupervisor();
