@@ -235,6 +235,29 @@ describe('chat-orchestrator resident provider ownership', () => {
     ).toBe(false);
   });
 
+  it('drops stale pid-less provider entries from generation drain accounting', () => {
+    const streamId = `${TEST_STREAM_PREFIX}stale-pidless-drain`;
+    orchestrator.registerProviderInvocation(
+      streamId,
+      {
+        agentId: 'root-agent',
+        sessionId: 'stale-pidless-session',
+        startTime: Date.now() - 10 * 60_000,
+        lastActivity: Date.now() - 10 * 60_000,
+        provider: 'codex',
+        status: 'active',
+      },
+      { persist: false }
+    );
+
+    expect(
+      orchestrator
+        .getDrainBlockingProviderInvocations()
+        .some(item => item.streamId === streamId)
+    ).toBe(false);
+    expect(orchestrator.getProviderInvocationEntry(streamId)).toBeUndefined();
+  });
+
   it('persists terminal state before cold-reaping an old-generation provider=task group', () => {
     const streamId = `${TEST_STREAM_PREFIX}persisted-task`;
     const pid = 515_151;

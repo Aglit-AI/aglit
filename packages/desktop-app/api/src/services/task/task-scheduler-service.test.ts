@@ -697,6 +697,26 @@ describe('TaskSchedulerService polling interval', () => {
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 
+  it('does not attribute another generation\'s task provider to local drain ownership', () => {
+    const service = createService();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-cross-generation-drain-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const sessionId = 'task-owned-by-another-generation';
+    const sessionDir = path.join(tempUserData, 'sessions', sessionId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'session-config.json'),
+      JSON.stringify({ taskId: 'remote-generation-task' })
+    );
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([
+      { streamId: sessionId, sessionId, provider: 'codex', status: 'active' } as any,
+    ]);
+    jest.spyOn(service as any, 'getLiveTaskProcessSessionIds').mockReturnValue(new Set());
+
+    expect((service as any).getActiveRunCount()).toBe(1);
+    expect((service as any).getDrainBlockingRunCount()).toBe(0);
+  });
+
   it('does not retry a task while a previous provider session for the same ticket is still active', async () => {
     const service = createService();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-active-same-ticket-'));

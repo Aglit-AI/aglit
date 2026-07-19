@@ -2049,7 +2049,12 @@ export class TaskSchedulerService {
     for (const value of this.runningTaskCounts.values()) {
       inMemoryCount += Math.max(0, value);
     }
-    return Math.max(inMemoryCount, this.getActiveRunCount());
+    // `getActiveRunCount()` intentionally discovers providers and task processes across every
+    // managed generation so scheduler admission cannot start duplicates. Drain ownership is
+    // different: each generation must report only orchestration it launched and still owns.
+    // Counting cross-generation residents here makes every old generation see the active
+    // generation's tasks and therefore prevents any generation from ever reaping.
+    return inMemoryCount;
   }
 
   private isScheduledTaskSession(sessionId: string): boolean {

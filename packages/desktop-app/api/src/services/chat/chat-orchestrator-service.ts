@@ -1375,14 +1375,21 @@ const isProcessAlive = (pid?: number): boolean => {
 
 const pruneDeadActiveProviderInvocations = (): number => {
   let removed = 0;
+  const currentTime = Date.now();
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     if (entry.status && entry.status !== 'active') {
       continue;
     }
     if (typeof entry.pid !== 'number' || !Number.isFinite(entry.pid)) {
-      continue;
-    }
-    if (isProcessAlive(entry.pid)) {
+      // Cross-generation cancellation can terminate a provider tree from the new owner while the
+      // old Electron process still retains its in-memory registry entry. Keep fresh pid-less
+      // entries during provider startup, but do not let a silent orphan retain an obsolete
+      // generation forever after the normal provider stall window.
+      const lastActivity = entry.lastActivity ?? entry.startTime;
+      if (currentTime - lastActivity < CODEX_STALL_GUARD_IDLE_MS) {
+        continue;
+      }
+    } else if (isProcessAlive(entry.pid)) {
       continue;
     }
     activeProviderInvocations.delete(streamId);
