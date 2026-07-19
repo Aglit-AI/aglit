@@ -1642,8 +1642,7 @@ function AppContent(): React.JSX.Element {
         return false;
       }
 
-      const isSuggestedFollowUp = /^followup_[1-3]$/.test(actionIdentifier);
-      if (actionIdentifier === 'reply' || isSuggestedFollowUp) {
+      if (actionIdentifier === 'reply') {
         const userText = (response as { userText?: unknown }).userText;
         const replyText =
           resolveMobileNotificationReplyText(
@@ -1718,7 +1717,8 @@ function AppContent(): React.JSX.Element {
         return false;
       }
 
-      if (!isDefaultTap) {
+      const isViewSessionAction = actionIdentifier === 'view_session';
+      if (!isDefaultTap && !isViewSessionAction) {
         console.warn('[Notifications] Ignoring unknown non-navigation action', {
           actionIdentifier,
         });

@@ -42,9 +42,7 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
       acknowledge(context, notificationId, "Reason required")
       return
     }
-    if (action == "approve" || action == "reject") {
-      acknowledge(context, notificationId, if (action == "approve") "Approved" else "Rejected")
-    }
+    acknowledge(context, notificationId, acknowledgementText(action, completed = false))
 
     val payload = JSONObject()
       .put("action", action)
@@ -69,8 +67,15 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
       connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
       val status = connection.responseCode
       Log.i(TAG, "Notification action $action completed with status $status")
+      acknowledge(
+        context,
+        notificationId,
+        if (status in 200..299) acknowledgementText(action, completed = true)
+        else "Action failed — view the session to retry"
+      )
     } catch (error: Exception) {
       Log.w(TAG, "Notification action $action failed", error)
+      acknowledge(context, notificationId, "Action failed — view the session to retry")
     } finally {
       connection.disconnect()
     }
@@ -121,14 +126,14 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
 
       data["deepLink"]?.takeIf { it.isNotBlank() }?.let { deepLink ->
         val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLink), context, MainActivity::class.java)
-        builder.setContentIntent(
-          PendingIntent.getActivity(
-            context,
-            notificationId,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-          )
+        val openPendingIntent = PendingIntent.getActivity(
+          context,
+          notificationId,
+          openIntent,
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        builder.setContentIntent(openPendingIntent)
+        builder.addAction(0, "View Session", openPendingIntent)
       }
 
       actions.forEachIndexed { index, (action, title) ->
@@ -169,6 +174,16 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
         .build()
       (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
         .notify(notificationId, notification)
+    }
+
+    private fun acknowledgementText(action: String, completed: Boolean): String = when (action) {
+      "approve" -> if (completed) "Approved" else "Approving…"
+      "reject" -> if (completed) "Rejected" else "Rejecting…"
+      "reply" -> if (completed) "Reply sent" else "Sending reply…"
+      "add_todo" -> if (completed) "Todo added" else "Adding todo…"
+      "reopen_todo" -> if (completed) "Todo reopened" else "Reopening todo…"
+      "send_clarification" -> if (completed) "Clarification sent" else "Sending clarification…"
+      else -> if (completed) "Action completed" else "Sending…"
     }
   }
 }

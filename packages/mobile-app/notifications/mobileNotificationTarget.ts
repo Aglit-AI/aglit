@@ -91,10 +91,11 @@ const buildNotificationProofAttachment = (
   proofImageUrl: string,
   data: NotificationTargetData
 ): SessionMessageAttachment => {
-  const name = readNotificationText(data, 'proofImageName', 'imageName', 'filename') ??
+  const name =
+    readNotificationText(data, 'proofImageName', 'imageName', 'filename') ??
     'Notification proof image';
-  const mimeType = readNotificationText(data, 'proofImageMimeType', 'imageMimeType', 'mimeType') ??
-    'image/png';
+  const mimeType =
+    readNotificationText(data, 'proofImageMimeType', 'imageMimeType', 'mimeType') ?? 'image/png';
   const attachment: SessionMessageAttachment = {
     name,
     mimeType,
@@ -241,35 +242,10 @@ export function buildMobileNotificationSessionSnapshot(
 
 export function buildMobileNotificationResponseDeepLink(
   notificationData: NotificationTargetData,
-  actionIdentifier?: string | null,
-  userText?: string | null
+  _actionIdentifier?: string | null,
+  _userText?: string | null
 ): string | undefined {
-  const deepLink = buildMobileNotificationDeepLink(notificationData);
-  if (!deepLink) {
-    return undefined;
-  }
-
-  let followUp: string | undefined;
-  if (actionIdentifier === 'reply') {
-    followUp =
-      typeof userText === 'string' && userText.trim().length > 0 ? userText.trim() : undefined;
-  } else if (actionIdentifier?.startsWith('followup_')) {
-    const index = Number.parseInt(actionIdentifier.slice('followup_'.length), 10);
-    if (index >= 1 && index <= 3) {
-      followUp = readNonEmptyString(notificationData, `followUp${index}`);
-    }
-  }
-  if (!followUp) {
-    return deepLink;
-  }
-
-  try {
-    const url = new URL(deepLink);
-    url.searchParams.set('followup', followUp);
-    return url.toString();
-  } catch {
-    return `${deepLink}${deepLink.includes('?') ? '&' : '?'}followup=${encodeURIComponent(followUp)}`;
-  }
+  return buildMobileNotificationDeepLink(notificationData);
 }
 
 export function resolveMobileNotificationReplyText(
@@ -278,15 +254,9 @@ export function resolveMobileNotificationReplyText(
   userText?: string | null
 ): string | undefined {
   if (actionIdentifier === 'reply') {
-    return typeof userText === 'string' && userText.trim().length > 0
-      ? userText.trim()
-      : undefined;
+    return typeof userText === 'string' && userText.trim().length > 0 ? userText.trim() : undefined;
   }
-  const followUpMatch = /^followup_([1-3])$/.exec(actionIdentifier ?? '');
-  if (!followUpMatch) {
-    return undefined;
-  }
-  return readNonEmptyString(notificationData, `followUp${followUpMatch[1]}`);
+  return undefined;
 }
 
 export function buildMobileNotificationResponseKey(

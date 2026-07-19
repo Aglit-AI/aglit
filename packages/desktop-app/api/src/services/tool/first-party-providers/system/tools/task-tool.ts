@@ -892,22 +892,11 @@ export class TaskTool extends BaseTool {
     if (!this.agentManagementService?.sendTaskCreatedPushNotification) {
       return;
     }
-    const taskRecord = task as Task & {
-      ticketId?: string;
-      workspaceId?: string;
-      chatSessionId?: string;
-      requestedByEmail?: string;
-      allowedNotificationRecipientEmails?: string[];
-    };
     const targetAgentId = getTaskSequenceAgentId(task.sequence) ?? 'root-agent';
-    const requestedByEmail = parseOptionalNonEmptyString(
-      taskRecord.requestedByEmail
-    )?.toLowerCase();
+    const requestedByEmail = parseOptionalNonEmptyString(task.requestedByEmail)?.toLowerCase();
     const allowedNotificationRecipientEmails = requestedByEmail
       ? [requestedByEmail]
-      : readStringList(taskRecord.allowedNotificationRecipientEmails)?.map(value =>
-          value.toLowerCase()
-        );
+      : readStringList(task.allowedNotificationRecipientEmails)?.map(value => value.toLowerCase());
     void this.agentManagementService
       .sendTaskCreatedPushNotification(
         targetAgentId,
@@ -915,9 +904,9 @@ export class TaskTool extends BaseTool {
         task.id,
         task.name,
         {
-          ticketId: taskRecord.ticketId,
-          workspaceId: taskRecord.workspaceId,
-          sessionId: taskRecord.chatSessionId,
+          ticketId: task.ticketId,
+          workspaceId: task.workspaceId,
+          sessionId: task.chatSessionId,
           toolReason,
           allowedNotificationRecipientEmails,
           accessToken: publicApiAccessToken,

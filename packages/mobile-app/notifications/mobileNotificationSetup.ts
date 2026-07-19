@@ -56,6 +56,13 @@ export function configureMobileNotificationSetup(): void {
         placeholder: 'Type your reply...',
       },
     },
+    {
+      identifier: 'view_session',
+      buttonTitle: 'View Session',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
   ]);
 
   void Notifications.setNotificationCategoryAsync('task_actions', [
@@ -76,6 +83,11 @@ export function configureMobileNotificationSetup(): void {
         submitButtonTitle: 'Send',
         placeholder: 'Clarify what the agent should do…',
       },
+    },
+    {
+      identifier: 'view_session',
+      buttonTitle: 'View Session',
+      options: { opensAppToForeground: true },
     },
   ]);
 
@@ -107,56 +119,10 @@ export function configureMobileNotificationSetup(): void {
         placeholder: 'Clarify what the agent should do…',
       },
     },
-  ]);
-
-  void Notifications.setNotificationCategoryAsync('session_reply_1', [
     {
-      identifier: 'followup_1',
-      buttonTitle: 'Follow-up',
-      options: {
-        opensAppToForeground: true,
-      },
-    },
-  ]);
-
-  void Notifications.setNotificationCategoryAsync('session_reply_2', [
-    {
-      identifier: 'followup_1',
-      buttonTitle: 'Option 1',
-      options: {
-        opensAppToForeground: true,
-      },
-    },
-    {
-      identifier: 'followup_2',
-      buttonTitle: 'Option 2',
-      options: {
-        opensAppToForeground: true,
-      },
-    },
-  ]);
-
-  void Notifications.setNotificationCategoryAsync('session_reply_3', [
-    {
-      identifier: 'followup_1',
-      buttonTitle: 'Option 1',
-      options: {
-        opensAppToForeground: true,
-      },
-    },
-    {
-      identifier: 'followup_2',
-      buttonTitle: 'Option 2',
-      options: {
-        opensAppToForeground: true,
-      },
-    },
-    {
-      identifier: 'followup_3',
-      buttonTitle: 'Option 3',
-      options: {
-        opensAppToForeground: true,
-      },
+      identifier: 'view_session',
+      buttonTitle: 'View Session',
+      options: { opensAppToForeground: true },
     },
   ]);
 }

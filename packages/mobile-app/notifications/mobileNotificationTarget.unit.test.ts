@@ -68,18 +68,18 @@ test('does not create a notification target without a session', () => {
   assert.equal(buildMobileNotificationDeepLink({ agentId: 'agent-1' }), undefined);
 });
 
-test('carries notification reply text into the exact chat deep link', () => {
+test('does not turn a background reply into a navigation deep link', () => {
   assert.equal(
     buildMobileNotificationResponseDeepLink(
       { deepLink: 'aglit-ai://session/agent-1/session-1' },
       'reply',
       'Continue with the fix'
     ),
-    'aglit-ai://session/agent-1/session-1?followup=Continue+with+the+fix'
+    'aglit-ai://session/agent-1/session-1'
   );
 });
 
-test('carries the selected notification follow-up into the chat deep link', () => {
+test('ignores legacy numbered follow-up actions for navigation', () => {
   assert.equal(
     buildMobileNotificationResponseDeepLink(
       {
@@ -88,17 +88,17 @@ test('carries the selected notification follow-up into the chat deep link', () =
       },
       'followup_2'
     ),
-    'aglit-ai://session/agent-1/session-1?followup=Show+proof'
+    'aglit-ai://session/agent-1/session-1'
   );
 });
 
 test('uses notification request and action identity to deduplicate tap replay', () => {
   assert.equal(
     buildMobileNotificationResponseKey({
-      actionIdentifier: 'view',
+      actionIdentifier: 'view_session',
       notification: { request: { identifier: 'notification-1' } },
     }),
-    'notification-1:view'
+    'notification-1:view_session'
   );
 });
 
@@ -107,13 +107,16 @@ test('resolves typed native replies without treating notification taps as messag
   assert.equal(resolveMobileNotificationReplyText({}, 'default', 'Do not send'), undefined);
 });
 
-test('resolves suggested follow-up actions from their matching payload field', () => {
+test('does not treat legacy suggested follow-ups as native replies', () => {
   assert.equal(
     resolveMobileNotificationReplyText(
       { followUp1: 'First choice', followUp2: 'Second choice' },
       'followup_2'
     ),
-    'Second choice'
+    undefined
   );
-  assert.equal(resolveMobileNotificationReplyText({ followUp4: 'Invalid' }, 'followup_4'), undefined);
+  assert.equal(
+    resolveMobileNotificationReplyText({ followUp4: 'Invalid' }, 'followup_4'),
+    undefined
+  );
 });

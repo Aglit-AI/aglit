@@ -1688,7 +1688,7 @@ export class PushNotificationService {
         title,
         body: 'Finish or complete the requested action, or send clarification here',
         actionable: true,
-        category: 'task_actions',
+        category: 'session_reply',
         autoDismiss: false,
         data: {
           agentId,
@@ -1803,7 +1803,8 @@ export class PushNotificationService {
       title,
       body,
       actionable: false,
-      ...(actionCredential ? { category: 'task_actions' as const, autoDismiss: false } : {}),
+      category: actionCredential ? 'task_actions' : undefined,
+      autoDismiss: actionCredential ? false : undefined,
       data: {
         agentId,
         taskId,

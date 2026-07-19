@@ -117,9 +117,8 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
       return true
     }
 
-    if action == "approve" || action == "reject" {
-      acknowledgeApproval(response.notification, approved: action == "approve")
-    }
+    let notification = response.notification
+    acknowledgeAction(notification, body: acknowledgementBody(for: action, completed: false))
 
     var payload: [String: Any] = [
       "action": action,
@@ -140,13 +139,20 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
     request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
 
     let taskIdentifier = UIApplication.shared.beginBackgroundTask(withName: "notification-action")
-    URLSession.shared.dataTask(with: request) { _, response, error in
+    URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      let succeeded = error == nil && (200..<300).contains(status)
       if let error {
         NSLog("[NotificationActions] %@ failed: %@", action, error.localizedDescription)
       } else {
         NSLog("[NotificationActions] %@ completed with status %d", action, status)
       }
+      self?.acknowledgeAction(
+        notification,
+        body: succeeded
+          ? self?.acknowledgementBody(for: action, completed: true) ?? "Action completed"
+          : "Action failed — view the session to retry"
+      )
       if taskIdentifier != .invalid {
         UIApplication.shared.endBackgroundTask(taskIdentifier)
       }
@@ -155,16 +161,28 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
     return true
   }
 
-  private func acknowledgeApproval(_ notification: UNNotification, approved: Bool) {
+  private func acknowledgeAction(_ notification: UNNotification, body: String) {
     let center = UNUserNotificationCenter.current()
     let identifier = notification.request.identifier
     center.removeDeliveredNotifications(withIdentifiers: [identifier])
     let content = UNMutableNotificationContent()
     content.title = notification.request.content.title
-    content.body = approved ? "Approved" : "Rejected"
+    content.body = body
     content.sound = nil
     content.categoryIdentifier = ""
     center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+  }
+
+  private func acknowledgementBody(for action: String, completed: Bool) -> String {
+    switch action {
+    case "approve": return completed ? "Approved" : "Approving…"
+    case "reject": return completed ? "Rejected" : "Rejecting…"
+    case "reply": return completed ? "Reply sent" : "Sending reply…"
+    case "add_todo": return completed ? "Todo added" : "Adding todo…"
+    case "reopen_todo": return completed ? "Todo reopened" : "Reopening todo…"
+    case "send_clarification": return completed ? "Clarification sent" : "Sending clarification…"
+    default: return completed ? "Action completed" : "Sending…"
+    }
   }
 
   private func nonEmptyString(_ value: Any?) -> String? {

@@ -6,7 +6,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import type { PushNotificationDeliveryResult } from '@aglit-ai/types';
+import type { PushNotificationDeliveryResult, PushNotificationPayload } from '@aglit-ai/types';
 import {
   PushNotificationService,
   shouldUseSimulatorPushDelivery,
@@ -17,7 +17,7 @@ import { PathManager } from '../../utils/path-manager';
 
 type SendToUserMock = (
   accessToken: string,
-  payload: any,
+  payload: PushNotificationPayload,
   sensitivePayload?: Record<string, unknown>,
   options?: { recipientEmails?: string[] }
 ) => Promise<PushNotificationDeliveryResult[]>;
@@ -377,7 +377,7 @@ describe('PushNotificationService tool approval notifications', () => {
     expect(sendToUser).toHaveBeenCalledTimes(1);
     const [, payload, sensitivePayload] = sendToUser.mock.calls[0] as [
       string,
-      any,
+      PushNotificationPayload,
       Record<string, unknown>,
     ];
 
@@ -1226,11 +1226,7 @@ describe('PushNotificationService todo completed notifications', () => {
     });
 
     expect(sendToUser).toHaveBeenCalledTimes(1);
-    const [, payload, sensitivePayload] = sendToUser.mock.calls[0] as [
-      string,
-      any,
-      Record<string, unknown>,
-    ];
+    const [, payload, sensitivePayload] = sendToUser.mock.calls[0]!;
     const expectedDeepLink =
       'aglit-ai://devices/remote-device-1/workspaces/workspace-1/chats/session-1?taskId=task-1&ticketId=AGLE-754';
     expect(payload).toMatchObject({
@@ -1341,10 +1337,15 @@ describe('PushNotificationService todo completed notifications', () => {
       ticketId: 'AGLE-755',
     });
 
-    const [, payload] = sendToUser.mock.calls[0] as [string, any, Record<string, unknown>];
+    const [, payload] = sendToUser.mock.calls[0]!;
     expect(payload).toMatchObject({
       title: 'Agle created task AGLE-755: Validate task creation',
       body: 'Validate task creation',
+      data: {
+        taskId: 'task-2',
+        ticketId: 'AGLE-755',
+        deepLink: 'aglit-ai://dashboard?taskId=task-2&ticketId=AGLE-755',
+      },
     });
   });
 
@@ -1590,5 +1591,64 @@ describe('PushNotificationService todo completed notifications', () => {
       'Verify desktop stream reconnects\nReason: Cancelled without a concrete reason'
     );
     expect(sensitivePayload.cancelledReason).toBe('Cancelled without a concrete reason');
+  });
+
+  it('records recipient, device, and content audit details for each delivery', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-audit-'));
+    const logDirectory = path.join(userDataRoot, 'logs');
+    const storageManager = createMockStorageManager(userDataRoot);
+    const service = new PushNotificationService(storageManager as any);
+    const helperLogSpy = jest
+      .spyOn(PathManager, 'getHelperLogDirectory')
+      .mockReturnValue(logDirectory);
+
+    try {
+      (service as any).enqueueNotificationAudit({
+        payload: {
+          type: 'task_created',
+          title: 'Agle created task AGLE-1277: Notify task owner once',
+          body: 'Owner notification queued.',
+          category: 'task_actions',
+          data: {
+            taskId: 'task-1277',
+            ticketId: 'AGLE-1277',
+            sessionId: 'session-1277',
+            workspaceId: 'workspace-1',
+            deviceId: 'desktop-1',
+          },
+        },
+        recipientEmails: ['owner@aglit.ai'],
+        targets: [
+          { deviceId: 'iphone-1', platform: 'ios', service: 'apns', name: "Allen's iPhone" },
+        ],
+        results: [{ deviceId: 'iphone-1', success: true, timestamp: new Date().toISOString() }],
+        mode: 'relay',
+      });
+      await (service as any).notificationAuditWrite;
+
+      const record = JSON.parse(
+        fs.readFileSync(path.join(logDirectory, 'notification-delivery.jsonl'), 'utf8').trim()
+      );
+      expect(record).toMatchObject({
+        mode: 'relay',
+        recipients: ['owner@aglit.ai'],
+        content: {
+          title: 'Agle created task AGLE-1277: Notify task owner once',
+          body: 'Owner notification queued.',
+          category: 'task_actions',
+          taskId: 'task-1277',
+          ticketId: 'AGLE-1277',
+          sessionId: 'session-1277',
+          workspaceId: 'workspace-1',
+          remoteDeviceId: 'desktop-1',
+        },
+        targets: [
+          { deviceId: 'iphone-1', platform: 'ios', service: 'apns', name: "Allen's iPhone" },
+        ],
+        results: [{ deviceId: 'iphone-1', success: true }],
+      });
+    } finally {
+      helperLogSpy.mockRestore();
+    }
   });
 });

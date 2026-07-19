@@ -30,7 +30,7 @@ test('native rich notifications never promote appIcon presentation metadata to m
   }
 });
 
-test('approval notifications expose only working approve and reject actions', () => {
+test('approval notifications expose only native Approve and Reject actions', () => {
   const entrySource = fs.readFileSync(path.join(mobileRoot, 'index.js'), 'utf8');
   const setupSource = fs.readFileSync(
     path.join(mobileRoot, 'notifications/mobileNotificationSetup.ts'),
@@ -48,22 +48,33 @@ test('approval notifications expose only working approve and reject actions', ()
 
   assert.match(setupSource, /setNotificationCategoryAsync\('tool_approval'/);
   assert.match(entrySource, /configureMobileNotificationSetup\(\)/);
-  assert.match(setupSource, /identifier: 'approve'[\s\S]*buttonTitle: 'Approve'/);
-  assert.match(setupSource, /identifier: 'reject'[\s\S]*buttonTitle: 'Reject'/);
+  const approvalCategorySource = setupSource.match(
+    /setNotificationCategoryAsync\('tool_approval', \[([\s\S]*?)\]\);/
+  )?.[1];
+  assert.ok(approvalCategorySource);
+  const approvalActions = Array.from(
+    approvalCategorySource.matchAll(/identifier: '([^']+)'/g),
+    match => match[1]
+  );
+  assert.deepEqual(approvalActions, ['approve', 'reject']);
+  assert.match(approvalCategorySource, /identifier: 'approve'[\s\S]*buttonTitle: 'Approve'/);
+  assert.match(approvalCategorySource, /identifier: 'reject'[\s\S]*buttonTitle: 'Reject'/);
+  assert.doesNotMatch(approvalCategorySource, /View Session|view_session/);
   assert.doesNotMatch(setupSource, /identifier: 'approve_all'/);
   assert.doesNotMatch(responseSource, /actionIdentifier === 'approve_all'/);
   assert.doesNotMatch(setupSource, /identifier: 'view'/);
-  assert.match(setupSource, /identifier: 'approve'[\s\S]*opensAppToForeground: false/);
-  assert.match(setupSource, /identifier: 'reject'[\s\S]*opensAppToForeground: false/);
-  assert.match(iosSource, /acknowledgeApproval/);
-  assert.match(androidSource, /if \(action == "approve" \|\| action == "reject"\)/);
+  assert.match(approvalCategorySource, /identifier: 'approve'[\s\S]*opensAppToForeground: false/);
+  assert.match(approvalCategorySource, /identifier: 'reject'[\s\S]*opensAppToForeground: false/);
+  assert.match(iosSource, /acknowledgeAction/);
+  assert.match(androidSource, /acknowledge\(context, notificationId, acknowledgementText/);
   assert.match(responseSource, /RuntimeApiEndpoint\.APPROVE_TOOL_PUBLIC/);
   assert.match(responseSource, /RuntimeApiEndpoint\.REJECT_TOOL_PUBLIC/);
   assert.match(
     responseSource,
     /if \(actionIdentifier === 'approve' \|\| actionIdentifier === 'reject'\)/
   );
-  assert.match(responseSource, /if \(!isDefaultTap\)/);
+  assert.match(responseSource, /if \(!isDefaultTap && !isViewSessionAction\)/);
+  assert.match(responseSource, /actionIdentifier === 'view_session'/);
 });
 
 test('task and todo actions execute natively without foreground navigation', () => {
@@ -92,8 +103,15 @@ test('task and todo actions execute natively without foreground navigation', () 
   );
   assert.match(setupSource, /setNotificationCategoryAsync\('todo_actions'/);
   assert.match(setupSource, /identifier: 'reopen_todo'[\s\S]*placeholder: 'Reason required/);
-  assert.match(responseSource, /actionIdentifier === 'reply' \|\| isSuggestedFollowUp/);
-  assert.match(responseSource, /isSuggestedFollowUp/);
+  assert.match(responseSource, /actionIdentifier === 'reply'/);
+  assert.doesNotMatch(responseSource, /isSuggestedFollowUp/);
+  assert.doesNotMatch(setupSource, /identifier: 'followup_[1-3]'/);
+  assert.doesNotMatch(setupSource, /setNotificationCategoryAsync\('session_reply_[1-3]'/);
+  const foregroundingActions = Array.from(
+    setupSource.matchAll(/identifier: '([^']+)'[\s\S]{0,180}?opensAppToForeground: true/g),
+    match => match[1]
+  );
+  assert.deepEqual(new Set(foregroundingActions), new Set(['view_session']));
   assert.match(responseSource, /resolveMobileNotificationReplyText/);
   assert.match(responseSource, /RuntimeApiEndpoint\.PROVIDER_STREAM_PUBLIC/);
   assert.match(androidSource, /class AglitNotificationActionReceiver : BroadcastReceiver/);
@@ -101,4 +119,5 @@ test('task and todo actions execute natively without foreground navigation', () 
   assert.match(androidSource, /action == "reopen_todo" && input\.isEmpty\(\)/);
   assert.match(iosSource, /beginBackgroundTask\(withName: "notification-action"\)/);
   assert.match(iosSource, /"Idempotency-Key"/);
+  assert.match(iosSource, /acknowledgementBody\(for: action, completed: false\)/);
 });
