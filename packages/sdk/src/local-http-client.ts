@@ -73,6 +73,18 @@ const isSafePreDispatchConnectionError = (error: unknown): boolean => {
   return code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EAI_AGAIN';
 };
 
+const isRouterLevelNotFound = (status: number, payload: unknown): boolean => {
+  if (status !== 404 || !payload || typeof payload !== 'object') {
+    return false;
+  }
+  const record = payload as Record<string, unknown>;
+  return (
+    record.error === 'not_found' &&
+    typeof record.message === 'string' &&
+    record.message.startsWith('Route not found:')
+  );
+};
+
 const normalizeHttpBaseUrl = (raw: string): string | null => {
   try {
     const url = new URL(raw);
@@ -205,11 +217,16 @@ export async function callLocalSdkHttp(
             }`
           );
           Object.assign(responseError, { httpResponseReceived: true });
-          // Authentication rejection is definitive proof the handler did not
-          // execute, so trying the next local credential is safe. Any other
-          // HTTP response came from the selected runtime and must not be
-          // replayed against another port.
-          if (response.status === 401 || response.status === 403) {
+          // Authentication rejection and BaseRouter's route-level 404 are
+          // definitive proof the tool handler did not execute. Trying the next
+          // local credential/runtime is therefore safe even for POST requests.
+          // Any other HTTP response may have come from the handler and must not
+          // be replayed against another port.
+          if (
+            response.status === 401 ||
+            response.status === 403 ||
+            isRouterLevelNotFound(response.status, parsed)
+          ) {
             lastError = responseError;
             continue;
           }

@@ -143,3 +143,52 @@ test('does not replay a timed-out mutating request against fallback ports', asyn
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('retries a mutating tool request after a BaseRouter route miss', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-route-miss-'));
+  const configPath = path.join(tempDir, 'sdk-ipc.json');
+  fs.writeFileSync(configPath, JSON.stringify({ token: 'stable-token' }));
+
+  const previousBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+  process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49218/';
+  const seenUrls: string[] = [];
+  try {
+    const result = await callLocalSdkHttp(
+      {
+        method: 'POST',
+        path: '/agents/aglit-agle-agent/tools/execute',
+        body: { params: { name: 'p1_task', arguments: { action: 'get' } } },
+      },
+      {
+        configPath,
+        fetch: async input => {
+          const url = input.toString();
+          seenUrls.push(url);
+          if (url.startsWith('http://127.0.0.1:49218/')) {
+            return new Response(
+              JSON.stringify({
+                error: 'not_found',
+                message: 'Route not found: POST /aglit-agle-agent/tools/execute',
+                prefix: 'agents',
+              }),
+              { status: 404 }
+            );
+          }
+          return new Response(JSON.stringify({ success: true, task: { id: 'task-id' } }), {
+            status: 200,
+          });
+        },
+      }
+    );
+
+    assert.deepEqual(result, { success: true, task: { id: 'task-id' } });
+    assert.deepEqual(seenUrls.slice(0, 2), [
+      'http://127.0.0.1:49218/agents/aglit-agle-agent/tools/execute',
+      'http://127.0.0.1:49118/agents/aglit-agle-agent/tools/execute',
+    ]);
+  } finally {
+    if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+    else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
