@@ -317,6 +317,16 @@ function extractTrackedQueryOutput(
   const normalizedOutput = normalizeNewlines(rawOutput);
   const startIndex = normalizedOutput.lastIndexOf(tracking.startMarker);
   if (startIndex < 0) {
+    // Headless PTY execution can occasionally return only the tail of the echoed wrapper while
+    // the complete command result has already been persisted to command history. Treating that
+    // shell fragment as real output prevents the reliable history fallback from running and
+    // surfaces text such as `__aglit_query_status=$?` instead of the command result.
+    if (
+      normalizedOutput.includes('__aglit_query_status') ||
+      normalizedOutput.includes(tracking.endMarker)
+    ) {
+      return '';
+    }
     return sanitizeQueryOutput(rawOutput, commandContext);
   }
 

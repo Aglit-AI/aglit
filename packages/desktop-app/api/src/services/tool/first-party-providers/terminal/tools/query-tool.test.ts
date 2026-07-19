@@ -1010,6 +1010,40 @@ describe('QueryTool backlog fallback', () => {
     expect(result._meta?.outputFromBacklogFallback).toBe(false);
   });
 
+  it('rejects a truncated tracked wrapper and returns persisted command output', async () => {
+    if (process.platform === 'win32') {
+      return;
+    }
+    const tool = new QueryTool();
+    const command = 'pgrep -fal "aglit-agle-agent"';
+    const commandForExecution = `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
+    const terminalService = makeTerminalService({
+      output: `; }; __aglit_query_status=$?; printf '\\n%s:%s\\n' '`,
+      backlog: 'backlog should not be used',
+      history: [
+        {
+          command: commandForExecution,
+          output: `${commandForExecution}\n71143 mcp-stdio-server --agent-id aglit-agle-agent`,
+        },
+      ],
+    });
+
+    const result = await tool.execute(
+      terminalService,
+      { command },
+      {
+        sessionId: 'session-truncated-wrapper',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('71143 mcp-stdio-server --agent-id aglit-agle-agent');
+    expect(text).not.toContain('__aglit_query_status');
+    expect(text).not.toContain('backlog should not be used');
+    expect(result._meta?.outputFromCommandHistoryFallback).toBe(true);
+  });
+
   it('trims oversized backlog fallback output', async () => {
     const tool = new QueryTool();
     const oversizedBacklog = Array.from({ length: 400 }, (_, idx) => `line-${idx}`).join('\n');
