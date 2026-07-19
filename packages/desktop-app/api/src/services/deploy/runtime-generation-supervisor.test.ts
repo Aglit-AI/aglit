@@ -2077,6 +2077,12 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       connectedWebRtcPeerSessionIds: ['session-1'],
     });
     await expect(
+      supervisor.selectGeneration({
+        ...request('/remote-access/api/chats/session-1/remote-desktop/webrtc/sessions'),
+        method: 'POST',
+      })
+    ).resolves.toMatchObject({ id: 'next' });
+    await expect(
       supervisor.selectGeneration(
         request('/remote-access/api/chats/chat-1/remote-desktop/webrtc/sessions/session-1/offer')
       )

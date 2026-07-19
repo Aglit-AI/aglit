@@ -95,6 +95,17 @@ const isDesktopCaptureRequest = (req: http.IncomingMessage): boolean => {
   );
 };
 
+const isWebRtcViewerSessionCreationRequest = (req: http.IncomingMessage): boolean => {
+  if ((req.method || 'GET').toUpperCase() !== 'POST') {
+    return false;
+  }
+  const pathname = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`).pathname;
+  return (
+    /\/chats\/[^/]+\/remote-desktop\/webrtc\/sessions\/?$/.test(pathname) ||
+    pathname.endsWith('/chats/remote-desktop/webrtc/connect')
+  );
+};
+
 export const requiresLocalSdkAuthorization = (pathname: string): boolean =>
   pathname.startsWith('/agents/') ||
   pathname.startsWith('/tools/') ||
@@ -4069,6 +4080,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // generation-specific port. Existing proxied requests may finish during the short drain
       // overlap; every new request goes directly to the current active runtime.
       return this.selectSdkGeneration();
+    }
+
+    if (isWebRtcViewerSessionCreationRequest(req)) {
+      // A fresh viewer connection must target the promoted generation. Keeping the creation
+      // request on a draining session pin reconnects the viewer to the retired host forever, so
+      // the replacement peer can never come up and the old generation can never reap. Existing
+      // offer/answer/input requests remain pinned below until that replacement is connected.
+      const active = this.getActiveGeneration();
+      if (active && this.isGenerationRoutable(active)) {
+        return active;
+      }
     }
 
     for (const key of resolveRoutingPinKeys(req)) {
