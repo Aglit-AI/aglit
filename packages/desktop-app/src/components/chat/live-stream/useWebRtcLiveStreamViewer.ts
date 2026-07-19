@@ -21,6 +21,7 @@ import {
 } from './webRtcMediaProgress';
 import {
   buildWebRtcViewerTargetKey,
+  shouldPrimeRemoteSessionAuth,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
   shouldUseCloudflareRealtimeDesktopFanout,
@@ -46,7 +47,6 @@ import {
   isTransientWebRtcFailure,
   isUsablePeerConnection,
   shouldImmediatelyReconnectTerminalWebRtcPeer,
-  isWorkspaceRemoteChat,
   normalizeWebRtcIceServers,
   summarizeWebRtcIceCandidate,
   summarizeWebRtcIceServers,
@@ -61,6 +61,7 @@ import {
 import { getContainedMediaContentRect } from './mediaContentRect';
 import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
 import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealtimePublicApi';
+import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from './cloudflareRealtimeProtocol';
 import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
 
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
@@ -1037,10 +1038,12 @@ export const useWebRtcLiveStreamViewer = ({
     try {
       const hasScopedOwnerToken = Boolean(getPublicChatSessionOwnerToken(sessionId));
       if (
-        isScopedRemoteChat() &&
-        !isWorkspaceRemoteChat() &&
-        viewerAuthPrimedSessionRef.current !== sessionId &&
-        !hasScopedOwnerToken
+        shouldPrimeRemoteSessionAuth({
+          hasScopedOwnerToken,
+          isScopedRemoteChat: isScopedRemoteChat(),
+          primedSessionId: viewerAuthPrimedSessionRef.current,
+          sessionId,
+        })
       ) {
         try {
           await getRuntimeAPI().checkAuth(sessionId, workspaceId ?? undefined);
@@ -1080,6 +1083,7 @@ export const useWebRtcLiveStreamViewer = ({
         isStreamOnlyDesktopSession && desktopDisplayId == null ? 1 : desktopDisplayId;
       const shouldUseCloudflareRealtimeFanout = shouldUseCloudflareRealtimeDesktopFanout({
         captureSpeakerAudio,
+        controlPlaneEnabled: CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
         deviceId,
         streamId: normalizedStreamId,
         streamType: normalizedStreamType,
@@ -1097,6 +1101,7 @@ export const useWebRtcLiveStreamViewer = ({
         windowName: normalizedWindowName ?? null,
         desktopDisplayId: normalizedDesktopDisplayId ?? null,
         captureSpeakerAudio,
+        controlPlaneEnabled: CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
         viewerMicrophoneEnabled,
         transport: shouldUseCloudflareRealtimeFanout ? 'cloudflare-realtime-sfu' : 'direct-webrtc',
       });
@@ -2641,11 +2646,7 @@ export const useWebRtcLiveStreamViewer = ({
 
     const suspendHiddenViewer = () => {
       markBackgrounded();
-      if (
-        !webRtcPeerRef.current &&
-        !webRtcSessionIdRef.current &&
-        !webRtcStartingRef.current
-      ) {
+      if (!webRtcPeerRef.current && !webRtcSessionIdRef.current && !webRtcStartingRef.current) {
         return;
       }
       recordViewerDebugStep('viewer-suspended-hidden', {

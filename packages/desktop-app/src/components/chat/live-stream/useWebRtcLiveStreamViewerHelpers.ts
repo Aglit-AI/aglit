@@ -101,10 +101,13 @@ export const shouldReconnectWebRtcAfterMediaStall = ({
   mediaTransportStalled?: boolean;
   mediaTrackReadyState: MediaStreamTrackState | null | undefined;
 }): boolean =>
-  connectionState !== 'connected' || mediaTrackReadyState !== 'live' || mediaTransportStalled === true;
+  connectionState !== 'connected' ||
+  mediaTrackReadyState !== 'live' ||
+  mediaTransportStalled === true;
 
 export const shouldUseCloudflareRealtimeDesktopFanout = ({
   captureSpeakerAudio,
+  controlPlaneEnabled,
   deviceId,
   streamId,
   streamType,
@@ -112,6 +115,7 @@ export const shouldUseCloudflareRealtimeDesktopFanout = ({
   workspaceId,
 }: {
   captureSpeakerAudio: boolean;
+  controlPlaneEnabled: boolean;
   deviceId?: string | null;
   streamId?: string | null;
   streamType: VisualStreamType;
@@ -120,8 +124,21 @@ export const shouldUseCloudflareRealtimeDesktopFanout = ({
 }): boolean =>
   Boolean(deviceId?.trim() && workspaceId?.trim() && streamId?.trim()) &&
   streamType === 'desktop' &&
+  controlPlaneEnabled &&
   !captureSpeakerAudio &&
   !viewerMicrophoneEnabled;
+
+export const shouldPrimeRemoteSessionAuth = ({
+  hasScopedOwnerToken,
+  isScopedRemoteChat,
+  primedSessionId,
+  sessionId,
+}: {
+  hasScopedOwnerToken: boolean;
+  isScopedRemoteChat: boolean;
+  primedSessionId: string | null;
+  sessionId: string;
+}): boolean => isScopedRemoteChat && primedSessionId !== sessionId && !hasScopedOwnerToken;
 
 export const buildWebRtcViewerTargetKey = ({
   browserInteractionWindowId,

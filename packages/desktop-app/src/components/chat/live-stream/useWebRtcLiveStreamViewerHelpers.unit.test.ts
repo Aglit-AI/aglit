@@ -4,6 +4,7 @@ import {
   buildWebRtcViewerTargetKey,
   WEBRTC_IDLE_STOP_GRACE_MS,
   getWebRtcViewerStopDelay,
+  shouldPrimeRemoteSessionAuth,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
   shouldUseCloudflareRealtimeDesktopFanout,
@@ -75,6 +76,7 @@ describe('Cloudflare desktop fanout selection', () => {
     expect(
       shouldUseCloudflareRealtimeDesktopFanout({
         captureSpeakerAudio: false,
+        controlPlaneEnabled: true,
         deviceId: 'device_demo',
         streamId: 'display-1',
         streamType: 'desktop',
@@ -88,11 +90,58 @@ describe('Cloudflare desktop fanout selection', () => {
     expect(
       shouldUseCloudflareRealtimeDesktopFanout({
         captureSpeakerAudio: true,
+        controlPlaneEnabled: true,
         deviceId: 'device_demo',
         streamId: 'display-1',
         streamType: 'desktop',
         viewerMicrophoneEnabled: false,
         workspaceId: 'workspace_demo',
+      })
+    ).toBe(false);
+  });
+
+  it('keeps desktop viewers on direct WebRTC until fanout controls are enabled', () => {
+    expect(
+      shouldUseCloudflareRealtimeDesktopFanout({
+        captureSpeakerAudio: false,
+        controlPlaneEnabled: false,
+        deviceId: 'device_demo',
+        streamId: 'display-1',
+        streamType: 'desktop',
+        viewerMicrophoneEnabled: false,
+        workspaceId: 'workspace_demo',
+      })
+    ).toBe(false);
+  });
+});
+
+describe('remote viewer auth priming', () => {
+  it('primes workspace-scoped viewers before their first encrypted signaling response', () => {
+    expect(
+      shouldPrimeRemoteSessionAuth({
+        hasScopedOwnerToken: false,
+        isScopedRemoteChat: true,
+        primedSessionId: null,
+        sessionId: 'session_demo',
+      })
+    ).toBe(true);
+  });
+
+  it('does not repeat priming when scoped auth is already available', () => {
+    expect(
+      shouldPrimeRemoteSessionAuth({
+        hasScopedOwnerToken: true,
+        isScopedRemoteChat: true,
+        primedSessionId: null,
+        sessionId: 'session_demo',
+      })
+    ).toBe(false);
+    expect(
+      shouldPrimeRemoteSessionAuth({
+        hasScopedOwnerToken: false,
+        isScopedRemoteChat: true,
+        primedSessionId: 'session_demo',
+        sessionId: 'session_demo',
       })
     ).toBe(false);
   });
