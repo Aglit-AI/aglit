@@ -6149,13 +6149,28 @@ const registerAppLevelIpcHandlers = () => {
       payload?: {
         agentId?: string;
         sessionId?: string;
+        streamId?: string;
+        webrtcSessionId?: string;
         message?: WebRtcInputMessage;
       }
     ) => {
       const agentId = typeof payload?.agentId === 'string' ? payload.agentId.trim() : '';
       const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
-      if (!sessionId || !payload?.message) {
-        return { success: false, error: 'sessionId and message are required' };
+      const streamId = typeof payload?.streamId === 'string' ? payload.streamId.trim() : '';
+      const webrtcSessionId =
+        typeof payload?.webrtcSessionId === 'string' ? payload.webrtcSessionId.trim() : '';
+      if (!sessionId || !streamId || !webrtcSessionId || !payload?.message) {
+        return {
+          success: false,
+          error: 'sessionId, streamId, webrtcSessionId, and message are required',
+        };
+      }
+      if (
+        payload.message.target.chatSessionId !== sessionId ||
+        payload.message.target.streamId !== streamId ||
+        payload.message.target.webrtcSessionId !== webrtcSessionId
+      ) {
+        return { success: false, error: 'WebRTC input target identity does not match IPC scope' };
       }
       try {
         const shouldLogInputDispatch =
@@ -6166,6 +6181,8 @@ const registerAppLevelIpcHandlers = () => {
         if (shouldLogInputDispatch) {
           console.log('[remote-desktop:dispatch-webrtc-input] received', {
             sessionId,
+            streamId,
+            webrtcSessionId,
             agentId: agentId || null,
             type: payload.message.type,
             target: payload.message.target,

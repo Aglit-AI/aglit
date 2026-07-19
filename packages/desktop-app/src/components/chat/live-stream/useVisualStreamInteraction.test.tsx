@@ -23,6 +23,8 @@ const ClickHarness = ({
 }) => {
   const interaction = useVisualStreamInteraction({
     sessionId: 'session-1',
+    streamId: 'stream-1',
+    webrtcSessionId: 'webrtc-1',
     agentId: 'agent-1',
     streamType,
     windowId,
@@ -63,6 +65,8 @@ const DirectInputHarness = ({
 }) => {
   const interaction = useVisualStreamInteraction({
     sessionId: 'session-1',
+    streamId: 'stream-1',
+    webrtcSessionId: 'webrtc-1',
     agentId: 'agent-1',
     streamType: 'desktop',
     displayId: 2,
@@ -249,6 +253,9 @@ describe('useVisualStreamInteraction', () => {
         y: 20,
         target: expect.objectContaining({
           streamType: 'browser',
+          chatSessionId: 'session-1',
+          streamId: 'stream-1',
+          webrtcSessionId: 'webrtc-1',
           tabId: 644907453,
           windowId: '644907453',
         }),
@@ -309,6 +316,9 @@ describe('useVisualStreamInteraction', () => {
         coordinateSystem: 'display',
         target: expect.objectContaining({
           streamType: 'desktop',
+          chatSessionId: 'session-1',
+          streamId: 'stream-1',
+          webrtcSessionId: 'webrtc-1',
           displayId: 2,
         }),
       })

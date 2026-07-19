@@ -76,9 +76,7 @@ export const buildRemoteDesktopWebRtcRoutePath = (
   suffix: string
 ): string => {
   const normalizedPrefix =
-    typeof routePrefix === 'string'
-      ? routePrefix.trim().replace(/\/+$/, '')
-      : '/chats';
+    typeof routePrefix === 'string' ? routePrefix.trim().replace(/\/+$/, '') : '/chats';
   const normalizedSuffix = suffix.startsWith('/') ? suffix : `/${suffix}`;
   return normalizedPrefix ? `${normalizedPrefix}${normalizedSuffix}` : normalizedSuffix;
 };
@@ -343,10 +341,19 @@ const parseWebRtcInputTarget = (value: unknown): WebRtcInputTarget | null => {
   if (!streamType) {
     return null;
   }
+  const chatSessionId = toTrimmedString(record.chatSessionId);
+  const streamId = toTrimmedString(record.streamId);
+  const webrtcSessionId = toTrimmedString(record.webrtcSessionId);
+  if (!chatSessionId || !streamId || !webrtcSessionId) {
+    return null;
+  }
   const tabId = toFiniteNumber(record.tabId);
   const displayId = toFiniteNumber(record.displayId);
   return {
     streamType,
+    chatSessionId,
+    streamId,
+    webrtcSessionId,
     ...(toTrimmedString(record.appId) ? { appId: toTrimmedString(record.appId) ?? undefined } : {}),
     ...(toTrimmedString(record.windowId)
       ? { windowId: toTrimmedString(record.windowId) ?? undefined }
@@ -860,6 +867,21 @@ export function addRemoteDesktopWebRtcRoutes(
         if (!inputMessage) {
           return res.status(400).json({ success: false, error: 'Invalid WebRTC input payload' });
         }
+        const inputTarget = inputMessage.target;
+        const webrtcSession = getRemoteDesktopWebRtcService().getSession(
+          inputTarget.webrtcSessionId
+        );
+        if (
+          inputTarget.chatSessionId !== chatSessionId ||
+          !webrtcSession ||
+          webrtcSession.chatSessionId !== chatSessionId ||
+          webrtcSession.streamId !== inputTarget.streamId
+        ) {
+          return res.status(409).json({
+            success: false,
+            error: 'WebRTC input target does not match the requested chat and stream session',
+          });
+        }
         if (await tryDispatchDirectDesktopWebRtcInput(chatSessionId, inputMessage)) {
           return res.json({ success: true, directDesktop: true });
         }
@@ -1113,12 +1135,7 @@ export function addRemoteDesktopWebRtcRoutes(
       const cursor = Number.isFinite(since) ? since : 0;
       const deadline = Date.now() + waitMs;
       let result = webrtc.getEventsSince(webrtcSessionId, cursor, role);
-      while (
-        result &&
-        result.events.length === 0 &&
-        Date.now() < deadline &&
-        !req.destroyed
-      ) {
+      while (result && result.events.length === 0 && Date.now() < deadline && !req.destroyed) {
         await new Promise(resolve => setTimeout(resolve, Math.min(200, deadline - Date.now())));
         result = webrtc.getEventsSince(webrtcSessionId, cursor, role);
       }

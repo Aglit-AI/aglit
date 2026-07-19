@@ -22,6 +22,16 @@ const pendingUserActionBatches = new Map<
 const USER_ACTION_FLUSH_DEBOUNCE_MS = 1500;
 const USER_ACTION_MAX_BUFFERED_ENTRIES = 12;
 const shouldLogWebRtcInputDebug = (): boolean => process.env.AGLIT_WEBRTC_INPUT_DEBUG === '1';
+const AGLIT_DESKTOP_APP_ID = 'ai.aglit.desktop';
+
+type DesktopInputBinding = {
+  appId: string;
+  windowId: number;
+  processId: number;
+  ownerName: string;
+};
+
+const desktopInputBindings = new Map<string, DesktopInputBinding>();
 
 type PersistedWebRtcUserAction = {
   timestamp: string;
@@ -38,10 +48,85 @@ type PersistedWebRtcUserAction = {
 
 export type WebRtcInputTarget = {
   streamType: 'desktop' | 'app' | 'browser';
+  chatSessionId: string;
+  streamId: string;
+  webrtcSessionId: string;
   appId?: string;
   windowId?: string;
   tabId?: number;
   displayId?: number;
+  resolvedAppId?: string;
+  resolvedWindowId?: number;
+  resolvedProcessId?: number;
+};
+
+const getDesktopInputBindingKey = (sessionId: string, target: WebRtcInputTarget): string => {
+  const chatSessionId = target.chatSessionId?.trim();
+  const streamId = target.streamId?.trim();
+  const webrtcSessionId = target.webrtcSessionId?.trim();
+  if (!chatSessionId || !streamId || !webrtcSessionId) {
+    throw new Error('WebRTC input requires explicit chatSessionId, streamId, and webrtcSessionId');
+  }
+  if (chatSessionId !== sessionId.trim()) {
+    throw new Error('WebRTC input chatSessionId does not match the dispatch session');
+  }
+  return `${chatSessionId}\u0000${streamId}\u0000${webrtcSessionId}`;
+};
+
+const isAglitDesktopWindow = (appId: string): boolean =>
+  appId.trim().toLowerCase() === AGLIT_DESKTOP_APP_ID;
+
+const captureDesktopInputBinding = async (
+  sessionId: string,
+  target: WebRtcInputTarget
+): Promise<void> => {
+  const key = getDesktopInputBindingKey(sessionId, target);
+  const window = await getDesktopService().getFrontmostWindow();
+  const processId = window?.ownerProcessId;
+  if (
+    !window ||
+    typeof processId !== 'number' ||
+    processId <= 0 ||
+    isAglitDesktopWindow(window.appId)
+  ) {
+    desktopInputBindings.delete(key);
+    return;
+  }
+  desktopInputBindings.set(key, {
+    appId: window.appId,
+    windowId: window.id,
+    processId,
+    ownerName: window.ownerName || window.appId,
+  });
+  target.resolvedAppId = window.appId;
+  target.resolvedWindowId = window.id;
+  target.resolvedProcessId = processId;
+};
+
+const resolveDesktopInputBinding = async (
+  sessionId: string,
+  target: WebRtcInputTarget
+): Promise<DesktopInputBinding> => {
+  const key = getDesktopInputBindingKey(sessionId, target);
+  const binding = desktopInputBindings.get(key);
+  if (!binding) {
+    throw new Error('Desktop keyboard input requires a window selected by this stream session');
+  }
+  const frontmost = await getDesktopService().getFrontmostWindow();
+  if (
+    !frontmost ||
+    frontmost.id !== binding.windowId ||
+    frontmost.appId !== binding.appId ||
+    frontmost.ownerProcessId !== binding.processId ||
+    isAglitDesktopWindow(frontmost.appId)
+  ) {
+    desktopInputBindings.delete(key);
+    throw new Error('Desktop keyboard target changed; select the intended window again');
+  }
+  target.resolvedAppId = binding.appId;
+  target.resolvedWindowId = binding.windowId;
+  target.resolvedProcessId = binding.processId;
+  return binding;
 };
 
 export type WebRtcInputCoordinateSystem = 'viewport' | 'window' | 'display' | 'screen';
@@ -1180,11 +1265,17 @@ export const dispatchWebRtcInput = async (
     return;
   }
 
-  // Note: pointer activations (click/mouse*/drag/focus) and fileDrop/scroll all handled + returned above.
-  // We intentionally do *not* force focusWindow here for 'key'/'type' (see comment in prior
-  // versions); the remote desktop/app keeps its own active control. This also avoids the
-  // TS narrowing issues and latency for rapid typing.
   if (message.type === 'type') {
+    if (message.target.streamType === 'desktop') {
+      const binding = await resolveDesktopInputBinding(sessionId, message.target);
+      await desktopService.focusWindow(binding.appId, binding.windowId, binding.ownerName);
+    } else {
+      const target = await resolveDesktopInputTarget(message.target);
+      if (target.windowId === null) {
+        throw new Error('Keyboard input requires an explicit app window');
+      }
+      await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
+    }
     await desktopService.type(message.text);
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
@@ -1201,6 +1292,16 @@ export const dispatchWebRtcInput = async (
   }
 
   if (message.type === 'key') {
+    if (message.target.streamType === 'desktop') {
+      const binding = await resolveDesktopInputBinding(sessionId, message.target);
+      await desktopService.focusWindow(binding.appId, binding.windowId, binding.ownerName);
+    } else {
+      const target = await resolveDesktopInputTarget(message.target);
+      if (target.windowId === null) {
+        throw new Error('Keyboard input requires an explicit app window');
+      }
+      await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
+    }
     await desktopService.sendKeyAction({
       keys: [message.key.trim().toLowerCase()],
       action: 'press',
@@ -1313,6 +1414,13 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         clickType: message.clickType ?? 'left',
         forceHid: true,
       });
+      await captureDesktopInputBinding(sessionId, message.target).catch(error => {
+        console.warn('[remote-desktop-webrtc-input] could not bind clicked desktop window', {
+          sessionId,
+          target: message.target,
+          error,
+        });
+      });
       return true;
     } catch (error) {
       console.warn(
@@ -1399,21 +1507,20 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'type') {
     try {
+      const binding = await resolveDesktopInputBinding(sessionId, message.target);
       await dispatchMacWebRtcInput(
         {
           type: 'type',
           text: message.text,
+          pid: binding.processId,
         },
         undefined,
         { waitForResponse: false }
       );
       return true;
     } catch (error) {
-      console.warn(
-        '[remote-desktop-webrtc-input] direct desktop type failed; falling back to standard automation',
-        error
-      );
-      return false;
+      console.warn('[remote-desktop-webrtc-input] targeted desktop type failed', error);
+      throw error;
     }
   }
 
@@ -1432,22 +1539,21 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'key') {
     try {
+      const binding = await resolveDesktopInputBinding(sessionId, message.target);
       await dispatchMacWebRtcInput(
         {
           type: 'key',
           key: message.key,
           modifiers: message.modifiers,
+          pid: binding.processId,
         },
         undefined,
         { waitForResponse: false }
       );
       return true;
     } catch (error) {
-      console.warn(
-        '[remote-desktop-webrtc-input] direct desktop key failed; falling back to standard automation',
-        error
-      );
-      return false;
+      console.warn('[remote-desktop-webrtc-input] targeted desktop key failed', error);
+      throw error;
     }
   }
 

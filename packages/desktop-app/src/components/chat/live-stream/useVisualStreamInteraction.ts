@@ -22,6 +22,10 @@ export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
 export interface UseVisualStreamInteractionParams {
   /** Session ID for the current session */
   sessionId: string;
+  /** Stable live-stream ID owning this input surface */
+  streamId: string;
+  /** WebRTC signaling session bound to the input data channel */
+  webrtcSessionId: string;
   /** Agent ID for tool execution */
   agentId: string;
   /** Stream type (desktop or app) */
@@ -261,6 +265,8 @@ export function getVisualStreamType(appId: string, explicitType?: string | null)
  */
 export function useVisualStreamInteraction({
   sessionId,
+  streamId,
+  webrtcSessionId,
   agentId,
   streamType,
   displayId,
@@ -295,12 +301,12 @@ export function useVisualStreamInteraction({
 
   // Determine if we have enough context for interactions
   const isReady = useMemo(() => {
-    if (!enabled || !sessionId) {
+    if (!enabled || !sessionId || !streamId || !webrtcSessionId) {
       return false;
     }
     switch (effectiveDirectInputStreamType) {
       case 'desktop':
-        return true;
+        return normalizedDisplayId !== undefined;
       case 'app':
         if (!agentId) {
           return false;
@@ -318,11 +324,25 @@ export function useVisualStreamInteraction({
       default:
         return false;
     }
-  }, [effectiveDirectInputStreamType, enabled, sessionId, agentId, appId, windowId, tabId]);
+  }, [
+    effectiveDirectInputStreamType,
+    enabled,
+    sessionId,
+    streamId,
+    webrtcSessionId,
+    agentId,
+    appId,
+    windowId,
+    tabId,
+    normalizedDisplayId,
+  ]);
 
   const buildDirectInputTarget = useCallback(
     () => ({
       streamType: effectiveDirectInputStreamType,
+      chatSessionId: sessionId,
+      streamId,
+      webrtcSessionId,
       ...(appId ? { appId } : {}),
       ...(typeof windowId === 'string' && windowId.trim().length > 0
         ? { windowId: windowId.trim() }
@@ -330,7 +350,16 @@ export function useVisualStreamInteraction({
       ...(typeof tabId === 'number' && Number.isFinite(tabId) ? { tabId } : {}),
       ...(normalizedDisplayId !== undefined ? { displayId: normalizedDisplayId } : {}),
     }),
-    [appId, effectiveDirectInputStreamType, normalizedDisplayId, tabId, windowId]
+    [
+      appId,
+      effectiveDirectInputStreamType,
+      normalizedDisplayId,
+      sessionId,
+      streamId,
+      tabId,
+      webrtcSessionId,
+      windowId,
+    ]
   );
 
   const buildDirectInputPayload = useCallback(

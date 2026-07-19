@@ -859,6 +859,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   const interaction = useVisualStreamInteraction({
     sessionId: sessionId ?? '',
+    streamId: streamId ?? '',
+    webrtcSessionId: '',
     agentId: agentId ?? '',
     streamType,
     windowId: browserInteractionWindowId,

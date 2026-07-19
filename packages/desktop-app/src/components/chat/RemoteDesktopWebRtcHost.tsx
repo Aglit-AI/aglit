@@ -334,10 +334,41 @@ const areWebRtcInputTargetsEqual = (
   right: WebRtcInputMessage['target']
 ): boolean =>
   left.streamType === right.streamType &&
+  left.chatSessionId === right.chatSessionId &&
+  left.streamId === right.streamId &&
+  left.webrtcSessionId === right.webrtcSessionId &&
   left.appId === right.appId &&
   left.windowId === right.windowId &&
   left.tabId === right.tabId &&
   left.displayId === right.displayId;
+
+const isWebRtcInputTargetForRequest = (
+  target: WebRtcInputMessage['target'],
+  request: RemoteDesktopWebRtcRequest,
+  currentSessionId: string
+): boolean => {
+  const expectedChatSessionId = request.chatSessionId?.trim() || currentSessionId.trim();
+  const expectedStreamType = request.streamType ?? 'desktop';
+  if (
+    target.chatSessionId !== expectedChatSessionId ||
+    target.streamId !== request.streamId ||
+    target.webrtcSessionId !== request.webrtcSessionId ||
+    target.streamType !== expectedStreamType
+  ) {
+    return false;
+  }
+  if (expectedStreamType === 'desktop') {
+    return (
+      typeof target.displayId === 'number' &&
+      Number.isFinite(target.displayId) &&
+      target.displayId === request.displayId
+    );
+  }
+  if (expectedStreamType === 'app') {
+    return target.appId === request.appId && target.windowId === request.windowId;
+  }
+  return target.windowId === request.windowId || typeof target.tabId === 'number';
+};
 
 const canUseLocalMediaCapture = (): boolean =>
   typeof navigator !== 'undefined' &&
@@ -1157,6 +1188,8 @@ const dispatchWebRtcInputMessage = async (
   if (electronInvoke) {
     const result = (await electronInvoke('remote-desktop:dispatch-webrtc-input', {
       sessionId,
+      streamId: request?.streamId,
+      webrtcSessionId: request?.webrtcSessionId,
       ...(typeof agentId === 'string' && agentId.trim().length > 0
         ? { agentId: agentId.trim() }
         : {}),
@@ -3696,6 +3729,23 @@ export function RemoteDesktopWebRtcHostProvider({
                   parsed,
                 }
               );
+              return;
+            }
+            if (!isWebRtcInputTargetForRequest(parsed.target, request, currentSessionId)) {
+              console.warn('[RemoteDesktopWebRtcHost] Ignoring cross-scope input message', {
+                label: channel.label,
+                type: parsed.type,
+                receivedTarget: parsed.target,
+                expected: {
+                  chatSessionId: request.chatSessionId ?? currentSessionId,
+                  streamId: request.streamId,
+                  webrtcSessionId: request.webrtcSessionId,
+                  streamType: request.streamType ?? 'desktop',
+                  displayId: request.displayId,
+                  appId: request.appId,
+                  windowId: request.windowId,
+                },
+              });
               return;
             }
             // Hot path: do not log every input message (keys, moves, clicks). Logging

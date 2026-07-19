@@ -557,6 +557,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     // Input fallback is routed by the persisted chat session. The Cloudflare viewer session is
     // transport-only and must never replace the chat scope at the runtime API boundary.
     sessionId,
+    streamId,
+    webrtcSessionId: webRtcSignalingSessionId,
     streamType,
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,

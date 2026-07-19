@@ -689,7 +689,8 @@ export const shouldKeepConnectedDesktopStaleWebRtcSession = ({
 }): boolean => false;
 
 export const isTransientWebRtcFailure = (error: unknown): boolean => {
-  const errorRecord = error && typeof error === 'object' ? (error as Record<string, unknown>) : null;
+  const errorRecord =
+    error && typeof error === 'object' ? (error as Record<string, unknown>) : null;
   const body =
     errorRecord?.body && typeof errorRecord.body === 'object'
       ? (errorRecord.body as Record<string, unknown>)
@@ -760,6 +761,9 @@ export const shouldImmediatelyReconnectTerminalWebRtcPeer = ({
 
 export type WebRtcInputTarget = {
   streamType: 'desktop' | 'app' | 'browser';
+  chatSessionId: string;
+  streamId: string;
+  webrtcSessionId: string;
   appId?: string;
   windowId?: string;
   tabId?: number;
@@ -901,5 +905,16 @@ export const isWebRtcInputMessage = (value: unknown): value is WebRtcInputMessag
   ) {
     return false;
   }
-  return true;
+  const target = record.target as Record<string, unknown>;
+  return (
+    (target.streamType === 'desktop' ||
+      target.streamType === 'app' ||
+      target.streamType === 'browser') &&
+    typeof target.chatSessionId === 'string' &&
+    target.chatSessionId.trim().length > 0 &&
+    typeof target.streamId === 'string' &&
+    target.streamId.trim().length > 0 &&
+    typeof target.webrtcSessionId === 'string' &&
+    target.webrtcSessionId.trim().length > 0
+  );
 };

@@ -41,6 +41,8 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   isInteractive: boolean;
   isPreview: boolean;
   sessionId?: string | null;
+  streamId?: string | null;
+  webrtcSessionId?: string | null;
   streamType: ReturnType<typeof getVisualStreamType>;
   remotePlatform?: string | null;
   webRtcInputReliableChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
@@ -314,6 +316,8 @@ export const useWebRtcLiveStreamInteractions = ({
   isInteractive,
   isPreview,
   sessionId,
+  streamId,
+  webrtcSessionId,
   streamType,
   remotePlatform,
   webRtcInputReliableChannelRef,
@@ -457,6 +461,8 @@ export const useWebRtcLiveStreamInteractions = ({
   );
   const interaction = useVisualStreamInteraction({
     sessionId: sessionId ?? '',
+    streamId: streamId ?? '',
+    webrtcSessionId: webrtcSessionId ?? '',
     agentId: agentId ?? '',
     streamType,
     windowId: browserInteractionWindowId ?? undefined,
