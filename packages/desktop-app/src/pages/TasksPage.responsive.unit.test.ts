@@ -113,10 +113,10 @@ describe('TasksPage responsive controls', () => {
     expect(taskReviewStorageSource).toContain("normalizeScopePart(workspaceId, 'workspace')");
     expect(tasksPageSource).toContain('persistWorkspaceTaskReviewUpdate(');
     expect(tasksPageSource).toContain('rangeStartMs: selectedWeekStartMs');
+    expect(tasksPageSource).not.toContain('taskReviewRangeRef');
     expect(tasksPageSource).toContain(
-      'const taskReviewRangeRef = React.useRef(selectedWeekStartMs)'
+      'This is a hidden, one-shot UI summary request. Do not create, update, run, or track a task or todo for this review.'
     );
-    expect(tasksPageSource).toContain('void handleRefreshTaskSummary();');
     expect(tasksPageSource).toContain('rangeLabel: formatWeekRange(selectedWeekStartMs)');
     expect(tasksPageSource).toContain('Active task inventory (every item must be addressed):');
     expect(tasksPageSource).toContain('Do not omit tasks to keep the answer short.');

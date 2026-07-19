@@ -970,6 +970,7 @@ const buildTaskHeaderUpdatePrompt = (input: {
   const workspaceId = input.workspaceId?.trim();
   const deviceId = input.deviceId?.trim();
   return [
+    'This is a hidden, one-shot UI summary request. Do not create, update, run, or track a task or todo for this review. If you set a chat title, set createTask to false.',
     `Review every active task and recent task chat for ${input.agentName} in the ${input.workspaceName || 'current'} workspace during ${input.rangeLabel}.`,
     'Return a detailed consolidated update covering every active task in the selected date range.',
     'For each active task, include its issue key/title, concrete progress, and any blocker, error, issue, or missing proof. Do not omit tasks to keep the answer short.',
@@ -2886,14 +2887,6 @@ export const TasksPage = React.memo(function TasksPage() {
     taskDeviceId,
     tasksAgentName,
   ]);
-  const taskReviewRangeRef = React.useRef(selectedWeekStartMs);
-  React.useEffect(() => {
-    if (taskReviewRangeRef.current === selectedWeekStartMs) {
-      return;
-    }
-    taskReviewRangeRef.current = selectedWeekStartMs;
-    void handleRefreshTaskSummary();
-  }, [handleRefreshTaskSummary, selectedWeekStartMs]);
   const handleRunTask = React.useCallback(
     async (summary: P1ChatConversationSummary) => {
       const taskId = getSummaryTaskId(summary);
