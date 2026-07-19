@@ -337,6 +337,50 @@ describe('remote-access-workspace-task-fast-path', () => {
     );
   });
 
+  it('bounds and paginates the direct task list fast path', async () => {
+    mockTaskService.listTasks.mockResolvedValueOnce(
+      Array.from({ length: 12 }, (_, index) => ({
+        id: `task-${index}`,
+        name: `Task ${index}`,
+        source: 'workspace:46fb942c6f30c888a746928b04a33b7a',
+        status: 'active',
+        trigger: [],
+        sequence: {},
+      }))
+    );
+    const payload = {
+      jsonrpc: '2.0',
+      id: 'tool:list-page',
+      params: {
+        name: 'p1_task',
+        arguments: {
+          action: 'list',
+          workspaceId: '46fb942c6f30c888a746928b04a33b7a',
+          limit: 5,
+          cursor: 'offset:5',
+        },
+      },
+    };
+    const response = { status: jest.fn().mockReturnThis(), json: jest.fn() } as any;
+
+    expect(
+      await __testOnly__.tryHandleDirectWorkspaceTaskToolExecution(
+        payload as any,
+        '46fb942c6f30c888a746928b04a33b7a',
+        response
+      )
+    ).toBe(true);
+    const result = response.json.mock.calls[0][0].result._meta.result;
+    expect(result).toMatchObject({ total: 12, hasMore: true, nextCursor: 'offset:10' });
+    expect(result.tasks.map((task: { id: string }) => task.id)).toEqual([
+      'task-5',
+      'task-6',
+      'task-7',
+      'task-8',
+      'task-9',
+    ]);
+  });
+
   it('preserves explicit task autopilot requests', async () => {
     const payload = {
       jsonrpc: '2.0',

@@ -8,6 +8,10 @@ import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { TaskService } from '../services/task/task-service';
 import {
+  InvalidTaskListCursorError,
+  paginateTaskList,
+} from '../services/task/task-list-pagination';
+import {
   getConfiguredTaskAgentId,
   TaskSchedulerService,
 } from '../services/task/task-scheduler-service';
@@ -67,10 +71,7 @@ const parseStringList = (value: unknown): string[] | undefined => {
 
 const parseTaskStatus = (value: unknown): TaskStatus | undefined => {
   const status = parseOptionalNonEmptyString(value);
-  return status === 'draft' ||
-    status === 'active' ||
-    status === 'paused' ||
-    status === 'completed'
+  return status === 'draft' || status === 'active' || status === 'paused' || status === 'completed'
     ? status
     : undefined;
 };
@@ -101,7 +102,9 @@ const buildDefaultChatTaskSequence = (params: {
   agentId?: string;
 }): CreateTaskRequest['sequence'] => {
   const message = params.description ? `${params.name}\n\n${params.description}` : params.name;
-  const agentId = params.agentId || (params.workspaceId === '5c380cb04542b8c3a1d56ae108cd7c7d' ? 'aglit-agle-agent' : 'root-agent');
+  const agentId =
+    params.agentId ||
+    (params.workspaceId === '5c380cb04542b8c3a1d56ae108cd7c7d' ? 'aglit-agle-agent' : 'root-agent');
   const isAgleTask = agentId === 'aglit-agle-agent';
   return {
     tool: {
@@ -381,7 +384,8 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
       }
 
       const description =
-        parseOptionalNonEmptyString(args.description) ?? parseOptionalNonEmptyString(args.objective);
+        parseOptionalNonEmptyString(args.description) ??
+        parseOptionalNonEmptyString(args.objective);
       const agentId =
         parseOptionalNonEmptyString(args.agentId) ??
         parseOptionalNonEmptyString(args._agentId) ??
@@ -435,7 +439,10 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             }
           )
           .catch(error => {
-            console.warn('[WorkspaceTaskFastPath] Failed to send task created notification:', error);
+            console.warn(
+              '[WorkspaceTaskFastPath] Failed to send task created notification:',
+              error
+            );
           });
       }
       res.status(200).json(
@@ -456,7 +463,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
     case 'list': {
       const statusFilter = parseOptionalNonEmptyString(args.status);
       const search = parseOptionalNonEmptyString(args.search)?.toLowerCase() ?? '';
-      const tasks = (
+      const filtered = (
         await taskService.listTasks({
           ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
           ...(defaultWorkspaceId && !scopedReferenceId ? { defaultWorkspaceId } : {}),
@@ -480,6 +487,21 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             .includes(search)
         );
       });
+      let pagination;
+      try {
+        pagination = paginateTaskList(filtered, args);
+      } catch (error) {
+        if (error instanceof InvalidTaskListCursorError) {
+          res
+            .status(200)
+            .json(
+              buildDirectJsonRpcResponse(requestBody, createDirectToolErrorResult(error.message))
+            );
+          return true;
+        }
+        throw error;
+      }
+      const { page, total, hasMore, nextCursor } = pagination;
       res.status(200).json(
         buildDirectJsonRpcResponse(
           requestBody,
@@ -487,9 +509,12 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             {
               success: true,
               action: 'list',
-              tasks: materializeTasksForOutput(tasks),
+              tasks: materializeTasksForOutput(page),
+              total,
+              hasMore,
+              ...(nextCursor ? { nextCursor } : {}),
             },
-            'Listed tasks'
+            `Listed ${page.length} of ${total} matching tasks`
           )
         )
       );
@@ -516,7 +541,9 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
         typeof args.autoApproveTools === 'boolean' ? args.autoApproveTools : false;
       const requestedByEmail =
         parseOptionalNonEmptyString(args.requestedByEmail)?.toLowerCase() ??
-        parseOptionalNonEmptyString((task as unknown as Record<string, unknown>).requestedByEmail)?.toLowerCase();
+        parseOptionalNonEmptyString(
+          (task as unknown as Record<string, unknown>).requestedByEmail
+        )?.toLowerCase();
 
       const runtimeParameters =
         args.parameters && typeof args.parameters === 'object' && !Array.isArray(args.parameters)
