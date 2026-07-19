@@ -2432,7 +2432,7 @@ def build_http_payload():
             ['tar', '-cf', http_frameworks_archive_path, '-C', frameworks_dir, *framework_dylibs],
             timeout=60 * 60,
         )
-    if delta_js_only:
+    if delta_js_only or delta_unpacked_runtime_only:
         if os.path.exists(http_archive_path):
             os.remove(http_archive_path)
         return
@@ -5401,6 +5401,11 @@ if delta_js_only:
         if not skip_desktop_capture_ready_gate:
             ensure_guest_display_capture_ready(guest['vmName'])
         if not guest_target_app_exists(guest['vmName'], target_app):
+            if delta_unpacked_runtime_only:
+                raise RuntimeError(
+                    'managed macOS runtime-only deploy requires an existing canonical app '
+                    'baseline; refusing to build an unsafe full-bundle fallback from a runtime delta'
+                )
             print('canonical app is missing before payload build; preparing full bundle fallback')
             delta_js_only = False
             break
@@ -5457,7 +5462,12 @@ try:
                     email_task_triggers_enabled,
                     guest.get('managedWorkspaceIds') or [],
                 )
-            if (delta_js_only or delta_unpacked_runtime_only) and not target_exists:
+            if delta_unpacked_runtime_only and not target_exists:
+                raise RuntimeError(
+                    'canonical app disappeared after runtime-only preflight; refusing to stage '
+                    'an incomplete full-bundle fallback from the runtime delta'
+                )
+            if delta_js_only and not target_exists:
                 print('canonical app is missing; falling back to full bundle install path')
                 if not os.path.exists(http_archive_path):
                     run(
@@ -6476,7 +6486,7 @@ def build_http_payload():
             ['tar', '-cf', http_frameworks_archive_path, '-C', frameworks_dir, *framework_dylibs],
             timeout=60 * 60,
         )
-    if delta_js_only:
+    if delta_js_only or delta_unpacked_runtime_only:
         if os.path.exists(http_archive_path):
             os.remove(http_archive_path)
         return
@@ -9411,6 +9421,11 @@ if delta_js_only:
         if not skip_desktop_capture_ready_gate:
             ensure_guest_display_capture_ready(guest['vmName'])
         if not guest_target_app_exists(guest['vmName'], target_app):
+            if delta_unpacked_runtime_only:
+                raise RuntimeError(
+                    'managed macOS runtime-only deploy requires an existing canonical app '
+                    'baseline; refusing to build an unsafe full-bundle fallback from a runtime delta'
+                )
             print('canonical app is missing before payload build; preparing full bundle fallback')
             delta_js_only = False
             break
@@ -9467,7 +9482,12 @@ try:
                     email_task_triggers_enabled,
                     guest.get('managedWorkspaceIds') or [],
                 )
-            if (delta_js_only or delta_unpacked_runtime_only) and not target_exists:
+            if delta_unpacked_runtime_only and not target_exists:
+                raise RuntimeError(
+                    'canonical app disappeared after runtime-only preflight; refusing to stage '
+                    'an incomplete full-bundle fallback from the runtime delta'
+                )
+            if delta_js_only and not target_exists:
                 print('canonical app is missing; falling back to full bundle install path')
                 if not os.path.exists(http_archive_path):
                     run(

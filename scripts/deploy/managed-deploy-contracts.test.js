@@ -119,6 +119,18 @@ test('runtime-only host payload does not require a redundant full app skeleton',
     macDeployScript,
     /ERROR: Host payload cache is missing the full app skeleton required by an unpacked-runtime delta/
   );
+  const runtimeDeltaArchiveShortCircuits = macDeployScript.match(
+    /if delta_js_only or delta_unpacked_runtime_only:\s+[\s\S]*?return/g
+  );
+  assert.equal(runtimeDeltaArchiveShortCircuits?.length, 2);
+  const missingBaselineGuards = macDeployScript.match(
+    /if delta_unpacked_runtime_only:\s+raise RuntimeError\(\s+'managed macOS runtime-only deploy requires an existing canonical app '/g
+  );
+  assert.equal(missingBaselineGuards?.length, 2);
+  const vanishedBaselineGuards = macDeployScript.match(
+    /if delta_unpacked_runtime_only and not target_exists:\s+raise RuntimeError\(\s+'canonical app disappeared after runtime-only preflight/g
+  );
+  assert.equal(vanishedBaselineGuards?.length, 2);
 });
 
 test('supervisor canonical staging uses APFS clone-copy with bundle-aware fallback', () => {

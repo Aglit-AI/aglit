@@ -20,11 +20,13 @@ sequenceDiagram
   Stable->>Stage: Start candidate generation
   Stable->>Stage: Verify API, alias, and capture readiness
   Stable-->>Deploy: Commit active-generation pointer
-  loop Until provider work finishes
+  Stable->>Active: Keep connected WebRTC session routes pinned
+  loop Until provider work and desktop peers finish
     Stable->>Active: Read loopback drain status
-    Active-->>Stable: Active provider invocation count
+    Active-->>Stable: Active provider/task/tool work
+    Active-->>Stable: Renderer reports WebRTC peer state
   end
-  Stable->>Active: Stop only after provider count reaches zero
+  Stable->>Active: Stop only after work drains and peers migrate/disconnect
 ```
 
 Operational invariants:
@@ -32,10 +34,30 @@ Operational invariants:
 - UI/API-only fast rollouts do not restart an unchanged stable supervisor.
 - Canonical macOS app replacement uses an atomic directory swap; the canonical path is never
   absent or populated by an in-place copy.
+- Every managed macOS promotion derives TCC code requirements from the team-signed staged bundle,
+  grants Screen Recording and Audio Capture to the app, capture helper, and renderer helper, and
+  grants Accessibility and event-posting control only to the capture/input helper. The deploy
+  verifies those exact code requirements before promotion so upgrades do not reopen approval UI.
+- Input Monitoring is intentionally not granted on macOS: the helper posts remote input and does
+  not install an event tap or read local input. If that behavior changes, the managed permission
+  contract and its least-privilege tests must change together.
+- Windows has no TCC-equivalent approval store. Its deploy-time input/capture boundary is the
+  interactive desktop: the canonical app must run as the runtime user in active console session 1
+  with the highest interactive task principal, never in SSH/service session 0.
 - Changed supervisor code may require a launchd handoff, but rollback keeps a complete previous
   app bundle available.
 - A generation swap never terminates a live Codex/provider invocation. The retired generation
   remains routed and running until its runtime reports zero active provider invocations.
+- A connected desktop WebRTC session pins its signaling routes to the generation that owns its
+  renderer peer. Promotion marks that generation as awaiting replacement and the reaper preserves
+  it while the peer remains connected; a replacement connection moves the route pin atomically,
+  and a disconnected owner becomes eligible for ordinary drain cleanup.
+- A transient WebRTC `disconnected` state does not release that pin. The renderer keeps ownership
+  through its ICE recovery grace and reports disconnection only when the grace expires; stale
+  capture-track callbacks are ignored when a replacement host already owns the session.
+- Post-promotion verification failure rolls the active pointer back to the still-running previous
+  generation before the failed candidate is terminated. The same peer pins remain valid, so
+  rollback does not require the viewer to renegotiate through a process that has already exited.
 - The desktop publisher is not generation-scoped. Ordinary UI/API rotations preserve the same
   publisher process and Cloudflare track identity; it rotates only when the publisher-specific
   build fingerprint changes.

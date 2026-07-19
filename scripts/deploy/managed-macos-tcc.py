@@ -18,6 +18,27 @@ CAPTURE_SERVICES = (
     "kTCCServiceScreenCapture",
     "kTCCServiceAudioCapture",
 )
+INPUT_CONTROL_SERVICES = (
+    "kTCCServiceAccessibility",
+    "kTCCServicePostEvent",
+)
+CAPTURE_CLIENT_IDS = (
+    APP_BUNDLE_ID,
+    HELPER_BUNDLE_ID,
+    RENDERER_HELPER_BUNDLE_ID,
+)
+INPUT_CONTROL_CLIENT_IDS = (HELPER_BUNDLE_ID,)
+
+
+def build_grants(requirements_by_client):
+    grants = []
+    for service in CAPTURE_SERVICES:
+        for client in CAPTURE_CLIENT_IDS:
+            grants.append((service, client, requirements_by_client[client]))
+    for service in INPUT_CONTROL_SERVICES:
+        for client in INPUT_CONTROL_CLIENT_IDS:
+            grants.append((service, client, requirements_by_client[client]))
+    return grants
 
 
 def run(command, timeout=15):
@@ -149,7 +170,7 @@ def grant_permissions(tcc_db, grants):
             if (
                 existing is not None
                 and existing[0] == 2
-                and existing[1] == 4
+                and existing[1] == 3
                 and bytes(existing[2] or b"") == csreq
             ):
                 continue
@@ -166,7 +187,7 @@ def grant_permissions(tcc_db, grants):
                     csreq, policy_id, indirect_object_identifier_type,
                     indirect_object_identifier, indirect_object_code_identity, flags,
                     last_modified, boot_uuid, last_reminded
-                ) values (?, ?, 0, 2, 4, 1, ?, NULL, 0, 'UNUSED', NULL, 0, ?, 'UNUSED', ?)
+                ) values (?, ?, 0, 2, 3, 1, ?, NULL, 0, 'UNUSED', NULL, 0, ?, 'UNUSED', ?)
                 """,
                 (service, client, csreq, now, now),
             )
@@ -290,7 +311,7 @@ def verify_permissions(tcc_db, grants):
                 "and client_type=0 and indirect_object_identifier='UNUSED'",
                 (service, client),
             ).fetchone()
-            if row is None or row[0] != 2 or row[1] != 4 or bytes(row[2] or b"") != csreq:
+            if row is None or row[0] != 2 or row[1] != 3 or bytes(row[2] or b"") != csreq:
                 failures.append(f"{service}:{client}")
         if failures:
             raise RuntimeError("managed TCC grants failed verification: " + ", ".join(failures))
@@ -344,11 +365,12 @@ def main():
     )
     repaired_supervisor_identity = repair_supervisor_launch_identity(launch_agent_plist, app_path)
 
-    grants = []
-    for service in CAPTURE_SERVICES:
-        grants.append((service, APP_BUNDLE_ID, app_csreq))
-        grants.append((service, HELPER_BUNDLE_ID, helper_csreq))
-        grants.append((service, RENDERER_HELPER_BUNDLE_ID, renderer_helper_csreq))
+    requirements_by_client = {
+        APP_BUNDLE_ID: app_csreq,
+        HELPER_BUNDLE_ID: helper_csreq,
+        RENDERER_HELPER_BUNDLE_ID: renderer_helper_csreq,
+    }
+    grants = build_grants(requirements_by_client)
 
     permission_dialog_baseline = permission_dialog_pids(os.getuid())
     permissions_changed = grant_permissions(tcc_db, grants)
@@ -368,8 +390,9 @@ def main():
                 "app": str(app_path),
                 "signingApp": str(signing_app_path),
                 "teamId": team_id,
-                "services": list(CAPTURE_SERVICES),
-                "clients": [APP_BUNDLE_ID, HELPER_BUNDLE_ID, RENDERER_HELPER_BUNDLE_ID],
+                "services": list(CAPTURE_SERVICES + INPUT_CONTROL_SERVICES),
+                "clients": list(CAPTURE_CLIENT_IDS),
+                "inputControlClients": list(INPUT_CONTROL_CLIENT_IDS),
                 "permissionsChanged": permissions_changed,
                 "reloadedUserTccd": reloaded_user_tccd,
                 "dismissedStalePermissionDialog": stale_permission_dialog_cleanup["dismissed"],

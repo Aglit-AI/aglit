@@ -50,16 +50,12 @@ class ManagedMacosTccTest(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_grants_and_verifies_screen_and_audio_for_every_capture_process(self):
-        grants = [
-            (service, client, f"{service}:{client}".encode("utf-8"))
-            for service in MODULE.CAPTURE_SERVICES
-            for client in (
-                MODULE.APP_BUNDLE_ID,
-                MODULE.HELPER_BUNDLE_ID,
-                MODULE.RENDERER_HELPER_BUNDLE_ID,
-            )
-        ]
+    def test_grants_capture_to_capture_processes_and_input_to_helper_only(self):
+        requirements_by_client = {
+            client: f"requirement:{client}".encode("utf-8")
+            for client in MODULE.CAPTURE_CLIENT_IDS
+        }
+        grants = MODULE.build_grants(requirements_by_client)
 
         MODULE.grant_permissions(self.db_path, grants)
         MODULE.verify_permissions(self.db_path, grants)
@@ -69,9 +65,16 @@ class ManagedMacosTccTest(unittest.TestCase):
             "select service, client, auth_value, auth_reason from access order by service, client"
         ).fetchall()
         connection.close()
-        self.assertEqual(len(rows), 6)
-        self.assertEqual({row[0] for row in rows}, set(MODULE.CAPTURE_SERVICES))
-        self.assertTrue(all(row[2:] == (2, 4) for row in rows))
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(
+            {(row[0], row[1]) for row in rows},
+            {
+                *((service, client) for service in MODULE.CAPTURE_SERVICES for client in MODULE.CAPTURE_CLIENT_IDS),
+                *((service, MODULE.HELPER_BUNDLE_ID) for service in MODULE.INPUT_CONTROL_SERVICES),
+            },
+        )
+        self.assertNotIn("kTCCServiceListenEvent", {row[0] for row in rows})
+        self.assertTrue(all(row[2:] == (2, 3) for row in rows))
 
     def test_verification_rejects_a_stale_designated_requirement(self):
         grant = (MODULE.CAPTURE_SERVICES[0], MODULE.APP_BUNDLE_ID, b"current-requirement")

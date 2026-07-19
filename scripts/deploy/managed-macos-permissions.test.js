@@ -61,6 +61,9 @@ test('managed permission setup is canonical, signed, idempotent, and verified', 
   assert.match(permissionScript, /HELPER_BUNDLE_ID = "ai\.aglit\.desktop\.screen-capture-helper"/);
   assert.match(permissionScript, /"kTCCServiceScreenCapture"/);
   assert.match(permissionScript, /"kTCCServiceAudioCapture"/);
+  assert.match(permissionScript, /"kTCCServiceAccessibility"/);
+  assert.match(permissionScript, /"kTCCServicePostEvent"/);
+  assert.match(permissionScript, /INPUT_CONTROL_CLIENT_IDS = \(HELPER_BUNDLE_ID,\)/);
   assert.match(
     permissionScript,
     /values \(\?, \?, 0, 2, 3, 1, \?, NULL, 0, 'UNUSED'/
