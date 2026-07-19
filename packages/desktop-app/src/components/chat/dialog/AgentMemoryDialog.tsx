@@ -132,6 +132,7 @@ export type AgentMemoryTab =
   | 'overview'
   | 'team'
   | 'memory'
+  | 'skills'
   | 'equipment'
   | 'proposals'
   | 'facts'
@@ -189,6 +190,34 @@ interface AgentMemoriesData {
   } | null;
   apps: Record<string, EntityMemory[]>;
   websites: Record<string, EntityMemory[]>;
+}
+
+interface AgentSkillSummary {
+  id: string;
+  name: string;
+  description?: string;
+  kind: 'website' | 'app' | 'general';
+  website?: string;
+  appId?: string;
+}
+
+interface ProjectValidationSkillSummary {
+  id: string;
+  name: string;
+  description: string;
+  kind: 'code' | 'website' | 'app' | 'project';
+  relativePath: string;
+  target: string;
+  website?: string;
+  appId?: string;
+  excerpt: string;
+}
+
+interface AgentSkillsOverview {
+  text: string;
+  projectRoot?: string;
+  globalSkills: AgentSkillSummary[];
+  validationSkills: ProjectValidationSkillSummary[];
 }
 
 interface AgentConfigData {
@@ -290,6 +319,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const [activeTab, setActiveTab] = useState<AgentMemoryTab>('overview');
   const [agentConfig, setAgentConfig] = useState<AgentConfigData | null>(initialAgentConfig);
   const [memories, setMemories] = useState<AgentMemoriesData | null>(null);
+  const [skills, setSkills] = useState<AgentSkillsOverview | null>(null);
   const [facts, setFacts] = useState<AgentFact[]>([]);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -371,41 +401,54 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       setError(null);
       setTeamEnergy(null);
       try {
-        const [agentResult, memoriesResult, appMemoriesResult, websiteMemoriesResult] =
-          await Promise.allSettled([
-            withAgentSettingsTimeout(
-              executeTool({
-                toolName: 'p1_agent',
-                args: { action: 'get', agentId, includeTeamEnergy: true },
-                x_aglit_ai_tool_reason: 'UI: Fetch agent config',
-              }),
-              'Agent config'
-            ),
-            withAgentSettingsTimeout(
-              executeTool({
-                toolName: 'p1_agent',
-                args: { action: 'get_memories', agentId },
-                x_aglit_ai_tool_reason: 'UI: Fetch agent memories',
-              }),
-              'Agent memories'
-            ),
-            withAgentSettingsTimeout(
-              executeTool({
-                toolName: 'p1_memory',
-                args: { action: 'list', type: 'app', agentId },
-                x_aglit_ai_tool_reason: 'UI: Fetch app memories',
-              }),
-              'App memories'
-            ),
-            withAgentSettingsTimeout(
-              executeTool({
-                toolName: 'p1_memory',
-                args: { action: 'list', type: 'website', agentId },
-                x_aglit_ai_tool_reason: 'UI: Fetch website memories',
-              }),
-              'Website memories'
-            ),
-          ]);
+        const [
+          agentResult,
+          memoriesResult,
+          appMemoriesResult,
+          websiteMemoriesResult,
+          skillsResult,
+        ] = await Promise.allSettled([
+          withAgentSettingsTimeout(
+            executeTool({
+              toolName: 'p1_agent',
+              args: { action: 'get', agentId, includeTeamEnergy: true },
+              x_aglit_ai_tool_reason: 'UI: Fetch agent config',
+            }),
+            'Agent config'
+          ),
+          withAgentSettingsTimeout(
+            executeTool({
+              toolName: 'p1_agent',
+              args: { action: 'get_memories', agentId },
+              x_aglit_ai_tool_reason: 'UI: Fetch agent memories',
+            }),
+            'Agent memories'
+          ),
+          withAgentSettingsTimeout(
+            executeTool({
+              toolName: 'p1_memory',
+              args: { action: 'list', type: 'app', agentId },
+              x_aglit_ai_tool_reason: 'UI: Fetch app memories',
+            }),
+            'App memories'
+          ),
+          withAgentSettingsTimeout(
+            executeTool({
+              toolName: 'p1_memory',
+              args: { action: 'list', type: 'website', agentId },
+              x_aglit_ai_tool_reason: 'UI: Fetch website memories',
+            }),
+            'Website memories'
+          ),
+          withAgentSettingsTimeout(
+            executeTool({
+              toolName: 'p1_agent',
+              args: { action: 'get_skills', agentId },
+              x_aglit_ai_tool_reason: 'UI: Fetch agent skills and project CUJs',
+            }),
+            'Agent skills'
+          ),
+        ]);
 
         const loadErrors: string[] = [];
         const readSettledToolResult = (
@@ -447,6 +490,9 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         ) as {
           memories?: Record<string, EntityMemory[]>;
         } | null;
+        const skillsData = readSettledToolResult(skillsResult, 'Failed to load agent skills') as {
+          skills?: Partial<AgentSkillsOverview>;
+        } | null;
 
         const agentPayload = agentData?.agent ?? null;
         if (agentPayload) {
@@ -468,6 +514,19 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
             : null,
           apps: appMemoriesData?.memories ?? {},
           websites: websiteMemoriesData?.memories ?? {},
+        });
+        setSkills({
+          text: typeof skillsData?.skills?.text === 'string' ? skillsData.skills.text : '',
+          projectRoot:
+            typeof skillsData?.skills?.projectRoot === 'string'
+              ? skillsData.skills.projectRoot
+              : undefined,
+          globalSkills: Array.isArray(skillsData?.skills?.globalSkills)
+            ? skillsData.skills.globalSkills
+            : [],
+          validationSkills: Array.isArray(skillsData?.skills?.validationSkills)
+            ? skillsData.skills.validationSkills
+            : [],
         });
         setMemoryEnabled(
           typeof memoryPayload.memories?.memoryEnabled === 'boolean'
@@ -1085,6 +1144,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     { id: 'overview', label: 'System', icon: <Bot className="h-3.5 w-3.5" /> },
     { id: 'team', label: 'Team Energy', icon: <Zap className="h-3.5 w-3.5" /> },
     { id: 'memory', label: 'Memory', icon: <Lightbulb className="h-3.5 w-3.5" /> },
+    { id: 'skills', label: 'Skills & CUJs', icon: <Wrench className="h-3.5 w-3.5" /> },
     { id: 'equipment', label: 'Equipment', icon: <Laptop className="h-3.5 w-3.5" /> },
     { id: 'facts', label: 'Facts', icon: <Pin className="h-3.5 w-3.5" /> },
     { id: 'designs', label: 'Designs', icon: <FileText className="h-3.5 w-3.5" /> },
@@ -1605,6 +1665,137 @@ flowchart LR
             </p>
           </div>
         ) : null}
+      </div>
+    );
+  };
+
+  const renderSkillsTab = () => {
+    const validationSkills = skills?.validationSkills ?? [];
+    const globalSkills = skills?.globalSkills ?? [];
+    const kindLabel: Record<ProjectValidationSkillSummary['kind'], string> = {
+      code: 'Code CUJ',
+      website: 'Website CUJ',
+      app: 'App CUJ',
+      project: 'Project CUJ',
+    };
+
+    return (
+      <div className="space-y-3">
+        <div className="rounded-xl border border-slate-800/80 bg-slate-900/75 p-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-slate-100">Required validation CUJs</div>
+              <p className="mt-1 text-[10px] text-slate-500">
+                Bounded discovery of project-owned *.skills.md files. Each file is one manual E2E
+                journey that applies to its target code, website, app, or project.
+              </p>
+            </div>
+            <span className="rounded-full bg-slate-800 px-2 py-1 text-[10px] text-slate-300">
+              {validationSkills.length}
+            </span>
+          </div>
+          {skills?.projectRoot ? (
+            <p
+              className="mt-2 truncate font-mono text-[9px] text-slate-500"
+              title={skills.projectRoot}
+            >
+              {skills.projectRoot}
+            </p>
+          ) : null}
+          {validationSkills.length > 0 ? (
+            <div className="mt-3 space-y-2">
+              {validationSkills.map(skill => (
+                <details
+                  key={skill.id}
+                  className="rounded-lg border border-slate-800/80 bg-slate-950/55 px-3 py-2"
+                >
+                  <summary className="cursor-pointer list-none">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="truncate text-[11px] font-semibold text-slate-200">
+                          {skill.name}
+                        </div>
+                        <div className="mt-0.5 truncate font-mono text-[9px] text-slate-500">
+                          {skill.relativePath}
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-full border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-[9px] text-sky-300">
+                        {kindLabel[skill.kind]}
+                      </span>
+                    </div>
+                  </summary>
+                  <div className="mt-2 border-t border-slate-800/70 pt-2">
+                    <p className="text-[10px] leading-4 text-slate-400">{skill.description}</p>
+                    <dl className="mt-2 grid gap-1 text-[9px] text-slate-500">
+                      <div>
+                        <dt className="inline font-semibold text-slate-400">Target: </dt>
+                        <dd className="inline font-mono">{skill.target}</dd>
+                      </div>
+                      {skill.website ? <div>Website: {skill.website}</div> : null}
+                      {skill.appId ? <div>App: {skill.appId}</div> : null}
+                    </dl>
+                    <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-slate-950 p-2 text-[9px] leading-4 text-slate-400">
+                      {skill.excerpt}
+                    </pre>
+                  </div>
+                </details>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-3 rounded-lg border border-dashed border-slate-800 px-3 py-4 text-center text-[10px] text-slate-500">
+              No project validation skills found. Add a colocated &lt;file-name&gt;.skills.md file
+              for each customer journey that must be manually verified.
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-slate-800/80 bg-slate-900/75 p-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-xs font-semibold text-slate-100">Agent skills</div>
+            <span className="rounded-full bg-slate-800 px-2 py-1 text-[10px] text-slate-300">
+              {globalSkills.length}
+            </span>
+          </div>
+          {globalSkills.length > 0 ? (
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              {globalSkills.map(skill => (
+                <div
+                  key={skill.id}
+                  className="rounded-lg border border-slate-800/80 bg-slate-950/55 p-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-200">{skill.name}</span>
+                    <span className="rounded-full border border-slate-700 px-1.5 py-0.5 text-[9px] capitalize text-slate-400">
+                      {skill.kind}
+                    </span>
+                  </div>
+                  {skill.description ? (
+                    <p className="mt-1 text-[10px] leading-4 text-slate-500">{skill.description}</p>
+                  ) : null}
+                  {skill.website || skill.appId ? (
+                    <p className="mt-1 truncate font-mono text-[9px] text-slate-600">
+                      {skill.website || skill.appId}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-3 text-[10px] text-slate-500">
+              No website, app, or general skills linked.
+            </p>
+          )}
+          {skills?.text ? (
+            <details className="mt-3 rounded-lg border border-slate-800/80 bg-slate-950/55 px-3 py-2">
+              <summary className="cursor-pointer text-[10px] font-semibold text-slate-300">
+                Agent-specific skill notes
+              </summary>
+              <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap text-[10px] leading-4 text-slate-400">
+                {skills.text}
+              </pre>
+            </details>
+          ) : null}
+        </div>
       </div>
     );
   };
@@ -2472,6 +2663,7 @@ flowchart LR
             {activeTab === 'overview' && renderOverviewTab()}
             {activeTab === 'team' && renderTeamEnergyTabV2()}
             {activeTab === 'memory' && renderLearningsTab()}
+            {activeTab === 'skills' && renderSkillsTab()}
             {activeTab === 'equipment' && renderEquipmentTab()}
             {activeTab === 'facts' && renderFactsTab()}
             {activeTab === 'designs' && renderDesignsTabV2()}

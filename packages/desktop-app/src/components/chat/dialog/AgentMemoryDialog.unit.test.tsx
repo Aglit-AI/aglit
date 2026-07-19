@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
@@ -195,5 +194,59 @@ describe('AgentMemoryDialog', () => {
     expect(screen.getByRole('button', { name: /Architecture/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Agent flow/ }));
     expect(screen.getByText(/Agent --> Access/)).toBeTruthy();
+  });
+
+  it('surfaces project CUJs with website and app skills', async () => {
+    executeToolMock.mockImplementation(async (request: any): Promise<any> => {
+      if (request.toolName === 'p1_agent' && request.args.action === 'get') {
+        return { success: true, data: { agent: { id: 'root-agent', name: 'Lucas' } } };
+      }
+      if (request.toolName === 'p1_agent' && request.args.action === 'get_skills') {
+        return {
+          success: true,
+          data: {
+            skills: {
+              text: 'Prefer deterministic browser actions.',
+              projectRoot: '/Users/admin/Projects/aglit-ai',
+              globalSkills: [
+                {
+                  id: 'website-skill',
+                  name: 'Remote chat website',
+                  description: 'Use the authenticated production route.',
+                  kind: 'website',
+                  website: 'app.aglit.ai',
+                },
+                {
+                  id: 'app-skill',
+                  name: 'Aglit iOS app',
+                  kind: 'app',
+                  appId: 'ai.aglit.mobile',
+                },
+              ],
+              validationSkills: [
+                {
+                  id: 'project-validation:viewer.tsx.skills.md',
+                  name: 'Control a live remote desktop',
+                  description: 'Click and type through the real stream.',
+                  kind: 'code',
+                  relativePath: 'viewer.tsx.skills.md',
+                  target: 'viewer.tsx',
+                  excerpt: '# Control a live remote desktop',
+                },
+              ],
+            },
+          },
+        };
+      }
+      return { success: false, error: 'optional data unavailable' };
+    });
+
+    render(<AgentMemoryDialog isOpen onClose={jest.fn()} agentId="root-agent" agentName="Lucas" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Skills & CUJs' }));
+    expect(await screen.findByText('Control a live remote desktop')).toBeTruthy();
+    expect(screen.getByText('Remote chat website')).toBeTruthy();
+    expect(screen.getByText('Aglit iOS app')).toBeTruthy();
+    expect(screen.getByText('/Users/admin/Projects/aglit-ai')).toBeTruthy();
   });
 });

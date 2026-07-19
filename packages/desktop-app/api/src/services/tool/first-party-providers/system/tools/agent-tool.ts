@@ -53,9 +53,8 @@ import { ApiKeyService } from '../../../../auth/api-key-service';
 import { ClaudeDesktopAgentManager } from '../../../../agent/claude-desktop-agent-manager';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { fetchTeamEnergySummary } from '../../../../provider/team-energy-service';
+import { getAgentSkillsOverview } from '../../../../skills/skills-service';
 import { getManagedResourcesSnapshot } from '../../../../workspace/workspace-service';
-import { listGlobalSkillsForAgent } from '../../../../skills/global-skills-service';
-import { discoverProjectValidationSkills } from '../../../../skills/project-validation-skills-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
@@ -1621,19 +1620,18 @@ export class AgentTool extends BaseAgentBuilderTool {
     }
 
     try {
-      const [data, globalSkills, validationSkills] = await Promise.all([
-        readAgentSkillsWithMetadata(agentId),
-        listGlobalSkillsForAgent(agentId),
-        discoverProjectValidationSkills(agent.startDirectory),
-      ]);
+      const overview = await getAgentSkillsOverview({
+        agentId,
+        projectRoot: agent.startDirectory,
+      });
       return this.createSuccessResult({
         success: true,
         agentId,
         skills: {
-          ...this.formatSkillsResponse(data),
-          globalSkills,
-          validationSkills,
-          projectRoot: agent.startDirectory || undefined,
+          ...this.formatSkillsResponse(overview.stored),
+          globalSkills: overview.globalSkills,
+          validationSkills: overview.validationSkills,
+          projectRoot: overview.projectRoot,
         },
       });
     } catch (error) {

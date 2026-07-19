@@ -268,6 +268,37 @@ describe('CodexAdapter prepareSession', () => {
     ).toBe(true);
   });
 
+  it('registers project CUJs in the session native Codex skill catalog', () => {
+    const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
+    const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+    const sessionPath = path.join(tempRoot, 'session');
+
+    fs.mkdirSync(appCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(workingDirectory, 'src'), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      path.join(workingDirectory, 'src', 'viewer.ts.skills.md'),
+      '# Control remote input\n\nClick and type through the real remote stream.\n',
+      'utf8'
+    );
+
+    jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
+    jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
+
+    const adapter = new CodexAdapter();
+    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+
+    const nativeSkillsDirectory = path.join(sessionPath, '.codex-home', '.codex', 'skills');
+    const nativeCuj = fs
+      .readdirSync(nativeSkillsDirectory)
+      .find(name => name.startsWith('aglit-cuj-control-remote-input-'));
+    expect(nativeCuj).toBeDefined();
+    expect(
+      fs.readFileSync(path.join(nativeSkillsDirectory, nativeCuj!, 'SKILL.md'), 'utf8')
+    ).toContain('src/viewer.ts.skills.md');
+  });
+
   it('replaces stale native Codex skill directories with the host source', () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
@@ -405,8 +436,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('agents.interrupt_message=false');
     expect(
       sanitized.cliArgs.some(
-        arg =>
-          arg.startsWith('developer_instructions=') && arg.includes('do not spawn subagents')
+        arg => arg.startsWith('developer_instructions=') && arg.includes('do not spawn subagents')
       )
     ).toBe(true);
   });
@@ -423,7 +453,9 @@ describe('CodexAdapter prepareSession', () => {
     expect(developerInstructions).toContain('never repoint or share node_modules');
     expect(developerInstructions).toContain('Never start a duplicate repository dev server');
     expect(developerInstructions).toContain('must not start Vite, Metro, Wrangler');
-    expect(developerInstructions).toContain('use the existing service or the deployed product route');
+    expect(developerInstructions).toContain(
+      'use the existing service or the deployed product route'
+    );
     expect(developerInstructions).toContain('stop the complete process tree before finalizing');
     expect(developerInstructions).toContain('Never run a package install as an implicit repair');
   });
@@ -831,21 +863,12 @@ describe('CodexAdapter prepareSession', () => {
     ).toBe(true);
     expect(
       fs
-        .lstatSync(
-          path.join(sessionPath, '.codex-home', '.codex', '.tmp', 'plugins')
-        )
+        .lstatSync(path.join(sessionPath, '.codex-home', '.codex', '.tmp', 'plugins'))
         .isSymbolicLink()
     ).toBe(true);
     expect(
       fs.readFileSync(
-        path.join(
-          sessionPath,
-          '.codex-home',
-          '.codex',
-          '.tmp',
-          'plugins',
-          'shared-marker'
-        ),
+        path.join(sessionPath, '.codex-home', '.codex', '.tmp', 'plugins', 'shared-marker'),
         'utf8'
       )
     ).toBe('shared');
@@ -871,13 +894,7 @@ describe('CodexAdapter prepareSession', () => {
     const workingDirectory = path.join(tempRoot, 'workspace');
     const sessionPath = path.join(tempRoot, 'session');
     const sharedPluginsDir = path.join(appCodexDir, '.tmp', 'plugins');
-    const sessionPluginsDir = path.join(
-      sessionPath,
-      '.codex-home',
-      '.codex',
-      '.tmp',
-      'plugins'
-    );
+    const sessionPluginsDir = path.join(sessionPath, '.codex-home', '.codex', '.tmp', 'plugins');
 
     fs.mkdirSync(sharedPluginsDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });

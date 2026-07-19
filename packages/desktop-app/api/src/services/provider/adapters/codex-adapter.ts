@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as zlib from 'zlib';
 import { PathManager } from '../../../utils/path-manager';
+import { materializeCodexValidationSkills } from '../../skills/skills-service';
 
 import { resolveProviderPlanInfo } from '../provider-plan-status';
 import type { ProviderIdentifier } from '../provider-process-manager-service';
@@ -361,18 +362,16 @@ const shouldHideShellWarning = (): boolean => {
   return normalized === '1' || normalized === 'true';
 };
 
-const shouldForceAglitCodexModelProvider = (
-  env?: Record<string, string | undefined>
-): boolean => {
+const shouldForceAglitCodexModelProvider = (env?: Record<string, string | undefined>): boolean => {
   const raw =
     env?.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER ??
     process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
   if (!raw) {
     return Boolean(
       env?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() ||
-        env?.AGLIT_PROXY_DUMMY_TOKEN?.trim() ||
-        process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() ||
-        process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim()
+      env?.AGLIT_PROXY_DUMMY_TOKEN?.trim() ||
+      process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() ||
+      process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim()
     );
   }
   const normalized = raw.trim().toLowerCase();
@@ -764,8 +763,8 @@ export class CodexAdapter implements ProviderAdapter {
       /features\.image_generation\s*=/i.test(arg)
     );
     if (!hasImageGenerationOverride) {
-    sanitizedProviderArgs.push('-c', 'features.image_generation=true');
-    sanitizedProviderArgs.push('-c', 'features.default_mode_request_user_input=false');
+      sanitizedProviderArgs.push('-c', 'features.image_generation=true');
+      sanitizedProviderArgs.push('-c', 'features.default_mode_request_user_input=false');
     }
     const enableProviderApplyPatch = enableNativeEditTools && !disableAllTools;
     sanitizedProviderArgs.push(
@@ -956,9 +955,13 @@ source = "${escapeTomlString(bundledMarketplaceSource)}"
 [plugins."browser@openai-bundled"]
 enabled = false
 
-${computerUseEnabled ? `[plugins."computer-use@openai-bundled"]
+${
+  computerUseEnabled
+    ? `[plugins."computer-use@openai-bundled"]
 enabled = true
-` : ''}
+`
+    : ''
+}
 `;
     // Aglit sessions use first-party p1_* tools. Loading Codex's bundled plugin
     // marketplace when native Computer Use is disabled expands ~78 MB into every
@@ -1127,8 +1130,11 @@ trust_level = "trusted"
         ''
       ).trim() || '49117';
     const stableSupervisorPort =
-      (process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || process.env.REMOTE_ACCESS_SERVER_PORT || '').trim() ||
-      '49118';
+      (
+        process.env.AGLIT_RUNTIME_SUPERVISOR_PORT ||
+        process.env.REMOTE_ACCESS_SERVER_PORT ||
+        ''
+      ).trim() || '49118';
     const localSdkHttpBaseUrl =
       process.env.AGLIT_SDK_HTTP_BASE_URL?.trim() || `http://127.0.0.1:${stableSupervisorPort}`;
 
@@ -1306,6 +1312,10 @@ trust_level = "trusted"
         for (const dirName of seedDirectories) {
           seedDirectoryFromSources(dirName, seedSourceDirs, sessionCodexDir);
         }
+        materializeCodexValidationSkills({
+          projectRoot: workingDirectory,
+          codexSkillsDirectory: path.join(sessionCodexDir, 'skills'),
+        });
         // Codex expands the bundled marketplace into .tmp/plugins. That checkout is immutable
         // runtime content (and includes its own Git object database), not session trace data.
         // Reuse the host checkout so thousands of durable sessions do not each retain ~50 MB.
