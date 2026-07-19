@@ -10038,6 +10038,7 @@ export class AgentManagementService {
       workspaceId?: string;
       sessionId?: string;
       toolReason?: string;
+      allowedNotificationRecipientEmails?: string[];
       accessToken?: string;
     }
   ): Promise<void> {
@@ -10074,6 +10075,7 @@ export class AgentManagementService {
           workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
           sessionId: options?.sessionId,
           toolReason: options?.toolReason,
+          allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
         }
       );
 

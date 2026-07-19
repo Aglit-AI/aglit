@@ -203,6 +203,7 @@ describe('remote-access-workspace-task-fast-path', () => {
       expect.objectContaining({
         workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         sessionId: 'creating-session',
+        allowedNotificationRecipientEmails: ['allen@aglit.ai'],
       })
     );
   });

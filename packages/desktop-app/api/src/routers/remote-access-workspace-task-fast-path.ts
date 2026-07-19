@@ -429,6 +429,9 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
               ticketId: task.ticketId,
               workspaceId: task.workspaceId,
               sessionId: task.chatSessionId,
+              allowedNotificationRecipientEmails: task.requestedByEmail
+                ? [task.requestedByEmail]
+                : task.allowedNotificationRecipientEmails,
             }
           )
           .catch(error => {

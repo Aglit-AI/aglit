@@ -134,6 +134,7 @@ describe('TaskTool', () => {
         action: 'create',
         name: 'Agent-created task',
         description: 'Continue the mobile QA work.',
+        requestedByEmail: 'Owner@aglit.ai',
         x_aglit_ai_tool_reason: 'Track the requested mobile QA follow-up.',
         status: 'draft',
         trigger: [],
@@ -153,6 +154,7 @@ describe('TaskTool', () => {
       expect.objectContaining({
         name: 'Agent-created task',
         description: 'Continue the mobile QA work.',
+        requestedByEmail: 'owner@aglit.ai',
         workspaceId: 'workspace-agent-home',
         chatSessionId: 'creating-session',
         source: 'workspace:workspace-agent-home',
@@ -186,6 +188,7 @@ describe('TaskTool', () => {
         workspaceId: 'workspace-agent-home',
         sessionId: 'creating-session',
         toolReason: 'Track the requested mobile QA follow-up.',
+        allowedNotificationRecipientEmails: ['owner@aglit.ai'],
         accessToken: 'create-request-token',
       })
     );
