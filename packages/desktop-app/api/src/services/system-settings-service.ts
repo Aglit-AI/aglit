@@ -156,19 +156,36 @@ export interface SystemSettings {
 @singleton()
 export class SystemSettingsService {
   private static readonly SETTINGS_DATABASE = 'system-settings';
+  private static readonly SETTINGS_CACHE_TTL_MS = 1_000;
+  private cachedSettings: SystemSettings | null = null;
+  private cacheExpiresAt = 0;
+  private settingsRead: Promise<SystemSettings> | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
 
   /**
-   * Get all system settings - always reads fresh from disk
+   * Get all system settings. Settings are read through a short-lived cache so request middleware
+   * does not repeatedly read and parse the same tiny file. Writes update the cache synchronously;
+   * out-of-process changes become visible after the bounded TTL.
    */
   async getSettings(): Promise<SystemSettings> {
-    return (
-      (await this.storageManager.get<SystemSettings>(
-        SystemSettingsService.SETTINGS_DATABASE,
-        'settings'
-      )) || {}
-    );
+    if (this.cachedSettings && Date.now() < this.cacheExpiresAt) {
+      return { ...this.cachedSettings };
+    }
+    if (!this.settingsRead) {
+      this.settingsRead = this.storageManager
+        .get<SystemSettings>(SystemSettingsService.SETTINGS_DATABASE, 'settings')
+        .then(settings => {
+          const resolved = settings || {};
+          this.cachedSettings = resolved;
+          this.cacheExpiresAt = Date.now() + SystemSettingsService.SETTINGS_CACHE_TTL_MS;
+          return resolved;
+        })
+        .finally(() => {
+          this.settingsRead = null;
+        });
+    }
+    return { ...(await this.settingsRead) };
   }
 
   /**
@@ -178,10 +195,17 @@ export class SystemSettingsService {
   async ensureInstalledAt(): Promise<void> {
     const settings = await this.getSettings();
     if (!settings.installedAt) {
-      await this.storageManager.put(SystemSettingsService.SETTINGS_DATABASE, 'settings', {
+      const updatedSettings = {
         ...settings,
         installedAt: new Date().toISOString(),
-      });
+      };
+      await this.storageManager.put(
+        SystemSettingsService.SETTINGS_DATABASE,
+        'settings',
+        updatedSettings
+      );
+      this.cachedSettings = updatedSettings;
+      this.cacheExpiresAt = Date.now() + SystemSettingsService.SETTINGS_CACHE_TTL_MS;
     }
   }
 
@@ -242,6 +266,8 @@ export class SystemSettingsService {
     };
 
     await this.storageManager.put(SystemSettingsService.SETTINGS_DATABASE, 'settings', newSettings);
+    this.cachedSettings = newSettings;
+    this.cacheExpiresAt = Date.now() + SystemSettingsService.SETTINGS_CACHE_TTL_MS;
 
     return { ...newSettings };
   }
