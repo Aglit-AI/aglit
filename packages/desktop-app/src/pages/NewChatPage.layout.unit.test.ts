@@ -86,6 +86,13 @@ describe('NewChatPage stream and composer layout', () => {
     expect(chatDialogSource).toContain('aglit-public-stream-pane');
     expect(chatDialogSource).toContain('visibleCollapsedStreams');
     expect(chatDialogSource).toContain('chat-dialog-footer-theme');
+    expect(chatDialogSource).toContain(
+      'hasExplicitStreamSelection: hasExplicitPublicStreamExpansion'
+    );
+    expect(chatDialogSource).not.toContain('hasExplicitStreamSelection: Boolean(activeStreamId)');
+    expect(chatDialogSource).toContain(
+      'setHasExplicitPublicStreamExpansion(false);\n  }, [publicStreamExpansionSessionKey]);'
+    );
   });
 
   it('uses /tasks for the browser-hosted header Tasks link', () => {

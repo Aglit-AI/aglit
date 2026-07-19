@@ -747,6 +747,7 @@ describe('useLiveStreamUI helper logic', () => {
         isRemoteScopedWorkspaceChatSurface: true,
         isExistingRouteChatSession: false,
         hasVisibleChatMessages: false,
+        hasExplicitStreamSelection: false,
       })
     ).toBe(true);
     expect(
@@ -755,14 +756,25 @@ describe('useLiveStreamUI helper logic', () => {
         isRemoteScopedWorkspaceChatSurface: true,
         isExistingRouteChatSession: true,
         hasVisibleChatMessages: true,
+        hasExplicitStreamSelection: false,
       })
     ).toBe(false);
+    expect(
+      shouldAllowPublicSidebarStreamPane({
+        isRemoteScopedWorkspaceStreamSurface: false,
+        isRemoteScopedWorkspaceChatSurface: true,
+        isExistingRouteChatSession: true,
+        hasVisibleChatMessages: true,
+        hasExplicitStreamSelection: true,
+      })
+    ).toBe(true);
     expect(
       shouldAllowPublicSidebarStreamPane({
         isRemoteScopedWorkspaceStreamSurface: true,
         isRemoteScopedWorkspaceChatSurface: false,
         isExistingRouteChatSession: true,
         hasVisibleChatMessages: true,
+        hasExplicitStreamSelection: false,
       })
     ).toBe(true);
   });

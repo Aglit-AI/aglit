@@ -238,7 +238,6 @@ const getViewportDimensions = (): { width: number; height: number } => {
     width: Math.round(viewport?.width ?? window.innerWidth),
     height: Math.round(viewport?.height ?? window.innerHeight),
   };
-
 };
 const normalizeTextChatFillerPhrase = (phrase: string): string => {
   const trimmed = phrase.trim();
@@ -5462,8 +5461,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   useEffect(() => {
     overlayOpenStreamRef.current = handleOpenLiveStream;
   }, [handleOpenLiveStream]);
+  const publicStreamExpansionSessionKey =
+    sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
+  const [hasExplicitPublicStreamExpansion, setHasExplicitPublicStreamExpansion] = useState(false);
+  useEffect(() => {
+    setHasExplicitPublicStreamExpansion(false);
+  }, [publicStreamExpansionSessionKey]);
   const openLiveStreamWithTracking = useCallback(
     (targetSessionId: string, streamId: string, source: string) => {
+      setHasExplicitPublicStreamExpansion(true);
       trackChatInteraction('chat_live_stream_opened', {
         source,
         stream_id: streamId,
@@ -5478,6 +5484,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [handleOpenLiveStream, trackChatInteraction]
   );
   const closeLiveStreamWithTracking = useCallback(() => {
+    setHasExplicitPublicStreamExpansion(false);
     if (activeStreamId) {
       trackChatInteraction('chat_live_stream_closed', {
         stream_id: activeStreamId,
@@ -5506,6 +5513,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const handleOpenComputerWithSplitReveal = useCallback(
     async (options?: { auto?: boolean }) => {
+      if (!options?.auto) {
+        setHasExplicitPublicStreamExpansion(true);
+      }
       if (!isPublicLayout) {
         await handleOpenComputer(options);
         return;
@@ -5599,7 +5609,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isRemoteScopedWorkspaceChatSurface,
     isExistingRouteChatSession,
     hasVisibleChatMessages,
-    hasExplicitStreamSelection: Boolean(activeStreamId),
+    hasExplicitStreamSelection: hasExplicitPublicStreamExpansion,
   });
   const shouldRenderPublicSplitLayout = Boolean(
     !suppressPublicStreamPaneResolved &&
@@ -5651,9 +5661,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
   const handleRemoteTerminalNavigation = useCallback(() => {
     if (terminalDialogOpen) {
+      setHasExplicitPublicStreamExpansion(false);
       setTerminalDialogOpen(false);
       return;
     }
+    setHasExplicitPublicStreamExpansion(true);
     setIsSplitStreamPaneCollapsed(false);
     void handleOpenTerminal();
   }, [
