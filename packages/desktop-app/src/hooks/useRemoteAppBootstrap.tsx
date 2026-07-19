@@ -1363,13 +1363,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     firstMeaningfulLabel(explicitRouteAgentId, explicitWorkspaceAssistantAgentId) ||
     (workspaceReferenceId ? null : ROOT_AGENT_ID);
   const deviceId = effectiveRouteDeviceId;
-  const initialView = routeView as View;
+  const initialView = (routeFromLocation?.matched ? routeFromLocation.page : routeView) as View;
   const localVanityRemoteWorkspaceHost = useMemo(() => isLocalVanityRemoteWorkspaceHost(), []);
   const bootstrapRouteTarget = useMemo(
     () =>
-      routeFromLocation?.matched && routeFromLocation.page === 'chat' && routeFromLocation.sessionId
+      routeFromLocation?.matched
         ? {
-            view: 'chat' as const,
+            view: routeFromLocation.page,
             sessionId: routeFromLocation.sessionId,
           }
         : {
