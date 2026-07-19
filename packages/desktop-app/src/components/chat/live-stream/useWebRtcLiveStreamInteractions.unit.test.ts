@@ -255,6 +255,48 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(payloads).toHaveLength(0);
   });
 
+  it('keeps a printable keyboard batch intact across interaction rerenders', () => {
+    jest.useFakeTimers();
+    try {
+      const payloads: SentInputPayload[] = [];
+      const marker = 'AGLE1259-CUJ-1784474782';
+      const { rerender } = render(
+        createElement(InteractionHarness, {
+          payloads,
+          workspaceId: 'workspace-1',
+        })
+      );
+      const stream = screen.getByTestId('stream');
+      stream.focus();
+
+      for (const key of marker.slice(0, 12)) {
+        fireEvent.keyDown(stream, { key, bubbles: true, cancelable: true });
+      }
+      rerender(
+        createElement(InteractionHarness, {
+          payloads,
+          workspaceId: 'workspace-2',
+        })
+      );
+      for (const key of marker.slice(12)) {
+        fireEvent.keyDown(stream, { key, bubbles: true, cancelable: true });
+      }
+
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+
+      expect(payloads.filter(payload => payload.type === 'type')).toEqual([
+        expect.objectContaining({
+          type: 'type',
+          text: marker,
+        }),
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('sends exactly one remote click for a stationary mouse click', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));

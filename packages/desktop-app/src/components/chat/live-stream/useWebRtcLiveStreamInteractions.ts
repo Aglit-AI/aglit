@@ -566,11 +566,12 @@ export const useWebRtcLiveStreamInteractions = ({
     }
     pendingKeyboardTextRef.current = '';
     pendingKeyboardBatchStartedAtRef.current = null;
-    if (!interaction.isReady) {
+    const currentInteraction = interactionRef.current;
+    if (!currentInteraction.isReady) {
       return;
     }
-    void interaction.type({ text });
-  }, [interaction]);
+    void currentInteraction.type({ text });
+  }, []);
 
   const queueKeyboardType = useCallback(
     (text: string) => {
