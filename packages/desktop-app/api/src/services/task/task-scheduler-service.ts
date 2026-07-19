@@ -31,6 +31,7 @@ import {
 } from '../chat/chat-orchestrator-service';
 import { getAutomaticProviderConcurrencyLimit } from '../chat/automatic-provider-admission';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
+import { persistSessionPausedByUser } from '../chat/session-pause-state-service';
 import {
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
@@ -2143,11 +2144,36 @@ export class TaskSchedulerService {
         return { cancelRequested: false, providerTerminated: false, runReconciled: false };
       }
     }
-    const cancelRequested = this.requestCancel(task.id);
-    const providerTerminated = this.terminateTaskProviderInvocations(task);
     const latestRun = (await this.taskService.listTaskRuns(task.id))[0] as
       | TaskRunDetail
       | undefined;
+    const taskRecord = task as Task & {
+      chatSessionId?: string;
+      latestRunChatSessionId?: string;
+    };
+    const linkedSessionIds = new Set(
+      [
+        coerceNativeSessionId(taskRecord.chatSessionId),
+        coerceNativeSessionId(taskRecord.latestRunChatSessionId),
+        ...(latestRun ? this.getTaskRunProviderSessionIds(latestRun) : []),
+      ].filter((value): value is string => Boolean(value))
+    );
+    const configuredAgentId = getConfiguredTaskAgentId(task);
+    const durablePauseResults = await Promise.all(
+      [...linkedSessionIds].map(sessionId =>
+        persistSessionPausedByUser(sessionId, configuredAgentId)
+      )
+    );
+    const durablyPausedSessionCount = durablePauseResults.filter(Boolean).length;
+    const cancelRequested = this.requestCancel(task.id);
+    const providerTerminated = this.terminateTaskProviderInvocations(task);
+    appendTaskSchedulerDebugLog('task.terminal_status.sessions_paused', {
+      taskId: task.id,
+      ticketId: task.ticketId,
+      status: task.status,
+      linkedSessionCount: linkedSessionIds.size,
+      durablyPausedSessionCount,
+    });
     if (!latestRun || latestRun.status !== 'running') {
       return { cancelRequested, providerTerminated, runReconciled: false };
     }

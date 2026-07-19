@@ -1675,6 +1675,37 @@ describe('TaskSchedulerService polling interval', () => {
     expect(service.taskService.updateTask).not.toHaveBeenCalled();
   });
 
+  it('durably pauses a linked inactive session when a task is externally terminalized', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-linked-inactive-session',
+      name: 'Linked inactive session',
+      status: 'completed',
+      ticketId: 'AGLE-10001',
+      chatSessionId: 'inactive-task-session',
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'chat',
+          type: 'call-tool',
+          config: { toolId: 'p1_chat', agentId: 'aglit-agle-agent', arguments: {} },
+        },
+      },
+    } as any;
+    service.taskService.listTaskRuns.mockResolvedValue([]);
+    const pauseState = await import('../chat/session-pause-state-service');
+    const persistPause = jest
+      .spyOn(pauseState, 'persistSessionPausedByUser')
+      .mockResolvedValue(true);
+
+    await expect(service.stopTaskForTerminalStatus(task)).resolves.toEqual({
+      cancelRequested: false,
+      providerTerminated: false,
+      runReconciled: false,
+    });
+    expect(persistPause).toHaveBeenCalledWith('inactive-task-session', 'aglit-agle-agent');
+  });
+
   it('lets a task owner emit its terminal reply after persisting completion', async () => {
     const service = createService();
     const task = {
