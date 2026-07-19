@@ -32,6 +32,8 @@ type RuntimeDrainStatus = {
   }>;
   activeProviderSessionIds?: string[];
   activeSessionIds?: string[];
+  activeWebRtcSessions?: number;
+  activeWebRtcSessionIds?: string[];
 };
 
 type RuntimeGeneration = {
