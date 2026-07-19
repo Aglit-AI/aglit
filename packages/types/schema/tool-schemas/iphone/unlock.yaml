@@ -9,7 +9,7 @@ $defs:
         type: string
       passcode:
         type: string
-        description: Numeric/alphanumeric passcode. Defaults to AGLIT_IOS_DEVICE_PASSCODE on the bridge when configured.
+        description: Optional numeric/alphanumeric passcode. The bridge first tries a verified swipe-up unlock without a passcode, then uses this value or AGLIT_IOS_DEVICE_PASSCODE only if iOS presents a passcode screen.
       bridgeUrl:
         type: string
     required: [action]

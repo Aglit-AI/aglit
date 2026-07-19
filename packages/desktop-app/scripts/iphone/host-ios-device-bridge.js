@@ -903,6 +903,57 @@ async function unlockPasscodeWithWdaCli(udid, passcode) {
   };
 }
 
+async function unlockWithoutPasscode(udid) {
+  const steps = [{ name: 'wake', result: await wakeDevice(udid) }];
+  await sleep(350);
+
+  const beforeSource = await runWdaPythonAction(udid, { action: 'source' }, '').catch(error => ({
+    ok: false,
+    error: error?.message || String(error),
+  }));
+  steps.push({ name: 'source-before-swipe', result: beforeSource });
+  if (beforeSource?.ok === true && !sourceLooksLocked(beforeSource.source)) {
+    return {
+      ok: true,
+      verified: true,
+      alreadyUnlocked: true,
+      passcodeRequired: false,
+      method: 'source-already-unlocked',
+      steps: compactUnlockDiagnostic(steps),
+    };
+  }
+
+  const swipe = await runWdaCliAction(
+    udid,
+    ['swipe', '196', '830', '196', '80', '--duration', '1.0'],
+    WDA_TIMEOUT_MS
+  );
+  steps.push({ name: 'swipe-up-no-passcode', result: swipe });
+  await sleep(1000);
+
+  const afterSource = await runWdaPythonAction(udid, { action: 'source' }, '').catch(error => ({
+    ok: false,
+    error: error?.message || String(error),
+  }));
+  steps.push({ name: 'source-after-swipe', result: afterSource });
+  const stillLocked = afterSource?.ok === true && sourceLooksLocked(afterSource.source);
+  const verified = afterSource?.ok === true && !stillLocked;
+  return {
+    ok: swipe.ok === true && verified,
+    verified,
+    passcodeRequired: stillLocked,
+    method: 'wda-swipe-up',
+    steps: compactUnlockDiagnostic(steps),
+    ...(!verified
+      ? {
+          error: stillLocked
+            ? 'The iPhone remained on a passcode screen after swipe-up unlock.'
+            : 'The iPhone swipe-up unlock could not be verified.',
+        }
+      : {}),
+  };
+}
+
 function sourceLooksLocked(source) {
   return /Swipe up to unlock|Enter Passcode|passcode|Lock Screen/i.test(
     JSON.stringify(source || '')
@@ -943,11 +994,21 @@ function compactUnlockDiagnostic(value, depth = 0) {
 
 async function unlockWithPasscode(udid, passcode) {
   const effectivePasscode = passcode || process.env.AGLIT_IOS_DEVICE_PASSCODE || '';
+  const noPasscodeUnlock = await unlockWithoutPasscode(udid);
+  if (noPasscodeUnlock.ok) {
+    return noPasscodeUnlock;
+  }
   if (!effectivePasscode) {
     return {
       ok: false,
-      error: 'Unlock requires a caller-supplied passcode or AGLIT_IOS_DEVICE_PASSCODE.',
-      note: 'Passcodes should come from the credential tool or host environment; the bridge does not guess passcodes.',
+      verified: noPasscodeUnlock.verified,
+      passcodeRequired: noPasscodeUnlock.passcodeRequired,
+      noPasscodeUnlock,
+      error: noPasscodeUnlock.passcodeRequired
+        ? 'The iPhone requires a passcode. Supply one or configure AGLIT_IOS_DEVICE_PASSCODE.'
+        : noPasscodeUnlock.error,
+      note:
+        'The bridge tries a verified swipe-up unlock first. Passcodes should come from the credential tool or host environment only when iOS presents a passcode screen.',
     };
   }
   passcode = effectivePasscode;

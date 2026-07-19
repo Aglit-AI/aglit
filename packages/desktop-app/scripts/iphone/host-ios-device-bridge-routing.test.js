@@ -20,3 +20,19 @@ test('generic CoreDevice button presses tolerate a delivered CLI timeout', () =>
     /if \(coreDeviceButtonMap\[button\]\) \{\s*return await pressHidButton\(udid, coreDeviceButtonMap\[button\]\);\s*\}/
   );
 });
+
+test('unlock tries a verified no-passcode swipe before requiring credentials', () => {
+  const unlockStart = bridgeSource.indexOf('async function unlockWithPasscode');
+  const unlockEnd = bridgeSource.indexOf('\nasync function typeWithHidKeyboard', unlockStart);
+  const unlockSource = bridgeSource.slice(unlockStart, unlockEnd);
+
+  assert.match(unlockSource, /const noPasscodeUnlock = await unlockWithoutPasscode\(udid\)/);
+  assert.match(unlockSource, /if \(noPasscodeUnlock\.ok\)/);
+  assert.match(unlockSource, /if \(!effectivePasscode\)/);
+  assert.ok(
+    unlockSource.indexOf('await unlockWithoutPasscode(udid)') <
+      unlockSource.indexOf('if (!effectivePasscode)'),
+    'swipe-up unlock must run before passcode lookup becomes a blocker'
+  );
+  assert.match(unlockSource, /passcodeRequired: noPasscodeUnlock\.passcodeRequired/);
+});
