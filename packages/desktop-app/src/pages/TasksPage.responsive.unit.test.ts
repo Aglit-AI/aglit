@@ -14,6 +14,14 @@ const attachmentControlsSource = fs.readFileSync(
   path.resolve(__dirname, '../components/chat/shared/ChatAttachmentControls.tsx'),
   'utf8'
 );
+const taskReviewSummarySource = fs.readFileSync(
+  path.resolve(__dirname, '../components/tasks/WorkspaceTaskReviewSummary.tsx'),
+  'utf8'
+);
+const taskReviewStorageSource = fs.readFileSync(
+  path.resolve(__dirname, '../utils/workspaceTaskReviewStorage.ts'),
+  'utf8'
+);
 const indexCss = fs.readFileSync(path.resolve(__dirname, '../index.css'), 'utf8');
 
 describe('TasksPage responsive controls', () => {
@@ -33,13 +41,14 @@ describe('TasksPage responsive controls', () => {
       '<span className="sm:hidden">{formatWeekRange(selectedWeekStartMs)}</span>'
     );
     expect(tasksPageSource).toContain('<span className="hidden sm:inline">This week</span>');
-    expect(tasksPageSource).toContain('<span className="hidden sm:inline">Get Update</span>');
-    expect(tasksPageSource).toContain('title="Get task status update"');
-    expect(tasksPageSource).toContain('data-mobile-task-update-button="true"');
-    expect(tasksPageSource).toContain(
-      'className="hidden shrink-0 pb-5 sm:block" data-task-review-summary="true"'
+    expect(taskReviewSummarySource).toContain(
+      '<span className="hidden xl:inline">Get Update</span>'
     );
-    expect(tasksPageSource).toContain('setTaskSummaryOpen(true);');
+    expect(taskReviewSummarySource).toContain('title="Get task status update"');
+    expect(tasksPageSource).toContain('data-mobile-task-update-button="true"');
+    expect(tasksPageSource).toContain('reviewSummary={taskReviewSummary}');
+    expect(tasksPageSource).toContain('mobileReviewSummary={taskReviewSummary}');
+    expect(tasksPageSource).toContain('onOpen={() => setTaskSummaryOpen(true)}');
     expect(tasksPageSource).toContain('void handleRefreshTaskSummary();');
     expect(tasksPageSource).toContain(
       "tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'"
@@ -82,7 +91,7 @@ describe('TasksPage responsive controls', () => {
   });
 
   it('returns a current task progress snapshot even when the live audit transport is unavailable', () => {
-    expect(tasksPageSource).toContain("'Get a task progress update'");
+    expect(taskReviewSummarySource).toContain("'Get a task progress update'");
     expect(tasksPageSource).toContain('const applyLocalProgressSnapshot = (reason?: string) =>');
     const immediateSnapshotIndex = tasksPageSource.indexOf('    applyLocalProgressSnapshot();');
     const liveReviewIndex = tasksPageSource.indexOf('withTaskProgressReviewTimeout(');
@@ -97,11 +106,13 @@ describe('TasksPage responsive controls', () => {
     );
   });
 
-  it('keys persisted live updates by range and refreshes when the selected range changes', () => {
-    expect(tasksPageSource).toContain("${rangeStartMs ?? 'range'}");
-    expect(tasksPageSource).toContain(
-      'persistTaskReviewUpdate(workspaceId, taskAgentId, selectedWeekStartMs, {'
+  it('keys persisted updates by workspace and agent while retaining the selected range', () => {
+    expect(taskReviewStorageSource).toContain(
+      "const STORAGE_KEY_PREFIX = 'aglit:workspace-task-review:v1'"
     );
+    expect(taskReviewStorageSource).toContain("normalizeScopePart(workspaceId, 'workspace')");
+    expect(tasksPageSource).toContain('persistWorkspaceTaskReviewUpdate(');
+    expect(tasksPageSource).toContain('rangeStartMs: selectedWeekStartMs');
     expect(tasksPageSource).toContain(
       'const taskReviewRangeRef = React.useRef(selectedWeekStartMs)'
     );

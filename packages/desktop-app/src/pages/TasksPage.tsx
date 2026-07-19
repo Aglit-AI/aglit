@@ -34,6 +34,7 @@ import {
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
+import { WorkspaceTaskReviewSummary } from '../components/tasks/WorkspaceTaskReviewSummary';
 import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
@@ -78,6 +79,12 @@ import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
 import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
+import {
+  extractWorkspaceTaskReviewTitle,
+  formatWorkspaceTaskReviewUpdatedAgo,
+  persistWorkspaceTaskReviewUpdate,
+  readWorkspaceTaskReviewUpdate,
+} from '../utils/workspaceTaskReviewStorage';
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -749,26 +756,6 @@ const formatTaskSummaryActivity = (activityMs: number): string => {
   return formatter.format(new Date(activityMs));
 };
 
-const formatTaskReviewUpdatedAgo = (timestamp: number | null): string => {
-  if (!timestamp) {
-    return 'No update yet';
-  }
-  const diffMs = Math.max(0, Date.now() - timestamp);
-  const minute = 60 * 1000;
-  const hour = 60 * minute;
-  const day = 24 * hour;
-  if (diffMs < minute) {
-    return 'Last update just now';
-  }
-  if (diffMs < hour) {
-    return `Last update ${Math.floor(diffMs / minute)}m ago`;
-  }
-  if (diffMs < day) {
-    return `Last update ${Math.floor(diffMs / hour)}h ago`;
-  }
-  return `Last update ${Math.floor(diffMs / day)}d ago`;
-};
-
 const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
   { id: 'draft', label: 'Backlog' },
   { id: 'active', label: 'In Progress' },
@@ -912,80 +899,6 @@ const TASK_REVIEW_STREAMING_TODOS = [
   'Reviewing completed handoffs',
   'Looking for flaky tools or quota blockers',
 ];
-
-type PersistedTaskReviewUpdate = {
-  text: string;
-  markdown?: string;
-  updatedAt: number;
-};
-
-const getTaskReviewStorageKey = (
-  workspaceId?: string | null,
-  agentId?: string | null,
-  rangeStartMs?: number | null
-): string =>
-  `aglit:task-review-update:${workspaceId || 'workspace'}:${agentId || 'agent'}:${rangeStartMs ?? 'range'}`;
-
-const readPersistedTaskReviewUpdate = (
-  workspaceId?: string | null,
-  agentId?: string | null,
-  rangeStartMs?: number | null
-): PersistedTaskReviewUpdate | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  try {
-    const raw = window.localStorage.getItem(
-      getTaskReviewStorageKey(workspaceId, agentId, rangeStartMs)
-    );
-    if (!raw) {
-      return null;
-    }
-    const parsed = JSON.parse(raw) as Partial<PersistedTaskReviewUpdate>;
-    if (typeof parsed.text !== 'string' || !parsed.text.trim()) {
-      return null;
-    }
-    return {
-      text: parsed.text.trim(),
-      markdown: typeof parsed.markdown === 'string' ? parsed.markdown : undefined,
-      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-    };
-  } catch {
-    return null;
-  }
-};
-
-const persistTaskReviewUpdate = (
-  workspaceId: string | null | undefined,
-  agentId: string | null | undefined,
-  rangeStartMs: number,
-  update: PersistedTaskReviewUpdate
-): void => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  try {
-    window.localStorage.setItem(
-      getTaskReviewStorageKey(workspaceId, agentId, rangeStartMs),
-      JSON.stringify(update)
-    );
-  } catch {
-    // Header updates are best effort; localStorage failures should not break task pages.
-  }
-};
-
-const extractTaskReviewStatusText = (value: string): string => {
-  const lines = value
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean);
-  const statusLine = lines.find(line => /^status\s*:/i.test(line));
-  if (statusLine) {
-    return statusLine.replace(/^status\s*:\s*/i, '').trim();
-  }
-  const firstNonTodo = lines.find(line => !/^[-*]\s*\[[ x-]\]/i.test(line));
-  return firstNonTodo ?? value;
-};
 
 const readTaskReviewTextCandidate = (value: unknown): string | null => {
   if (typeof value === 'string') {
@@ -2337,11 +2250,11 @@ export const TasksPage = React.memo(function TasksPage() {
   ]);
 
   React.useEffect(() => {
-    const persisted = readPersistedTaskReviewUpdate(
-      selectedWorkspaceTaskScopeId,
-      taskAgentId,
-      selectedWeekStartMs
-    );
+    const persisted = readWorkspaceTaskReviewUpdate({
+      workspaceId: selectedWorkspaceTaskScopeId,
+      agentId: taskAgentId,
+      legacyRangeStartMs: selectedWeekStartMs,
+    });
     setTaskReviewUpdateText(persisted?.text ?? null);
     setTaskReviewMarkdown(persisted?.markdown ?? null);
     setTaskReviewUpdatedAt(persisted?.updatedAt ?? null);
@@ -2871,14 +2784,16 @@ export const TasksPage = React.memo(function TasksPage() {
       setTaskReviewUpdateText(status);
       setTaskReviewMarkdown(markdown);
       setTaskReviewUpdatedAt(updatedAt);
-      persistTaskReviewUpdate(
-        selectedWorkspaceTaskScopeId?.trim(),
-        taskAgentId,
-        selectedWeekStartMs,
+      persistWorkspaceTaskReviewUpdate(
+        {
+          workspaceId: selectedWorkspaceTaskScopeId?.trim(),
+          agentId: taskAgentId,
+        },
         {
           text: status,
           markdown,
           updatedAt,
+          rangeStartMs: selectedWeekStartMs,
         }
       );
     };
@@ -2936,15 +2851,19 @@ export const TasksPage = React.memo(function TasksPage() {
         return;
       }
       const nextUpdatedAt = Date.now();
-      const nextHeaderText = truncateTaskSummaryPreview(extractTaskReviewStatusText(nextText), 220);
+      const nextHeaderText = extractWorkspaceTaskReviewTitle(nextText);
       setTaskReviewUpdateText(nextHeaderText);
       setTaskReviewMarkdown(nextText);
       setTaskReviewUpdatedAt(nextUpdatedAt);
-      persistTaskReviewUpdate(workspaceId, taskAgentId, selectedWeekStartMs, {
-        text: nextHeaderText,
-        markdown: nextText,
-        updatedAt: nextUpdatedAt,
-      });
+      persistWorkspaceTaskReviewUpdate(
+        { workspaceId, agentId: taskAgentId },
+        {
+          text: nextHeaderText,
+          markdown: nextText,
+          updatedAt: nextUpdatedAt,
+          rangeStartMs: selectedWeekStartMs,
+        }
+      );
       await handleTasksChanged();
     } catch (error) {
       console.error('[TasksPage] Failed to refresh task update:', error);
@@ -3247,7 +3166,7 @@ export const TasksPage = React.memo(function TasksPage() {
     tasksAgentName,
   ]);
   const taskReviewHeaderText = taskReviewUpdateText;
-  const taskReviewUpdatedLabel = formatTaskReviewUpdatedAgo(taskReviewUpdatedAt);
+  const taskReviewUpdatedLabel = formatWorkspaceTaskReviewUpdatedAgo(taskReviewUpdatedAt);
   const previousTaskWeekStart = React.useMemo(() => {
     const previous = availableWeekStarts.filter(weekStart => weekStart < selectedWeekStartMs);
     return previous[previous.length - 1] ?? null;
@@ -3371,44 +3290,13 @@ export const TasksPage = React.memo(function TasksPage() {
     />
   );
   const taskReviewSummary = (
-    <div className="flex min-h-[58px] w-full min-w-0 items-center gap-3 overflow-hidden rounded-2xl border border-neutral-200 bg-white px-4 py-2.5 shadow-sm shadow-neutral-950/5 transition hover:border-neutral-300 sm:px-5">
-      <button
-        type="button"
-        onClick={() => setTaskSummaryOpen(true)}
-        className="flex min-w-0 flex-1 items-center justify-center gap-3 overflow-hidden rounded-xl px-1 text-left transition hover:bg-neutral-100 sm:justify-start"
-        aria-label="Open task review summary"
-      >
-        <Sparkles className="h-5 w-5 shrink-0 text-neutral-950" aria-hidden="true" />
-        <span className="min-w-0 overflow-hidden text-center sm:text-left">
-          <span className="line-clamp-3 block text-[12px] font-semibold leading-4 text-slate-900 sm:text-[13px]">
-            {taskReviewHeaderText || 'Get a task progress update'}
-          </span>
-          <span className="mt-0.5 block truncate text-[10.5px] font-medium leading-3 text-slate-500">
-            {refreshingTaskSummary
-              ? `Streaming audit - 1/${TASK_REVIEW_STREAMING_TODOS.length} todos`
-              : taskReviewUpdatedLabel}
-          </span>
-        </span>
-        <span className="hidden shrink-0 text-neutral-500 sm:inline" aria-hidden="true">
-          ›
-        </span>
-      </button>
-      <button
-        type="button"
-        onClick={handleRefreshTaskSummary}
-        disabled={refreshingTaskSummary}
-        className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-neutral-950 bg-neutral-950 px-0 text-xs font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 sm:w-auto sm:px-3"
-        aria-label="Get task status update"
-        title="Get task status update"
-      >
-        {refreshingTaskSummary ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <Sparkles className="h-3.5 w-3.5" />
-        )}
-        <span className="hidden sm:inline">Get Update</span>
-      </button>
-    </div>
+    <WorkspaceTaskReviewSummary
+      text={taskReviewHeaderText}
+      updatedLabel={taskReviewUpdatedLabel}
+      refreshing={refreshingTaskSummary}
+      onOpen={() => setTaskSummaryOpen(true)}
+      onRefresh={handleRefreshTaskSummary}
+    />
   );
   return (
     <div className="aglit-new-chat-surface aglit-tasks-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
@@ -3427,6 +3315,8 @@ export const TasksPage = React.memo(function TasksPage() {
           onBrandClick={handleOpenNewChatPage}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
+          reviewSummary={taskReviewSummary}
+          mobileReviewSummary={taskReviewSummary}
         />
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
@@ -3548,9 +3438,6 @@ export const TasksPage = React.memo(function TasksPage() {
                 )}
               </a>
             </div>
-          </div>
-          <div className="hidden shrink-0 pb-5 sm:block" data-task-review-summary="true">
-            {taskReviewSummary}
           </div>
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' ? (

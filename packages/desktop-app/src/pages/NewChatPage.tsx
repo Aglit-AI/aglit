@@ -113,6 +113,7 @@ import {
   normalizeTodos,
 } from '../components/chat/new-chat/newChatUtils';
 import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
+import { WorkspaceTaskReviewSummary } from '../components/tasks/WorkspaceTaskReviewSummary';
 import {
   p1_browserTools,
   p1_desktopTools,
@@ -156,6 +157,13 @@ import {
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
+import {
+  WORKSPACE_TASK_REVIEW_UPDATED_EVENT,
+  type WorkspaceTaskReviewUpdate,
+  formatWorkspaceTaskReviewUpdatedAgo,
+  getWorkspaceTaskReviewStorageKey,
+  readWorkspaceTaskReviewUpdate,
+} from '../utils/workspaceTaskReviewStorage';
 
 const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
   Boolean(streams && Object.keys(streams).length > 0);
@@ -2176,6 +2184,35 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedWorkspace,
     workspaceReferenceResources.agents,
   ]);
+  const workspaceTaskReviewScope = React.useMemo(
+    () => ({
+      workspaceId: effectiveRemoteWorkspaceTaskScopeId ?? selectedWorkspaceTaskScopeId,
+      agentId: primaryAssistantId,
+    }),
+    [effectiveRemoteWorkspaceTaskScopeId, primaryAssistantId, selectedWorkspaceTaskScopeId]
+  );
+  const loadWorkspaceTaskReview = React.useCallback(
+    () => readWorkspaceTaskReviewUpdate(workspaceTaskReviewScope),
+    [workspaceTaskReviewScope]
+  );
+  const [workspaceTaskReviewUpdate, setWorkspaceTaskReviewUpdate] =
+    React.useState<WorkspaceTaskReviewUpdate | null>(loadWorkspaceTaskReview);
+  React.useEffect(() => {
+    const updateFromStorage = () => setWorkspaceTaskReviewUpdate(loadWorkspaceTaskReview());
+    const storageKey = getWorkspaceTaskReviewStorageKey(workspaceTaskReviewScope);
+    const handleStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === storageKey) {
+        updateFromStorage();
+      }
+    };
+    updateFromStorage();
+    window.addEventListener(WORKSPACE_TASK_REVIEW_UPDATED_EVENT, updateFromStorage);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener(WORKSPACE_TASK_REVIEW_UPDATED_EVENT, updateFromStorage);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, [loadWorkspaceTaskReview, workspaceTaskReviewScope]);
   const [remotePrimaryAssistant, setRemotePrimaryAssistant] = React.useState<ApiAgent | null>(null);
   React.useEffect(() => {
     if (!isRemoteScopedLocation() || isDefaultSelectedWorkspace) {
@@ -7670,6 +7707,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
     routeChatAgentId,
     setCurrentView,
   ]);
+  const workspaceTaskReviewSummary = workspaceTaskReviewUpdate ? (
+    <WorkspaceTaskReviewSummary
+      text={workspaceTaskReviewUpdate.text}
+      updatedLabel={formatWorkspaceTaskReviewUpdatedAgo(workspaceTaskReviewUpdate.updatedAt)}
+      onOpen={handleOpenTasksPage}
+    />
+  ) : null;
 
   React.useEffect(() => {
     if (process.env.NODE_ENV === 'production' || typeof window === 'undefined') {
@@ -7778,6 +7822,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onBrandClick={handleOpenNewChatPage}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
+            reviewSummary={workspaceTaskReviewSummary}
+            mobileReviewSummary={workspaceTaskReviewSummary}
           />
           <div className="mx-auto flex w-full max-w-[560px] flex-1 items-center justify-center px-4">
             <div
@@ -7863,6 +7909,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
               onBrandClick={handleOpenNewChatPage}
               onNewChat={handleOpenNewChatPage}
               newChatHref={newChatHref}
+              reviewSummary={workspaceTaskReviewSummary}
+              mobileReviewSummary={workspaceTaskReviewSummary}
             />
           ) : null}
           <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col px-1">
@@ -7920,6 +7968,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onBrandClick={handleOpenNewChatPage}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
+            reviewSummary={workspaceTaskReviewSummary}
+            mobileReviewSummary={workspaceTaskReviewSummary}
           />
         ) : null}
 
