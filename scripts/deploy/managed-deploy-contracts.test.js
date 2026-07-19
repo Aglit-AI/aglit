@@ -272,7 +272,7 @@ test('mac delta stages from a complete canonical bundle without stopping the liv
   }
 });
 
-test('successful promotion preserves generations while activating a changed supervisor', () => {
+test('successful promotion preserves the live listener while staging a changed supervisor', () => {
   assert.match(macDeployScript, /"promotionResponseRecovered": True/);
   assert.match(macDeployScript, /snapshot\.get\("activeGenerationId"\) == requested_id/);
   const prePromotionSupervisorVersionChecks = macDeployScript.match(
@@ -300,11 +300,11 @@ test('successful promotion preserves generations while activating a changed supe
       changedSupervisorBranch,
       /set_managed_supervisor_app_path\(vm_name, generation_app_path\)/
     );
-    assert.match(changedSupervisorBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
-    assert.match(changedSupervisorBranch, /verify_managed_supervisor_handoff\(/);
+    assert.doesNotMatch(changedSupervisorBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
+    assert.doesNotMatch(changedSupervisorBranch, /verify_managed_supervisor_handoff\(/);
     assert.match(
       changedSupervisorBranch,
-      /supervisor update completed through the generation-preserving handoff/
+      /supervisor update staged for the next natural supervisor start/
     );
     assert.match(
       section,

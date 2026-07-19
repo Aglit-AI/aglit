@@ -5659,16 +5659,15 @@ codesign --verify --deep --strict {q(stage_app)}''',
                 if handoff.get('updateRequired'):
                     previous_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                    # Keep the stable listener alive during ordinary managed rollouts. Launchd now
+                    # points at the promoted immutable generation, so the new supervisor is picked
+                    # up on the next natural supervisor start without taking chat/MCP/task routing
+                    # offline for Electron startup. A supervisor code update is not permission to
+                    # interrupt healthy generations or their public origin.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    restart_supervisor(vm_name, supervisor_port)
-                    verify_managed_supervisor_handoff(
-                        vm_name,
-                        supervisor_port,
-                        generation_id,
-                        candidate_fingerprint,
-                    )
                     print(
-                        'supervisor update completed through the generation-preserving handoff '
+                        'supervisor update staged for the next natural supervisor start; '
+                        'preserving the live stable listener during this rollout '
                         f'({previous_fingerprint} -> {candidate_fingerprint})'
                     )
                 else:
@@ -9683,16 +9682,15 @@ codesign --verify --deep --strict {q(stage_app)}''',
                 if handoff.get('updateRequired'):
                     previous_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                    # Keep the stable listener alive during ordinary managed rollouts. Launchd now
+                    # points at the promoted immutable generation, so the new supervisor is picked
+                    # up on the next natural supervisor start without taking chat/MCP/task routing
+                    # offline for Electron startup. A supervisor code update is not permission to
+                    # interrupt healthy generations or their public origin.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    restart_supervisor(vm_name, supervisor_port)
-                    verify_managed_supervisor_handoff(
-                        vm_name,
-                        supervisor_port,
-                        generation_id,
-                        candidate_fingerprint,
-                    )
                     print(
-                        'supervisor update completed through the generation-preserving handoff '
+                        'supervisor update staged for the next natural supervisor start; '
+                        'preserving the live stable listener during this rollout '
                         f'({previous_fingerprint} -> {candidate_fingerprint})'
                     )
                 else:
