@@ -46,6 +46,7 @@ import {
   McpStdioResponseSizeLimiter,
 } from './mcp-stdio-response-size';
 import { executeToolWithPersistedResultRecovery } from './mcp-stdio-persisted-result';
+import { resolveMcpStdioSessionPath } from './mcp-stdio-session-path';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -918,24 +919,26 @@ async function ensureSessionPath(): Promise<string | undefined> {
 
   if (!resolvingSessionPath) {
     resolvingSessionPath = (async () => {
-      const fallback = process.env.AGLIT_SESSION_PATH;
       const candidateSessionId = sessionIdArg || mcpSessionId;
 
       if (!candidateSessionId) {
-        return fallback;
+        return process.env.AGLIT_SESSION_PATH;
       }
 
       try {
-        // Create session path using the canonical global sessions folder.
-        const userData = PathManager.getUserDataPath();
-        const derivedPath = path.join(userData, 'sessions', candidateSessionId);
-        await fs.promises.mkdir(derivedPath, { recursive: true });
+        const derivedPath = await resolveMcpStdioSessionPath({
+          userDataPath: PathManager.getUserDataPath(),
+          agentId,
+          sessionId: candidateSessionId,
+          explicitSessionPath: process.env.AGLIT_SESSION_PATH,
+        });
         resolvedSessionPath = derivedPath;
         return derivedPath;
       } catch (error) {
         process.stderr.write(
           `⚠️  [MCP Stdio] Failed to resolve session path from session ID: ${error}\n`
         );
+        const fallback = process.env.AGLIT_SESSION_PATH;
         resolvedSessionPath = fallback ?? null;
         return fallback;
       }
