@@ -902,6 +902,7 @@ export class ChatHistoryService {
     }
 
     const startedAt = Date.now();
+    const requestHolder: { promise?: Promise<SessionHistoryResponse> } = {};
     const request = (async (): Promise<SessionHistoryResponse> => {
       try {
         const response =
@@ -924,11 +925,12 @@ export class ChatHistoryService {
         }
         throw error;
       } finally {
-        if (this.recentConversationInFlight.get(cacheKey) === request) {
+        if (this.recentConversationInFlight.get(cacheKey) === requestHolder.promise) {
           this.recentConversationInFlight.delete(cacheKey);
         }
       }
     })();
+    requestHolder.promise = request;
     this.recentConversationInFlight.set(cacheKey, request);
     return await request;
   }

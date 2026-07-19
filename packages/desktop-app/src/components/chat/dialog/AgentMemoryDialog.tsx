@@ -2396,6 +2396,15 @@ flowchart LR
     );
   };
 
+  // These renderers remain temporarily available while stored legacy tab ids are
+  // migrated to the refined tab implementations above. Reading the bindings keeps
+  // strict builds honest without exposing the retired tabs in the UI.
+  void renderTeamEnergyTab;
+  void renderDesignsTab;
+  void renderSecurityTab;
+  void renderProposalsTab;
+  void renderMishearingsTab;
+
   return (
     <Dialog
       isOpen={isOpen}

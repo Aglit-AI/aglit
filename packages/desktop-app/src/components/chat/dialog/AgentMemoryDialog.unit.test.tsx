@@ -115,7 +115,7 @@ describe('AgentMemoryDialog', () => {
   });
 
   it('shows the refined sections with live energy and clickable design artifacts', async () => {
-    executeToolMock.mockImplementation(async request => {
+    executeToolMock.mockImplementation(async (request: any): Promise<any> => {
       if (request.toolName === 'p1_agent' && request.args.action === 'get') {
         return {
           success: true,
