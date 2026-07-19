@@ -9,6 +9,11 @@ import {
   McpStdioResponseSizeLimiter,
 } from './mcp-stdio-response-size';
 
+const getResultContent = (result: unknown): Array<Record<string, unknown>> => {
+  const content = (result as { content?: unknown })?.content;
+  return Array.isArray(content) ? content : [];
+};
+
 describe('McpStdioResponseSizeLimiter', () => {
   let limiter: McpStdioResponseSizeLimiter;
   let tempDir: string;
@@ -47,7 +52,7 @@ describe('McpStdioResponseSizeLimiter', () => {
     expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(20480);
     expect(result._meta?.x_aglit_ai_tool_response_truncated).toBe(true);
     expect(result._meta?.x_aglit_ai_tool_response_full_path).toContain('full-response');
-    expect((result.content?.[0] as any)?.text).toContain('Use p1_file action="search_content"');
+    expect(getResultContent(result)[0]?.text).toContain('Use p1_file action="search_content"');
 
     const storedPath = String(result._meta?.x_aglit_ai_tool_response_full_path);
     const stored = JSON.parse(fs.readFileSync(storedPath, 'utf8'));
@@ -107,7 +112,7 @@ describe('materializeLocalImageResourceLinks', () => {
     } as any);
 
     expect(result.content).toHaveLength(2);
-    expect(result.content?.[1]).toMatchObject({
+    expect(getResultContent(result)[1]).toMatchObject({
       type: 'image',
       data: Buffer.from('proof-image').toString('base64'),
       mimeType: 'image/png',
@@ -175,7 +180,7 @@ describe('materializeLocalImageResourceLinks', () => {
       isError: false,
     } as any);
 
-    const image = result.content?.[1] as any;
+    const image = getResultContent(result)[1] as any;
     expect(image.type).toBe('image');
     expect(image.mimeType).toBe('image/webp');
     expect(Buffer.from(image.data, 'base64').byteLength).toBeLessThanOrEqual(256 * 1024);
@@ -210,9 +215,10 @@ describe('materializeLocalImageResourceLinks', () => {
       isError: false,
     } as any);
 
-    expect(result.content).toHaveLength(2);
-    expect(result.content?.[0]).toMatchObject({ type: 'text' });
-    expect(result.content?.[1]).toMatchObject({
+    const content = getResultContent(result);
+    expect(content).toHaveLength(2);
+    expect(content[0]).toMatchObject({ type: 'text' });
+    expect(content[1]).toMatchObject({
       type: 'image',
       data: Buffer.from('newest-image').toString('base64'),
     });
