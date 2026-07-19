@@ -862,14 +862,6 @@ type TaskSummarySnapshot = {
   completed: TaskSummarySnapshotItem[];
 };
 
-const truncateTaskSummaryPreview = (value: string, maxLength = 180): string => {
-  const normalized = value.replace(/\s+/g, ' ').trim();
-  if (normalized.length <= maxLength) {
-    return normalized;
-  }
-  return `${normalized.slice(0, maxLength - 3).trim()}...`;
-};
-
 const getTaskReviewTransportStatusReason = (value: string): string | null => {
   const normalized = value.trim().toLowerCase();
   if (normalized.includes('quota') || normalized.includes('rate limit')) {
