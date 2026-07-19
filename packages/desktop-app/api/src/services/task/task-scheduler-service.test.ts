@@ -24,7 +24,7 @@ jest.mock('sharp', () => {
 });
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { TaskSchedulerService } =
+const { TaskSchedulerService, extractLiveProviderSessionIds } =
   require('./task-scheduler-service') as typeof import('./task-scheduler-service');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const chatOrchestratorModule =
@@ -86,6 +86,29 @@ type PrivateTaskSchedulerService = {
   ensureNotCancelled(taskId: string): void;
   reconcileOrphanedRunningRunCancellation(task: any): Promise<boolean>;
 };
+
+describe('cross-generation task process discovery', () => {
+  it('counts MCP sidecars because provider commands do not carry the Aglit session id', () => {
+    const output = [
+      '/Applications/Aglit AI.app/node mcp-stdio-server.js --agent-id aglit-agle-agent --session-id 11111111-1111-4111-8111-111111111111',
+      '/Applications/Aglit AI.app/codex exec --model gpt-5.6',
+      '/Applications/Aglit AI.app/node unrelated.js --session-id ignored-session',
+    ].join('\n');
+
+    expect(Array.from(extractLiveProviderSessionIds(output))).toEqual([
+      '11111111-1111-4111-8111-111111111111',
+    ]);
+  });
+
+  it('supports non-UUID task session ids used by migrated tasks', () => {
+    const output =
+      '/Applications/Aglit AI.app/node mcp-stdio-server.js --session-id task-recovery-session-1';
+
+    expect(Array.from(extractLiveProviderSessionIds(output))).toEqual([
+      'task-recovery-session-1',
+    ]);
+  });
+});
 
 const createService = (): PrivateTaskSchedulerService => {
   const service = Object.create(TaskSchedulerService.prototype) as PrivateTaskSchedulerService;

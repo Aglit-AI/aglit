@@ -197,6 +197,30 @@ const MS_PER_MINUTE = 60_000;
 const CRON_FIELDS = 5;
 const DEFAULT_EMAIL_ROUTER_STARTUP_REPLAY_GRACE_MS = 30_000;
 
+export function extractLiveProviderSessionIds(processOutput: string): Set<string> {
+  const sessionIds = new Set<string>();
+  const sessionPattern = /--session-id\s+([^\s]+)/i;
+  for (const line of processOutput.split('\n')) {
+    if (!line.includes('--session-id')) {
+      continue;
+    }
+    const isProviderProcess =
+      line.includes('mcp-stdio-server') ||
+      /\bcodex(\.js)?\s+exec\b/.test(line) ||
+      line.includes('/codex-cli/bin/codex') ||
+      line.includes('claude') ||
+      line.includes('gemini');
+    if (!isProviderProcess) {
+      continue;
+    }
+    const sessionId = sessionPattern.exec(line)?.[1]?.trim();
+    if (sessionId) {
+      sessionIds.add(sessionId);
+    }
+  }
+  return sessionIds;
+}
+
 class TaskCancelledError extends Error {
   constructor(taskId: string) {
     super(`Task ${taskId} was cancelled.`);
@@ -1867,29 +1891,8 @@ export class TaskSchedulerService {
     }
 
     const sessionIds = new Set<string>();
-    const sessionPattern = /--session-id\s+([0-9a-f-]{36})/i;
-    for (const line of output.split('\n')) {
-      if (!line.includes('--session-id')) {
-        continue;
-      }
-      if (line.includes('mcp-stdio-server')) {
-        continue;
-      }
-      const isProviderWorker =
-        /\bcodex(\.js)?\s+exec\b/.test(line) ||
-        line.includes('/codex-cli/bin/codex') ||
-        line.includes('claude') ||
-        line.includes('gemini');
-      if (!isProviderWorker) {
-        continue;
-      }
-      const match = sessionPattern.exec(line);
-      if (!match?.[1]) {
-        continue;
-      }
-      const sessionId = match[1].trim();
+    for (const sessionId of extractLiveProviderSessionIds(output)) {
       if (
-        sessionId &&
         this.isScheduledTaskSession(sessionId) &&
         this.isPersistedProviderInvocationAlive(sessionId)
       ) {
