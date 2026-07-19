@@ -14,8 +14,17 @@ const RECENT_VALUE_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 const RECENT_VALUE_CACHE_MAX_ENTRY_BYTES = 256 * 1024;
 const STORAGE_DIAGNOSTIC_MIN_BYTES = 256 * 1024;
 const STORAGE_DIAGNOSTIC_MAX_LOG_BYTES = 1024 * 1024;
+const RECENT_DATABASE_CACHE_TTL_MS = 250;
+const RECENT_DATABASE_CACHE_MAX_ENTRIES = 8;
+const RECENT_DATABASE_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+const RECENT_DATABASE_CACHE_MAX_ENTRY_BYTES = 2 * 1024 * 1024;
 
 type RecentValueEntry = { value: unknown; estimatedBytes: number };
+type RecentDatabaseEntry = {
+  value: Record<string, any>;
+  bytes: number;
+  expiresAt: number;
+};
 
 const isRetryableRenameError = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') {
@@ -71,6 +80,9 @@ export class FileStorageManager implements StorageInterface {
   private readonly sqliteNamespaces: ReadonlySet<string>;
   private readonly recentValues = new Map<string, RecentValueEntry>();
   private recentValueBytes = 0;
+  private readonly recentDatabases = new Map<string, RecentDatabaseEntry>();
+  private readonly databaseCacheEpoch = new Map<string, number>();
+  private recentDatabaseBytes = 0;
   private storageDiagnosticWrite: Promise<void> = Promise.resolve();
 
   constructor() {
@@ -395,6 +407,7 @@ export class FileStorageManager implements StorageInterface {
   }
 
   private enqueueWrite(filePath: string, writer: () => Promise<void>): Promise<void> {
+    this.invalidateRecentDatabase(filePath);
     const previous = this.writeQueue.get(filePath) ?? Promise.resolve();
     const next = previous
       .catch(() => {
@@ -405,6 +418,7 @@ export class FileStorageManager implements StorageInterface {
     this.writeQueue.set(filePath, next);
 
     return next.finally(() => {
+      this.invalidateRecentDatabase(filePath);
       if (this.writeQueue.get(filePath) === next) {
         this.writeQueue.delete(filePath);
       }
@@ -415,12 +429,22 @@ export class FileStorageManager implements StorageInterface {
     dbPath: string,
     database: string
   ): Promise<Record<string, any> | null> {
+    const cached = this.recentDatabases.get(dbPath);
+    if (cached && cached.expiresAt > Date.now() && !this.writeQueue.has(dbPath)) {
+      this.recentDatabases.delete(dbPath);
+      this.recentDatabases.set(dbPath, cached);
+      return cached.value;
+    }
+    if (cached) {
+      this.removeRecentDatabase(dbPath, cached);
+    }
     const pending = this.readQueue.get(dbPath);
     if (pending) {
       return pending;
     }
 
     const activeWrite = this.writeQueue.get(dbPath);
+    const readEpoch = this.databaseCacheEpoch.get(dbPath) ?? 0;
     const readPromise = (async () => {
       if (activeWrite) {
         await activeWrite.catch(() => {
@@ -455,6 +479,9 @@ export class FileStorageManager implements StorageInterface {
             heapUsedMb: Number((process.memoryUsage().heapUsed / 1024 / 1024).toFixed(1)),
           });
         }
+        if ((this.databaseCacheEpoch.get(dbPath) ?? 0) === readEpoch) {
+          this.rememberDatabase(dbPath, parsed, bytes);
+        }
         return parsed;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -484,6 +511,41 @@ export class FileStorageManager implements StorageInterface {
         this.readQueue.delete(dbPath);
       }
     });
+  }
+
+  private invalidateRecentDatabase(dbPath: string): void {
+    this.databaseCacheEpoch.set(dbPath, (this.databaseCacheEpoch.get(dbPath) ?? 0) + 1);
+    const cached = this.recentDatabases.get(dbPath);
+    if (cached) this.removeRecentDatabase(dbPath, cached);
+  }
+
+  private removeRecentDatabase(dbPath: string, entry: RecentDatabaseEntry): void {
+    if (this.recentDatabases.get(dbPath) !== entry) return;
+    this.recentDatabases.delete(dbPath);
+    this.recentDatabaseBytes = Math.max(0, this.recentDatabaseBytes - entry.bytes);
+  }
+
+  private rememberDatabase(dbPath: string, value: Record<string, any>, bytes: number): void {
+    if (bytes > RECENT_DATABASE_CACHE_MAX_ENTRY_BYTES) return;
+    const existing = this.recentDatabases.get(dbPath);
+    if (existing) this.removeRecentDatabase(dbPath, existing);
+    const entry: RecentDatabaseEntry = {
+      value,
+      bytes,
+      expiresAt: Date.now() + RECENT_DATABASE_CACHE_TTL_MS,
+    };
+    this.recentDatabases.set(dbPath, entry);
+    this.recentDatabaseBytes += bytes;
+    while (
+      this.recentDatabases.size > RECENT_DATABASE_CACHE_MAX_ENTRIES ||
+      this.recentDatabaseBytes > RECENT_DATABASE_CACHE_MAX_BYTES
+    ) {
+      const oldestPath = this.recentDatabases.keys().next().value as string | undefined;
+      if (!oldestPath) break;
+      const oldest = this.recentDatabases.get(oldestPath);
+      if (!oldest) break;
+      this.removeRecentDatabase(oldestPath, oldest);
+    }
   }
 
   private enqueueStorageDiagnostic(entry: Record<string, unknown>): void {
