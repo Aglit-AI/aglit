@@ -15,6 +15,30 @@ $defs:
         oneOf:
           - type: string
           - type: number
+      allow_destructive_revert:
+        type: boolean
+        default: false
+        description: Required when the selected version would remove at least half of a non-trivial file.
+      allowDestructiveRevert:
+        type: boolean
+        default: false
+        description: Camel-case alias for allow_destructive_revert.
+      expected_current_sha256:
+        type: string
+        pattern: '^[A-Fa-f0-9]{64}$'
+        description: Required for destructive reverts to ensure the current file has not changed since selection.
+      expectedCurrentSha256:
+        type: string
+        pattern: '^[A-Fa-f0-9]{64}$'
+        description: Camel-case alias for expected_current_sha256.
+      target_sha256:
+        type: string
+        pattern: '^[A-Fa-f0-9]{64}$'
+        description: Required for destructive reverts to prove target_content is the complete selected version.
+      targetSha256:
+        type: string
+        pattern: '^[A-Fa-f0-9]{64}$'
+        description: Camel-case alias for target_sha256.
     required:
       - action
       - file_path

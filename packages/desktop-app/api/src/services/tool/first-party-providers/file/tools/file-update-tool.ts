@@ -15,6 +15,11 @@ import {
   createSessionFileBackup,
 } from '../file-tool-service';
 import { FileEditorUIService } from '../file-editor-ui-service';
+import {
+  assertExpectedCurrentText,
+  assertWrittenTextMatches,
+  isDestructiveTextReduction,
+} from '../file-mutation-safety';
 
 type FileUpdateMode = 'replace' | 'delete' | 'insert_after';
 
@@ -36,6 +41,14 @@ interface FileUpdateArgs {
   windowId?: string;
   mode?: FileUpdateMode;
   open_in_ide?: boolean;
+  allow_full_file_replacement?: boolean;
+  allowFullFileReplacement?: boolean;
+  allow_destructive_change?: boolean;
+  allowDestructiveChange?: boolean;
+  expected_current_sha256?: string;
+  expectedCurrentSha256?: string;
+  expected_current_line_count?: number;
+  expectedCurrentLineCount?: number;
 }
 
 export class FileUpdateTool {
@@ -124,6 +137,16 @@ export class FileUpdateTool {
     if (args.open_in_ide !== undefined && typeof args.open_in_ide !== 'boolean') {
       throw new Error('open_in_ide must be a boolean when provided.');
     }
+    for (const key of [
+      'allow_full_file_replacement',
+      'allowFullFileReplacement',
+      'allow_destructive_change',
+      'allowDestructiveChange',
+    ]) {
+      if (args[key] !== undefined && typeof args[key] !== 'boolean') {
+        throw new Error(`${key} must be a boolean when provided.`);
+      }
+    }
   }
 
   async execute(
@@ -171,13 +194,6 @@ export class FileUpdateTool {
         throw new Error(`Cannot update a directory: ${absolutePath}`);
       }
 
-      const agentId = context?.agentId ?? 'default';
-      const backupPath = createSessionFileBackup({
-        sourcePath: absolutePath,
-        agentId,
-        sessionId,
-      });
-
       const originalRaw = fs.readFileSync(absolutePath, 'utf8');
       const newlineKind = originalRaw.includes('\r\n') ? '\r\n' : '\n';
       const normalizedOriginal = originalRaw.replace(/\r\n/g, '\n');
@@ -193,6 +209,36 @@ export class FileUpdateTool {
       let replacementMatchCount: number | undefined;
 
       const stringReplace = this.resolveStringReplaceArgs(args);
+      const hasExplicitLineSelector =
+        (Array.isArray(args.line_numbers) && args.line_numbers.length > 0) ||
+        typeof args.start_line === 'number' ||
+        typeof args.end_line === 'number';
+      const isFullFileReplacement = !stringReplace && !hasExplicitLineSelector;
+      if (isFullFileReplacement) {
+        if (
+          mode !== 'replace' ||
+          !this.resolveBooleanAlias(args, 'allow_full_file_replacement', 'allowFullFileReplacement')
+        ) {
+          throw new Error(
+            'Refusing selector-free update because it replaces the complete file. Use old_string/new_string or an explicit line range. For an intentional full replacement, pass allow_full_file_replacement=true with expected_current_sha256 and expected_current_line_count.'
+          );
+        }
+        assertExpectedCurrentText({
+          currentContent: originalRaw,
+          expectedSha256: this.resolveAliasValue(
+            args,
+            'expected_current_sha256',
+            'expectedCurrentSha256'
+          ),
+          expectedLineCount: this.resolveAliasValue(
+            args,
+            'expected_current_line_count',
+            'expectedCurrentLineCount'
+          ),
+          requireLineCount: true,
+          operation: 'Full-file update',
+        });
+      }
       if (stringReplace) {
         replacementMode = 'string_match';
 
@@ -317,7 +363,37 @@ export class FileUpdateTool {
       const finalOutput =
         newlineKind === '\n' ? updatedNormalized : updatedNormalized.replace(/\n/g, newlineKind);
 
-      fs.writeFileSync(absolutePath, finalOutput, 'utf8');
+      const destructiveReduction = isDestructiveTextReduction(originalRaw, finalOutput);
+      if (destructiveReduction) {
+        if (!this.resolveBooleanAlias(args, 'allow_destructive_change', 'allowDestructiveChange')) {
+          throw new Error(
+            'Refusing update because it would remove at least half of a non-trivial file. Use a smaller targeted patch, or pass allow_destructive_change=true with expected_current_sha256 after re-reading the complete file.'
+          );
+        }
+        assertExpectedCurrentText({
+          currentContent: originalRaw,
+          expectedSha256: this.resolveAliasValue(
+            args,
+            'expected_current_sha256',
+            'expectedCurrentSha256'
+          ),
+          operation: 'Destructive update',
+        });
+      }
+
+      const agentId = context?.agentId ?? 'default';
+      const backupPath = createSessionFileBackup({
+        sourcePath: absolutePath,
+        agentId,
+        sessionId,
+      });
+      try {
+        fs.writeFileSync(absolutePath, finalOutput, 'utf8');
+        assertWrittenTextMatches(fs.readFileSync(absolutePath, 'utf8'), finalOutput);
+      } catch (error) {
+        if (backupPath) fs.copyFileSync(backupPath, absolutePath);
+        throw error;
+      }
 
       const bytesBefore = Buffer.byteLength(originalRaw, 'utf8');
       const bytesAfter = Buffer.byteLength(finalOutput, 'utf8');
@@ -482,6 +558,27 @@ export class FileUpdateTool {
       replaceAll: args.replace_all === true || args.replaceAll === true,
       expectedReplacements,
     };
+  }
+
+  private resolveAliasValue(
+    args: FileUpdateArgs,
+    snakeCaseKey: keyof FileUpdateArgs,
+    camelCaseKey: keyof FileUpdateArgs
+  ): unknown {
+    const snakeValue = args[snakeCaseKey];
+    const camelValue = args[camelCaseKey];
+    if (snakeValue !== undefined && camelValue !== undefined && snakeValue !== camelValue) {
+      throw new Error(`${String(snakeCaseKey)} and ${String(camelCaseKey)} conflict.`);
+    }
+    return snakeValue ?? camelValue;
+  }
+
+  private resolveBooleanAlias(
+    args: FileUpdateArgs,
+    snakeCaseKey: keyof FileUpdateArgs,
+    camelCaseKey: keyof FileUpdateArgs
+  ): boolean {
+    return this.resolveAliasValue(args, snakeCaseKey, camelCaseKey) === true;
   }
 
   private splitLines(text: string): string[] {

@@ -14,6 +14,12 @@ import {
   resolveAbsoluteFilePath,
 } from '../file-tool-service';
 import { FileEditorUIService } from '../file-editor-ui-service';
+import {
+  assertExpectedCurrentText,
+  assertTargetTextHash,
+  assertWrittenTextMatches,
+  isDestructiveTextReduction,
+} from '../file-mutation-safety';
 
 interface FileRevertArgs {
   file_path: string;
@@ -22,6 +28,12 @@ interface FileRevertArgs {
   target_timestamp?: number;
   windowId?: string;
   open_in_ide?: boolean;
+  allow_destructive_revert?: boolean;
+  allowDestructiveRevert?: boolean;
+  expected_current_sha256?: string;
+  expectedCurrentSha256?: string;
+  target_sha256?: string;
+  targetSha256?: string;
 }
 
 export class FileRevertTool {
@@ -57,6 +69,11 @@ export class FileRevertTool {
     }
     if (args.open_in_ide !== undefined && typeof args.open_in_ide !== 'boolean') {
       throw new Error('open_in_ide must be a boolean when provided.');
+    }
+    for (const key of ['allow_destructive_revert', 'allowDestructiveRevert']) {
+      if (args[key] !== undefined && typeof args[key] !== 'boolean') {
+        throw new Error(`${key} must be a boolean when provided.`);
+      }
     }
   }
 
@@ -98,6 +115,37 @@ export class FileRevertTool {
       const currentContent = fs.readFileSync(absolutePath, 'utf8');
       const targetContent = args.target_content;
       const hasChanges = currentContent !== targetContent;
+      const destructiveReduction = isDestructiveTextReduction(currentContent, targetContent);
+      if (destructiveReduction) {
+        const destructiveAllowed = this.resolveAliasValue(
+          args,
+          'allow_destructive_revert',
+          'allowDestructiveRevert'
+        );
+        if (destructiveAllowed !== true) {
+          throw new Error(
+            'Refusing revert because the selected content would remove at least half of a non-trivial file. Re-open the complete historical version, or pass allow_destructive_revert=true with target_event_id, expected_current_sha256, and target_sha256.'
+          );
+        }
+        if (!args.target_event_id && args.target_timestamp === undefined) {
+          throw new Error(
+            'Destructive revert requires target_event_id or target_timestamp identifying the selected complete version.'
+          );
+        }
+        assertExpectedCurrentText({
+          currentContent,
+          expectedSha256: this.resolveAliasValue(
+            args,
+            'expected_current_sha256',
+            'expectedCurrentSha256'
+          ),
+          operation: 'Destructive revert',
+        });
+        assertTargetTextHash(
+          targetContent,
+          this.resolveAliasValue(args, 'target_sha256', 'targetSha256')
+        );
+      }
 
       const agentId = context?.agentId ?? 'default';
       const backupPath = hasChanges
@@ -109,7 +157,13 @@ export class FileRevertTool {
         : null;
 
       if (hasChanges) {
-        fs.writeFileSync(absolutePath, targetContent, 'utf8');
+        try {
+          fs.writeFileSync(absolutePath, targetContent, 'utf8');
+          assertWrittenTextMatches(fs.readFileSync(absolutePath, 'utf8'), targetContent);
+        } catch (error) {
+          if (backupPath) fs.copyFileSync(backupPath, absolutePath);
+          throw error;
+        }
       }
 
       const diff = this.buildUnifiedDiff(absolutePath, currentContent, targetContent);
@@ -196,5 +250,18 @@ export class FileRevertTool {
     return [`--- ${filePath}`, `+++ ${filePath}`, '@@ -1,0 +1,0 @@', ...removed, ...added].join(
       '\n'
     );
+  }
+
+  private resolveAliasValue(
+    args: FileRevertArgs,
+    snakeCaseKey: keyof FileRevertArgs,
+    camelCaseKey: keyof FileRevertArgs
+  ): unknown {
+    const snakeValue = args[snakeCaseKey];
+    const camelValue = args[camelCaseKey];
+    if (snakeValue !== undefined && camelValue !== undefined && snakeValue !== camelValue) {
+      throw new Error(`${String(snakeCaseKey)} and ${String(camelCaseKey)} conflict.`);
+    }
+    return snakeValue ?? camelValue;
   }
 }

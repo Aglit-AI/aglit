@@ -1,3 +1,5 @@
+export {};
+
 const { ReadableStream } = require('node:stream/web');
 const { MessageChannel, MessagePort } = require('node:worker_threads');
 
@@ -12,6 +14,30 @@ if (!(global as any).MessageChannel) {
 }
 
 const { FileUpdateTool } = require('./file-update-tool');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { textLineCount, textSha256 } = require('../file-mutation-safety');
+
+function createTerminalService(workingDirectory: string) {
+  const windowId = 'test-terminal';
+  return {
+    generateTerminalId: jest.fn(() => windowId),
+    getLatestTerminalId: jest.fn(() => windowId),
+    getOrCreateSession: jest.fn(async () => ({
+      sessionId: windowId,
+      windowId,
+      workingDirectory,
+      allowedWriteDirectories: ['*'],
+    })),
+    getSession: jest.fn(() => ({
+      sessionId: windowId,
+      windowId,
+      workingDirectory,
+      allowedWriteDirectories: ['*'],
+    })),
+  };
+}
 
 describe('FileUpdateTool', () => {
   it('resolves snake_case old/new string replacement args', () => {
@@ -62,5 +88,55 @@ describe('FileUpdateTool', () => {
     const tool = new FileUpdateTool();
     expect((tool as any).countOccurrences('aaaa', 'aa')).toBe(2);
     expect((tool as any).countOccurrences('abc', 'z')).toBe(0);
+  });
+
+  it('rejects selector-free replacement and preserves the complete file', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'file-update-safety-'));
+    const target = path.join(tempDir, 'large.ts');
+    const original = Array.from(
+      { length: 600 },
+      (_, index) => `export const line${index} = ${index};`
+    ).join('\n');
+    fs.writeFileSync(target, original, 'utf8');
+
+    try {
+      const result = await new FileUpdateTool().execute(
+        createTerminalService(tempDir),
+        { file_path: target, content: 'const fragment = true;' },
+        { agentId: 'agent-test', sessionId: 'session-test' }
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content?.[0]?.text).toContain('selector-free update');
+      expect(fs.readFileSync(target, 'utf8')).toBe(original);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('allows an intentional full replacement only with snapshot guards', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'file-update-safety-'));
+    const target = path.join(tempDir, 'small.ts');
+    const original = 'export const before = true;\n';
+    fs.writeFileSync(target, original, 'utf8');
+
+    try {
+      const result = await new FileUpdateTool().execute(
+        createTerminalService(tempDir),
+        {
+          file_path: target,
+          content: 'export const after = true;\n',
+          allow_full_file_replacement: true,
+          expected_current_sha256: textSha256(original),
+          expected_current_line_count: textLineCount(original),
+        },
+        { agentId: 'agent-test', sessionId: 'session-test' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(fs.readFileSync(target, 'utf8')).toBe('export const after = true;\n');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

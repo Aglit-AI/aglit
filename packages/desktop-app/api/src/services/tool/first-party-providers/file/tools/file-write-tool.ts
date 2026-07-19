@@ -14,6 +14,7 @@ import {
   assertPathAllowedForWrite,
 } from '../file-tool-service';
 import { FileEditorUIService } from '../file-editor-ui-service';
+import { assertExpectedCurrentText, assertWrittenTextMatches } from '../file-mutation-safety';
 
 interface FileWriteArgs {
   file_path: string;
@@ -21,6 +22,11 @@ interface FileWriteArgs {
   windowId?: string;
   overwrite?: boolean;
   allow_destructive_overwrite?: boolean;
+  allowDestructiveOverwrite?: boolean;
+  expected_current_sha256?: string;
+  expectedCurrentSha256?: string;
+  expected_current_line_count?: number;
+  expectedCurrentLineCount?: number;
   open_in_ide?: boolean;
 }
 
@@ -57,6 +63,12 @@ export class FileWriteTool {
       typeof args.allow_destructive_overwrite !== 'boolean'
     ) {
       throw new Error('allow_destructive_overwrite must be a boolean when provided.');
+    }
+    if (
+      args.allowDestructiveOverwrite !== undefined &&
+      typeof args.allowDestructiveOverwrite !== 'boolean'
+    ) {
+      throw new Error('allowDestructiveOverwrite must be a boolean when provided.');
     }
     if (args.open_in_ide !== undefined && typeof args.open_in_ide !== 'boolean') {
       throw new Error('open_in_ide must be a boolean when provided.');
@@ -114,17 +126,40 @@ export class FileWriteTool {
       const bytesWritten = Buffer.byteLength(content, 'utf8');
       let backupPath: string | null = null;
       if (existing) {
-        const existingBytes = fs.statSync(absolutePath).size;
+        const existingContent = fs.readFileSync(absolutePath, 'utf8');
+        const existingBytes = Buffer.byteLength(existingContent, 'utf8');
+        const allowDestructiveOverwrite =
+          this.resolveAliasValue(
+            args,
+            'allow_destructive_overwrite',
+            'allowDestructiveOverwrite'
+          ) === true;
         if (
           existingBytes >= LARGE_FILE_TRUNCATION_GUARD_BYTES &&
-          bytesWritten < existingBytes * LARGE_FILE_TRUNCATION_RATIO &&
-          args.allow_destructive_overwrite !== true
+          bytesWritten < existingBytes * LARGE_FILE_TRUNCATION_RATIO
         ) {
-          throw new Error(
-            `Refusing to overwrite large existing file with much smaller content: ${absolutePath} ` +
-              `(${existingBytes} bytes -> ${bytesWritten} bytes). ` +
-              'Use patch or update for targeted edits. If you truly intend to replace the entire file, pass allow_destructive_overwrite: true.'
-          );
+          if (!allowDestructiveOverwrite) {
+            throw new Error(
+              `Refusing to overwrite large existing file with much smaller content: ${absolutePath} ` +
+                `(${existingBytes} bytes -> ${bytesWritten} bytes). ` +
+                'Use patch or update for targeted edits. If you truly intend to replace the entire file, pass allow_destructive_overwrite=true with expected_current_sha256 and expected_current_line_count.'
+            );
+          }
+          assertExpectedCurrentText({
+            currentContent: existingContent,
+            expectedSha256: this.resolveAliasValue(
+              args,
+              'expected_current_sha256',
+              'expectedCurrentSha256'
+            ),
+            expectedLineCount: this.resolveAliasValue(
+              args,
+              'expected_current_line_count',
+              'expectedCurrentLineCount'
+            ),
+            requireLineCount: true,
+            operation: 'Destructive overwrite',
+          });
         }
         const agentId = context?.agentId ?? 'default';
         backupPath = createSessionFileBackup({
@@ -134,7 +169,13 @@ export class FileWriteTool {
         });
       }
 
-      fs.writeFileSync(absolutePath, content, 'utf8');
+      try {
+        fs.writeFileSync(absolutePath, content, 'utf8');
+        assertWrittenTextMatches(fs.readFileSync(absolutePath, 'utf8'), content);
+      } catch (error) {
+        if (backupPath) fs.copyFileSync(backupPath, absolutePath);
+        throw error;
+      }
       const formatHint = inferTextFormatFromPath(absolutePath);
       const statusLine = existing
         ? `Overwrote file (${bytesWritten} bytes)`
@@ -208,5 +249,18 @@ export class FileWriteTool {
         },
       };
     }
+  }
+
+  private resolveAliasValue(
+    args: FileWriteArgs,
+    snakeCaseKey: keyof FileWriteArgs,
+    camelCaseKey: keyof FileWriteArgs
+  ): unknown {
+    const snakeValue = args[snakeCaseKey];
+    const camelValue = args[camelCaseKey];
+    if (snakeValue !== undefined && camelValue !== undefined && snakeValue !== camelValue) {
+      throw new Error(`${String(snakeCaseKey)} and ${String(camelCaseKey)} conflict.`);
+    }
+    return snakeValue ?? camelValue;
   }
 }

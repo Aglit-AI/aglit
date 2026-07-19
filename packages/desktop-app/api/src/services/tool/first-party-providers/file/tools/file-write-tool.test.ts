@@ -1,10 +1,13 @@
+export {};
+
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const { FileWriteTool } = require('./file-write-tool');
+const { textLineCount, textSha256 } = require('../file-mutation-safety');
 
-function createTerminalService(workingDirectory) {
+function createTerminalService(workingDirectory: string) {
   const windowId = 'test-terminal';
   return {
     generateTerminalId: jest.fn(() => windowId),
@@ -30,7 +33,7 @@ function createTerminalService(workingDirectory) {
 }
 
 describe('FileWriteTool', () => {
-  let tempDir;
+  let tempDir: string;
 
   beforeEach(() => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'file-write-tool-'));
@@ -62,7 +65,8 @@ describe('FileWriteTool', () => {
 
   it('allows intentional destructive full-file replacement when explicitly requested', async () => {
     const target = path.join(tempDir, 'index.css');
-    fs.writeFileSync(target, 'a'.repeat(12 * 1024), 'utf8');
+    const original = 'a'.repeat(12 * 1024);
+    fs.writeFileSync(target, original, 'utf8');
 
     const tool = new FileWriteTool();
     const result = await tool.execute(
@@ -72,11 +76,36 @@ describe('FileWriteTool', () => {
         content: 'body { color: red; }',
         overwrite: true,
         allow_destructive_overwrite: true,
+        expected_current_sha256: textSha256(original),
+        expected_current_line_count: textLineCount(original),
       },
       { agentId: 'agent-test', sessionId: 'session-test' }
     );
 
     expect(result.isError).toBe(false);
     expect(fs.readFileSync(target, 'utf8')).toBe('body { color: red; }');
+  });
+
+  it('rejects destructive overwrite when the optimistic-concurrency hash is stale', async () => {
+    const target = path.join(tempDir, 'index.css');
+    const original = 'a'.repeat(12 * 1024);
+    fs.writeFileSync(target, original, 'utf8');
+
+    const result = await new FileWriteTool().execute(
+      createTerminalService(tempDir),
+      {
+        file_path: target,
+        content: 'body { color: red; }',
+        overwrite: true,
+        allow_destructive_overwrite: true,
+        expected_current_sha256: textSha256('stale content'),
+        expected_current_line_count: textLineCount(original),
+      },
+      { agentId: 'agent-test', sessionId: 'session-test' }
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.content?.[0]?.text).toContain('SHA-256 mismatch');
+    expect(fs.readFileSync(target, 'utf8')).toBe(original);
   });
 });
