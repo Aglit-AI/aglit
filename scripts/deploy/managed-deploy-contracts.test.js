@@ -62,10 +62,7 @@ test('managed fast deploys use low priority without enabling the SIGSTOP guard b
   assert.match(lowResourceRunner, /signalChildGroup\('SIGSTOP'\)/);
   assert.match(lowResourceRunner, /signalChildGroup\('SIGCONT'\)/);
   assert.match(lowResourceRunner, /const loadRatio = os\.loadavg\(\)\[0\] \/ cpuCount/);
-  assert.match(
-    deployScript,
-    /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 45 \* 60 \* 1000/
-  );
+  assert.match(deployScript, /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 45 \* 60 \* 1000/);
   assert.match(
     deployScript,
     /AGLIT_VITE_MAX_PARALLEL_FILE_OPS\s*=\s*\n\s*process\.env\.AGLIT_VITE_MAX_PARALLEL_FILE_OPS \|\| '4'/
@@ -79,10 +76,7 @@ test('managed fast deploys use low priority without enabling the SIGSTOP guard b
   assert.match(vmResourceGuardian, /AGLIT_VM_GUARDIAN_MANAGED_DEPLOY_NICE \|\| '0'/);
   assert.match(vmResourceGuardian, /managedDeployPgids\.has\(proc\.pgid\)/);
   assert.match(deployScript, /!fs\.existsSync\(existingUiIndex\) && !useUnpackedRuntimeOnly/);
-  assert.match(
-    deployScript,
-    /the guest preserves UI assets from its canonical app/
-  );
+  assert.match(deployScript, /the guest preserves UI assets from its canonical app/);
 });
 
 test('managed guest cache pruning removes abandoned canonical promotion bundles', () => {
@@ -141,14 +135,8 @@ test('supervisor canonical staging uses APFS clone-copy with bundle-aware fallba
     ),
     'utf8'
   );
-  assert.match(
-    supervisorSource,
-    /runProcess\(cpPath, \['-cR', sourcePath, tempPath\]/
-  );
-  assert.match(
-    supervisorSource,
-    /runProcess\('\/usr\/bin\/ditto', \[sourcePath, tempPath\]/
-  );
+  assert.match(supervisorSource, /runProcess\(cpPath, \['-cR', sourcePath, tempPath\]/);
+  assert.match(supervisorSource, /runProcess\('\/usr\/bin\/ditto', \[sourcePath, tempPath\]/);
   assert.doesNotMatch(supervisorSource, /--cloned/);
 });
 
@@ -167,10 +155,10 @@ test('managed rollout never removes the packaged app from a Tart guest when proc
     'utf8'
   );
   const guestAgentGuard = deploySource.indexOf(
-    "tartGuestAgentPaths.some(agentPath => fs.existsSync(agentPath))"
+    'tartGuestAgentPaths.some(agentPath => fs.existsSync(agentPath))'
   );
   const physicalCleanup = deploySource.indexOf(
-    "fs.rmSync(appPath, { recursive: true, force: true })"
+    'fs.rmSync(appPath, { recursive: true, force: true })'
   );
   assert.ok(guestAgentGuard >= 0, 'Tart guest agent file guard must exist');
   assert.ok(
@@ -284,7 +272,7 @@ test('mac delta stages from a complete canonical bundle without stopping the liv
   }
 });
 
-test('successful promotion recovers state and defers safe supervisor rotation', () => {
+test('successful promotion preserves generations while activating a changed supervisor', () => {
   assert.match(macDeployScript, /"promotionResponseRecovered": True/);
   assert.match(macDeployScript, /snapshot\.get\("activeGenerationId"\) == requested_id/);
   const prePromotionSupervisorVersionChecks = macDeployScript.match(
@@ -297,11 +285,19 @@ test('successful promotion recovers state and defers safe supervisor rotation', 
   assert.equal(postPromotionSections?.length, 2);
   for (const section of postPromotionSections) {
     assert.match(section, /preflight_managed_supervisor_handoff\(/);
-    assert.match(
-      section,
-      /if handoff\.get\('updateRequired'\):[\s\S]*supervisor update is installed but deferred until the next natural process [\s\S]*?f'start; stable listener remains/
+    const changedSupervisorBranch = section.slice(
+      section.indexOf("if handoff.get('updateRequired'):")
     );
-    assert.doesNotMatch(section, /restart_supervisor\(vm_name, supervisor_port\)/);
+    assert.match(
+      changedSupervisorBranch,
+      /set_managed_supervisor_app_path\(vm_name, generation_app_path\)/
+    );
+    assert.match(changedSupervisorBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
+    assert.match(changedSupervisorBranch, /verify_managed_supervisor_handoff\(/);
+    assert.match(
+      changedSupervisorBranch,
+      /supervisor update completed through the generation-preserving handoff/
+    );
     assert.match(
       section,
       /else:[\s\S]*supervisor build is unchanged; preserving the current supervisor process/
@@ -350,16 +346,17 @@ test('managed guest Python uses the SSH-first guest shell fallback', () => {
   );
   assert.equal(pythonDefinitions?.length, 2);
   for (const definition of pythonDefinitions) {
-    assert.match(definition, /command = shlex\.join\(\['python3', '-c', runner, encoded_script, \*argv\]\)/);
+    assert.match(
+      definition,
+      /command = shlex\.join\(\['python3', '-c', runner, encoded_script, \*argv\]\)/
+    );
     assert.match(definition, /return tart_shell\(vm_name, command, timeout=timeout\)/);
     assert.doesNotMatch(definition, /\[tart, 'exec', vm_name, 'python3'/);
   }
 });
 
 test('post-deploy guest verification uses SSH before Tart control transport', () => {
-  const helper = macDeployScript.match(
-    /run_managed_guest_shell\(\) \{[\s\S]*?\n\}/
-  )?.[0];
+  const helper = macDeployScript.match(/run_managed_guest_shell\(\) \{[\s\S]*?\n\}/)?.[0];
   assert.ok(helper, 'managed guest shell helper must exist');
   assert.match(helper, /ssh -o BatchMode=yes/);
   assert.match(helper, /tart exec \$quoted_vm/);
@@ -380,8 +377,7 @@ test('post-deploy readiness accepts healthy stable alias when guest shell is sat
   assert.match(readiness, /if check_external_alias; then/);
   assert.match(readiness, /guest-shell ownership probe was unavailable/);
   assert.ok(
-    readiness.indexOf('if check_external_alias; then') >
-      readiness.indexOf('if check_status; then')
+    readiness.indexOf('if check_external_alias; then') > readiness.indexOf('if check_status; then')
   );
 });
 
@@ -518,10 +514,10 @@ test('safe supervisor promotes the isolated stage without restarting the stable 
       /if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:/
     );
   }
-  const naturalRestartPolicies = macDeployScript.match(
-    /the newer supervisor binary is picked up only on a later natural process start\./g
+  const generationPreservingHandoffPolicies = macDeployScript.match(
+    /use the supervisor's durable\s+# generation-preserving restart contract to activate the new controller bytes\./g
   );
-  assert.equal(naturalRestartPolicies?.length, 2);
+  assert.equal(generationPreservingHandoffPolicies?.length, 2);
 });
 
 test('canonical promotion never restarts an unchanged session-owning supervisor', () => {
@@ -532,7 +528,10 @@ test('canonical promotion never restarts an unchanged session-owning supervisor'
   assert.equal(postPromotionSections?.length, 2);
   for (const section of postPromotionSections) {
     const unchangedBranch = section.slice(section.lastIndexOf('else:'));
-    assert.match(unchangedBranch, /supervisor build is unchanged; preserving the current supervisor process/);
+    assert.match(
+      unchangedBranch,
+      /supervisor build is unchanged; preserving the current supervisor process/
+    );
     assert.doesNotMatch(unchangedBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
   }
 });
@@ -564,7 +563,10 @@ test('managed build identity fingerprints the complete packaged API and Electron
 
 test('replacement supervisor restores the publisher from the active immutable generation', () => {
   const supervisorSource = fs.readFileSync(
-    path.resolve(repoRoot, 'packages/desktop-app/api/src/services/deploy/runtime-generation-supervisor.ts'),
+    path.resolve(
+      repoRoot,
+      'packages/desktop-app/api/src/services/deploy/runtime-generation-supervisor.ts'
+    ),
     'utf8'
   );
   assert.match(
@@ -588,9 +590,6 @@ test('managed mac rollout persists the public-worker trust grant on every guest 
       repair,
       /env\.get\('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY'\) != expected_worker_public_key/
     );
-    assert.match(
-      repair,
-      /'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY': expected_worker_public_key/
-    );
+    assert.match(repair, /'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY': expected_worker_public_key/);
   }
 });

@@ -5560,9 +5560,9 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     'the replacement must pass health and desktop-capture gates'
                 )
                 # The stable supervisor owns the localhost controller listener. It must remain
-                # alive for the entire rollout, even when the staged bundle contains newer
-                # supervisor code. The running supervisor validates and promotes the candidate;
-                # the newer supervisor binary is picked up only on a later natural process start.
+                # alive through candidate validation and promotion, even when the staged bundle
+                # contains newer supervisor code. After promotion, use the supervisor's durable
+                # generation-preserving restart contract to activate the new controller bytes.
                 active_before_handoff = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('activeGenerationId')
                 if not active_before_handoff:
                     raise RuntimeError('managed supervisor has no active generation before promotion')
@@ -5650,10 +5650,17 @@ codesign --verify --deep --strict {q(stage_app)}''',
                 if handoff.get('updateRequired'):
                     previous_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                    set_managed_supervisor_app_path(vm_name, generation_app_path)
+                    restart_supervisor(vm_name, supervisor_port)
+                    verify_managed_supervisor_handoff(
+                        vm_name,
+                        supervisor_port,
+                        generation_id,
+                        candidate_fingerprint,
+                    )
                     print(
-                        'supervisor update is installed but deferred until the next natural process '
-                        f'start; stable listener remains on {previous_fingerprint} '
-                        f'(next {candidate_fingerprint})'
+                        'supervisor update completed through the generation-preserving handoff '
+                        f'({previous_fingerprint} -> {candidate_fingerprint})'
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
@@ -9568,9 +9575,9 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     'the replacement must pass health and desktop-capture gates'
                 )
                 # The stable supervisor owns the localhost controller listener. It must remain
-                # alive for the entire rollout, even when the staged bundle contains newer
-                # supervisor code. The running supervisor validates and promotes the candidate;
-                # the newer supervisor binary is picked up only on a later natural process start.
+                # alive through candidate validation and promotion, even when the staged bundle
+                # contains newer supervisor code. After promotion, use the supervisor's durable
+                # generation-preserving restart contract to activate the new controller bytes.
                 active_before_handoff = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('activeGenerationId')
                 if not active_before_handoff:
                     raise RuntimeError('managed supervisor has no active generation before promotion')
@@ -9658,10 +9665,17 @@ codesign --verify --deep --strict {q(stage_app)}''',
                 if handoff.get('updateRequired'):
                     previous_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                    set_managed_supervisor_app_path(vm_name, generation_app_path)
+                    restart_supervisor(vm_name, supervisor_port)
+                    verify_managed_supervisor_handoff(
+                        vm_name,
+                        supervisor_port,
+                        generation_id,
+                        candidate_fingerprint,
+                    )
                     print(
-                        'supervisor update is installed but deferred until the next natural process '
-                        f'start; stable listener remains on {previous_fingerprint} '
-                        f'(next {candidate_fingerprint})'
+                        'supervisor update completed through the generation-preserving handoff '
+                        f'({previous_fingerprint} -> {candidate_fingerprint})'
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
