@@ -1644,6 +1644,64 @@ describe('TaskSchedulerService polling interval', () => {
     );
   });
 
+  it('reconciles a running record without reopening a terminal task', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-terminal-stop',
+      name: 'Terminal stop',
+      status: 'completed',
+      ticketId: 'AGLE-9999',
+      trigger: [],
+    } as any;
+    const run = {
+      id: 'run-terminal-stop',
+      taskId: task.id,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+    } as any;
+    service.taskService.listTaskRuns.mockResolvedValue([run]);
+    jest.spyOn(service, 'requestCancel').mockReturnValue(true);
+    jest.spyOn(service, 'terminateTaskProviderInvocations').mockReturnValue(true);
+
+    await expect(service.stopTaskForTerminalStatus(task)).resolves.toEqual({
+      cancelRequested: true,
+      providerTerminated: true,
+      runReconciled: true,
+    });
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ status: 'cancelled', finishedAt: expect.any(String) })
+    );
+    expect(service.taskService.updateTask).not.toHaveBeenCalled();
+  });
+
+  it('lets a task owner emit its terminal reply after persisting completion', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-self-completion',
+      name: 'Self completion',
+      status: 'completed',
+      ticketId: 'AGLE-10000',
+      trigger: [],
+    } as any;
+    jest
+      .spyOn(service as any, 'readActiveTaskSessionIdentityKeys')
+      .mockReturnValue(new Set([task.id]));
+    const requestCancel = jest.spyOn(service, 'requestCancel');
+    const terminate = jest.spyOn(service, 'terminateTaskProviderInvocations');
+
+    await expect(
+      service.stopTaskForTerminalStatus(task, { callerSessionId: 'owning-task-session' })
+    ).resolves.toEqual({
+      cancelRequested: false,
+      providerTerminated: false,
+      runReconciled: false,
+    });
+    expect(requestCancel).not.toHaveBeenCalled();
+    expect(terminate).not.toHaveBeenCalled();
+    expect(service.taskService.listTaskRuns).not.toHaveBeenCalled();
+  });
+
   it('does not reconcile a stale run while the scheduler still owns the task', async () => {
     const service = createService();
     const task = {

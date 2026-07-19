@@ -14,6 +14,7 @@ import {
   ChatOrchestratorService,
   addSubscriber,
   addSessionEventSubscriber,
+  coldStopPersistedProviderInvocationsForSession,
   emitEventToSession,
   getActiveProviderInvocations,
   GlobalSessionEventSubscriber,
@@ -1083,6 +1084,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
 
       markSessionAsUserCancelled(sessionId);
+      const coldStoppedProviders = coldStopPersistedProviderInvocationsForSession(sessionId);
       const killed = killProcessBySessionId(sessionId, 'SIGTERM');
       const cancelledTools = agentManagementService.cancelActiveToolExecutions(
         sessionId,
@@ -1127,7 +1129,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         }
       })();
 
-      res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? undefined });
+      res.json({
+        success: true,
+        wasRunning: killed || coldStoppedProviders > 0,
+        agentId: resolvedAgentId ?? undefined,
+      });
 
       setImmediate(async () => {
         await waitForExitPromise;

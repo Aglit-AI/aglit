@@ -251,9 +251,7 @@ describe('chat-orchestrator resident provider ownership', () => {
     );
 
     expect(
-      orchestrator
-        .getDrainBlockingProviderInvocations()
-        .some(item => item.streamId === streamId)
+      orchestrator.getDrainBlockingProviderInvocations().some(item => item.streamId === streamId)
     ).toBe(false);
     expect(orchestrator.getProviderInvocationEntry(streamId)).toBeUndefined();
   });
@@ -286,6 +284,39 @@ describe('chat-orchestrator resident provider ownership', () => {
       codexSessionId: 'durable-codex-thread',
     });
     expect(kill).toHaveBeenCalledWith(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
+  });
+
+  it('durably stops a dead persisted provider so recovery cannot restart it', () => {
+    const streamId = `${TEST_STREAM_PREFIX}dead-persisted-task`;
+    fs.writeFileSync(
+      path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`),
+      JSON.stringify({
+        streamId,
+        agentId: 'old-generation-agent',
+        sessionId: 'dead-persisted-task-session',
+        startTime: Date.now(),
+        pid: 515_152,
+        ownerProcessPid: 616_162,
+        provider: 'codex',
+        status: 'active',
+      })
+    );
+    const kill = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid === 515_152 && signal === 0) {
+        throw Object.assign(new Error('gone'), { code: 'ESRCH' });
+      }
+      return true as any;
+    });
+
+    expect(orchestrator.coldStopPersistedProviderInvocation(streamId)).toBe(true);
+    const persisted = JSON.parse(
+      fs.readFileSync(path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`), 'utf8')
+    );
+    expect(persisted).toMatchObject({ status: 'stopped', pausedByUser: true });
+    expect(kill).not.toHaveBeenCalledWith(
+      process.platform === 'win32' ? 515_152 : -515_152,
+      'SIGKILL'
+    );
   });
 });
 

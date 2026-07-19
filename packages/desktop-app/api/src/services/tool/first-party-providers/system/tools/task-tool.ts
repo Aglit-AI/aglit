@@ -1435,6 +1435,12 @@ export class TaskTool extends BaseTool {
     const task = materializeTaskForOutput(
       await this.taskService.updateTask(existingTask.id, updateRequest)
     );
+    if (task.status === 'completed' || task.status === 'paused') {
+      const scheduler = container.resolve(TaskSchedulerService);
+      await scheduler.stopTaskForTerminalStatus(task, {
+        callerSessionId: args._contextSessionId,
+      });
+    }
     this.notifyTaskUpdated(task, args._publicApiAccessToken);
     return this.createSuccessResult(
       { success: true, action: 'update', task },

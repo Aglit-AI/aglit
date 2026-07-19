@@ -36,7 +36,7 @@ jest.mock('./workspace-scope', () => {
 
 jest.mock('../../../../task/task-scheduler-service', () => ({
   getConfiguredTaskAgentId: (task: any) => task?.sequence?.tool?.config?.agentId,
-  TaskSchedulerService: class MockTaskSchedulerService {},
+  TaskSchedulerService: class TaskSchedulerService {},
 }));
 
 jest.mock('../../../../agent/agent-management-service', () => ({
@@ -49,6 +49,55 @@ describe('TaskTool', () => {
   beforeEach(() => {
     mockResolveWorkspaceScope.mockReset();
     mockContainerResolve.mockReset();
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      if (token?.name === 'TaskSchedulerService') {
+        return { stopTaskForTerminalStatus: jest.fn().mockResolvedValue(undefined) };
+      }
+      return {};
+    });
+  });
+
+  it('stops provider ownership when an update makes a task terminal', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'workspace-agent-home',
+      defaultWorkspaceId: 'workspace-agent-home',
+    });
+    const stopTaskForTerminalStatus = jest.fn().mockResolvedValue({
+      cancelRequested: true,
+      providerTerminated: true,
+      runReconciled: true,
+    });
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      if (token?.name === 'TaskSchedulerService') return { stopTaskForTerminalStatus };
+      return {};
+    });
+    const existingTask = {
+      id: 'task-terminal-update',
+      name: 'Terminal task',
+      status: 'active',
+      workspaceId: 'workspace-agent-home',
+      trigger: [],
+    };
+    const taskService = {
+      getTaskForExecution: jest.fn().mockResolvedValue(existingTask),
+      getTask: jest.fn().mockResolvedValue(existingTask),
+      updateTask: jest.fn().mockResolvedValue({ ...existingTask, status: 'completed' }),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+
+    const result = await tool.execute(
+      { action: 'update', taskId: existingTask.id, status: 'completed' } as any,
+      { agentId: 'root-agent', workspaceId: 'workspace-agent-home' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(stopTaskForTerminalStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ id: existingTask.id, status: 'completed' }),
+      { callerSessionId: undefined }
+    );
   });
 
   it('fails get when the resolved task data is empty instead of returning a successful empty object', async () => {

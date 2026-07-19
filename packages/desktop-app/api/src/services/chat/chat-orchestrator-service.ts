@@ -1545,7 +1545,7 @@ export const coldStopPersistedProviderInvocation = (
           codexSessionId: current.codexSessionId,
         } satisfies PersistedInvocationEntry)
       : null);
-  if (!record?.pid || !isProcessAlive(record.pid)) return false;
+  if (!record) return false;
   record.status = 'stopped';
   record.pausedByUser = true;
   if (current) {
@@ -1556,8 +1556,28 @@ export const coldStopPersistedProviderInvocation = (
   if (record.sessionId && options.markSessionCancelled !== false) {
     markSessionAsUserCancelled(record.sessionId);
   }
-  terminatePersistedInvocationPid(record.pid, 'SIGKILL');
+  if (record.pid && isProcessAlive(record.pid)) {
+    terminatePersistedInvocationPid(record.pid, 'SIGKILL');
+  }
   return true;
+};
+
+export const coldStopPersistedProviderInvocationsForSession = (
+  sessionId: string,
+  options: { markSessionCancelled?: boolean } = {}
+): number => {
+  const streamIds = new Set<string>();
+  for (const record of readPersistedInvocationRecords()) {
+    if (record.sessionId === sessionId) streamIds.add(record.streamId);
+  }
+  for (const [streamId, invocation] of activeProviderInvocations.entries()) {
+    if (invocation.sessionId === sessionId) streamIds.add(streamId);
+  }
+  let stopped = 0;
+  for (const streamId of streamIds) {
+    if (coldStopPersistedProviderInvocation(streamId, options)) stopped += 1;
+  }
+  return stopped;
 };
 
 const isPersistedInvocationOwnerStale = (record: PersistedInvocationEntry): boolean => {

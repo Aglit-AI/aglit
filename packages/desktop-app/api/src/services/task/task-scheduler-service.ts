@@ -2124,6 +2124,53 @@ export class TaskSchedulerService {
     return terminated;
   }
 
+  public async stopTaskForTerminalStatus(
+    task: Task,
+    options: { callerSessionId?: string } = {}
+  ): Promise<{
+    cancelRequested: boolean;
+    providerTerminated: boolean;
+    runReconciled: boolean;
+  }> {
+    const callerSessionId = options.callerSessionId?.trim();
+    if (callerSessionId) {
+      const taskKeys = this.getTaskIdentityKeys(task);
+      const callerTaskKeys = this.readActiveTaskSessionIdentityKeys(callerSessionId);
+      if ([...callerTaskKeys].some(key => taskKeys.has(key))) {
+        // A task agent commonly persists its final status before emitting its terminal reply.
+        // Let the owning run finish normally instead of killing the provider from inside its
+        // own p1_task call. External task updates still stop detached/cross-generation owners.
+        return { cancelRequested: false, providerTerminated: false, runReconciled: false };
+      }
+    }
+    const cancelRequested = this.requestCancel(task.id);
+    const providerTerminated = this.terminateTaskProviderInvocations(task);
+    const latestRun = (await this.taskService.listTaskRuns(task.id))[0] as
+      | TaskRunDetail
+      | undefined;
+    if (!latestRun || latestRun.status !== 'running') {
+      return { cancelRequested, providerTerminated, runReconciled: false };
+    }
+    const finishedAt = new Date().toISOString();
+    await this.taskService.recordTaskRun(task.id, {
+      ...latestRun,
+      status: 'cancelled',
+      finishedAt,
+      summary: `Task "${task.name || task.id}" finalized as ${task.status}.`,
+      errorDetails:
+        'The task entered a terminal status; its durable provider owner and running task record were stopped together.',
+    });
+    appendTaskSchedulerDebugLog('task.run.terminal_status_reconciled', {
+      taskId: task.id,
+      ticketId: task.ticketId,
+      runId: latestRun.id,
+      status: task.status,
+      providerTerminated,
+      finishedAt,
+    });
+    return { cancelRequested, providerTerminated, runReconciled: true };
+  }
+
   public async reconcileOrphanedRunningRunCancellation(task: Task): Promise<boolean> {
     const singleFlightKey = this.getTaskSingleFlightKey(task.id);
     const hasActiveRun = this.hasActiveRun(task.id);
