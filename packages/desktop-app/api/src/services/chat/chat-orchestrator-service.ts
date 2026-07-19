@@ -545,11 +545,30 @@ export interface ResidentProviderInvocation {
   pid: number;
   provider?: string;
   status?: 'active' | 'stopped' | 'ended';
+  prewarm?: boolean;
+  hiddenUntilUserMessage?: boolean;
+  awaitingUserMessage?: boolean;
   pausedByUser?: boolean;
+  finalized?: boolean;
+  hasPendingApproval?: boolean;
 }
+
+export const isResidentProviderCapacityBlocking = (
+  invocation: ResidentProviderInvocation
+): boolean =>
+  (!invocation.status || invocation.status === 'active') &&
+  invocation.prewarm !== true &&
+  invocation.hiddenUntilUserMessage !== true &&
+  invocation.awaitingUserMessage !== true &&
+  invocation.pausedByUser !== true &&
+  invocation.finalized !== true &&
+  invocation.hasPendingApproval !== true;
+
 const getActiveAutomaticProviderOwnerships = (): AutomaticProviderOwnership[] => {
   const ownerships: AutomaticProviderOwnership[] = [];
-  for (const invocation of getResidentProviderInvocations()) {
+  for (const invocation of getResidentProviderInvocations().filter(
+    isResidentProviderCapacityBlocking
+  )) {
     const streamId = invocation.streamId;
     const sessionIds = [invocation.sessionId, streamId]
       .map(value => (typeof value === 'string' ? value.trim() : ''))
@@ -1231,6 +1250,8 @@ interface PersistedInvocationEntry {
   hiddenUntilUserMessage?: boolean;
   awaitingUserMessage?: boolean;
   pausedByUser?: boolean;
+  finalized?: boolean;
+  hasPendingApproval?: boolean;
 }
 
 interface UnresolvedTodoSummary {
@@ -1315,6 +1336,8 @@ const persistActiveInvocationRecord = (
       hiddenUntilUserMessage: entry.hiddenUntilUserMessage,
       awaitingUserMessage: entry.awaitingUserMessage,
       pausedByUser: entry.pausedByUser,
+      finalized: entry.finalized,
+      hasPendingApproval: entry.hasPendingApproval,
     };
     fs.writeFileSync(getInvocationPath(streamId), JSON.stringify(record, null, 2), 'utf8');
   } catch (error) {
@@ -1416,7 +1439,12 @@ export const getResidentProviderInvocations = (): ResidentProviderInvocation[] =
       pid: entry.pid,
       provider: entry.provider,
       status: entry.status,
+      prewarm: entry.prewarm,
+      hiddenUntilUserMessage: entry.hiddenUntilUserMessage,
+      awaitingUserMessage: entry.awaitingUserMessage,
       pausedByUser: entry.pausedByUser,
+      finalized: entry.finalized,
+      hasPendingApproval: entry.hasPendingApproval,
     });
   }
   for (const record of readPersistedInvocationRecords()) {
@@ -1428,7 +1456,12 @@ export const getResidentProviderInvocations = (): ResidentProviderInvocation[] =
       pid: record.pid,
       provider: record.provider,
       status: record.status,
+      prewarm: record.prewarm,
+      hiddenUntilUserMessage: record.hiddenUntilUserMessage,
+      awaitingUserMessage: record.awaitingUserMessage,
       pausedByUser: record.pausedByUser,
+      finalized: record.finalized,
+      hasPendingApproval: record.hasPendingApproval,
     });
   }
   return Array.from(residentByPid.values());

@@ -21,6 +21,7 @@ import {
   coldStopPersistedProviderInvocation,
   getActiveProviderInvocations,
   getResidentProviderInvocations,
+  isResidentProviderCapacityBlocking,
   recordSessionActivity,
   registerProviderInvocation,
   reserveAutomaticProviderStart,
@@ -184,9 +185,14 @@ const DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS = 60_000;
 const DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS = 60_000;
 const TASK_SCHEDULER_DEBUG_LOG_MAX_BYTES = 8 * 1024 * 1024;
 const TASK_SCHEDULER_DEBUG_LOG_SIZE_REFRESH_WRITES = 64;
+const TASK_SCHEDULER_REPEATED_DEBUG_LOG_INTERVAL_MS = 60_000;
 
 type TaskSchedulerDebugLogState = { bytes: number; writes: number };
 const taskSchedulerDebugLogStates = new Map<string, TaskSchedulerDebugLogState>();
+const taskSchedulerRepeatedDebugLogStates = new Map<
+  string,
+  { signature: string; loggedAt: number }
+>();
 const DEFAULT_TASK_LAUNCH_RESERVATION_TTL_MS = 30_000;
 const DEFAULT_TASK_TICK_STALE_TIMEOUT_MS = 2 * 60_000;
 // Bound automatic scheduling so a stale backlog or recovery burst cannot exhaust the device.
@@ -303,6 +309,24 @@ function appendTaskSchedulerDebugLog(event: string, payload: Record<string, unkn
   } catch {
     // Debug logging must never affect task execution.
   }
+}
+
+function appendRepeatedTaskSchedulerDebugLog(
+  event: string,
+  payload: Record<string, unknown>
+): void {
+  const key = `${process.pid}:${event}`;
+  const signature = JSON.stringify(payload);
+  const now = Date.now();
+  const previous = taskSchedulerRepeatedDebugLogStates.get(key);
+  if (
+    previous?.signature === signature &&
+    now - previous.loggedAt < TASK_SCHEDULER_REPEATED_DEBUG_LOG_INTERVAL_MS
+  ) {
+    return;
+  }
+  taskSchedulerRepeatedDebugLogStates.set(key, { signature, loggedAt: now });
+  appendTaskSchedulerDebugLog(event, payload);
 }
 
 function getTaskSchedulerLeasePath(): string {
@@ -1895,8 +1919,23 @@ export class TaskSchedulerService {
       return;
     }
 
+    const residentCapacityBySessionId = new Map<string, boolean>();
+    for (const invocation of getResidentProviderInvocations()) {
+      for (const value of [invocation.sessionId, invocation.streamId]) {
+        const sessionId = typeof value === 'string' ? value.trim() : '';
+        if (sessionId) {
+          residentCapacityBySessionId.set(
+            sessionId,
+            isResidentProviderCapacityBlocking(invocation)
+          );
+        }
+      }
+    }
     const sessionIds = new Set<string>();
     for (const sessionId of extractLiveProviderSessionIds(output)) {
+      if (residentCapacityBySessionId.get(sessionId) === false) {
+        continue;
+      }
       if (
         this.isScheduledTaskSession(sessionId) &&
         this.isPersistedProviderInvocationAlive(sessionId)
@@ -1971,7 +2010,9 @@ export class TaskSchedulerService {
       }
     }
     const activeProviderSessionIds: string[] = [];
-    for (const invocation of getResidentProviderInvocations()) {
+    for (const invocation of getResidentProviderInvocations().filter(
+      isResidentProviderCapacityBlocking
+    )) {
       const sessionId =
         typeof invocation.sessionId === 'string' && invocation.sessionId.trim().length > 0
           ? invocation.sessionId.trim()
@@ -1989,7 +2030,7 @@ export class TaskSchedulerService {
     }
     const activeRunCount = Math.max(count, activeProviderSessionIds.length);
     if (activeRunCount > 0) {
-      appendTaskSchedulerDebugLog('active_runs.inspect', {
+      appendRepeatedTaskSchedulerDebugLog('active_runs.inspect', {
         inMemoryCount: count,
         activeProviderSessionIds: activeProviderSessionIds.slice(0, 10),
         runningTaskCounts: Array.from(this.runningTaskCounts.entries()).slice(0, 10),
@@ -3005,7 +3046,7 @@ export class TaskSchedulerService {
         break;
       }
     }
-    appendTaskSchedulerDebugLog('tick.complete', {
+    appendRepeatedTaskSchedulerDebugLog('tick.complete', {
       taskCount: tasks.length,
       dueCount: dueCandidates.length,
       due: dueCandidates.slice(0, 25),
