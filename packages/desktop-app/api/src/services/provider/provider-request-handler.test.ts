@@ -22,6 +22,7 @@ import {
   isAglitNonRetriableProviderError,
   resolveAglitPublicModelProxyAccessToken,
   resolveVisiblePendingFollowUp,
+  shouldClearDurablePauseForInvocation,
   shouldUseAglitModelProviderForAttempt,
 } from './provider-request-handler';
 
@@ -38,6 +39,32 @@ describe('containsRecoveryScaffold', () => {
     expect(containsRecoveryScaffold('Can you send another test email and include the logs?')).toBe(
       false
     );
+  });
+});
+
+describe('shouldClearDurablePauseForInvocation', () => {
+  it('clears a durable stop for an explicit same-session follow-up', () => {
+    expect(
+      shouldClearDurablePauseForInvocation({
+        isExplicitUserFollowUp: true,
+        isSubInvocation: false,
+      })
+    ).toBe(true);
+  });
+
+  it('keeps the durable stop for automatic recovery and sub-invocations', () => {
+    expect(
+      shouldClearDurablePauseForInvocation({
+        isExplicitUserFollowUp: false,
+        isSubInvocation: false,
+      })
+    ).toBe(false);
+    expect(
+      shouldClearDurablePauseForInvocation({
+        isExplicitUserFollowUp: true,
+        isSubInvocation: true,
+      })
+    ).toBe(false);
   });
 });
 

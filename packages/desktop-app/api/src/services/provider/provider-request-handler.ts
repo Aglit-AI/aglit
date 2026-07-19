@@ -519,6 +519,11 @@ const RECOVERY_SCAFFOLD_MARKERS = [
 export const containsRecoveryScaffold = (value: string): boolean =>
   RECOVERY_SCAFFOLD_MARKERS.some(marker => value.includes(marker));
 
+export const shouldClearDurablePauseForInvocation = (options: {
+  isExplicitUserFollowUp: boolean;
+  isSubInvocation: boolean;
+}): boolean => options.isExplicitUserFollowUp && !options.isSubInvocation;
+
 export const resolveVisiblePendingFollowUp = (entry: {
   message: string;
   displayMessage?: string;
@@ -4598,7 +4603,10 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           const now = new Date().toISOString();
           const updatedConfig: Record<string, any> = {
             ...existingConfig,
-            ...(!isRecoverySession && !isSubInvocation
+            ...(shouldClearDurablePauseForInvocation({
+              isExplicitUserFollowUp,
+              isSubInvocation,
+            })
               ? {
                   pausedByUser: false,
                   pauseReason: null,
