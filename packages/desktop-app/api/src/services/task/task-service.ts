@@ -17,6 +17,7 @@ import {
 } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
+import { fetchTeamEnergySummary } from '../provider/team-energy-service';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
 import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
@@ -25,6 +26,7 @@ import { isTaskAccessibleForWorkspaceScope } from '../tool/first-party-providers
 import {
   buildDelegatedRepairMonitorSnapshot,
   isDelegatedRepairTask,
+  recordDelegatedRepairProviderQuota,
 } from './delegated-repair-monitor';
 
 // Type-safe tool IDs to catch renames at compile time
@@ -475,7 +477,12 @@ function truncateTaskRunText(value: string, maxBytes = TASK_RUN_MAX_TEXT_BYTES):
 }
 
 function compactTaskRunMetadata(value: unknown, depth = 0): unknown {
-  if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'number') {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'number'
+  ) {
     return value;
   }
   if (typeof value === 'string') {
@@ -544,7 +551,9 @@ function compactTaskRunActionSnapshot(value: unknown): unknown {
     workflowContext: {
       taskId: context.taskId,
       taskName:
-        typeof context.taskName === 'string' ? truncateTaskRunText(context.taskName, 1024) : undefined,
+        typeof context.taskName === 'string'
+          ? truncateTaskRunText(context.taskName, 1024)
+          : undefined,
       runId: context.runId,
       sessionId: context.sessionId,
       triggeredAt: context.triggeredAt,
@@ -568,7 +577,9 @@ function compactTaskRunLogs(value: unknown): unknown[] {
       timestamp: log.timestamp,
       level: log.level,
       message:
-        typeof log.message === 'string' ? truncateTaskRunText(log.message) : String(log.message ?? ''),
+        typeof log.message === 'string'
+          ? truncateTaskRunText(log.message)
+          : String(log.message ?? ''),
       ...(log.metadata !== undefined ? { metadata: compactTaskRunMetadata(log.metadata) } : {}),
     };
   });
@@ -577,7 +588,9 @@ function compactTaskRunLogs(value: unknown): unknown[] {
 function compactTaskRunForPersistence(run: TaskRunDetail): TaskRunDetail {
   return {
     ...run,
-    actionSnapshot: compactTaskRunActionSnapshot(run.actionSnapshot) as TaskRunDetail['actionSnapshot'],
+    actionSnapshot: compactTaskRunActionSnapshot(
+      run.actionSnapshot
+    ) as TaskRunDetail['actionSnapshot'],
     logs: compactTaskRunLogs(run.logs) as TaskRunDetail['logs'],
     storageVersion: TASK_RUN_STORAGE_VERSION,
   } as TaskRunDetail;
@@ -977,6 +990,8 @@ export class TaskService {
   private taskListCacheRevision = 0;
   private legacyBareTaskKeyMigration: Promise<void> | null = null;
   private readonly computerMetricsService: ComputerMetricsService;
+  private providerQuotaRefreshPromise: Promise<void> | null = null;
+  private providerQuotaRefreshStartedAtMs = 0;
 
   constructor(
     @inject('StorageManager') private readonly storageManager: FileStorageManager,
@@ -998,6 +1013,26 @@ export class TaskService {
   private clearTaskListCache(): void {
     this.taskListCacheRevision += 1;
     this.taskListCache.clear();
+  }
+
+  private refreshDelegatedRepairProviderQuota(): void {
+    const now = Date.now();
+    if (this.providerQuotaRefreshPromise || now - this.providerQuotaRefreshStartedAtMs < 30_000) {
+      return;
+    }
+    this.providerQuotaRefreshStartedAtMs = now;
+    this.providerQuotaRefreshPromise = fetchTeamEnergySummary(this.storageManager)
+      .then(summary => {
+        if (!summary) return;
+        recordDelegatedRepairProviderQuota('codex', [summary.fiveHour, summary.weekly]);
+        this.clearTaskListCache();
+      })
+      .catch(error => {
+        console.warn('[TaskService] Failed to refresh delegated repair provider quota:', error);
+      })
+      .finally(() => {
+        this.providerQuotaRefreshPromise = null;
+      });
   }
 
   private refreshTaskListCache(cacheKey: string, options?: ListTasksOptions): Promise<Task[]> {
@@ -2408,6 +2443,9 @@ export class TaskService {
     }
 
     const deduped = this.dedupeImportedTasks(Array.from(byId.values()));
+    if (deduped.some(task => isDelegatedRepairTask(task))) {
+      this.refreshDelegatedRepairProviderQuota();
+    }
     const dedupedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (!scopedWorkspaceId) {
       appendTaskServiceDebugLog('list_tasks.phase.start', {

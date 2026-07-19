@@ -7,6 +7,7 @@ const DISK_WARNING_PERCENT = 85;
 const QUOTA_WARNING_PERCENT = 80;
 const QUOTA_CRITICAL_PERCENT = 95;
 const RESOURCE_SAMPLE_TTL_MS = 30_000;
+const PROVIDER_QUOTA_TTL_MS = 2 * 60_000;
 const MAX_SESSION_USAGE_ENTRIES = 256;
 
 type Severity = 'ok' | 'warning' | 'critical';
@@ -23,6 +24,19 @@ type ProviderUsageState = {
   warningFingerprint: string | null;
 };
 
+type ProviderQuotaState = {
+  usedPercent: number;
+  window: string;
+  resetAt: string | null;
+  updatedAtMs: number;
+};
+
+export type DelegatedRepairProviderQuotaWindow = {
+  label: string;
+  usedPercent: number | null;
+  resetAt?: string | null;
+};
+
 export type DelegatedRepairMonitorSnapshot = {
   sampledAt: string;
   severity: Severity;
@@ -33,6 +47,8 @@ export type DelegatedRepairMonitorSnapshot = {
     totalTokens: number;
     quotaUsedPercent: number | null;
     quotaWindow: string | null;
+    quotaResetAt: string | null;
+    quotaSource: 'event' | 'provider-status' | null;
     quotaStatus: 'ok' | 'warning' | 'critical' | 'exhausted' | 'unknown';
   };
   resources: {
@@ -58,6 +74,7 @@ export type ProviderUsageWarning = {
 };
 
 const usageBySessionId = new Map<string, ProviderUsageState>();
+const quotaByProvider = new Map<string, ProviderQuotaState>();
 let cachedResourceMetrics: ComputerMetricsSnapshot | null = null;
 let cachedResourceMetricsAtMs = 0;
 
@@ -91,6 +108,40 @@ const readNumber = (
 
 const clampPercent = (value: number | null): number | null =>
   value === null ? null : Math.max(0, Math.min(100, value));
+
+const normalizeProvider = (provider: string): string => provider.trim().toLowerCase();
+
+export const recordDelegatedRepairProviderQuota = (
+  provider: string,
+  windows: DelegatedRepairProviderQuotaWindow[]
+): void => {
+  const normalizedProvider = normalizeProvider(provider);
+  if (!normalizedProvider) return;
+  const selected = windows.reduce<ProviderQuotaState | null>((current, window) => {
+    const usedPercent = clampPercent(asFiniteNumber(window.usedPercent));
+    if (usedPercent === null || !window.label.trim()) return current;
+    if (current && current.usedPercent >= usedPercent) return current;
+    return {
+      usedPercent,
+      window: window.label.trim(),
+      resetAt:
+        typeof window.resetAt === 'string' && window.resetAt.trim() ? window.resetAt.trim() : null,
+      updatedAtMs: Date.now(),
+    };
+  }, null);
+  if (selected) quotaByProvider.set(normalizedProvider, selected);
+};
+
+const readProviderQuota = (provider: string): ProviderQuotaState | null => {
+  const normalizedProvider = normalizeProvider(provider);
+  const quota = quotaByProvider.get(normalizedProvider);
+  if (!quota) return null;
+  if (Date.now() - quota.updatedAtMs >= PROVIDER_QUOTA_TTL_MS) {
+    quotaByProvider.delete(normalizedProvider);
+    return null;
+  }
+  return quota;
+};
 
 const getTokenWarningThreshold = (): number => {
   const configured = Number.parseInt(process.env.AGLIT_REPAIR_TASK_TOKEN_WARNING || '', 10);
@@ -141,7 +192,10 @@ const findQuotaWindow = (
     const usedPercent = clampPercent(
       readNumber([candidate.window], ['used_percent', 'usedPercent', 'averageUsedPercent'])
     );
-    if (usedPercent !== null && (selected.usedPercent === null || usedPercent > selected.usedPercent)) {
+    if (
+      usedPercent !== null &&
+      (selected.usedPercent === null || usedPercent > selected.usedPercent)
+    ) {
       selected = { usedPercent, label: candidate.label };
     }
   }
@@ -229,8 +283,11 @@ export const recordDelegatedRepairProviderEvent = (
     'completionTokens',
   ]);
   const explicitTotal = readNumber(records, ['total_tokens', 'totalTokens']);
-  const observedTotal = explicitTotal ??
-    (inputTokens !== null || outputTokens !== null ? (inputTokens ?? 0) + (outputTokens ?? 0) : null);
+  const observedTotal =
+    explicitTotal ??
+    (inputTokens !== null || outputTokens !== null
+      ? (inputTokens ?? 0) + (outputTokens ?? 0)
+      : null);
   const quota = findQuotaWindow(event);
   if (observedTotal === null && quota.usedPercent === null) return null;
 
@@ -240,19 +297,19 @@ export const recordDelegatedRepairProviderEvent = (
     provider,
     inputTokens:
       inputTokens === null
-        ? previous?.inputTokens ?? 0
+        ? (previous?.inputTokens ?? 0)
         : usesCumulativeTotals
           ? inputTokens
           : (previous?.inputTokens ?? 0) + inputTokens,
     outputTokens:
       outputTokens === null
-        ? previous?.outputTokens ?? 0
+        ? (previous?.outputTokens ?? 0)
         : usesCumulativeTotals
           ? outputTokens
           : (previous?.outputTokens ?? 0) + outputTokens,
     totalTokens:
       observedTotal === null
-        ? previous?.totalTokens ?? 0
+        ? (previous?.totalTokens ?? 0)
         : usesCumulativeTotals
           ? observedTotal
           : (previous?.totalTokens ?? 0) + observedTotal,
@@ -284,10 +341,7 @@ export const recordDelegatedRepairProviderEvent = (
   };
 };
 
-export const recordDelegatedRepairQuotaFailure = (
-  sessionId: string,
-  provider: string
-): void => {
+export const recordDelegatedRepairQuotaFailure = (sessionId: string, provider: string): void => {
   if (!sessionId) return;
   const previous = usageBySessionId.get(sessionId);
   usageBySessionId.set(sessionId, {
@@ -321,9 +375,20 @@ export const buildDelegatedRepairMonitorSnapshot = (args: {
   getMetrics: () => ComputerMetricsSnapshot;
 }): DelegatedRepairMonitorSnapshot => {
   const usage = usageBySessionId.get(args.sessionId);
+  const providerQuota = readProviderQuota(usage?.provider ?? 'codex');
   const metrics = readCachedResources(args.getMetrics);
-  const quotaUsedPercent = usage?.quotaUsedPercent ?? null;
-  const quotaWindow = usage?.quotaWindow ?? null;
+  const eventQuotaUsedPercent = usage?.quotaUsedPercent ?? null;
+  const useProviderQuota =
+    providerQuota !== null &&
+    (eventQuotaUsedPercent === null || providerQuota.updatedAtMs > (usage?.updatedAtMs ?? 0));
+  const quotaUsedPercent = useProviderQuota ? providerQuota.usedPercent : eventQuotaUsedPercent;
+  const quotaWindow = useProviderQuota ? providerQuota.window : (usage?.quotaWindow ?? null);
+  const quotaResetAt = useProviderQuota ? providerQuota.resetAt : null;
+  const quotaSource = useProviderQuota
+    ? 'provider-status'
+    : eventQuotaUsedPercent !== null
+      ? 'event'
+      : null;
   const progress = parseTodoProgress(args.task);
   const warnings: string[] = [];
   const cpuPercent = metrics.system.cpuPercent;
@@ -346,15 +411,16 @@ export const buildDelegatedRepairMonitorSnapshot = (args: {
       : warnings.length > 0
         ? 'warning'
         : 'ok';
-  const quotaStatus: DelegatedRepairMonitorSnapshot['provider']['quotaStatus'] = usage?.quotaExhausted
-    ? 'exhausted'
-    : quotaUsedPercent === null
-      ? 'unknown'
-      : quotaUsedPercent >= QUOTA_CRITICAL_PERCENT
-        ? 'critical'
-        : quotaUsedPercent >= QUOTA_WARNING_PERCENT
-          ? 'warning'
-          : 'ok';
+  const quotaStatus: DelegatedRepairMonitorSnapshot['provider']['quotaStatus'] =
+    usage?.quotaExhausted
+      ? 'exhausted'
+      : quotaUsedPercent === null
+        ? 'unknown'
+        : quotaUsedPercent >= QUOTA_CRITICAL_PERCENT
+          ? 'critical'
+          : quotaUsedPercent >= QUOTA_WARNING_PERCENT
+            ? 'warning'
+            : 'ok';
   const progressLabel = progress.total > 0 ? `${progress.completed}/${progress.total}` : 'n/a';
   const summary = [
     `${usage?.provider ?? 'Codex'} ${formatTokens(usage?.totalTokens ?? 0)} tokens`,
@@ -375,6 +441,8 @@ export const buildDelegatedRepairMonitorSnapshot = (args: {
       totalTokens: usage?.totalTokens ?? 0,
       quotaUsedPercent,
       quotaWindow,
+      quotaResetAt,
+      quotaSource,
       quotaStatus,
     },
     resources: {
@@ -392,6 +460,7 @@ export const buildDelegatedRepairMonitorSnapshot = (args: {
 
 export const resetDelegatedRepairMonitorForTests = (): void => {
   usageBySessionId.clear();
+  quotaByProvider.clear();
   cachedResourceMetrics = null;
   cachedResourceMetricsAtMs = 0;
 };

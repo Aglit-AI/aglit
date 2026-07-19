@@ -7,6 +7,8 @@ import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 import { FileStorageManager } from '../core/file-storage-manager';
+import * as teamEnergyService from '../provider/team-energy-service';
+import * as delegatedRepairMonitor from './delegated-repair-monitor';
 import { invalidateManagedResourcesSnapshotCache } from '../workspace/workspace-service';
 import type { TaskService as TaskServiceType } from './task-service';
 
@@ -191,6 +193,40 @@ describe('TaskService email trigger runtime state', () => {
 
     expect(tasks.map(task => task.id)).toEqual(['task-current']);
     expect((tasks[0] as any).managedSource?.workspaceId).toBe('ws_managed_current');
+  });
+
+  it('deduplicates background provider quota refreshes and records live windows', async () => {
+    const fetchQuota = jest.spyOn(teamEnergyService, 'fetchTeamEnergySummary').mockResolvedValue({
+      poolName: 'Default team pool',
+      allocatedLabel: '3 team shares',
+      availableShares: 2,
+      totalShares: 3,
+      fiveHour: {
+        label: '5 hour',
+        usedPercent: 81,
+        remainingLabel: '19% remaining',
+        resetAt: '2026-07-26T02:14:11.000Z',
+      },
+      weekly: {
+        label: 'Weekly',
+        usedPercent: null,
+        remainingLabel: null,
+        resetAt: null,
+      },
+      generatedAt: '2026-07-19T13:40:00.000Z',
+    });
+    const recordQuota = jest.spyOn(delegatedRepairMonitor, 'recordDelegatedRepairProviderQuota');
+
+    (taskService as any).refreshDelegatedRepairProviderQuota();
+    const refreshPromise = (taskService as any).providerQuotaRefreshPromise as Promise<void>;
+    (taskService as any).refreshDelegatedRepairProviderQuota();
+    await refreshPromise;
+
+    expect(fetchQuota).toHaveBeenCalledTimes(1);
+    expect(recordQuota).toHaveBeenCalledWith('codex', [
+      expect.objectContaining({ label: '5 hour', usedPercent: 81 }),
+      expect.objectContaining({ label: 'Weekly', usedPercent: null }),
+    ]);
   });
 
   it('does not duplicate a stuck task list computation after caller timeouts', async () => {

@@ -4,6 +4,7 @@ import {
   buildDelegatedRepairMonitorSnapshot,
   isDelegatedRepairTask,
   recordDelegatedRepairProviderEvent,
+  recordDelegatedRepairProviderQuota,
   recordDelegatedRepairQuotaFailure,
   resetDelegatedRepairMonitorForTests,
 } from './delegated-repair-monitor';
@@ -126,6 +127,38 @@ describe('delegated repair monitor', () => {
     expect(snapshot.severity).toBe('critical');
     expect(snapshot.provider.quotaStatus).toBe('exhausted');
     expect(snapshot.warnings).toContain('provider quota exhausted');
+  });
+
+  it('uses live provider status quota when turn events omit rate limits', () => {
+    recordDelegatedRepairProviderEvent('repair-session', 'codex', {
+      type: 'turn.completed',
+      usage: { input_tokens: 12_000, output_tokens: 3_000, total_tokens: 15_000 },
+    });
+    recordDelegatedRepairProviderQuota('codex', [
+      {
+        label: '5 hour',
+        usedPercent: 81,
+        resetAt: '2026-07-26T02:14:11.000Z',
+      },
+      { label: 'Weekly', usedPercent: null },
+    ]);
+
+    const snapshot = buildDelegatedRepairMonitorSnapshot({
+      task: makeTask(),
+      sessionId: 'repair-session',
+      getMetrics: () => metrics,
+    });
+
+    expect(snapshot.provider).toEqual(
+      expect.objectContaining({
+        quotaUsedPercent: 81,
+        quotaWindow: '5 hour',
+        quotaResetAt: '2026-07-26T02:14:11.000Z',
+        quotaSource: 'provider-status',
+        quotaStatus: 'warning',
+      })
+    );
+    expect(snapshot.summary).toContain('5 hour quota 81%');
   });
 
   it('only attaches to active delegated repair work', () => {
