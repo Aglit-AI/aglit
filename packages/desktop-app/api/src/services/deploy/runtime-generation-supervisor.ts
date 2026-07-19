@@ -4947,6 +4947,32 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         continue;
       }
       if (isDraining && !alreadyTerminal) {
+        const drainStatus = await this.getDrainStatus(generation).catch(() => null);
+        const connectedWebRtcPeerSessionIds = generation.connectedWebRtcPeerSessionIds ?? [];
+        const reportedWebRtcSessionIds = drainStatus?.activeWebRtcSessionIds;
+        const reportedWebRtcSessionCount = drainStatus?.activeWebRtcSessions;
+        if (
+          connectedWebRtcPeerSessionIds.length > 0 &&
+          (Array.isArray(reportedWebRtcSessionIds) || reportedWebRtcSessionCount === 0)
+        ) {
+          const livePeerIds = new Set(reportedWebRtcSessionIds ?? []);
+          const reconciledPeerIds = connectedWebRtcPeerSessionIds.filter(peerId =>
+            livePeerIds.has(peerId)
+          );
+          if (reconciledPeerIds.length !== connectedWebRtcPeerSessionIds.length) {
+            const stalePeerIds = connectedWebRtcPeerSessionIds.filter(
+              peerId => !livePeerIds.has(peerId)
+            );
+            generation.connectedWebRtcPeerSessionIds = reconciledPeerIds;
+            if (reconciledPeerIds.length === 0) {
+              generation.requiresReplacementWebRtcPeer = false;
+            }
+            this.clearRoutingPinsForGeneration(
+              generation.id,
+              stalePeerIds.flatMap(buildRoutingPinKeysForId)
+            );
+          }
+        }
         const connectedWebRtcPeerCount = generation.connectedWebRtcPeerSessionIds?.length ?? 0;
         if (connectedWebRtcPeerCount > 0) {
           shouldRetryDrain = true;
@@ -4956,7 +4982,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           );
           continue;
         }
-        const drainStatus = await this.getDrainStatus(generation).catch(() => null);
         const reportedProviderSessionIds = drainStatus?.activeProviderSessionIds ?? [];
         const activeProviderInvocations = drainStatus
           ? reportedProviderSessionIds.length > 0

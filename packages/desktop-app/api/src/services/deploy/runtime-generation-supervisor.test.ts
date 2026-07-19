@@ -2914,6 +2914,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           startedAt: Date.now() - 120_000,
           drainingSince: Date.now() - 60_000,
           requiresReplacementWebRtcPeer: true,
+          connectedWebRtcPeerSessionIds: ['stale-peer'],
         },
         next: {
           id: 'next',
@@ -2933,6 +2934,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       activeProviderInvocations: 0,
       activeTerminalSessions: 0,
       activeWebRtcSessions: 0,
+      activeWebRtcSessionIds: [],
       activeSessionIds: [],
     });
 
