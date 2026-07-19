@@ -526,6 +526,7 @@ const AGENT_HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000; // 15 seconds jitter
 const TUNNEL_HEALTH_CHECK_TIMEOUT_MS = 12_000;
 const MANAGED_TUNNEL_ORIGIN_HEALTH_PATH = '/remote-access/api/health';
+const MANAGED_TUNNEL_HEALTH_CACHE_TTL_MS = 30_000;
 const CLOUDFLARE_ORIGIN_FAILURE_STATUSES = new Set([
   502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530, 1033,
 ]);
@@ -851,6 +852,7 @@ export class RemoteAccessService extends EventEmitter {
   private userTunnelCooldownUntil: number | null = null;
   private userRemoteAccessTunnelStartupPromise: Promise<TunnelInfo> | null = null;
   private intentionallyStoppedUserTunnelPids: Set<number> = new Set();
+  private managedTunnelHealthVerifiedAt = new Map<string, number>();
   private startupRuntimeRecoveryApplied = false;
 
   // Tracks whether this specific desktop instance should expose public/user tunnels.
@@ -1336,6 +1338,7 @@ export class RemoteAccessService extends EventEmitter {
       this.log(`🛑 [RemoteAccess] Stopped heartbeat for agent ${agentId}`);
     }
     this.agentHeartbeats.clear();
+    this.managedTunnelHealthVerifiedAt.clear();
 
     // Stop the remote chat server to free its port on app shutdown.
     this.shutdownRemoteChatServer();
@@ -2970,10 +2973,7 @@ export class RemoteAccessService extends EventEmitter {
   private loadPersistedPublicChatSessionsFromDisk(): void {
     const loadedAt = this.sharedRuntimeState.publicChatSessionsLoadedFromDiskAt;
     const currentTime = Date.now();
-    if (
-      loadedAt > 0 &&
-      currentTime - loadedAt < PUBLIC_CHAT_SESSIONS_RELOAD_MIN_INTERVAL_MS
-    ) {
+    if (loadedAt > 0 && currentTime - loadedAt < PUBLIC_CHAT_SESSIONS_RELOAD_MIN_INTERVAL_MS) {
       return;
     }
     this.sharedRuntimeState.publicChatSessionsLoadedFromDiskAt = currentTime;
@@ -2984,9 +2984,7 @@ export class RemoteAccessService extends EventEmitter {
         return;
       }
       const persistenceMtimeMs = fs.statSync(this.publicChatSessionsPersistencePath).mtimeMs;
-      if (
-        this.sharedRuntimeState.publicChatSessionsPersistenceMtimeMs === persistenceMtimeMs
-      ) {
+      if (this.sharedRuntimeState.publicChatSessionsPersistenceMtimeMs === persistenceMtimeMs) {
         return;
       }
       const raw = fs.readFileSync(this.publicChatSessionsPersistencePath, 'utf8');
@@ -6674,9 +6672,22 @@ export class RemoteAccessService extends EventEmitter {
     let skipNetworkCheck = false;
 
     if (isManagedTunnelHostname) {
-      // Agent-scoped tunnels can reuse a very recent health check. The managed user/device API
-      // tunnel is checked every heartbeat because stale origins break the stable device alias.
-      const HEALTH_CHECK_INTERVAL_MS = 30000; // 30 seconds
+      // Public alias checks cross the Cloudflare Worker. Reuse a recent successful probe instead
+      // of billing one Worker request per desktop heartbeat. A failed probe is never cached, and
+      // restored user tunnels with pending verification always perform a real network check.
+      const lastVerifiedAt = this.managedTunnelHealthVerifiedAt.get(hostname) ?? 0;
+      if (
+        Date.now() - lastVerifiedAt < MANAGED_TUNNEL_HEALTH_CACHE_TTL_MS &&
+        !(
+          agentId === USER_REMOTE_ACCESS_AGENT_ID &&
+          this.userRemoteAccessPendingReachabilityVerification
+        )
+      ) {
+        verboseLog(
+          `🔁 [Reachability] Reusing managed tunnel ${hostname} health verified ${Math.round((Date.now() - lastVerifiedAt) / 1000)}s ago`
+        );
+        return true;
+      }
 
       if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
         const currentUrl =
@@ -6698,7 +6709,7 @@ export class RemoteAccessService extends EventEmitter {
           if (activeUrl === hostname && tunnelEntry.info.lastHeartbeat) {
             const lastHeartbeatTime = new Date(tunnelEntry.info.lastHeartbeat).getTime();
             const timeSinceHeartbeat = Date.now() - lastHeartbeatTime;
-            skipNetworkCheck = timeSinceHeartbeat < HEALTH_CHECK_INTERVAL_MS;
+            skipNetworkCheck = timeSinceHeartbeat < MANAGED_TUNNEL_HEALTH_CACHE_TTL_MS;
             if (skipNetworkCheck) {
               verboseLog(
                 `🔁 [Reachability] Reusing ${this.tunnelProviderLabel()} tunnel ${hostname} (verified ${Math.round(timeSinceHeartbeat / 1000)}s ago)`
@@ -6804,6 +6815,9 @@ export class RemoteAccessService extends EventEmitter {
 
       // Update lastHeartbeat on successful reachability check
       if (agentId) {
+        if (isManagedTunnelHostname) {
+          this.managedTunnelHealthVerifiedAt.set(hostname, Date.now());
+        }
         if (agentId === USER_REMOTE_ACCESS_AGENT_ID && this.userRemoteAccessTunnel?.info) {
           this.userRemoteAccessTunnel.info.lastHeartbeat = new Date().toISOString();
         } else {
@@ -6816,6 +6830,9 @@ export class RemoteAccessService extends EventEmitter {
 
       return true;
     } catch (error: any) {
+      if (isManagedTunnelHostname) {
+        this.managedTunnelHealthVerifiedAt.delete(hostname);
+      }
       clearTimeout(timeoutId);
       const elapsedMs = Date.now() - startedAt;
       // Node's native fetch puts the underlying error code in error.cause.code
@@ -7291,42 +7308,42 @@ export class RemoteAccessService extends EventEmitter {
           );
         }
 
-	        if (!isReachable) {
-	          this.userRemoteAccessPendingReachabilityVerification = true;
-	          this.schedulePendingUserTunnelVerification();
-	          console.warn(
-	            `⚠️ [UserRemoteAccess] Tunnel ${normalizedTunnelUrl} did not become reachable during startup`
-	          );
-	          if (configuredTunnelUrl) {
-	            tunnelInfo.status = 'starting';
-	            tunnelInfo.lastHeartbeat = new Date().toISOString();
-	            if (this.userRemoteAccessTunnel) {
-	              this.userRemoteAccessTunnel.info = tunnelInfo;
-	            }
-	            if (normalizedUserId) {
-	              void this.saveUserTunnelState(normalizedUserId, {
-	                tunnelUrl: tunnelInfo.url,
-	                pid: tunnelProcess.pid ?? undefined,
-	                localPort,
-	                savedAt: tunnelInfo.startedAt ?? new Date().toISOString(),
-	                lastSeenAt: tunnelInfo.lastHeartbeat,
-	              });
-	            }
-	            if (!startupSettled) {
-	              verboseLog(
-	                `⏳ [UserRemoteAccess] Keeping named tunnel connector alive while ${normalizedTunnelUrl} finishes becoming reachable`
-	              );
-	              this.emit('tunnel-started', tunnelInfo);
-	              startupSettled = true;
-	              resolve(tunnelInfo);
-	            }
-	            return;
-	          }
-	          if (!startupSettled) {
-	            startupSettled = true;
-	            void this.cleanupUserRemoteAccessTunnel();
-	            reject(new Error('User remote access tunnel did not become reachable during startup'));
-	          }
+        if (!isReachable) {
+          this.userRemoteAccessPendingReachabilityVerification = true;
+          this.schedulePendingUserTunnelVerification();
+          console.warn(
+            `⚠️ [UserRemoteAccess] Tunnel ${normalizedTunnelUrl} did not become reachable during startup`
+          );
+          if (configuredTunnelUrl) {
+            tunnelInfo.status = 'starting';
+            tunnelInfo.lastHeartbeat = new Date().toISOString();
+            if (this.userRemoteAccessTunnel) {
+              this.userRemoteAccessTunnel.info = tunnelInfo;
+            }
+            if (normalizedUserId) {
+              void this.saveUserTunnelState(normalizedUserId, {
+                tunnelUrl: tunnelInfo.url,
+                pid: tunnelProcess.pid ?? undefined,
+                localPort,
+                savedAt: tunnelInfo.startedAt ?? new Date().toISOString(),
+                lastSeenAt: tunnelInfo.lastHeartbeat,
+              });
+            }
+            if (!startupSettled) {
+              verboseLog(
+                `⏳ [UserRemoteAccess] Keeping named tunnel connector alive while ${normalizedTunnelUrl} finishes becoming reachable`
+              );
+              this.emit('tunnel-started', tunnelInfo);
+              startupSettled = true;
+              resolve(tunnelInfo);
+            }
+            return;
+          }
+          if (!startupSettled) {
+            startupSettled = true;
+            void this.cleanupUserRemoteAccessTunnel();
+            reject(new Error('User remote access tunnel did not become reachable during startup'));
+          }
           return;
         }
 

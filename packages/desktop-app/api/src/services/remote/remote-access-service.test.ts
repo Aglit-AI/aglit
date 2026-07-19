@@ -288,6 +288,27 @@ describe('checkTunnelReachability', () => {
     );
   });
 
+  test('reuses a successful managed user tunnel health check for thirty seconds', async () => {
+    const fetchSpy = jest.spyOn(global as any, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: () => 'application/json',
+      },
+      json: async () => ({ status: 'ok', server: 'remote-access' }),
+    } as any);
+
+    const tunnelUrl = 'https://17c125cde5b5f413-api.aglit.ai';
+    await (remoteAccessService as any).checkTunnelReachability(tunnelUrl, '__user_remote_access__');
+    const cachedResult = await (remoteAccessService as any).checkTunnelReachability(
+      tunnelUrl,
+      '__user_remote_access__'
+    );
+
+    expect(cachedResult).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   test('returns false when Cloudflare reports the tunnel origin is unreachable', async () => {
     jest.spyOn(global as any, 'fetch').mockResolvedValue({
       ok: false,
