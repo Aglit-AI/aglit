@@ -61,6 +61,16 @@ describe('Chrome extension manifest', () => {
     expect(markReady).toBeLessThan(readyHandler);
   });
 
+  it('uses debugger execution for an explicitly targeted extension tab', () => {
+    const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
+    const fallbackStart = background.indexOf('async function executeScriptWithFallback');
+    const fallbackEnd = background.indexOf('async function executeUserScriptViaDebugger', fallbackStart);
+    const fallback = background.slice(fallbackStart, fallbackEnd);
+
+    expect(fallback).toContain("normalized.includes('cannot access a chrome-extension:// url')");
+    expect(fallback).toContain('executeScriptViaDebuggerWithResult(tabId, code)');
+  });
+
   it('emits a framed readiness message after the native host starts listening', async () => {
     const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-native-host-test-'));
     const child = spawn(process.execPath, [path.join(extensionRoot, 'chrome-native-host.js')], {

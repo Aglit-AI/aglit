@@ -224,6 +224,17 @@ export interface AccessibilityTreeNode {
   children?: AccessibilityTreeNode[];
 }
 
+export interface SemanticDesktopTarget {
+  role: string;
+  label: string;
+  action: 'click' | 'type' | 'toggle' | 'select' | 'adjust';
+  enabled: boolean;
+  bounds: { x: number; y: number; width: number; height: number };
+  center: { x: number; y: number };
+  identifier?: string;
+  value?: string;
+}
+
 export interface AccessibilityTreeResponse {
   success: boolean;
   appId?: string;

@@ -47,6 +47,8 @@ const WATCH_REQUEST_TIMEOUT_MS = 120000;
 // Interactive calls must fail promptly if XCTest/WDA becomes unhealthy. A wedged
 // accessibility request should never occupy the small dev VM for two minutes.
 const INTERACTIVE_REQUEST_TIMEOUT_MS = 30000;
+const DEV_CLIENT_VERIFY_ATTEMPTS = 8;
+const DEV_CLIENT_VERIFY_INTERVAL_MS = 1000;
 
 const normalizeBridgeUrl = (value: unknown): string =>
   (typeof value === 'string' && value.trim().length > 0
@@ -243,13 +245,18 @@ export class IphoneTool extends BaseTool {
     if (action === 'launch_dev_client') {
       const udid = await this.resolveUdid(bridgeUrl, args.udid);
       const initialUrl = prepareDevClientUrl(this.requiredString(args.initialUrl, 'initialUrl'));
-      return await this.request(bridgeUrl, 'POST', '/launch', {
+      const bundleId = this.requiredString(args.bundleId, 'bundleId');
+      const launch = await this.request(bridgeUrl, 'POST', '/launch', {
         udid,
-        bundleId: this.requiredString(args.bundleId, 'bundleId'),
+        bundleId,
         env: { AGLIT_EXPO_INITIAL_URL: initialUrl },
         payloadUrl: `aglit-ai://expo-development-client/?url=${encodeURIComponent(initialUrl)}`,
         arguments: ['--', '--initialUrl', initialUrl, 'initialUrl', initialUrl],
       });
+      if (launch.ok === false || launch.success === false || launch.error) {
+        return launch;
+      }
+      return await this.verifyDevClientLaunch(bridgeUrl, udid, bundleId, initialUrl, launch);
     }
 
     if (action === 'start_metro_proxy') {
@@ -370,6 +377,90 @@ export class IphoneTool extends BaseTool {
     }
 
     throw new Error(`Unsupported iPhone action: ${action}`);
+  }
+
+  private async verifyDevClientLaunch(
+    bridgeUrl: string,
+    udid: string,
+    bundleId: string,
+    initialUrl: string,
+    launch: BridgePayload
+  ): Promise<BridgePayload> {
+    const expectedHost = (() => {
+      try {
+        return new URL(initialUrl).host.toLowerCase();
+      } catch {
+        return '';
+      }
+    })();
+    let lastSource = '';
+    let launcherVisible = false;
+
+    for (let attempt = 1; attempt <= DEV_CLIENT_VERIFY_ATTEMPTS; attempt += 1) {
+      const sourceResult = await this.request(
+        bridgeUrl,
+        'POST',
+        '/mobile-action',
+        { action: 'source', udid, bundleId },
+        { timeoutMs: INTERACTIVE_REQUEST_TIMEOUT_MS }
+      );
+      lastSource = typeof sourceResult.source === 'string' ? sourceResult.source : '';
+      const normalizedSource = lastSource.toLowerCase();
+      const noServersFound = normalizedSource.includes('no development servers found');
+      launcherVisible =
+        noServersFound ||
+        normalizedSource.includes('enter url manually') ||
+        normalizedSource.includes('recently opened') ||
+        normalizedSource.includes('scan qr code');
+      const requestedUrlObserved =
+        normalizedSource.includes(initialUrl.toLowerCase()) ||
+        (expectedHost.length > 0 && normalizedSource.includes(expectedHost));
+      const visibleElementCount = (lastSource.match(/XCUIElementType/g) ?? []).length;
+      const appContentVisible = visibleElementCount > 1 && !launcherVisible;
+
+      if (noServersFound) {
+        return {
+          ...launch,
+          ok: false,
+          success: false,
+          launchVerified: false,
+          requestedUrl: initialUrl,
+          verificationAttempts: attempt,
+          error:
+            'iPhone dev client did not open the requested Metro URL; the launcher remained on "No development servers found".',
+        };
+      }
+
+      if (requestedUrlObserved || appContentVisible) {
+        return {
+          ...launch,
+          ok: true,
+          success: true,
+          launchVerified: true,
+          requestedUrl: initialUrl,
+          requestedUrlObserved,
+          appContentVisible,
+          verificationAttempts: attempt,
+        };
+      }
+
+      if (attempt < DEV_CLIENT_VERIFY_ATTEMPTS) {
+        await sleep(DEV_CLIENT_VERIFY_INTERVAL_MS);
+      }
+    }
+
+    return {
+      ...launch,
+      ok: false,
+      success: false,
+      launchVerified: false,
+      requestedUrl: initialUrl,
+      verificationAttempts: DEV_CLIENT_VERIFY_ATTEMPTS,
+      launcherVisible,
+      sourceAvailable: lastSource.length > 0,
+      error:
+        'iPhone dev client launch could not verify that the requested Metro URL opened on the physical device.',
+    };
   }
 
   private async resolveUdid(bridgeUrl: string, requestedUdid: unknown): Promise<string> {

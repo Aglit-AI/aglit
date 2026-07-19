@@ -21,7 +21,8 @@ import {
   formatAppStreamLabel,
 } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, DEFAULT_PATHS, ERROR_MESSAGES } from '../../desktop/constants';
-import type { DisplayInfo } from '../../desktop/types';
+import type { DisplayInfo, SemanticDesktopTarget } from '../../desktop/types';
+import { extractVisibleDesktopTargets } from '../utils/semantic-desktop-targets';
 type WindowScreenshotCapture = Awaited<ReturnType<BaseDesktopTool['captureWindowScreenshot']>>;
 type StreamTransportMode = 'frames' | 'webrtc';
 
@@ -63,6 +64,8 @@ interface AppViewWindow {
   bounds: { x: number; y: number; width: number; height: number };
   screenshotPath: string;
   screenshotUri: string;
+  /** Compact, visible accessibility controls with deterministic click/type centers. */
+  visibleTargets?: SemanticDesktopTarget[];
 }
 
 type WindowSizeClass = 'tiny' | 'small' | 'normal';
@@ -168,6 +171,12 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
     if (args.includeAppIcon !== undefined && typeof args.includeAppIcon !== 'boolean') {
       throw new Error('includeAppIcon must be a boolean');
+    }
+    if (
+      args.includeVisibleTargets !== undefined &&
+      typeof args.includeVisibleTargets !== 'boolean'
+    ) {
+      throw new Error('includeVisibleTargets must be a boolean');
     }
     if (
       args.streamTransport !== undefined &&
@@ -580,8 +589,8 @@ export class DesktopViewTool extends BaseDesktopTool {
         });
       }
 
-      // Fetch scripting info and memories (accessibility tree moved to separate tool - too slow)
-      const frontmostCapture = captures[0];
+      const includeVisibleTargets = args.includeVisibleTargets !== false && args.fast !== true;
+      const visibleTargetsByWindowId = new Map<number, SemanticDesktopTarget[]>();
       const [scriptingInfo, appMemories] = await Promise.all([
         includeScriptingInfo
           ? getFullAppScriptingInfo(appId).catch(err => {
@@ -596,6 +605,30 @@ export class DesktopViewTool extends BaseDesktopTool {
             })
           : Promise.resolve([] as EntityMemory[]),
       ]);
+
+      if (includeVisibleTargets) {
+        await Promise.all(
+          captures.map(async capture => {
+            const treeResult = await this.withTimeout(
+              () =>
+                this.desktopService.getAccessibilityTree({
+                  appId,
+                  windowId: capture.windowId,
+                  maxDepth: 4,
+                  includeAttributes: true,
+                }),
+              4500,
+              `getAccessibilityTree:${capture.windowId}`
+            );
+            if (treeResult?.success && treeResult.tree) {
+              visibleTargetsByWindowId.set(
+                capture.windowId,
+                extractVisibleDesktopTargets(treeResult.tree, capture.bounds)
+              );
+            }
+          })
+        );
+      }
 
       // Build structured result
       const result: AppViewResult = {
@@ -612,11 +645,11 @@ export class DesktopViewTool extends BaseDesktopTool {
             capture.screenshot.screenshotSessionAssetUri ??
             this.toSessionAssetUri(capture.screenshot.screenshotPath) ??
             capture.screenshot.screenshotPath,
+          visibleTargets: visibleTargetsByWindowId.get(capture.windowId),
         })),
         // Include all available windows so agent knows what other windows exist
         availableWindows: allWindowIds,
         failedWindows: failures,
-        // Note: accessibilityTree removed - use p1_desktop action=accessibility (slow: 3-10s)
         scriptingInfo: scriptingInfo || undefined,
         memories: appMemories.length > 0 ? appMemories : undefined,
       };

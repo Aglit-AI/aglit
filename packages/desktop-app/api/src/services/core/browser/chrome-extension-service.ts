@@ -609,26 +609,36 @@ export class ChromeExtensionService {
       throw new Error(reason);
     }
 
-    this.refreshAvailability();
-    this.clearNativeHostPortFile();
-    await this.ensureNativeHostInstalled('native-connection-closed');
-    let connectedPort = await this.discoverConnectedNativeHostPort();
-    const outboundType =
-      outboundMessage && typeof outboundMessage.type === 'string' ? outboundMessage.type : '';
-    const shouldBootstrapWindow = outboundType === 'openTab';
-    if (connectedPort === null && shouldBootstrapWindow) {
-      await this.bootstrapChromeWindowForExtension(
-        'native-connection-closed',
-        typeof outboundMessage?.url === 'string' ? outboundMessage.url : undefined
-      );
-      connectedPort = await this.discoverConnectedNativeHostPort();
-    }
-    if (connectedPort === null) {
-      await this.discoverNativeHostPort();
-    }
+    await this.recoverNativeHostPort('native-connection-closed', outboundMessage);
 
     await this.sleep(this.nativeMessageRetryBaseBackoffMs * (attempt + 1));
     return await this.sendNativeMessage(outboundMessage, timeoutMs, attempt + 1);
+  }
+
+  private async recoverNativeHostPort(reason: string, outboundMessage?: any): Promise<number | null> {
+    this.refreshAvailability();
+    this.clearNativeHostPortFile();
+    await this.ensureNativeHostInstalled(reason);
+
+    let connectedPort = await this.discoverConnectedNativeHostPort();
+    if (connectedPort !== null) {
+      return connectedPort;
+    }
+
+    await this.bootstrapChromeWindowForExtension(
+      reason,
+      typeof outboundMessage?.url === 'string' ? outboundMessage.url : undefined
+    );
+
+    for (let pollAttempt = 0; pollAttempt < 3; pollAttempt += 1) {
+      await this.sleep(this.nativeMessageRetryBaseBackoffMs * (pollAttempt + 1));
+      connectedPort = await this.discoverConnectedNativeHostPort();
+      if (connectedPort !== null) {
+        return connectedPort;
+      }
+    }
+
+    return await this.discoverNativeHostPort();
   }
 
   private async sleep(ms: number): Promise<void> {
@@ -1437,8 +1447,7 @@ export class ChromeExtensionService {
     const outboundMessage = this.ensureNativeMessageRequestIdentity(message);
     let port = await this.resolveNativeHostPort();
     if (port === null) {
-      await this.ensureNativeHostInstalled('native-host-port-unresolved');
-      port = await this.resolveNativeHostPort();
+      port = await this.recoverNativeHostPort('native-host-port-unresolved', outboundMessage);
       if (port === null) {
         this.logAvailabilityFailure('native-host-port-unresolved', this.getNativeHostDebugInfo());
         throw new Error(

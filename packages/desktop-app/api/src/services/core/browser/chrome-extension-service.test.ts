@@ -60,6 +60,36 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     jest.restoreAllMocks();
   });
 
+  it('reinstalls, bootstraps, and polls for a connected native host before failing', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    jest.spyOn(service, 'refreshAvailability').mockImplementation(() => undefined);
+    jest.spyOn(service, 'clearNativeHostPortFile').mockImplementation(() => undefined);
+    const installSpy = jest
+      .spyOn(service, 'ensureNativeHostInstalled')
+      .mockResolvedValue(undefined);
+    const connectedSpy = jest
+      .spyOn(service, 'discoverConnectedNativeHostPort')
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(49305);
+    const bootstrapSpy = jest
+      .spyOn(service, 'bootstrapChromeWindowForExtension')
+      .mockResolvedValue(true);
+    jest.spyOn(service, 'sleep').mockResolvedValue(undefined);
+    const fallbackDiscoverySpy = jest
+      .spyOn(service, 'discoverNativeHostPort')
+      .mockResolvedValue(null);
+
+    const recoveredPort = await service.recoverNativeHostPort('unit-test', {
+      type: 'listTabs',
+    });
+
+    expect(recoveredPort).toBe(49305);
+    expect(installSpy).toHaveBeenCalledWith('unit-test');
+    expect(bootstrapSpy).toHaveBeenCalledWith('unit-test', undefined);
+    expect(connectedSpy).toHaveBeenCalledTimes(2);
+    expect(fallbackDiscoverySpy).not.toHaveBeenCalled();
+  });
+
   it('discovers a trusted cross-install native host in legacy range when preferred range is empty', async () => {
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const expectedUserDataPath = path.join(tempRoot, 'Aglit AI');

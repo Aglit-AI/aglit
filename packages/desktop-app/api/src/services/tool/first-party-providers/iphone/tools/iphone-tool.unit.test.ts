@@ -360,6 +360,13 @@ describe('IphoneTool device access', () => {
       if (rawUrl.endsWith('/launch')) {
         return textResponse({ ok: true, requestBody: init?.body });
       }
+      if (rawUrl.endsWith('/mobile-action')) {
+        return textResponse({
+          ok: true,
+          source:
+            '<XCUIElementTypeApplication><XCUIElementTypeStaticText value="abc.exp.direct" /></XCUIElementTypeApplication>',
+        });
+      }
       return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
     }) as typeof fetch;
 
@@ -379,6 +386,48 @@ describe('IphoneTool device access', () => {
     expect(body.env.AGLIT_EXPO_INITIAL_URL).toContain('disableOnboarding=1');
     expect(body.env.AGLIT_EXPO_INITIAL_URL).toContain('lazy=false');
     expect(body.payloadUrl).toContain('expo-development-client');
+    expect((result._meta as any)?.result).toMatchObject({
+      launchVerified: true,
+      requestedUrlObserved: true,
+      verificationAttempts: 1,
+    });
+  });
+
+  it('fails launch_dev_client when the physical phone remains on no development servers found', async () => {
+    global.fetch = jest.fn(async (url: string | URL | Request) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({
+          ok: true,
+          devices: [{ udid: 'connected-udid', name: 'Aglit iPhone' }],
+        });
+      }
+      if (rawUrl.endsWith('/launch')) {
+        return textResponse({ ok: true, launched: true });
+      }
+      if (rawUrl.endsWith('/mobile-action')) {
+        return textResponse({
+          ok: true,
+          source:
+            '<XCUIElementTypeApplication><XCUIElementTypeStaticText value="No development servers found" /></XCUIElementTypeApplication>',
+        });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({
+      action: 'launch_dev_client',
+      udid: 'connected-udid',
+      bundleId: 'ai.aglit.mobile',
+      initialUrl: 'http://192.168.64.1:8081/',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toContain('No development servers found');
+    expect((result._meta as any)?.result).toMatchObject({
+      launchVerified: false,
+      verificationAttempts: 1,
+    });
   });
 
   it('sets a native text field value through p1_iphone', async () => {

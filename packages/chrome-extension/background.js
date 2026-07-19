@@ -827,6 +827,7 @@ async function executeScriptWithFallback(tabId, code) {
     return (
       normalized.includes('unsafe-eval') ||
       normalized.includes('cannot access contents of the page') ||
+      normalized.includes('cannot access a chrome-extension:// url') ||
       normalized.includes('extension manifest must request permission') ||
       normalized.includes('trustedscript') ||
       normalized.includes('trusted type')
