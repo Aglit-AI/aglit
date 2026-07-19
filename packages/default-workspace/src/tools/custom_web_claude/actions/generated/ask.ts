@@ -1,4 +1,5 @@
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
+import { resolveSuppliedText } from '../../../web-sdk/supplied-text';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'claude';
@@ -79,7 +80,7 @@ const ensureTab = async (target: Target, url: string, reasonPrefix: string): Pro
 };
 
 const parsePrompt = (input: Record<string, unknown>): string =>
-  toNonEmptyString(input.prompt) || toNonEmptyString(input.message) || '';
+  resolveSuppliedText(input, 'prompt', 'message');
 
 const composerVisible = async (target: Target, reasonPrefix: string): Promise<boolean> => {
   const payload = await browserCall(

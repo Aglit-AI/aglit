@@ -218,7 +218,8 @@ describe('NavigateTool electron automation runtime', () => {
     expect(browserService.navigateToUrl).toHaveBeenCalledTimes(1);
     expect(browserService.navigateToUrl.mock.calls[0]?.[3]).toMatchObject({
       openInNewTab: true,
-      openInBackground: false,
+      openInBackground: true,
+      startInFocus: false,
     });
     expect(browserService.navigateToUrl.mock.calls[0]?.[3]?.tabId).toBeUndefined();
   });
@@ -250,6 +251,7 @@ describe('NavigateTool electron automation runtime', () => {
     expect(browserService.navigateToUrl.mock.calls[0]?.[3]).toMatchObject({
       openInNewTab: true,
       openInBackground: true,
+      startInFocus: false,
     });
   });
 

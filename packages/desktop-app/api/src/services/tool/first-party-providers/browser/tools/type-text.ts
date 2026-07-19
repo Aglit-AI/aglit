@@ -4,7 +4,6 @@ import { inject, singleton } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
-import { INPUT_ELEMENT_SELECTORS } from '../constants';
 
 const MAX_SELECTOR_LENGTH = 1000;
 const DEFAULT_MATCH_INDEX = 0;
@@ -244,68 +243,6 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
     };
   }
 
-  private isLikelyGlobalOrNonQueryInput(resolution: SelectorFocusResolution): boolean {
-    return (resolution.inputType || '').toLowerCase() === 'search';
-  }
-
-  private async focusAutoEditableTarget(options: {
-    windowId: string;
-    tabId?: number;
-    selector: string;
-    visibleOnly: boolean;
-  }): Promise<{ ok: true; resolution: SelectorFocusResolution } | { ok: false; error: string }> {
-    const visitedGlobalControls: SelectorFocusResolution[] = [];
-    const maxCandidatesToTry = 8;
-
-    for (let matchIndex = 0; matchIndex < maxCandidatesToTry; matchIndex += 1) {
-      const focusResult = await this.focusEditableFromSelector({
-        windowId: options.windowId,
-        tabId: options.tabId,
-        selector: options.selector,
-        matchIndex,
-        visibleOnly: options.visibleOnly,
-      });
-
-      if (!focusResult.ok) {
-        if (matchIndex === 0) return focusResult;
-        break;
-      }
-
-      if (!this.isLikelyGlobalOrNonQueryInput(focusResult.resolution)) {
-        return focusResult;
-      }
-
-      visitedGlobalControls.push(focusResult.resolution);
-      const totalCandidates = Math.max(
-        focusResult.resolution.candidateCount,
-        focusResult.resolution.totalMatched
-      );
-      if (totalCandidates > 0 && matchIndex + 1 >= totalCandidates) break;
-    }
-
-    if (visitedGlobalControls.length > 0) {
-      const first = visitedGlobalControls[0];
-      return {
-        ok: false,
-        error:
-          `Auto-focus found only global/search/date inputs (first candidate: ` +
-          `${first.tagName || 'element'} ${first.className ? `class="${first.className}"` : ''}). ` +
-          `Provide selector to target the intended editor input.`,
-      };
-    }
-
-    return { ok: false, error: 'No editable element found for selector' };
-  }
-
-  private isMissingActiveEditableError(message: string | undefined): boolean {
-    if (!message) return false;
-    const normalized = message.toLowerCase();
-    return (
-      normalized.includes('no active element') ||
-      normalized.includes('active element is not editable')
-    );
-  }
-
   validateArgs(args: any): void {
     if (typeof args?.text !== 'string') {
       throw new Error('text is required and must be a string');
@@ -415,98 +352,6 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      let recoveredByAutoFocus = false;
-      let recoveredBySelectorRefocus = false;
-
-      if (this.isMissingActiveEditableError(message)) {
-        if (selector) {
-          const selectorRefocus = await this.focusEditableFromSelector({
-            windowId: resolvedWindowId,
-            tabId: resolvedTabId,
-            selector,
-            matchIndex,
-            visibleOnly,
-          });
-          if (selectorRefocus.ok) {
-            focusedBySelector = selectorRefocus.resolution;
-            try {
-              typeResult = await this.browserService.typeWithSpecialKeys(sessionId, text, {
-                pressEnter,
-                clearBehavior,
-                tabId: resolvedTabId,
-                abortSignal: context?.abortSignal,
-              });
-              recoveredBySelectorRefocus = typeResult?.success !== false;
-            } catch {
-              recoveredBySelectorRefocus = false;
-            }
-          }
-        }
-
-        if (!recoveredBySelectorRefocus) {
-          const autoFocusSelector = INPUT_ELEMENT_SELECTORS.join(', ');
-          const finalFocusResult = await this.focusAutoEditableTarget({
-            windowId: resolvedWindowId,
-            tabId: resolvedTabId,
-            selector: autoFocusSelector,
-            visibleOnly: true,
-          });
-
-          if (finalFocusResult.ok) {
-            focusedBySelector = finalFocusResult.resolution;
-            try {
-              typeResult = await this.browserService.typeWithSpecialKeys(sessionId, text, {
-                pressEnter,
-                clearBehavior,
-                tabId: resolvedTabId,
-                abortSignal: context?.abortSignal,
-              });
-              recoveredByAutoFocus = typeResult?.success !== false;
-            } catch {
-              recoveredByAutoFocus = false;
-            }
-          }
-        }
-      }
-
-      if (recoveredBySelectorRefocus || recoveredByAutoFocus) {
-        const typingMethod =
-          typeof typeResult?.typingMethod === 'string' && typeResult.typingMethod.trim().length > 0
-            ? typeResult.typingMethod.trim()
-            : 'unknown';
-        const recoveryLabel = recoveredBySelectorRefocus
-          ? 'selector refocus retry'
-          : 'auto-focused target';
-        const result: CallToolResult = {
-          content: [
-            {
-              type: 'text',
-              text: `⌨️ Typed ${text.length} character${text.length === 1 ? '' : 's'} (${typingMethod}, ${recoveryLabel})`,
-            },
-          ],
-          isError: false,
-          _meta: {
-            action: 'type_text',
-            agentId,
-            ...(resolveResultTabId(typeResult) === undefined ? { windowId: resolvedWindowId } : {}),
-            tabId: resolveResultTabId(typeResult),
-            textLength: text.length,
-            typingMethod,
-            ...(recoveredByAutoFocus ? { recoveredByAutoFocus: true } : {}),
-            ...(recoveredBySelectorRefocus ? { recoveredBySelectorRefocus: true } : {}),
-            ...(focusedBySelector
-              ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector }
-              : {}),
-          },
-        };
-        const session = this.browserService.getSession(sessionId);
-        return {
-          result,
-          sessionId,
-          captureUrl: session?.page?.url() ?? undefined,
-        };
-      }
-
       const result: CallToolResult = {
         content: [
           {

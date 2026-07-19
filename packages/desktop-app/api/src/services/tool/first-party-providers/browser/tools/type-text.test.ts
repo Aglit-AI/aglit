@@ -47,47 +47,7 @@ describe('BrowserTypeTextTool', () => {
     };
   };
 
-  it('focuses selector target before typing when selector is provided', async () => {
-    const { tool, browserService } = buildTool();
-    browserService.executeJavaScript.mockResolvedValue({
-      success: true,
-      returnValue: {
-        ok: true,
-        selector: 'textarea[placeholder*="Search"]',
-        matchIndex: 0,
-        visibleOnly: true,
-        totalMatched: 2,
-        candidateCount: 1,
-        tagName: 'textarea',
-      },
-    });
-
-    const runResult = await (tool as any).executeWithBrowser(
-      {
-        text: 'hello world',
-        selector: 'textarea[placeholder*="Search"]',
-        tabId: 644920543,
-        windowId: '644920543',
-        agentId: 'agent-1',
-      },
-      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
-    );
-
-    expect(runResult.result.isError).toBe(false);
-    expect(browserService.executeJavaScript).toHaveBeenCalledWith(
-      '644920543',
-      expect.stringContaining('No editable element found for selector'),
-      { tabId: 644920543 }
-    );
-    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(1);
-    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledWith('session-1', 'hello world', {
-      clearBehavior: 'none',
-      pressEnter: false,
-      tabId: 644920543,
-    });
-  });
-
-  it('accepts submit/clear aliases used by browser callers', async () => {
+  it('focuses an explicit selector and preserves supplied text exactly', async () => {
     const { tool, browserService } = buildTool();
     browserService.executeJavaScript.mockResolvedValue({
       success: true,
@@ -101,10 +61,51 @@ describe('BrowserTypeTextTool', () => {
         tagName: 'textarea',
       },
     });
+    const exactText =
+      '  Keep terminal periods. Questions? Exclamations! Colons: semicolons; commas, and quotes.  ';
 
     const runResult = await (tool as any).executeWithBrowser(
       {
-        text: 'hello world',
+        text: exactText,
+        selector: '#composer',
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(1);
+    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(1);
+    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledWith('session-1', exactText, {
+      clearBehavior: 'none',
+      pressEnter: false,
+      tabId: 644920543,
+      abortSignal: undefined,
+    });
+    expect(runResult.result._meta.textLength).toBe(exactText.length);
+  });
+
+  it('accepts submit and clear aliases without mutating text', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: true,
+        selector: '#composer',
+        matchIndex: 0,
+        visibleOnly: true,
+        totalMatched: 1,
+        candidateCount: 1,
+        tagName: 'textarea',
+      },
+    });
+    const exactText = 'Finish this sentence.';
+
+    await (tool as any).executeWithBrowser(
+      {
+        text: exactText,
         selector: '#composer',
         submit: true,
         clear: true,
@@ -115,117 +116,59 @@ describe('BrowserTypeTextTool', () => {
       { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
     );
 
-    expect(runResult.result.isError).toBe(false);
-    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledWith('session-1', 'hello world', {
+    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledWith('session-1', exactText, {
       clearBehavior: 'selectAllDelete',
       pressEnter: true,
       tabId: 644920543,
+      abortSignal: undefined,
     });
   });
 
-  it('auto-focuses first visible editable and retries when no active element is editable', async () => {
+  it('does not auto-focus or retry when no active editable exists', async () => {
     const { tool, browserService } = buildTool();
-    browserService.typeWithSpecialKeys
-      .mockRejectedValueOnce(new Error('No active element'))
-      .mockResolvedValueOnce({ success: true, typingMethod: 'synthetic-fallback' });
+    browserService.typeWithSpecialKeys.mockRejectedValue(
+      new Error('No active element is editable (active=body)')
+    );
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        text: 'Do not steal focus.',
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(true);
+    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(1);
+    expect(browserService.executeJavaScript).not.toHaveBeenCalled();
+    expect(runResult.result._meta).not.toHaveProperty('recoveredByAutoFocus');
+    expect(runResult.result._meta).not.toHaveProperty('recoveredBySelectorRefocus');
+  });
+
+  it('does not refocus and retry after selector-target typing loses focus', async () => {
+    const { tool, browserService } = buildTool();
     browserService.executeJavaScript.mockResolvedValue({
       success: true,
       returnValue: {
         ok: true,
-        selector: 'input[type="text"], textarea',
+        selector: '#composer',
         matchIndex: 0,
         visibleOnly: true,
-        totalMatched: 3,
-        candidateCount: 2,
-        tagName: 'input',
+        totalMatched: 1,
+        candidateCount: 1,
+        tagName: 'textarea',
       },
     });
+    browserService.typeWithSpecialKeys.mockRejectedValue(
+      new Error('No active element is editable (active=body)')
+    );
 
     const runResult = await (tool as any).executeWithBrowser(
       {
-        text: 'recovered',
-        tabId: 644920543,
-        windowId: '644920543',
-        agentId: 'agent-1',
-      },
-      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
-    );
-
-    expect(runResult.result.isError).toBe(false);
-    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(2);
-    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
-      'auto-focused target'
-    );
-  });
-
-  it('re-focuses selector target and retries when selector typing loses active editable focus', async () => {
-    const { tool, browserService } = buildTool();
-    browserService.typeWithSpecialKeys
-      .mockRejectedValueOnce(new Error('No active element is editable (active=button)'))
-      .mockResolvedValueOnce({ success: true, typingMethod: 'cdp-dispatch' });
-    browserService.executeJavaScript
-      .mockResolvedValueOnce({
-        success: true,
-        returnValue: {
-          ok: true,
-          selector: '#prompt-textarea',
-          matchIndex: 0,
-          visibleOnly: true,
-          totalMatched: 1,
-          candidateCount: 1,
-          tagName: 'div',
-          inputType: '',
-        },
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        returnValue: {
-          ok: true,
-          selector: '#prompt-textarea',
-          matchIndex: 0,
-          visibleOnly: true,
-          totalMatched: 1,
-          candidateCount: 1,
-          tagName: 'div',
-          inputType: '',
-        },
-      });
-
-    const runResult = await (tool as any).executeWithBrowser(
-      {
-        text: 'retry selector',
-        selector: '#prompt-textarea',
-        tabId: 644920543,
-        windowId: '644920543',
-        agentId: 'agent-1',
-      },
-      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
-    );
-
-    expect(runResult.result.isError).toBe(false);
-    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(2);
-    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(2);
-    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
-      'selector refocus retry'
-    );
-  });
-
-  it('fails fast when no editable is focusable during auto-focus recovery', async () => {
-    const { tool, browserService } = buildTool();
-    browserService.typeWithSpecialKeys.mockRejectedValueOnce(new Error('No active element'));
-    browserService.executeJavaScript.mockResolvedValueOnce({
-      success: true,
-      returnValue: {
-        ok: false,
-        error: 'No editable element found for selector',
-        totalMatched: 0,
-        candidateCount: 0,
-      },
-    });
-
-    const runResult = await (tool as any).executeWithBrowser(
-      {
-        text: 'recovered via reveal',
+        text: 'One attempt only.',
+        selector: '#composer',
         tabId: 644920543,
         windowId: '644920543',
         agentId: 'agent-1',
@@ -236,65 +179,5 @@ describe('BrowserTypeTextTool', () => {
     expect(runResult.result.isError).toBe(true);
     expect(browserService.executeJavaScript).toHaveBeenCalledTimes(1);
     expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(1);
-    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
-      'No active element'
-    );
-  });
-
-  it('skips search-input auto-focus candidates and retries with a better editable target', async () => {
-    const { tool, browserService } = buildTool();
-    browserService.typeWithSpecialKeys
-      .mockRejectedValueOnce(new Error('No active element'))
-      .mockResolvedValueOnce({ success: true, typingMethod: 'synthetic-fallback' });
-    browserService.executeJavaScript
-      .mockResolvedValueOnce({
-        success: true,
-        returnValue: {
-          ok: true,
-          selector: 'input[type="text"], textarea',
-          matchIndex: 0,
-          visibleOnly: true,
-          totalMatched: 2,
-          candidateCount: 2,
-          tagName: 'input',
-          className: 'global-toolbar-search',
-          inputType: 'search',
-          ariaLabel: 'Search',
-          placeholder: 'Search',
-        },
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        returnValue: {
-          ok: true,
-          selector: 'input[type="text"], textarea',
-          matchIndex: 1,
-          visibleOnly: true,
-          totalMatched: 2,
-          candidateCount: 2,
-          tagName: 'input',
-          className: 'query-editor-input',
-          inputType: 'text',
-          ariaLabel: 'Metric query',
-          placeholder: 'Enter metric',
-        },
-      });
-
-    const runResult = await (tool as any).executeWithBrowser(
-      {
-        text: 'aglit.provider.error',
-        tabId: 644920543,
-        windowId: '644920543',
-        agentId: 'agent-1',
-      },
-      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
-    );
-
-    expect(runResult.result.isError).toBe(false);
-    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(2);
-    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(2);
-    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
-      'auto-focused target'
-    );
   });
 });

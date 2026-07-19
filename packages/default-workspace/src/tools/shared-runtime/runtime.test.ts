@@ -75,6 +75,63 @@ describe('web tool runtime wrapper', () => {
     );
   });
 
+  it('backgrounds custom-web navigation unless focus is explicitly requested', async () => {
+    const fetchMock = jest.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as any;
+      expect(body.params.arguments).toMatchObject({
+        action: 'navigate',
+        url: 'https://example.com/',
+        openInBackground: true,
+        background: true,
+        active: false,
+      });
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ success: true, tabId: 77 }),
+      };
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+
+    await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'navigate', url: 'https://example.com/' },
+      reason: 'Test background navigation defaults',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves exact type_text input while keeping the target tab backgrounded', async () => {
+    const exactText = '  Period. Question? Exclamation! Colon: semicolon; comma,  ';
+    const fetchMock = jest.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as any;
+      expect(body.params.arguments).toMatchObject({
+        action: 'type_text',
+        tabId: 77,
+        text: exactText,
+        background: true,
+        active: false,
+      });
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ success: true, tabId: 77 }),
+      };
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+
+    await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'type_text', tabId: 77, text: exactText },
+      reason: 'Test exact background typing',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('drops explicit windowId without fabricating tabId', () => {
     const result = finalizeWebToolOutput({
       success: true,

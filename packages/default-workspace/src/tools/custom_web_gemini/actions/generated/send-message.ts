@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
+import { resolveSuppliedText } from '../../../web-sdk/supplied-text';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'gemini';
@@ -316,7 +317,7 @@ const readGeminiPageState = async (
 };
 
 const parsePrompt = (input: Record<string, unknown>): string =>
-  toNonEmptyString(input.prompt) || toNonEmptyString(input.message) || '';
+  resolveSuppliedText(input, 'prompt', 'message');
 
 const promptLikelyRequestsMedia = (prompt: string, hasInputFiles: boolean): boolean => {
   const normalized = prompt.toLowerCase();

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
+import { resolveSuppliedText } from '../../../web-sdk/supplied-text';
 import { resolveChatgptDownloadCandidates } from '../../download-url';
 import { assistantTextLooksInProgress } from '../../status-heuristics';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
@@ -211,7 +212,7 @@ const recoverChatGptTarget = async (target: Target, reasonPrefix: string): Promi
 };
 
 const parsePrompt = (input: Record<string, unknown>): string =>
-  toNonEmptyString(input.prompt) || toNonEmptyString(input.message) || '';
+  resolveSuppliedText(input, 'prompt', 'message');
 
 const assistantTextShowsAuthBlock = (value: string): boolean =>
   CHATGPT_LOGGED_OUT_PATTERNS.some(pattern => pattern.test(value));

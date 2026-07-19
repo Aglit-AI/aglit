@@ -179,7 +179,13 @@ const buildDefaultSlackManifest = (appName: string): Record<string, unknown> => 
   settings: {
     socket_mode_enabled: true,
     event_subscriptions: {
-      bot_events: ['app_mention', 'message.channels', 'message.groups', 'message.im', 'message.mpim'],
+      bot_events: [
+        'app_mention',
+        'message.channels',
+        'message.groups',
+        'message.im',
+        'message.mpim',
+      ],
     },
   },
 });
@@ -198,7 +204,8 @@ const createSlackAppViaManifestApi = async (input: {
   diagnostics?: Record<string, unknown>;
 }> => {
   const manifest = input.manifestOverride ?? buildDefaultSlackManifest(input.appName);
-  const attempts: Array<{ mode: 'json' | 'form'; status: number; ok: boolean; error?: string }> = [];
+  const attempts: Array<{ mode: 'json' | 'form'; status: number; ok: boolean; error?: string }> =
+    [];
 
   const runAttempt = async (mode: 'json' | 'form') => {
     const headers: Record<string, string> = {
@@ -281,8 +288,12 @@ const createSlackAppViaManifestApi = async (input: {
   }
 
   const payloadError =
-    (second && second.payload && toNonEmptyString((second.payload as Record<string, unknown>).error)) ||
-    (first && first.payload && toNonEmptyString((first.payload as Record<string, unknown>).error)) ||
+    (second &&
+      second.payload &&
+      toNonEmptyString((second.payload as Record<string, unknown>).error)) ||
+    (first &&
+      first.payload &&
+      toNonEmptyString((first.payload as Record<string, unknown>).error)) ||
     undefined;
   const lastStatus = attempts.length > 0 ? attempts[attempts.length - 1]?.status : 0;
 
@@ -925,7 +936,9 @@ const resolveSlackAppFromOpenTabs = async (
   const payload = parsePayload(response);
   const tabsCandidates = [
     payload && typeof payload === 'object' ? (payload as Record<string, unknown>).tabs : undefined,
-    response && typeof response === 'object' ? (response as Record<string, unknown>).tabs : undefined,
+    response && typeof response === 'object'
+      ? (response as Record<string, unknown>).tabs
+      : undefined,
     payload && typeof payload === 'object' && (payload as any)._meta
       ? ((payload as any)._meta as Record<string, unknown>).tabs
       : undefined,
@@ -934,8 +947,9 @@ const resolveSlackAppFromOpenTabs = async (
       : undefined,
   ];
 
-  const tabs =
-    tabsCandidates.find(entry => Array.isArray(entry)) as Array<Record<string, unknown>> | undefined;
+  const tabs = tabsCandidates.find(entry => Array.isArray(entry)) as
+    | Array<Record<string, unknown>>
+    | undefined;
   if (!tabs || tabs.length === 0) {
     return {
       diagnostics: { tabFallbackCandidates: 0 },
@@ -984,17 +998,20 @@ const resolveSlackAppFromOpenTabs = async (
       browserListResponse && typeof browserListResponse === 'object'
         ? (browserListResponse as Record<string, unknown>).browsers
         : undefined,
-      browserListPayload && typeof browserListPayload === 'object' && (browserListPayload as any)._meta
+      browserListPayload &&
+      typeof browserListPayload === 'object' &&
+      (browserListPayload as any)._meta
         ? ((browserListPayload as any)._meta as Record<string, unknown>).browsers
         : undefined,
-      browserListResponse && typeof browserListResponse === 'object' && (browserListResponse as any)._meta
+      browserListResponse &&
+      typeof browserListResponse === 'object' &&
+      (browserListResponse as any)._meta
         ? ((browserListResponse as any)._meta as Record<string, unknown>).browsers
         : undefined,
     ];
-    const browserSessions =
-      browserCandidates.find(entry => Array.isArray(entry)) as
-        | Array<Record<string, unknown>>
-        | undefined;
+    const browserSessions = browserCandidates.find(entry => Array.isArray(entry)) as
+      | Array<Record<string, unknown>>
+      | undefined;
     const sessionMatches = (browserSessions || [])
       .map(entry => {
         const url = normalizeSlackUrl(entry.url ?? entry.currentUrl);
@@ -1134,9 +1151,9 @@ const resolveSlackAppRoot = async (
       {
         ...toTargetArgs({ tabId: resolvedTabId }),
         ...(resolvedTabId === undefined ? { openInNewTab: true } : {}),
-        openInBackground: false,
-        background: false,
-        active: true,
+        openInBackground: true,
+        background: true,
+        active: false,
         url: requestedAppUrl,
       },
       `${reasonPrefix}: open provided Slack app URL`,
@@ -1159,9 +1176,9 @@ const resolveSlackAppRoot = async (
     {
       ...toTargetArgs({ tabId: resolvedTabId }),
       ...(resolvedTabId === undefined ? { openInNewTab: true } : {}),
-      openInBackground: false,
-      background: false,
-      active: true,
+      openInBackground: true,
+      background: true,
+      active: false,
       url: 'https://api.slack.com/apps',
     },
     `${reasonPrefix}: open Slack app directory`,
@@ -1271,8 +1288,12 @@ const resolveSlackAppRoot = async (
       ? (appPickPayload as Record<string, unknown>)
       : null;
   const selectedUrl = payloadRecord ? normalizeSlackUrl(payloadRecord.selectedUrl) : undefined;
-  const selectedAppId = payloadRecord ? normalizeSlackAppId(payloadRecord.selectedAppId) : undefined;
-  const currentPathAppId = payloadRecord ? normalizeSlackAppId(payloadRecord.currentPathAppId) : undefined;
+  const selectedAppId = payloadRecord
+    ? normalizeSlackAppId(payloadRecord.selectedAppId)
+    : undefined;
+  const currentPathAppId = payloadRecord
+    ? normalizeSlackAppId(payloadRecord.currentPathAppId)
+    : undefined;
   const bodyAppIdHints = payloadRecord?.bodyAppIdHints;
   const htmlPathHints = payloadRecord?.htmlPathHints;
   const htmlQueryHints = payloadRecord?.htmlQueryHints;
@@ -1492,7 +1513,11 @@ const runSetupSocketModeTriggerAction = async (
     `Aglit Socket Mode ${new Date().toISOString().slice(0, 10)}`;
   const manifestOverrideRaw = context.input.slackAppManifest;
   const manifestOverride = (() => {
-    if (manifestOverrideRaw && typeof manifestOverrideRaw === 'object' && !Array.isArray(manifestOverrideRaw)) {
+    if (
+      manifestOverrideRaw &&
+      typeof manifestOverrideRaw === 'object' &&
+      !Array.isArray(manifestOverrideRaw)
+    ) {
       return manifestOverrideRaw as Record<string, unknown>;
     }
     const manifestText = toNonEmptyString(manifestOverrideRaw);
@@ -1543,9 +1568,9 @@ const runSetupSocketModeTriggerAction = async (
           {
             ...toTargetArgs(resolvedTarget),
             ...(resolvedTarget.tabId === undefined ? { openInNewTab: true } : {}),
-            openInBackground: false,
-            background: false,
-            active: true,
+            openInBackground: true,
+            background: true,
+            active: false,
             url: created.appUrl,
           },
           `${reasonPrefix}: open created Slack app`,
@@ -1576,13 +1601,12 @@ const runSetupSocketModeTriggerAction = async (
           : 'slack_app_not_found',
       ...(toNonEmptyString(diagnostics?.url) ? { url: String(diagnostics?.url) } : {}),
       ...(toNonEmptyString(diagnostics?.title) ? { title: String(diagnostics?.title) } : {}),
-      error:
-        creationFailed
-          ? `Slack app creation failed. ${toNonEmptyString(appCreation?.error) || 'Provide a valid slackConfigToken (xoxe...) and retry.'}`
-          : loginRequired
+      error: creationFailed
+        ? `Slack app creation failed. ${toNonEmptyString(appCreation?.error) || 'Provide a valid slackConfigToken (xoxe...) and retry.'}`
+        : loginRequired
           ? 'Slack authentication appears to be required before app lookup. Sign in to api.slack.com, then retry setup.'
           : 'Could not resolve a Slack app configuration page. Provide slackAppId/slackAppUrl or ensure api.slack.com/apps is accessible.',
-      ...((Object.keys(diagnostics).length > 0 || appCreation)
+      ...(Object.keys(diagnostics).length > 0 || appCreation
         ? {
             data: {
               appDiscovery: {
@@ -1624,9 +1648,9 @@ const runSetupSocketModeTriggerAction = async (
       {
         ...toTargetArgs(resolvedTarget),
         ...(resolvedTarget.tabId === undefined ? { openInNewTab: true } : {}),
-        openInBackground: false,
-        background: false,
-        active: true,
+        openInBackground: true,
+        background: true,
+        active: false,
         url: pageUrl,
       },
       `${reasonPrefix}: open token page`,
@@ -1705,7 +1729,11 @@ const runApplicationCreateAction = async (
     `Aglit Socket Mode ${new Date().toISOString().slice(0, 10)}`;
   const manifestOverrideRaw = context.input.slackAppManifest;
   const manifestOverride = (() => {
-    if (manifestOverrideRaw && typeof manifestOverrideRaw === 'object' && !Array.isArray(manifestOverrideRaw)) {
+    if (
+      manifestOverrideRaw &&
+      typeof manifestOverrideRaw === 'object' &&
+      !Array.isArray(manifestOverrideRaw)
+    ) {
       return manifestOverrideRaw as Record<string, unknown>;
     }
     const manifestText = toNonEmptyString(manifestOverrideRaw);
@@ -1766,9 +1794,9 @@ const runApplicationCreateAction = async (
       {
         ...toTargetArgs(target),
         ...(target.tabId === undefined ? { openInNewTab: true } : {}),
-        openInBackground: false,
-        background: false,
-        active: true,
+        openInBackground: true,
+        background: true,
+        active: false,
         url: activeUrl,
       },
       `${reasonPrefix}: open created Slack app`,
@@ -1776,7 +1804,7 @@ const runApplicationCreateAction = async (
     ).catch(() => ({}));
     resolvedTabId = toTabId(navResult?.tabId) ?? resolvedTabId;
     const pageInfo = await readPageInfo({ tabId: resolvedTabId }, reasonPrefix).catch(
-      () => ({} as Record<string, unknown>)
+      () => ({}) as Record<string, unknown>
     );
     activeUrl = toNonEmptyString(pageInfo?.url) || activeUrl;
     activeTitle = toNonEmptyString(pageInfo?.title) || activeTitle;
@@ -1866,9 +1894,9 @@ const runSocketModeDiscoverFieldsAction = async (
           {
             ...toTargetArgs(resolvedTarget),
             ...(resolvedTarget.tabId === undefined ? { openInNewTab: true } : {}),
-            openInBackground: false,
-            background: false,
-            active: true,
+            openInBackground: true,
+            background: true,
+            active: false,
             url: created.appUrl,
           },
           `${reasonPrefix}: open created Slack app`,
@@ -1899,13 +1927,12 @@ const runSocketModeDiscoverFieldsAction = async (
           : 'slack_app_not_found',
       ...(toNonEmptyString(diagnostics?.url) ? { url: String(diagnostics?.url) } : {}),
       ...(toNonEmptyString(diagnostics?.title) ? { title: String(diagnostics?.title) } : {}),
-      error:
-        creationFailed
-          ? `Slack app creation failed. ${toNonEmptyString(appCreation?.error) || 'Provide a valid slackConfigToken (xoxe...) and retry.'}`
-          : loginRequired
+      error: creationFailed
+        ? `Slack app creation failed. ${toNonEmptyString(appCreation?.error) || 'Provide a valid slackConfigToken (xoxe...) and retry.'}`
+        : loginRequired
           ? 'Slack authentication appears to be required before app lookup. Sign in to api.slack.com, then retry setup.'
           : 'Could not resolve a Slack app configuration page. Provide slackAppId/slackAppUrl or ensure api.slack.com/apps is accessible.',
-      ...((Object.keys(diagnostics).length > 0 || appCreation)
+      ...(Object.keys(diagnostics).length > 0 || appCreation
         ? {
             data: {
               appDiscovery: {
@@ -1947,9 +1974,9 @@ const runSocketModeDiscoverFieldsAction = async (
       {
         ...toTargetArgs(resolvedTarget),
         ...(resolvedTarget.tabId === undefined ? { openInNewTab: true } : {}),
-        openInBackground: false,
-        background: false,
-        active: true,
+        openInBackground: true,
+        background: true,
+        active: false,
         url: pageUrl,
       },
       `${reasonPrefix}: open token page`,

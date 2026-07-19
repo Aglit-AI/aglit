@@ -265,7 +265,7 @@ export class NavigateTool extends BaseBrowserTool {
       ? true
       : explicitForegroundPreference
         ? false
-        : false;
+        : true;
     const runtime = resolveNavigateRuntime(args, windowId);
     const runtimeExplicitlyRequested = hasNonEmptyString(args.runtime);
     const browserProfileId =
@@ -348,6 +348,7 @@ export class NavigateTool extends BaseBrowserTool {
       tabId,
       openInNewTab: shouldDefaultToOpenInNewTab,
       openInBackground,
+      startInFocus: !openInBackground,
       suppressControlIndicator:
         context?.suppressControlIndicator === true || context?.isRemoteSession === true,
     };

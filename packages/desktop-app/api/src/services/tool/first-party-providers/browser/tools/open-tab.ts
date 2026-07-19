@@ -24,7 +24,7 @@ const normalizeTabUrlForReuse = (value: unknown): string | null => {
   }
 };
 
-/** 
+/**
  * Open Tab tool - creates a new tab in a browser session
  */
 @singleton()
@@ -84,13 +84,13 @@ export class OpenTabTool extends BaseBrowserTool {
         ? true
         : explicitForegroundPreference
           ? false
-          : false;
+          : true;
       const requestedUrl = normalizeTabUrlForReuse(args.url);
       const existingTabs = await this.browserService.getAllPages(sessionId);
       const existingTab =
         requestedUrl === null
           ? null
-          : existingTabs.find(tab => normalizeTabUrlForReuse(tab.url) === requestedUrl) ?? null;
+          : (existingTabs.find(tab => normalizeTabUrlForReuse(tab.url) === requestedUrl) ?? null);
       if (existingTab) {
         const tabId =
           typeof existingTab.tabId === 'number' && Number.isFinite(existingTab.tabId)
