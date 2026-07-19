@@ -18,6 +18,7 @@ import { getDesktopBuildInfo } from '../../build-info';
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 
 type RuntimeDrainStatus = {
+  generationScoped?: boolean;
   activeProviderInvocations: number;
   activeTaskRuns?: number;
   activeToolExecutions?: number;
@@ -226,6 +227,10 @@ const ORPHAN_TOOL_ONLY_DRAIN_MAX_MS =
   Number.isFinite(configuredOrphanToolOnlyDrainMaxMs) && configuredOrphanToolOnlyDrainMaxMs > 0
     ? configuredOrphanToolOnlyDrainMaxMs
     : 20 * 60_000;
+// Generations released before generation-scoped task accounting reported every live task on the
+// machine. Preserve that legacy count briefly for in-flight node transitions, then rely on live
+// provider/tool ownership so the duplicated count cannot retain old generations forever.
+const LEGACY_UNSCOPED_TASK_DRAIN_GRACE_MS = 2 * 60_000;
 const configuredUnreadableDrainMaxMs = Number.parseInt(
   process.env.AGLIT_UNREADABLE_GENERATION_DRAIN_MAX_MS || '',
   10
@@ -547,6 +552,59 @@ const isPidAlive = (pid: number | undefined): boolean => {
   } catch {
     return false;
   }
+};
+
+const sanitizeProviderInvocationIdForFilename = (value: string): string =>
+  value.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+const countLiveProviderSessionsOwnedByGeneration = (
+  generation: RuntimeGeneration,
+  sessionIds: readonly string[]
+): number => {
+  if (!generation.pid || sessionIds.length === 0) {
+    return 0;
+  }
+  const invocationDir =
+    typeof process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR === 'string' &&
+    process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim()
+      ? process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim()
+      : path.join(os.homedir(), '.aglit-ai', 'runtime', 'active-provider-invocations');
+  const matchedStreams = new Set<string>();
+  for (const rawSessionId of sessionIds) {
+    const sessionId = rawSessionId.trim();
+    if (!sessionId) continue;
+    try {
+      const record = JSON.parse(
+        fs.readFileSync(
+          path.join(invocationDir, `${sanitizeProviderInvocationIdForFilename(sessionId)}.json`),
+          'utf8'
+        )
+      ) as {
+        streamId?: unknown;
+        sessionId?: unknown;
+        pid?: unknown;
+        ownerProcessPid?: unknown;
+        status?: unknown;
+      };
+      const ownerProcessPid = Number(record.ownerProcessPid);
+      const providerPid = Number(record.pid);
+      if (
+        record.status === 'active' &&
+        ownerProcessPid === generation.pid &&
+        Number.isFinite(providerPid) &&
+        isPidAlive(providerPid)
+      ) {
+        matchedStreams.add(
+          typeof record.streamId === 'string' && record.streamId.trim()
+            ? record.streamId.trim()
+            : sessionId
+        );
+      }
+    } catch {
+      // A missing record means this generation no longer owns a resident provider for the id.
+    }
+  }
+  return matchedStreams.size;
 };
 
 const isGenerationProcessAlive = (generation: RuntimeGeneration | undefined): boolean => {
@@ -4872,15 +4930,23 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           continue;
         }
         const drainStatus = await this.getDrainStatus(generation).catch(() => null);
-        const activeWorkCount = drainStatus
-          ? (drainStatus.activeWorkCount ??
-            (drainStatus.activeProviderInvocations || 0) +
-              (drainStatus.activeTaskRuns || 0) +
-              (drainStatus.activeToolExecutions || 0))
-          : null;
-        const activeProviderInvocations = drainStatus?.activeProviderInvocations ?? 0;
-        const activeTaskRuns = drainStatus?.activeTaskRuns ?? 0;
+        const reportedProviderSessionIds = drainStatus?.activeProviderSessionIds ?? [];
+        const activeProviderInvocations = drainStatus
+          ? reportedProviderSessionIds.length > 0
+            ? countLiveProviderSessionsOwnedByGeneration(generation, reportedProviderSessionIds)
+            : (drainStatus.activeProviderInvocations ?? 0)
+          : 0;
+        const reportedTaskRuns = drainStatus?.activeTaskRuns ?? 0;
+        const activeTaskRuns = drainStatus
+          ? drainStatus.generationScoped === true ||
+            now() - retiredAt < LEGACY_UNSCOPED_TASK_DRAIN_GRACE_MS
+            ? reportedTaskRuns
+            : 0
+          : 0;
         const activeToolExecutions = drainStatus?.activeToolExecutions ?? 0;
+        const activeWorkCount = drainStatus
+          ? activeProviderInvocations + activeTaskRuns + activeToolExecutions
+          : null;
         const toolOnlyWork =
           activeToolExecutions > 0 &&
           activeProviderInvocations === 0 &&

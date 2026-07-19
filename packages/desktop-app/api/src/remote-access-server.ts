@@ -2867,6 +2867,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     });
     activeProviderSessionIds.forEach(sessionId => activeSessionIds.add(sessionId));
     return res.json({
+      generationScoped: true,
       activeProviderInvocations: activeProviderInvocations.length,
       activeTaskRuns,
       activeToolExecutions,

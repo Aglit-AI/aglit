@@ -1756,6 +1756,20 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 
   it('activates a validated macOS deploy from an immutable generation path', async () => {
     const supervisor = makeSupervisor();
+    const readFileSync = fs.readFileSync.bind(fs);
+    jest.spyOn(fs, 'readFileSync').mockImplementation(((
+      target: fs.PathOrFileDescriptor,
+      options?: any
+    ) => {
+      if (
+        String(target).endsWith(
+          '/Applications/.aglit-deploys/generations/next/Aglit AI.app/Contents/Resources/app.asar.unpacked/build-info.json'
+        )
+      ) {
+        return JSON.stringify({ publisherFingerprint: 'next-publisher' });
+      }
+      return readFileSync(target, options);
+    }) as typeof fs.readFileSync);
     const suspendPublisher = jest.fn().mockResolvedValue(undefined);
     const resumePublisher = jest.fn().mockResolvedValue(undefined);
     const reconcilePublisher = jest.fn().mockResolvedValue(undefined);
@@ -2538,6 +2552,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     supervisor.previousActiveGenerationId = null;
     supervisor.lastPromoteTimestamp = 0;
     supervisor.getDrainStatus = jest.fn().mockResolvedValue({
+      generationScoped: true,
       activeProviderInvocations: 0,
       activeTaskRuns: 1,
       activeToolExecutions: 1,
@@ -2557,6 +2572,47 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     await supervisor.reapDrainedGenerations();
 
     expect(supervisor.state.generations.old.status).toBe('draining');
+  });
+
+  it('retires a legacy generation whose global task count and provider id have no local owner', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'draining',
+          startedAt: Date.now() - 40 * 60_000,
+          drainingSince: Date.now() - 25 * 60_000,
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+        },
+      },
+    };
+    supervisor.previousActiveGenerationId = null;
+    supervisor.lastPromoteTimestamp = 0;
+    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
+      activeProviderInvocations: 1,
+      activeProviderSessionIds: ['stale-provider-without-a-resident-record'],
+      activeTaskRuns: 3,
+      activeToolExecutions: 0,
+      activeWorkCount: 4,
+    });
+
+    await supervisor.reapDrainedGenerations();
+
+    expect(supervisor.state.generations.old.status).toBe('stopped');
   });
 
   it('clears every retired-generation route pin after fixed grace', async () => {
