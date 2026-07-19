@@ -1448,6 +1448,58 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
+  it('reconciles a manually launched paused task without enabling its schedule', async () => {
+    const service = createService();
+    const now = new Date();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-paused-run-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const runId = 'run-paused-manual';
+    const sessionDir = path.join(tempUserData, 'sessions', runId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'todo-list.json'),
+      JSON.stringify({ items: [{ id: 'todo-1', status: 'completed', content: 'Done' }] })
+    );
+    const task = {
+      id: 'task-paused-manual',
+      name: 'Paused manual task',
+      status: 'paused',
+      latestRunStatus: 'running',
+      updatedAt: now.toISOString(),
+      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
+      nextRunAt: null,
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([task]);
+    service.taskService.listTaskRuns.mockResolvedValue([
+      { id: runId, taskId: task.id, startedAt: task.lastRunAt, status: 'running' },
+    ]);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+    (service as any).startTaskExecution = jest.fn();
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ id: runId, status: 'succeeded' })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'completed',
+    });
+  });
+
   it('cancels a stale durable running run when no scheduler or provider execution owns it', async () => {
     const service = createService();
     const task = {
@@ -5243,6 +5295,11 @@ describe('TaskSchedulerService chat task session routing', () => {
         summary: `Task "${task.name}" is running.`,
       })
     );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      chatSessionId: run.sessionId,
+      nextRunAt: null,
+      status: 'active',
+    });
 
     (releaseExecution as (() => void) | null)?.();
     await Promise.resolve();

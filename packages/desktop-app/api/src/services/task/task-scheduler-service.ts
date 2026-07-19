@@ -2887,6 +2887,11 @@ export class TaskSchedulerService {
 
     for (const task of this.sortTasksForScheduling(tasks, now)) {
       if (isTaskSchedulingDisabled(task)) {
+        if (task.latestRunStatus === 'running' && task.lastRunAt) {
+          // A manually launched paused task still owns a durable run. Reconcile that run without
+          // enabling its schedule so provider completion cannot leave it permanently "running".
+          await this.ensureNextRun(task, now);
+        }
         if (task.nextRunAt && Date.parse(task.nextRunAt) <= now.getTime()) {
           dueCandidates.push({
             taskId: task.id,
@@ -3290,6 +3295,7 @@ export class TaskSchedulerService {
         await this.taskService.updateTask(task.id, {
           chatSessionId: taskSessionId,
           nextRunAt: null,
+          status: 'active',
         });
       };
       await Promise.race([
