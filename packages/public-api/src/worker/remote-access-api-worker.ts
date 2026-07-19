@@ -8367,11 +8367,30 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     return fetch(new Request(targetUrl, c.req.raw));
   }
   const authenticatedUser = await resolveAuthenticatedUser(c);
-  // A workspace identifier is routing context, not proof of access. Keep the
-  // scoped page shell and /auth bootstrap public so a user can sign in, but do
-  // not let an arbitrary workspaceId unlock runtime APIs (or their bundled
-  // tunnel-outage fallbacks). Those responses can contain agent and workspace
-  // metadata and must only be reachable after public/session authentication.
+  // A workspace identifier is routing context, not proof of access. Explicit
+  // scoped app routes must authenticate before the static shell is mounted;
+  // otherwise route-derived device/workspace metadata can reach the client
+  // before the public session boundary. Vanity login pages remain public and
+  // continue to expose only their allowlisted brand/login hint payload.
+  if (
+    !authenticatedUser &&
+    isPageEntryRequest &&
+    hasScopedAccessContext &&
+    !hasVanityPublicLoginHint
+  ) {
+    return respondWithError(
+      c,
+      {
+        status: 401,
+        code: 'auth_required',
+        title: 'Sign in required',
+        message: 'Sign in to access this workspace.',
+        hint: 'Authenticate before opening a scoped workspace page.',
+        actions: [{ label: 'Sign in', href: 'https://app.aglit.ai/', primary: true }],
+      },
+      nonce
+    );
+  }
   if (!authenticatedUser && isRemoteRuntimeApiPath(url.pathname) && !isAuthRequest) {
     return respondWithError(
       c,

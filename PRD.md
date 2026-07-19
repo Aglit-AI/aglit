@@ -13,7 +13,7 @@ Keep web, mobile, and desktop remote-access flows production-parity. The release
 - User-global data stays on the public API surface, for example `/api/users/me/devices`; do not proxy it through remote access.
 - Generated typed runtime/public clients are preferred over hand-built frontend URLs.
 - Do not surface `agentId` in scoped web URLs. Agent identity must travel through explicit API/tool parameters and typed route/runtime inputs.
-- Before auth, static HTML and public bootstraps must not expose device/workspace identifiers, agent IDs, runtime access globals, device lists, or debug bootstrap globals.
+- Before auth, explicit scoped `/devices/:deviceId/workspaces/:workspaceId/*` page requests must return 401/403 before static HTML is mounted. Public unscoped or vanity login bootstraps must not expose device/workspace identifiers, agent IDs, runtime access globals, device lists, or debug bootstrap globals.
 - Before auth, the only allowed vanity metadata is company logo/icon URL, brand colors, and allowed email hint/patterns.
 - After auth, the runtime API hook resolves agent/workspace/device context. Chat pages should not infer provider or domain metadata in the frontend.
 - Sev 0: the authenticated device selector must show every eligible Demo managed device for the signed-in user and selected workspace, including Demo Mac, Demo Windows, and Demo Linux when those devices are registered and online. A scoped URL opened on one Demo device must not narrow the selector to only that device.

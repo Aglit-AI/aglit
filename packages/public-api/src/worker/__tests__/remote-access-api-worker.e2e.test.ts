@@ -3633,7 +3633,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(body).toContain('"workspace"');
   });
 
-  it('does not expose scoped workspace or device ids in unauthenticated page bootstrap', async () => {
+  it('rejects unauthenticated explicit scoped page requests before mounting the app shell', async () => {
     const app = createApp();
     const env = {
       ...createProdEnv(),
@@ -3656,15 +3656,56 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
       env as any
     );
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(401);
     const body = await response.text();
-    expect(body).toContain('workspace-page');
-    expect(body).toContain('"authReady":false');
-    expect(body).toContain('"workspaceId":null');
+    expect(body).not.toContain('workspace-page');
     expect(body).not.toContain('"workspace123"');
     expect(body).not.toContain('"device-shared"');
     expect(body).not.toContain('aglit-remote-device-id');
     expect(body).not.toContain("searchParams.set('workspaceId'");
+    expect(env.ASSETS.fetch).not.toHaveBeenCalled();
+  });
+
+  it('serves an explicit scoped page after the public session is authenticated', async () => {
+    authState.session = {
+      sessionId: 'session-scoped-page',
+      userId: 'email_user_scoped_page',
+      email: 'allen@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const app = createApp();
+    const env = {
+      ...createProdEnv(),
+      ASSETS: {
+        fetch: jest.fn(
+          async () =>
+            new Response('<!DOCTYPE html><html><head></head><body>workspace-page</body></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            })
+        ),
+      },
+    };
+
+    const response = await app.request(
+      'https://app.aglit.ai/devices/device-shared/workspaces/workspace123/chats',
+      {
+        method: 'GET',
+        headers: {
+          cookie: 'aglit_session_id=session-scoped-page',
+          'X-AGLIT-CSRF': 'csrf-token',
+        },
+      },
+      env as any
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('workspace-page');
+    expect(env.ASSETS.fetch).toHaveBeenCalled();
   });
 
   it('uses managed registry device names for authenticated scoped page bootstrap', async () => {
