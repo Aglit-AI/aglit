@@ -4162,10 +4162,6 @@ export class TaskSchedulerService {
       try {
         const latestRunStatus = latestRun?.status ?? null;
         if (latestRun && latestRunStatus === 'running') {
-          if (this.isTaskRunProviderActive(latestRun)) {
-            await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
-            return null;
-          }
           const handoff = this.readTaskRunUserHandoff(latestRun);
           if (handoff) {
             await this.recordUserHandoffRunningTaskRun(
@@ -4176,20 +4172,24 @@ export class TaskSchedulerService {
             );
             return null;
           }
-          if (this.readTaskRunTodosResolved(latestRun)) {
-            await this.recordUserHandoffRunningTaskRun(
-              task,
-              latestRun,
-              { type: 'todos_resolved' },
-              now
-            );
-            return null;
-          }
           if (this.readTaskRunFinalMessageCompletion(latestRun)) {
             await this.recordUserHandoffRunningTaskRun(
               task,
               latestRun,
               { type: 'final_message' },
+              now
+            );
+            return null;
+          }
+          if (this.isTaskRunProviderActive(latestRun)) {
+            await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
+            return null;
+          }
+          if (this.readTaskRunTodosResolved(latestRun)) {
+            await this.recordUserHandoffRunningTaskRun(
+              task,
+              latestRun,
+              { type: 'todos_resolved' },
               now
             );
             return null;

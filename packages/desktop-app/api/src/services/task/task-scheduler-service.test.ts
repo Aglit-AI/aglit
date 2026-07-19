@@ -1167,7 +1167,10 @@ describe('TaskSchedulerService polling interval', () => {
     };
     service.taskService.listTasks.mockResolvedValue([task]);
     service.taskService.listTaskRuns.mockResolvedValue([runningRun]);
-    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+    jest.spyOn(service as any, 'isTaskRunProviderActive').mockReturnValue(true);
+    const terminateProvider = jest
+      .spyOn(service, 'terminateTaskProviderInvocations')
+      .mockReturnValue(true);
     (service as any).startTaskExecution = jest.fn().mockResolvedValue({
       runId: 'run-duplicate',
       sessionId: 'session-duplicate',
@@ -1446,6 +1449,7 @@ describe('TaskSchedulerService polling interval', () => {
       nextRunAt: null,
       status: 'completed',
     });
+    expect(terminateProvider).toHaveBeenCalledWith(task, { markSessionCancelled: false });
   });
 
   it('reconciles a manually launched paused task without enabling its schedule', async () => {
