@@ -76,7 +76,7 @@ export const extractRemoteDeviceRouteParams = (
 };
 
 export const isRemoteBrowserRoutePath = (pathname: string): boolean =>
-  Boolean(extractRemoteDeviceRouteParams(pathname));
+  Boolean(matchRemoteBrowserRoute(pathname));
 
 export const isRemoteDevHostLocation = (
   locationLike:
