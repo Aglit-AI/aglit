@@ -356,13 +356,11 @@ describe('TaskSchedulerService polling interval', () => {
     process.env.AGLIT_SUPERVISED_GENERATION = '1';
     process.env.AGLIT_DEPLOY_GENERATION_ID = 'active-generation';
     process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
-    const fetchSpy = jest
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(
-        new Response(JSON.stringify({ supervisor: { activeGenerationId: 'active-generation' } }), {
-          status: 200,
-        })
-      );
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ supervisor: { activeGenerationId: 'active-generation' } }), {
+        status: 200,
+      })
+    );
     const service = createConstructedService() as any;
 
     await expect(service.tryOwnSchedulerLease('Scheduled')).resolves.toBe(true);
@@ -1995,7 +1993,7 @@ describe('TaskSchedulerService chat task session routing', () => {
       'p1_chat',
       expect.objectContaining({
         action: 'set_agent_mode',
-        sessionId: 'created-chat-session',
+        session_id: 'created-chat-session',
       }),
       expect.objectContaining({
         sessionId: 'created-chat-session',
@@ -2732,8 +2730,8 @@ describe('TaskSchedulerService chat task session routing', () => {
       'p1_chat',
       expect.objectContaining({
         action: 'set_agent_mode',
-        sessionId: 'managed-task-session',
-        autoApproveTools: true,
+        session_id: 'managed-task-session',
+        auto_approve_tools: true,
       }),
       expect.objectContaining({
         agentId: 'import-acme-agent',

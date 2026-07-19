@@ -28,7 +28,7 @@ type ViewInput = Extract<P1ChatInput, { action: 'view' }>;
 type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
 type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
-type SetAgentModeArgs = SetAgentModeInput & { agent_id?: string };
+type SetAgentModeArgs = SetAgentModeInput;
 type FinalMessagePartial = { type: string; text?: string; timestamp: string };
 type AwaitFinalizedMessageResult = {
   finalMessage?: string;
@@ -3679,7 +3679,7 @@ export class ChatTool extends ChatInvocationTool {
     if (!contextAgentId) {
       return this.createErrorResult('Agent ID is required.');
     }
-    const requestedAgentIdRaw = args.agentId ?? args.agent_id;
+    const requestedAgentIdRaw = args.agent_id;
     const requestedAgentId =
       typeof requestedAgentIdRaw === 'string' && requestedAgentIdRaw.trim().length > 0
         ? requestedAgentIdRaw.trim()
@@ -3687,12 +3687,12 @@ export class ChatTool extends ChatInvocationTool {
     const agentId =
       contextAgentId === 'root-agent' && requestedAgentId ? requestedAgentId : contextAgentId;
 
-    const sessionId = this.resolveSessionId(args.sessionId, context);
+    const sessionId = this.resolveSessionId(args.session_id, context);
     if (!sessionId) {
       return this.createErrorResult('Session ID is required to set autopilot.');
     }
 
-    const autoApprove = args.autoApproveTools === true;
+    const autoApprove = args.auto_approve_tools === true;
 
     const resolvedSession = this.resolveExistingSession(agentId, sessionId);
     if (!resolvedSession) {

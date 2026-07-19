@@ -4905,7 +4905,7 @@ export class TaskSchedulerService {
           {
             action: 'send_message',
             agent_id: seedAgentId,
-            sessionId: ensuredTaskSessionId,
+            session_id: ensuredTaskSessionId,
             focus: openWindowedChat,
             message: `[Task automation session] Task "${task.name}" run ${context.runId} started. Use this session id for all related follow-up actions.`,
           },
@@ -4938,9 +4938,9 @@ export class TaskSchedulerService {
           try {
             const setAgentModeArgs: SetAgentModeInput = {
               action: 'set_agent_mode',
-              sessionId: seededSessionId,
-              agentId: seedAgentId,
-              autoApproveTools: taskExecution.autoApproveTools,
+              session_id: seededSessionId,
+              agent_id: seedAgentId,
+              auto_approve_tools: taskExecution.autoApproveTools,
             };
             await this.toolsProviderService.executeTool(TOOL_IDS.chat, setAgentModeArgs, {
               ...executionContext,
@@ -5111,9 +5111,9 @@ export class TaskSchedulerService {
         try {
           const setAgentModeArgs: SetAgentModeInput = {
             action: 'set_agent_mode',
-            sessionId,
-            agentId: chatAgentId,
-            autoApproveTools: taskExecution.autoApproveTools,
+            session_id: sessionId,
+            agent_id: chatAgentId,
+            auto_approve_tools: taskExecution.autoApproveTools,
           };
           const autopilotResult = await this.toolsProviderService.executeTool(
             TOOL_IDS.chat,

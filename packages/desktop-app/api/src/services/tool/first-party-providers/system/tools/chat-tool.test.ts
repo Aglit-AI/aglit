@@ -2199,6 +2199,33 @@ describe('ChatTool', () => {
       });
     });
 
+    it('should route canonical snake_case set_agent_mode parameters', async () => {
+      const setAgentModeSpy = jest.spyOn(chatTool as any, 'setAgentMode').mockResolvedValue({
+        content: [{ type: 'text', text: 'Autopilot enabled.' }],
+        isError: false,
+      });
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'set_agent_mode',
+          session_id: 'snake-session',
+          agent_id: 'snake-agent',
+          auto_approve_tools: true,
+        },
+        { agentId: 'root-agent' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(setAgentModeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          session_id: 'snake-session',
+          agent_id: 'snake-agent',
+          auto_approve_tools: true,
+        }),
+        expect.objectContaining({ agentId: 'root-agent' })
+      );
+    });
+
     it('should default to root-agent when agent_id and context are missing', async () => {
       const scheduleSpy = jest
         .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
@@ -2307,7 +2334,7 @@ describe('ChatTool', () => {
 
     it('should delegate history actions to ChatHistoryTool', async () => {
       const result: CallToolResult = await chatTool.execute(
-        { action: 'list', agentId: 'test-agent' } as any,
+        { action: 'list', agent_id: 'test-agent' } as any,
         { agentId: 'root-agent' }
       );
 

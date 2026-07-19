@@ -137,9 +137,9 @@ export const useAutoApproveHandler = ({
       try {
         const setAgentModeArgs: SetAgentModeInput = {
           action: 'set_agent_mode',
-          sessionId: targetSessionId,
-          agentId: normalizedAgentId,
-          autoApproveTools: enabled,
+          session_id: targetSessionId,
+          agent_id: normalizedAgentId,
+          auto_approve_tools: enabled,
         };
         const result = await executeTool({
           toolName: 'p1_chat',
@@ -346,9 +346,9 @@ export const useAutoApproveSync = ({
     updateLocalSessionContext(activeSessionId, { autoApproveTools: override.value });
     const setAgentModeArgs: SetAgentModeInput = {
       action: 'set_agent_mode',
-      sessionId: activeSessionId,
-      agentId,
-      autoApproveTools: override.value,
+      session_id: activeSessionId,
+      agent_id: agentId,
+      auto_approve_tools: override.value,
     };
     void executeTool({
       toolName: 'p1_chat',
