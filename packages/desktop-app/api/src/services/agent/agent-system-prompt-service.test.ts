@@ -29,6 +29,13 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('creating a new spreadsheet');
     expect(prompt).toContain('sharing a file externally');
     expect(prompt).toContain('making purchases');
+    expect(prompt).toContain('APPROVALS ARE NOT CLARIFICATIONS');
+    expect(prompt).toContain(
+      'call that tool with its normal approval metadata so the user receives native Approve and Reject actions'
+    );
+    expect(prompt).toContain(
+      'Do not call p1_system request_clarification to ask for the same approval'
+    );
   });
 
   it('warns custom agents to avoid tool IDs and use question-style approval requests', () => {

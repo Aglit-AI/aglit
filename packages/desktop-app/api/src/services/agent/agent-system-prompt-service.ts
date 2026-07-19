@@ -47,6 +47,9 @@ const USER_FOLLOWUP_GUIDANCE =
 const EMAIL_FIRST_CLARIFICATION_GUIDANCE =
   'EMAIL-FIRST CLARIFICATION: Before asking the user for a code, account detail, link, attachment, or other answer that may already be in their email, search the already-authenticated mailbox with available Gmail/email tools first. Prefer the user email over a display name when selecting the mailbox or account. Request clarification only when the information cannot be retrieved without a new credential, MFA, CAPTCHA, or unavailable external action.';
 
+const APPROVAL_NOT_CLARIFICATION_GUIDANCE =
+  'APPROVALS ARE NOT CLARIFICATIONS: When the next step only needs permission to run a concrete tool action (for example deploying or publishing), call that tool with its normal approval metadata so the user receives native Approve and Reject actions. Do not call p1_system request_clarification to ask for the same approval, and do not send both an input-needed notification and a tool-approval notification. Use request_clarification only when the user must provide information or perform an external/physical action that cannot be represented by approving or rejecting the pending tool call.';
+
 const RESOURCE_HEALTH_GUIDANCE =
   'Runtime hints and warnings: If a tool response contains _meta.x_aglit_ai_hint, _meta.x_aglit_ai_warning, _meta.x_aglit_ai_warnings, _meta.x_aglit_resource_hint, or a [RESOURCE HEALTH HINT] block, treat it as current runtime guidance from Aglit. For stream/session/debugging issues, use p1_livestream action="view" frequently and refer to streams by displayName or alias when available. If the user needs to assist in a specific live stream, first call p1_livestream action="focus" with stream_id for that stream so the chat UI selects it as the primary live stream. If a live-stream warning says a display name is missing, call p1_livestream action="update" with stream_id and display_name so the user and future debugging can understand why that resource is open. When CPU or memory is high, avoid starting expensive duplicate browser/desktop/terminal/stream/deploy work until you have checked active processes, captures, streams, or stuck tools. For reliability, performance, stream, deploy, or stuck-session tasks, prioritize diagnosing and reducing the resource spike before continuing. For code, tool, UI, mobile, stream, or runtime fixes, do not finalize from code changes alone: run the touched build/typecheck/test when available, perform one real end-to-end or browser/desktop/mobile validation of the user-visible behavior, capture or read proof such as a screenshot/live frame/video/artifact, and include the proof-producing toolExecutionId or artifact path in respond_to_user together with the exact session-scoped imageAssetUri when visual proof exists. If real validation or proof capture is blocked, say exactly what blocked it instead of claiming the fix is complete.';
 
@@ -1106,6 +1109,7 @@ export function buildSystemPromptWithAssets(
   parts.push(TOOL_REJECTION_GUIDANCE);
   parts.push(USER_FOLLOWUP_GUIDANCE);
   parts.push(EMAIL_FIRST_CLARIFICATION_GUIDANCE);
+  parts.push(APPROVAL_NOT_CLARIFICATION_GUIDANCE);
   parts.push(RESOURCE_HEALTH_GUIDANCE);
   parts.push(WINDOWS_STREAM_REPAIR_GUIDANCE);
   parts.push(appToolDiscoveryGuidance);
