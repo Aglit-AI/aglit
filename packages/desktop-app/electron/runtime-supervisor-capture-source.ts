@@ -1,9 +1,6 @@
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 
-type DesktopCaptureTarget = Pick<
-  PersistentDesktopPublisherOrchestration,
-  'displayId' | 'streamId'
->;
+type DesktopCaptureTarget = Pick<PersistentDesktopPublisherOrchestration, 'displayId' | 'streamId'>;
 
 const requestedDisplayId = (target: DesktopCaptureTarget | null): string => {
   if (typeof target?.displayId === 'number' && Number.isFinite(target.displayId)) {
