@@ -5639,7 +5639,10 @@ codesign --verify --deep --strict {q(stage_app)}''',
                 )
                 generation_id = (result or {}).get('activeGenerationId') or generation_id
                 wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
-                generation_app_path = ((result or {}).get('generation') or {}).get('appPath')
+                generation_app_path = (
+                    ((result or {}).get('activeGeneration') or {}).get('appPath')
+                    or ((result or {}).get('generation') or {}).get('appPath')
+                )
                 if not generation_app_path:
                     raise RuntimeError(
                         f'supervised promotion {generation_id} did not return an active app path'
@@ -9654,7 +9657,10 @@ codesign --verify --deep --strict {q(stage_app)}''',
                 )
                 generation_id = (result or {}).get('activeGenerationId') or generation_id
                 wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
-                generation_app_path = ((result or {}).get('generation') or {}).get('appPath')
+                generation_app_path = (
+                    ((result or {}).get('activeGeneration') or {}).get('appPath')
+                    or ((result or {}).get('generation') or {}).get('appPath')
+                )
                 if not generation_app_path:
                     raise RuntimeError(
                         f'supervised promotion {generation_id} did not return an active app path'
