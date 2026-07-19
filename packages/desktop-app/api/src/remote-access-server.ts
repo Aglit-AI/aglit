@@ -51,7 +51,7 @@ import {
 import { AgentManagementService } from './services/agent/agent-management-service';
 import { ChatHistoryService } from './services/chat/chat-history-service';
 import {
-  getActiveProviderInvocations,
+  getDrainBlockingProviderInvocations,
   resumePausedSession,
 } from './services/chat/chat-orchestrator-service';
 import { PendingUserMessageService } from './services/chat/pending-user-message-service';
@@ -59,6 +59,7 @@ import { SessionTodoService } from './services/chat/session-todo-service';
 import { ComputerMetricsService } from './services/core/computer-metrics-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
 import { WindowRecordingService } from './services/core/window/window-recording-service';
+import { filterDrainBlockingToolExecutions } from './services/deploy/runtime-drain-accounting';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
 import { resolveManagedWorkspacePrimaryAgentId } from './services/workspace/workspace-service';
@@ -2828,9 +2829,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return res.status(404).json({ error: 'Not Found' });
     }
 
-    // Draining is fail-closed and inclusive. Approval waits, paused sessions, hidden task agents,
-    // and prewarmed providers still own live state and must survive a generation rotation.
-    const activeProviderInvocations = getActiveProviderInvocations(true);
+    // Provider/user-wait state is durable. Only live work that cannot be resumed by a promoted
+    // generation may retain this generation.
+    const activeProviderInvocations = getDrainBlockingProviderInvocations();
     let activeTaskRuns = 0;
     let activeToolExecutions = 0;
     let activeToolExecutionDetails: ReturnType<
@@ -2847,8 +2848,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
     try {
       const agentManagementService = container.resolve(AgentManagementService);
-      activeToolExecutions = agentManagementService.getActiveToolExecutionCount();
-      activeToolExecutionDetails = agentManagementService.getActiveToolExecutionSummaries();
+      activeToolExecutionDetails = filterDrainBlockingToolExecutions(
+        agentManagementService.getActiveToolExecutionSummaries()
+      );
+      activeToolExecutions = activeToolExecutionDetails.length;
     } catch (error) {
       console.warn('[RemoteAccess] Unable to read active tool executions for drain status:', error);
       return res.status(503).json({
