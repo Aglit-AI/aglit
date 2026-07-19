@@ -289,6 +289,10 @@ test('successful promotion preserves generations while activating a changed supe
       section,
       /get\('activeGeneration'\)[\s\S]*get\('appPath'\)[\s\S]*or \(\(result or \{\}\)\.get\('generation'\)/
     );
+    assert.match(
+      section,
+      /if not generation_app_path:[\s\S]*supervisor_status\(vm_name, supervisor_port\)[\s\S]*get\('generations'\)/
+    );
     const changedSupervisorBranch = section.slice(
       section.indexOf("if handoff.get('updateRequired'):")
     );

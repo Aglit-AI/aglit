@@ -5644,6 +5644,12 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     or ((result or {}).get('generation') or {}).get('appPath')
                 )
                 if not generation_app_path:
+                    post_promotion_status = supervisor_status(vm_name, supervisor_port)
+                    post_promotion_supervisor = (post_promotion_status or {}).get('supervisor') or {}
+                    generation_app_path = (
+                        ((post_promotion_supervisor.get('generations') or {}).get(generation_id) or {}).get('appPath')
+                    )
+                if not generation_app_path:
                     raise RuntimeError(
                         f'supervised promotion {generation_id} did not return an active app path'
                     )
@@ -9661,6 +9667,12 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     ((result or {}).get('activeGeneration') or {}).get('appPath')
                     or ((result or {}).get('generation') or {}).get('appPath')
                 )
+                if not generation_app_path:
+                    post_promotion_status = supervisor_status(vm_name, supervisor_port)
+                    post_promotion_supervisor = (post_promotion_status or {}).get('supervisor') or {}
+                    generation_app_path = (
+                        ((post_promotion_supervisor.get('generations') or {}).get(generation_id) or {}).get('appPath')
+                    )
                 if not generation_app_path:
                     raise RuntimeError(
                         f'supervised promotion {generation_id} did not return an active app path'
