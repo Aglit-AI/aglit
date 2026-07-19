@@ -29,6 +29,7 @@ let isLongLivedRemoteProxyRequest: RuntimeGenerationSupervisorModule['isLongLive
 let requiresLocalSdkAuthorization: RuntimeGenerationSupervisorModule['requiresLocalSdkAuthorization'];
 let shouldInstallManagedAppViaCanonicalPath: RuntimeGenerationSupervisorModule['shouldInstallManagedAppViaCanonicalPath'];
 let selectAvailableRuntimeGenerationPortPair: RuntimeGenerationSupervisorModule['selectAvailableRuntimeGenerationPortPair'];
+let isAglitAppRootCommand: RuntimeGenerationSupervisorModule['isAglitAppRootCommand'];
 let tempSdkRoot = '';
 
 beforeEach(async () => {
@@ -48,6 +49,7 @@ beforeEach(async () => {
     requiresLocalSdkAuthorization,
     shouldInstallManagedAppViaCanonicalPath,
     selectAvailableRuntimeGenerationPortPair,
+    isAglitAppRootCommand,
   } = await import('./runtime-generation-supervisor'));
 });
 
@@ -215,6 +217,58 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
 });
 
 describe('RuntimeGenerationSupervisor process handoff', () => {
+  it('identifies only an Aglit app executable, not shells that mention its path', () => {
+    expect(
+      isAglitAppRootCommand(
+        '/Applications/Aglit AI.app/Contents/MacOS/Aglit AI --js-flags=--max-old-space-size=4096'
+      )
+    ).toBe(true);
+    expect(
+      isAglitAppRootCommand(
+        '/Applications/.aglit-deploys/candidate/Aglit AI.app/Contents/MacOS/Aglit AI --generation-id=test'
+      )
+    ).toBe(true);
+    expect(
+      isAglitAppRootCommand(
+        '/bin/zsh -c lsof -p 123 /Applications/Aglit AI.app/Contents/MacOS/Aglit AI'
+      )
+    ).toBe(false);
+    expect(
+      isAglitAppRootCommand(
+        '/usr/bin/rg /Applications/Aglit AI.app/Contents/MacOS/Aglit AI managed-startup.log'
+      )
+    ).toBe(false);
+  });
+
+  it('does not protect detached non-active candidates after supervisor restart', async () => {
+    const supervisor = new RuntimeGenerationSupervisor({
+      autostartGeneration: false,
+      startTunnel: false,
+    }) as any;
+    await supervisor.stateLoadPromise;
+    const livePid = process.ppid;
+    const detached = {
+      id: 'detached-candidate',
+      appPath: '/Applications/Aglit AI.app',
+      mainPort: 49237,
+      remotePort: 49238,
+      pid: livePid,
+      status: 'ready',
+      startedAt: Date.now(),
+    };
+    supervisor.state.activeGenerationId = null;
+    supervisor.state.generations = { [detached.id]: detached };
+
+    expect(supervisor.getTrackedAppRootPids().has(livePid)).toBe(false);
+
+    supervisor.state.activeGenerationId = detached.id;
+    expect(supervisor.getTrackedAppRootPids().has(livePid)).toBe(true);
+
+    supervisor.state.activeGenerationId = null;
+    detached.status = 'draining';
+    expect(supervisor.getTrackedAppRootPids().has(livePid)).toBe(true);
+  });
+
   it('removes stale orphan generation profiles without touching tracked or recent profiles', async () => {
     const originalUserDataPath = process.env.AGLIT_USER_DATA_PATH;
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-generation-profiles-'));

@@ -502,8 +502,8 @@ const parseProcessList = (): Array<{ pid: number; ppid: number; command: string 
     .filter((entry): entry is { pid: number; ppid: number; command: string } => Boolean(entry));
 };
 
-const isAglitAppRootCommand = (command: string): boolean => {
-  const normalized = command.toLowerCase();
+export const isAglitAppRootCommand = (command: string): boolean => {
+  const normalized = command.trim().toLowerCase();
   if (normalized.includes('/contents/frameworks/')) {
     return false;
   }
@@ -513,11 +513,12 @@ const isAglitAppRootCommand = (command: string): boolean => {
   if (normalized.includes('dev-electron-dist')) {
     return false;
   }
-  return (
-    normalized.includes('aglit') &&
-    (normalized.includes('/contents/macos/aglit ai') ||
-      normalized.includes('/contents/macos/electron')) &&
-    normalized.includes('.app/contents/macos/')
+  // `ps -o command=` returns the executable followed by its arguments. Match only the
+  // executable prefix. Substring matching is unsafe because deploy scripts, diagnostics, and
+  // ordinary shells often mention the app path in an argument; treating those as app roots lets
+  // the supervisor terminate unrelated work.
+  return /^(?:"?)\/applications\/(?:.*\/)?[^/\r\n]*aglit[^/\r\n]*\.app\/contents\/macos\/(?:aglit ai|electron)(?:"?)(?:\s|$)/i.test(
+    command.trim()
   );
 };
 
@@ -4716,7 +4717,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (childPid && isPidAlive(childPid)) {
         pids.add(childPid);
       }
-      if (generation.pid && isPidAlive(generation.pid)) {
+      // A child handle proves this supervisor launched and still owns the candidate. After a
+      // supervisor restart, only the active generation and explicit drains are legitimate
+      // detached roots. A persisted non-active `starting`/`ready` candidate cannot be promoted by
+      // the replacement supervisor and must not be protected forever merely because its PID lives.
+      const maySurviveSupervisorRestart =
+        generation.id === this.state.activeGenerationId || generation.status === 'draining';
+      if (maySurviveSupervisorRestart && generation.pid && isPidAlive(generation.pid)) {
         pids.add(generation.pid);
       }
     }
