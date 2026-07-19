@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 
-import { app, BrowserWindow, desktopCapturer, ipcMain, screen, session } from 'electron';
+import { app, BrowserWindow, desktopCapturer, ipcMain, session } from 'electron';
 
 import {
   RuntimeGenerationSupervisor,
@@ -9,6 +9,7 @@ import {
 } from '../api/src/services/deploy/runtime-generation-supervisor';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
+import { selectEnumeratedDesktopCaptureSource } from './runtime-supervisor-capture-source';
 
 type CaptureTarget = PersistentDesktopPublisherOrchestration & { requestedAt: number };
 
@@ -83,51 +84,13 @@ const enumerateCaptureSources = async (
   }
 };
 
-const syntheticDesktopSource = (target: CaptureTarget | null): Electron.DesktopCapturerSource => {
-  const displays = screen
-    .getAllDisplays()
-    .slice()
-    .sort((left, right) => left.id - right.id);
-  const displayId =
-    typeof target?.displayId === 'number' && Number.isFinite(target.displayId)
-      ? String(target.displayId)
-      : normalize(target?.streamId).startsWith('display-')
-        ? normalize(target?.streamId).slice('display-'.length)
-        : '';
-  const displayIndex = /^\d+$/.test(displayId)
-    ? Math.max(0, Number.parseInt(displayId, 10) - 1)
-    : 0;
-  const display =
-    displays.find(candidate => String(candidate.id) === displayId) ??
-    displays[displayIndex] ??
-    displays[0];
-  const resolvedIndex = display
-    ? Math.max(
-        0,
-        displays.findIndex(candidate => candidate.id === display.id)
-      )
-    : displayIndex;
-  return {
-    id: `screen:${resolvedIndex}:0`,
-    name: `Screen ${resolvedIndex + 1}`,
-    display_id: display ? String(display.id) : displayId,
-    thumbnail: null as any,
-    appIcon: null as any,
-  };
-};
-
 const selectCaptureSource = async (
   target: CaptureTarget | null
 ): Promise<Electron.DesktopCapturerSource | null> => {
   const wantsDesktop = !target || target.streamType === 'desktop';
-  // Electron accepts the stable `screen:<index>:0` descriptor returned below. Calling
-  // desktopCapturer.getSources() before every getDisplayMedia request adds no information for a
-  // display target and can hang for 30 seconds under macOS capture pressure. That delay outlives
-  // the viewer startup timeout, causing the browser to close before the fallback is granted and
-  // multiplying retries/logs. Reserve enumeration for window/app capture where source matching is
-  // actually required.
   if (wantsDesktop) {
-    return syntheticDesktopSource(target);
+    const sources = await enumerateCaptureSources(['screen']);
+    return selectEnumeratedDesktopCaptureSource(sources, target);
   }
   let sources: Electron.DesktopCapturerSource[] = [];
   try {
