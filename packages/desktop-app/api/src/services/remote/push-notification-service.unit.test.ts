@@ -737,7 +737,7 @@ describe('PushNotificationService session completed notifications', () => {
     );
   });
 
-  it('adds working suggestion actions without a view action', async () => {
+  it('does not expose dynamic follow-up suggestions as numbered native actions', async () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-followups-'));
     const service = new PushNotificationService(createMockStorageManager(userDataRoot) as any);
     const sendToUser = jest.fn<SendToUserMock>(async () => []);
@@ -759,11 +759,9 @@ describe('PushNotificationService session completed notifications', () => {
       any,
       Record<string, unknown>,
     ];
-    expect(payload).toMatchObject({
-      actionable: true,
-      category: 'session_reply_2',
-      autoDismiss: false,
-    });
+    expect(payload.actionable).toBe(false);
+    expect(payload.category).toBeUndefined();
+    expect(payload.autoDismiss).toBeUndefined();
     expect(sensitivePayload).toMatchObject({
       followUp1: 'Show proof',
       followUp2: 'Deploy iOS — https://example.com/ios',

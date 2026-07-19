@@ -1541,9 +1541,6 @@ export class PushNotificationService {
     const followUpData = Object.fromEntries(
       followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
     ) as { followUp1?: string; followUp2?: string; followUp3?: string };
-    const followUpCategory = (
-      [undefined, 'session_reply_1', 'session_reply_2', 'session_reply_3'] as const
-    )[followUpSuggestions.length];
     const sensitivePayload = {
       type: 'task_clarification_required',
       title,
@@ -1803,9 +1800,6 @@ export class PushNotificationService {
     const followUpData = Object.fromEntries(
       followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
     ) as { followUp1?: string; followUp2?: string; followUp3?: string };
-    const followUpCategory = (
-      [undefined, 'session_reply_1', 'session_reply_2', 'session_reply_3'] as const
-    )[followUpSuggestions.length];
     const completionDedupeValue = taskIdentity
       ? `task:${sessionId}:${taskPublicId ?? taskIdentity}`
       : `chat:${sessionId}:${crypto
@@ -1853,8 +1847,13 @@ export class PushNotificationService {
       type: 'session_completed',
       title: genericTitle,
       body: genericBody,
-      actionable: followUpSuggestions.length > 0,
-      ...(followUpCategory ? { category: followUpCategory, autoDismiss: false } : {}),
+      // Suggested follow-ups are dynamic text, while iOS notification category
+      // button labels are registered statically. Exposing them as numbered
+      // actions produces meaningless "Option 1/2/3" controls. Keep the
+      // suggestions in structured data for in-app presentation, but reserve
+      // native notification actions for explicit commands such as Reply,
+      // Approve, and Reject.
+      actionable: false,
       data: {
         agentId,
         sessionId,
