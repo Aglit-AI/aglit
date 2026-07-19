@@ -307,30 +307,30 @@ export class ChatTool extends ChatInvocationTool {
       );
     }
 
+    const unsupportedTargetAliases = [
+      ['sessionId', 'session_id'],
+      ['agentId', 'agent_id'],
+      ['workspaceId', 'workspace_id'],
+      ['createSessionId', 'create_session_id'],
+      ['chatModel', 'chat_model'],
+      ['reasoningEffort', 'reasoning_effort'],
+      ['toolIds', 'tool_ids'],
+      ['completionMode', 'completion_mode'],
+      ['awaitFinalMessage', 'await_final_message'],
+      ['awaitResponse', 'await_response'],
+    ] as const;
+    for (const [unsupportedKey, canonicalKey] of unsupportedTargetAliases) {
+      if (Object.prototype.hasOwnProperty.call(args, unsupportedKey)) {
+        return this.createErrorResult(
+          `Unsupported p1_chat parameter '${unsupportedKey}'. Use the schema-defined '${canonicalKey}' parameter. No chat action was performed.`
+        );
+      }
+    }
+
     const normalizedArgs =
       typeof rawAction === 'string' && rawAction.trim().toLowerCase() !== action
         ? ({ ...(args as Record<string, any>), action } as P1ChatInput)
-        : ({ ...(args as unknown as Record<string, unknown>) } as P1ChatInput);
-    const normalizedRecord = normalizedArgs as unknown as Record<string, unknown>;
-    for (const [snakeCaseKey, camelCaseKey] of [
-      ['session_id', 'sessionId'],
-      ['agent_id', 'agentId'],
-    ] as const) {
-      const snakeCaseValue = normalizedRecord[snakeCaseKey];
-      const camelCaseValue = normalizedRecord[camelCaseKey];
-      const snakeCaseText =
-        typeof snakeCaseValue === 'string' && snakeCaseValue.trim() ? snakeCaseValue.trim() : null;
-      const camelCaseText =
-        typeof camelCaseValue === 'string' && camelCaseValue.trim() ? camelCaseValue.trim() : null;
-      if (snakeCaseText && camelCaseText && snakeCaseText !== camelCaseText) {
-        return this.createErrorResult(
-          `Conflicting ${snakeCaseKey} and ${camelCaseKey} values were provided.`
-        );
-      }
-      if (!snakeCaseText && camelCaseText) {
-        normalizedRecord[snakeCaseKey] = camelCaseText;
-      }
-    }
+        : args;
 
     // Exhaustive switch ensures all actions are handled
     switch (action) {
@@ -592,23 +592,17 @@ export class ChatTool extends ChatInvocationTool {
     if (!agentConfig) {
       return this.createErrorResult(`Agent '${agentId}' is not registered.`);
     }
-    const explicitToolIds =
-      normalizeExplicitToolIds((args as { tool_ids?: unknown }).tool_ids) ??
-      normalizeExplicitToolIds((args as { toolIds?: unknown }).toolIds);
+    const explicitToolIds = normalizeExplicitToolIds((args as { tool_ids?: unknown }).tool_ids);
 
     const explicitSessionId =
       typeof args.session_id === 'string' && args.session_id.trim().length > 0
         ? args.session_id.trim()
         : null;
     const explicitCreateSessionId =
-      typeof (args as { create_session_id?: string; createSessionId?: string })
-        .create_session_id === 'string' &&
+      typeof (args as { create_session_id?: string }).create_session_id === 'string' &&
       (args as { create_session_id?: string }).create_session_id!.trim().length > 0
         ? (args as { create_session_id?: string }).create_session_id!.trim()
-        : typeof (args as { createSessionId?: string }).createSessionId === 'string' &&
-            (args as { createSessionId?: string }).createSessionId!.trim().length > 0
-          ? (args as { createSessionId?: string }).createSessionId!.trim()
-          : null;
+        : null;
     if (explicitSessionId && explicitCreateSessionId) {
       return this.createErrorResult(
         'Provide either session_id for an existing chat or create_session_id for a new chat, not both.'
@@ -739,14 +733,10 @@ export class ChatTool extends ChatInvocationTool {
         ? args.session_id.trim()
         : null;
     const explicitCreateSessionId =
-      typeof (args as { create_session_id?: string; createSessionId?: string })
-        .create_session_id === 'string' &&
+      typeof (args as { create_session_id?: string }).create_session_id === 'string' &&
       (args as { create_session_id?: string }).create_session_id!.trim().length > 0
         ? (args as { create_session_id?: string }).create_session_id!.trim()
-        : typeof (args as { createSessionId?: string }).createSessionId === 'string' &&
-            (args as { createSessionId?: string }).createSessionId!.trim().length > 0
-          ? (args as { createSessionId?: string }).createSessionId!.trim()
-          : null;
+        : null;
     if (explicitSessionId && explicitCreateSessionId) {
       return this.createErrorResult(
         'Provide either session_id for an existing chat or create_session_id for a new chat, not both.'
@@ -807,11 +797,9 @@ export class ChatTool extends ChatInvocationTool {
         resolvedAgentProviderSettings.chatProvider ??
         provider) as Provider;
       const explicitModel =
-        typeof args.chatModel === 'string' && args.chatModel.trim().length > 0
-          ? args.chatModel.trim()
-          : typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
-            ? args.chat_model.trim()
-            : null;
+        typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
+          ? args.chat_model.trim()
+          : null;
       const modelForSession =
         explicitModel ??
         resolvedAgentProviderSettings.chatModel ??
@@ -922,13 +910,11 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private resolveReasoningEffort(
-    args: { reasoning_effort?: unknown; reasoningEffort?: unknown },
+    args: { reasoning_effort?: unknown },
     agentConfig?: AgentConfig | null,
     sessionPath?: string
   ): ProviderReasoningEffort | null {
-    const explicit =
-      normalizeReasoningEffortInput(args.reasoning_effort) ??
-      normalizeReasoningEffortInput(args.reasoningEffort);
+    const explicit = normalizeReasoningEffortInput(args.reasoning_effort);
     if (explicit) {
       return explicit;
     }
@@ -986,11 +972,9 @@ export class ChatTool extends ChatInvocationTool {
       resolvedAgentProviderSettings.chatProvider ??
       provider) as Provider;
     const explicitModel =
-      typeof args.chatModel === 'string' && args.chatModel.trim().length > 0
-        ? args.chatModel.trim()
-        : typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
-          ? args.chat_model.trim()
-          : null;
+      typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
+        ? args.chat_model.trim()
+        : null;
     const modelForSession =
       explicitModel ??
       resolvedAgentProviderSettings.chatModel ??
@@ -1327,11 +1311,9 @@ export class ChatTool extends ChatInvocationTool {
     const awaitResponse = completionMode !== 'queued';
     const reasoningEffort = this.resolveReasoningEffort(args, agentConfig, sessionPath);
     const explicitModel =
-      typeof args.chatModel === 'string' && args.chatModel.trim().length > 0
-        ? args.chatModel.trim()
-        : typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
-          ? args.chat_model.trim()
-          : null;
+      typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
+        ? args.chat_model.trim()
+        : null;
     const model = explicitModel ?? agentConfig.providerSettings?.chatModel ?? null;
     const sessionProvider = normalizeProviderInput(
       readSessionConfig(sessionPath)?.providerSettings?.chatProvider
@@ -1868,11 +1850,8 @@ export class ChatTool extends ChatInvocationTool {
   private resolveCompletionMode(
     args: {
       completion_mode?: unknown;
-      completionMode?: unknown;
       await_final_message?: boolean;
-      awaitFinalMessage?: boolean;
       await_response?: boolean;
-      awaitResponse?: boolean;
     },
     overrides?: {
       awaitFinalMessageOverride?: boolean;
@@ -1887,9 +1866,9 @@ export class ChatTool extends ChatInvocationTool {
       return overrides.awaitResponseOverride ? 'response' : 'queued';
     }
 
-    const explicitCompletionMode =
-      normalizeCompletionMode((args as { completion_mode?: unknown }).completion_mode) ??
-      normalizeCompletionMode((args as { completionMode?: unknown }).completionMode);
+    const explicitCompletionMode = normalizeCompletionMode(
+      (args as { completion_mode?: unknown }).completion_mode
+    );
     if (explicitCompletionMode) {
       return explicitCompletionMode;
     }
@@ -1897,9 +1876,7 @@ export class ChatTool extends ChatInvocationTool {
     const awaitFinalMessage =
       typeof (args as { await_final_message?: unknown }).await_final_message === 'boolean'
         ? (args as { await_final_message?: boolean }).await_final_message
-        : typeof (args as { awaitFinalMessage?: unknown }).awaitFinalMessage === 'boolean'
-          ? (args as { awaitFinalMessage?: boolean }).awaitFinalMessage
-          : undefined;
+        : undefined;
     if (typeof awaitFinalMessage === 'boolean') {
       return awaitFinalMessage ? 'finalized' : 'queued';
     }
@@ -1907,9 +1884,7 @@ export class ChatTool extends ChatInvocationTool {
     const awaitResponse =
       typeof (args as { await_response?: unknown }).await_response === 'boolean'
         ? (args as { await_response?: boolean }).await_response
-        : typeof (args as { awaitResponse?: unknown }).awaitResponse === 'boolean'
-          ? (args as { awaitResponse?: boolean }).awaitResponse
-          : undefined;
+        : undefined;
     if (awaitResponse === false) {
       return 'queued';
     }
@@ -2886,11 +2861,7 @@ export class ChatTool extends ChatInvocationTool {
     try {
       const storageManager = container.resolve(FileStorageManager);
       const explicitWorkspaceId =
-        typeof args.workspaceId === 'string'
-          ? args.workspaceId.trim()
-          : typeof args.workspace_id === 'string'
-            ? args.workspace_id.trim()
-            : '';
+        typeof args.workspace_id === 'string' ? args.workspace_id.trim() : '';
       if (explicitWorkspaceId) {
         return explicitWorkspaceId;
       }

@@ -65,6 +65,23 @@ test('Root agent prompt includes proactive environment recovery guidance', () =>
   assert.match(systemPrompt, /Never approve your own pending tool executions/i);
 });
 
+test('Root agent requires causal fixes instead of containment-only band-aids', () => {
+  assert.match(systemPrompt, /Fix root causes, not symptoms/i);
+  assert.match(systemPrompt, /never completion by itself/i);
+  assert.match(systemPrompt, /identify the owning causal boundary/i);
+  assert.match(systemPrompt, /add a focused regression test for the exact failure mode/i);
+  assert.match(systemPrompt, /fix the shared system invariant/i);
+  assert.match(systemPrompt, /ambiguous destructive file mutations as invalid input/i);
+  assert.match(systemPrompt, /optimistic-concurrency hashes/i);
+  assert.match(systemPrompt, /partial historical event into replacement file content/i);
+});
+
+test('Root agent uses the canonical p1_chat parameter spelling', () => {
+  assert.match(systemPrompt, /canonical snake_case parameters exactly as advertised by its schema/i);
+  assert.match(systemPrompt, /including an explicit `session_id`/i);
+  assert.doesNotMatch(systemPrompt, /supported `sessionId` alias/i);
+});
+
 test('Root agent prompt requires proof for visible bugfix and stream validation work', () => {
   assert.match(systemPrompt, /For bug fixes, UI\/runtime repairs/i);
   assert.match(systemPrompt, /treat proof as required before calling `respond_to_user`/i);
@@ -82,7 +99,7 @@ test('Root agent prompt requires completed todos to be marked done with proof im
     systemPrompt,
     /Mark each todo done with `p1_todo` `action: "mark_done"` immediately/i
   );
-  assert.match(systemPrompt, /best proof-producing `toolExecutionId`/i);
+  assert.match(systemPrompt, /exact inspected `proof\.imageAssetUri`/i);
   assert.match(systemPrompt, /Do not leave completed work pending until the final response/i);
 });
 

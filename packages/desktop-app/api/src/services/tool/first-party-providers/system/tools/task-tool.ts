@@ -1608,7 +1608,7 @@ export class TaskTool extends BaseTool {
             ? { provider: continuationProviderSettings.provider }
             : {}),
           ...(continuationProviderSettings.chatModel
-            ? { chatModel: continuationProviderSettings.chatModel }
+            ? { chat_model: continuationProviderSettings.chatModel }
             : {}),
         },
         {

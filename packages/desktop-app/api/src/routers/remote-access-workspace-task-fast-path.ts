@@ -116,7 +116,7 @@ const buildDefaultChatTaskSequence = (params: {
           action: 'send_message',
           message,
           create_session_id: '{{workflow.sessionId}}',
-          ...(isAgleTask ? { provider: 'aglit', chatModel: 'gpt-5.5' } : {}),
+          ...(isAgleTask ? { provider: 'aglit', chat_model: 'gpt-5.5' } : {}),
         },
         metadata: {
           taskExecution: {

@@ -950,7 +950,7 @@ describe('ChatTool', () => {
           message: 'Debug the mobile app login flow on the connected iPhone',
           create_session_id: 'aglit-mobile-qa-session',
           agent_id: 'test-agent',
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+          workspace_id: '5c380cb04542b8c3a1d56ae108cd7c7d',
           await_response: false,
         } as any,
         { agentId: 'root-agent', sessionId: 'root-session-without-workspace' }
@@ -2157,7 +2157,7 @@ describe('ChatTool', () => {
       });
     });
 
-    it('should normalize camelCase chat target aliases before routing', async () => {
+    it('should reject camelCase chat target aliases without dispatching or creating a chat', async () => {
       const sendMessageSpy = jest.spyOn(chatTool as any, 'sendMessage').mockResolvedValue({
         content: [{ type: 'text', text: 'queued' }],
         isError: false,
@@ -2173,28 +2173,29 @@ describe('ChatTool', () => {
         { agentId: 'caller-agent', sessionId: 'caller-session' }
       );
 
-      expect(result.isError).toBe(false);
-      expect(sendMessageSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          session_id: 'intended-session',
-          agent_id: 'intended-agent',
-        }),
-        expect.objectContaining({ sessionId: 'caller-session' })
-      );
+      expect(result.isError).toBe(true);
+      expect(result.content[0]).toMatchObject({
+        type: 'text',
+        text: expect.stringContaining("Unsupported p1_chat parameter 'sessionId'"),
+      });
+      expect(result.content[0]).toMatchObject({
+        text: expect.stringContaining('No chat action was performed'),
+      });
+      expect(sendMessageSpy).not.toHaveBeenCalled();
     });
 
-    it('should reject conflicting chat target aliases', async () => {
+    it('should reject agentId even when session_id is canonical', async () => {
       const result: CallToolResult = await chatTool.execute({
         action: 'send_message',
         message: 'Continue a task',
         session_id: 'snake-session',
-        sessionId: 'camel-session',
+        agentId: 'camel-agent',
       } as any);
 
       expect(result.isError).toBe(true);
       expect(result.content[0]).toMatchObject({
         type: 'text',
-        text: expect.stringContaining('Conflicting session_id and sessionId'),
+        text: expect.stringContaining("Unsupported p1_chat parameter 'agentId'"),
       });
     });
 
