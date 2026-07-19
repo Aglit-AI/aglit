@@ -9,6 +9,7 @@ import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
   getSessionTimelineRoleCounts,
+  readFirstSessionTimelineEntries,
   readRecentSessionTimelineEntries,
 } from './session-timeline-log';
 
@@ -52,5 +53,27 @@ describe('session-timeline-log', () => {
       user: 100,
       tool: 50,
     });
+  });
+
+  it('reads only the timeline prefix needed by provider routing', () => {
+    const sessionPath = path.join(tmpRoot, 'sessions', 'session-provider-prefix');
+    ensureSessionTimeline(sessionPath);
+    for (let index = 0; index < 150; index += 1) {
+      appendSessionTimelineEntry(sessionPath, {
+        role: index === 0 ? 'assistant' : 'tool',
+        content: `entry-${index}`,
+        timestamp: new Date(1780000000000 + index).toISOString(),
+      } as any);
+    }
+
+    const entries = readFirstSessionTimelineEntries(sessionPath, 5);
+
+    expect(entries.map(entry => entry.content)).toEqual([
+      'entry-0',
+      'entry-1',
+      'entry-2',
+      'entry-3',
+      'entry-4',
+    ]);
   });
 });

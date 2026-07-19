@@ -73,7 +73,7 @@ import { resolveSessionPath } from '../chat/session-path-resolver';
 import {
   appendSessionTimelineEntry,
   hasSessionTimelineEntries,
-  readAllSessionTimelineEntries,
+  readFirstSessionTimelineEntries,
   readRecentSessionTimelineEntries,
 } from '../chat/session-timeline-log';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
@@ -966,7 +966,7 @@ const readSessionProviderLockFromConversation = (
     if (!hasSessionTimelineEntries(sessionPath)) {
       return undefined;
     }
-    const entries = readAllSessionTimelineEntries(sessionPath).slice(0, maxLines);
+    const entries = readFirstSessionTimelineEntries(sessionPath, maxLines);
     for (const entry of entries) {
       try {
         const providerFromMetadata =

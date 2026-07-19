@@ -491,6 +491,29 @@ export const readAllSessionTimelineEntries = (sessionPath: string): SessionTimel
   return entries;
 };
 
+export const readFirstSessionTimelineEntries = (
+  sessionPath: string,
+  limit: number
+): SessionTimelineLogEntry[] => {
+  const target = Number.isFinite(limit) ? Math.max(0, Math.trunc(limit)) : 0;
+  if (target === 0) return [];
+
+  const manifest = loadSessionTimelineManifest(sessionPath);
+  const entries: SessionTimelineLogEntry[] = [];
+  for (const chunk of manifest.chunks) {
+    const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
+    if (!fs.existsSync(chunkPath)) continue;
+    try {
+      const remaining = target - entries.length;
+      entries.push(...parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8')).slice(0, remaining));
+    } catch {
+      // Ignore malformed or unreadable chunks while scanning the bounded prefix.
+    }
+    if (entries.length >= target) break;
+  }
+  return entries;
+};
+
 export const readRecentSessionTimelineEntries = (
   sessionPath: string,
   options: ReadTimelineOptions
