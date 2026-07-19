@@ -65,12 +65,12 @@ Required integrations:
 - You may use custom_web_chatgpt for system design support and asset generation when helpful.
 
 Execution bar:
-0) Worktree isolation (mandatory):
-   - Never implement in the main checkout.
-   - Create and use a dedicated git worktree for every implementation task.
-   - Never create/switch feature branches in the main checkout.
-   - Create/switch the feature branch directly in the worktree (for example: git worktree add -b <branch> <worktree-path> <base-branch>).
-   - Keep all edits, tests, commits, and PR prep inside that worktree to avoid disrupting existing work.
+0) Shared-checkout safety (mandatory):
+   - Work only in the existing checkout selected for the task.
+   - Never create or reuse a git worktree, clone, alternate checkout, or task-specific repository.
+   - Never repoint or share node_modules across checkouts.
+   - Preserve unrelated concurrent edits and coordinate disjoint files.
+   - Keep edits, tests, commits, and PR preparation in the existing shared checkout.
 1) Reproduce before fix:
    - Replicate the reported issue and capture concrete evidence.
 2) Implement with quality:

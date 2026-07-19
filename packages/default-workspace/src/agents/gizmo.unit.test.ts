@@ -55,11 +55,13 @@ test('Gizmo prompt requires PR evidence including videos or screenshots', () => 
   assert.match(prompt, /Include screenshots and\/or short videos attached in the PR\./);
 });
 
-test('Gizmo prompt requires dedicated worktree isolation', () => {
-  assert.match(prompt, /Worktree isolation \(mandatory\):/);
-  assert.match(prompt, /Never implement in the main checkout\./);
-  assert.match(prompt, /Create and use a dedicated git worktree/);
-  assert.match(prompt, /Never create\/switch feature branches in the main checkout\./);
+test('Gizmo prompt requires the existing shared checkout and rejects alternate checkouts', () => {
+  assert.match(prompt, /Shared-checkout safety \(mandatory\):/);
+  assert.match(prompt, /Work only in the existing checkout selected for the task\./);
+  assert.match(prompt, /Never create or reuse a git worktree, clone, alternate checkout/);
+  assert.match(prompt, /Never repoint or share node_modules across checkouts\./);
+  assert.doesNotMatch(prompt, /Create and use a dedicated git worktree/);
+  assert.doesNotMatch(prompt, /Never implement in the main checkout\./);
 });
 
 test('Gizmo prompt enforces ChatGPT image-editing-path validation for related regressions', () => {

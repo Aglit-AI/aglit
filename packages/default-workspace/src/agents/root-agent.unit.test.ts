@@ -151,6 +151,22 @@ test('Root agent delegates managed-device and production regressions to Agle wit
   );
 });
 
+test('Root agent keeps computer workflows in the existing checkout', () => {
+  assert.match(systemPrompt, /Computer Workflow Repository Safety/);
+  assert.match(systemPrompt, /work only in the existing checkout selected for the task/i);
+  assert.match(systemPrompt, /Never create or reuse a git worktree, clone, alternate checkout/i);
+  assert.match(systemPrompt, /A request to make a branch or PR is not permission/i);
+  assert.match(systemPrompt, /never repoint or share node_modules across checkouts/i);
+});
+
+test('Root agent unlocks a managed physical iPhone before asking the user', () => {
+  assert.match(systemPrompt, /physical-iPhone work finds the device locked/i);
+  assert.match(systemPrompt, /Call `p1_passwords` without a provider/i);
+  assert.match(systemPrompt, /`p1_iphone` with `action: "unlock"`/i);
+  assert.match(systemPrompt, /Never expose the passcode/i);
+  assert.match(systemPrompt, /Ask the user only if no managed passcode is configured/i);
+});
+
 test('Background agents request clarification instead of pretending a blocker is final', () => {
   assert.match(systemPrompt, /`p1_system request_clarification` only when truly blocked/i);
   assert.match(systemPrompt, /Never mark or accept a todo as `not_possible` merely because/i);
