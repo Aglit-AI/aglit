@@ -1052,6 +1052,11 @@ describe('TaskTool', () => {
           sequence: { tool: { id: 'node', type: 'call-tool', config: {} } },
           createdAt: '2026-07-01T10:00:00.000Z',
           updatedAt: '2026-07-02T10:00:00.000Z',
+          latestRun: {
+            id: 'run-heavy',
+            actionSnapshot: { logs: ['detail that belongs in get/get_run'] },
+          },
+          latestRunStatus: 'running',
         },
       ]),
     };
@@ -1073,6 +1078,11 @@ describe('TaskTool', () => {
       total: 1,
       hasMore: false,
     });
+    expect((result._meta?.result as any).tasks[0]).toMatchObject({
+      id: 'task-fast-list',
+      latestRunStatus: 'running',
+    });
+    expect((result._meta?.result as any).tasks[0].latestRun).toBeUndefined();
   });
 
   it('paginates task lists before materializing output', async () => {

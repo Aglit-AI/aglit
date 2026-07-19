@@ -11,6 +11,7 @@ import {
   InvalidTaskListCursorError,
   paginateTaskList,
 } from '../services/task/task-list-pagination';
+import { compactTasksForList } from '../services/task/task-list-output';
 import {
   getConfiguredTaskAgentId,
   TaskSchedulerService,
@@ -509,7 +510,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             {
               success: true,
               action: 'list',
-              tasks: materializeTasksForOutput(page),
+              tasks: compactTasksForList(materializeTasksForOutput(page)),
               total,
               hasMore,
               ...(nextCursor ? { nextCursor } : {}),

@@ -285,6 +285,11 @@ describe('remote-access-workspace-task-fast-path', () => {
         status: 'draft',
         trigger: [],
         sequence: {},
+        latestRun: {
+          id: 'run-heavy',
+          actionSnapshot: { logs: ['detail that belongs in get/get_run'] },
+        },
+        latestRunStatus: 'running',
       },
     ]);
     const payload = {
@@ -335,6 +340,9 @@ describe('remote-access-workspace-task-fast-path', () => {
         }),
       })
     );
+    const listedTask = response.json.mock.calls[0][0].result._meta.result.tasks[0];
+    expect(listedTask.latestRunStatus).toBe('running');
+    expect(listedTask.latestRun).toBeUndefined();
   });
 
   it('bounds and paginates the direct task list fast path', async () => {

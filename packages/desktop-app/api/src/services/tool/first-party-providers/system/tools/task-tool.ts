@@ -41,6 +41,7 @@ import {
   InvalidTaskListCursorError,
   paginateTaskList,
 } from '../../../../task/task-list-pagination';
+import { compactTasksForList } from '../../../../task/task-list-output';
 import { container } from 'tsyringe';
 import { ToolsProviderService } from '../../../tools-provider-service';
 import {
@@ -1717,7 +1718,7 @@ export class TaskTool extends BaseTool {
       {
         success: true,
         action: 'list',
-        tasks: materializeTasksForOutput(enriched),
+        tasks: compactTasksForList(materializeTasksForOutput(enriched)),
         total,
         hasMore,
         ...(nextCursor ? { nextCursor } : {}),
