@@ -92,6 +92,12 @@ export const shouldRunWebRtcViewerReconnect = ({
   visibilityState: DocumentVisibilityState | undefined;
 }): boolean => visibilityState !== 'hidden';
 
+export const shouldPreserveWebRtcViewerWhenHidden = ({
+  streamType,
+}: {
+  streamType: VisualStreamType;
+}): boolean => streamType === 'desktop';
+
 export const shouldReconnectWebRtcAfterMediaStall = ({
   connectionState,
   mediaTransportStalled,
@@ -124,6 +130,12 @@ export const shouldUseCloudflareRealtimeDesktopFanout = ({
   streamType === 'desktop' &&
   !captureSpeakerAudio &&
   !viewerMicrophoneEnabled;
+
+export const shouldUseCloudflareRealtimeInputTransport = ({
+  controlPlaneEnabled,
+}: {
+  controlPlaneEnabled: boolean;
+}): boolean => controlPlaneEnabled;
 
 export const shouldPrimeRemoteSessionAuth = ({
   hasScopedOwnerToken,

@@ -22,9 +22,11 @@ import {
 import {
   buildWebRtcViewerTargetKey,
   shouldPrimeRemoteSessionAuth,
+  shouldPreserveWebRtcViewerWhenHidden,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
   shouldUseCloudflareRealtimeDesktopFanout,
+  shouldUseCloudflareRealtimeInputTransport,
   type UseWebRtcLiveStreamViewerOptions,
 } from './useWebRtcLiveStreamViewerHelpers';
 import {
@@ -61,6 +63,7 @@ import {
 import { getContainedMediaContentRect } from './mediaContentRect';
 import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
 import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealtimePublicApi';
+import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from './cloudflareRealtimeProtocol';
 import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
 
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
@@ -1194,8 +1197,13 @@ export const useWebRtcLiveStreamViewer = ({
         cloudflareRealtimeViewerRef.current = viewer;
         webRtcResolvedAgentIdRef.current = resolvedAgentId;
         webRtcResolvedChatSessionIdRef.current = sessionId;
-        webRtcInputReliableChannelRef.current = viewer.inputTransport;
-        webRtcInputVolatileChannelRef.current = viewer.inputTransport;
+        const realtimeInputTransport = shouldUseCloudflareRealtimeInputTransport({
+          controlPlaneEnabled: CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
+        })
+          ? viewer.inputTransport
+          : null;
+        webRtcInputReliableChannelRef.current = realtimeInputTransport;
+        webRtcInputVolatileChannelRef.current = realtimeInputTransport;
         await viewer.connect();
         return;
       }
@@ -2643,6 +2651,10 @@ export const useWebRtcLiveStreamViewer = ({
 
     const suspendHiddenViewer = () => {
       markBackgrounded();
+      if (shouldPreserveWebRtcViewerWhenHidden({ streamType })) {
+        recordViewerDebugStep('viewer-preserved-hidden');
+        return;
+      }
       if (!webRtcPeerRef.current && !webRtcSessionIdRef.current && !webRtcStartingRef.current) {
         return;
       }
@@ -2786,6 +2798,7 @@ export const useWebRtcLiveStreamViewer = ({
     shouldUseDedicatedWebRtc,
     stopWebRtcViewer,
     streamId,
+    streamType,
     webRtcClientActive,
     webRtcPeerRef,
     webRtcSessionIdRef,

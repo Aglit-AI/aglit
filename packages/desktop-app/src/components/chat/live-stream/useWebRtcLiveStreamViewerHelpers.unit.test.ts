@@ -5,9 +5,11 @@ import {
   WEBRTC_IDLE_STOP_GRACE_MS,
   getWebRtcViewerStopDelay,
   shouldPrimeRemoteSessionAuth,
+  shouldPreserveWebRtcViewerWhenHidden,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
   shouldUseCloudflareRealtimeDesktopFanout,
+  shouldUseCloudflareRealtimeInputTransport,
 } from './useWebRtcLiveStreamViewerHelpers';
 
 describe('getWebRtcViewerStopDelay', () => {
@@ -31,6 +33,11 @@ describe('WebRTC viewer visibility lifecycle', () => {
 
   it('allows the foreground lifecycle to recover only when needed', () => {
     expect(shouldRunWebRtcViewerReconnect({ visibilityState: 'visible' })).toBe(true);
+  });
+
+  it('preserves an active desktop viewer while the production tab is hidden', () => {
+    expect(shouldPreserveWebRtcViewerWhenHidden({ streamType: 'desktop' })).toBe(true);
+    expect(shouldPreserveWebRtcViewerWhenHidden({ streamType: 'terminal' })).toBe(false);
   });
 });
 
@@ -96,6 +103,11 @@ describe('Cloudflare desktop fanout selection', () => {
         workspaceId: 'workspace_demo',
       })
     ).toBe(false);
+  });
+
+  it('does not expose the fanout input transport while its control plane is disabled', () => {
+    expect(shouldUseCloudflareRealtimeInputTransport({ controlPlaneEnabled: false })).toBe(false);
+    expect(shouldUseCloudflareRealtimeInputTransport({ controlPlaneEnabled: true })).toBe(true);
   });
 });
 
