@@ -1222,6 +1222,7 @@ describe('PushNotificationService todo completed notifications', () => {
       workspaceId: 'workspace-1',
       sessionId: 'session-1',
       toolReason: 'Track the notification proof work requested by the user.',
+      allowedNotificationRecipientEmails: ['owner@aglit.ai'],
     });
 
     expect(sendToUser).toHaveBeenCalledTimes(1);
@@ -1254,6 +1255,76 @@ describe('PushNotificationService todo completed notifications', () => {
       sessionId: 'session-1',
       deepLink: expectedDeepLink,
     });
+    expect(sendToUser.mock.calls[0]?.[3]).toEqual({
+      recipientEmails: ['owner@aglit.ai'],
+    });
+  });
+
+  it('deduplicates task-created retries across service restarts', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-created-dedupe-'));
+    const storageManager = createMockStorageManager(userDataRoot);
+    const firstService = new PushNotificationService(storageManager as any);
+    const firstSend = jest.fn<SendToUserMock>(async () => [
+      {
+        deviceId: 'device-1',
+        success: true,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    (firstService as any).sendToUser = firstSend;
+    const args = [
+      'access-token',
+      'aglit-agle-agent',
+      'task-deduped',
+      {
+        agentName: 'Agle',
+        taskName: 'Notify task owner once',
+        ticketId: 'AGLE-1277',
+        allowedNotificationRecipientEmails: ['owner@aglit.ai'],
+      },
+    ] as const;
+
+    await Promise.all([
+      firstService.sendTaskCreatedNotification(...args),
+      firstService.sendTaskCreatedNotification(...args),
+    ]);
+    expect(firstSend).toHaveBeenCalledTimes(1);
+
+    const restartedService = new PushNotificationService(storageManager as any);
+    const restartedSend = jest.fn<SendToUserMock>(async () => []);
+    (restartedService as any).sendToUser = restartedSend;
+
+    expect(await restartedService.sendTaskCreatedNotification(...args)).toEqual([]);
+    expect(restartedSend).not.toHaveBeenCalled();
+  });
+
+  it('allows a task-created retry after delivery fails', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-created-retry-'));
+    const service = new PushNotificationService(createMockStorageManager(userDataRoot) as any);
+    const sendToUser = jest
+      .fn<SendToUserMock>()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          deviceId: 'device-1',
+          success: true,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    (service as any).sendToUser = sendToUser;
+    const args = [
+      'access-token',
+      'aglit-agle-agent',
+      'task-retry',
+      {
+        agentName: 'Agle',
+        taskName: 'Retry owner notification',
+      },
+    ] as const;
+
+    expect(await service.sendTaskCreatedNotification(...args)).toEqual([]);
+    expect(await service.sendTaskCreatedNotification(...args)).toHaveLength(1);
+    expect(sendToUser).toHaveBeenCalledTimes(2);
   });
 
   it('falls back to the task name when a creation reason is absent', async () => {

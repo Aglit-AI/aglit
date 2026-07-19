@@ -25,6 +25,7 @@ const ENCRYPTED_NOTIFICATION_ASSET_TTL_MS = 15 * 60 * 1000;
 const ENCRYPTED_NOTIFICATION_ASSET_MAX_BYTES = 8 * 1024 * 1024;
 const CLARIFICATION_NOTIFICATION_COOLDOWN_MS = 30 * 60 * 1000;
 const APPROVAL_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
+const TASK_CREATED_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const TODO_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const SESSION_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
@@ -471,6 +472,7 @@ export class PushNotificationService {
   >();
   private readonly recentClarificationNotifications = new Map<string, number>();
   private readonly recentApprovalNotifications = new Map<string, number>();
+  private readonly recentTaskCreatedNotifications = new Map<string, number>();
   private readonly recentTodoCompletionNotifications = new Map<string, number>();
   private readonly recentSessionCompletionNotifications = new Map<string, number>();
   private notificationAuditWrite: Promise<void> = Promise.resolve();
@@ -1604,8 +1606,22 @@ export class PushNotificationService {
       workspaceId?: string;
       sessionId?: string;
       toolReason?: string;
+      allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
+    const taskCreatedDedupe = await this.reserveNotificationDedupe(
+      'task-created',
+      `${agentId.trim()}:${taskId.trim()}`,
+      TASK_CREATED_NOTIFICATION_DEDUPE_TTL_MS,
+      this.recentTaskCreatedNotifications
+    );
+    if (!taskCreatedDedupe.reserved) {
+      console.log('🔕 [PushNotificationService] Suppressing duplicate task created notification', {
+        agentId,
+        taskId,
+      });
+      return [];
+    }
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const taskLabel = notificationFallbackBody(options.taskName, 'New task');
     const publicTaskId = notificationFallbackBody(options.ticketId, taskId);
@@ -1669,7 +1685,16 @@ export class PushNotificationService {
       },
     };
 
-    return this.sendToUser(accessToken, payload, sensitivePayload);
+    const results = await this.sendToUser(accessToken, payload, sensitivePayload, {
+      recipientEmails: options.allowedNotificationRecipientEmails,
+    });
+    if (!results.some(result => result.success)) {
+      await this.releaseNotificationDedupe(
+        taskCreatedDedupe.storageKey,
+        this.recentTaskCreatedNotifications
+      );
+    }
+    return results;
   }
 
   async sendTaskUpdatedNotification(
