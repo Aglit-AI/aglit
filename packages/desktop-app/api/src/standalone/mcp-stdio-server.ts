@@ -58,8 +58,7 @@ const SDK_HANDOFF_GRACE_MS =
 const SDK_PERSISTED_RESULT_TIMEOUT_MS =
   Number.parseInt(process.env.AGLIT_MCP_PERSISTED_RESULT_TIMEOUT_MS || '', 10) || 300_000;
 process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
-process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK =
-  process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '0';
+process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '0';
 process.env.AGLIT_SDK_TRANSPORT = process.env.AGLIT_SDK_TRANSPORT || 'http';
 
 // The supervisor is the only MCP/SDK address. Generation ports are private implementation
@@ -1348,6 +1347,7 @@ function setupMCPHandlers(server: Server) {
                   sessionPath: effectiveSessionPath,
                   toolExecutionId: requestedToolExecutionId,
                   timeoutMs: SDK_PERSISTED_RESULT_TIMEOUT_MS,
+                  transportFailureGraceMs: SDK_HANDOFF_GRACE_MS,
                   log: message => process.stderr.write(`✅ [MCP Stdio] ${message}\n`),
                 })
               : (await executeTool(executeToolRequest)).data;

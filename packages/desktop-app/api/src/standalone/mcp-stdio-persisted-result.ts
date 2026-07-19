@@ -17,6 +17,7 @@ type ExecuteToolWithPersistedResultRecoveryOptions = {
   toolExecutionId: string;
   timeoutMs: number;
   pollIntervalMs?: number;
+  transportFailureGraceMs?: number;
   log?: (message: string) => void;
 };
 
@@ -79,14 +80,22 @@ export const executeToolWithPersistedResultRecovery = async ({
   toolExecutionId,
   timeoutMs,
   pollIntervalMs = 250,
+  transportFailureGraceMs = 2_000,
   log = () => undefined,
 }: ExecuteToolWithPersistedResultRecoveryOptions): Promise<McpToolExecutionResponse> => {
   let cancelled = false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
-  const transportResult = executeOnce().then(({ data }) => ({
-    source: 'transport' as const,
-    response: data,
-  }));
+  let transportFailureGraceTimeout: ReturnType<typeof setTimeout> | undefined;
+  const transportResult = executeOnce().then(
+    ({ data }) => ({
+      source: 'transport' as const,
+      response: data,
+    }),
+    error => ({
+      source: 'transport-error' as const,
+      error,
+    })
+  );
   const persistedResult = waitForPersistedToolResult(
     sessionPath,
     toolExecutionId,
@@ -109,7 +118,23 @@ export const executeToolWithPersistedResultRecovery = async ({
   });
 
   try {
-    const outcome = await Promise.race([transportResult, persistedResult, timedOut]);
+    let outcome = await Promise.race([transportResult, persistedResult, timedOut]);
+    if (outcome.source === 'transport-error') {
+      const transportFailure = outcome;
+      outcome = await Promise.race([
+        persistedResult,
+        timedOut,
+        new Promise<typeof transportFailure>(resolve => {
+          transportFailureGraceTimeout = setTimeout(
+            () => resolve(transportFailure),
+            Math.max(0, transportFailureGraceMs)
+          );
+        }),
+      ]);
+      if (outcome.source === 'transport-error') {
+        throw outcome.error;
+      }
+    }
     if (outcome.source === 'persistence') {
       log(`Recovered completed tool result from persistence: ${toolExecutionId}`);
     }
@@ -118,6 +143,9 @@ export const executeToolWithPersistedResultRecovery = async ({
     cancelled = true;
     if (timeout) {
       clearTimeout(timeout);
+    }
+    if (transportFailureGraceTimeout) {
+      clearTimeout(transportFailureGraceTimeout);
     }
   }
 };
