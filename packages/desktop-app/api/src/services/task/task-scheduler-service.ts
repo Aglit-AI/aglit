@@ -2056,7 +2056,10 @@ export class TaskSchedulerService {
     return true;
   }
 
-  public terminateTaskProviderInvocations(task: Task): boolean {
+  public terminateTaskProviderInvocations(
+    task: Task,
+    options: { markSessionCancelled?: boolean } = {}
+  ): boolean {
     const taskKeys = this.getTaskIdentityKeys(task);
     let terminated = false;
     for (const invocation of getResidentProviderInvocations()) {
@@ -2065,7 +2068,7 @@ export class TaskSchedulerService {
       if (!streamId || !sessionId) continue;
       const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
       if (![...sessionKeys].some(key => taskKeys.has(key))) continue;
-      terminated = coldStopPersistedProviderInvocation(streamId) || terminated;
+      terminated = coldStopPersistedProviderInvocation(streamId, options) || terminated;
     }
     return terminated;
   }
@@ -2249,6 +2252,20 @@ export class TaskSchedulerService {
         }
       : undefined;
 
+    const admission = reserveAutomaticProviderStart({
+      source: 'task-scheduler',
+      reservationId: `task-scheduler:${task.id}:manual:${randomUUID()}`,
+      sessionIds: [this.getExistingTaskSessionId(task)].filter(
+        (value): value is string => typeof value === 'string' && value.length > 0
+      ),
+      taskIds: [task.id, task.ticketId].filter(
+        (value): value is string => typeof value === 'string' && value.length > 0
+      ),
+    });
+    if (!admission.accepted) {
+      throw new Error(`Task ${taskId} cannot start: ${admission.reason}`);
+    }
+
     this.incrementActiveRun(task.id);
     let execution: Awaited<ReturnType<TaskSchedulerService['startTaskExecution']>>;
     try {
@@ -2258,10 +2275,12 @@ export class TaskSchedulerService {
         runtime: options?.runtime,
       });
     } catch (error) {
+      admission.reservation.release();
       this.decrementActiveRun(task.id);
       throw error;
     }
     void execution.completion.finally(() => {
+      admission.reservation.release();
       this.decrementActiveRun(task.id);
     });
     return {
@@ -2718,6 +2737,20 @@ export class TaskSchedulerService {
             continue;
           }
 
+          const admission = reserveAutomaticProviderStart({
+            source: 'task-scheduler',
+            reservationId: `task-scheduler:${task.id}:email:${inbound.messageId}`,
+            sessionIds: [this.getExistingTaskSessionId(task)].filter(
+              (value): value is string => typeof value === 'string' && value.length > 0
+            ),
+            taskIds: [task.id, task.ticketId].filter(
+              (value): value is string => typeof value === 'string' && value.length > 0
+            ),
+          });
+          if (!admission.accepted) {
+            continue;
+          }
+
           this.incrementActiveRun(task.id);
           this.inFlightEmailMessageIds.add(inbound.messageId);
           seenThisTick.add(inbound.messageId);
@@ -2734,6 +2767,7 @@ export class TaskSchedulerService {
               `🚀 [TaskScheduler] Started email-triggered task ${task.id} runId=${execution.runId} sessionId=${execution.sessionId} for messageId=${inbound.messageId} launchMs=${Date.now() - executionStartedAt}`
             );
           } catch (error) {
+            admission.reservation.release();
             this.inFlightEmailMessageIds.delete(inbound.messageId);
             this.decrementActiveRun(task.id);
             throw error;
@@ -2753,6 +2787,7 @@ export class TaskSchedulerService {
                 error
               );
             } finally {
+              admission.reservation.release();
               this.inFlightEmailMessageIds.delete(inbound.messageId);
               this.decrementActiveRun(task.id);
             }
@@ -3997,6 +4032,7 @@ export class TaskSchedulerService {
       nextRunAt: null,
       status: 'completed',
     });
+    this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
   }
 
   private async recordRunningTaskProgress(
@@ -4485,6 +4521,7 @@ export class TaskSchedulerService {
       console.error('⚠️ [TaskScheduler] Failed to update nextRunAt:', error);
     }
 
+    this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
     this.unregisterSyntheticTaskSession(workflowContext.sessionId);
   }
 

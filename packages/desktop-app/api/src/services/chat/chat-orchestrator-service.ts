@@ -1485,7 +1485,10 @@ const terminatePersistedInvocationPid = (
   }
 };
 
-export const coldStopPersistedProviderInvocation = (streamId: string): boolean => {
+export const coldStopPersistedProviderInvocation = (
+  streamId: string,
+  options: { markSessionCancelled?: boolean } = {}
+): boolean => {
   const current = activeProviderInvocations.get(streamId);
   const record =
     readPersistedInvocationRecords().find(candidate => candidate.streamId === streamId) ??
@@ -1510,7 +1513,9 @@ export const coldStopPersistedProviderInvocation = (streamId: string): boolean =
     current.pausedByUser = true;
   }
   fs.writeFileSync(getInvocationPath(record.streamId), JSON.stringify(record, null, 2), 'utf8');
-  if (record.sessionId) markSessionAsUserCancelled(record.sessionId);
+  if (record.sessionId && options.markSessionCancelled !== false) {
+    markSessionAsUserCancelled(record.sessionId);
+  }
   terminatePersistedInvocationPid(record.pid, 'SIGKILL');
   return true;
 };

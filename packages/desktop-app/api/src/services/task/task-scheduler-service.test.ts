@@ -116,6 +116,13 @@ const createService = (): PrivateTaskSchedulerService => {
         .filter(invocation => invocation.provider !== 'task')
         .map(invocation => ({ ...invocation, pid: (invocation as any).pid ?? 1 })) as any
   );
+  jest
+    .spyOn(chatOrchestratorModule, 'reserveAutomaticProviderStart')
+    .mockImplementation(options => ({
+      accepted: true,
+      activeCount: 0,
+      reservation: { id: options.reservationId, release: jest.fn() },
+    }));
   const service = Object.create(TaskSchedulerService.prototype) as PrivateTaskSchedulerService;
   const getTask = jest.fn(async () => null);
   service.toolsProviderService = {
@@ -4996,6 +5003,12 @@ describe('TaskSchedulerService chat task session routing', () => {
     await expect(secondRunPromise).rejects.toThrow('Task task-concurrent-1 is already running');
 
     expect(executeTaskSpy).toHaveBeenCalledTimes(1);
+    expect(chatOrchestratorModule.reserveAutomaticProviderStart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'task-scheduler',
+        taskIds: expect.arrayContaining([task.id]),
+      })
+    );
     expect((service as any).runningTaskCounts.get(task.id)).toBe(1);
 
     (releaseFirst as (() => void) | null)?.();
@@ -5566,5 +5579,78 @@ describe('TaskSchedulerService chat task session routing', () => {
       'handy@aglit.ai',
       inbound.messageId
     );
+  });
+
+  it('reserves email-trigger ownership before starting its provider', async () => {
+    process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED = '1';
+    delete process.env.AGLIT_DISABLE_TASK_RESUMPTION;
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Start the reserved task',
+      threadId: 'thread-email-reservation',
+      messageId: 'message-email-reservation',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['handy@aglit.ai'],
+      subject: 'Reserved task',
+      receivedAt: new Date().toISOString(),
+      internetMessageId: '<message-email-reservation@example.com>',
+      references: [],
+    };
+    const task = {
+      id: 'task-email-reservation',
+      ticketId: 'AGLE-1363',
+      status: 'active',
+      trigger: [{ type: 'email', provider: 'gmail', mailbox: 'handy@aglit.ai' }],
+      sequence: { tool: { config: { agentId: 'handy-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([task]);
+    service.emailRelayService.listInboundMessages.mockResolvedValue([inbound]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-email-reservation',
+      sessionId: 'session-email-reservation',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).processEmailTriggers([task]);
+
+    expect(chatOrchestratorModule.reserveAutomaticProviderStart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'task-scheduler',
+        reservationId: expect.stringContaining(inbound.messageId),
+        taskIds: expect.arrayContaining([task.id, task.ticketId]),
+      })
+    );
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
+  });
+
+  it('cold-reaps terminal handoffs but preserves clarification pauses', async () => {
+    const service = createService();
+    const task = { id: 'task-terminal-reap', name: 'Terminal reap task' } as any;
+    const run = {
+      id: 'run-terminal-reap',
+      taskId: task.id,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+    } as any;
+    const terminateSpy = jest
+      .spyOn(service as any, 'terminateTaskProviderInvocations')
+      .mockReturnValue(true);
+
+    await (service as any).recordUserHandoffRunningTaskRun(
+      task,
+      run,
+      { type: 'handoff', action: 'request_clarification' },
+      new Date()
+    );
+    expect(terminateSpy).not.toHaveBeenCalled();
+
+    await (service as any).recordUserHandoffRunningTaskRun(
+      task,
+      run,
+      { type: 'handoff', action: 'respond_to_user' },
+      new Date()
+    );
+    expect(terminateSpy).toHaveBeenCalledWith(task, { markSessionCancelled: false });
   });
 });

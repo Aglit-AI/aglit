@@ -66,6 +66,37 @@ describe('AutomaticProviderAdmissionController', () => {
     ).toMatchObject({ accepted: false, reason: 'already_active' });
   });
 
+  it('serializes scheduler and recovery starts before either provider registers', () => {
+    const controller = new AutomaticProviderAdmissionController();
+    const scheduler = controller.reserve({
+      reservationId: 'scheduler:c0245dbe',
+      ownership: { sessionIds: ['c0245dbe'], taskIds: ['AGLE-1354'] },
+      activeOwnerships: [],
+      maxConcurrent: 3,
+    });
+    expect(scheduler.accepted).toBe(true);
+
+    expect(
+      controller.reserve({
+        reservationId: 'recovery:c0245dbe',
+        ownership: { sessionIds: ['c0245dbe'], taskIds: ['AGLE-1354'] },
+        activeOwnerships: [],
+        maxConcurrent: 3,
+      })
+    ).toMatchObject({ accepted: false, reason: 'already_active' });
+
+    if (!scheduler.accepted) throw new Error('Expected scheduler reservation');
+    scheduler.reservation.release();
+    expect(
+      controller.reserve({
+        reservationId: 'recovery:c0245dbe:retry',
+        ownership: { sessionIds: ['c0245dbe'], taskIds: ['AGLE-1354'] },
+        activeOwnerships: [],
+        maxConcurrent: 3,
+      }).accepted
+    ).toBe(true);
+  });
+
   it('releases a reservation idempotently', () => {
     const controller = new AutomaticProviderAdmissionController();
     const first = controller.reserve({
