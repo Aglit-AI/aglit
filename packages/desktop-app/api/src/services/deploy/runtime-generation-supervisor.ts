@@ -198,7 +198,6 @@ const SUPERVISOR_HEALTH_REFRESH_MS = 2_000;
 const ACTIVE_ROUTING_HEALTH_MAX_AGE_MS = 2_000;
 const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
 const ROUTING_HEALTH_TIMEOUT_MS = 2_500;
-const SUPERVISOR_INLINE_HEALTH_TIMEOUT_MS = 2_000;
 const PROXY_REQUEST_TIMEOUT_MS = 30_000;
 const configuredMaxInFlightShortProxyRequests = Number.parseInt(
   process.env.AGLIT_MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS || '',
@@ -4258,8 +4257,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           this.appPath
         );
         const useCanonicalReplacement =
-          requiresCanonicalMacApp ||
-          (!preserveCanonicalApp && shouldInstallManagedAppViaCanonicalPath(appPath, this.appPath));
+          !preserveCanonicalApp &&
+          (requiresCanonicalMacApp ||
+            shouldInstallManagedAppViaCanonicalPath(appPath, this.appPath));
         preparedApp = useCanonicalReplacement
           ? await this.prepareCanonicalAppReplacement(appPath, generationId)
           : await this.prepareGenerationAppPath(appPath, generationId, {
@@ -4271,27 +4271,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           (useCanonicalReplacement ||
             path.resolve(preparedGenerationApp.appPath) !== path.resolve(this.appPath)) &&
           shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath);
-        const shouldActivateCanonicalWhilePreserving =
-          preserveCanonicalApp && requiresCanonicalMacApp;
-        if (shouldActivateCanonicalWhilePreserving) {
-          console.warn(
-            `[DeploySupervisor] Installing validated ${generationId} at the canonical macOS app path before activation.`
-          );
-          // Managed deploy tooling already validates and signs the isolated stage. Launching the
-          // stage as another Electron runtime adds a second macOS TCC identity, another full app
-          // copy, and recovery fan-out under pressure. Install it once and gate the replacement
-          // from the canonical executable instead.
-          await preparedGenerationApp.commit();
-          generation = await this.spawnGeneration({
-            id: generationId,
-            appPath: this.appPath,
-          });
-          await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
-          promotionOutcome = await this.promoteGenerationWithRollback(generation.id);
-          preparedApp = null;
-        } else if (preserveCanonicalApp) {
-          // Windows and non-bundle runtimes do not have macOS path-scoped TCC identity. Keep the
-          // zero-outage staged-generation handoff used on those platforms.
+        if (preserveCanonicalApp) {
+          // A live process must never share a bundle path that a later deployment mutates. macOS
+          // evaluates the responsible process when a ScreenCaptureKit/input helper starts; replacing
+          // /Applications/Aglit AI.app beneath retained generations invalidates that relationship and
+          // causes random post-deploy stream/input failures. Bundle-id/team-id TCC grants remain valid
+          // from the signed immutable generation copy, so validate and activate that path directly.
           generation = await this.spawnGeneration({
             id: generationId,
             appPath: preparedGenerationApp.appPath,
@@ -4492,16 +4477,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         !isPublicAliasProbe &&
         (!generationHealth || now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS)
       ) {
-        try {
-          generationHealth = await this.checkGenerationHealth(active, {
-            includePublicAlias: false,
-            timeoutMs: SUPERVISOR_INLINE_HEALTH_TIMEOUT_MS,
-            recoveryMode: 'threshold',
-          });
-        } catch (error) {
-          console.warn('[DeploySupervisor] Inline health refresh failed:', error);
-          this.refreshActiveGenerationHealthInBackground(active);
-        }
+        // Health is a high-frequency observation route, not a synchronization barrier. Return the
+        // last known state immediately and coalesce refreshes in the background; awaiting a fresh
+        // probe here made clients time out and retry, which amplified Cloudflare logs and could
+        // make scheduler generation fencing fail open under load.
+        this.refreshActiveGenerationHealthInBackground(active);
       }
       if (active && generationHealth && isPublicAliasProbe) {
         generationHealth = {

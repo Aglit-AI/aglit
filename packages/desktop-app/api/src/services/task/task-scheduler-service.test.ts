@@ -333,6 +333,50 @@ describe('TaskSchedulerService polling interval', () => {
     expect(fs.existsSync(service.leasePath)).toBe(false);
   });
 
+  it('denies the scheduler lease when supervised active-generation state is unavailable', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-scheduler-fence-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    process.env.AGLIT_SUPERVISED_GENERATION = '1';
+    process.env.AGLIT_DEPLOY_GENERATION_ID = 'retired-generation';
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+    jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('controller unavailable'));
+    const service = createConstructedService() as any;
+
+    await expect(service.tryOwnSchedulerLease('Scheduled')).resolves.toBe(false);
+    expect(fs.existsSync(service.leasePath)).toBe(false);
+
+    delete process.env.AGLIT_SUPERVISED_GENERATION;
+    delete process.env.AGLIT_DEPLOY_GENERATION_ID;
+    delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
+  });
+
+  it('reads scheduler ownership from the lightweight supervisor state route', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-scheduler-active-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    process.env.AGLIT_SUPERVISED_GENERATION = '1';
+    process.env.AGLIT_DEPLOY_GENERATION_ID = 'active-generation';
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(JSON.stringify({ supervisor: { activeGenerationId: 'active-generation' } }), {
+          status: 200,
+        })
+      );
+    const service = createConstructedService() as any;
+
+    await expect(service.tryOwnSchedulerLease('Scheduled')).resolves.toBe(true);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'http://127.0.0.1:49118/__aglit/deploy/status',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+
+    service.stop();
+    delete process.env.AGLIT_SUPERVISED_GENERATION;
+    delete process.env.AGLIT_DEPLOY_GENERATION_ID;
+    delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
+  });
+
   it('does not overlap ticks when a previous poll is still running', async () => {
     jest.useFakeTimers();
     delete process.env.AGLIT_TASK_POLL_INTERVAL_MS;

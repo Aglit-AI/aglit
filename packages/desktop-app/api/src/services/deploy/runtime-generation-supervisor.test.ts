@@ -661,6 +661,40 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     });
   });
 
+  it('returns cached local health immediately and refreshes stale state in the background', async () => {
+    const supervisor = makeSupervisor();
+    await supervisor.stateLoadPromise;
+    supervisor.state = {
+      activeGenerationId: 'active',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        active: {
+          id: 'active',
+          appPath: '/Applications/.aglit-deploys/generations/active/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'ready',
+          startedAt: Date.now() - 60_000,
+          desktopCaptureReady: true,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now() - 60_000,
+          },
+        },
+      },
+    };
+    supervisor.refreshActiveGenerationHealthInBackground = jest.fn();
+    const res = { statusCode: 0, setHeader: jest.fn(), end: jest.fn() };
+
+    await supervisor.handleRequest(request('/remote-access/api/health'), res as any);
+
+    expect(res.statusCode).toBe(200);
+    expect(supervisor.refreshActiveGenerationHealthInBackground).toHaveBeenCalledTimes(1);
+  });
+
   it('repairs an invalid active generation id to an existing live generation', async () => {
     const supervisor = makeSupervisor();
     await supervisor.stateLoadPromise;
@@ -1623,7 +1657,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }
   });
 
-  it('rolls back the canonical app when replacement readiness fails', async () => {
+  it('rolls back an immutable staged app when replacement readiness fails', async () => {
     const supervisor = makeSupervisor();
     supervisor.appPath = '/Applications/Aglit AI.app';
     const commit = jest.fn();
@@ -1649,8 +1683,8 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         },
       },
     };
-    supervisor.prepareCanonicalAppReplacement = jest.fn().mockReturnValue({
-      appPath: '/Applications/Aglit AI.app',
+    supervisor.prepareGenerationAppPath = jest.fn().mockReturnValue({
+      appPath: '/Applications/.aglit-deploys/generations/next/Aglit AI.app',
       commit,
       rollback,
     });
@@ -1706,20 +1740,21 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       error: 'Generation promotion failed; active generation was preserved',
       activeGenerationId: 'old',
     });
-    expect(supervisor.prepareCanonicalAppReplacement).toHaveBeenCalledWith(
+    expect(supervisor.prepareGenerationAppPath).toHaveBeenCalledWith(
       '/Applications/.aglit-deploys/next.stage/Aglit AI.app',
-      'next'
+      'next',
+      { preserveCanonicalApp: true }
     );
     expect(supervisor.verifyCandidateGenerationRouting).not.toHaveBeenCalled();
     expect(supervisor.verifyPublicCandidateCanary).not.toHaveBeenCalled();
     expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
-    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit).not.toHaveBeenCalled();
     expect(rollback).toHaveBeenCalled();
     expect(supervisor.state.activeGenerationId).toBe('old');
     expect(supervisor.state.generations.next.status).toBe('failed');
   });
 
-  it('activates a validated macOS deploy from the canonical app path', async () => {
+  it('activates a validated macOS deploy from an immutable generation path', async () => {
     const supervisor = makeSupervisor();
     const suspendPublisher = jest.fn().mockResolvedValue(undefined);
     const resumePublisher = jest.fn().mockResolvedValue(undefined);
@@ -1760,8 +1795,8 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         },
       },
     };
-    supervisor.prepareCanonicalAppReplacement = jest.fn().mockReturnValue({
-      appPath: '/Applications/Aglit AI.app',
+    supervisor.prepareGenerationAppPath = jest.fn().mockReturnValue({
+      appPath: '/Applications/.aglit-deploys/generations/next/Aglit AI.app',
       commit,
       rollback,
     });
@@ -1841,9 +1876,9 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.spawnGeneration).toHaveBeenCalledTimes(1);
     expect(supervisor.spawnGeneration).toHaveBeenCalledWith({
       id: 'next',
-      appPath: '/Applications/Aglit AI.app',
+      appPath: '/Applications/.aglit-deploys/generations/next/Aglit AI.app',
     });
-    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit).not.toHaveBeenCalled();
     expect(rollback).not.toHaveBeenCalled();
     expect(suspendPublisher).not.toHaveBeenCalled();
     expect(reconcilePublisher).toHaveBeenCalledTimes(1);

@@ -1,7 +1,10 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { TryCloudflareTunnelProvider } from './try-cloudflare-tunnel-provider';
+import {
+  isExpectedCloudflareClientAbort,
+  TryCloudflareTunnelProvider,
+} from './try-cloudflare-tunnel-provider';
 
 describe('TryCloudflareTunnelProvider', () => {
   const originalEnv = process.env;
@@ -47,6 +50,22 @@ describe('TryCloudflareTunnelProvider', () => {
     });
 
     expect((provider as any).resolveBinaryPath({ suppressErrors: false })).toBe(unpackedCandidate);
+  });
+
+  it('classifies routine client-aborted proxy requests separately from tunnel failures', () => {
+    expect(
+      isExpectedCloudflareClientAbort(
+        'ERR error="Incoming request ended abruptly: context canceled" connIndex=1'
+      )
+    ).toBe(true);
+    expect(
+      isExpectedCloudflareClientAbort(
+        'ERR failed to serve incoming request error="Failed to proxy HTTP: context canceled"'
+      )
+    ).toBe(true);
+    expect(
+      isExpectedCloudflareClientAbort('ERR failed to connect to origin: connection refused')
+    ).toBe(false);
   });
 
   it('skips executable candidates that cannot report a cloudflared version', async () => {

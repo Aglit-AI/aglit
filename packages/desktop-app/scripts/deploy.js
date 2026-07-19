@@ -24,7 +24,9 @@ function lowerDeployProcessPriority() {
   }
   try {
     os.setPriority(process.pid, 0);
-    console.log('[Deploy] Running build/deploy process at normal CPU priority with background I/O.');
+    console.log(
+      '[Deploy] Running build/deploy process at normal CPU priority with background I/O.'
+    );
   } catch (error) {
     console.warn(
       '[Deploy] Unable to lower build/deploy process priority:',
@@ -66,8 +68,7 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
     process.env.ROLLUP_MAX_PARALLEL_FILE_OPS || process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS;
   process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY =
     process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY || '1';
-  process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB =
-    process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || '2048';
+  process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB = process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || '2048';
 
   const resourceGuardRequested = process.env.AGLIT_DEPLOY_GUARD_RESOURCES === '1';
   if (!resourceGuardRequested || process.env.AGLIT_DEPLOY_ALLOW_UNGUARDED_RESOURCES === '1') {
@@ -79,8 +80,7 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
     return;
   }
 
-  process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE =
-    process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE || '1';
+  process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE = process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE || '1';
   process.env.AGLIT_DEPLOY_CPU_GOVERNOR = process.env.AGLIT_DEPLOY_CPU_GOVERNOR || '1';
   process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD =
     process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD || '1';
@@ -90,8 +90,7 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
     process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO || '0.75';
   process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD = process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD || '1';
   process.env.AGLIT_LOW_RESOURCE_THROTTLE = process.env.AGLIT_LOW_RESOURCE_THROTTLE || '1';
-  process.env.AGLIT_LOW_RESOURCE_MEMORY_GUARD =
-    process.env.AGLIT_LOW_RESOURCE_MEMORY_GUARD || '1';
+  process.env.AGLIT_LOW_RESOURCE_MEMORY_GUARD = process.env.AGLIT_LOW_RESOURCE_MEMORY_GUARD || '1';
   process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB =
     process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB || '3072';
   process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_RATIO =
@@ -813,6 +812,11 @@ const MANAGED_FAST_LINUX_DELTA_STAGE_DIR = path.join(
   'runtime-delta-stage'
 );
 const MANAGED_FAST_PLATFORM_BUILD_ROOT = path.join(DEPLOY_STATE_DIR, 'managed-fast', 'builds');
+const MANAGED_FAST_BUILD_STAMP_PATH = path.join(
+  DEPLOY_STATE_DIR,
+  'managed-fast',
+  'build-artifacts.json'
+);
 const MANAGED_FAST_MAC_RUNTIME_APP_PATH = path.join(
   DEPLOY_STATE_DIR,
   'managed-fast',
@@ -4468,6 +4472,7 @@ function buildManagedFastPathArtifacts({
   }
 
   run('node scripts/write-build-info.js', { env, cwd: DESKTOP_APP_DIR });
+  writeManagedFastBuildSignature({ changedFiles, skipInterfaceSync });
 }
 
 function isManagedUnpackedRuntimeOnlyEligible(changedFiles) {
@@ -4960,6 +4965,54 @@ function resolveManagedFastBuildOutputMarkers({ changedFiles, skipInterfaceSync 
   return markers;
 }
 
+function computeManagedFastBuildSignature({ changedFiles, skipInterfaceSync }) {
+  if (!Array.isArray(changedFiles)) {
+    return null;
+  }
+  const hash = crypto.createHash('sha256');
+  hash.update('managed-fast-build-v1\0');
+  hash.update(`skipInterfaceSync=${skipInterfaceSync ? '1' : '0'}\0`);
+  for (const filePath of [...changedFiles].sort()) {
+    const normalized = normalizeOptionalString(filePath);
+    if (!normalized) {
+      return null;
+    }
+    const absolutePath = path.join(REPO_ROOT, normalized);
+    if (!fs.existsSync(absolutePath) || !fs.statSync(absolutePath).isFile()) {
+      return null;
+    }
+    hash.update(normalized);
+    hash.update('\0');
+    hash.update(fs.readFileSync(absolutePath));
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
+function readManagedFastBuildSignature() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(MANAGED_FAST_BUILD_STAMP_PATH, 'utf8'));
+    return normalizeOptionalString(parsed?.signature);
+  } catch {
+    return null;
+  }
+}
+
+function writeManagedFastBuildSignature({ changedFiles, skipInterfaceSync }) {
+  const signature = computeManagedFastBuildSignature({ changedFiles, skipInterfaceSync });
+  if (!signature) {
+    return;
+  }
+  fs.mkdirSync(path.dirname(MANAGED_FAST_BUILD_STAMP_PATH), { recursive: true });
+  const temporaryPath = `${MANAGED_FAST_BUILD_STAMP_PATH}.${process.pid}.tmp`;
+  fs.writeFileSync(
+    temporaryPath,
+    JSON.stringify({ signature, createdAt: new Date().toISOString() }, null, 2),
+    'utf8'
+  );
+  fs.renameSync(temporaryPath, MANAGED_FAST_BUILD_STAMP_PATH);
+}
+
 function canReuseManagedFastPathArtifacts({ changedFiles, forceRebuild, skipInterfaceSync }) {
   if (forceRebuild) {
     return false;
@@ -4983,6 +5036,14 @@ function canReuseManagedFastPathArtifacts({ changedFiles, forceRebuild, skipInte
     return false;
   }
   if (!Array.isArray(changedFiles)) {
+    return false;
+  }
+
+  const currentSignature = computeManagedFastBuildSignature({
+    changedFiles,
+    skipInterfaceSync,
+  });
+  if (!currentSignature || readManagedFastBuildSignature() !== currentSignature) {
     return false;
   }
 
@@ -5477,9 +5538,13 @@ async function prepareManagedMacFastPayload({
     const unpackedDir = path.join(resourcesDir, 'app.asar.unpacked');
     fs.rmSync(MANAGED_FAST_MAC_RUNTIME_APP_PATH, { recursive: true, force: true });
     fs.mkdirSync(unpackedDir, { recursive: true });
-    fs.cpSync(path.join(DESKTOP_APP_DIR, 'dist-electron'), path.join(unpackedDir, 'dist-electron'), {
-      recursive: true,
-    });
+    fs.cpSync(
+      path.join(DESKTOP_APP_DIR, 'dist-electron'),
+      path.join(unpackedDir, 'dist-electron'),
+      {
+        recursive: true,
+      }
+    );
     if (fs.existsSync(path.join(DESKTOP_APP_DIR, 'dist'))) {
       fs.cpSync(path.join(DESKTOP_APP_DIR, 'dist'), path.join(unpackedDir, 'dist'), {
         recursive: true,
@@ -5498,11 +5563,7 @@ async function prepareManagedMacFastPayload({
       // Applying runtime resources changes the outer bundle seal. Re-sign the staged clone
       // with the stable Developer ID identity before supervisor promotion so TCC attribution
       // continues to satisfy the canonical app requirement.
-      extraArgs: [
-        '--unpacked-runtime-only',
-        '--sign-identity',
-        MANAGED_MAC_TCC_SIGN_IDENTITY,
-      ],
+      extraArgs: ['--unpacked-runtime-only', '--sign-identity', MANAGED_MAC_TCC_SIGN_IDENTITY],
     };
   } else {
     log('Packaging a coherent staged full bundle for managed macOS fast rollout.');
@@ -8952,9 +9013,7 @@ async function main() {
       if (isDryRun) {
         if (useManagedFastPath) {
           if (rolloutHosts.some(host => host.platform === 'mac')) {
-            log(
-              'Would build managed fast-path artifacts and prepare runtime delta payloads'
-            );
+            log('Would build managed fast-path artifacts and prepare runtime delta payloads');
           } else {
             log('Would build managed fast-path artifacts and prepare reusable managed payloads');
           }

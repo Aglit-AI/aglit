@@ -9,6 +9,15 @@ import { TunnelProvider, TunnelSpawnOptions } from './tunnel-provider';
 
 type LogFn = (...args: any[]) => void;
 
+const TRANSIENT_ABORT_LOG_SUMMARY_MS = 5 * 60_000;
+
+export function isExpectedCloudflareClientAbort(line: string): boolean {
+  return (
+    /Incoming request ended abruptly: context canceled/i.test(line) ||
+    /Failed to proxy HTTP: (?:Incoming request ended abruptly: )?context canceled/i.test(line)
+  );
+}
+
 export interface TryCloudflareTunnelProviderOptions {
   binaryName?: string;
   binaryPathCandidates?: string[];
@@ -113,6 +122,8 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     child.stderr?.setEncoding('utf-8');
 
     const label = options.agentId ? `cf-named:${options.agentId}` : 'cf-named:user-remote';
+    let suppressedClientAbortLines = 0;
+    let lastClientAbortSummaryAt = Date.now();
     const forward = (
       stream: NodeJS.ReadableStream | null,
       logger: (msg: string) => void,
@@ -125,7 +136,23 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
           .split(/\r?\n/)
           .map((line: string) => line.trim())
           .filter(Boolean)
-          .forEach((line: string) => logger(`[${label}:${name}] ${line}`));
+          .forEach((line: string) => {
+            if (name === 'stderr' && isExpectedCloudflareClientAbort(line)) {
+              suppressedClientAbortLines += 1;
+              const now = Date.now();
+              if (now - lastClientAbortSummaryAt >= TRANSIENT_ABORT_LOG_SUMMARY_MS) {
+                this.logger.debug(
+                  `[${label}] suppressed ${suppressedClientAbortLines} expected client-abort log line(s) in the last ${Math.round(
+                    (now - lastClientAbortSummaryAt) / 1000
+                  )}s`
+                );
+                suppressedClientAbortLines = 0;
+                lastClientAbortSummaryAt = now;
+              }
+              return;
+            }
+            logger(`[${label}:${name}] ${line}`);
+          });
       });
     };
 

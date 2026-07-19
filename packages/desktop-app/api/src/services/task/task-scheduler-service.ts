@@ -325,18 +325,21 @@ async function getActiveRuntimeGenerationId(): Promise<string | null> {
   const timer = setTimeout(() => controller.abort(), 2_000);
   try {
     const fetchImpl = await getFetch();
-    const response = await fetchImpl(
-      `http://127.0.0.1:${supervisorPort}/remote-access/api/health`,
-      { signal: controller.signal }
-    );
+    // The public health route may refresh generation health and is intentionally allowed to be
+    // slower under load. Scheduler fencing must use the controller's local, read-only state route
+    // so a busy health probe can never make a retired generation fail open and acquire the lease.
+    const response = await fetchImpl(`http://127.0.0.1:${supervisorPort}/__aglit/deploy/status`, {
+      signal: controller.signal,
+    });
     if (!response.ok) {
       return null;
     }
     const parsed = (await response.json()) as {
-      activeGenerationId?: unknown;
+      supervisor?: { activeGenerationId?: unknown };
     };
-    return typeof parsed.activeGenerationId === 'string' && parsed.activeGenerationId.trim()
-      ? parsed.activeGenerationId.trim()
+    const activeGenerationId = parsed.supervisor?.activeGenerationId;
+    return typeof activeGenerationId === 'string' && activeGenerationId.trim()
+      ? activeGenerationId.trim()
       : null;
   } catch {
     return null;
@@ -1478,7 +1481,7 @@ export class TaskSchedulerService {
     const existing = this.readSchedulerLease();
     const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || null;
     const activeGenerationId = await getActiveRuntimeGenerationId();
-    if (currentGenerationId && activeGenerationId && currentGenerationId !== activeGenerationId) {
+    if (currentGenerationId && currentGenerationId !== activeGenerationId) {
       if (existing?.pid === process.pid) {
         try {
           fs.unlinkSync(this.leasePath);
@@ -1499,6 +1502,7 @@ export class TaskSchedulerService {
           source,
           currentGenerationId,
           activeGenerationId,
+          supervisorStateAvailable: Boolean(activeGenerationId),
         });
       }
       return false;
