@@ -1,4 +1,7 @@
 import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
 
@@ -18,6 +21,7 @@ export type AglitModelProxyTokenResolution = {
     hasRequestScopedToken: boolean;
     hasEnvToken: boolean;
     hasManagedDeviceIdentityToken: boolean;
+    managedDeviceSigningSecretSource: 'env' | 'managed-secret-file' | null;
     hasDesktopOAuthToken: boolean;
     hasLocalDevWorkerIdentityKey: boolean;
     managedDeviceId: string | null;
@@ -55,6 +59,50 @@ const base64UrlEncode = (input: string | Buffer): string =>
 const resolveManagedModelProxyDeviceId = (): string | null => {
   const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim();
   return deviceId || null;
+};
+
+const readManagedModelProxySigningSecret = (): {
+  secret: string | null;
+  unavailableReason: string | null;
+} => {
+  if (
+    process.platform === 'win32' ||
+    process.env.AGLIT_MANAGED_DEVICE !== '1' ||
+    process.env.AGLIT_IS_PACKAGED !== '1'
+  ) {
+    return { secret: null, unavailableReason: 'managed_secret_file_not_applicable' };
+  }
+
+  const configuredPath = process.env.AGLIT_CODEX_SIGNED_PROXY_ENV_FILE?.trim();
+  const secretPath =
+    configuredPath || path.join(os.homedir(), '.aglit-ai', 'codex-proxy-secrets.env');
+  let secretFileDescriptor: number | null = null;
+  try {
+    secretFileDescriptor = fs.openSync(secretPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const stat = fs.fstatSync(secretFileDescriptor);
+    const currentUid = typeof process.getuid === 'function' ? process.getuid() : null;
+    if (
+      !stat.isFile() ||
+      (stat.mode & 0o077) !== 0 ||
+      (currentUid !== null && stat.uid !== currentUid)
+    ) {
+      return { secret: null, unavailableReason: 'managed_secret_file_permissions_invalid' };
+    }
+    const line = fs
+      .readFileSync(secretFileDescriptor, 'utf8')
+      .split(/\r?\n/)
+      .find(candidate => candidate.startsWith('AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY='));
+    const secret = line?.slice(line.indexOf('=') + 1).trim() || null;
+    return secret
+      ? { secret, unavailableReason: null }
+      : { secret: null, unavailableReason: 'managed_secret_file_key_missing' };
+  } catch {
+    return { secret: null, unavailableReason: 'managed_secret_file_unavailable' };
+  } finally {
+    if (secretFileDescriptor !== null) {
+      fs.closeSync(secretFileDescriptor);
+    }
+  }
 };
 
 export const createLocalDevModelProxyAccessToken = (params: {
@@ -145,6 +193,7 @@ export const resolveAglitPublicModelProxyAccessToken = async (
     hasRequestScopedToken: false,
     hasEnvToken: false,
     hasManagedDeviceIdentityToken: false,
+    managedDeviceSigningSecretSource: null,
     hasDesktopOAuthToken: false,
     hasLocalDevWorkerIdentityKey: false,
     managedDeviceId: null,
@@ -173,7 +222,13 @@ export const resolveAglitPublicModelProxyAccessToken = async (
 
   const managedDeviceId = resolveManagedModelProxyDeviceId();
   diagnostics.managedDeviceId = managedDeviceId;
-  const managedDeviceSigningSecret = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
+  const envManagedDeviceSigningSecret =
+    process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim() || null;
+  const fileManagedDeviceSigningSecret = envManagedDeviceSigningSecret
+    ? { secret: null, unavailableReason: null }
+    : readManagedModelProxySigningSecret();
+  const managedDeviceSigningSecret =
+    envManagedDeviceSigningSecret ?? fileManagedDeviceSigningSecret.secret;
   if (managedDeviceId && managedDeviceSigningSecret) {
     const token = createLocalDevModelProxyAccessToken({
       secretMaterial: managedDeviceSigningSecret,
@@ -181,11 +236,17 @@ export const resolveAglitPublicModelProxyAccessToken = async (
     });
     if (token) {
       diagnostics.hasManagedDeviceIdentityToken = true;
+      diagnostics.managedDeviceSigningSecretSource = envManagedDeviceSigningSecret
+        ? 'env'
+        : 'managed-secret-file';
       return { token, source: 'managed-device-identity', diagnostics };
     }
     diagnostics.unavailableReasons.push('managed_device_model_proxy_token_create_failed');
   } else if (managedDeviceId) {
-    diagnostics.unavailableReasons.push('missing_managed_device_model_proxy_signing_secret');
+    diagnostics.unavailableReasons.push(
+      fileManagedDeviceSigningSecret.unavailableReason ||
+        'missing_managed_device_model_proxy_signing_secret'
+    );
   } else {
     diagnostics.unavailableReasons.push('missing_managed_device_model_proxy_device_id');
   }
