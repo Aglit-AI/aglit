@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import { extractProviderProcessRootsForSession } from './provider-process-tree-service';
+import { PathManager } from '../../utils/path-manager';
 
 (globalThis as any).ReadableStream = (globalThis as any).ReadableStream || ReadableStream;
 (globalThis as any).MessagePort = (globalThis as any).MessagePort || MessagePort;
@@ -381,6 +382,31 @@ describe('chat-orchestrator invokeSession', () => {
     delete process.env.SERVER_PORT;
     delete process.env.PORT;
     jest.restoreAllMocks();
+  });
+
+  it('blocks a queued recovery dispatch after the session is durably stopped', async () => {
+    const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-paused-recovery-'));
+    const sessionId = 'durably-paused-recovery-session';
+    const sessionPath = path.join(userDataPath, 'agents', 'root-agent', 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ pausedByUser: true, pauseReason: 'user_stop' })
+    );
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userDataPath);
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any);
+
+    await expect(
+      orchestrator.invokeSession({
+        agentId: 'root-agent',
+        sessionId,
+        query: 'queued recovery',
+        provider: 'codex',
+        isRecoverySession: true,
+      })
+    ).resolves.toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fs.rmSync(userDataPath, { recursive: true, force: true });
   });
 
   it('does not stop sub-invocations on p1_system respond_to_user tool_start alone', async () => {

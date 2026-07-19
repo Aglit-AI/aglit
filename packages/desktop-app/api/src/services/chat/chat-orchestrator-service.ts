@@ -4420,6 +4420,13 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     codexResumeSessionId = null,
   } = options;
 
+  if (isRecoverySession && isSessionPersistentlyPausedByUser(sessionId, agentId)) {
+    console.log(
+      `[ChatOrchestratorService] Skipping recovery dispatch for durably paused session ${sessionId}`
+    );
+    return false;
+  }
+
   try {
     const legacyRequestScopedToken = normalizeScopedToken(requestScopedPublicApiToken);
     const resolvedModelProxyToken =
