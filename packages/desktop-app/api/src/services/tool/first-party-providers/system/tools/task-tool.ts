@@ -86,6 +86,18 @@ type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
 
 const AGLIT_WORKSPACE_ID = '5c380cb04542b8c3a1d56ae108cd7c7d';
 const AGLIT_AGLE_AGENT_ID = 'aglit-agle-agent';
+const DEFAULT_TASK_LIST_LIMIT = 50;
+const MAX_TASK_LIST_LIMIT = 100;
+const TASK_LIST_CURSOR_PREFIX = 'offset:';
+
+const parseTaskListCursor = (cursor: unknown): number | null => {
+  if (cursor === undefined || cursor === null || cursor === '') return 0;
+  if (typeof cursor !== 'string' || !cursor.startsWith(TASK_LIST_CURSOR_PREFIX)) return null;
+  const offset = Number(cursor.slice(TASK_LIST_CURSOR_PREFIX.length));
+  return Number.isSafeInteger(offset) && offset >= 0 ? offset : null;
+};
+
+const createTaskListCursor = (offset: number): string => `${TASK_LIST_CURSOR_PREFIX}${offset}`;
 
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -884,11 +896,7 @@ export class TaskTool extends BaseTool {
     );
   }
 
-  private notifyTaskCreated(
-    task: Task,
-    publicApiAccessToken?: string,
-    toolReason?: string
-  ): void {
+  private notifyTaskCreated(task: Task, publicApiAccessToken?: string, toolReason?: string): void {
     if (!this.agentManagementService?.sendTaskCreatedPushNotification) {
       return;
     }
@@ -900,7 +908,9 @@ export class TaskTool extends BaseTool {
       allowedNotificationRecipientEmails?: string[];
     };
     const targetAgentId = getTaskSequenceAgentId(task.sequence) ?? 'root-agent';
-    const requestedByEmail = parseOptionalNonEmptyString(taskRecord.requestedByEmail)?.toLowerCase();
+    const requestedByEmail = parseOptionalNonEmptyString(
+      taskRecord.requestedByEmail
+    )?.toLowerCase();
     const allowedNotificationRecipientEmails = requestedByEmail
       ? [requestedByEmail]
       : readStringList(taskRecord.allowedNotificationRecipientEmails)?.map(value =>
@@ -1665,6 +1675,15 @@ export class TaskTool extends BaseTool {
     const defaultWorkspaceId = getDefaultWorkspaceId(args);
     const strictWorkspaceScope = shouldUseStrictWorkspaceScope(args);
     const fastList = shouldUseFastTaskList(args);
+    const cursorOffset = parseTaskListCursor(args.cursor);
+    if (cursorOffset === null) {
+      return this.createErrorResult(
+        'Invalid task list cursor. Use nextCursor from a prior list result.'
+      );
+    }
+    const requestedLimit =
+      typeof args.limit === 'number' ? Math.floor(args.limit) : DEFAULT_TASK_LIST_LIMIT;
+    const limit = Math.min(MAX_TASK_LIST_LIMIT, Math.max(1, requestedLimit));
     // Task status is durable state. The board's hot list path must not inspect every task run or
     // session timeline: large task stores can otherwise exceed the remote generation proxy
     // deadline and render the board empty. Detail/run requests hydrate that evidence on demand.
@@ -1690,20 +1709,32 @@ export class TaskTool extends BaseTool {
       );
     });
 
+    const total = filtered.length;
+    const page = filtered.slice(cursorOffset, cursorOffset + limit);
+    const hasMore = cursorOffset + page.length < total;
+    const nextCursor = hasMore ? createTaskListCursor(cursorOffset + page.length) : undefined;
+
     const enriched =
       scopedWorkspaceId && !fastList
-        ? await enrichTasksWithRecentPreviews(filtered, {
+        ? await enrichTasksWithRecentPreviews(page, {
             chatHistoryService: container.resolve(ChatHistoryService),
             workspaceId: scopedWorkspaceId,
             agentId:
               parseOptionalNonEmptyString(args._contextAgentId) ??
               parseOptionalNonEmptyString((args as Record<string, unknown>).agentId),
           })
-        : filtered;
+        : page;
 
     return this.createSuccessResult(
-      { success: true, action: 'list', tasks: materializeTasksForOutput(enriched) },
-      this.formatListSummary(enriched)
+      {
+        success: true,
+        action: 'list',
+        tasks: materializeTasksForOutput(enriched),
+        total,
+        hasMore,
+        ...(nextCursor ? { nextCursor } : {}),
+      },
+      this.formatListSummary(enriched, { total, hasMore })
     );
   }
 
@@ -2070,7 +2101,7 @@ export class TaskTool extends BaseTool {
   // HELPERS
   // ─────────────────────────────────────────────────────────────
 
-  private formatListSummary(tasks: Task[]): string {
+  private formatListSummary(tasks: Task[], page?: { total: number; hasMore: boolean }): string {
     if (tasks.length === 0) {
       return 'No tasks matched the requested filters.';
     }
@@ -2096,7 +2127,10 @@ export class TaskTool extends BaseTool {
       return `- ${task.name || 'Untitled task'} (${task.status}) - ${schedule} [${task.id}]`;
     });
 
-    return ['Tasks found:', ...lines].join('\n');
+    const pageSummary = page
+      ? `Showing ${tasks.length} of ${page.total} matching tasks${page.hasMore ? '; use nextCursor for more.' : '.'}`
+      : 'Tasks found:';
+    return [pageSummary, ...lines].join('\n');
   }
 
   private formatTaskSummary(task: Task): string {

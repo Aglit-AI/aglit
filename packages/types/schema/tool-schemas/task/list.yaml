@@ -23,6 +23,15 @@ $defs:
           - paused
           - completed
         description: Optional task status filter.
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+        description: Maximum tasks to return. Task lists are bounded by default; use nextCursor to read another page.
+      cursor:
+        type: string
+        description: Opaque pagination cursor returned as nextCursor by a previous list call with the same filters.
   P1TaskListOutput:
     type: object
     required:
@@ -40,9 +49,15 @@ $defs:
       tasks:
         type: array
         items:
-          $ref: "#/$defs/TaskDef"
+          $ref: '#/$defs/TaskDef'
         description: Tasks.
       total:
         type: number
-        description: Total.
+        description: Total tasks matching the requested filters across all pages.
+      hasMore:
+        type: boolean
+        description: Whether another page is available.
+      nextCursor:
+        type: string
+        description: Opaque cursor for the next page. Omitted on the final page.
     additionalProperties: false

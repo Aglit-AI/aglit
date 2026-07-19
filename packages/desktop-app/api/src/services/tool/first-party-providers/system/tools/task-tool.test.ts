@@ -1069,5 +1069,52 @@ describe('TaskTool', () => {
         includeFastRunState: false,
       })
     );
+    expect(result._meta?.result).toMatchObject({
+      total: 1,
+      hasMore: false,
+    });
+  });
+
+  it('paginates task lists before materializing output', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      throw new Error(`Unexpected container token: ${token?.name || 'unknown'}`);
+    });
+    const taskService = {
+      listTasks: jest.fn().mockResolvedValue(
+        Array.from({ length: 75 }, (_, index) => ({
+          id: `task-${index}`,
+          workspaceId: 'default-workspace',
+          name: `Task ${index}`,
+          status: 'active',
+          trigger: [],
+          sequence: { tool: { id: 'node', type: 'call-tool', config: {} } },
+          createdAt: '2026-07-01T10:00:00.000Z',
+          updatedAt: '2026-07-02T10:00:00.000Z',
+        }))
+      ),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+
+    const first = await tool.execute({ action: 'list', limit: 20 }, {
+      agentId: 'root-agent',
+    } as any);
+    expect(first._meta?.result).toMatchObject({
+      total: 75,
+      hasMore: true,
+      nextCursor: 'offset:20',
+    });
+    expect((first._meta?.result as any).tasks).toHaveLength(20);
+
+    const second = await tool.execute({ action: 'list', limit: 20, cursor: 'offset:20' }, {
+      agentId: 'root-agent',
+    } as any);
+    expect((second._meta?.result as any).tasks.map((task: { id: string }) => task.id)).toEqual(
+      Array.from({ length: 20 }, (_, index) => `task-${index + 20}`)
+    );
   });
 });
