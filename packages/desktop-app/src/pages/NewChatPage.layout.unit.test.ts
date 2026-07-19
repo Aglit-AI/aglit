@@ -215,7 +215,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).not.toMatch(/aglit-new-chat-main-shell[^\n]+(?:pl-|pr-)/);
   });
 
-  it('keeps the desktop stream above a reserved composer footer', () => {
+  it('overlays the composer on the desktop stream without covering the action rail', () => {
     const stageRule = readRule('.aglit-new-chat-stream-stage {');
     const composerRule = readRule('.aglit-new-chat-composer-dock {');
 
@@ -226,12 +226,13 @@ describe('NewChatPage stream and composer layout', () => {
     expect(stageRule).toContain('z-index: 0');
     expect(stageRule).not.toMatch(/(^|\n)\s*height:/);
     expect(stageRule).not.toContain('aspect-ratio:');
-    expect(composerRule).toContain('position: relative');
-    expect(composerRule).toContain('inset-inline: auto');
+    expect(composerRule).toContain('position: absolute');
+    expect(composerRule).toContain('inset-inline: 0');
     expect(composerRule).toContain('z-index: 20');
-    expect(composerRule).toContain('bottom: auto');
-    expect(composerRule).toContain('background: #ffffff');
-    expect(composerRule).toContain('padding-bottom: max(0.5rem, env(safe-area-inset-bottom))');
+    expect(composerRule).toContain('bottom: max(0.5rem, env(safe-area-inset-bottom))');
+    expect(composerRule).toContain('background: transparent');
+    expect(composerRule).toContain('padding-right: max(7.25rem, env(safe-area-inset-right))');
+    expect(newChatPageSource).toContain('aglit-new-chat-composer-surface pointer-events-auto');
     expect(indexCss).not.toContain('--aglit-new-chat-composer-height');
     expect(newChatPageSource).not.toContain('setComposerDockElement');
     expect(stageRule).not.toContain('ResizeObserver');
@@ -247,7 +248,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).not.toContain('min-h-[420px]');
   });
 
-  it('keeps the composer below the stream at narrow and mobile sizes', () => {
+  it('keeps the composer over the stream at narrow and mobile sizes', () => {
     const frameRule = readBlock(
       narrowLayoutCss,
       '.aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {'
@@ -267,16 +268,15 @@ describe('NewChatPage stream and composer layout', () => {
     expect(stageRule).toContain('z-index: 0');
     expect(stageRule).not.toMatch(/(^|\n)\s*height:/);
     expect(stageRule).not.toContain('aspect-ratio:');
-    expect(composerRule).toContain('position: relative');
+    expect(composerRule).toContain('position: absolute');
+    expect(composerRule).toContain('inset-inline: 0');
     expect(composerRule).toContain('z-index: 20');
-    expect(composerRule).toContain('bottom: auto !important');
-    expect(composerRule).toContain('background: #ffffff');
+    expect(composerRule).toContain('bottom: max(0.25rem, env(safe-area-inset-bottom)) !important');
+    expect(composerRule).toContain('background: transparent');
     expect(composerRule).toContain(
-      'padding-bottom: max(0.375rem, env(safe-area-inset-bottom)) !important'
+      'padding-right: max(6.75rem, env(safe-area-inset-right)) !important'
     );
-    expect(newChatPageSource).toContain(
-      'aglit-new-chat-composer-dock pointer-events-none relative z-20'
-    );
+    expect(newChatPageSource).toContain('aglit-new-chat-composer-dock pointer-events-none z-20');
   });
 
   it('does not rotate the inline narrow desktop surface', () => {
@@ -316,7 +316,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(speakRule).toContain('flex-shrink: 0 !important');
   });
 
-  it('shrinks composer chrome without leaving the reserved footer', () => {
+  it('shrinks composer chrome without leaving the stream overlay', () => {
     const composerChromeRule = readBlock(narrowLayoutCss, '.aglit-new-chat-composer {');
     const composerActionsRule = readBlock(narrowLayoutCss, '.aglit-new-chat-composer-actions {');
     const composerInputRule = readBlock(
@@ -333,8 +333,10 @@ describe('NewChatPage stream and composer layout', () => {
     expect(composerInputRule).toContain('width: 100% !important');
     expect(composerInputRule).toContain('padding: 12px !important');
     expect(composerInputRule).not.toContain('padding-right: 9.5rem');
-    expect(composerDockRule).toContain('position: relative');
-    expect(composerDockRule).toContain('bottom: auto !important');
+    expect(composerDockRule).toContain('position: absolute');
+    expect(composerDockRule).toContain(
+      'bottom: max(0.25rem, env(safe-area-inset-bottom)) !important'
+    );
     expect(composerDockRule).toContain('z-index: 20');
   });
 

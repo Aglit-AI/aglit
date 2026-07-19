@@ -1193,9 +1193,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
       ) : primaryConfiguredStream ? (
         <div className="aglit-new-chat-stream-primary aglit-new-chat-stream-primary-placeholder">
           <div
-            className={`aglit-new-chat-primary-loading-card ${
-              isFailure ? 'is-error' : ''
-            }`}
+            className={`aglit-new-chat-primary-loading-card ${isFailure ? 'is-error' : ''}`}
             role={isFailure ? 'alert' : 'status'}
             aria-live={isFailure ? 'assertive' : 'polite'}
           >
@@ -8041,7 +8039,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               </div>
 
               {!activeChatSessionId && !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
-                <div className="aglit-new-chat-composer-dock pointer-events-none relative z-20 flex w-full flex-none flex-col items-center gap-2 bg-white px-4">
+                <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
                   {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
                     <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
                       For OS-level keyboard shortcuts, hold{' '}
@@ -8054,7 +8052,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       while using the shortcut.
                     </p>
                   ) : null}
-                  <div className="pointer-events-auto w-full max-w-[960px]">
+                  <div className="aglit-new-chat-composer-surface pointer-events-auto w-full max-w-[960px]">
                     <NewChatComposer
                       agentDisplayName={agentDisplayName}
                       placeholderText={composerPlaceholder}
