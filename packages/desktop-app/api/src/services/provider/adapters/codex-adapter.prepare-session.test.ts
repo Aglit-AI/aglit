@@ -421,6 +421,9 @@ describe('CodexAdapter prepareSession', () => {
     expect(developerInstructions).toContain('work only in the current checkout');
     expect(developerInstructions).toContain('Never create or reuse a git worktree');
     expect(developerInstructions).toContain('never repoint or share node_modules');
+    expect(developerInstructions).toContain('Never start a duplicate repository dev server');
+    expect(developerInstructions).toContain('stop the complete process tree before finalizing');
+    expect(developerInstructions).toContain('Never run a package install as an implicit repair');
   });
 
   it('keeps Codex native computer use off unless explicitly enabled', () => {

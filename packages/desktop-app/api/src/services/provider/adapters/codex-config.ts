@@ -7,6 +7,11 @@ export const CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS =
   'Shared-checkout policy: for an existing repository, work only in the current checkout. Never ' +
   'create or reuse a git worktree, clone, alternate checkout, or task-specific repository, and ' +
   'never repoint or share node_modules across checkouts. Preserve unrelated concurrent edits. ' +
+  'Resource policy: before starting Vite, Metro, Wrangler, or another dev server, inspect the ' +
+  'existing local service and reuse it when healthy. Never start a duplicate repository dev server ' +
+  'for isolated validation. If a temporary server is genuinely required, record its process and ' +
+  'stop the complete process tree before finalizing. Never run a package install as an implicit ' +
+  'repair for a failed formatter, test, build, or executable. ' +
   'Never call the native request_user_input action in background or delegated execution. When a ' +
   'genuinely unavailable credential, MFA, CAPTCHA, or external approval blocks progress, use ' +
   'p1_system request_clarification; otherwise repair the runtime and continue.';
