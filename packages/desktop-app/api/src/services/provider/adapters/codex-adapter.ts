@@ -35,6 +35,10 @@ import {
 } from './codex-config';
 import { normalizeCodexCompatibleModel } from '../codex-model-compat';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
+import {
+  recordDelegatedRepairProviderEvent,
+  recordDelegatedRepairQuotaFailure,
+} from '../../task/delegated-repair-monitor';
 
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -1722,6 +1726,19 @@ class CodexInvocationRuntime {
     }
 
     const { verboseLog, logAssistantMessage, safeWrite, sessionId } = this.context;
+    const usageWarning = recordDelegatedRepairProviderEvent(sessionId, 'codex', event);
+    if (usageWarning) {
+      safeWrite({
+        type: 'provider_usage_warning',
+        provider: 'codex',
+        message: usageWarning.message,
+        details: {
+          severity: usageWarning.severity,
+          fingerprint: usageWarning.fingerprint,
+        },
+        sessionId,
+      });
+    }
 
     if (event.type === 'response_item' && event.payload && typeof event.payload === 'object') {
       const payload = event.payload as Record<string, unknown>;
@@ -1812,6 +1829,9 @@ class CodexInvocationRuntime {
       const quotaMetadata = isUsageLimitError
         ? { providerEventType: 'provider_quota_exceeded', provider: 'codex' }
         : { providerEventType: 'provider_error', provider: 'codex' };
+      if (isUsageLimitError) {
+        recordDelegatedRepairQuotaFailure(sessionId, 'codex');
+      }
       this.hasSpecificTurnFailureMessage = true;
       safeWrite({
         type: isUsageLimitError ? 'provider_quota_exceeded' : 'provider_error',

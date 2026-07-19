@@ -16,11 +16,16 @@ import {
   FirstPartyToolId,
 } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
 import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { getManagedResourcesSnapshot, isManagedTaskId } from '../workspace/workspace-service';
 import { isTaskAccessibleForWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
+import {
+  buildDelegatedRepairMonitorSnapshot,
+  isDelegatedRepairTask,
+} from './delegated-repair-monitor';
 
 // Type-safe tool IDs to catch renames at compile time
 const TOOL_IDS = {
@@ -971,8 +976,14 @@ export class TaskService {
   private readonly taskListComputations = new Map<string, Promise<Task[]>>();
   private taskListCacheRevision = 0;
   private legacyBareTaskKeyMigration: Promise<void> | null = null;
+  private readonly computerMetricsService: ComputerMetricsService;
 
-  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+  constructor(
+    @inject('StorageManager') private readonly storageManager: FileStorageManager,
+    computerMetricsService?: ComputerMetricsService
+  ) {
+    this.computerMetricsService = computerMetricsService ?? new ComputerMetricsService();
+  }
 
   private buildListTasksCacheKey(options?: ListTasksOptions): string {
     return JSON.stringify({
@@ -1892,14 +1903,35 @@ export class TaskService {
     );
   }
 
+  private attachDelegatedRepairMonitor(task: Task): Task {
+    if (!isDelegatedRepairTask(task)) {
+      return task;
+    }
+    const taskRecord = task as Record<string, unknown>;
+    const sessionId =
+      toTrimmedString(taskRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
+    if (!sessionId) {
+      return task;
+    }
+    const repairMonitor = buildDelegatedRepairMonitorSnapshot({
+      task,
+      sessionId,
+      getMetrics: () => this.computerMetricsService.getMetrics(),
+    });
+    return {
+      ...task,
+      repairMonitor,
+      repairMonitorSummary: repairMonitor.summary,
+    } as Task;
+  }
   private async attachLatestRun(task: Task): Promise<Task> {
     if (!this.shouldAttachLatestRun(task)) {
-      return this.attachSessionTodoSummary(task);
+      return this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(task));
     }
     const runs = await this.listTaskRunsForCanonicalTaskId(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
-      return this.attachSessionTodoSummary(task);
+      return this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(task));
     }
     // Task run records are the durable source of truth. Do not infer a new
     // running state by synchronously reopening the associated chat timeline:
@@ -1932,7 +1964,7 @@ export class TaskService {
         ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
         : {}),
     } as Task);
-    return attached;
+    return this.attachDelegatedRepairMonitor(attached);
   }
 
   private async attachFastRunState(task: Task): Promise<Task> {
@@ -1942,7 +1974,7 @@ export class TaskService {
     const runs = await this.listTaskRunsForCanonicalTaskId(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
-      return this.attachSessionTodoSummary(task);
+      return this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(task));
     }
     // Keep the fast list path filesystem-independent. A run changes state only
     // when its native durable record changes; chat activity is not task state.
@@ -1972,7 +2004,7 @@ export class TaskService {
         ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
         : {}),
     } as Task;
-    return attached;
+    return this.attachDelegatedRepairMonitor(attached);
   }
 
   private async attachFastRunStates(tasks: Task[]): Promise<Task[]> {

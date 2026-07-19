@@ -382,6 +382,8 @@ const mergeTaskDefinitionWithSessionSummary = (
       parentTaskId: taskOwnedContextValue('parentTaskId'),
       blockedByTaskIds: taskOwnedContextValue('blockedByTaskIds'),
       todoSummary: taskOwnedContextValue('todoSummary'),
+      repairMonitor: taskOwnedContextValue('repairMonitor'),
+      repairMonitorSummary: taskOwnedContextValue('repairMonitorSummary'),
       ...(sessionId ? { chatSessionId: sessionId } : {}),
       recentPreviewFirstMessage: sessionFirstMessage || meaningfulTaskFirstMessage || '',
       recentPreviewLatestMessage: sessionLatestMessage || meaningfulTaskLatestMessage || '',
@@ -561,6 +563,13 @@ const taskToSummary = (
       ...(blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
       ...(taskRecord.todoSummary && typeof taskRecord.todoSummary === 'object'
         ? { todoSummary: taskRecord.todoSummary }
+        : {}),
+      ...(taskRecord.repairMonitor && typeof taskRecord.repairMonitor === 'object'
+        ? { repairMonitor: taskRecord.repairMonitor }
+        : {}),
+      ...(typeof taskRecord.repairMonitorSummary === 'string' &&
+      taskRecord.repairMonitorSummary.trim()
+        ? { repairMonitorSummary: taskRecord.repairMonitorSummary.trim() }
         : {}),
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,

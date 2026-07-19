@@ -414,6 +414,12 @@ const getTaskCardPreviewParts = (
   const context = getSummaryContext(summary);
   let description = pickNonEmptyString(context?.recentPreviewFirstMessage, summary.preview) ?? '';
   let agentUpdate = pickNonEmptyString(context?.recentPreviewLatestMessage) ?? '';
+  const repairMonitorSummary = pickNonEmptyString(context?.repairMonitorSummary) ?? '';
+  if (repairMonitorSummary) {
+    agentUpdate = agentUpdate
+      ? `${repairMonitorSummary} — ${agentUpdate}`
+      : repairMonitorSummary;
+  }
   const fallbackText = pickNonEmptyString(summary.preview);
   const latestKind =
     typeof context?.recentPreviewLatestKind === 'string'

@@ -43,10 +43,17 @@ const getTaskPreview = (summary: P1ChatConversationSummary): string => {
     summary.sessionContext && typeof summary.sessionContext === 'object'
       ? (summary.sessionContext as Record<string, unknown>)
       : null;
-  return (
-    (typeof context?.recentPreviewLatestMessage === 'string'
+  const monitorSummary =
+    typeof context?.repairMonitorSummary === 'string' ? context.repairMonitorSummary.trim() : '';
+  const latestUpdate =
+    typeof context?.recentPreviewLatestMessage === 'string'
       ? context.recentPreviewLatestMessage.trim()
-      : '') ||
+      : '';
+  if (monitorSummary) {
+    return latestUpdate ? `${monitorSummary} — ${latestUpdate}` : monitorSummary;
+  }
+  return (
+    latestUpdate ||
     (typeof context?.recentPreviewFirstMessage === 'string'
       ? context.recentPreviewFirstMessage.trim()
       : '') ||

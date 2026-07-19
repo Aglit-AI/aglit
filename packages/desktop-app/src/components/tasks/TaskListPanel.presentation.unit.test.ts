@@ -9,4 +9,9 @@ describe('TaskListPanel presentation', () => {
     expect(source).not.toContain('Parent {parentIssueKey}');
     expect(source).toContain('Waiting on {blockedByTaskIds.join');
   });
+
+  it('renders delegated repair monitoring in the latest update', () => {
+    expect(source).toContain('context?.repairMonitorSummary');
+    expect(source).toContain('`${monitorSummary} — ${latestUpdate}`');
+  });
 });
