@@ -4344,7 +4344,11 @@ function buildManagedFastPathArtifacts({
   preferUnpackedRuntimeOnly = false,
   skipInterfaceSync = false,
 }) {
+  const currentSignature = computeManagedFastBuildSignature({ changedFiles, skipInterfaceSync });
+  const signatureMatches =
+    Boolean(currentSignature) && readManagedFastBuildSignature() === currentSignature;
   if (
+    signatureMatches &&
     canReuseManagedFastPathArtifacts({
       changedFiles,
       forceRebuild,
@@ -4356,10 +4360,14 @@ function buildManagedFastPathArtifacts({
   }
 
   log('Building managed fast-path artifacts...');
+  // If the content stamp is missing or mismatched, git-diff metadata cannot prove which source
+  // produced the existing outputs. Rebuild the complete runtime once so old API/Electron bytes
+  // can never be relabeled with the current commit.
+  const targetChangedFiles = forceRebuild || !signatureMatches ? null : changedFiles;
   const useUnpackedRuntimeOnly =
     preferUnpackedRuntimeOnly && isManagedUnpackedRuntimeOnlyEligible(changedFiles);
 
-  if (!shouldRunManagedWorkspacePackageBuilds(changedFiles)) {
+  if (!shouldRunManagedWorkspacePackageBuilds(targetChangedFiles)) {
     log(
       'Skipping managed workspace package builds for managed fast path; no workspace package changes.'
     );
@@ -4368,12 +4376,12 @@ function buildManagedFastPathArtifacts({
       env,
       cwd: REPO_ROOT,
     });
-    runManagedNxWorkspaceBuilds({ files: changedFiles, env });
+    runManagedNxWorkspaceBuilds({ files: targetChangedFiles, env });
   }
 
   if (skipInterfaceSync) {
     log('Skipping sync-interfaces for managed fast path (--skip-checks runtime-only mode).');
-  } else if (shouldRunManagedDesktopTarget('sync-interfaces', changedFiles)) {
+  } else if (shouldRunManagedDesktopTarget('sync-interfaces', targetChangedFiles)) {
     run('pnpm run sync:interfaces', { env, cwd: DESKTOP_APP_DIR });
   } else {
     log('Skipping sync-interfaces for managed fast path; no relevant tracked changes.');
@@ -4392,7 +4400,7 @@ function buildManagedFastPathArtifacts({
         ? 'Skipping build-ui for managed fast path by explicit API-only deploy override.'
         : 'Skipping build-ui for runtime-only delta; the guest preserves UI assets from its canonical app.'
     );
-  } else if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
+  } else if (shouldRunManagedDesktopTarget('build-ui', targetChangedFiles)) {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
     cleanedDist = true;
     run('pnpm run build:ui:raw', {
@@ -4403,7 +4411,7 @@ function buildManagedFastPathArtifacts({
   } else {
     log('Skipping build-ui for managed fast path; no relevant tracked changes.');
   }
-  if (shouldRunManagedDesktopTarget('build-api', changedFiles)) {
+  if (shouldRunManagedDesktopTarget('build-api', targetChangedFiles)) {
     removeManagedBuildOutput(
       'managed API build output',
       path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'api')
@@ -4419,7 +4427,7 @@ function buildManagedFastPathArtifacts({
   } else {
     log('Skipping build-api for managed fast path; no relevant tracked changes.');
   }
-  if (shouldRunManagedDesktopTarget('build-electron', changedFiles)) {
+  if (shouldRunManagedDesktopTarget('build-electron', targetChangedFiles)) {
     removeManagedBuildOutput(
       'managed Electron build output',
       path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'electron')
@@ -4460,8 +4468,8 @@ function buildManagedFastPathArtifacts({
   delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
   run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
 
-  if (cleanedDist || shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
-    if (cleanedDist && !shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+  if (cleanedDist || shouldRunManagedDesktopTarget('prepare-runtime', targetChangedFiles)) {
+    if (cleanedDist && !shouldRunManagedDesktopTarget('prepare-runtime', targetChangedFiles)) {
       log(
         'Running prepare-runtime for managed fast path because clean:dist removed packaged runtime assets.'
       );
@@ -4970,7 +4978,7 @@ function computeManagedFastBuildSignature({ changedFiles, skipInterfaceSync }) {
     return null;
   }
   const hash = crypto.createHash('sha256');
-  hash.update('managed-fast-build-v1\0');
+  hash.update('managed-fast-build-v2\0');
   hash.update(`skipInterfaceSync=${skipInterfaceSync ? '1' : '0'}\0`);
   for (const filePath of [...changedFiles].sort()) {
     const normalized = normalizeOptionalString(filePath);
