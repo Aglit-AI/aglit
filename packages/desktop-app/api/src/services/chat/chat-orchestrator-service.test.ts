@@ -17,6 +17,10 @@ type OrchestratorModule = typeof import('./chat-orchestrator-service');
 let orchestrator: OrchestratorModule;
 
 const TEST_STREAM_PREFIX = 'test-orchestrator-stream-';
+const TEST_ACTIVE_INVOCATIONS_DIR = fs.mkdtempSync(
+  path.join(os.tmpdir(), 'aglit-active-provider-invocations-')
+);
+process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR = TEST_ACTIVE_INVOCATIONS_DIR;
 
 const cleanupTestStreams = () => {
   if (!orchestrator) {
@@ -29,6 +33,11 @@ const cleanupTestStreams = () => {
     }
   }
 };
+
+afterAll(() => {
+  fs.rmSync(TEST_ACTIVE_INVOCATIONS_DIR, { recursive: true, force: true });
+  delete process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR;
+});
 
 describe('chat-orchestrator resumePausedSession', () => {
   beforeAll(async () => {
@@ -127,6 +136,133 @@ describe('chat-orchestrator resumePausedSession', () => {
     expect(entry?.awaitingUserMessage).toBe(false);
     expect(entry?.prewarm).toBe(false);
     expect(orchestrator.isSessionActive(sessionId)).toBe(true);
+  });
+});
+
+describe('chat-orchestrator duplicate provider ownership', () => {
+  beforeAll(async () => {
+    orchestrator = await import('./chat-orchestrator-service');
+  });
+
+  afterEach(() => {
+    cleanupTestStreams();
+    jest.restoreAllMocks();
+  });
+
+  it('cold-reaps the displaced tree and preserves native Codex resume ownership', () => {
+    const sessionId = `test-duplicate-session-${Date.now()}`;
+    const oldStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-old`;
+    const newStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-new`;
+    const terminate = jest.fn();
+    orchestrator.registerProviderInvocation(
+      oldStreamId,
+      {
+        agentId: 'root-agent',
+        sessionId,
+        startTime: Date.now(),
+        provider: 'codex',
+        codexSessionId: 'native-codex-resume-id',
+        terminate,
+      },
+      { persist: false }
+    );
+
+    orchestrator.registerProviderInvocation(
+      newStreamId,
+      {
+        agentId: 'root-agent',
+        sessionId,
+        startTime: Date.now(),
+        provider: 'codex',
+      },
+      { persist: false }
+    );
+
+    expect(terminate).toHaveBeenCalledWith('SIGKILL');
+    expect(orchestrator.getProviderInvocationEntry(oldStreamId)).toBeUndefined();
+    expect(orchestrator.getProviderInvocationEntry(newStreamId)?.codexSessionId).toBe(
+      'native-codex-resume-id'
+    );
+  });
+});
+
+describe('chat-orchestrator resident provider ownership', () => {
+  beforeAll(async () => {
+    orchestrator = await import('./chat-orchestrator-service');
+  });
+  afterEach(() => {
+    cleanupTestStreams();
+    for (const file of fs.readdirSync(TEST_ACTIVE_INVOCATIONS_DIR)) {
+      fs.rmSync(path.join(TEST_ACTIVE_INVOCATIONS_DIR, file), { force: true });
+    }
+    jest.restoreAllMocks();
+  });
+
+  it('counts resident provider=task trees but ignores synthetic wrappers without pids', () => {
+    jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+    const residentStreamId = `${TEST_STREAM_PREFIX}resident-task`;
+    const syntheticStreamId = `${TEST_STREAM_PREFIX}synthetic-task`;
+    orchestrator.registerProviderInvocation(
+      residentStreamId,
+      {
+        agentId: 'root-agent',
+        sessionId: 'resident-task-session',
+        startTime: Date.now(),
+        provider: 'task',
+        pid: 424_242,
+      },
+      { persist: false }
+    );
+    orchestrator.registerProviderInvocation(
+      syntheticStreamId,
+      {
+        agentId: 'root-agent',
+        sessionId: 'synthetic-task-session',
+        startTime: Date.now(),
+        provider: 'task',
+      },
+      { persist: false }
+    );
+    expect(orchestrator.getResidentProviderInvocations()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ streamId: residentStreamId, pid: 424_242 }),
+      ])
+    );
+    expect(
+      orchestrator
+        .getResidentProviderInvocations()
+        .some(item => item.streamId === syntheticStreamId)
+    ).toBe(false);
+  });
+
+  it('persists terminal state before cold-reaping an old-generation provider=task group', () => {
+    const streamId = `${TEST_STREAM_PREFIX}persisted-task`;
+    const pid = 515_151;
+    fs.writeFileSync(
+      path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`),
+      JSON.stringify({
+        streamId,
+        agentId: 'old-generation-agent',
+        sessionId: 'persisted-task-session',
+        startTime: Date.now(),
+        pid,
+        ownerProcessPid: 616_161,
+        provider: 'task',
+        status: 'active',
+        codexSessionId: 'durable-codex-thread',
+      })
+    );
+    const kill = jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+    expect(orchestrator.coldStopPersistedProviderInvocation(streamId)).toBe(true);
+    const persisted = JSON.parse(
+      fs.readFileSync(path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`), 'utf8')
+    );
+    expect(persisted).toMatchObject({
+      status: 'stopped',
+      pausedByUser: true,
+      codexSessionId: 'durable-codex-thread',
+    });
+    expect(kill).toHaveBeenCalledWith(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
   });
 });
 
@@ -422,9 +558,9 @@ describe('resolveProviderWorkingDirectoryForTest', () => {
     const sessionPath = path.join(os.tmpdir(), 'aglit-session-workspace');
     const appExecutableDir = '/Applications/Aglit AI.app/Contents/MacOS';
 
-    expect(
-      orchestrator.resolveProviderWorkingDirectoryForTest(appExecutableDir, sessionPath)
-    ).toBe(path.resolve(sessionPath));
+    expect(orchestrator.resolveProviderWorkingDirectoryForTest(appExecutableDir, sessionPath)).toBe(
+      path.resolve(sessionPath)
+    );
   });
 
   it('keeps normal project working directories', () => {

@@ -1,0 +1,101 @@
+import {
+  AutomaticProviderAdmissionController,
+  deduplicateAutomaticProviderOwnerships,
+  getAutomaticProviderConcurrencyLimit,
+} from './automatic-provider-admission';
+
+describe('AutomaticProviderAdmissionController', () => {
+  it('deduplicates ownership conflicts but counts every resident tree toward the cap', () => {
+    const controller = new AutomaticProviderAdmissionController();
+    const activeOwnerships = [
+      { sessionIds: ['session-a'], taskIds: ['AGLE-1259'] },
+      { sessionIds: ['duplicate-session-a'], taskIds: ['agle-1259'] },
+      { sessionIds: ['session-b'], taskIds: ['AGLE-1293'] },
+    ];
+
+    expect(deduplicateAutomaticProviderOwnerships(activeOwnerships)).toHaveLength(2);
+    const accepted = controller.reserve({
+      reservationId: 'candidate-c',
+      ownership: { sessionIds: ['session-c'], taskIds: ['AGLE-1282'] },
+      activeOwnerships,
+      maxConcurrent: 4,
+    });
+    expect(accepted.accepted).toBe(true);
+
+    const capped = controller.reserve({
+      reservationId: 'candidate-d',
+      ownership: { sessionIds: ['session-d'], taskIds: ['AGLE-1300'] },
+      activeOwnerships,
+      maxConcurrent: 4,
+    });
+    expect(capped).toMatchObject({
+      accepted: false,
+      activeCount: 4,
+      reason: 'max_concurrency',
+    });
+  });
+
+  it('keeps ownership reserved without double-counting once its provider is live', () => {
+    const controller = new AutomaticProviderAdmissionController();
+    const first = controller.reserve({
+      reservationId: 'first',
+      ownership: { sessionIds: ['session-a'], taskIds: ['AGLE-1259'] },
+      activeOwnerships: [],
+      maxConcurrent: 2,
+    });
+    expect(first.accepted).toBe(true);
+
+    const second = controller.reserve({
+      reservationId: 'second',
+      ownership: { sessionIds: ['session-b'], taskIds: ['AGLE-1293'] },
+      activeOwnerships: [{ sessionIds: ['session-a'], taskIds: ['AGLE-1259'] }],
+      maxConcurrent: 2,
+    });
+    expect(second).toMatchObject({ accepted: true, activeCount: 1 });
+  });
+
+  it('rejects overlapping task ownership even when session ids differ', () => {
+    const controller = new AutomaticProviderAdmissionController();
+    expect(
+      controller.reserve({
+        reservationId: 'duplicate-task',
+        ownership: { sessionIds: ['new-session'], taskIds: ['task:AGLE-1293'] },
+        activeOwnerships: [{ sessionIds: ['existing-session'], taskIds: ['AGLE-1293'] }],
+        maxConcurrent: 3,
+      })
+    ).toMatchObject({ accepted: false, reason: 'already_active' });
+  });
+
+  it('releases a reservation idempotently', () => {
+    const controller = new AutomaticProviderAdmissionController();
+    const first = controller.reserve({
+      reservationId: 'first',
+      ownership: { sessionIds: ['session-a'] },
+      activeOwnerships: [],
+      maxConcurrent: 1,
+    });
+    expect(first.accepted).toBe(true);
+    if (!first.accepted) throw new Error('Expected reservation');
+    first.reservation.release();
+    first.reservation.release();
+    expect(
+      controller.reserve({
+        reservationId: 'second',
+        ownership: { sessionIds: ['session-b'] },
+        activeOwnerships: [],
+        maxConcurrent: 1,
+      }).accepted
+    ).toBe(true);
+  });
+
+  it('uses the shared automatic-provider limit before legacy task limits', () => {
+    expect(
+      getAutomaticProviderConcurrencyLimit({
+        AGLIT_MAX_AUTOMATIC_PROVIDER_RUNS: '4',
+        AGLIT_MAX_SCHEDULED_TASK_RUNS: '2',
+      })
+    ).toBe(4);
+    expect(getAutomaticProviderConcurrencyLimit({ AGLIT_MAX_TASK_CONCURRENCY: '5' })).toBe(5);
+    expect(getAutomaticProviderConcurrencyLimit({})).toBe(3);
+  });
+});

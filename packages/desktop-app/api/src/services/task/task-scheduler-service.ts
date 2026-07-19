@@ -18,15 +18,17 @@ import {
 } from '@aglit-ai/types';
 
 import {
+  coldStopPersistedProviderInvocation,
   getActiveProviderInvocations,
-  killProviderInvocation,
-  markSessionAsUserCancelled,
+  getResidentProviderInvocations,
   recordSessionActivity,
   registerProviderInvocation,
+  reserveAutomaticProviderStart,
   resumePausedSession,
   setSessionAutoApproveTools,
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
+import { getAutomaticProviderConcurrencyLimit } from '../chat/automatic-provider-admission';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
 import {
   hasSessionTimelineEntries,
@@ -190,7 +192,6 @@ const DEFAULT_TASK_TICK_STALE_TIMEOUT_MS = 2 * 60_000;
 // Bound automatic scheduling so a stale backlog or recovery burst cannot exhaust the device.
 // Explicit environment overrides remain available for deliberate load tests, while direct user
 // launches can still make progress through the normal task execution path.
-const DEFAULT_MAX_SCHEDULED_TASK_RUNS = 3;
 const DEFAULT_MAX_SCHEDULED_TASK_STARTS_PER_TICK = 1;
 const DEFAULT_MAX_AUTOMATIC_TASK_FAILURE_RETRIES = 3;
 const MS_PER_MINUTE = 60_000;
@@ -1911,20 +1912,10 @@ export class TaskSchedulerService {
       (task as Task & { chatSessionId?: string }).chatSessionId
     );
 
-    for (const invocation of getActiveProviderInvocations(true)) {
-      if (invocation.provider === 'task') {
-        continue;
-      }
-      const invocationStatus = (invocation as unknown as Record<string, unknown>).status;
-      if (typeof invocationStatus === 'string' && invocationStatus !== 'active') {
-        continue;
-      }
+    for (const invocation of getResidentProviderInvocations()) {
       const sessionIds = [invocation.sessionId, invocation.streamId]
         .map(value => (typeof value === 'string' ? value.trim() : ''))
         .filter(value => value.length > 0);
-      if (!this.isFreshTaskProviderInvocation(invocation, new Set(sessionIds))) {
-        continue;
-      }
       if (linkedChatSessionId && sessionIds.includes(linkedChatSessionId)) {
         return true;
       }
@@ -1951,15 +1942,7 @@ export class TaskSchedulerService {
   }
 
   private getMaxScheduledTaskRuns(): number {
-    const raw = process.env.AGLIT_MAX_SCHEDULED_TASK_RUNS ?? process.env.AGLIT_MAX_TASK_CONCURRENCY;
-    if (typeof raw !== 'string' || raw.trim().length === 0) {
-      return DEFAULT_MAX_SCHEDULED_TASK_RUNS;
-    }
-    const parsed = Number.parseInt(raw.trim(), 10);
-    if (!Number.isFinite(parsed) || parsed < 1) {
-      return DEFAULT_MAX_SCHEDULED_TASK_RUNS;
-    }
-    return parsed;
+    return getAutomaticProviderConcurrencyLimit();
   }
 
   private getMaxScheduledTaskStartsPerTick(): number {
@@ -1983,15 +1966,8 @@ export class TaskSchedulerService {
         count += Math.max(0, value);
       }
     }
-    const activeProviderSessionIds = new Set<string>();
-    for (const invocation of getActiveProviderInvocations(true)) {
-      if (invocation.provider === 'task') {
-        continue;
-      }
-      const invocationStatus = (invocation as unknown as Record<string, unknown>).status;
-      if (typeof invocationStatus === 'string' && invocationStatus !== 'active') {
-        continue;
-      }
+    const activeProviderSessionIds: string[] = [];
+    for (const invocation of getResidentProviderInvocations()) {
       const sessionId =
         typeof invocation.sessionId === 'string' && invocation.sessionId.trim().length > 0
           ? invocation.sessionId.trim()
@@ -1999,19 +1975,19 @@ export class TaskSchedulerService {
             ? invocation.streamId.trim()
             : null;
       if (sessionId && this.isScheduledTaskSession(sessionId)) {
-        if (this.isFreshTaskProviderInvocation(invocation, new Set([sessionId]))) {
-          activeProviderSessionIds.add(sessionId);
-        }
+        activeProviderSessionIds.push(sessionId);
       }
     }
     for (const sessionId of this.getLiveTaskProcessSessionIds()) {
-      activeProviderSessionIds.add(sessionId);
+      if (!activeProviderSessionIds.includes(sessionId)) {
+        activeProviderSessionIds.push(sessionId);
+      }
     }
-    const activeRunCount = Math.max(count, activeProviderSessionIds.size);
+    const activeRunCount = Math.max(count, activeProviderSessionIds.length);
     if (activeRunCount > 0) {
       appendTaskSchedulerDebugLog('active_runs.inspect', {
         inMemoryCount: count,
-        activeProviderSessionIds: Array.from(activeProviderSessionIds).slice(0, 10),
+        activeProviderSessionIds: activeProviderSessionIds.slice(0, 10),
         runningTaskCounts: Array.from(this.runningTaskCounts.entries()).slice(0, 10),
       });
     }
@@ -2083,15 +2059,13 @@ export class TaskSchedulerService {
   public terminateTaskProviderInvocations(task: Task): boolean {
     const taskKeys = this.getTaskIdentityKeys(task);
     let terminated = false;
-    for (const invocation of getActiveProviderInvocations(true)) {
-      if (invocation.provider === 'task' || invocation.status !== 'active') continue;
+    for (const invocation of getResidentProviderInvocations()) {
       const streamId = typeof invocation.streamId === 'string' ? invocation.streamId.trim() : '';
       const sessionId = typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
       if (!streamId || !sessionId) continue;
       const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
       if (![...sessionKeys].some(key => taskKeys.has(key))) continue;
-      markSessionAsUserCancelled(sessionId);
-      terminated = killProviderInvocation(streamId, 'SIGTERM') || terminated;
+      terminated = coldStopPersistedProviderInvocation(streamId) || terminated;
     }
     return terminated;
   }
@@ -2185,19 +2159,13 @@ export class TaskSchedulerService {
   private terminateTaskRunProviderInvocations(run: TaskRunDetail): boolean {
     const candidateIds = new Set(this.getTaskRunProviderSessionIds(run));
     let terminated = false;
-    for (const invocation of getActiveProviderInvocations(true)) {
-      if (invocation.provider === 'task') {
-        continue;
-      }
+    for (const invocation of getResidentProviderInvocations()) {
       const streamId = typeof invocation.streamId === 'string' ? invocation.streamId.trim() : '';
       const sessionId = typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
       if (!candidateIds.has(streamId) && !candidateIds.has(sessionId)) {
         continue;
       }
-      if (sessionId) {
-        markSessionAsUserCancelled(sessionId);
-      }
-      if (killProviderInvocation(streamId || sessionId, 'SIGTERM')) {
+      if (coldStopPersistedProviderInvocation(streamId || sessionId)) {
         terminated = true;
       }
     }
@@ -2504,6 +2472,19 @@ export class TaskSchedulerService {
       ) {
         continue;
       }
+      const admission = reserveAutomaticProviderStart({
+        source: 'task-scheduler',
+        reservationId: `task-scheduler:${task.id}:webhook:${Date.now()}`,
+        sessionIds: [this.getExistingTaskSessionId(task)].filter(
+          (value): value is string => typeof value === 'string' && value.length > 0
+        ),
+        taskIds: [task.id, task.ticketId].filter(
+          (value): value is string => typeof value === 'string' && value.length > 0
+        ),
+      });
+      if (!admission.accepted) {
+        continue;
+      }
       this.incrementActiveRun(task.id);
       if (claimedEmailMessageId) {
         startedEmailRunCount += 1;
@@ -2521,6 +2502,7 @@ export class TaskSchedulerService {
             : null,
         });
       } catch (error) {
+        admission.reservation.release();
         this.decrementActiveRun(task.id);
         if (claimedEmailMessageId && --startedEmailRunCount <= 0) {
           this.inFlightEmailMessageIds.delete(claimedEmailMessageId);
@@ -2538,6 +2520,7 @@ export class TaskSchedulerService {
             );
           }
         }
+        admission.reservation.release();
         this.decrementActiveRun(task.id);
         if (claimedEmailMessageId && --startedEmailRunCount <= 0) {
           this.inFlightEmailMessageIds.delete(claimedEmailMessageId);
@@ -2929,6 +2912,20 @@ export class TaskSchedulerService {
         continue;
       }
 
+      const admission = reserveAutomaticProviderStart({
+        source: 'task-scheduler',
+        reservationId: `task-scheduler:${task.id}:time:${now.getTime()}`,
+        sessionIds: [this.getExistingTaskSessionId(task)].filter(
+          (value): value is string => typeof value === 'string' && value.length > 0
+        ),
+        taskIds: [task.id, task.ticketId].filter(
+          (value): value is string => typeof value === 'string' && value.length > 0
+        ),
+      });
+      if (!admission.accepted) {
+        dueCandidates[dueCandidates.length - 1].reason = admission.reason;
+        continue;
+      }
       this.incrementActiveRun(task.id);
       scheduledStartsReservedThisTick += 1;
       dueCandidates[dueCandidates.length - 1].reason = 'launching';
@@ -2936,6 +2933,7 @@ export class TaskSchedulerService {
       try {
         execution = await this.startTaskExecution(task, { triggerSource: 'time' });
       } catch (error) {
+        admission.reservation.release();
         dueCandidates[dueCandidates.length - 1].reason = 'launch_error';
         appendTaskSchedulerDebugLog('task.launch.error', {
           taskId: task.id,
@@ -2957,7 +2955,10 @@ export class TaskSchedulerService {
         agentId: execution.agentId ?? null,
       });
       execution.completion
-        .finally(() => this.decrementActiveRun(task.id))
+        .finally(() => {
+          admission.reservation.release();
+          this.decrementActiveRun(task.id);
+        })
         .catch(error => {
           console.error(`❌ [TaskScheduler] Scheduled task ${task.id} failed:`, error);
         });
@@ -3632,10 +3633,12 @@ export class TaskSchedulerService {
     if (candidateIds.size === 0) {
       return false;
     }
-    const hasFreshActiveInvocation = getActiveProviderInvocations(true)
-      .filter(invocation => invocation.provider !== 'task')
-      .some(invocation => this.isFreshTaskProviderInvocation(invocation, candidateIds));
-    if (hasFreshActiveInvocation) {
+    const hasResidentInvocation = getResidentProviderInvocations().some(invocation =>
+      [invocation.sessionId, invocation.streamId].some(
+        value => typeof value === 'string' && candidateIds.has(value)
+      )
+    );
+    if (hasResidentInvocation) {
       return true;
     }
     const liveTaskSessionIds = this.getLiveTaskProcessSessionIds();
@@ -4119,11 +4122,7 @@ export class TaskSchedulerService {
           return this.recordOrphanedRunningTaskRun(task, latestRun, now);
         }
         if (latestRun && latestRunStatus === 'failed' && this.isTaskRunProviderActive(latestRun)) {
-          const {
-            finishedAt: _finishedAt,
-            errorDetails: _errorDetails,
-            ...resumedRun
-          } = latestRun;
+          const { finishedAt: _finishedAt, errorDetails: _errorDetails, ...resumedRun } = latestRun;
           await this.taskService.recordTaskRun(task.id, {
             ...resumedRun,
             status: 'running',

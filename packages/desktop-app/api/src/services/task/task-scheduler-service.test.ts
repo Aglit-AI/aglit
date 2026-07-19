@@ -104,13 +104,18 @@ describe('cross-generation task process discovery', () => {
     const output =
       '/Applications/Aglit AI.app/node mcp-stdio-server.js --session-id task-recovery-session-1';
 
-    expect(Array.from(extractLiveProviderSessionIds(output))).toEqual([
-      'task-recovery-session-1',
-    ]);
+    expect(Array.from(extractLiveProviderSessionIds(output))).toEqual(['task-recovery-session-1']);
   });
 });
 
 const createService = (): PrivateTaskSchedulerService => {
+  jest.spyOn(chatOrchestratorModule, 'getResidentProviderInvocations').mockImplementation(
+    () =>
+      chatOrchestratorModule
+        .getActiveProviderInvocations(true)
+        .filter(invocation => invocation.provider !== 'task')
+        .map(invocation => ({ ...invocation, pid: (invocation as any).pid ?? 1 })) as any
+  );
   const service = Object.create(TaskSchedulerService.prototype) as PrivateTaskSchedulerService;
   const getTask = jest.fn(async () => null);
   service.toolsProviderService = {
@@ -275,13 +280,10 @@ const writeTimelineFixture = (
 const writeDispatchedChatFixture = (agentId: string, sessionId: string): string => {
   const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-dispatch-evidence-'));
   jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
-  writeTimelineFixture(
-    path.join(tempUserData, 'agents', agentId, 'sessions', sessionId),
-    [
-      { role: 'user', content: 'Run the task.', timestamp: new Date().toISOString() },
-      { role: 'assistant', content: 'Task response.', timestamp: new Date().toISOString() },
-    ]
-  );
+  writeTimelineFixture(path.join(tempUserData, 'agents', agentId, 'sessions', sessionId), [
+    { role: 'user', content: 'Run the task.', timestamp: new Date().toISOString() },
+    { role: 'assistant', content: 'Task response.', timestamp: new Date().toISOString() },
+  ]);
   return tempUserData;
 };
 
@@ -686,7 +688,7 @@ describe('TaskSchedulerService polling interval', () => {
         status: 'failed',
       },
     ]);
-    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([
+    jest.spyOn(chatOrchestratorModule, 'getResidentProviderInvocations').mockReturnValue([
       {
         provider: 'codex',
         sessionId: 'active-agli-391-session',
@@ -1388,33 +1390,68 @@ describe('TaskSchedulerService polling interval', () => {
       actionSnapshot: { workflowContext: { sessionId } },
     } as any;
     service.taskService.listTaskRuns.mockResolvedValue([run]);
-    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([
+    jest.spyOn(chatOrchestratorModule, 'getResidentProviderInvocations').mockReturnValue([
       {
         streamId: sessionId,
         sessionId,
+        pid: 626_262,
         provider: 'codex',
         status: 'active',
-        lastActivity: Date.now(),
       } as any,
     ]);
-    const killProviderInvocation = jest
-      .spyOn(chatOrchestratorModule, 'killProviderInvocation')
+    const coldStopPersistedProviderInvocation = jest
+      .spyOn(chatOrchestratorModule, 'coldStopPersistedProviderInvocation')
       .mockReturnValue(true);
-    const markSessionAsUserCancelled = jest.spyOn(
-      chatOrchestratorModule,
-      'markSessionAsUserCancelled'
-    );
 
     await expect(service.reconcileOrphanedRunningRunCancellation(task)).resolves.toBe(true);
 
-    expect(markSessionAsUserCancelled).toHaveBeenCalledWith(sessionId);
-    expect(killProviderInvocation).toHaveBeenCalledWith(sessionId, 'SIGTERM');
+    expect(coldStopPersistedProviderInvocation).toHaveBeenCalledWith(sessionId);
     expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
       task.id,
       expect.objectContaining({
         status: 'cancelled',
         errorDetails: expect.stringContaining('terminated the matching active provider'),
       })
+    );
+  });
+
+  it('cold-stops a matching old-generation provider=task tree before cancelling its run', async () => {
+    const service = createService();
+    const sessionId = 'old-generation-provider-task-session';
+    const task = {
+      id: 'task-old-generation-cancel',
+      name: 'Old generation cancellation',
+      status: 'active',
+      trigger: [],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTaskRuns.mockResolvedValue([
+      {
+        id: 'run-old-generation-cancel',
+        taskId: task.id,
+        status: 'running',
+        startedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+        chatSessionId: sessionId,
+        actionSnapshot: { workflowContext: { sessionId } },
+      },
+    ] as any);
+    jest.spyOn(chatOrchestratorModule, 'getResidentProviderInvocations').mockReturnValue([
+      {
+        streamId: sessionId,
+        sessionId,
+        pid: 717_171,
+        provider: 'task',
+        status: 'active',
+      },
+    ]);
+    const coldStop = jest
+      .spyOn(chatOrchestratorModule, 'coldStopPersistedProviderInvocation')
+      .mockReturnValue(true);
+    await expect(service.reconcileOrphanedRunningRunCancellation(task)).resolves.toBe(true);
+    expect(coldStop).toHaveBeenCalledWith(sessionId);
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ status: 'cancelled' })
     );
   });
 

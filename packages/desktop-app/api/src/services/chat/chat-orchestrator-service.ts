@@ -108,6 +108,13 @@ import {
 } from './session-timeline-log';
 import { SessionTodoService } from './session-todo-service';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
+import {
+  automaticProviderAdmissionController,
+  deduplicateAutomaticProviderOwnerships,
+  getAutomaticProviderConcurrencyLimit,
+  type AutomaticProviderAdmissionResult,
+  type AutomaticProviderOwnership,
+} from './automatic-provider-admission';
 
 import {
   DesktopService,
@@ -281,8 +288,7 @@ const parseProviderPreservationBoolEnv = (
 
 const shouldPreserveProviderInvocationsOnAppRestart = (): boolean => {
   const managedDefault =
-    process.env.AGLIT_MANAGED_DEVICE === '1' ||
-    process.env.AGLIT_SUPERVISED_GENERATION === '1';
+    process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_SUPERVISED_GENERATION === '1';
   return parseProviderPreservationBoolEnv(
     process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART,
     managedDefault
@@ -488,6 +494,91 @@ const pauseTimeouts = hmrState.pauseTimeouts;
 const activeToolCounts = hmrState.activeToolCounts;
 const finalizationGuardTriggered = hmrState.finalizationGuardTriggered;
 const recoveryDispatchSessionIds = hmrState.recoveryDispatchSessionIds;
+
+const readAutomaticProviderTaskIds = (
+  sessionIds: readonly string[],
+  explicitSessionPath?: string | null
+): string[] => {
+  const configPaths = new Set<string>();
+  if (explicitSessionPath) {
+    configPaths.add(path.join(explicitSessionPath, 'session-config.json'));
+  }
+  for (const sessionId of sessionIds) {
+    if (!sessionId) continue;
+    configPaths.add(
+      path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'session-config.json')
+    );
+    configPaths.add(
+      path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        'aglit-agle-agent',
+        'sessions',
+        sessionId,
+        'session-config.json'
+      )
+    );
+  }
+  const taskIds = new Set<string>();
+  for (const configPath of configPaths) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+      for (const value of [parsed.taskId, parsed.ticketId]) {
+        if (typeof value === 'string' && value.trim()) taskIds.add(value.trim());
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(
+          `[AutomaticProviderAdmission] Failed to read task ownership from ${configPath}:`,
+          error
+        );
+      }
+    }
+  }
+  return Array.from(taskIds);
+};
+
+export interface ResidentProviderInvocation {
+  streamId: string;
+  sessionId?: string;
+  sessionPath?: string;
+  pid: number;
+  provider?: string;
+  status?: 'active' | 'stopped' | 'ended';
+  pausedByUser?: boolean;
+}
+const getActiveAutomaticProviderOwnerships = (): AutomaticProviderOwnership[] => {
+  const ownerships: AutomaticProviderOwnership[] = [];
+  for (const invocation of getResidentProviderInvocations()) {
+    const streamId = invocation.streamId;
+    const sessionIds = [invocation.sessionId, streamId]
+      .map(value => (typeof value === 'string' ? value.trim() : ''))
+      .filter(Boolean);
+    const taskIds = readAutomaticProviderTaskIds(sessionIds, invocation.sessionPath);
+    ownerships.push({ sessionIds, taskIds });
+  }
+  return ownerships;
+};
+
+export const reserveAutomaticProviderStart = (options: {
+  source: 'task-scheduler' | 'stale-recovery' | 'inactive-recovery';
+  reservationId: string;
+  sessionIds?: readonly string[];
+  taskIds?: readonly string[];
+}): AutomaticProviderAdmissionResult => {
+  const result = automaticProviderAdmissionController.reserve({
+    reservationId: options.reservationId,
+    ownership: { sessionIds: options.sessionIds, taskIds: options.taskIds },
+    activeOwnerships: getActiveAutomaticProviderOwnerships(),
+    maxConcurrent: getAutomaticProviderConcurrencyLimit(),
+  });
+  if (!result.accepted) {
+    console.log(
+      `[AutomaticProviderAdmission] Skipping ${options.source} reservation=${options.reservationId} reason=${result.reason} active=${result.activeCount} max=${getAutomaticProviderConcurrencyLimit()}`
+    );
+  }
+  return result;
+};
 const MAX_FINALIZE_RESTART_ATTEMPTS = parsePositiveIntOrFallback(
   process.env.AGLIT_MAX_FINALIZE_RESTART_ATTEMPTS,
   3
@@ -1151,6 +1242,7 @@ interface RecoverableInactiveCodexSession {
   agentId: string;
   sessionId: string;
   sessionPath: string;
+  taskIds: string[];
   model: string | null;
   codexSessionId: string | null;
   resumeMessage: string;
@@ -1313,6 +1405,35 @@ const readPersistedInvocationRecords = (): PersistedInvocationEntry[] => {
   }
 };
 
+export const getResidentProviderInvocations = (): ResidentProviderInvocation[] => {
+  const residentByPid = new Map<number, ResidentProviderInvocation>();
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (!entry.pid || !isProcessAlive(entry.pid)) continue;
+    residentByPid.set(entry.pid, {
+      streamId,
+      sessionId: entry.sessionId,
+      sessionPath: entry.sessionPath,
+      pid: entry.pid,
+      provider: entry.provider,
+      status: entry.status,
+      pausedByUser: entry.pausedByUser,
+    });
+  }
+  for (const record of readPersistedInvocationRecords()) {
+    if (!record.pid || !isProcessAlive(record.pid) || residentByPid.has(record.pid)) continue;
+    residentByPid.set(record.pid, {
+      streamId: record.streamId,
+      sessionId: record.sessionId,
+      sessionPath: record.sessionPath,
+      pid: record.pid,
+      provider: record.provider,
+      status: record.status,
+      pausedByUser: record.pausedByUser,
+    });
+  }
+  return Array.from(residentByPid.values());
+};
+
 export const removePersistedInvocationsForSession = (sessionId: string): number => {
   if (!sessionId) {
     return 0;
@@ -1349,16 +1470,49 @@ const resolvePersistedInvocationSessionPath = (record: PersistedInvocationEntry)
   );
 };
 
-const terminatePersistedInvocationPid = (pid?: number): void => {
+const terminatePersistedInvocationPid = (
+  pid?: number,
+  signal: NodeJS.Signals = 'SIGTERM'
+): void => {
   if (!pid || pid <= 0) {
     return;
   }
   const target = process.platform !== 'win32' ? -pid : pid;
   try {
-    process.kill(target, 'SIGTERM');
+    process.kill(target, signal);
   } catch {
     // Already gone or not killable.
   }
+};
+
+export const coldStopPersistedProviderInvocation = (streamId: string): boolean => {
+  const current = activeProviderInvocations.get(streamId);
+  const record =
+    readPersistedInvocationRecords().find(candidate => candidate.streamId === streamId) ??
+    (current
+      ? ({
+          streamId,
+          agentId: current.agentId,
+          sessionId: current.sessionId,
+          sessionPath: current.sessionPath,
+          startTime: current.startTime,
+          pid: current.pid,
+          provider: current.provider,
+          model: current.model,
+          codexSessionId: current.codexSessionId,
+        } satisfies PersistedInvocationEntry)
+      : null);
+  if (!record?.pid || !isProcessAlive(record.pid)) return false;
+  record.status = 'stopped';
+  record.pausedByUser = true;
+  if (current) {
+    current.status = 'stopped';
+    current.pausedByUser = true;
+  }
+  fs.writeFileSync(getInvocationPath(record.streamId), JSON.stringify(record, null, 2), 'utf8');
+  if (record.sessionId) markSessionAsUserCancelled(record.sessionId);
+  terminatePersistedInvocationPid(record.pid, 'SIGKILL');
+  return true;
 };
 
 const isPersistedInvocationOwnerStale = (record: PersistedInvocationEntry): boolean => {
@@ -1734,6 +1888,7 @@ const discoverRecoverableInactiveCodexSessions = (
   const now = Date.now();
   const candidates: RecoverableInactiveCodexSession[] = [];
   const seenSessionIds = new Set(skippedSessionIds);
+  const selectedOwnerships = getActiveAutomaticProviderOwnerships();
   for (const root of listInactiveCodexSessionRoots()) {
     let entries: fs.Dirent[];
     try {
@@ -1789,11 +1944,26 @@ const discoverRecoverableInactiveCodexSessions = (
       const codexSessionId = extractLatestCodexSessionIdFromLog(
         path.join(sessionPath, 'codex-cli.log')
       );
+      const taskIds = readAutomaticProviderTaskIds([sessionId], sessionPath);
+      const candidateOwnership = { sessionIds: [sessionId], taskIds };
+      const existingOwnerCount = deduplicateAutomaticProviderOwnerships(selectedOwnerships).length;
+      const mergedOwnerCount = deduplicateAutomaticProviderOwnerships([
+        ...selectedOwnerships,
+        candidateOwnership,
+      ]).length;
+      if (mergedOwnerCount === existingOwnerCount) {
+        console.log(
+          `[ProviderInvocationRegistry] Skipping inactive Codex candidate ${sessionId}; task/session ownership overlaps an active or selected candidate`
+        );
+        continue;
+      }
       seenSessionIds.add(sessionId);
+      selectedOwnerships.push(candidateOwnership);
       candidates.push({
         agentId,
         sessionId,
         sessionPath,
+        taskIds,
         model: resolveSessionConfigModel(config),
         codexSessionId,
         resumeMessage: buildInactiveSessionResumeMessage(agentId, sessionId, todoSummary),
@@ -1908,6 +2078,17 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
+    const admission = reserveAutomaticProviderStart({
+      source: 'stale-recovery',
+      reservationId: `stale-recovery:${recordSessionId}`,
+      sessionIds: [recordSessionId],
+      taskIds: readAutomaticProviderTaskIds([recordSessionId], sessionPath),
+    });
+    if (!admission.accepted) {
+      inactiveRecoverySkippedSessionIds.add(recordSessionId);
+      continue;
+    }
+
     attempted += 1;
     inactiveRecoverySkippedSessionIds.add(recordSessionId);
 
@@ -1920,6 +2101,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     persistCodexRecoveryProviderSettings(sessionPath, recoveryModel);
 
     if (!beginRecoveryDispatch(recordSessionId, 'stale-codex-invocation')) {
+      admission.reservation.release();
       continue;
     }
     const nativeStartedOk = await invokeSession({
@@ -1932,7 +2114,10 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       recordUserMessage: false,
       isRecoverySession: true,
       codexResumeSessionId: codexSessionId,
-    }).finally(() => endRecoveryDispatch(recordSessionId));
+    }).finally(() => {
+      endRecoveryDispatch(recordSessionId);
+      admission.reservation.release();
+    });
 
     if (nativeStartedOk) {
       nativeStarted += 1;
@@ -1986,6 +2171,16 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
+    const admission = reserveAutomaticProviderStart({
+      source: 'inactive-recovery',
+      reservationId: `inactive-recovery:${session.sessionId}`,
+      sessionIds: [session.sessionId],
+      taskIds: session.taskIds,
+    });
+    if (!admission.accepted) {
+      continue;
+    }
+
     attempted += 1;
     console.log(
       `🔄 [ProviderInvocationRegistry] Recovering inactive unfinished Codex session session=${session.sessionId} codexSession=${session.codexSessionId}`
@@ -1993,6 +2188,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     persistCodexRecoveryProviderSettings(session.sessionPath, session.model);
 
     if (!beginRecoveryDispatch(session.sessionId, 'inactive-codex-native')) {
+      admission.reservation.release();
       continue;
     }
     const nativeStartedOk = await invokeSession({
@@ -2005,7 +2201,10 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       recordUserMessage: false,
       isRecoverySession: true,
       codexResumeSessionId: session.codexSessionId,
-    }).finally(() => endRecoveryDispatch(session.sessionId));
+    }).finally(() => {
+      endRecoveryDispatch(session.sessionId);
+      admission.reservation.release();
+    });
 
     if (nativeStartedOk) {
       nativeStarted += 1;
@@ -2076,19 +2275,36 @@ export function registerProviderInvocation(
 
   const existing = activeProviderInvocations.get(streamId);
   const targetSessionId = entry.sessionId ?? existing?.sessionId;
+  let inheritedCodexSessionId = existing?.codexSessionId;
   const overrideAutoApprove =
     targetSessionId && sessionAutoApproveOverrides.has(targetSessionId)
       ? sessionAutoApproveOverrides.get(targetSessionId)
       : undefined;
 
-  // Deduplicate: ensure only one registry entry per sessionId. If an older entry exists
-  // with a different streamId, remove it so stop/kill actions hit the correct process.
+  // Deduplicate: ensure only one resident process tree per sessionId. Unregistering alone
+  // orphaned the old tree, so cold-reap it while carrying native Codex resume ownership forward.
   if (targetSessionId) {
     for (const [existingStreamId, existingEntry] of activeProviderInvocations.entries()) {
       if (existingStreamId === streamId) {
         continue;
       }
       if (existingEntry.sessionId === targetSessionId) {
+        inheritedCodexSessionId ??= existingEntry.codexSessionId;
+        existingEntry.suppressStopEvent = true;
+        try {
+          if (typeof existingEntry.terminate === 'function') {
+            existingEntry.terminate('SIGKILL');
+          } else if (existingEntry.pid && process.platform !== 'win32') {
+            process.kill(-existingEntry.pid, 'SIGKILL');
+          } else if (existingEntry.process) {
+            existingEntry.process.kill('SIGKILL');
+          }
+        } catch (error) {
+          console.warn(
+            `[ProviderInvocationRegistry] Failed to cold-reap duplicate session tree ${targetSessionId}:`,
+            error
+          );
+        }
         unregisterProviderInvocation(existingStreamId, { persist: options.persist });
       }
     }
@@ -2096,6 +2312,7 @@ export function registerProviderInvocation(
   const entryWithStatus: ProviderInvocationRegistryEntry = {
     ...(existing ?? {}),
     ...entry,
+    codexSessionId: entry.codexSessionId ?? inheritedCodexSessionId,
     status: entry.status ?? existing?.status ?? 'active',
   };
   if (
