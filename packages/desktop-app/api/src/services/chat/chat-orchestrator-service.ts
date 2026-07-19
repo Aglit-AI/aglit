@@ -4,6 +4,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { Agent } from 'undici';
+import {
+  clearSessionPausedByUser,
+  isSessionPersistentlyPausedByUser,
+} from './session-pause-state-service';
 
 // Performance timing helper for provider invocation debugging
 const TIMING_ENABLED = process.env.AGLIT_PROVIDER_TIMING === '1';
@@ -2580,6 +2584,9 @@ export function terminatePausedSession(
     entry.pauseReason = undefined;
     entry.pausedAt = undefined;
     persistActiveInvocationRecord(streamId, entry);
+    if (reason === 'resume') {
+      void clearSessionPausedByUser(sessionId, entry.agentId, entry.sessionPath);
+    }
 
     const pid = entry.pid;
     const target = pid && process.platform !== 'win32' ? -pid : pid;
@@ -2719,6 +2726,7 @@ export function resumePausedSession(sessionId: string, message?: string): { resu
       entry.lastUserMessageAt = now;
     }
     persistActiveInvocationRecord(streamId, entry);
+    void clearSessionPausedByUser(sessionId, entry.agentId, entry.sessionPath);
 
     const pid = entry.pid;
     if (pid && process.platform !== 'win32') {
@@ -5780,7 +5788,9 @@ export class ChatOrchestratorService {
         signal === 'SIGTERM' &&
         guardTriggeredAt > 0 &&
         Date.now() - guardTriggeredAt < FINALIZATION_GUARD_COOLDOWN_MS + 5000;
-      const userCancelled = wasSessionUserCancelled(sessionId);
+      const userCancelled =
+        wasSessionUserCancelled(sessionId) ||
+        isSessionPersistentlyPausedByUser(sessionId, agentId, sessionPath);
       const isUserInitiatedStop = code === 143 || userCancelled;
       const isUnexpectedSigtermTermination =
         signal === 'SIGTERM' && !isGuardTermination && !userCancelled;

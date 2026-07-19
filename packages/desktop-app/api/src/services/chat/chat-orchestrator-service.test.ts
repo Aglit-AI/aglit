@@ -8,6 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
+import { extractProviderProcessRootsForSession } from './provider-process-tree-service';
 
 (globalThis as any).ReadableStream = (globalThis as any).ReadableStream || ReadableStream;
 (globalThis as any).MessagePort = (globalThis as any).MessagePort || MessagePort;
@@ -317,6 +318,21 @@ describe('chat-orchestrator resident provider ownership', () => {
       process.platform === 'win32' ? 515_152 : -515_152,
       'SIGKILL'
     );
+  });
+
+  it('finds the provider process-group root from a session-scoped MCP descendant', () => {
+    const sessionId = 'task-session-with-orphaned-tree';
+    const output = [
+      '93765 24572 24572 /Applications/Aglit AI.app/Contents/MacOS/Aglit AI',
+      '44523 93765 44523 /runtime/node /node_modules/@openai/codex/bin/codex.js exec --json',
+      '44524 44523 44523 /vendor/aarch64-apple-darwin/bin/codex exec --json',
+      `44579 44524 44579 /runtime/node /standalone/mcp-stdio-server.js --agent-id aglit-agle-agent --session-id ${sessionId}`,
+      '44671 44524 44671 /vendor/aarch64-apple-darwin/bin/codex-code-mode-host',
+    ].join('\n');
+
+    expect(extractProviderProcessRootsForSession(output, sessionId)).toEqual([
+      expect.objectContaining({ pid: 44523, processGroupId: 44523 }),
+    ]);
   });
 });
 

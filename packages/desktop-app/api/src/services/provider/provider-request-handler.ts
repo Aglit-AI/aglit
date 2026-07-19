@@ -2319,6 +2319,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         recordUserMessage,
         reconnect,
         isRecoverySession,
+        isSubInvocation,
         voiceMode,
         hidden, // Hidden mode: skip all file I/O (for ephemeral invocations like intent classification)
         disableTools, // When true, force provider tool use off (Gemini/Codex/Claude no-tool mode)
@@ -4597,6 +4598,13 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           const now = new Date().toISOString();
           const updatedConfig: Record<string, any> = {
             ...existingConfig,
+            ...(!isRecoverySession && !isSubInvocation
+              ? {
+                  pausedByUser: false,
+                  pauseReason: null,
+                  pausedAt: null,
+                }
+              : {}),
             providerSettings: {
               chatProvider: selectedProviderForSession ?? effectiveProviderForAgent,
               chatModel: selectedModelForSession ?? effectiveModelForAgent,

@@ -30,6 +30,8 @@ import {
   waitForSessionCompletion,
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
+import { coldStopResidentProviderProcessesForSession } from '../services/chat/provider-process-tree-service';
+import { persistSessionPausedByUser } from '../services/chat/session-pause-state-service';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
@@ -1084,7 +1086,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
 
       markSessionAsUserCancelled(sessionId);
+      await persistSessionPausedByUser(sessionId, resolvedAgentId);
       const coldStoppedProviders = coldStopPersistedProviderInvocationsForSession(sessionId);
+      const coldStoppedResidentTrees = await coldStopResidentProviderProcessesForSession(sessionId);
       const killed = killProcessBySessionId(sessionId, 'SIGTERM');
       const cancelledTools = agentManagementService.cancelActiveToolExecutions(
         sessionId,
@@ -1131,7 +1135,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       res.json({
         success: true,
-        wasRunning: killed || coldStoppedProviders > 0,
+        wasRunning: killed || coldStoppedProviders > 0 || coldStoppedResidentTrees > 0,
         agentId: resolvedAgentId ?? undefined,
       });
 
