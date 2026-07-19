@@ -1804,9 +1804,11 @@ import plistlib
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -5413,6 +5415,21 @@ if delta_js_only:
 build_http_payload()
 http_server, http_port = start_http_payload_server()
 
+active_guest_locks = set()
+
+def stop_if_ssh_parent_disappears():
+    while True:
+        time.sleep(1)
+        if os.getppid() == 1:
+            os.kill(os.getpid(), signal.SIGTERM)
+            return
+
+def terminate_for_disconnect(_signum, _frame):
+    raise SystemExit('managed deploy transport disconnected')
+
+signal.signal(signal.SIGTERM, terminate_for_disconnect)
+threading.Thread(target=stop_if_ssh_parent_disappears, daemon=True).start()
+
 results = []
 try:
     for guest in guest_targets:
@@ -5444,6 +5461,7 @@ try:
         try:
             acquire_guest_deploy_lock(vm_name, slug, device_name)
             guest_lock_acquired = True
+            active_guest_locks.add((vm_name, slug))
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
@@ -5844,6 +5862,11 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                 f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
             ) from exc
 finally:
+    for locked_vm_name, locked_slug in list(active_guest_locks):
+        try:
+            release_guest_deploy_lock(locked_vm_name, locked_slug)
+        except Exception:
+            pass
     try:
         http_server.terminate()
         http_server.wait(timeout=5)
@@ -5863,9 +5886,11 @@ import plistlib
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -9433,6 +9458,21 @@ if delta_js_only:
 build_http_payload()
 http_server, http_port = start_http_payload_server()
 
+active_guest_locks = set()
+
+def stop_if_ssh_parent_disappears():
+    while True:
+        time.sleep(1)
+        if os.getppid() == 1:
+            os.kill(os.getpid(), signal.SIGTERM)
+            return
+
+def terminate_for_disconnect(_signum, _frame):
+    raise SystemExit('managed deploy transport disconnected')
+
+signal.signal(signal.SIGTERM, terminate_for_disconnect)
+threading.Thread(target=stop_if_ssh_parent_disappears, daemon=True).start()
+
 results = []
 try:
     for guest in guest_targets:
@@ -9464,6 +9504,7 @@ try:
         try:
             acquire_guest_deploy_lock(vm_name, slug, device_name)
             guest_lock_acquired = True
+            active_guest_locks.add((vm_name, slug))
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
@@ -9862,6 +9903,11 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                 f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
             ) from exc
 finally:
+    for locked_vm_name, locked_slug in list(active_guest_locks):
+        try:
+            release_guest_deploy_lock(locked_vm_name, locked_slug)
+        except Exception:
+            pass
     try:
         http_server.terminate()
         http_server.wait(timeout=5)

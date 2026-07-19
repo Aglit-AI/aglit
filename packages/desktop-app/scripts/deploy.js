@@ -4979,6 +4979,7 @@ function computeManagedFastBuildSignature({ changedFiles, skipInterfaceSync }) {
   }
   const hash = crypto.createHash('sha256');
   hash.update('managed-fast-build-v2\0');
+  hash.update(`commit=${getCurrentCommitSha()}\0`);
   hash.update(`skipInterfaceSync=${skipInterfaceSync ? '1' : '0'}\0`);
   for (const filePath of [...changedFiles].sort()) {
     const normalized = normalizeOptionalString(filePath);
