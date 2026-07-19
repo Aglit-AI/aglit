@@ -9,7 +9,11 @@ import {
 } from '../api/src/services/deploy/runtime-generation-supervisor';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
-import { selectEnumeratedDesktopCaptureSource } from './runtime-supervisor-capture-source';
+import {
+  buildDesktopDisplayMediaSelection,
+  rejectDesktopDisplayMediaSelection,
+  selectEnumeratedDesktopCaptureSource,
+} from './runtime-supervisor-capture-source';
 
 type CaptureTarget = PersistentDesktopPublisherOrchestration & { requestedAt: number };
 
@@ -127,7 +131,7 @@ const configureDisplayMedia = (): void => {
       try {
         const source = await selectCaptureSource(target);
         if (!source) {
-          callback({ video: false, audio: false });
+          callback(rejectDesktopDisplayMediaSelection());
           return;
         }
         console.info('[DeploySupervisor] Granting persistent desktop capture', {
@@ -137,10 +141,10 @@ const configureDisplayMedia = (): void => {
           streamType: target?.streamType ?? null,
           webContentsId,
         });
-        callback({ video: source, audio: false });
+        callback(buildDesktopDisplayMediaSelection(source));
       } catch (error) {
         console.error('[DeploySupervisor] Failed to select desktop capture source:', error);
-        callback({ video: false, audio: false });
+        callback(rejectDesktopDisplayMediaSelection());
       } finally {
         if (webContentsId !== null) {
           pendingCaptureTargets.delete(webContentsId);

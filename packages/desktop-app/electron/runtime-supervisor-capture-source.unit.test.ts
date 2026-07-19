@@ -1,4 +1,8 @@
-import { selectEnumeratedDesktopCaptureSource } from './runtime-supervisor-capture-source';
+import {
+  buildDesktopDisplayMediaSelection,
+  rejectDesktopDisplayMediaSelection,
+  selectEnumeratedDesktopCaptureSource,
+} from './runtime-supervisor-capture-source';
 
 const source = (id: string, displayId: string): Electron.DesktopCapturerSource =>
   ({
@@ -38,5 +42,18 @@ describe('runtime supervisor desktop capture selection', () => {
         streamId: 'display-1',
       })
     ).toBeNull();
+  });
+});
+
+describe('display-media selection contract', () => {
+  it('omits audio when granting a video-only source', () => {
+    const selectedSource = source('screen:0:0', '1');
+
+    expect(buildDesktopDisplayMediaSelection(selectedSource)).toEqual({ video: selectedSource });
+    expect(buildDesktopDisplayMediaSelection(selectedSource)).not.toHaveProperty('audio');
+  });
+
+  it('returns an empty selection when rejecting capture', () => {
+    expect(rejectDesktopDisplayMediaSelection()).toEqual({});
   });
 });

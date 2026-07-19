@@ -36,3 +36,14 @@ export const selectEnumeratedDesktopCaptureSource = (
     null
   );
 };
+
+/**
+ * Builds the exact selection shape accepted by Electron's display-media
+ * request handler. Audio must be omitted unless it is a supported loopback
+ * source; passing `false` can invalidate an otherwise valid video grant.
+ */
+export const buildDesktopDisplayMediaSelection = (
+  source: Electron.DesktopCapturerSource
+): { video: Electron.DesktopCapturerSource } => ({ video: source });
+
+export const rejectDesktopDisplayMediaSelection = (): Record<string, never> => ({});
