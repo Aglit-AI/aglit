@@ -5599,6 +5599,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isRemoteScopedWorkspaceChatSurface,
     isExistingRouteChatSession,
     hasVisibleChatMessages,
+    hasExplicitStreamSelection: Boolean(activeStreamId),
   });
   const shouldRenderPublicSplitLayout = Boolean(
     !suppressPublicStreamPaneResolved &&

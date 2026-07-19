@@ -394,11 +394,13 @@ export function shouldAllowPublicSidebarStreamPane({
   isRemoteScopedWorkspaceChatSurface,
   isExistingRouteChatSession,
   hasVisibleChatMessages,
+  hasExplicitStreamSelection,
 }: {
   isRemoteScopedWorkspaceStreamSurface: boolean;
   isRemoteScopedWorkspaceChatSurface: boolean;
   isExistingRouteChatSession: boolean;
   hasVisibleChatMessages: boolean;
+  hasExplicitStreamSelection: boolean;
 }): boolean {
   if (isRemoteScopedWorkspaceStreamSurface) {
     return true;
@@ -406,7 +408,14 @@ export function shouldAllowPublicSidebarStreamPane({
   if (!isRemoteScopedWorkspaceChatSurface) {
     return false;
   }
-  return !isExistingRouteChatSession && !hasVisibleChatMessages;
+  // Existing chats start with cheap collapsed previews so history remains fast. Once the user
+  // explicitly opens a preview, reveal the real stream pane; leaving these chats permanently in
+  // thumbnail mode makes the WebRTC surface non-interactive because the preview is itself a
+  // selection button.
+  if (isExistingRouteChatSession || hasVisibleChatMessages) {
+    return hasExplicitStreamSelection;
+  }
+  return true;
 }
 
 export function shouldShowCollapsedStreamPreviews({
