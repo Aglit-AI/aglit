@@ -92,7 +92,10 @@ const buildStoredPublicSessionHeaders = (
 
 export const resolvePublicAuthInactiveSessionState = (
   preserveChatSurface: boolean | undefined
-): boolean => Boolean(preserveChatSurface);
+): { hasSession: boolean; requiresPublicLogin: true } => ({
+  hasSession: Boolean(preserveChatSurface),
+  requiresPublicLogin: true,
+});
 
 export function useMobileBootstrapAndWebViewRuntime(props: any) {
   const {
@@ -127,6 +130,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     setActiveRemoteDeviceId,
     setSelectedWorkspaceId,
     setHasSession,
+    setIsPublicLoginRequired,
     setAuthError,
     setIsRestoringSession,
     setRemoteAuthBootstrapReady,
@@ -165,7 +169,9 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
           }
         );
       }
-      setHasSession(resolvePublicAuthInactiveSessionState(options?.preserveChatSurface));
+      const inactiveState = resolvePublicAuthInactiveSessionState(options?.preserveChatSurface);
+      setHasSession(inactiveState.hasSession);
+      setIsPublicLoginRequired(inactiveState.requiresPublicLogin);
       if (!options?.preserveChatSurface) {
         setChatReady(false);
         if (typeof closeChatModal === 'function') {
@@ -182,6 +188,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
       setAuthError,
       setChatReady,
       setHasSession,
+      setIsPublicLoginRequired,
       setIsRestoringSession,
       setWebViewReloadKey,
     ]

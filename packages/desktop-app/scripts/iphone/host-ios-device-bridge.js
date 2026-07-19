@@ -495,6 +495,7 @@ function getProxyUpstreamLocalAddress(targetHost) {
 function proxyHttpRequest(req, res, targetHost, targetPort) {
   const localAddress = getProxyUpstreamLocalAddress(targetHost);
   const forwardedHost = req.headers.host || `${targetHost}:${targetPort}`;
+  const forwardedPort = String(req.socket.localPort || targetPort);
   const upstreamReq = http.request(
     {
       host: targetHost,
@@ -510,6 +511,7 @@ function proxyHttpRequest(req, res, targetHost, targetPort) {
         // back to the physical iPhone.
         host: forwardedHost,
         'x-forwarded-host': forwardedHost,
+        'x-forwarded-port': forwardedPort,
         'x-forwarded-proto': 'http',
       },
     },
@@ -530,6 +532,7 @@ function proxyHttpRequest(req, res, targetHost, targetPort) {
 function proxyUpgrade(req, socket, head, targetHost, targetPort) {
   const localAddress = getProxyUpstreamLocalAddress(targetHost);
   const forwardedHost = req.headers.host || `${targetHost}:${targetPort}`;
+  const forwardedPort = String(req.socket.localPort || targetPort);
   const upstream = net.connect(
     {
       host: targetHost,
@@ -543,6 +546,7 @@ function proxyUpgrade(req, socket, head, targetHost, targetPort) {
             ...req.headers,
             host: forwardedHost,
             'x-forwarded-host': forwardedHost,
+            'x-forwarded-port': forwardedPort,
             'x-forwarded-proto': 'http',
           })
             .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`)

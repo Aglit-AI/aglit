@@ -1,12 +1,21 @@
 import { resolvePublicAuthInactiveSessionState } from './useMobileBootstrapAndWebViewRuntime';
 
 describe('resolvePublicAuthInactiveSessionState', () => {
-  it('keeps the authenticated chat surface mounted when remote state is recoverable', () => {
-    expect(resolvePublicAuthInactiveSessionState(true)).toBe(true);
+  it('preserves remote session state while requiring public login', () => {
+    expect(resolvePublicAuthInactiveSessionState(true)).toEqual({
+      hasSession: true,
+      requiresPublicLogin: true,
+    });
   });
 
-  it('shows login when no recoverable session state exists', () => {
-    expect(resolvePublicAuthInactiveSessionState(false)).toBe(false);
-    expect(resolvePublicAuthInactiveSessionState(undefined)).toBe(false);
+  it('requires public login without claiming a session when remote state is unavailable', () => {
+    expect(resolvePublicAuthInactiveSessionState(false)).toEqual({
+      hasSession: false,
+      requiresPublicLogin: true,
+    });
+    expect(resolvePublicAuthInactiveSessionState(undefined)).toEqual({
+      hasSession: false,
+      requiresPublicLogin: true,
+    });
   });
 });

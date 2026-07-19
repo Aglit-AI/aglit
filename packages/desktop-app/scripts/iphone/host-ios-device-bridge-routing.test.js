@@ -36,3 +36,13 @@ test('unlock tries a verified no-passcode swipe before requiring credentials', (
   );
   assert.match(unlockSource, /passcodeRequired: noPasscodeUnlock\.passcodeRequired/);
 });
+
+test('Metro proxy preserves the phone-visible port for HTTP and WebSocket URLs', () => {
+  const forwardedPortDeclarations = bridgeSource.match(
+    /const forwardedPort = String\(req\.socket\.localPort \|\| targetPort\);/g
+  );
+  const forwardedPortHeaders = bridgeSource.match(/'x-forwarded-port': forwardedPort/g);
+
+  assert.equal(forwardedPortDeclarations?.length, 2);
+  assert.equal(forwardedPortHeaders?.length, 2);
+});

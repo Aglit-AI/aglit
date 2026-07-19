@@ -384,6 +384,7 @@ function AppContent(): React.JSX.Element {
 
   const [accessTokenVersion, setAccessTokenVersion] = useState(0);
   const [hasSession, setHasSession] = useState(false);
+  const [isPublicLoginRequired, setIsPublicLoginRequired] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
   const [initialLinkHydrationReady, setInitialLinkHydrationReady] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
@@ -690,7 +691,7 @@ function AppContent(): React.JSX.Element {
   const selectedMobileWebChatWorkspaceId = normalizeMobileWebWorkspaceId(selectedWorkspaceId);
   const mobileWebChatWorkspaceId = selectedMobileWebChatWorkspaceId;
   const mobileWebRouteAgentId = selectedMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID;
-  const shouldShowNativeLogin = !hasSession;
+  const shouldShowNativeLogin = !hasSession || isPublicLoginRequired;
 
   useEffect(() => {
     if (!shouldShowNativeLogin) {
@@ -763,6 +764,7 @@ function AppContent(): React.JSX.Element {
     setAgentsPage: noop,
     setAuthError,
     setHasSession,
+    setIsPublicLoginRequired,
     setIsRestoringSession,
     setRemoteAuthBootstrapReady,
     setIsSigningIn,

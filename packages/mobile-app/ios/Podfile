@@ -32,6 +32,14 @@ def normalize_pnpm_ios_pod_paths!(installer)
     .relative_path_from(Pathname.new(pods_root))
     .to_s
   react_native_pods_path = "${PODS_ROOT}/#{react_native_from_pods}"
+  package_root = File.expand_path('..', File.dirname(pods_root))
+  repo_root = File.expand_path('../..', package_root)
+  node_modules_root = File.join(repo_root, 'node_modules')
+  node_modules_from_pods = Pathname
+    .new(node_modules_root)
+    .relative_path_from(Pathname.new(pods_root))
+    .to_s
+  node_modules_pods_path = "${PODS_ROOT}/#{node_modules_from_pods}"
 
   # Xcode 26 enforces Swift module deployment-target compatibility. Keep every
   # Pod at least as new as the app target so adapters cannot import an Expo
@@ -55,13 +63,12 @@ def normalize_pnpm_ios_pod_paths!(installer)
       next
     end
 
-    object.path = object.path.sub(%r{\A(?:\.\./)+node_modules/}, '../../node_modules/') if object.path.include?('node_modules/')
+    object.path = object.path.sub(%r{\A(?:\.\./)+node_modules/}, "#{node_modules_from_pods}/") if object.path.include?('node_modules/')
   end
 
   installer.pods_project.objects.each do |object|
     next unless object.respond_to?(:shell_script) && object.shell_script.is_a?(String)
 
-    object.shell_script = object.shell_script.gsub('../../../node_modules/', '../node_modules/')
     object.shell_script = object.shell_script.gsub(
       %r{\$PODS_ROOT/(?:\.\./)+node_modules/react-native},
       react_native_pods_path
@@ -71,8 +78,6 @@ def normalize_pnpm_ios_pod_paths!(installer)
     end
   end
 
-  package_root = File.expand_path('..', File.dirname(pods_root))
-  node_modules_root = File.join(package_root, 'node_modules')
   Dir.glob(File.join(pods_root, 'Headers', '**', '*')).each do |header_path|
     next unless File.symlink?(header_path)
 
@@ -90,7 +95,6 @@ def normalize_pnpm_ios_pod_paths!(installer)
     File.symlink(relative_target, header_path)
   end
 
-  repo_root = File.expand_path('../..', package_root)
   Dir.glob(File.join(pods_root, 'Target Support Files', '**', '*.sh')).each do |script_path|
     original = File.read(script_path)
     normalized = original.gsub(%r{/Users/[^/]+/Projects/aglit-ai}, repo_root)
@@ -100,7 +104,10 @@ def normalize_pnpm_ios_pod_paths!(installer)
   Dir.glob(File.join(pods_root, 'Target Support Files', '**', '*.xcconfig')).each do |xcconfig_path|
     original = File.read(xcconfig_path)
     normalized = original.gsub(%r{\$\{PODS_ROOT\}/(?:\.\./)+node_modules/react-native}, react_native_pods_path)
-    normalized = normalized.gsub(%r{\$\{PODS_ROOT\}/(?:\.\./){3,}node_modules}, '${PODS_ROOT}/../../node_modules')
+    normalized = normalized.gsub(
+      %r{\$\{PODS_ROOT\}/(?:\.\./){3,}node_modules},
+      node_modules_pods_path
+    )
     xcconfig_name = File.basename(xcconfig_path)
     if xcconfig_name.start_with?('React-') || xcconfig_name.start_with?('ReactCommon.')
       react_native_include_paths = [

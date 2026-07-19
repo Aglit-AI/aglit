@@ -138,6 +138,7 @@ export function useAuthSession(props: any) {
     setAgentsPage,
     setAuthError,
     setHasSession,
+    setIsPublicLoginRequired,
     setIsRestoringSession,
     setRemoteAuthBootstrapReady,
     setIsSigningIn,
@@ -349,6 +350,12 @@ export function useAuthSession(props: any) {
       if (payload.accessToken !== undefined) {
         updateAccessToken(payload.accessToken);
       }
+      if (
+        hasCookieBackedSession ||
+        (typeof payload.refreshToken === 'string' && payload.refreshToken.length > 0)
+      ) {
+        setIsPublicLoginRequired(false);
+      }
 
       let expiresAt: number | null = null;
       if (typeof payload.accessTokenExpiresAt === 'number') {
@@ -370,6 +377,7 @@ export function useAuthSession(props: any) {
       refreshTokenRef,
       REFRESH_TOKEN_STORAGE_KEY,
       setHasSession,
+      setIsPublicLoginRequired,
       setIsRestoringSession,
       setUserEmail,
       updateAccessToken,
@@ -603,6 +611,7 @@ export function useAuthSession(props: any) {
     setActiveRemoteDeviceId,
     setSelectedWorkspaceId,
     setHasSession,
+    setIsPublicLoginRequired,
     setAuthError,
     setIsRestoringSession,
     setRemoteAuthBootstrapReady,
