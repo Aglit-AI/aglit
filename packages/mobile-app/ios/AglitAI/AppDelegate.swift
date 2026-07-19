@@ -1,8 +1,10 @@
 import Expo
+import EXNotifications
 import Firebase
 import GoogleSignIn
 import React
 import ReactAppDependencyProvider
+import UserNotifications
 
 @UIApplicationMain
 public class AppDelegate: ExpoAppDelegate {
@@ -17,6 +19,7 @@ public class AppDelegate: ExpoAppDelegate {
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     FirebaseApp.configure()
+    NotificationCenterManager.shared.addDelegate(AglitNotificationActionExecutor.shared)
 
     let delegate = ReactNativeDelegate()
     let factory = ExpoReactNativeFactory(delegate: delegate)
@@ -80,6 +83,94 @@ public class AppDelegate: ExpoAppDelegate {
     supportedInterfaceOrientationsFor window: UIWindow?
   ) -> UIInterfaceOrientationMask {
     AppDelegate.orientationLock
+  }
+}
+
+private final class AglitNotificationActionExecutor: NotificationDelegate {
+  static let shared = AglitNotificationActionExecutor()
+
+  private let supportedActions: Set<String> = [
+    "reply", "approve", "reject", "add_todo", "reopen_todo", "send_clarification"
+  ]
+
+  func didReceive(_ response: UNNotificationResponse, completionHandler completion: @escaping () -> Void) -> Bool {
+    let action = response.actionIdentifier
+    guard supportedActions.contains(action) else { return false }
+
+    let userInfo = response.notification.request.content.userInfo
+    guard
+      let endpointString = nonEmptyString(userInfo["notificationActionEndpoint"]),
+      let endpoint = URL(string: endpointString),
+      let token = nonEmptyString(userInfo["notificationActionToken"]),
+      let idempotencyKey = nonEmptyString(userInfo["notificationActionIdempotencyKey"])
+    else {
+      NSLog("[NotificationActions] Missing scoped action credential for %@", action)
+      completion()
+      return true
+    }
+
+    let userText = (response as? UNTextInputNotificationResponse)?.userText
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if action == "reopen_todo" && (userText?.isEmpty ?? true) {
+      NSLog("[NotificationActions] Reopen Todo requires a reason")
+      completion()
+      return true
+    }
+
+    if action == "approve" || action == "reject" {
+      acknowledgeApproval(response.notification, approved: action == "approve")
+    }
+
+    var payload: [String: Any] = [
+      "action": action,
+      "idempotencyKey": idempotencyKey,
+    ]
+    if let userText, !userText.isEmpty {
+      payload[action == "reopen_todo" ? "reason" : "content"] = userText
+    }
+    for key in ["agentId", "sessionId", "taskId", "todoId", "deviceId", "workspaceId"] {
+      if let value = nonEmptyString(userInfo[key]) { payload[key] = value }
+    }
+
+    var request = URLRequest(url: endpoint)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+    request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+    let taskIdentifier = UIApplication.shared.beginBackgroundTask(withName: "notification-action")
+    URLSession.shared.dataTask(with: request) { _, response, error in
+      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      if let error {
+        NSLog("[NotificationActions] %@ failed: %@", action, error.localizedDescription)
+      } else {
+        NSLog("[NotificationActions] %@ completed with status %d", action, status)
+      }
+      if taskIdentifier != .invalid {
+        UIApplication.shared.endBackgroundTask(taskIdentifier)
+      }
+    }.resume()
+    completion()
+    return true
+  }
+
+  private func acknowledgeApproval(_ notification: UNNotification, approved: Bool) {
+    let center = UNUserNotificationCenter.current()
+    let identifier = notification.request.identifier
+    center.removeDeliveredNotifications(withIdentifiers: [identifier])
+    let content = UNMutableNotificationContent()
+    content.title = notification.request.content.title
+    content.body = approved ? "Approved" : "Rejected"
+    content.sound = nil
+    content.categoryIdentifier = ""
+    center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+  }
+
+  private func nonEmptyString(_ value: Any?) -> String? {
+    guard let string = value as? String else { return nil }
+    let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
   }
 }
 

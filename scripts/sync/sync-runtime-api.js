@@ -289,8 +289,11 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
       seenInputPropNames.add(param.name);
       const required = param.required ? '' : '?';
       const type = buildType(param.schema, schemas, allSpecs);
+      const propertyName = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(param.name)
+        ? param.name
+        : JSON.stringify(param.name);
       inputProps.push(`  /** ${param.description || param.name} */`);
-      inputProps.push(`  ${param.name}${required}: ${type};`);
+      inputProps.push(`  ${propertyName}${required}: ${type};`);
     }
 
     // Request body

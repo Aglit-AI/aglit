@@ -208,10 +208,32 @@ export interface PushNotificationAction {
   };
 }
 
+export type PushNotificationActionKind =
+  | 'reply'
+  | 'approve'
+  | 'reject'
+  | 'add_todo'
+  | 'reopen_todo'
+  | 'send_clarification';
+
+/**
+ * A short-lived credential embedded only in the encrypted notification payload.
+ * It is scoped to one canonical task/session/action and consumed idempotently.
+ */
+export interface PushNotificationActionCredential {
+  endpoint: string;
+  token: string;
+  idempotencyKey: string;
+  expiresAt: string;
+  allowedActions: PushNotificationActionKind[];
+}
+
 /** Categories define which action buttons appear for notification types. */
 export type PushNotificationCategory =
   | 'tool_approval'
   | 'session_reply'
+  | 'task_actions'
+  | 'todo_actions'
   | 'session_reply_1'
   | 'session_reply_2'
   | 'session_reply_3';
@@ -243,6 +265,7 @@ export interface PushNotificationPayload {
     agentName?: string;
     sessionId?: string;
     taskId?: string;
+    todoId?: string;
     taskName?: string;
     ticketId?: string;
     deviceId?: string;
@@ -263,6 +286,14 @@ export interface PushNotificationPayload {
     cancelledType?: string;
     cancelledReason?: string;
     deepLink?: string;
+    /** Native background action endpoint; only present after per-device decryption. */
+    notificationActionEndpoint?: string;
+    /** Scoped single-use credential; only present after per-device decryption. */
+    notificationActionToken?: string;
+    /** Stable retry key used to return the original result without re-executing. */
+    notificationActionIdempotencyKey?: string;
+    notificationActionExpiresAt?: string;
+    notificationActionAllowed?: PushNotificationActionKind[];
     /** Marks a notification as requiring prompt user attention. */
     urgent?: boolean;
     /** User-global preference bucket used by the public push worker. */

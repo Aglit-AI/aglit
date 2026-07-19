@@ -490,23 +490,25 @@ export class SystemToolsProvider {
     this.todoTool = new TodoTool(
       this.sessionTodoService,
       this.chatHistoryService,
-      async ({ agentId, sessionId, todoContent, completionSummary, imageUrl }) => {
+      async ({ agentId, sessionId, todoId, todoContent, completionSummary, imageUrl }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
         await this.agentService.sendTodoCompletedPushNotification(
           agentId,
           agent?.name || agentId,
           sessionId,
+          todoId,
           todoContent,
           completionSummary,
           imageUrl
         );
       },
-      async ({ agentId, sessionId, todoContent, cancelledReason, cancelledType }) => {
+      async ({ agentId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
         await this.agentService.sendTodoCancelledPushNotification(
           agentId,
           agent?.name || agentId,
           sessionId,
+          todoId,
           todoContent,
           cancelledReason,
           cancelledType

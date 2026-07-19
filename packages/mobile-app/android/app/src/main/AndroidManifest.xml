@@ -34,6 +34,9 @@
         <action android:name="com.google.firebase.MESSAGING_EVENT" />
       </intent-filter>
     </service>
+    <receiver
+      android:name="ai.aglit.mobile.AglitNotificationActionReceiver"
+      android:exported="false" />
     <service
       android:name="ai.aglit.mobile.MobileVoiceForegroundService"
       android:exported="false"

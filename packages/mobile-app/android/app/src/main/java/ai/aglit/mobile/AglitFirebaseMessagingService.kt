@@ -53,6 +53,9 @@ private object AglitNotificationDecryptor {
       ?: return false
 
     val updatedData = buildUpdatedData(remoteMessage.data, decrypted)
+    if (AglitNotificationActionReceiver.renderActionableNotification(context, updatedData)) {
+      return true
+    }
     val rebuiltMessage = rebuildRemoteMessage(remoteMessage, updatedData)
     val content =
       if (!updatedData["imageUrl"].isNullOrEmpty()) {

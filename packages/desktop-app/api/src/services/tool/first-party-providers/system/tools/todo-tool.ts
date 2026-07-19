@@ -32,6 +32,7 @@ type ProofResolutionResult =
 type TodoCompletedNotifier = (details: {
   agentId: string;
   sessionId: string;
+  todoId: string;
   todoContent: string;
   completionSummary: string;
   imageUrl?: string;
@@ -40,6 +41,7 @@ type TodoCompletedNotifier = (details: {
 type TodoCancelledNotifier = (details: {
   agentId: string;
   sessionId: string;
+  todoId: string;
   todoContent: string;
   cancelledReason: string;
   cancelledType?: string;
@@ -262,10 +264,9 @@ export class TodoTool extends BaseTool {
       );
     }
     if (explicitProof && !proofImageAssetUri) {
-      return this.createErrorResult(
-        'proof.imageAssetUri is required for todo completion.',
-        { windowId: 'system' }
-      );
+      return this.createErrorResult('proof.imageAssetUri is required for todo completion.', {
+        windowId: 'system',
+      });
     }
     if (proofImageAssetUri && !proofImageAssetUri.startsWith('/session-assets/')) {
       return this.createErrorResult(
@@ -385,6 +386,7 @@ export class TodoTool extends BaseTool {
         await this.notifyCancelledTodo(
           agentId,
           sessionId,
+          updatedItem.id,
           updatedItem.content,
           updatedItem.cancelledReason ?? trimmedCancellationReason!,
           updatedItem.cancelledType ?? typedCancelledType
@@ -414,8 +416,7 @@ export class TodoTool extends BaseTool {
 
       if (!proof.proof) {
         return this.createErrorResult(
-          proof.error ||
-            'Could not validate the session-scoped proof image.',
+          proof.error || 'Could not validate the session-scoped proof image.',
           { windowId: 'system' }
         );
       }
@@ -442,6 +443,7 @@ export class TodoTool extends BaseTool {
       await this.notifyProofBackedTodoCompleted(
         agentId,
         sessionId,
+        updatedItem.id,
         updatedItem.content,
         trimmedCompletionSummary!,
         proof.proof.framePath
@@ -475,6 +477,7 @@ export class TodoTool extends BaseTool {
   private async notifyProofBackedTodoCompleted(
     agentId: string,
     sessionId: string,
+    todoId: string,
     todoContent: string,
     completionSummary: string,
     framePath?: string
@@ -487,6 +490,7 @@ export class TodoTool extends BaseTool {
       await this.notifyTodoCompleted({
         agentId,
         sessionId,
+        todoId,
         todoContent,
         completionSummary,
         imageUrl: this.getNotificationImageUrl(framePath, agentId, sessionId),
@@ -499,6 +503,7 @@ export class TodoTool extends BaseTool {
   private async notifyCancelledTodo(
     agentId: string,
     sessionId: string,
+    todoId: string,
     todoContent: string,
     cancelledReason: string,
     cancelledType?: string
@@ -511,6 +516,7 @@ export class TodoTool extends BaseTool {
       await this.notifyTodoCancelled({
         agentId,
         sessionId,
+        todoId,
         todoContent,
         cancelledReason,
         cancelledType,
@@ -729,7 +735,7 @@ export class TodoTool extends BaseTool {
     sessionId: string,
     imageAssetUri: string,
     boundingBox?: { x: number; y: number; width: number; height: number },
-    caption?: string,
+    caption?: string
   ): Promise<ProofResolutionResult> {
     try {
       const localImagePath = this.resolveSessionImageAssetPath(imageAssetUri, agentId, sessionId);
@@ -802,9 +808,7 @@ export class TodoTool extends BaseTool {
       }
     }
 
-    const aglitAliasMatch = imageAssetUri.match(
-      /^~\/\.aglit-ai\/sessions\/([^/]+)\/(.+)$/
-    );
+    const aglitAliasMatch = imageAssetUri.match(/^~\/\.aglit-ai\/sessions\/([^/]+)\/(.+)$/);
     if (aglitAliasMatch) {
       const [, rawSessionId, rawRest] = aglitAliasMatch;
       if (decodeURIComponent(rawSessionId) !== sessionId) return undefined;

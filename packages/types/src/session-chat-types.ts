@@ -582,6 +582,10 @@ export interface SessionTodoItem {
    * Human-readable reason for cancellation (for status='cancelled')
    */
   cancelledReason?: string;
+  /** Most recent user-provided reason for reopening a resolved todo. */
+  reopenReason?: string;
+  /** ISO timestamp of the most recent reopen action. */
+  reopenedAt?: string;
   /**
    * @deprecated Use cancelledReason instead
    * Reason why the task cannot be completed (for status='not_possible')

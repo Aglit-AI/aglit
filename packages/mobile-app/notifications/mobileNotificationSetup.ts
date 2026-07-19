@@ -31,10 +31,7 @@ export function configureMobileNotificationSetup(): void {
       identifier: 'approve',
       buttonTitle: 'Approve',
       options: {
-        // Expo cannot deliver a response listener event for a non-foreground
-        // iOS action when the app was terminated. Wake the app so the action
-        // always executes; App.tsx deliberately does not navigate for actions.
-        opensAppToForeground: true,
+        opensAppToForeground: false,
       },
     },
     {
@@ -42,7 +39,7 @@ export function configureMobileNotificationSetup(): void {
       buttonTitle: 'Reject',
       options: {
         isDestructive: true,
-        opensAppToForeground: true,
+        opensAppToForeground: false,
       },
     },
   ]);
@@ -52,11 +49,62 @@ export function configureMobileNotificationSetup(): void {
       identifier: 'reply',
       buttonTitle: 'Reply',
       options: {
-        opensAppToForeground: true,
+        opensAppToForeground: false,
       },
       textInput: {
         submitButtonTitle: 'Send',
         placeholder: 'Type your reply...',
+      },
+    },
+  ]);
+
+  void Notifications.setNotificationCategoryAsync('task_actions', [
+    {
+      identifier: 'add_todo',
+      buttonTitle: 'Add Todo',
+      options: { opensAppToForeground: false },
+      textInput: {
+        submitButtonTitle: 'Add',
+        placeholder: 'Add one or more todos…',
+      },
+    },
+    {
+      identifier: 'send_clarification',
+      buttonTitle: 'Send Clarification',
+      options: { opensAppToForeground: false },
+      textInput: {
+        submitButtonTitle: 'Send',
+        placeholder: 'Clarify what the agent should do…',
+      },
+    },
+  ]);
+
+  void Notifications.setNotificationCategoryAsync('todo_actions', [
+    {
+      identifier: 'reopen_todo',
+      buttonTitle: 'Reopen Todo',
+      options: { opensAppToForeground: false },
+      textInput: {
+        submitButtonTitle: 'Reopen',
+        placeholder: 'Reason required…',
+      },
+    },
+    {
+      identifier: 'add_todo',
+      buttonTitle: 'Add Todo',
+      options: { opensAppToForeground: false },
+      textInput: {
+        submitButtonTitle: 'Add',
+        placeholder: 'Add one or more todos…',
+      },
+    },
+    {
+      identifier: 'send_clarification',
+      buttonTitle: 'Send Clarification',
+      options: { opensAppToForeground: false },
+      textInput: {
+        submitButtonTitle: 'Send',
+        placeholder: 'Clarify what the agent should do…',
       },
     },
   ]);

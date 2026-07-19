@@ -306,10 +306,31 @@ export class ChatTool extends ChatInvocationTool {
         `action is required. Valid actions: ${VALID_CHAT_ACTIONS.join(', ')}. Use action="send_message" to start or continue a session.`
       );
     }
+
     const normalizedArgs =
       typeof rawAction === 'string' && rawAction.trim().toLowerCase() !== action
         ? ({ ...(args as Record<string, any>), action } as P1ChatInput)
-        : args;
+        : ({ ...(args as unknown as Record<string, unknown>) } as P1ChatInput);
+    const normalizedRecord = normalizedArgs as unknown as Record<string, unknown>;
+    for (const [snakeCaseKey, camelCaseKey] of [
+      ['session_id', 'sessionId'],
+      ['agent_id', 'agentId'],
+    ] as const) {
+      const snakeCaseValue = normalizedRecord[snakeCaseKey];
+      const camelCaseValue = normalizedRecord[camelCaseKey];
+      const snakeCaseText =
+        typeof snakeCaseValue === 'string' && snakeCaseValue.trim() ? snakeCaseValue.trim() : null;
+      const camelCaseText =
+        typeof camelCaseValue === 'string' && camelCaseValue.trim() ? camelCaseValue.trim() : null;
+      if (snakeCaseText && camelCaseText && snakeCaseText !== camelCaseText) {
+        return this.createErrorResult(
+          `Conflicting ${snakeCaseKey} and ${camelCaseKey} values were provided.`
+        );
+      }
+      if (!snakeCaseText && camelCaseText) {
+        normalizedRecord[snakeCaseKey] = camelCaseText;
+      }
+    }
 
     // Exhaustive switch ensures all actions are handled
     switch (action) {

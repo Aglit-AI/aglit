@@ -197,6 +197,46 @@ export class SessionTodoService {
     };
   }
 
+  /** Reopen a resolved todo while preserving an auditable reason history. */
+  async reopenTodo(
+    agentId: string,
+    sessionId: string,
+    itemId: string,
+    reason: string
+  ): Promise<SessionTodoItem | null> {
+    const trimmedReason = stripPastedTags(reason).trim();
+    if (!trimmedReason) {
+      throw new Error('A reopen reason is required');
+    }
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoList = await this.loadTodoList(todoPath);
+    const item = todoList.items.find(candidate => candidate.id === itemId);
+    if (!item || item.type !== 'todo') return null;
+    if (item.status !== 'completed' && item.status !== 'cancelled') {
+      throw new Error(`Todo '${itemId}' is not resolved`);
+    }
+    const now = new Date().toISOString();
+    const previousHistory = Array.isArray(item.metadata?.reopenHistory)
+      ? item.metadata.reopenHistory
+      : [];
+    item.status = 'pending';
+    item.updatedAt = now;
+    item.reopenedAt = now;
+    item.reopenReason = trimmedReason;
+    item.metadata = {
+      ...item.metadata,
+      reopenHistory: [...previousHistory, { reason: trimmedReason, reopenedAt: now }],
+    };
+    delete item.completedAt;
+    delete item.proof;
+    delete item.completionSummary;
+    delete item.cancelledType;
+    delete item.cancelledReason;
+    delete item.reasonNotPossible;
+    await this.saveTodoList(todoPath, todoList);
+    return item;
+  }
+
   /**
    * Add a single item (internal)
    */

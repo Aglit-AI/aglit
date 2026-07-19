@@ -50,7 +50,12 @@ import {
 } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service';
 import { ChatHistoryService } from './services/chat/chat-history-service';
-import { getActiveProviderInvocations } from './services/chat/chat-orchestrator-service';
+import {
+  getActiveProviderInvocations,
+  resumePausedSession,
+} from './services/chat/chat-orchestrator-service';
+import { PendingUserMessageService } from './services/chat/pending-user-message-service';
+import { SessionTodoService } from './services/chat/session-todo-service';
 import { ComputerMetricsService } from './services/core/computer-metrics-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
 import { WindowRecordingService } from './services/core/window/window-recording-service';
@@ -1937,9 +1942,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // probe it. Do not infer that a request is local from Host/x-forwarded-host:
   // both are client-controlled on a public tunnel and would turn `Host: localhost`
   // into an authentication bypass.
-  const requireRemoteWorkerIdentity = createRemoteWorkerApiGate(
-    verifyIncomingRemoteWorkerRequest
-  );
+  const requireRemoteWorkerIdentity = createRemoteWorkerApiGate(verifyIncomingRemoteWorkerRequest);
 
   // API Key authentication middleware for published agents
   const requireApiKey = async (req: any, res: Response, next: NextFunction) => {
@@ -2324,6 +2327,142 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // route. Route-local gates are insufficient because Express resolves earlier
   // workspace/runtime mounts first.
   app.use(REMOTE_ACCESS_API_PREFIX, requireRemoteWorkerIdentity);
+  app.post(`${REMOTE_ACCESS_API_PREFIX}/notification-actions`, async (req: any, res: any) => {
+    const authorization =
+      typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+    const action = typeof req.body?.action === 'string' ? req.body.action.trim() : '';
+    const idempotencyKey =
+      typeof req.headers['idempotency-key'] === 'string'
+        ? req.headers['idempotency-key'].trim()
+        : typeof req.body?.idempotencyKey === 'string'
+          ? req.body.idempotencyKey.trim()
+          : '';
+    const supportedActions = new Set([
+      'reply',
+      'approve',
+      'reject',
+      'add_todo',
+      'reopen_todo',
+      'send_clarification',
+    ]);
+    if (!token || !idempotencyKey || !supportedActions.has(action)) {
+      return res
+        .status(401)
+        .json({ success: false, error: 'Invalid notification action credential' });
+    }
+    try {
+      const pushService = container.resolve(PushNotificationService);
+      const execution = await pushService.executeNotificationAction(
+        token,
+        action as any,
+        idempotencyKey,
+        async scope => {
+          const suppliedScope = req.body ?? {};
+          for (const key of [
+            'agentId',
+            'sessionId',
+            'taskId',
+            'todoId',
+            'deviceId',
+            'workspaceId',
+          ]) {
+            if (suppliedScope[key] && suppliedScope[key] !== (scope as any)[key]) {
+              throw new Error(`Notification action ${key} does not match credential scope`);
+            }
+          }
+          const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+          const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+          const todoService = container.resolve(SessionTodoService);
+          const pendingMessages = container.resolve(PendingUserMessageService);
+          const history = container.resolve(ChatHistoryService);
+          const queueFollowUp = async (message: string) => {
+            pendingMessages.queue(scope.sessionId, message, { source: 'notification_action' });
+            await history.logUserMessage(scope.sessionId, scope.agentId, {
+              content: message,
+              timestamp: new Date(),
+              metadata: { source: 'notification_action', action },
+            });
+            return resumePausedSession(scope.sessionId).resumed;
+          };
+          if (action === 'add_todo') {
+            const items = content
+              .split(/\r?\n|;/)
+              .map((item: string) => item.trim())
+              .filter(Boolean);
+            if (items.length === 0) throw new Error('At least one todo is required');
+            const added = await todoService.addTodos(scope.agentId, scope.sessionId, items);
+            return { success: true, action, addedTodoIds: added.addedItems.map(item => item.id) };
+          }
+          if (action === 'reopen_todo') {
+            if (!reason) throw new Error('A reopen reason is required');
+            if (!scope.todoId) throw new Error('Todo scope is missing');
+            const reopened = await todoService.reopenTodo(
+              scope.agentId,
+              scope.sessionId,
+              scope.todoId,
+              reason
+            );
+            if (!reopened) throw new Error('Scoped todo was not found');
+            const resumed = await queueFollowUp(
+              `Reopened todo: ${reopened.content}\nReason: ${reason}`
+            );
+            return { success: true, action, todoId: reopened.id, reopenReason: reason, resumed };
+          }
+          if (action === 'reply' || action === 'send_clarification') {
+            if (!content) throw new Error('Clarification content is required');
+            const resumed = await queueFollowUp(content);
+            return { success: true, action, sessionId: scope.sessionId, resumed };
+          }
+          const toolExecutionId = scope.toolExecutionId;
+          if (!toolExecutionId) throw new Error('Tool approval scope is missing');
+          const pausedTools = container.resolve(PausedToolService);
+          const agents = container.resolve(AgentManagementService);
+          await pausedTools.ensureStorageLoaded();
+          const pending =
+            pausedTools.getPendingApproval(toolExecutionId) ??
+            (await pausedTools.rehydratePendingApproval(toolExecutionId, {
+              sessionId: scope.sessionId,
+            }));
+          if (!pending) {
+            return { success: true, action, toolExecutionId, alreadyResolved: true };
+          }
+          const fallbackToolInfo = {
+            toolName: pending.presentation?.resolvedToolId || pending.toolName,
+            arguments: pending.arguments,
+            sessionId: pending.sessionId || scope.sessionId,
+          };
+          if (action === 'approve') {
+            await agents.approvePendingTool(pending.agentId, pending.id, fallbackToolInfo);
+          } else {
+            await agents.rejectPendingTool(
+              pending.agentId,
+              pending.id,
+              'Rejected from notification',
+              {
+                fallbackToolInfo,
+              }
+            );
+          }
+          return { success: true, action, toolExecutionId: pending.id };
+        }
+      );
+      console.info('[NotificationActions] Executed action', {
+        recipient: getVerifiedRemoteWorkerEmail(req) || 'authenticated-recipient',
+        deviceId: req.body?.deviceId,
+        content: typeof req.body?.content === 'string' ? req.body.content.slice(0, 500) : undefined,
+        action,
+        idempotencyResult: execution.idempotent ? 'replayed' : 'executed',
+        result: execution.result,
+      });
+      return res.status(200).json({ success: true, ...execution });
+    } catch (error) {
+      return res.status(400).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Notification action failed',
+      });
+    }
+  });
   app.get(
     `${REMOTE_ACCESS_API_PREFIX}/notification-assets/:assetId`,
     encryptedNotificationAssetHandler
@@ -2729,8 +2868,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       activeTaskRuns,
       activeToolExecutions,
       activeToolExecutionDetails,
-      activeWorkCount:
-        activeProviderInvocations.length + activeTaskRuns + activeToolExecutions,
+      activeWorkCount: activeProviderInvocations.length + activeTaskRuns + activeToolExecutions,
       activeTerminalSessions: 0,
       activeWebRtcSessions: 0,
       activeRemoteSessions: 0,

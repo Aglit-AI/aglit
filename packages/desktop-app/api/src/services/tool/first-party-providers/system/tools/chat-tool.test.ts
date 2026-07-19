@@ -1149,9 +1149,7 @@ describe('ChatTool', () => {
         ...mockAgentConfig,
         providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5' },
       });
-      mockResolveCodexNativeSessionId.mockReturnValue(
-        '11111111-2222-3333-4444-555555555555'
-      );
+      mockResolveCodexNativeSessionId.mockReturnValue('11111111-2222-3333-4444-555555555555');
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
@@ -2159,6 +2157,47 @@ describe('ChatTool', () => {
       });
     });
 
+    it('should normalize camelCase chat target aliases before routing', async () => {
+      const sendMessageSpy = jest.spyOn(chatTool as any, 'sendMessage').mockResolvedValue({
+        content: [{ type: 'text', text: 'queued' }],
+        isError: false,
+      });
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Continue the intended task',
+          sessionId: 'intended-session',
+          agentId: 'intended-agent',
+        } as any,
+        { agentId: 'caller-agent', sessionId: 'caller-session' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(sendMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          session_id: 'intended-session',
+          agent_id: 'intended-agent',
+        }),
+        expect.objectContaining({ sessionId: 'caller-session' })
+      );
+    });
+
+    it('should reject conflicting chat target aliases', async () => {
+      const result: CallToolResult = await chatTool.execute({
+        action: 'send_message',
+        message: 'Continue a task',
+        session_id: 'snake-session',
+        sessionId: 'camel-session',
+      } as any);
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0]).toMatchObject({
+        type: 'text',
+        text: expect.stringContaining('Conflicting session_id and sessionId'),
+      });
+    });
+
     it('should default to root-agent when agent_id and context are missing', async () => {
       const scheduleSpy = jest
         .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
@@ -2348,9 +2387,8 @@ describe('ChatTool', () => {
     });
 
     it('does not auto-resume unresolved todos after a manual stop', async () => {
-      const { invokeSession, wasSessionUserCancelled } = await import(
-        '../../../../chat/chat-orchestrator-service'
-      );
+      const { invokeSession, wasSessionUserCancelled } =
+        await import('../../../../chat/chat-orchestrator-service');
       (wasSessionUserCancelled as jest.Mock).mockReturnValueOnce(true);
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
@@ -2579,8 +2617,9 @@ describe('ChatTool', () => {
         }
         return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
       });
-      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
-        sessionPath.includes('aglit-agle-agent') && sessionPath.includes('chat-mrasc5yr')
+      mockHasSessionTimelineEntries.mockImplementation(
+        (sessionPath: string) =>
+          sessionPath.includes('aglit-agle-agent') && sessionPath.includes('chat-mrasc5yr')
       );
 
       const result: CallToolResult = await chatTool.execute(
@@ -2619,9 +2658,7 @@ describe('ChatTool', () => {
         ...mockAgentConfig,
         providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5' },
       });
-      mockResolveCodexNativeSessionId.mockReturnValueOnce(
-        'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
-      );
+      mockResolveCodexNativeSessionId.mockReturnValueOnce('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;

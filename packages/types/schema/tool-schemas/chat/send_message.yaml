@@ -4,7 +4,6 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - agent_id
     anyOf:
       - required:
           - message
@@ -62,6 +61,9 @@ $defs:
       agent_id:
         type: string
         description: Agent id.
+      agentId:
+        type: string
+        description: Agent id (camelCase alias for agent_id).
       workspaceId:
         type: string
         description: Workspace id to associate with newly-created chat tasks.
@@ -71,6 +73,9 @@ $defs:
       session_id:
         type: string
         description: Session id (omit for new).
+      sessionId:
+        type: string
+        description: Session id (camelCase alias for session_id; omit for new).
       create_session_id:
         type: string
         description: Preferred session id to use when creating a new chat.

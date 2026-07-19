@@ -84,6 +84,45 @@ components:
       type: string
       format: uuid
       description: Chat session identifier
+    NotificationActionRequest:
+      type: object
+      additionalProperties: false
+      required: [action, idempotencyKey]
+      properties:
+        action:
+          type: string
+          enum: [reply, approve, reject, add_todo, reopen_todo, send_clarification]
+        idempotencyKey:
+          type: string
+          format: uuid
+        agentId:
+          type: string
+        sessionId:
+          type: string
+        taskId:
+          type: string
+        todoId:
+          type: string
+        deviceId:
+          type: string
+        workspaceId:
+          type: string
+        content:
+          type: string
+        reason:
+          type: string
+          description: Required when action is reopen_todo.
+    NotificationActionResponse:
+      type: object
+      required: [success, result, idempotent]
+      properties:
+        success:
+          type: boolean
+        idempotent:
+          type: boolean
+        result:
+          type: object
+          additionalProperties: true
 
     RemoteDesktopWebRtcInputPayload:
       type: object
@@ -2231,6 +2270,38 @@ paths:
                   success:
                     type: boolean
 
+  /notification-actions:
+    post:
+      operationId: executeNotificationAction
+      summary: Execute a scoped notification action without opening the app
+      tags: [Messaging]
+      x-remote-access: true
+      security:
+        - oauth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationActionRequest'
+      responses:
+        '200':
+          description: Action executed or original idempotent result returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationActionResponse'
+        '400':
+          description: Invalid scope, input, or expired credential
+        '401':
+          description: Missing or invalid scoped credential
   /system/emergency-kill-switch:
     post:
       operationId: triggerEmergencyKillSwitch

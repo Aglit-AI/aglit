@@ -54,6 +54,8 @@ import { ClaudeDesktopAgentManager } from '../../../../agent/claude-desktop-agen
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { fetchTeamEnergySummary } from '../../../../provider/team-energy-service';
 import { getManagedResourcesSnapshot } from '../../../../workspace/workspace-service';
+import { listGlobalSkillsForAgent } from '../../../../skills/global-skills-service';
+import { discoverProjectValidationSkills } from '../../../../skills/project-validation-skills-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
@@ -1619,11 +1621,20 @@ export class AgentTool extends BaseAgentBuilderTool {
     }
 
     try {
-      const data = await readAgentSkillsWithMetadata(agentId);
+      const [data, globalSkills, validationSkills] = await Promise.all([
+        readAgentSkillsWithMetadata(agentId),
+        listGlobalSkillsForAgent(agentId),
+        discoverProjectValidationSkills(agent.startDirectory),
+      ]);
       return this.createSuccessResult({
         success: true,
         agentId,
-        skills: this.formatSkillsResponse(data),
+        skills: {
+          ...this.formatSkillsResponse(data),
+          globalSkills,
+          validationSkills,
+          projectRoot: agent.startDirectory || undefined,
+        },
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

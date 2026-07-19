@@ -9849,8 +9849,7 @@ export class AgentManagementService {
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
-      const notificationAgentId =
-        taskContext.assignedAgentId || sessionOwner.agentId || agentId;
+      const notificationAgentId = taskContext.assignedAgentId || sessionOwner.agentId || agentId;
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
         notificationAgentId,
         sessionId
@@ -9944,6 +9943,7 @@ export class AgentManagementService {
     agentId: string,
     agentName: string,
     sessionId: string,
+    todoId: string,
     todoContent: string,
     completionSummary: string,
     imageUrl?: string
@@ -9968,8 +9968,7 @@ export class AgentManagementService {
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
-      const notificationAgentId =
-        taskContext.assignedAgentId || sessionOwner.agentId || agentId;
+      const notificationAgentId = taskContext.assignedAgentId || sessionOwner.agentId || agentId;
       if (!taskContext.taskTicketId || !taskContext.taskName) {
         console.warn(
           `⚠️ [AgentManagementService] Skipping todo completion notification without owning task identity: ${sessionId}`
@@ -10003,6 +10002,7 @@ export class AgentManagementService {
         sessionId,
         {
           agentName: notificationAgentName,
+          todoId,
           todoContent,
           completionSummary,
           imageUrl,
@@ -10136,6 +10136,7 @@ export class AgentManagementService {
     agentId: string,
     agentName: string,
     sessionId: string,
+    todoId: string,
     todoContent: string,
     cancelledReason: string,
     cancelledType?: string
@@ -10174,6 +10175,7 @@ export class AgentManagementService {
         sessionId,
         {
           agentName,
+          todoId,
           todoContent,
           cancelledReason,
           cancelledType,

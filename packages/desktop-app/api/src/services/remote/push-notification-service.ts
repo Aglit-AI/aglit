@@ -1,6 +1,8 @@
 import type {
   DeviceRegistrationRequest,
   PushNotificationDeliveryResult,
+  PushNotificationActionCredential,
+  PushNotificationActionKind,
   PushNotificationPayload,
   PushNotificationService as PushService,
   RegisteredPushDevice,
@@ -18,6 +20,8 @@ import { PathManager } from '../../utils/path-manager';
 import { createDesktopPublicApiClient } from '../../utils/public-api-client';
 
 const STORAGE_NAMESPACE = 'push-devices';
+const NOTIFICATION_ACTION_NAMESPACE = 'notification-actions';
+const NOTIFICATION_ACTION_TTL_MS = 24 * 60 * 60 * 1000;
 const NOTIFICATION_DEDUPE_NAMESPACE = 'push-notification-dedupe';
 const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM' as const;
 const AES_GCM_NONCE_LENGTH = 12;
@@ -71,6 +75,25 @@ interface ResolvedLocalImageSource {
 
 interface StoredNotificationDedupe {
   sentAtMs: number;
+}
+export interface NotificationActionScope {
+  agentId: string;
+  sessionId: string;
+  taskId?: string;
+  todoId?: string;
+  deviceId?: string;
+  workspaceId?: string;
+  toolExecutionId?: string;
+}
+interface StoredNotificationActionCredential {
+  tokenHash: string;
+  idempotencyKey: string;
+  allowedActions: PushNotificationActionKind[];
+  scope: NotificationActionScope;
+  createdAt: string;
+  expiresAt: string;
+  result?: Record<string, unknown>;
+  consumedAt?: string;
 }
 
 type NotificationAuditTarget = {
@@ -193,6 +216,17 @@ function isVagueNotificationReason(message: string | undefined): boolean {
 function notificationProofImagePayload(imageUrl: string | undefined): Record<string, string> {
   const trimmed = typeof imageUrl === 'string' ? imageUrl.trim() : '';
   return trimmed ? { imageUrl: trimmed, proofImageUrl: trimmed } : {};
+}
+function notificationActionCredentialPayload(
+  credential: PushNotificationActionCredential
+): Record<string, unknown> {
+  return {
+    notificationActionEndpoint: credential.endpoint,
+    notificationActionToken: credential.token,
+    notificationActionIdempotencyKey: credential.idempotencyKey,
+    notificationActionExpiresAt: credential.expiresAt,
+    notificationActionAllowed: credential.allowedActions,
+  };
 }
 
 function readNotificationString(value: unknown): string | undefined {
@@ -476,9 +510,77 @@ export class PushNotificationService {
   private readonly recentTodoCompletionNotifications = new Map<string, number>();
   private readonly recentSessionCompletionNotifications = new Map<string, number>();
   private notificationAuditWrite: Promise<void> = Promise.resolve();
+  private readonly notificationActionExecutions = new Map<
+    string,
+    Promise<{ result: Record<string, unknown>; idempotent: boolean }>
+  >();
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     console.log('🔔 [PushNotificationService] Initialized');
+  }
+  async issueNotificationActionCredential(
+    allowedActions: PushNotificationActionKind[],
+    scope: NotificationActionScope
+  ): Promise<PushNotificationActionCredential> {
+    const token = crypto.randomBytes(32).toString('base64url');
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const idempotencyKey = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + NOTIFICATION_ACTION_TTL_MS).toISOString();
+    const stored: StoredNotificationActionCredential = {
+      tokenHash,
+      idempotencyKey,
+      allowedActions: [...new Set(allowedActions)],
+      scope,
+      createdAt: new Date().toISOString(),
+      expiresAt,
+    };
+    await this.storageManager.put(NOTIFICATION_ACTION_NAMESPACE, tokenHash, stored);
+    return {
+      endpoint: `${getAppBaseUrl().replace(/\/+$/, '')}/remote-access/api/notification-actions`,
+      token,
+      idempotencyKey,
+      expiresAt,
+      allowedActions: stored.allowedActions,
+    };
+  }
+
+  async executeNotificationAction(
+    token: string,
+    action: PushNotificationActionKind,
+    idempotencyKey: string,
+    execute: (scope: NotificationActionScope) => Promise<Record<string, unknown>>
+  ): Promise<{ result: Record<string, unknown>; idempotent: boolean }> {
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const inFlight = this.notificationActionExecutions.get(tokenHash);
+    if (inFlight) return { ...(await inFlight), idempotent: true };
+    const operation = (async () => {
+      const stored = await this.storageManager.get<StoredNotificationActionCredential>(
+        NOTIFICATION_ACTION_NAMESPACE,
+        tokenHash
+      );
+      if (!stored || stored.tokenHash !== tokenHash)
+        throw new Error('Invalid notification action credential');
+      if (stored.idempotencyKey !== idempotencyKey)
+        throw new Error('Idempotency key does not match credential');
+      if (!stored.allowedActions.includes(action))
+        throw new Error('Action is outside credential scope');
+      if (stored.result) return { result: stored.result, idempotent: true };
+      if (Date.parse(stored.expiresAt) <= Date.now())
+        throw new Error('Notification action credential expired');
+      const result = await execute(stored.scope);
+      await this.storageManager.put(NOTIFICATION_ACTION_NAMESPACE, tokenHash, {
+        ...stored,
+        result,
+        consumedAt: new Date().toISOString(),
+      } satisfies StoredNotificationActionCredential);
+      return { result, idempotent: false };
+    })();
+    this.notificationActionExecutions.set(tokenHash, operation);
+    try {
+      return await operation;
+    } finally {
+      this.notificationActionExecutions.delete(tokenHash);
+    }
   }
 
   private sanitizeNotificationAuditImage(value: unknown): string | undefined {
@@ -1444,6 +1546,13 @@ export class PushNotificationService {
       deviceId: notificationDeviceId,
       workspaceId: options?.workspaceId,
     });
+    const actionCredential = await this.issueNotificationActionCredential(['approve', 'reject'], {
+      agentId,
+      sessionId,
+      deviceId: notificationDeviceId,
+      workspaceId: options?.workspaceId,
+      toolExecutionId,
+    });
     const sensitivePayload = {
       type: 'tool_approval_required',
       title: sensitiveTitle,
@@ -1453,6 +1562,7 @@ export class PushNotificationService {
       deviceId: notificationDeviceId,
       workspaceId: options?.workspaceId,
       id: toolExecutionId,
+      ...notificationActionCredentialPayload(actionCredential),
       displayName: toolLabel,
       toolName: toolLabel,
       ...(options?.toolReason ? { toolReason: options.toolReason } : {}),
@@ -1543,12 +1653,23 @@ export class PushNotificationService {
     const followUpData = Object.fromEntries(
       followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
     ) as { followUp1?: string; followUp2?: string; followUp3?: string };
+    const actionCredential = await this.issueNotificationActionCredential(
+      ['send_clarification', 'add_todo'],
+      {
+        agentId,
+        sessionId,
+        taskId: options?.taskId,
+        deviceId: options?.deviceId,
+        workspaceId: options?.workspaceId,
+      }
+    );
     const sensitivePayload = {
       type: 'task_clarification_required',
       title,
       body,
       agentId,
       sessionId,
+      ...notificationActionCredentialPayload(actionCredential),
       taskId: options?.taskId,
       taskName: options?.taskName,
       taskTicketId: options?.taskTicketId,
@@ -1565,9 +1686,9 @@ export class PushNotificationService {
       {
         type: 'task_clarification_required',
         title,
-        body: 'Open Aglit AI to continue this task',
+        body: 'Finish or complete the requested action, or send clarification here',
         actionable: true,
-        category: 'session_reply',
+        category: 'task_actions',
         autoDismiss: false,
         data: {
           agentId,
@@ -1652,8 +1773,18 @@ export class PushNotificationService {
         })
       : `${APP_SCHEME}://dashboard${deepLinkQuery ? `?${deepLinkQuery}` : ''}`;
 
+    const actionCredential = options.sessionId
+      ? await this.issueNotificationActionCredential(['add_todo', 'send_clarification'], {
+          agentId,
+          sessionId: options.sessionId,
+          taskId,
+          deviceId: notificationDeviceId,
+          workspaceId: options.workspaceId,
+        })
+      : null;
     const sensitivePayload = {
       type: 'task_created',
+      ...(actionCredential ? notificationActionCredentialPayload(actionCredential) : {}),
       title,
       body,
       agentId,
@@ -1672,6 +1803,7 @@ export class PushNotificationService {
       title,
       body,
       actionable: false,
+      ...(actionCredential ? { category: 'task_actions' as const, autoDismiss: false } : {}),
       data: {
         agentId,
         taskId,
@@ -1910,6 +2042,7 @@ export class PushNotificationService {
     sessionId: string,
     options: {
       agentName?: string;
+      todoId: string;
       todoContent: string;
       completionSummary: string;
       taskTicketId?: string;
@@ -1950,8 +2083,20 @@ export class PushNotificationService {
       ticketId: options.taskTicketId,
     });
 
+    const actionCredential = await this.issueNotificationActionCredential(
+      ['reopen_todo', 'add_todo', 'send_clarification'],
+      {
+        agentId,
+        sessionId,
+        todoId: options.todoId,
+        deviceId: notificationDeviceId,
+        workspaceId: options.workspaceId,
+      }
+    );
     const sensitivePayload = {
       type: 'todo_completed',
+      todoId: options.todoId,
+      ...notificationActionCredentialPayload(actionCredential),
       title,
       body,
       agentId,
@@ -1969,6 +2114,8 @@ export class PushNotificationService {
       title,
       body,
       actionable: false,
+      category: 'todo_actions',
+      autoDismiss: false,
       data: {
         agentId,
         sessionId,
@@ -1997,6 +2144,7 @@ export class PushNotificationService {
     sessionId: string,
     options: {
       agentName?: string;
+      todoId: string;
       todoContent: string;
       cancelledReason: string;
       cancelledType?: string;
@@ -2021,8 +2169,20 @@ export class PushNotificationService {
       workspaceId: options.workspaceId,
     });
 
+    const actionCredential = await this.issueNotificationActionCredential(
+      ['reopen_todo', 'add_todo', 'send_clarification'],
+      {
+        agentId,
+        sessionId,
+        todoId: options.todoId,
+        deviceId: notificationDeviceId,
+        workspaceId: options.workspaceId,
+      }
+    );
     const sensitivePayload = {
       type: 'todo_cancelled',
+      todoId: options.todoId,
+      ...notificationActionCredentialPayload(actionCredential),
       title,
       body,
       agentId,
@@ -2040,6 +2200,8 @@ export class PushNotificationService {
       title,
       body,
       actionable: false,
+      category: 'todo_actions',
+      autoDismiss: false,
       data: {
         agentId,
         sessionId,
