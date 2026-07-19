@@ -29,6 +29,15 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(source).toContain('liveRoute.workspaceId === selectedWorkspaceId');
   });
 
+  it('keeps every matched browser route authoritative during bootstrap', () => {
+    expect(source).toContain(
+      'const initialView = (routeFromLocation?.matched ? routeFromLocation.page : routeView) as View'
+    );
+    expect(source).toContain(
+      "routeFromLocation?.matched\n        ? {\n            view: routeFromLocation.page,\n            sessionId: routeFromLocation.sessionId,"
+    );
+  });
+
   it('keeps explicit device and workspace routes authoritative during recovery', () => {
     expect(source).toContain('const hasExplicitScopedRoute = Boolean(');
     expect(source).toContain(
