@@ -1985,6 +1985,10 @@ h6 {
 }
 
 .aglit-new-chat-desktop-frame {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
   background: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;
@@ -2064,9 +2068,12 @@ h6 {
 }
 
 .aglit-new-chat-stream-stage {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  inset: auto;
   z-index: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
   container-type: inline-size;
   min-width: 0;
   overflow: hidden;
@@ -2322,6 +2329,15 @@ h6 {
   color: rgba(252, 165, 165, 0.96);
 }
 
+.aglit-new-chat-primary-loading-card.is-error {
+  width: min(560px, calc(100% - 32px));
+  max-width: min(560px, calc(100% - 32px));
+  align-items: flex-start;
+  border-color: rgba(248, 113, 113, 0.34);
+  background: rgba(30, 20, 32, 0.88);
+  padding: 16px;
+}
+
 .aglit-new-chat-primary-loading-copy {
   display: flex;
   min-width: 0;
@@ -2341,6 +2357,78 @@ h6 {
 .aglit-new-chat-primary-loading-state {
   font-size: 12px;
   color: rgba(148, 163, 184, 0.92);
+}
+
+.aglit-new-chat-primary-loading-message {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: rgba(254, 226, 226, 0.98);
+}
+
+.aglit-new-chat-primary-loading-recovery {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(203, 213, 225, 0.9);
+}
+
+.aglit-new-chat-primary-loading-context {
+  display: grid;
+  margin-top: 8px;
+  gap: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 8px;
+  background: rgba(2, 6, 23, 0.46);
+  padding: 8px 10px;
+}
+
+.aglit-new-chat-primary-loading-context-row {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  font-size: 11px;
+  color: rgba(148, 163, 184, 0.92);
+}
+
+.aglit-new-chat-primary-loading-context-row code {
+  overflow: hidden;
+  color: rgba(226, 232, 240, 0.94);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aglit-new-chat-primary-loading-retry {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 10px;
+  border: 1px solid rgba(254, 202, 202, 0.38);
+  border-radius: 8px;
+  background: rgba(127, 29, 29, 0.56);
+  padding: 7px 11px;
+  color: #fff7f7;
+  font-size: 12px;
+  font-weight: 650;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.aglit-new-chat-primary-loading-retry:hover {
+  border-color: rgba(254, 202, 202, 0.62);
+  background: rgba(153, 27, 27, 0.72);
+}
+
+.aglit-new-chat-primary-loading-retry:focus-visible {
+  outline: 2px solid rgba(254, 202, 202, 0.9);
+  outline-offset: 2px;
 }
 
 @keyframes aglit-new-chat-stream-pending-spin {
@@ -2375,6 +2463,8 @@ h6 {
 .aglit-new-chat-stream-stage.is-chat-open {
   /* Preserve the stream surface while the chat divider moves. The player keeps
      its fullscreen state and reflows inside the remaining stage width. */
+  position: absolute;
+  inset: 0;
   right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
   border-radius: inherit;
 }
@@ -2496,15 +2586,20 @@ body.aglit-stream-fullscreen-active #root {
 }
 
 .aglit-new-chat-composer-dock {
-  position: absolute;
-  inset-inline: 0;
+  position: relative;
+  inset-inline: auto;
   z-index: 20;
-  bottom: max(0.5rem, env(safe-area-inset-bottom));
+  bottom: auto;
+  flex: 0 0 auto;
+  background: #ffffff;
+  padding-top: 0.5rem;
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
 @media (min-width: 640px) {
   .aglit-new-chat-composer-dock {
-    bottom: max(0.75rem, env(safe-area-inset-bottom));
+    padding-top: 0.75rem;
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
   }
 }
 
@@ -2667,10 +2762,15 @@ body.aglit-stream-fullscreen-active #root {
   }
 
   .aglit-new-chat-composer-dock {
-    position: absolute;
+    position: relative;
+    inset: auto;
     z-index: 20;
-    bottom: max(0.25rem, env(safe-area-inset-bottom)) !important;
+    bottom: auto !important;
+    flex: 0 0 auto;
+    background: #ffffff;
     gap: 0.375rem;
+    padding-top: 0.375rem !important;
+    padding-bottom: max(0.375rem, env(safe-area-inset-bottom)) !important;
     padding-left: max(0.25rem, env(safe-area-inset-left)) !important;
     padding-right: max(0.25rem, env(safe-area-inset-right)) !important;
   }
@@ -2732,10 +2832,19 @@ body.aglit-stream-fullscreen-active #root {
     background: #ffffff;
   }
 
-  .aglit-remote-chat-layout .aglit-public-stream-pane {
+  .aglit-remote-chat-layout
+    .aglit-public-stream-chat-layout-stacked
+    .aglit-public-stream-pane {
     flex: 0 0 min(42dvh, 40dvw);
     min-height: 168px;
     max-height: 42dvh;
+  }
+  .aglit-remote-chat-layout .chat-dialog-footer-theme,
+  .aglit-remote-chat-layout footer {
+    border-top-color: rgb(229 229 229 / 0.9) !important;
+    background: #ffffff !important;
+    padding: 0.5rem max(0.5rem, env(safe-area-inset-right))
+      max(0.5rem, env(safe-area-inset-bottom)) max(0.5rem, env(safe-area-inset-left)) !important;
   }
 
   .aglit-remote-chat-layout .aglit-public-chat-pane-stacked {
@@ -2757,14 +2866,22 @@ body.aglit-stream-fullscreen-active #root {
 
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {
     position: relative;
-    display: block;
+    display: flex;
     min-height: 0;
-    overflow: visible !important;
+    flex-direction: column;
+    overflow: hidden !important;
     border-radius: 0 !important;
   }
 
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
-    .aglit-new-chat-stream-stage,
+    .aglit-new-chat-stream-stage {
+    position: relative;
+    inset: auto;
+    z-index: 0;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage.is-chat-open {
     position: absolute;

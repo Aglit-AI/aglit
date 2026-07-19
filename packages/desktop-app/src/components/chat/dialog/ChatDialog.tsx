@@ -238,8 +238,8 @@ const getViewportDimensions = (): { width: number; height: number } => {
     width: Math.round(viewport?.width ?? window.innerWidth),
     height: Math.round(viewport?.height ?? window.innerHeight),
   };
-};
 
+};
 const normalizeTextChatFillerPhrase = (phrase: string): string => {
   const trimmed = phrase.trim();
   if (!trimmed) {
@@ -682,6 +682,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [desktopStreamPercent, setDesktopStreamPercent] = useState(
     PUBLIC_CHAT_DESKTOP_STREAM_BASIS_PERCENT
   );
+  const effectiveMobileLandscapeStreamPercent = useMemo(() => {
+    if (!isMobileLandscapeSplitViewport || typeof window === 'undefined') {
+      return mobileLandscapeStreamPercent;
+    }
+    const { width } = getViewportDimensions();
+    return resolveDesktopStreamPanePercent({
+      requestedPercent: mobileLandscapeStreamPercent,
+      viewportWidth: width,
+      minStreamPercent: PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MIN_PERCENT,
+      maxStreamPercent: PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MAX_PERCENT,
+      minChatWidth: PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_WIDTH_PX,
+      gutterWidth: PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX,
+    });
+  }, [isMobileLandscapeSplitViewport, mobileLandscapeStreamPercent]);
   const effectiveDesktopStreamPercent = useMemo(() => {
     if (isMobileLandscapeSplitViewport || typeof window === 'undefined') {
       return desktopStreamPercent;
@@ -782,14 +796,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       event.stopPropagation();
 
       const startX = event.clientX;
-      const startPercent = mobileLandscapeStreamPercent;
+      const startPercent = effectiveMobileLandscapeStreamPercent;
       const { width } = getViewportDimensions();
       const viewportWidth = Math.max(width, 1);
+      const maxStreamPercent = resolveDesktopStreamPanePercent({
+        requestedPercent: PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MAX_PERCENT,
+        viewportWidth,
+        minStreamPercent: PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MIN_PERCENT,
+        maxStreamPercent: PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MAX_PERCENT,
+        minChatWidth: PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_WIDTH_PX,
+        gutterWidth: PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX,
+      });
 
       const handlePointerMove = (moveEvent: PointerEvent) => {
         const deltaPercent = ((moveEvent.clientX - startX) / viewportWidth) * 100;
         const nextPercent = Math.min(
-          PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MAX_PERCENT,
+          maxStreamPercent,
           Math.max(PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MIN_PERCENT, startPercent + deltaPercent)
         );
         setMobileLandscapeStreamPercent(nextPercent);
@@ -805,7 +827,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       window.addEventListener('pointerup', removeListeners, { once: true });
       window.addEventListener('pointercancel', removeListeners, { once: true });
     },
-    [isMobileLandscapeSplitViewport, mobileLandscapeStreamPercent]
+    [effectiveMobileLandscapeStreamPercent, isMobileLandscapeSplitViewport]
   );
 
   const handleDesktopSplitResizePointerDown = useCallback(
@@ -6830,9 +6852,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }}
       onMouseDown={event => event.stopPropagation()}
       onPointerDown={event => event.stopPropagation()}
-      className={`absolute inline-flex items-center justify-center rounded-full border border-white/15 bg-black/80 text-white shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-black/95 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 ${
-        isMobileLandscapeSplitViewport ? 'right-2 top-2 h-8 w-8' : 'right-12 top-2 h-8 w-8'
-      }`}
+      className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/80 text-white shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-black/95 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
       style={{ zIndex: 999 }}
       title={publicStreamPaneCloseLabel}
       aria-label={publicStreamPaneCloseLabel}
@@ -6926,7 +6946,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
           deviceId={remoteRouteDeviceId ?? undefined}
           variant="full"
-          showControls={true}
+          showControls={!shouldRenderPublicSplitLayout}
           borderless={true}
           className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
           suppressInteractionBlockedNotice={false}
@@ -7069,7 +7089,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         <div
           className={`aglit-public-stream-chat-layout flex min-h-0 min-w-0 flex-1 overflow-hidden ${
             shouldRenderPublicStackedStreamLayout
-              ? 'flex-col'
+              ? 'aglit-public-stream-chat-layout-stacked flex-col'
               : isMobileLandscapeSplitViewport
                 ? 'flex-row'
                 : 'flex-col md:flex-row'
@@ -7095,8 +7115,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             style={{
               ...(shouldRenderPublicSplitLayout && isMobileLandscapeSplitViewport
                 ? {
-                    flexBasis: `calc(${mobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
-                    maxWidth: `calc(${mobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
+                    flexBasis: `calc(${effectiveMobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
+                    maxWidth: `calc(${effectiveMobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
                   }
                 : {}),
               ...(shouldRenderPublicSplitLayout && !isMobileLandscapeSplitViewport
@@ -7144,8 +7164,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               style={{
                 ...(isMobileLandscapeSplitViewport
                   ? {
-                      flexBasis: `calc(${100 - mobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
-                      maxWidth: `calc(${100 - mobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
+                      flexBasis: `calc(${100 - effectiveMobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
+                      maxWidth: `calc(${100 - effectiveMobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
                     }
                   : {}),
                 ...(!isMobileLandscapeSplitViewport

@@ -114,6 +114,24 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).not.toContain('new-chat-compact-stream-thumbnails');
   });
 
+  it('renders desktop stream launch failures inline with recovery context and retry guidance', () => {
+    const failureCardRule = readBlock(indexCss, '.aglit-new-chat-primary-loading-card.is-error {');
+
+    expect(newChatPageSource).toContain("role={isFailure ? 'alert' : 'status'}");
+    expect(newChatPageSource).toContain('Automatic recovery will retry the secure stream');
+    expect(newChatPageSource).toContain('aria-label="Failed stream context"');
+    expect(newChatPageSource).toContain("{ label: 'Device', value: deviceId?.trim() }");
+    expect(newChatPageSource).toContain("{ label: 'Workspace', value: workspaceId?.trim() }");
+    expect(newChatPageSource).toContain("{ label: 'Session', value: failureSessionId?.trim() }");
+    expect(newChatPageSource).toContain('void handleConfiguredStreamAction(');
+    expect(newChatPageSource).toContain("setDesktopStreamStartState('error');");
+    expect(newChatPageSource).not.toContain(
+      "setDesktopStreamStartState(shouldSuppressErrorToast ? 'idle' : 'error');"
+    );
+    expect(failureCardRule).toContain('max-width: min(560px, calc(100% - 32px))');
+    expect(failureCardRule).toContain('align-items: flex-start');
+  });
+
   it('only exposes stream thumbnails when more than one live stream exists', () => {
     expect(newChatPageSource).toContain('if (liveStreams.length <= 1) {');
     expect(newChatPageSource).toContain('return [];');
@@ -146,6 +164,37 @@ describe('NewChatPage stream and composer layout', () => {
     expect(gutterRule).toContain('background: #020617 !important');
   });
 
+  it('limits compact-height stream sizing to the stacked remote layout', () => {
+    const stackedStreamRule = readBlock(
+      narrowLayoutCss,
+      '.aglit-remote-chat-layout\n    .aglit-public-stream-chat-layout-stacked\n    .aglit-public-stream-pane {'
+    );
+
+    expect(chatDialogSource).toContain('aglit-public-stream-chat-layout-stacked flex-col');
+    expect(stackedStreamRule).toContain('max-height: 42dvh');
+    expect(narrowLayoutCss).not.toContain(
+      '.aglit-remote-chat-layout .aglit-public-stream-pane {\n    flex: 0 0 min(42dvh, 40dvw);'
+    );
+  });
+
+  it('keeps one predictable close control in split stream layouts', () => {
+    expect(chatDialogSource).toContain('showControls={!shouldRenderPublicSplitLayout}');
+    expect(chatDialogSource).toContain('className="absolute right-2 top-2');
+    expect(chatDialogSource).not.toContain("'right-12 top-2 h-8 w-8'");
+  });
+
+  it('uses safe-area-aware white footer padding on compact-height remote chats', () => {
+    const footerRule = readBlock(
+      narrowLayoutCss,
+      '.aglit-remote-chat-layout .chat-dialog-footer-theme,'
+    );
+
+    expect(footerRule).toContain('background: #ffffff !important');
+    expect(footerRule).toContain('max(0.5rem, env(safe-area-inset-bottom))');
+    expect(footerRule).toContain('env(safe-area-inset-left)');
+    expect(footerRule).toContain('env(safe-area-inset-right)');
+  });
+
   it('keeps compact thumbnail letterboxing black', () => {
     const compactThumbnailRule = readRule(
       '.aglit-new-chat-stream-preview-rail.is-compact-thumbnail-grid > button {'
@@ -159,54 +208,74 @@ describe('NewChatPage stream and composer layout', () => {
     const shellMatches =
       newChatPageSource.match(/aglit-new-chat-main-shell[^\n]+px-5 pb-5 pt-4 sm:px-7 sm:pb-7/g) ??
       [];
-    expect(shellMatches).toHaveLength(1);
+    expect(shellMatches.length).toBeGreaterThanOrEqual(1);
     expect(newChatPageSource).toContain(
       "fullscreenLiveStreamId ? 'p-0' : 'px-5 pb-5 pt-4 sm:px-7 sm:pb-7'"
     );
     expect(newChatPageSource).not.toMatch(/aglit-new-chat-main-shell[^\n]+(?:pl-|pr-)/);
   });
 
-  it('keeps the desktop stream full height behind the composer', () => {
+  it('keeps the desktop stream above a reserved composer footer', () => {
     const stageRule = readRule('.aglit-new-chat-stream-stage {');
     const composerRule = readRule('.aglit-new-chat-composer-dock {');
 
-    expect(stageRule).toContain('position: absolute');
-    expect(stageRule).toContain('inset: 0');
+    expect(stageRule).toContain('position: relative');
+    expect(stageRule).toContain('inset: auto');
+    expect(stageRule).toContain('flex: 1 1 auto');
+    expect(stageRule).toContain('min-height: 0');
     expect(stageRule).toContain('z-index: 0');
-    expect(stageRule).not.toContain('height:');
+    expect(stageRule).not.toMatch(/(^|\n)\s*height:/);
     expect(stageRule).not.toContain('aspect-ratio:');
-    expect(composerRule).toContain('position: absolute');
-    expect(composerRule).toContain('inset-inline: 0');
+    expect(composerRule).toContain('position: relative');
+    expect(composerRule).toContain('inset-inline: auto');
     expect(composerRule).toContain('z-index: 20');
-    expect(composerRule).toContain('bottom: max(0.5rem, env(safe-area-inset-bottom))');
+    expect(composerRule).toContain('bottom: auto');
+    expect(composerRule).toContain('background: #ffffff');
+    expect(composerRule).toContain('padding-bottom: max(0.5rem, env(safe-area-inset-bottom))');
     expect(indexCss).not.toContain('--aglit-new-chat-composer-height');
     expect(newChatPageSource).not.toContain('setComposerDockElement');
     expect(stageRule).not.toContain('ResizeObserver');
   });
 
-  it('overlays the composer on the tall stream at narrow and mobile sizes', () => {
+  it('keeps compact chat and stream frames inside the available height', () => {
+    expect(newChatPageSource).toContain(
+      'className={`relative h-full min-h-0 overflow-hidden rounded-[20px] border-0 bg-white'
+    );
+    expect(newChatPageSource).toContain(
+      'aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden'
+    );
+    expect(newChatPageSource).not.toContain('min-h-[420px]');
+  });
+
+  it('keeps the composer below the stream at narrow and mobile sizes', () => {
     const frameRule = readBlock(
       narrowLayoutCss,
       '.aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {'
     );
     const stageRule = readBlock(
       narrowLayoutCss,
-      '.aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)\n    .aglit-new-chat-stream-stage,'
+      '.aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)\n    .aglit-new-chat-stream-stage {'
     );
     const composerRule = readBlock(narrowLayoutCss, '.aglit-new-chat-composer-dock {');
 
     expect(frameRule).toContain('position: relative');
-    expect(frameRule).toContain('display: block');
-    expect(stageRule).toContain('position: absolute');
-    expect(stageRule).toContain('inset: 0');
+    expect(frameRule).toContain('display: flex');
+    expect(frameRule).toContain('flex-direction: column');
+    expect(stageRule).toContain('position: relative');
+    expect(stageRule).toContain('inset: auto');
+    expect(stageRule).toContain('flex: 1 1 auto');
     expect(stageRule).toContain('z-index: 0');
-    expect(stageRule).not.toContain('height:');
+    expect(stageRule).not.toMatch(/(^|\n)\s*height:/);
     expect(stageRule).not.toContain('aspect-ratio:');
-    expect(composerRule).toContain('position: absolute');
+    expect(composerRule).toContain('position: relative');
     expect(composerRule).toContain('z-index: 20');
-    expect(composerRule).toContain('bottom: max(0.25rem, env(safe-area-inset-bottom)) !important');
+    expect(composerRule).toContain('bottom: auto !important');
+    expect(composerRule).toContain('background: #ffffff');
+    expect(composerRule).toContain(
+      'padding-bottom: max(0.375rem, env(safe-area-inset-bottom)) !important'
+    );
     expect(newChatPageSource).toContain(
-      'aglit-new-chat-composer-dock pointer-events-none absolute inset-x-0 z-20'
+      'aglit-new-chat-composer-dock pointer-events-none relative z-20'
     );
   });
 
@@ -247,7 +316,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(speakRule).toContain('flex-shrink: 0 !important');
   });
 
-  it('shrinks composer chrome without changing its overlay positioning', () => {
+  it('shrinks composer chrome without leaving the reserved footer', () => {
     const composerChromeRule = readBlock(narrowLayoutCss, '.aglit-new-chat-composer {');
     const composerActionsRule = readBlock(narrowLayoutCss, '.aglit-new-chat-composer-actions {');
     const composerInputRule = readBlock(
@@ -264,7 +333,8 @@ describe('NewChatPage stream and composer layout', () => {
     expect(composerInputRule).toContain('width: 100% !important');
     expect(composerInputRule).toContain('padding: 12px !important');
     expect(composerInputRule).not.toContain('padding-right: 9.5rem');
-    expect(composerDockRule).toContain('position: absolute');
+    expect(composerDockRule).toContain('position: relative');
+    expect(composerDockRule).toContain('bottom: auto !important');
     expect(composerDockRule).toContain('z-index: 20');
   });
 

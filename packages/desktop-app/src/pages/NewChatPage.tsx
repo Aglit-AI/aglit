@@ -85,7 +85,16 @@ import {
   normalizeExamplePhraseList,
   normalizeSessionProvider,
 } from '@aglit-ai/types';
-import { AlertTriangle, Globe2, ListTodo, Loader2, Mail, Terminal, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Globe2,
+  ListTodo,
+  Loader2,
+  Mail,
+  RefreshCw,
+  Terminal,
+  X,
+} from 'lucide-react';
 
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
@@ -1067,32 +1076,38 @@ type NewChatFocusedStreamStageProps = {
   primaryStream: LiveStream | null;
   primaryConfiguredStream: WorkspaceConfiguredStream | null;
   primaryLaunchState?: 'starting' | 'error' | null;
+  primaryLaunchMessage?: string | null;
   chatOpen: boolean;
   attachmentSessionId: string | null;
   fullscreenLiveStreamId: string | null;
   workspaceId?: string | null;
   deviceId?: string | null;
+  failureSessionId?: string | null;
   allStreams: LiveStream[];
   onToggleFullscreen: (streamId: string) => void;
   onClose: () => void;
   onOpenStream: (targetSessionId: string, streamId: string) => void;
   onOpenComputer: () => void;
+  onRetry: () => void;
 };
 
 const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage({
   primaryStream,
   primaryConfiguredStream,
   primaryLaunchState,
+  primaryLaunchMessage,
   chatOpen,
   attachmentSessionId,
   fullscreenLiveStreamId,
   workspaceId,
   deviceId,
+  failureSessionId,
   allStreams,
   onToggleFullscreen,
   onClose,
   onOpenStream,
   onOpenComputer,
+  onRetry,
 }: NewChatFocusedStreamStageProps) {
   const hasPrimarySurface = Boolean(primaryStream || primaryConfiguredStream);
   React.useEffect(() => {
@@ -1106,6 +1121,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
         ? getConfiguredStreamLabel(primaryConfiguredStream)
         : null,
       primaryLaunchState: primaryLaunchState ?? null,
+      primaryLaunchMessage: primaryLaunchMessage ?? null,
       chatOpen,
       attachmentSessionId,
       fullscreenLiveStreamId,
@@ -1121,6 +1137,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
     fullscreenLiveStreamId,
     hasPrimarySurface,
     primaryConfiguredStream,
+    primaryLaunchMessage,
     primaryLaunchState,
     primaryStream,
     workspaceId,
@@ -1131,7 +1148,15 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
   const primaryLabel = primaryConfiguredStream
     ? getConfiguredStreamLabel(primaryConfiguredStream)
     : 'Desktop';
-  const primaryStateText = primaryLaunchState === 'error' ? 'Needs attention' : 'Connecting...';
+  const isFailure = primaryLaunchState === 'error';
+  const primaryStateText = isFailure ? 'Connection failed' : 'Connecting...';
+  const resolvedFailureMessage =
+    primaryLaunchMessage?.trim() || 'Unable to reach the selected desktop device.';
+  const failureContext = [
+    { label: 'Device', value: deviceId?.trim() },
+    { label: 'Workspace', value: workspaceId?.trim() },
+    { label: 'Session', value: failureSessionId?.trim() },
+  ].filter((entry): entry is { label: string; value: string } => Boolean(entry.value));
   return (
     <div className="aglit-new-chat-stream-focused-layout">
       {primaryStream ? (
@@ -1169,13 +1194,13 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
         <div className="aglit-new-chat-stream-primary aglit-new-chat-stream-primary-placeholder">
           <div
             className={`aglit-new-chat-primary-loading-card ${
-              primaryLaunchState === 'error' ? 'is-error' : ''
+              isFailure ? 'is-error' : ''
             }`}
-            role="status"
-            aria-live="polite"
+            role={isFailure ? 'alert' : 'status'}
+            aria-live={isFailure ? 'assertive' : 'polite'}
           >
             <span className="aglit-new-chat-primary-loading-icon" aria-hidden="true">
-              {primaryLaunchState === 'error' ? (
+              {isFailure ? (
                 <AlertTriangle size={18} strokeWidth={2} />
               ) : (
                 <Loader2 size={18} strokeWidth={2} />
@@ -1184,6 +1209,41 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             <span className="aglit-new-chat-primary-loading-copy">
               <span className="aglit-new-chat-primary-loading-title">{primaryLabel}</span>
               <span className="aglit-new-chat-primary-loading-state">{primaryStateText}</span>
+              {isFailure ? (
+                <>
+                  <span className="aglit-new-chat-primary-loading-message">
+                    {resolvedFailureMessage}
+                  </span>
+                  <span className="aglit-new-chat-primary-loading-recovery">
+                    Automatic recovery will retry the secure stream in the background. Confirm the
+                    device is online, or retry now.
+                  </span>
+                  {failureContext.length > 0 ? (
+                    <span
+                      className="aglit-new-chat-primary-loading-context"
+                      aria-label="Failed stream context"
+                    >
+                      {failureContext.map(entry => (
+                        <span
+                          className="aglit-new-chat-primary-loading-context-row"
+                          key={entry.label}
+                        >
+                          <span>{entry.label}</span>
+                          <code title={entry.value}>{entry.value}</code>
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="aglit-new-chat-primary-loading-retry"
+                    onClick={onRetry}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" />
+                    Retry now
+                  </button>
+                </>
+              ) : null}
             </span>
           </div>
         </div>
@@ -1200,16 +1260,19 @@ function areEqualNewChatFocusedStreamStageProps(
     previous.primaryStream === next.primaryStream &&
     previous.primaryConfiguredStream === next.primaryConfiguredStream &&
     previous.primaryLaunchState === next.primaryLaunchState &&
+    previous.primaryLaunchMessage === next.primaryLaunchMessage &&
     previous.chatOpen === next.chatOpen &&
     previous.attachmentSessionId === next.attachmentSessionId &&
     previous.fullscreenLiveStreamId === next.fullscreenLiveStreamId &&
     previous.workspaceId === next.workspaceId &&
     previous.deviceId === next.deviceId &&
+    previous.failureSessionId === next.failureSessionId &&
     previous.allStreams === next.allStreams &&
     previous.onToggleFullscreen === next.onToggleFullscreen &&
     previous.onClose === next.onClose &&
     previous.onOpenStream === next.onOpenStream &&
-    previous.onOpenComputer === next.onOpenComputer
+    previous.onOpenComputer === next.onOpenComputer &&
+    previous.onRetry === next.onRetry
   );
 }
 
@@ -2812,7 +2875,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [desktopStreamStartState, setDesktopStreamStartState] = React.useState<
     'idle' | 'starting' | 'ready' | 'error'
   >('idle');
-  const [, setDesktopStreamStartMessage] = React.useState<string | null>(null);
+  const [desktopStreamStartMessage, setDesktopStreamStartMessage] = React.useState<string | null>(
+    null
+  );
   const desktopStreamAutostartSessionRef = React.useRef<string | null>(null);
   const [desktopAutostartLeaseRetryVersion, setDesktopAutostartLeaseRetryVersion] =
     React.useState(0);
@@ -5632,7 +5697,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (autostartLeaseKey) {
           releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
         }
-        setDesktopStreamStartState(shouldSuppressErrorToast ? 'idle' : 'error');
+        setDesktopStreamStartState('error');
         setDesktopStreamStartMessage(
           error instanceof Error && error.message
             ? error.message
@@ -7867,7 +7932,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         >
           {activeChatSessionId && (routeMode === 'text' || !hasPrimaryStreamStageSurface) ? (
             <section
-              className={`relative h-full min-h-[420px] overflow-hidden rounded-[20px] border-0 bg-white ${
+              className={`relative h-full min-h-0 overflow-hidden rounded-[20px] border-0 bg-white ${
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
               }`}
             >
@@ -7890,7 +7955,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             </section>
           ) : (
             <section
-              className={`aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-visible rounded-[20px] border-0 bg-transparent ${
+              className={`aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden rounded-[20px] border-0 bg-white ${
                 rightChatPanelOpen ? 'is-chat-open' : ''
               } ${
                 fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
@@ -7912,16 +7977,34 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   primaryStream={streamStagePrimaryStream}
                   primaryConfiguredStream={streamStagePrimaryConfiguredStream}
                   primaryLaunchState={streamStagePrimaryLaunchState}
+                  primaryLaunchMessage={desktopStreamStartMessage}
                   chatOpen={rightChatPanelOpen}
                   attachmentSessionId={attachmentSessionId}
                   fullscreenLiveStreamId={fullscreenLiveStreamId}
                   workspaceId={embeddedStreamWorkspaceId}
                   deviceId={headerSelectorSelectedDeviceId}
+                  failureSessionId={
+                    concreteRouteSessionId ??
+                    draftSessionId ??
+                    streamOnlySessionId ??
+                    (attachmentSessionId !== PENDING_NEW_CHAT_SESSION_KEY
+                      ? attachmentSessionId
+                      : null)
+                  }
                   allStreams={streamStageAvailableStreams}
                   onToggleFullscreen={handleToggleLiveStreamFullscreen}
                   onClose={handleCloseEmbeddedLiveStream}
                   onOpenStream={handleFocusLiveStream}
                   onOpenComputer={handleOpenComputerFromStreamStage}
+                  onRetry={() => {
+                    if (!streamStagePrimaryConfiguredStream) {
+                      return;
+                    }
+                    void handleConfiguredStreamAction(streamStagePrimaryConfiguredStream, {
+                      focusStream: true,
+                      suppressErrorToast: true,
+                    });
+                  }}
                 />
                 {streamStagePrimaryStream ? (
                   <button
@@ -7958,7 +8041,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               </div>
 
               {!activeChatSessionId && !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
-                <div className="aglit-new-chat-composer-dock pointer-events-none absolute inset-x-0 z-20 flex flex-col items-center gap-2 px-4">
+                <div className="aglit-new-chat-composer-dock pointer-events-none relative z-20 flex w-full flex-none flex-col items-center gap-2 bg-white px-4">
                   {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
                     <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
                       For OS-level keyboard shortcuts, hold{' '}
