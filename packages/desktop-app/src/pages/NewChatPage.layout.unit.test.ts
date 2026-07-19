@@ -7,6 +7,11 @@ const webRtcPlayerSource = fs.readFileSync(
   'utf8'
 );
 const newChatPageSource = fs.readFileSync(path.resolve(__dirname, './NewChatPage.tsx'), 'utf8');
+const remoteChatPageSource = fs.readFileSync(
+  path.resolve(__dirname, './RemoteChatPage.tsx'),
+  'utf8'
+);
+const tasksPageSource = fs.readFileSync(path.resolve(__dirname, './TasksPage.tsx'), 'utf8');
 const mobileAppSource = fs.readFileSync(
   path.resolve(__dirname, '../../../mobile-app/App.tsx'),
   'utf8'
@@ -50,6 +55,39 @@ const readLastRule = (selector: string): string => readBlock(indexCss, selector,
 const narrowLayoutCss = readBlock(indexCss, '@media (max-width: 720px), (max-height: 560px)');
 
 describe('NewChatPage stream and composer layout', () => {
+  it('keeps task update summaries owned by the Tasks route', () => {
+    expect(newChatPageSource).not.toContain('WorkspaceTaskReviewSummary');
+    expect(newChatPageSource).not.toContain('reviewSummary=');
+    expect(newChatPageSource).not.toContain('mobileReviewSummary=');
+    expect(tasksPageSource).toContain('reviewSummary={taskReviewSummary}');
+    expect(tasksPageSource).toContain('mobileReviewSummary={taskReviewSummary}');
+  });
+
+  it('keeps existing chats in the established chat-owned stream layout', () => {
+    const existingChatBranchIndex = newChatPageSource.indexOf('{activeChatSessionId ? (');
+    const remoteChatIndex = newChatPageSource.indexOf('<RemoteChatPage', existingChatBranchIndex);
+    const newChatFrameIndex = newChatPageSource.indexOf(
+      'aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden',
+      existingChatBranchIndex
+    );
+    const focusedStageIndex = newChatPageSource.indexOf(
+      '<NewChatFocusedStreamStage',
+      existingChatBranchIndex
+    );
+
+    expect(existingChatBranchIndex).toBeGreaterThanOrEqual(0);
+    expect(remoteChatIndex).toBeGreaterThan(existingChatBranchIndex);
+    expect(remoteChatIndex).toBeLessThan(newChatFrameIndex);
+    expect(focusedStageIndex).toBeGreaterThan(newChatFrameIndex);
+    expect(newChatPageSource).not.toContain(
+      "activeChatSessionId && (routeMode === 'text' || !hasPrimaryStreamStageSurface)"
+    );
+    expect(remoteChatPageSource).toContain('<ChatDialog');
+    expect(chatDialogSource).toContain('aglit-public-stream-pane');
+    expect(chatDialogSource).toContain('visibleCollapsedStreams');
+    expect(chatDialogSource).toContain('chat-dialog-footer-theme');
+  });
+
   it('uses /tasks for the browser-hosted header Tasks link', () => {
     expect(newChatPageSource).toContain("} else {\n      url.pathname = '/tasks';\n    }");
   });
