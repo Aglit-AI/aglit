@@ -4,6 +4,9 @@ export type CodexServiceTier = 'fast' | 'flex';
 export const CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS =
   'Subagent policy: do not spawn subagents. Complete the current task in this Codex thread and ' +
   'use the provided Aglit task/chat tools for workspace-visible delegation or follow-up work. ' +
+  'Shared-checkout policy: for an existing repository, work only in the current checkout. Never ' +
+  'create or reuse a git worktree, clone, alternate checkout, or task-specific repository, and ' +
+  'never repoint or share node_modules across checkouts. Preserve unrelated concurrent edits. ' +
   'Never call the native request_user_input action in background or delegated execution. When a ' +
   'genuinely unavailable credential, MFA, CAPTCHA, or external approval blocks progress, use ' +
   'p1_system request_clarification; otherwise repair the runtime and continue.';

@@ -411,6 +411,18 @@ describe('CodexAdapter prepareSession', () => {
     ).toBe(true);
   });
 
+  it('injects the shared-checkout policy even when an agent prompt is contradictory', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs([], 'create an isolated checkout');
+    const developerInstructions = sanitized.cliArgs.find(arg =>
+      arg.startsWith('developer_instructions=')
+    );
+
+    expect(developerInstructions).toContain('work only in the current checkout');
+    expect(developerInstructions).toContain('Never create or reuse a git worktree');
+    expect(developerInstructions).toContain('never repoint or share node_modules');
+  });
+
   it('keeps Codex native computer use off unless explicitly enabled', () => {
     const adapter = new CodexAdapter();
 

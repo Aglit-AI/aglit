@@ -2656,7 +2656,7 @@ export class SystemToolsProvider {
           const hasStaleAllPendingState =
             unresolvedItems.length > 0 && unresolvedItems.every(item => item.status === 'pending');
           const clarificationHint = hasStaleAllPendingState
-            ? 'Todo state is stale: every unresolved item is still pending. Call p1_todo view and complete each evidence-backed item with completionSummary and its exact imageAssetUri before respond_to_user; leave unfinished items pending.'
+            ? 'Todo state is stale: every unresolved item is still pending. Call p1_todo view and complete each evidence-backed item with completionSummary and its exact imageAssetUri before respond_to_user; leave unfinished items pending. If an unfinished item is blocked on genuinely unavailable user input, call p1_system action="request_clarification" instead of cancelling it.'
             : unresolvedUserInputTodos.length > 0
               ? 'Hint: unresolved todos require user input. Call p1_system action="request_clarification" with a concise summary/details of what you need from the user.'
               : 'Hint: complete or cancel the remaining todos first. If blocked on user input, call p1_system action="request_clarification" instead of respond_to_user.';
