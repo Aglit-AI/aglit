@@ -422,6 +422,8 @@ describe('CodexAdapter prepareSession', () => {
     expect(developerInstructions).toContain('Never create or reuse a git worktree');
     expect(developerInstructions).toContain('never repoint or share node_modules');
     expect(developerInstructions).toContain('Never start a duplicate repository dev server');
+    expect(developerInstructions).toContain('must not start Vite, Metro, Wrangler');
+    expect(developerInstructions).toContain('use the existing service or the deployed product route');
     expect(developerInstructions).toContain('stop the complete process tree before finalizing');
     expect(developerInstructions).toContain('Never run a package install as an implicit repair');
   });

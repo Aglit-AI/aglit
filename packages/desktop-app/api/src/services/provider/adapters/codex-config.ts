@@ -9,7 +9,10 @@ export const CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS =
   'never repoint or share node_modules across checkouts. Preserve unrelated concurrent edits. ' +
   'Resource policy: before starting Vite, Metro, Wrangler, or another dev server, inspect the ' +
   'existing local service and reuse it when healthy. Never start a duplicate repository dev server ' +
-  'for isolated validation. If a temporary server is genuinely required, record its process and ' +
+  'for isolated validation. On a managed device, a background or delegated task must not start ' +
+  'Vite, Metro, Wrangler, or a type-check watch process merely to validate work; use the existing ' +
+  'service or the deployed product route unless the user explicitly requested a local dev server. ' +
+  'If a temporary server is genuinely required, record its process and ' +
   'stop the complete process tree before finalizing. Never run a package install as an implicit ' +
   'repair for a failed formatter, test, build, or executable. ' +
   'Never call the native request_user_input action in background or delegated execution. When a ' +
