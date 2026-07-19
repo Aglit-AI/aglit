@@ -623,7 +623,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           remotePort: 49218,
           status: 'ready',
           startedAt: Date.now() - 60_000,
-          desktopCaptureReady: true,
           lastHealth: {
             ok: true,
             mainOk: true,
@@ -922,6 +921,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           remotePort: 49238,
           status: 'ready',
           startedAt: Date.now(),
+          desktopCaptureReady: true,
           lastHealth: {
             ok: true,
             mainOk: true,
@@ -2070,23 +2070,30 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 
     supervisor.markWebRtcPeerState('old', 'session-1', 'connected');
     await supervisor.promoteGeneration('next');
+    supervisor.state.generations.next.desktopCaptureReady = true;
 
     expect(supervisor.state.generations.old).toMatchObject({
       status: 'draining',
       requiresReplacementWebRtcPeer: true,
       connectedWebRtcPeerSessionIds: ['session-1'],
     });
-    await expect(
-      supervisor.selectGeneration({
-        ...request('/remote-access/api/chats/session-1/remote-desktop/webrtc/sessions'),
-        method: 'POST',
-      })
-    ).resolves.toMatchObject({ id: 'next' });
-    await expect(
-      supervisor.selectGeneration(
-        request('/remote-access/api/chats/chat-1/remote-desktop/webrtc/sessions/session-1/offer')
-      )
-    ).resolves.toMatchObject({ id: 'old' });
+    const beforeReplacement = await supervisor.selectGeneration(
+      request('/remote-access/api/chats/session-1/remote-desktop/webrtc/sessions/peer-1/offer')
+    );
+    expect({ phase: 'before', id: beforeReplacement?.id }).toEqual({ phase: 'before', id: 'old' });
+    const replacementCreation = await supervisor.selectGeneration({
+      ...request('/remote-access/api/chats/session-1/remote-desktop/webrtc/sessions'),
+      method: 'POST',
+    });
+    expect({ phase: 'creation', id: replacementCreation?.id }).toEqual({
+      phase: 'creation',
+      id: 'next',
+    });
+    expect(supervisor.state.sessionPins['sessionId:session-1']).toBe('next');
+    const afterReplacement = await supervisor.selectGeneration(
+      request('/remote-access/api/chats/session-1/remote-desktop/webrtc/sessions/peer-1/offer')
+    );
+    expect({ phase: 'after', id: afterReplacement?.id }).toEqual({ phase: 'after', id: 'next' });
     await supervisor.reapDrainedGenerations(true);
     expect(supervisor.state.generations.old.status).toBe('draining');
 

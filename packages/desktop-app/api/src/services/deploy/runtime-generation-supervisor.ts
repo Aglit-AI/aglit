@@ -4085,10 +4085,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (isWebRtcViewerSessionCreationRequest(req)) {
       // A fresh viewer connection must target the promoted generation. Keeping the creation
       // request on a draining session pin reconnects the viewer to the retired host forever, so
-      // the replacement peer can never come up and the old generation can never reap. Existing
-      // offer/answer/input requests remain pinned below until that replacement is connected.
+      // the replacement peer can never come up and the old generation can never reap. Move the
+      // session pin with the creation request so its following offer/answer exchange stays on the
+      // same active host; already-established viewers keep their old pin until they reconnect.
       const active = this.getActiveGeneration();
       if (active && this.isGenerationRoutable(active)) {
+        for (const key of resolveRoutingPinKeys(req)) {
+          this.state.sessionPins[key] = active.id;
+        }
+        this.persistState();
         return active;
       }
     }
