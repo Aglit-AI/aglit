@@ -182,6 +182,7 @@ const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS = 2 * 60_000;
 const DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS = 60_000;
+const RUNNING_ONE_TIME_TASK_RECONCILE_INTERVAL_MS = 30_000;
 const DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS = 60_000;
 const TASK_SCHEDULER_DEBUG_LOG_MAX_BYTES = 8 * 1024 * 1024;
 const TASK_SCHEDULER_DEBUG_LOG_SIZE_REFRESH_WRITES = 64;
@@ -4130,19 +4131,27 @@ export class TaskSchedulerService {
         task.status,
       ].join('|');
       const cacheInspection = !task.nextRunAt;
+      const runningInspectionFingerprint = `${inspectionFingerprint}|running|${Math.floor(
+        now.getTime() / RUNNING_ONE_TIME_TASK_RECONCILE_INTERVAL_MS
+      )}`;
+      const cachedInspectionFingerprint = this.inspectedOneTimeTaskRunFingerprints.get(task.id);
       if (
         cacheInspection &&
-        this.inspectedOneTimeTaskRunFingerprints.get(task.id) === inspectionFingerprint
+        (cachedInspectionFingerprint === inspectionFingerprint ||
+          cachedInspectionFingerprint === runningInspectionFingerprint)
       ) {
         return null;
       }
 
       const latestRun = await this.getLatestTaskRun(task.id);
       if (cacheInspection) {
-        // A one-time task with no explicit nextRunAt only needs lifecycle reconciliation once
-        // per persisted task revision. Re-reading every historical run on each scheduler tick
-        // rewrites the full task database and stalls desktop input under larger task boards.
-        this.inspectedOneTimeTaskRunFingerprints.set(task.id, inspectionFingerprint);
+        // Finished runs remain cached for the persisted task revision. Running runs get one
+        // bounded lifecycle audit per interval so a provider exit can finalize the durable run
+        // without re-reading every historical run on every scheduler tick.
+        this.inspectedOneTimeTaskRunFingerprints.set(
+          task.id,
+          latestRun?.status === 'running' ? runningInspectionFingerprint : inspectionFingerprint
+        );
       }
       try {
         const latestRunStatus = latestRun?.status ?? null;

@@ -697,7 +697,7 @@ describe('TaskSchedulerService polling interval', () => {
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 
-  it('does not attribute another generation\'s task provider to local drain ownership', () => {
+  it("does not attribute another generation's task provider to local drain ownership", () => {
     const service = createService();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-cross-generation-drain-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
@@ -708,9 +708,11 @@ describe('TaskSchedulerService polling interval', () => {
       path.join(sessionDir, 'session-config.json'),
       JSON.stringify({ taskId: 'remote-generation-task' })
     );
-    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([
-      { streamId: sessionId, sessionId, provider: 'codex', status: 'active' } as any,
-    ]);
+    jest
+      .spyOn(chatOrchestratorModule, 'getActiveProviderInvocations')
+      .mockReturnValue([
+        { streamId: sessionId, sessionId, provider: 'codex', status: 'active' } as any,
+      ]);
     jest.spyOn(service as any, 'getLiveTaskProcessSessionIds').mockReturnValue(new Set());
 
     expect((service as any).getActiveRunCount()).toBe(1);
@@ -1382,6 +1384,68 @@ describe('TaskSchedulerService polling interval', () => {
 
     expect(service.taskService.listTaskRuns).toHaveBeenCalledTimes(1);
     expect(service.taskService.updateTask).not.toHaveBeenCalled();
+  });
+
+  it('rechecks a cached running one-time task after its provider exits', async () => {
+    const service = createService();
+    const now = new Date();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-running-cache-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const runId = 'run-cached-provider-exit';
+    const sessionDir = path.join(tempUserData, 'sessions', runId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'todo-list.json'),
+      JSON.stringify({ items: [{ id: 'todo-1', status: 'completed', content: 'Done' }] })
+    );
+    const task = {
+      id: 'task-cached-provider-exit',
+      name: 'Cached provider exit task',
+      status: 'active',
+      updatedAt: now.toISOString(),
+      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
+      nextRunAt: null,
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const runningRun = {
+      id: runId,
+      taskId: task.id,
+      startedAt: task.lastRunAt,
+      status: 'running',
+    };
+    service.taskService.listTaskRuns.mockResolvedValue([runningRun]);
+    let providerActive = true;
+    jest
+      .spyOn(chatOrchestratorModule, 'getActiveProviderInvocations')
+      .mockImplementation(() =>
+        providerActive
+          ? ([{ streamId: runId, sessionId: runId, agentId: 'aglit-agle-agent' }] as any)
+          : []
+      );
+
+    await (service as any).ensureNextRun(task, now);
+    providerActive = false;
+    await (service as any).ensureNextRun(task, new Date(now.getTime() + 31_000));
+
+    expect(service.taskService.listTaskRuns).toHaveBeenCalledTimes(2);
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ id: runId, status: 'succeeded' })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'completed',
+    });
   });
 
   it('cancels a stale durable running run when no scheduler or provider execution owns it', async () => {
