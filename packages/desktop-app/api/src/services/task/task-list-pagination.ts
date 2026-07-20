@@ -2,6 +2,15 @@ const DEFAULT_TASK_LIST_LIMIT = 50;
 const MAX_TASK_LIST_LIMIT = 100;
 const TASK_LIST_CURSOR_PREFIX = 'offset:';
 
+export const prioritizeTaskList = <T>(
+  items: T[],
+  getPriority: (item: T) => number
+): T[] =>
+  items
+    .map((item, index) => ({ item, index, priority: getPriority(item) }))
+    .sort((a, b) => a.priority - b.priority || a.index - b.index)
+    .map(({ item }) => item);
+
 export class InvalidTaskListCursorError extends Error {
   constructor() {
     super('Invalid task list cursor. Use nextCursor from a prior list result.');

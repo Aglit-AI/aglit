@@ -359,6 +359,8 @@ export function useTasks(options?: {
           args: {
             action: 'list',
             _fastList: true,
+            _prioritizeActionable: true,
+            limit: 100,
             ...(workspaceId ? { workspaceId } : {}),
             ...(workspaceId ? { _strictWorkspaceScope: true } : {}),
           },

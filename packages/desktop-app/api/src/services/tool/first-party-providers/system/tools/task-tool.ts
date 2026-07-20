@@ -40,6 +40,7 @@ import { enrichTasksWithRecentPreviews } from '../../../../task/task-preview-enr
 import {
   InvalidTaskListCursorError,
   paginateTaskList,
+  prioritizeTaskList,
 } from '../../../../task/task-list-pagination';
 import { compactTasksForList } from '../../../../task/task-list-output';
 import { container } from 'tsyringe';
@@ -844,6 +845,7 @@ export class TaskTool extends BaseTool {
       args,
       creationObjective,
       normalizedCategories,
+      undefined,
       undefined,
       3
     );
@@ -1729,9 +1731,18 @@ export class TaskTool extends BaseTool {
       );
     });
 
+    const prioritized =
+      (args as Record<string, unknown>)._prioritizeActionable === true
+        ? prioritizeTaskList(filtered, task => {
+            if (task.status === 'active') return 0;
+            if (task.status === 'paused') return 1;
+            if (task.status === 'draft') return 2;
+            return 3;
+          })
+        : filtered;
     let pagination;
     try {
-      pagination = paginateTaskList(filtered, args);
+      pagination = paginateTaskList(prioritized, args);
     } catch (error) {
       if (error instanceof InvalidTaskListCursorError) {
         return this.createErrorResult(error.message);
