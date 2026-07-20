@@ -5632,10 +5632,28 @@ const resolveAuthenticatedUser = async (
     }
   }
 
-  if (publicEmailAuth && normalizeEmailAddress(publicEmailAuth)) {
+  const normalizedPublicEmailAuth = normalizeEmailAddress(publicEmailAuth);
+  if (normalizedPublicEmailAuth) {
+    try {
+      const registeredUser = await userService.getUserByEmail(normalizedPublicEmailAuth);
+      if (registeredUser) {
+        return {
+          email: normalizedPublicEmailAuth,
+          id: registeredUser.id,
+          registeredUserId: registeredUser.id,
+          source: 'public-email-session',
+        };
+      }
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Failed public email auth registry lookup', {
+        email: normalizedPublicEmailAuth,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
     return {
-      email: publicEmailAuth,
-      id: `public-email:${publicEmailAuth}`,
+      email: normalizedPublicEmailAuth,
+      id: `public-email:${normalizedPublicEmailAuth}`,
       source: 'public-email-session',
     };
   }

@@ -2662,6 +2662,74 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
+  it('resolves a registered public-email session before proxying WebRTC', async () => {
+    const env = await createEnvWithRemoteWorkerIdentity();
+    await seedSharedWorkspaceDevice(env);
+    await env.USER_REGISTRY.put(
+      'user:email_user_public_webrtc',
+      JSON.stringify({
+        id: 'email_user_public_webrtc',
+        userId: 'public-email-user-webrtc',
+        email: 'allen@aglit.ai',
+        firstName: 'Allen',
+        lastName: 'WebRTC',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'email',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'email_user_public_webrtc');
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (request.url.includes('/remote-desktop/webrtc/sessions')) {
+        expect(new URL(request.url).pathname).toBe(
+          '/remote-access/api/chats/task-session/remote-desktop/webrtc/sessions'
+        );
+        expect(request.headers.get('x-aglit-user-email')).toBe('allen@aglit.ai');
+        return new Response(JSON.stringify({ success: true, sessionId: 'rdw-email-session' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://app.aglit.ai/remote-access/api/chats/task-session/remote-desktop/webrtc/sessions?deviceId=device-shared&workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Cookie: 'aglit_remote_access_auth=allen%40aglit.ai',
+          },
+          body: JSON.stringify({
+            streamId: 'display-1',
+            streamType: 'desktop',
+            displayId: 1,
+          }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({
+        success: true,
+        sessionId: 'rdw-email-session',
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('uses the target tunnel host when proxying local app-host desktop stream starts', async () => {
     authState.session = {
       sessionId: 'session-email-3',
