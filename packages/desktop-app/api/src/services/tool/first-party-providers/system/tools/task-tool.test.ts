@@ -1013,8 +1013,8 @@ describe('TaskTool', () => {
       {
         action: 'continue',
         objective: 'do it',
-        currentTaskId: 'DEF-7',
-        sendFollowUp: false,
+        task_id: 'DEF-7',
+        send_follow_up: false,
       },
       { agentId: 'root-agent' } as any
     );
@@ -1073,9 +1073,7 @@ describe('TaskTool', () => {
         },
       ]),
       getTaskForExecution: jest.fn().mockResolvedValue(task),
-      updateTask: jest
-        .fn()
-        .mockResolvedValue({ ...task, chatSessionId: 'original-task-session' }),
+      updateTask: jest.fn().mockResolvedValue({ ...task, chatSessionId: 'original-task-session' }),
     };
     const tool = new TaskTool(taskService as any, {} as any);
 
@@ -1083,8 +1081,9 @@ describe('TaskTool', () => {
       {
         action: 'continue',
         objective: 'finish it',
-        currentTaskId: 'DEF-8',
-        sendFollowUp: true,
+        task_id: 'DEF-8',
+        session_id: 'original-task-session',
+        send_follow_up: true,
         focus: false,
       },
       { agentId: 'root-agent' } as any
@@ -1093,6 +1092,8 @@ describe('TaskTool', () => {
     expect(result.isError).toBe(false);
     expect((result._meta as any)?.result?.selectedChatSessionId).toBe('original-task-session');
     expect(taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      status: 'active',
+      nextRunAt: null,
       chatSessionId: 'original-task-session',
     });
     expect(sendFollowUp).toHaveBeenCalledWith(
@@ -1146,6 +1147,41 @@ describe('TaskTool', () => {
       expect.objectContaining({
         decision: 'create_new',
         candidates: [],
+      })
+    );
+  });
+
+  it('refuses to create a replacement when an explicit continuation id does not match', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      throw new Error(`Unexpected container token: ${token?.name || 'unknown'}`);
+    });
+    const taskService = {
+      listTasks: jest.fn().mockResolvedValue([]),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+
+    const result = await tool.execute(
+      {
+        action: 'continue',
+        objective: 'Resume the canonical task',
+        task_id: 'missing-task',
+        session_id: 'missing-session',
+        send_follow_up: false,
+      },
+      { agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result._meta?.result).toEqual(
+      expect.objectContaining({
+        decision: 'needs_review',
+        candidates: [],
+        rationale: expect.stringContaining('refusing to create a replacement task'),
       })
     );
   });

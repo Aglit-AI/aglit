@@ -10,7 +10,7 @@ $defs:
         type: string
         const: continue
         description: Action to perform.
-      workspaceId:
+      workspace_id:
         type: string
         description: Optional workspace ID. When omitted, searches the current session workspace and default user workspace.
       objective:
@@ -24,15 +24,18 @@ $defs:
         items:
           type: string
         description: Optional task categories or product areas from the current request.
-      currentTaskId:
+      task_id:
         type: string
-        description: Optional known task, ticket, or chat session id that should be preferred when it is still actionable.
-      maxCandidates:
+        description: Optional exact task UUID or ticket ID to continue. When provided, a missing match returns needs_review and never create_new.
+      session_id:
+        type: string
+        description: Optional exact canonical chat session ID to continue. When provided with task_id, both identifiers must resolve to the same unfinished task.
+      max_candidates:
         type: integer
         minimum: 1
         maximum: 10
         description: Maximum number of candidate tasks to return.
-      sendFollowUp:
+      send_follow_up:
         type: boolean
         default: true
         description: When true, queue the message into the selected existing task chat if one is available.

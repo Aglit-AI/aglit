@@ -3317,8 +3317,8 @@ export class TaskSchedulerService {
       this.getExistingTaskSessionId(persistedTask) ?? this.getExistingTaskSessionId(task);
     const existingTaskSessionPresent = Boolean(
       existingTaskSessionId &&
-        configuredAgentId &&
-        readPersistedChatDispatchEvidence(configuredAgentId, existingTaskSessionId).sessionPresent
+      configuredAgentId &&
+      readPersistedChatDispatchEvidence(configuredAgentId, existingTaskSessionId).sessionPresent
     );
     const shouldUseFreshRunSession =
       (triggerSource === 'manual' || triggerSource === 'scenario') &&
@@ -3583,10 +3583,6 @@ export class TaskSchedulerService {
       return { hold: true, reason: 'unresolved_todos' };
     }
 
-    if (currentFailure && this.isRuntimeInterruptionFailure(currentFailure)) {
-      return { hold: false };
-    }
-
     const maxRetries = this.getMaxAutomaticTaskFailureRetries();
     if (maxRetries <= 0) {
       return { hold: true, reason: 'automatic_retries_disabled' };
@@ -3605,9 +3601,6 @@ export class TaskSchedulerService {
         }
         if (run.status !== 'failed') {
           break;
-        }
-        if (this.isRuntimeInterruptionFailure(run)) {
-          continue;
         }
         if (!this.isAutomaticRetryFailure(run)) {
           break;
@@ -3899,16 +3892,17 @@ export class TaskSchedulerService {
       errorDetails: 'Task run was marked running but no active provider invocation was found.',
     };
     await this.taskService.recordTaskRun(task.id, failedRun);
+    const retryHold = await this.shouldHoldAutomaticTaskRetry(task, failedRun);
     await this.taskService.updateTask(task.id, {
-      nextRunAt: retryAt.toISOString(),
-      status: 'active',
+      nextRunAt: retryHold.hold ? null : retryAt.toISOString(),
+      status: retryHold.hold ? 'paused' : 'active',
     });
-    appendTaskSchedulerDebugLog('task.retry.scheduled', {
+    appendTaskSchedulerDebugLog(retryHold.hold ? 'task.retry.held' : 'task.retry.scheduled', {
       taskId: task.id,
       ticketId: task.ticketId,
       name: task.name,
-      reason: 'orphaned_running_run',
-      nextRunAt: retryAt.toISOString(),
+      reason: retryHold.reason ?? 'orphaned_running_run',
+      nextRunAt: retryHold.hold ? null : retryAt.toISOString(),
     });
     return retryAt;
   }
@@ -4393,13 +4387,30 @@ export class TaskSchedulerService {
           return null;
         }
         if (latestRunStatus !== 'failed') {
-          if (task.nextRunAt) {
-            await this.taskService.updateTask(task.id, { nextRunAt: null });
+          if (task.nextRunAt || latestRunStatus === 'cancelled') {
+            await this.taskService.updateTask(task.id, {
+              nextRunAt: null,
+              ...(latestRunStatus === 'cancelled' ? { status: 'paused' as const } : {}),
+            });
           }
           return null;
         }
         if (latestRun && timeTrigger.runOnNextAvailability === true) {
           if (this.isRuntimeInterruptionFailure(latestRun)) {
+            const retryHold = await this.shouldHoldAutomaticTaskRetry(task, latestRun);
+            if (retryHold.hold) {
+              await this.taskService.updateTask(task.id, {
+                nextRunAt: null,
+                status: 'paused',
+              });
+              appendTaskSchedulerDebugLog('task.retry.held', {
+                taskId: task.id,
+                ticketId: task.ticketId,
+                name: task.name,
+                reason: retryHold.reason ?? 'runtime_interruption_latest_failed_run',
+              });
+              return null;
+            }
             const existingRetryAt = task.nextRunAt ? new Date(task.nextRunAt) : null;
             if (existingRetryAt && Number.isFinite(existingRetryAt.getTime())) {
               return existingRetryAt.getTime() > now.getTime() ? existingRetryAt : now;
@@ -4421,9 +4432,7 @@ export class TaskSchedulerService {
           }
           const retryHold = await this.shouldHoldAutomaticTaskRetry(task, latestRun);
           if (retryHold.hold) {
-            if (task.nextRunAt) {
-              await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
-            }
+            await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'paused' });
             appendTaskSchedulerDebugLog('task.retry.held', {
               taskId: task.id,
               ticketId: task.ticketId,
@@ -4545,11 +4554,6 @@ export class TaskSchedulerService {
       isChatSendMessageTask &&
       typeof failureReason === 'string' &&
       /^Timed out waiting for final message in session /.test(failureReason);
-    const chatFinalMessageBlockedByUnresolvedTodos =
-      runStatus === 'failed' &&
-      isChatSendMessageTask &&
-      typeof failureReason === 'string' &&
-      /provider lifecycle did not finalize unresolved todos/.test(failureReason);
     // Resolve provider ownership before considering todo-only completion. A provider can finish
     // its last todo while it is still composing the terminal response. Marking the task complete
     // at that instant leaves visible background execution attached to a completed task and keeps
@@ -4676,7 +4680,6 @@ export class TaskSchedulerService {
     const timeTrigger = getTimeTrigger(task.trigger);
     const shouldRetryFailedOnceTask =
       runStatus === 'failed' &&
-      !chatFinalMessageBlockedByUnresolvedTodos &&
       timeTrigger?.frequency === 'once' &&
       timeTrigger.runOnNextAvailability === true;
     const retryHold = shouldRetryFailedOnceTask
@@ -4696,6 +4699,8 @@ export class TaskSchedulerService {
           ? { status: 'completed' as const }
           : {}),
         ...(runStatus === 'failed' && next ? { status: 'active' as const } : {}),
+        ...(runStatus === 'failed' && !next ? { status: 'paused' as const } : {}),
+        ...(runStatus === 'cancelled' ? { status: 'paused' as const } : {}),
       });
       if (runStatus === 'failed') {
         appendTaskSchedulerDebugLog(retryHold.hold ? 'task.retry.held' : 'task.retry.scheduled', {
@@ -4805,11 +4810,11 @@ export class TaskSchedulerService {
       coerceOptionalString(resolvedTaskArgs.session_id);
     const configuredCreateSessionExists = Boolean(
       isChatSendMessage &&
-        configuredCreateSessionId &&
-        configuredCreateSessionId === context.sessionId &&
-        configuredTaskAgentId &&
-        readPersistedChatDispatchEvidence(configuredTaskAgentId, configuredCreateSessionId)
-          .sessionPresent
+      configuredCreateSessionId &&
+      configuredCreateSessionId === context.sessionId &&
+      configuredTaskAgentId &&
+      readPersistedChatDispatchEvidence(configuredTaskAgentId, configuredCreateSessionId)
+        .sessionPresent
     );
     if (configuredCreateSessionExists && configuredCreateSessionId) {
       delete toolArgs.createSessionId;

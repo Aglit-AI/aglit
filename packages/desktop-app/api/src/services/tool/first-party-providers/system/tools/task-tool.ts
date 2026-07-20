@@ -177,7 +177,8 @@ const parseOptionalTaskResolution = (
 };
 
 const getScopedWorkspaceId = (args: TaskToolArgs): string | undefined =>
-  parseOptionalNonEmptyString(args.workspaceId);
+  parseOptionalNonEmptyString(args.workspaceId) ??
+  parseOptionalNonEmptyString((args as Record<string, unknown>).workspace_id);
 
 const getDefaultWorkspaceId = (args: TaskToolArgs): string | undefined =>
   parseOptionalNonEmptyString(args._defaultWorkspaceId);
@@ -505,25 +506,6 @@ const getRecoverableTaskRunSessionId = (run: unknown): string | undefined => {
   return parseOptionalNonEmptyString(runRecord.chatSessionId);
 };
 
-const findExplicitTaskIdentifierMatch = (
-  task: Task,
-  currentTaskId?: string
-): TaskContinuationCandidate | null => {
-  if (task.status === 'completed') {
-    return null;
-  }
-
-  const identifiers = getTaskMatchIdentifierSet(task);
-  const normalizedCurrentTaskId = parseOptionalNonEmptyString(currentTaskId);
-  if (normalizedCurrentTaskId && identifiers.has(normalizedCurrentTaskId)) {
-    return taskToContinuationCandidate(task, [
-      'matched the current task, ticket, or chat session id',
-    ]);
-  }
-
-  return null;
-};
-
 const extractAgentIdFromToolResult = (value: unknown): string | undefined => {
   const record = readRecord(value);
   const meta = readRecord(record?._meta);
@@ -751,9 +733,13 @@ export class TaskTool extends BaseTool {
     args: TaskToolArgs,
     _objective: string,
     _categories: string[],
-    currentTaskId: string | undefined,
+    taskId: string | undefined,
+    sessionId: string | undefined,
     maxCandidates: number
   ): Promise<TaskContinuationCandidate[]> {
+    if (!taskId && !sessionId) {
+      return [];
+    }
     const scopedWorkspaceId = getScopedWorkspaceId(args);
     const defaultWorkspaceId = getDefaultWorkspaceId(args);
     const strictWorkspaceScope = shouldUseStrictWorkspaceScope(args);
@@ -763,28 +749,42 @@ export class TaskTool extends BaseTool {
       includeLatestRuns: false,
     });
 
-    const candidates = tasks
-      .filter(task =>
-        isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
-          strict: strictWorkspaceScope,
-        })
+    const accessibleTasks = tasks
+      .filter(
+        task =>
+          task.status !== 'completed' &&
+          isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+            strict: strictWorkspaceScope,
+          }) &&
+          (!taskId || getTaskMatchIdentifierSet(task).has(taskId))
       )
-      .map(task => findExplicitTaskIdentifierMatch(task, currentTaskId))
-      .filter((candidate): candidate is TaskContinuationCandidate => Boolean(candidate))
-      .sort((a, b) => String(b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
-      .slice(0, maxCandidates);
+      .sort((a, b) => String(b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
 
-    for (const candidate of candidates) {
-      if (typeof this.taskService.listTaskRuns !== 'function') {
+    const candidates: TaskContinuationCandidate[] = [];
+    for (const task of accessibleTasks) {
+      const candidate = taskToContinuationCandidate(task, [
+        'matched every explicit task and chat session identifier',
+      ]);
+      const recoverableSessionIds: string[] = [];
+      if (typeof this.taskService.listTaskRuns === 'function') {
+        const runs = await this.taskService.listTaskRuns(candidate.taskId);
+        recoverableSessionIds.push(
+          ...runs
+            .map(run => getRecoverableTaskRunSessionId(run))
+            .filter((value): value is string => Boolean(value))
+        );
+      }
+      const sessionMatches =
+        !sessionId ||
+        candidate.chatSessionId === sessionId ||
+        recoverableSessionIds.includes(sessionId);
+      if (!sessionMatches) {
         continue;
       }
-      const runs = await this.taskService.listTaskRuns(candidate.taskId);
-      const recoverableSessionId = runs
-        .map(run => getRecoverableTaskRunSessionId(run))
-        .find((sessionId): sessionId is string => Boolean(sessionId));
-      if (recoverableSessionId) {
-        candidate.chatSessionId = recoverableSessionId;
-      }
+      const selectedSessionId = sessionId ?? recoverableSessionIds[0];
+      if (selectedSessionId) candidate.chatSessionId = selectedSessionId;
+      candidates.push(candidate);
+      if (candidates.length >= maxCandidates) break;
     }
 
     return candidates;
@@ -1563,12 +1563,14 @@ export class TaskTool extends BaseTool {
     const followUpMessage =
       parseOptionalNonEmptyString((args as Record<string, unknown>).message) ?? objective;
     const categories = readStringList((args as Record<string, unknown>).categories) ?? [];
-    const currentTaskId = parseOptionalNonEmptyString(
-      (args as Record<string, unknown>).currentTaskId
+    const taskId = parseOptionalNonEmptyString((args as Record<string, unknown>).task_id);
+    const sessionId = parseOptionalNonEmptyString((args as Record<string, unknown>).session_id);
+    const explicitIdentifiers = Array.from(
+      new Set([taskId, sessionId].filter((value): value is string => Boolean(value)))
     );
-    const sendFollowUp = (args as Record<string, unknown>).sendFollowUp !== false;
+    const sendFollowUp = (args as Record<string, unknown>).send_follow_up !== false;
     const focus = (args as Record<string, unknown>).focus === true;
-    const rawMaxCandidates = (args as Record<string, unknown>).maxCandidates;
+    const rawMaxCandidates = (args as Record<string, unknown>).max_candidates;
     const maxCandidates =
       typeof rawMaxCandidates === 'number' && Number.isInteger(rawMaxCandidates)
         ? Math.max(1, Math.min(10, rawMaxCandidates))
@@ -1578,7 +1580,8 @@ export class TaskTool extends BaseTool {
       args,
       objective,
       categories,
-      currentTaskId,
+      taskId,
+      sessionId,
       maxCandidates
     );
     const relatedCompletedTasks = await this.findRelatedCompletedTasks(
@@ -1596,25 +1599,32 @@ export class TaskTool extends BaseTool {
     let followUpResult: CallToolResult | null = null;
 
     if (top) {
-      const exactCurrentTaskMatch =
-        currentTaskId &&
-        [top.taskId, top.ticketId, top.chatSessionId].filter(Boolean).includes(currentTaskId);
-      if (exactCurrentTaskMatch) {
+      const candidateIdentifiers = new Set(
+        [top.taskId, top.ticketId, top.chatSessionId].filter((value): value is string =>
+          Boolean(value)
+        )
+      );
+      const exactIdentifierMatch =
+        explicitIdentifiers.length > 0 &&
+        explicitIdentifiers.every(identifier => candidateIdentifiers.has(identifier));
+      if (exactIdentifierMatch) {
         decision = 'continued';
-        rationale = `Continue ${top.ticketId || top.taskId}; it matches the explicit task, ticket, or chat session id.`;
+        rationale = `Continue ${top.ticketId || top.taskId}; every explicit task and chat session identifier matches.`;
       }
+    } else if (explicitIdentifiers.length > 0) {
+      decision = 'needs_review';
+      rationale =
+        'No accessible unfinished task matches every explicit task and chat session identifier; refusing to create a replacement task.';
     }
 
     const continuedTask =
       decision === 'continued' && top && sendFollowUp
         ? await this.resolveAccessibleTask(top.taskId, args)
         : null;
-    if (
-      continuedTask &&
-      top?.chatSessionId &&
-      getTaskChatSessionIdForOutput(continuedTask) !== top.chatSessionId
-    ) {
+    if (continuedTask && top?.chatSessionId) {
       await this.taskService.updateTask(continuedTask.id, {
+        status: 'active',
+        nextRunAt: null,
         chatSessionId: top.chatSessionId,
       } as UpdateTaskRequest);
     }

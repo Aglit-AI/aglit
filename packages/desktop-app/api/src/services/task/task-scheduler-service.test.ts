@@ -4277,6 +4277,7 @@ describe('TaskSchedulerService chat task session routing', () => {
       task.id,
       expect.objectContaining({
         nextRunAt: null,
+        status: 'paused',
       })
     );
     const cooldown = JSON.parse(
@@ -4323,6 +4324,38 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(
       fs.existsSync(path.join(tempUserData, 'runtime', 'task-provider-limit-cooldown.json'))
     ).toBe(false);
+  });
+
+  it('bounds repeated orphan recovery and holds the task after the retry limit', async () => {
+    const service = createService();
+    const currentFailure = {
+      id: 'orphan-run-3',
+      taskId: 'task-orphan-loop',
+      status: 'failed',
+      startedAt: new Date(Date.now() - 60_000).toISOString(),
+      finishedAt: new Date().toISOString(),
+      errorDetails: 'Task run was marked running but no active provider invocation was found.',
+    } as any;
+    service.taskService.listTaskRuns.mockResolvedValue([
+      currentFailure,
+      {
+        ...currentFailure,
+        id: 'orphan-run-2',
+        finishedAt: new Date(Date.now() - 60_000).toISOString(),
+      },
+      {
+        ...currentFailure,
+        id: 'orphan-run-1',
+        finishedAt: new Date(Date.now() - 120_000).toISOString(),
+      },
+    ]);
+
+    const decision = await (service as any).shouldHoldAutomaticTaskRetry(
+      { id: currentFailure.taskId, trigger: [] },
+      currentFailure
+    );
+
+    expect(decision).toEqual({ hold: true, reason: 'retry_limit' });
   });
 
   it('keeps explicit queued chat launch tasks running until assistant execution is observed', async () => {
