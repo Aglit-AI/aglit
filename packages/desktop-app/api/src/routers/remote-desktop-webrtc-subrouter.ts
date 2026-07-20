@@ -24,6 +24,7 @@ import { RemoteDesktopHostService } from '../services/core/desktop/remote-deskto
 import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
+import { isAuthorizedRemoteDesktopInputTarget } from './remote-desktop-webrtc-input-target';
 
 export interface RemoteDesktopWebRtcSubrouterOptions {
   securityMiddleware: RequestHandler | RequestHandler[];
@@ -871,12 +872,18 @@ export function addRemoteDesktopWebRtcRoutes(
         const webrtcSession = getRemoteDesktopWebRtcService().getSession(
           inputTarget.webrtcSessionId
         );
-        if (
-          inputTarget.chatSessionId !== chatSessionId ||
-          !webrtcSession ||
-          webrtcSession.chatSessionId !== chatSessionId ||
-          webrtcSession.streamId !== inputTarget.streamId
-        ) {
+        const activeStream = webrtcSession
+          ? null
+          : (getStreamStateRepository().loadState(requestAgentId, chatSessionId)?.[
+              inputTarget.streamId
+            ] ?? null);
+        if (!isAuthorizedRemoteDesktopInputTarget({
+          activeStream,
+          chatSessionId,
+          directSession: webrtcSession,
+          requestAgentId,
+          target: inputTarget,
+        })) {
           return res.status(409).json({
             success: false,
             error: 'WebRTC input target does not match the requested chat and stream session',
