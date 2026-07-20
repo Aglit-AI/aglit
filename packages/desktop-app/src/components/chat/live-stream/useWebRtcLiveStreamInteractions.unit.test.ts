@@ -392,6 +392,107 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     }
   });
 
+  it('keeps printable keys exclusively owned by the clicked remote stream', () => {
+    jest.useFakeTimers();
+    try {
+      const payloads: SentInputPayload[] = [];
+      const composerKeyDown = jest.fn();
+      const pageKeyDown = jest.fn();
+      const marker = 'AGLIT-REMOTE-OWNER';
+      render(
+        createElement(
+          'div',
+          { onKeyDown: pageKeyDown },
+          createElement(InteractionHarness, { payloads }),
+          createElement('textarea', {
+            'data-testid': 'outer-composer',
+            onKeyDown: composerKeyDown,
+          })
+        )
+      );
+      const stream = screen.getByTestId('stream');
+      fireEvent.pointerDown(stream, {
+        pointerId: 1,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 1,
+        clientX: 50,
+        clientY: 50,
+      });
+      fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 50, clientY: 50 });
+      fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 50, clientY: 50 });
+
+      const composer = screen.getByTestId('outer-composer');
+      composer.focus();
+      for (const key of marker) {
+        fireEvent.keyDown(composer, { key, bubbles: true, cancelable: true });
+      }
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+
+      expect(composerKeyDown).not.toHaveBeenCalled();
+      expect(pageKeyDown).not.toHaveBeenCalled();
+      expect(payloads.filter(payload => payload.type === 'type')).toEqual([
+        expect.objectContaining({
+          type: 'type',
+          text: marker,
+          target: expect.objectContaining({
+            chatSessionId: 'session-1',
+            streamId: 'stream-1',
+            webrtcSessionId: 'webrtc-1',
+            displayId: 1,
+          }),
+        }),
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('releases remote keyboard ownership on a deliberate outside pointer action', () => {
+    jest.useFakeTimers();
+    try {
+      const payloads: SentInputPayload[] = [];
+      const composerKeyDown = jest.fn();
+      render(
+        createElement(
+          'div',
+          null,
+          createElement(InteractionHarness, { payloads }),
+          createElement('textarea', {
+            'data-testid': 'outer-composer',
+            onKeyDown: composerKeyDown,
+          })
+        )
+      );
+      const stream = screen.getByTestId('stream');
+      fireEvent.pointerDown(stream, {
+        pointerId: 1,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 1,
+        clientX: 50,
+        clientY: 50,
+      });
+      fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 50, clientY: 50 });
+      fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 50, clientY: 50 });
+
+      const composer = screen.getByTestId('outer-composer');
+      fireEvent.pointerDown(composer, { pointerId: 2, pointerType: 'mouse', button: 0 });
+      composer.focus();
+      fireEvent.keyDown(composer, { key: 'x', bubbles: true, cancelable: true });
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+
+      expect(composerKeyDown).toHaveBeenCalledTimes(1);
+      expect(payloads.filter(payload => payload.type === 'type')).toHaveLength(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('sends exactly one remote click for a stationary mouse click', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));
