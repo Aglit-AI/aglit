@@ -497,6 +497,14 @@ const taskToContinuationCandidate = (task: Task, reasons: string[]): TaskContinu
     : {}),
 });
 
+const getRecoverableTaskRunSessionId = (run: unknown): string | undefined => {
+  const runRecord = readRecord(run);
+  if (!runRecord || parseOptionalNonEmptyString(runRecord.status) === 'cancelled') {
+    return undefined;
+  }
+  return parseOptionalNonEmptyString(runRecord.chatSessionId);
+};
+
 const findExplicitTaskIdentifierMatch = (
   task: Task,
   currentTaskId?: string
@@ -755,7 +763,7 @@ export class TaskTool extends BaseTool {
       includeLatestRuns: false,
     });
 
-    return tasks
+    const candidates = tasks
       .filter(task =>
         isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
           strict: strictWorkspaceScope,
@@ -765,6 +773,21 @@ export class TaskTool extends BaseTool {
       .filter((candidate): candidate is TaskContinuationCandidate => Boolean(candidate))
       .sort((a, b) => String(b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
       .slice(0, maxCandidates);
+
+    for (const candidate of candidates) {
+      if (typeof this.taskService.listTaskRuns !== 'function') {
+        continue;
+      }
+      const runs = await this.taskService.listTaskRuns(candidate.taskId);
+      const recoverableSessionId = runs
+        .map(run => getRecoverableTaskRunSessionId(run))
+        .find((sessionId): sessionId is string => Boolean(sessionId));
+      if (recoverableSessionId) {
+        candidate.chatSessionId = recoverableSessionId;
+      }
+    }
+
+    return candidates;
   }
 
   private async findRelatedCompletedTasks(
@@ -1586,6 +1609,15 @@ export class TaskTool extends BaseTool {
       decision === 'continued' && top && sendFollowUp
         ? await this.resolveAccessibleTask(top.taskId, args)
         : null;
+    if (
+      continuedTask &&
+      top?.chatSessionId &&
+      getTaskChatSessionIdForOutput(continuedTask) !== top.chatSessionId
+    ) {
+      await this.taskService.updateTask(continuedTask.id, {
+        chatSessionId: top.chatSessionId,
+      } as UpdateTaskRequest);
+    }
     const continuationProviderSettings = continuedTask
       ? getTaskContinuationProviderSettings(continuedTask)
       : {};

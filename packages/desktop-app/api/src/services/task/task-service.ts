@@ -3338,7 +3338,9 @@ export class TaskService {
         fs.existsSync(resolveSessionPath(this.storageManager, { sessionId }))
       ) ?? candidateChatSessionIds[0];
     const canonicalTaskChatSessionId =
-      toTrimmedString((task as Record<string, unknown>).chatSessionId) ?? resolvedChatSessionId;
+      toTrimmedString((task as Record<string, unknown>).chatSessionId) ??
+      toTrimmedString((task as Record<string, unknown>).latestRunChatSessionId) ??
+      resolvedChatSessionId;
 
     const run = compactTaskRunForPersistence({
       id: runId,

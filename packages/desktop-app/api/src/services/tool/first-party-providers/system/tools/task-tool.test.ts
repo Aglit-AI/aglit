@@ -1029,6 +1029,79 @@ describe('TaskTool', () => {
     );
   });
 
+  it('continues the latest non-cancelled historical session and repairs the task binding', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+    const sendFollowUp = jest.fn().mockResolvedValue({
+      isError: false,
+      _meta: { sessionId: 'original-task-session' },
+    });
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      if (token?.name === 'ToolsProviderService') return { executeTool: sendFollowUp };
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      return {};
+    });
+    const task = {
+      id: 'task-interrupted',
+      ticketId: 'DEF-8',
+      chatSessionId: 'cancelled-fresh-session',
+      workspaceId: 'default-workspace',
+      name: 'Finish interrupted validation',
+      status: 'active',
+      trigger: [],
+      sequence: {
+        tool: { id: 'node', type: 'call-tool', config: { agentId: 'root-agent' } },
+      },
+      createdAt: '2026-07-01T10:00:00.000Z',
+      updatedAt: '2026-07-02T10:00:00.000Z',
+    } as any;
+    const taskService = {
+      listTasks: jest.fn().mockResolvedValue([task]),
+      listTaskRuns: jest.fn().mockResolvedValue([
+        {
+          id: 'fresh-run',
+          status: 'cancelled',
+          chatSessionId: 'cancelled-fresh-session',
+        },
+        {
+          id: 'original-run',
+          status: 'failed',
+          chatSessionId: 'original-task-session',
+        },
+      ]),
+      getTaskForExecution: jest.fn().mockResolvedValue(task),
+      updateTask: jest
+        .fn()
+        .mockResolvedValue({ ...task, chatSessionId: 'original-task-session' }),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+
+    const result = await tool.execute(
+      {
+        action: 'continue',
+        objective: 'finish it',
+        currentTaskId: 'DEF-8',
+        sendFollowUp: true,
+        focus: false,
+      },
+      { agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any)?.result?.selectedChatSessionId).toBe('original-task-session');
+    expect(taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      chatSessionId: 'original-task-session',
+    });
+    expect(sendFollowUp).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({ session_id: 'original-task-session' }),
+      expect.any(Object)
+    );
+  });
+
   it('returns create_new when no unfinished task matches', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: undefined,

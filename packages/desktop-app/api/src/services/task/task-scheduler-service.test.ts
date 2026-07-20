@@ -2371,6 +2371,75 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
+  it('converts create_session_id to an explicit resume when that session already exists', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-existing-create-session-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const existingSessionId = 'existing-create-session';
+    writeTimelineFixture(
+      path.join(tempUserData, 'agents', 'lucas', 'sessions', existingSessionId),
+      [
+        {
+          sequence: 1,
+          role: 'user',
+          content: 'Continue existing work.',
+          timestamp: new Date().toISOString(),
+        },
+      ]
+    );
+    const service = createService();
+    service.toolsProviderService.executeTool.mockResolvedValue({
+      isError: false,
+      _meta: { sessionId: existingSessionId, agentId: 'lucas' },
+    });
+    const task = {
+      id: 'task-existing-create-session',
+      name: 'Existing Create Session Task',
+      trigger: [],
+    } as any;
+    const node = {
+      id: 'node-existing-create-session',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        agentId: 'lucas',
+        arguments: {
+          action: 'send_message',
+          message: 'Continue existing work.',
+          create_session_id: '{{workflow.sessionId}}',
+          await_final_message: false,
+        },
+      },
+    } as any;
+    task.sequence = { tool: node };
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-existing-create-session',
+      sessionId: existingSessionId,
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        session_id: existingSessionId,
+        resume_inactive_session: true,
+      }),
+      expect.any(Object)
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[1]).not.toHaveProperty(
+      'create_session_id'
+    );
+  });
+
   it('resumes the inherited existing session instead of creating a synthetic task chat', async () => {
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-existing-session-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
@@ -5596,6 +5665,52 @@ describe('TaskSchedulerService chat task session routing', () => {
         chatSessionId: run.runId,
       })
     );
+  });
+
+  it('resumes an existing persisted chat when a manual task uses create_session_id', async () => {
+    const service = createService();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-manual-existing-chat-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const existingSessionId = 'existing-manual-task-session';
+    writeTimelineFixture(
+      path.join(tempUserData, 'agents', 'root-agent', 'sessions', existingSessionId),
+      [
+        {
+          sequence: 1,
+          role: 'user',
+          content: 'Continue the task.',
+          timestamp: new Date().toISOString(),
+        },
+      ]
+    );
+    const task = {
+      id: 'task-manual-existing-chat',
+      name: 'Existing Manual Chat Task',
+      chatSessionId: existingSessionId,
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-manual-existing-chat',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'root-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Continue the task.',
+              create_session_id: '{{workflow.sessionId}}',
+            },
+          },
+        },
+      },
+    } as any;
+    service.taskService.getTaskForExecution.mockResolvedValue(task);
+    service.taskService.listTaskRuns.mockResolvedValue([]);
+    jest.spyOn(service as any, 'executeTask').mockResolvedValue(undefined);
+
+    const run = await service.runTaskNow(task.id, { triggerSource: 'manual' });
+
+    expect(run.sessionId).toBe(existingSessionId);
   });
 
   it('returns the configured task agent when starting a run', async () => {

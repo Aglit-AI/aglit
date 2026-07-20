@@ -3310,11 +3310,20 @@ export class TaskSchedulerService {
         `Automatic task execution is disabled by AGLIT_DISABLE_TASK_RESUMPTION for task ${task.id}`
       );
     }
-    const shouldUseFreshRunSession =
-      (triggerSource === 'manual' || triggerSource === 'scenario') &&
-      this.isCreateChatTaskWithExplicitSession(task);
     const persistedTask =
       (await this.taskService.getTaskForExecution(task.id).catch(() => null)) ?? task;
+    const configuredAgentId = getConfiguredTaskAgentId(task);
+    const existingTaskSessionId =
+      this.getExistingTaskSessionId(persistedTask) ?? this.getExistingTaskSessionId(task);
+    const existingTaskSessionPresent = Boolean(
+      existingTaskSessionId &&
+        configuredAgentId &&
+        readPersistedChatDispatchEvidence(configuredAgentId, existingTaskSessionId).sessionPresent
+    );
+    const shouldUseFreshRunSession =
+      (triggerSource === 'manual' || triggerSource === 'scenario') &&
+      this.isCreateChatTaskWithExplicitSession(task) &&
+      !existingTaskSessionPresent;
     const latestRun = shouldUseFreshRunSession ? null : await this.getLatestTaskRun(task.id);
     const persistedTaskNextRunAt =
       typeof persistedTask.nextRunAt === 'string' ? Date.parse(persistedTask.nextRunAt) : NaN;
@@ -3334,7 +3343,6 @@ export class TaskSchedulerService {
       (shouldUseFreshRunSession || shouldPreferLatestRunSession
         ? null
         : this.getTaskRunResumeSessionId(latestRun));
-    const configuredAgentId = getConfiguredTaskAgentId(task);
     const isChatTask = task.sequence?.tool?.config?.toolId === TOOL_IDS.chat;
     const reusableChatSessionExists =
       !reusableTaskSessionId ||
@@ -4795,7 +4803,21 @@ export class TaskSchedulerService {
     const configuredExistingSessionId =
       coerceOptionalString(resolvedTaskArgs.sessionId) ??
       coerceOptionalString(resolvedTaskArgs.session_id);
-    if (isChatSendMessage && configuredCreateSessionId && !configuredExistingSessionId) {
+    const configuredCreateSessionExists = Boolean(
+      isChatSendMessage &&
+        configuredCreateSessionId &&
+        configuredCreateSessionId === context.sessionId &&
+        configuredTaskAgentId &&
+        readPersistedChatDispatchEvidence(configuredTaskAgentId, configuredCreateSessionId)
+          .sessionPresent
+    );
+    if (configuredCreateSessionExists && configuredCreateSessionId) {
+      delete toolArgs.createSessionId;
+      delete toolArgs.create_session_id;
+      delete toolArgs.sessionId;
+      toolArgs.session_id = configuredCreateSessionId;
+      toolArgs.resume_inactive_session = true;
+    } else if (isChatSendMessage && configuredCreateSessionId && !configuredExistingSessionId) {
       delete toolArgs.sessionId;
       delete toolArgs.session_id;
     }
