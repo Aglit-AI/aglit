@@ -35,6 +35,7 @@ import { runWithSessionId } from '../utils/logging-context';
 import { shouldDisableMcpDescriptorApprovalForTool } from '../utils/mcp-descriptor-approval';
 import { PathManager } from '../utils/path-manager';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
+import { McpRuntimeGenerationTracker } from './mcp-runtime-generation';
 import {
   applyAlwaysAllowedActionsForTool,
   filterInputSchemaByAllowedActions,
@@ -69,7 +70,8 @@ const STABLE_SUPERVISOR_PORT = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '491
 // runtime promotion cannot make a long-lived stdio bridge follow stale discovery or session state.
 let SERVER_PORT = STABLE_SUPERVISOR_PORT;
 const portDiscoveryCompleted = false;
-let portRefreshPromise: Promise<void> | null = null;
+let portRefreshPromise: Promise<boolean> | null = null;
+const runtimeGenerationTracker = new McpRuntimeGenerationTracker();
 
 const asMcpRequestSchema = (schema: unknown): AnyObjectSchema => {
   return schema as AnyObjectSchema;
@@ -221,17 +223,35 @@ const logVerbatimToolSchemas = (
 /**
  * Check whether a local Aglit API server is healthy on the given port.
  */
-async function probeServerPort(port: string, timeoutMs = 1000): Promise<boolean> {
+async function probeServerPort(
+  port: string,
+  timeoutMs = 1000
+): Promise<{ healthy: boolean; activeGenerationId: string | null }> {
   const testUrl = `http://${SERVER_HOST}:${port}/health`;
-  return new Promise<boolean>(resolve => {
+  return new Promise(resolve => {
     const req = http.request(testUrl, { method: 'GET', timeout: timeoutMs }, res => {
-      res.resume();
-      resolve(res.statusCode === 200);
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => {
+        if (body.length < 64_000) body += chunk;
+      });
+      res.on('end', () => {
+        let activeGenerationId: string | null = null;
+        try {
+          const parsed = JSON.parse(body) as { activeGenerationId?: unknown };
+          if (typeof parsed.activeGenerationId === 'string' && parsed.activeGenerationId.trim()) {
+            activeGenerationId = parsed.activeGenerationId.trim();
+          }
+        } catch {
+          // A healthy non-supervisor endpoint may not return generation metadata.
+        }
+        resolve({ healthy: res.statusCode === 200, activeGenerationId });
+      });
     });
-    req.on('error', () => resolve(false));
+    req.on('error', () => resolve({ healthy: false, activeGenerationId: null }));
     req.on('timeout', () => {
       req.destroy();
-      resolve(false);
+      resolve({ healthy: false, activeGenerationId: null });
     });
     req.end();
   });
@@ -242,9 +262,10 @@ async function probeServerPort(port: string, timeoutMs = 1000): Promise<boolean>
  * deploy.json: the supervisor owns the atomic current-target switch and keeps this endpoint stable
  * across generation transitions.
  */
-async function discoverServerPort(): Promise<string> {
+async function discoverServerPort(): Promise<{ port: string; generationChanged: boolean }> {
   process.stderr.write(`🔍 [MCP Stdio] Checking stable supervisor port...\n`);
-  if (await probeServerPort(STABLE_SUPERVISOR_PORT)) {
+  const probe = await probeServerPort(STABLE_SUPERVISOR_PORT);
+  if (probe.healthy) {
     process.stderr.write(
       `✅ [MCP Stdio] Stable supervisor is healthy on port ${STABLE_SUPERVISOR_PORT}\n`
     );
@@ -256,23 +277,31 @@ async function discoverServerPort(): Promise<string> {
   SERVER_PORT = STABLE_SUPERVISOR_PORT;
   process.env.SERVER_PORT = STABLE_SUPERVISOR_PORT;
   process.env.AGLIT_SDK_HTTP_BASE_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
-  return SERVER_PORT;
+  const generation = runtimeGenerationTracker.observe(probe.activeGenerationId);
+  if (generation.changed) {
+    notifyRuntimeGenerationChanged(
+      generation.previousGenerationId!,
+      generation.activeGenerationId!
+    );
+  }
+  return { port: SERVER_PORT, generationChanged: generation.changed };
 }
 
-async function refreshActiveServerPort(): Promise<void> {
+async function refreshActiveServerPort(): Promise<boolean> {
   if (portRefreshPromise) {
     return portRefreshPromise;
   }
 
   portRefreshPromise = (async () => {
-    const stablePort = await discoverServerPort();
-    SERVER_PORT = stablePort;
-    process.env.SERVER_PORT = stablePort;
-    process.env.AGLIT_SDK_HTTP_BASE_URL = `http://${SERVER_HOST}:${stablePort}`;
+    const discovery = await discoverServerPort();
+    SERVER_PORT = discovery.port;
+    process.env.SERVER_PORT = discovery.port;
+    process.env.AGLIT_SDK_HTTP_BASE_URL = `http://${SERVER_HOST}:${discovery.port}`;
     updateApiBaseAfterDiscovery();
     process.stderr.write(
       `🔄 [MCP Stdio] Confirmed stable SDK supervisor target on port ${SERVER_PORT}\n`
     );
+    return discovery.generationChanged;
   })().finally(() => {
     portRefreshPromise = null;
   });
@@ -707,6 +736,25 @@ let prefetchedTools: any[] | null = null;
 let prefetchedToolsPromise: Promise<any[]> | null = null;
 const TOOL_METADATA_FETCH_TIMEOUT_MS = 8_000;
 
+const notifyRuntimeGenerationChanged = (previousId: string, nextId: string): void => {
+  prefetchedTools = null;
+  prefetchedToolsPromise = null;
+  runtimeHandoffEpoch += 1;
+  for (const notifyHandoff of runtimeHandoffListeners) notifyHandoff();
+  process.stderr.write(
+    `🔄 [MCP Stdio] Runtime generation changed ${previousId} -> ${nextId}; invalidated tool schemas\n`
+  );
+  if (server) {
+    void server.sendToolListChanged().catch(error => {
+      process.stderr.write(
+        `⚠️ [MCP Stdio] Failed to notify client that tool schemas changed: ${
+          error instanceof Error ? error.message : String(error)
+        }\n`
+      );
+    });
+  }
+};
+
 const toolMetadataMatchesStableId = (toolMetadata: any, stableId: string): boolean => {
   if (!toolMetadata || typeof toolMetadata !== 'object') {
     return false;
@@ -953,6 +1001,7 @@ function setupMCPHandlers(server: Server) {
   server.setRequestHandler(asMcpRequestSchema(ListToolsRequestSchema), async () => {
     const startTime = Date.now();
     try {
+      await refreshActiveServerPort();
       process.stderr.write(
         `🔍 [MCP Stdio] Fetching tools for agent: ${agentId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`
       );
@@ -1331,7 +1380,12 @@ function setupMCPHandlers(server: Server) {
             },
           },
         };
-        await refreshActiveServerPort();
+        const generationChanged = await refreshActiveServerPort();
+        if (generationChanged) {
+          throw new Error(
+            'The managed runtime changed before this call. Tool schemas were refreshed; retry the action using the updated schema.'
+          );
+        }
         const response = isReadOnlyTaskToolAction(toolId, args)
           ? (
               await executeReadOnlyToolAcrossRuntimeHandoff(
@@ -1525,7 +1579,7 @@ async function main() {
       },
       {
         capabilities: {
-          tools: {},
+          tools: { listChanged: true },
           resources: {},
         },
       }
