@@ -9,13 +9,13 @@ $defs:
         type: string
         const: list
         description: Action to perform.
-      agentId:
+      agent_id:
         type: string
         description: Agent id filter.
       limit:
         type: number
         description: Max results.
-      includeHidden:
+      include_hidden:
         type: boolean
         description: Include hidden/ephemeral sessions.
   P1ChatListOutput:

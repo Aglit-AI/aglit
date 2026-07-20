@@ -2199,6 +2199,25 @@ describe('ChatTool', () => {
       });
     });
 
+    it('should route generated chat history parameters unchanged', async () => {
+      const result: CallToolResult = await chatTool.execute({
+        action: 'get',
+        session_id: 'snake-session',
+        agent_id: 'snake-agent',
+        include_messages: false,
+      } as any);
+
+      expect(result.isError).toBe(false);
+      expect(mockChatHistoryTool.execute).toHaveBeenCalledWith(
+        expect.objectContaining({
+          session_id: 'snake-session',
+          agent_id: 'snake-agent',
+          include_messages: false,
+        }),
+        undefined
+      );
+    });
+
     it('should route canonical snake_case set_agent_mode parameters', async () => {
       const setAgentModeSpy = jest.spyOn(chatTool as any, 'setAgentMode').mockResolvedValue({
         content: [{ type: 'text', text: 'Autopilot enabled.' }],

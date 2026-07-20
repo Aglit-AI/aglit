@@ -4,21 +4,21 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - sessionId
-      - agentId
-      - providerSettings
+      - session_id
+      - agent_id
+      - provider_settings
     properties:
       action:
         type: string
         const: set_provider_settings
         description: Action to perform.
-      sessionId:
+      session_id:
         type: string
         description: Session id.
-      agentId:
+      agent_id:
         type: string
         description: Agent id.
-      providerSettings:
+      provider_settings:
         $ref: "#/$defs/ProviderSettings"
         description: Provider settings.
   P1ChatSetProviderSettingsOutput:

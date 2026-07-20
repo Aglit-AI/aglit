@@ -718,7 +718,7 @@ function formatSimilarSessionsForSystemPrompt(sessions?: SimilarSession[] | null
     lines.push(`- "${session.title}" (${ago}) [session:${session.sessionId}]: ${cleanSnippet}`);
   }
   lines.push(
-    'Use session IDs with p1_system chat_history to retrieve full conversation details if needed.'
+    'Use p1_chat with its generated action schema to retrieve conversation details when needed.'
   );
 
   return lines.join('\n');

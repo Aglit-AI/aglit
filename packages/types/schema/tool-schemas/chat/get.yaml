@@ -4,38 +4,38 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - sessionId
-      - agentId
+      - session_id
+      - agent_id
     properties:
       action:
         type: string
         const: get
         description: Action to perform.
-      sessionId:
+      session_id:
         type: string
         description: Session ID.
-      agentId:
+      agent_id:
         type: string
         description: Agent ID.
-      includeMessages:
+      include_messages:
         type: boolean
         description: Include full message history (default true).
-      includeToolExecutions:
+      include_tool_executions:
         type: boolean
         description: Include tool execution records (default true).
-      includeFullToolData:
+      include_full_tool_data:
         type: boolean
         description: Hydrate full tool-use JSON payloads for each tool execution (default true).
-      messageLimit:
+      message_limit:
         type: number
         description: Number of newest messages to include.
-      messageOffset:
+      message_offset:
         type: number
         description: Newest-offset for message pagination (0 = latest).
-      toolExecutionLimit:
+      tool_execution_limit:
         type: number
         description: Number of newest tool executions to include.
-      toolExecutionOffset:
+      tool_execution_offset:
         type: number
         description: Newest-offset for tool pagination (0 = latest).
   P1ChatGetOutput:

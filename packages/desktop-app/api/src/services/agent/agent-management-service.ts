@@ -7633,10 +7633,6 @@ export class AgentManagementService {
       return undefined;
     }
     const rawAction = typeof args.action === 'string' ? args.action.trim() : undefined;
-    if (rawAction === 'chat_history' && typeof args.chat_action === 'string') {
-      const normalized = args.chat_action.trim();
-      return normalized.length > 0 ? normalized : undefined;
-    }
     if (rawAction === 'desktop_session' && typeof args.desktop_action === 'string') {
       const normalized = args.desktop_action.trim();
       return normalized.length > 0 ? normalized : undefined;

@@ -29,7 +29,6 @@ p1_system:
       - $ref: ./wait_for_message.yaml#/$defs/P1SystemWaitForMessageInput
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
       - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
-      - $ref: ./chat_history.yaml#/$defs/P1SystemChatHistoryInput
       - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
       - $ref: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
@@ -75,7 +74,6 @@ p1_system:
         wait_for_message: ./wait_for_message.yaml#/$defs/P1SystemWaitForMessageInput
         request_clarification: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
         respond_to_user: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
-        chat_history: ./chat_history.yaml#/$defs/P1SystemChatHistoryInput
         create_api_key: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
         preview_agent: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
         get_chat_config: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
@@ -120,7 +118,6 @@ p1_system:
       - $ref: ./wait_for_message.yaml#/$defs/P1SystemWaitForMessageOutput
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationOutput
       - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserOutput
-      - $ref: ./chat_history.yaml#/$defs/P1SystemChatHistoryOutput
       - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyOutput
       - $ref: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentOutput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigOutput

@@ -365,7 +365,7 @@ export class ChatTool extends ChatInvocationTool {
       case 'delete_all':
       case 'refresh':
       case 'errors':
-        return this.chatHistoryTool.execute(normalizedArgs as Record<string, any>, context);
+        return this.chatHistoryTool.execute(normalizedArgs, context);
 
       default:
         return this.createErrorResult(
@@ -2550,10 +2550,10 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private resolveSendMessageAgentId(
-    args: { agent_id?: unknown; agentId?: unknown },
+    args: { agent_id?: unknown },
     context?: ToolExecutionContext
   ): string | null {
-    return this.resolveAgentId(args.agent_id ?? args.agentId, context);
+    return this.resolveAgentId(args.agent_id, context);
   }
 
   private resolveReusableContextSessionId(
@@ -3728,17 +3728,17 @@ export class ChatTool extends ChatInvocationTool {
     args: SetVoiceModeInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = args.agentId || this.resolveAgentId(undefined, context);
+    const agentId = args.agent_id || this.resolveAgentId(undefined, context);
     if (!agentId) {
       return this.createErrorResult('Agent ID is required.');
     }
 
-    const sessionId = this.resolveSessionId(args.sessionId, context);
+    const sessionId = this.resolveSessionId(args.session_id, context);
     if (!sessionId) {
       return this.createErrorResult('Session ID is required to set voice mode.');
     }
 
-    const voiceMode = args.voiceMode === true;
+    const voiceMode = args.voice_mode === true;
 
     const resolvedSession = this.resolveExistingSession(agentId, sessionId);
     if (!resolvedSession) {
@@ -3773,12 +3773,12 @@ export class ChatTool extends ChatInvocationTool {
     args: SetProviderSettingsInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = args.agentId || this.resolveAgentId(undefined, context);
+    const agentId = args.agent_id || this.resolveAgentId(undefined, context);
     if (!agentId) {
       return this.createErrorResult('Agent ID is required.');
     }
 
-    const sessionId = this.resolveSessionId(args.sessionId, context);
+    const sessionId = this.resolveSessionId(args.session_id, context);
     if (!sessionId) {
       return this.createErrorResult('Session ID is required to set provider settings.');
     }
@@ -3789,9 +3789,9 @@ export class ChatTool extends ChatInvocationTool {
       );
     }
 
-    const updates = args.providerSettings ?? null;
+    const updates = args.provider_settings ?? null;
     if (!updates || typeof updates !== 'object') {
-      return this.createErrorResult('providerSettings is required.');
+      return this.createErrorResult('provider_settings is required.');
     }
 
     const normalizedChatProvider =

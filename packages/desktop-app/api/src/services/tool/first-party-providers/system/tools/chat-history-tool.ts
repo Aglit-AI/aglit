@@ -1,6 +1,7 @@
 import {
   CallToolResult,
   ConversationSummary,
+  P1ChatInput,
   SessionConversation,
   SessionPausedAction,
 } from '@aglit-ai/types';
@@ -26,6 +27,14 @@ type ChatHistoryAction =
   | 'delete_all'
   | 'refresh'
   | 'errors';
+type ChatHistoryInput = Extract<P1ChatInput, { action: ChatHistoryAction }>;
+type ChatListInput = Extract<P1ChatInput, { action: 'list' }>;
+type ChatGetInput = Extract<P1ChatInput, { action: 'get' }>;
+type ChatSearchInput = Extract<P1ChatInput, { action: 'search' }>;
+type ChatRenameInput = Extract<P1ChatInput, { action: 'rename' }>;
+type ChatDeleteInput = Extract<P1ChatInput, { action: 'delete' }>;
+type ChatRefreshInput = Extract<P1ChatInput, { action: 'refresh' }>;
+type ChatErrorsInput = Extract<P1ChatInput, { action: 'errors' }>;
 
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -751,16 +760,8 @@ export class ChatHistoryTool extends BaseTool {
     return ['System', 'Chat'];
   }
 
-  async execute(
-    args: Record<string, any>,
-    _context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    const action = args?.action as ChatHistoryAction | undefined;
-    if (!action) {
-      return this.createErrorResult(
-        'action is required. Valid actions: list, get, search, rename, delete, delete_all, refresh, errors.'
-      );
-    }
+  async execute(args: ChatHistoryInput, _context?: ToolExecutionContext): Promise<CallToolResult> {
+    const action = args.action;
 
     // Exhaustive switch ensures all actions are handled
     switch (action) {
@@ -786,15 +787,15 @@ export class ChatHistoryTool extends BaseTool {
     }
   }
 
-  private async listSessions(args: Record<string, any>): Promise<CallToolResult> {
+  private async listSessions(args: ChatListInput): Promise<CallToolResult> {
     const requestedLimit =
       typeof args.limit === 'number' && Number.isFinite(args.limit)
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 250)
         : 10; // Reduced default limit for faster response
     const initialScanLimit = Math.min(Math.max(requestedLimit * 6, 40), 200);
     const maxScanLimit = Math.min(Math.max(requestedLimit * 200, 800), 2000);
-    const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
-    const includeHidden = args.includeHidden === true;
+    const agentId = args.agent_id;
+    const includeHidden = args.include_hidden === true;
 
     const hasRealUserMessage = (conversation: SessionConversation): boolean => {
       const sessionContext =
@@ -1024,14 +1025,15 @@ export class ChatHistoryTool extends BaseTool {
     );
   }
 
-  private async getSession(args: Record<string, any>): Promise<CallToolResult> {
-    const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
-    const agentId = typeof args.agentId === 'string' ? args.agentId : '';
-    const includeMessages = typeof args.includeMessages === 'boolean' ? args.includeMessages : true;
+  private async getSession(args: ChatGetInput): Promise<CallToolResult> {
+    const sessionId = args.session_id;
+    const agentId = args.agent_id;
+    const includeMessages =
+      typeof args.include_messages === 'boolean' ? args.include_messages : true;
     const includeToolExecutions =
-      typeof args.includeToolExecutions === 'boolean' ? args.includeToolExecutions : true;
+      typeof args.include_tool_executions === 'boolean' ? args.include_tool_executions : true;
     const includeFullToolData =
-      typeof args.includeFullToolData === 'boolean' ? args.includeFullToolData : false;
+      typeof args.include_full_tool_data === 'boolean' ? args.include_full_tool_data : false;
     const parseNonNegativeInt = (value: unknown): number | undefined => {
       if (typeof value !== 'number' || !Number.isFinite(value)) {
         return undefined;
@@ -1039,15 +1041,15 @@ export class ChatHistoryTool extends BaseTool {
       const normalized = Math.trunc(value);
       return normalized >= 0 ? normalized : undefined;
     };
-    const requestedMessageLimit = parseNonNegativeInt(args.messageLimit);
+    const requestedMessageLimit = parseNonNegativeInt(args.message_limit);
     const messageLimit = Math.min(requestedMessageLimit ?? 100, 500);
-    const messageOffset = parseNonNegativeInt(args.messageOffset) ?? 0;
-    const requestedToolExecutionLimit = parseNonNegativeInt(args.toolExecutionLimit);
+    const messageOffset = parseNonNegativeInt(args.message_offset) ?? 0;
+    const requestedToolExecutionLimit = parseNonNegativeInt(args.tool_execution_limit);
     const toolExecutionLimit = Math.min(requestedToolExecutionLimit ?? 50, 200);
-    const toolExecutionOffset = parseNonNegativeInt(args.toolExecutionOffset) ?? 0;
+    const toolExecutionOffset = parseNonNegativeInt(args.tool_execution_offset) ?? 0;
 
     if (!sessionId || !agentId) {
-      return this.createErrorResult('sessionId and agentId are required for get.');
+      return this.createErrorResult('session_id and agent_id are required for get.');
     }
 
     const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId, {
@@ -1070,7 +1072,7 @@ export class ChatHistoryTool extends BaseTool {
     );
   }
 
-  private async searchSessions(args: Record<string, any>): Promise<CallToolResult> {
+  private async searchSessions(args: ChatSearchInput): Promise<CallToolResult> {
     const query = typeof args.query === 'string' ? args.query.trim() : '';
     if (!query) {
       return this.createErrorResult('query is required for search.');
@@ -1104,9 +1106,9 @@ export class ChatHistoryTool extends BaseTool {
     );
   }
 
-  private async renameSession(args: Record<string, any>): Promise<CallToolResult> {
-    const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
-    const agentId = typeof args.agentId === 'string' ? args.agentId : '';
+  private async renameSession(args: ChatRenameInput): Promise<CallToolResult> {
+    const sessionId = args.session_id;
+    const agentId = args.agent_id;
     const title = typeof args.title === 'string' ? args.title.trim() : '';
     const tags =
       readStringList(args.tags).length > 0
@@ -1114,7 +1116,7 @@ export class ChatHistoryTool extends BaseTool {
         : readStringList(args.categories);
 
     if (!sessionId || !agentId) {
-      return this.createErrorResult('sessionId and agentId are required for rename.');
+      return this.createErrorResult('session_id and agent_id are required for rename.');
     }
     if (!title) {
       return this.createErrorResult('title is required for rename.');
@@ -1140,12 +1142,12 @@ export class ChatHistoryTool extends BaseTool {
     );
   }
 
-  private async deleteSession(args: Record<string, any>): Promise<CallToolResult> {
-    const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
-    const agentId = typeof args.agentId === 'string' ? args.agentId : '';
+  private async deleteSession(args: ChatDeleteInput): Promise<CallToolResult> {
+    const sessionId = args.session_id;
+    const agentId = args.agent_id;
 
     if (!sessionId || !agentId) {
-      return this.createErrorResult('sessionId and agentId are required for delete.');
+      return this.createErrorResult('session_id and agent_id are required for delete.');
     }
 
     const { deleted } = await this.chatHistoryService.deleteSession(agentId, sessionId);
@@ -1174,9 +1176,9 @@ export class ChatHistoryTool extends BaseTool {
     );
   }
 
-  private async refreshSessions(args: Record<string, any>): Promise<CallToolResult> {
-    const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
-    const sessionId = typeof args.sessionId === 'string' ? args.sessionId : undefined;
+  private async refreshSessions(args: ChatRefreshInput): Promise<CallToolResult> {
+    const agentId = args.agent_id;
+    const sessionId = args.session_id;
 
     if (agentId && sessionId) {
       await this.chatHistoryService.refreshSession(agentId, sessionId);
@@ -1199,12 +1201,12 @@ export class ChatHistoryTool extends BaseTool {
     );
   }
 
-  private async getSessionErrors(args: Record<string, any>): Promise<CallToolResult> {
-    const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
-    const agentId = typeof args.agentId === 'string' ? args.agentId : '';
+  private async getSessionErrors(args: ChatErrorsInput): Promise<CallToolResult> {
+    const sessionId = args.session_id;
+    const agentId = args.agent_id;
 
     if (!sessionId || !agentId) {
-      return this.createErrorResult('sessionId and agentId are required for errors.');
+      return this.createErrorResult('session_id and agent_id are required for errors.');
     }
 
     const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);

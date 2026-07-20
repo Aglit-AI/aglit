@@ -4,18 +4,18 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - sessionId
-      - agentId
+      - session_id
+      - agent_id
       - title
     properties:
       action:
         type: string
         const: rename
         description: Action to perform.
-      sessionId:
+      session_id:
         type: string
         description: Session ID.
-      agentId:
+      agent_id:
         type: string
         description: Agent ID.
       title:

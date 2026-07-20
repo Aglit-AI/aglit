@@ -9,10 +9,10 @@ $defs:
         type: string
         const: refresh
         description: Action to perform.
-      agentId:
+      agent_id:
         type: string
         description: Agent ID.
-      sessionId:
+      session_id:
         type: string
         description: Session ID.
   P1ChatRefreshOutput:

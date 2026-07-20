@@ -4,35 +4,35 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - agentId
+      - agent_id
     properties:
       action:
         type: string
         const: update_config
         description: Action to perform.
-      agentId:
+      agent_id:
         type: string
         description: Agent id.
       preferences:
         type: object
         additionalProperties: true
         description: Chat preferences.
-      requireApiKey:
+      require_api_key:
         type: boolean
         description: Require API key.
-      authMode:
+      auth_mode:
         type: string
         enum:
           - api_key
           - email
         description: Public auth mode.
-      allowedEmailPatterns:
+      allowed_email_patterns:
         type: array
         items:
           type: string
           pattern: '^([^\s@]+@[^\s@]+\.[^\s@]+|\*@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$'
         description: Allowed email list/patterns for email auth mode.
-      customThemeCss:
+      custom_theme_css:
         type: string
         description: Theme CSS.
   P1ChatUpdateConfigOutput:

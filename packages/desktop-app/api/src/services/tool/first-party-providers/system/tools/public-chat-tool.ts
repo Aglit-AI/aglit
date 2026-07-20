@@ -39,11 +39,8 @@ export class PublicChatTool extends BaseTool {
     return ['System', 'Builder'];
   }
 
-  async execute(
-    args: PublicChatInput,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    const agentId = args.agentId || context?.agentId;
+  async execute(args: PublicChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const agentId = args.agent_id || context?.agentId;
 
     const action = args.action;
 
@@ -64,7 +61,7 @@ export class PublicChatTool extends BaseTool {
   private async publish(agentId?: string): Promise<CallToolResult> {
     if (!agentId) {
       return this.createErrorResult(
-        'Agent ID is required. Provide agentId parameter or call from an agent context.',
+        'Agent ID is required. Provide agent_id or call from an agent context.',
         { windowId: 'system' }
       );
     }

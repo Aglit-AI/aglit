@@ -4,13 +4,13 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - agentId
+      - agent_id
     properties:
       action:
         type: string
         const: publish
         description: Action to perform.
-      agentId:
+      agent_id:
         type: string
         description: Agent id.
   P1ChatPublishOutput:

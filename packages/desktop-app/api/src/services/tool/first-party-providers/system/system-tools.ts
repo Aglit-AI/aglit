@@ -737,31 +737,6 @@ export class SystemToolsProvider {
             return this.handleRemoveHomeMusic(args, context);
           case 'update_home_theme':
             return this.handleUpdateHomeTheme(args, context);
-          case 'chat_history': {
-            const chatAction =
-              (args.chat_action as string | undefined) ??
-              (args.history_action as string | undefined) ??
-              (args.operation as string | undefined);
-            if (!chatAction) {
-              return {
-                content: [
-                  {
-                    type: 'text',
-                    text: 'chat_action is required. Valid actions: list, get, search, rename, delete, delete_all, refresh, errors.',
-                  },
-                ],
-                isError: true,
-              };
-            }
-            const { action: _action, chat_action, history_action, operation, ...rest } = args ?? {};
-            return this.chatHistoryTool.execute(
-              {
-                ...rest,
-                action: chatAction,
-              },
-              context
-            );
-          }
           case 'create_api_key':
             return this.createApiKeyTool.execute(args, context);
           case 'preview_agent':
@@ -769,21 +744,19 @@ export class SystemToolsProvider {
           case 'get_chat_config': {
             const normalizedArgs = {
               action: 'get_config' as const,
-              agentId: args.agentId ?? args.agent_id ?? context?.agentId,
+              agent_id: args.agentId ?? context?.agentId,
             };
             return this.handleGetConfig(normalizedArgs, context);
           }
           case 'update_chat_config': {
             const normalizedArgs = {
               action: 'update_config' as const,
-              agentId: args.agentId ?? args.agent_id ?? context?.agentId,
+              agent_id: args.agentId ?? context?.agentId,
               preferences: args.preferences,
-              requireApiKey: args.requireApiKey,
-              authMode: args.authMode,
-              allowedEmailPatterns: args.allowedEmailPatterns,
-              initialMessage: args.initialMessage,
-              customThemeCss: args.customThemeCss,
-              defaultVoiceMode: args.defaultVoiceMode,
+              require_api_key: args.requireApiKey,
+              auth_mode: args.authMode,
+              allowed_email_patterns: args.allowedEmailPatterns,
+              custom_theme_css: args.customThemeCss,
             };
             return this.handleUpdateConfig(normalizedArgs, context);
           }
@@ -2168,10 +2141,10 @@ export class SystemToolsProvider {
     args: Extract<P1ChatInput, { action: 'get_config' }>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = args.agentId || context?.agentId;
+    const agentId = args.agent_id || context?.agentId;
     if (!agentId) {
       return {
-        content: [{ type: 'text', text: 'agentId is required to get chat configuration.' }],
+        content: [{ type: 'text', text: 'agent_id is required to get chat configuration.' }],
         isError: true,
       };
     }
@@ -2258,10 +2231,10 @@ export class SystemToolsProvider {
     args: Extract<P1ChatInput, { action: 'update_config' }>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = args.agentId || context?.agentId;
+    const agentId = args.agent_id || context?.agentId;
     if (!agentId) {
       return {
-        content: [{ type: 'text', text: 'agentId is required to update chat configuration.' }],
+        content: [{ type: 'text', text: 'agent_id is required to update chat configuration.' }],
         isError: true,
       };
     }
@@ -2280,7 +2253,7 @@ export class SystemToolsProvider {
       defaultVoiceMode?: boolean;
     } = {};
 
-    const prefs = (args as any).preferences;
+    const prefs = args.preferences;
     if (prefs && typeof prefs === 'object') {
       const prefUpdates: Record<string, boolean> = {};
       if (typeof prefs.showBrowserStream === 'boolean')
@@ -2291,26 +2264,17 @@ export class SystemToolsProvider {
       if (Object.keys(prefUpdates).length > 0) updates.preferences = prefUpdates;
     }
 
-    if (typeof (args as any).requireApiKey === 'boolean') {
-      updates.requireApiKey = (args as any).requireApiKey;
+    if (typeof args.require_api_key === 'boolean') {
+      updates.requireApiKey = args.require_api_key;
     }
-    if ((args as any).authMode === 'api_key' || (args as any).authMode === 'email') {
-      updates.authMode = (args as any).authMode;
+    if (args.auth_mode === 'api_key' || args.auth_mode === 'email') {
+      updates.authMode = args.auth_mode;
     }
-    if (Array.isArray((args as any).allowedEmailPatterns)) {
-      updates.allowedEmailPatterns = (args as any).allowedEmailPatterns;
+    if (Array.isArray(args.allowed_email_patterns)) {
+      updates.allowedEmailPatterns = args.allowed_email_patterns;
     }
-
-    if (typeof (args as any).initialMessage === 'string') {
-      updates.initialMessage = (args as any).initialMessage;
-    }
-
-    if (typeof (args as any).customThemeCss === 'string') {
-      updates.customThemeCss = (args as any).customThemeCss;
-    }
-
-    if (typeof (args as any).defaultVoiceMode === 'boolean') {
-      updates.defaultVoiceMode = (args as any).defaultVoiceMode;
+    if (typeof args.custom_theme_css === 'string') {
+      updates.customThemeCss = args.custom_theme_css;
     }
 
     if (Object.keys(updates).length === 0) {
@@ -2318,7 +2282,7 @@ export class SystemToolsProvider {
         content: [
           {
             type: 'text',
-            text: 'No updates provided. Supply preferences, requireApiKey/authMode, allowedEmailPatterns, initialMessage, customThemeCss, or defaultVoiceMode.',
+            text: 'No updates provided. Supply preferences, require_api_key/auth_mode, allowed_email_patterns, or custom_theme_css.',
           },
         ],
         isError: true,

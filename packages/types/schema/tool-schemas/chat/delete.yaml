@@ -4,17 +4,17 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - sessionId
-      - agentId
+      - session_id
+      - agent_id
     properties:
       action:
         type: string
         const: delete
         description: Action to perform.
-      sessionId:
+      session_id:
         type: string
         description: Session ID.
-      agentId:
+      agent_id:
         type: string
         description: Agent ID.
   P1ChatDeleteOutput:

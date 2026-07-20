@@ -93,6 +93,16 @@ describe('First-party tool schema coverage', () => {
     expect(missingInList).toEqual([]);
   });
 
+  it('keeps the p1_chat input boundary uniformly snake_case', () => {
+    const inputSchema = getToolSchema('p1_chat')?.inputSchema as
+      | { properties?: Record<string, unknown> }
+      | undefined;
+    const inputProperties = Object.keys(inputSchema?.properties ?? {});
+    const camelCaseProperties = inputProperties.filter(property => /[A-Z]/.test(property));
+
+    expect(camelCaseProperties).toEqual([]);
+  });
+
   it('documents tools that are implemented but intentionally not in schema', () => {
     const schemaIds = new Set<string>(getAllToolIds());
     const implementationIds = collectFirstPartyToolIds();
