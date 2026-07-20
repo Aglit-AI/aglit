@@ -128,7 +128,11 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
       return {
         result: summary,
         sessionId,
-        captureUrl: activeTab?.url ?? session?.page.url() ?? '',
+        // The tab being closed is gone, so a post-action capture would target a different tab.
+        // On macOS that capture can surface the Chrome window even when the closed tab was opened
+        // in the background. The close result already contains the updated tab inventory; avoid a
+        // misleading capture and preserve the user's foreground application.
+        skipAutomaticCapture: true,
       };
     } catch (error) {
       const failedTabLabel = typeof tabId === 'number' ? `tabId ${tabId}` : `tabIndex ${tabIndex}`;
