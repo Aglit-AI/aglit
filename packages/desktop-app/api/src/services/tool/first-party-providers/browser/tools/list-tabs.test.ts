@@ -48,6 +48,15 @@ describe('ListTabsTool', () => {
 
   it('does not pass a chat session id as requested browser session id', async () => {
     const { tool, browserService } = buildTool();
+    browserService.getAllPages.mockResolvedValue([
+      {
+        index: 0,
+        url: 'https://example.com',
+        title: 'Example Domain',
+        isActive: true,
+        tabId: 101,
+      },
+    ]);
 
     const runResult = await (tool as any).executeWithBrowser(
       {
@@ -101,7 +110,7 @@ describe('ListTabsTool', () => {
     );
   });
 
-  it('returns JSON text for empty tab lists', async () => {
+  it('fails closed instead of advertising an empty desktop fallback as extension tabs', async () => {
     const { tool } = buildTool();
     const runResult = await (tool as any).executeWithBrowser(
       {
@@ -120,9 +129,8 @@ describe('ListTabsTool', () => {
     }
     const parsed = JSON.parse(firstContent.text);
     expect(parsed.action).toBe('list_tabs');
-    expect(parsed.success).toBe(true);
-    expect(parsed.totalTabs).toBe(0);
-    expect(parsed.tabs).toEqual([]);
+    expect(parsed.success).toBe(false);
+    expect(parsed.error).toContain('No addressable Chrome extension tabs are registered');
   });
 
   it('returns JSON text for populated tab lists', async () => {
@@ -172,6 +180,31 @@ describe('ListTabsTool', () => {
       isActive: true,
       url: 'https://example.com',
     });
+  });
+
+  it('rejects populated desktop fallback tabs without extension tab identity', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.getAllPages.mockResolvedValue([
+      {
+        index: 0,
+        url: 'https://example.com',
+        title: 'Example Domain',
+        isActive: true,
+      },
+    ]);
+
+    const runResult = await (tool as any).executeWithBrowser(
+      { agentId: 'agent-1', action: 'list_tabs' },
+      { agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    const firstContent = runResult.result.content?.[0];
+    if (!firstContent || firstContent.type !== 'text') {
+      throw new Error('Expected text content');
+    }
+    const parsed = JSON.parse(firstContent.text);
+    expect(parsed.success).toBe(false);
+    expect(parsed.error).toContain('refusing unaddressable desktop fallback');
   });
 
   it('scopes list_tabs to the requested native browser window id', async () => {

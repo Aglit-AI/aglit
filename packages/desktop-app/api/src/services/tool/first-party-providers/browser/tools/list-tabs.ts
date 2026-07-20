@@ -4,6 +4,17 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 
+const normalizeExtensionNumericId = (value: unknown): number | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return Number.isSafeInteger(parsed) ? parsed : undefined;
+  }
+  return undefined;
+};
+
 /**
  * List Tabs tool - displays all open tabs in a browser session
  */
@@ -83,15 +94,25 @@ export class ListTabsTool extends BaseBrowserTool {
       if (!Array.isArray(tabs)) {
         return [];
       }
-      return tabs.map((tab: any) => ({
-        index:
-          typeof tab?.index === 'number' && Number.isFinite(tab.index) ? Math.trunc(tab.index) : 0,
-        url: typeof tab?.url === 'string' ? tab.url : '',
-        title: typeof tab?.title === 'string' ? tab.title : 'Browser Window',
-        isActive: Boolean(tab?.active),
-        ...(typeof tab?.id === 'number' ? { tabId: tab.id } : {}),
-        ...(typeof tab?.windowId === 'number' ? { windowId: tab.windowId } : {}),
-      }));
+      const normalizedTabs = tabs.map((tab: any) => {
+        const tabId = normalizeExtensionNumericId(tab?.id);
+        const windowId = normalizeExtensionNumericId(tab?.windowId);
+        return {
+          index:
+            typeof tab?.index === 'number' && Number.isFinite(tab.index)
+              ? Math.trunc(tab.index)
+              : 0,
+          url: typeof tab?.url === 'string' ? tab.url : '',
+          title: typeof tab?.title === 'string' ? tab.title : 'Browser Window',
+          isActive: Boolean(tab?.active),
+          ...(tabId !== undefined ? { tabId } : {}),
+          ...(windowId !== undefined ? { windowId } : {}),
+        };
+      });
+      if (normalizedTabs.some(tab => tab.tabId === undefined)) {
+        throw new Error('Chrome extension returned a tab without a stable tab id');
+      }
+      return normalizedTabs;
     };
     const getAllPagesWithTimeout = async (
       currentSessionId: string,
@@ -317,45 +338,14 @@ export class ListTabsTool extends BaseBrowserTool {
       }
 
       if (tabs.length === 0) {
-        const payload: Record<string, unknown> = {
-          action: 'list_tabs',
-          success: true,
-          sessionId,
-          windowId,
-          includeAllWindows,
-          totalTabs: 0,
-          activeTabIndex: -1,
-          tabs: [],
-        };
-        if (typeof parsedBrowserWindowId === 'number') {
-          payload.browserWindowId = parsedBrowserWindowId;
-        }
-        const result: CallToolResult = {
-          content: [
-            {
-              type: 'text',
-              text: toJsonText(payload),
-            },
-          ],
-          isError: false,
-          _meta: {
-            sessionId: sessionId,
-            windowId,
-            action: 'list',
-            tabs: [],
-            totalTabs: 0,
-            activeTabIndex: -1,
-            ...(typeof parsedBrowserWindowId === 'number'
-              ? { browserWindowId: parsedBrowserWindowId }
-              : {}),
-            includeAllWindows,
-          },
-        };
-        return {
-          result,
-          sessionId,
-          captureUrl: session?.page.url() ?? '',
-        };
+        throw new Error(
+          'No addressable Chrome extension tabs are registered; refusing desktop fallback'
+        );
+      }
+      if (tabs.some(tab => typeof tab.tabId !== 'number' || !Number.isFinite(tab.tabId))) {
+        throw new Error(
+          'Chrome extension tab identity is unavailable; refusing unaddressable desktop fallback'
+        );
       }
 
       const activeTabIndex = tabs.findIndex(tab => tab.isActive);
