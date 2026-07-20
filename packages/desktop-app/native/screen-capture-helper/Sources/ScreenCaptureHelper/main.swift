@@ -528,10 +528,18 @@ private func postKeyboardEvent(_ event: CGEvent, pid: Int32?) {
     }
 }
 
+// Keep Unicode payloads comfortably within the event field size while avoiding a
+// key-down/key-up round trip for every character. The browser already batches
+// printable input, so preserving that batching here is critical for remote typing
+// latency. Build chunks by scalar so surrogate pairs are never split.
+private let maxUnicodeUnitsPerKeyEvent = 20
+
 private func typeText(_ text: String, pid: Int32? = nil) {
-    for scalar in text.unicodeScalars {
-        let characters = Array(String(scalar).utf16)
-        characters.withUnsafeBufferPointer { buffer in
+    var pendingUnits: [UInt16] = []
+
+    func postPendingUnits() {
+        guard !pendingUnits.isEmpty else { return }
+        pendingUnits.withUnsafeBufferPointer { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
             if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) {
                 down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
@@ -542,7 +550,18 @@ private func typeText(_ text: String, pid: Int32? = nil) {
                 postKeyboardEvent(up, pid: pid)
             }
         }
+        pendingUnits.removeAll(keepingCapacity: true)
     }
+
+    for scalar in text.unicodeScalars {
+        let scalarUnits = Array(String(scalar).utf16)
+        if !pendingUnits.isEmpty &&
+            pendingUnits.count + scalarUnits.count > maxUnicodeUnitsPerKeyEvent {
+            postPendingUnits()
+        }
+        pendingUnits.append(contentsOf: scalarUnits)
+    }
+    postPendingUnits()
 }
 
 private func keyCodeFor(_ rawKey: String) -> CGKeyCode? {
