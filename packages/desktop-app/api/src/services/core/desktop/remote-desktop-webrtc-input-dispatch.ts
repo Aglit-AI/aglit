@@ -87,6 +87,10 @@ const captureDesktopInputBinding = async (
   target: WebRtcInputTarget
 ): Promise<void> => {
   const key = getDesktopInputBindingKey(sessionId, target);
+  // A new click is the authorization boundary for keyboard ownership. Clear
+  // any prior binding before doing asynchronous target discovery so a failed
+  // recapture cannot leave an old PID authorized for this stream session.
+  desktopInputBindings.delete(key);
   const window = await getDesktopService().getFrontmostWindow();
   const processId = window?.ownerProcessId;
   if (
@@ -95,7 +99,6 @@ const captureDesktopInputBinding = async (
     processId <= 0 ||
     isAglitDesktopWindow(window.appId)
   ) {
-    desktopInputBindings.delete(key);
     return;
   }
   desktopInputBindings.set(key, {
@@ -109,26 +112,20 @@ const captureDesktopInputBinding = async (
   target.resolvedProcessId = processId;
 };
 
-const resolveDesktopInputBinding = async (
+const resolveDesktopInputBinding = (
   sessionId: string,
   target: WebRtcInputTarget
-): Promise<DesktopInputBinding> => {
+): DesktopInputBinding => {
   const key = getDesktopInputBindingKey(sessionId, target);
   const binding = desktopInputBindings.get(key);
   if (!binding) {
     throw new Error('Desktop keyboard input requires a window selected by this stream session');
   }
-  const frontmost = await getDesktopService().getFrontmostWindow();
-  if (
-    !frontmost ||
-    frontmost.id !== binding.windowId ||
-    frontmost.appId !== binding.appId ||
-    frontmost.ownerProcessId !== binding.processId ||
-    isAglitDesktopWindow(frontmost.appId)
-  ) {
-    desktopInputBindings.delete(key);
-    throw new Error('Desktop keyboard target changed; select the intended window again');
-  }
+  // The click which created this binding already resolved and validated the
+  // explicit chat/stream/WebRTC target. Keep subsequent keyboard packets pinned
+  // to that PID instead of enumerating every desktop window for each small type
+  // batch. Posting directly to the captured PID also prevents a transient
+  // frontmost-window change from redirecting input to another application.
   target.resolvedAppId = binding.appId;
   target.resolvedWindowId = binding.windowId;
   target.resolvedProcessId = binding.processId;
@@ -1273,7 +1270,7 @@ const dispatchWebRtcInputOnce = async (
 
   if (message.type === 'type') {
     if (message.target.streamType === 'desktop') {
-      const binding = await resolveDesktopInputBinding(sessionId, message.target);
+      const binding = resolveDesktopInputBinding(sessionId, message.target);
       await desktopService.focusWindow(binding.appId, binding.windowId, binding.ownerName);
     } else {
       const target = await resolveDesktopInputTarget(message.target);
@@ -1299,7 +1296,7 @@ const dispatchWebRtcInputOnce = async (
 
   if (message.type === 'key') {
     if (message.target.streamType === 'desktop') {
-      const binding = await resolveDesktopInputBinding(sessionId, message.target);
+      const binding = resolveDesktopInputBinding(sessionId, message.target);
       await desktopService.focusWindow(binding.appId, binding.windowId, binding.ownerName);
     } else {
       const target = await resolveDesktopInputTarget(message.target);
@@ -1590,7 +1587,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'type') {
     try {
-      const binding = await resolveDesktopInputBinding(sessionId, message.target);
+      const binding = resolveDesktopInputBinding(sessionId, message.target);
       await dispatchMacWebRtcInput(
         {
           type: 'type',
@@ -1622,7 +1619,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'key') {
     try {
-      const binding = await resolveDesktopInputBinding(sessionId, message.target);
+      const binding = resolveDesktopInputBinding(sessionId, message.target);
       await dispatchMacWebRtcInput(
         {
           type: 'key',

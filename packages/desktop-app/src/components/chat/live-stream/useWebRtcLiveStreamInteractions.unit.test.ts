@@ -227,6 +227,19 @@ const inputTypes = (payloads: SentInputPayload[]): string[] =>
 const nonFocusInputTypes = (payloads: SentInputPayload[]): string[] =>
   inputTypes(payloads).filter(type => type !== 'focus');
 
+const clickStreamToAcquireKeyboardOwnership = (stream: HTMLElement): void => {
+  fireEvent.pointerDown(stream, {
+    pointerId: 1,
+    pointerType: 'mouse',
+    button: 0,
+    buttons: 1,
+    clientX: 50,
+    clientY: 50,
+  });
+  fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 50, clientY: 50 });
+  fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 50, clientY: 50 });
+};
+
 describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -938,12 +951,12 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
-  it('forwards Shift+Return from the window when the stream owns input focus', () => {
+  it('forwards Shift+Return after a real stream click acquires keyboard ownership', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));
     const stream = screen.getByTestId('stream');
 
-    stream.focus();
+    clickStreamToAcquireKeyboardOwnership(stream);
     fireEvent.keyDown(window, {
       key: 'Enter',
       code: 'Enter',
@@ -963,12 +976,12 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
-  it('forwards Command+C from the window when the stream owns input focus', () => {
+  it('forwards Command+C after a real stream click acquires keyboard ownership', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));
     const stream = screen.getByTestId('stream');
 
-    stream.focus();
+    clickStreamToAcquireKeyboardOwnership(stream);
     fireEvent.keyDown(window, {
       key: 'c',
       code: 'KeyC',
@@ -1102,12 +1115,12 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     });
   });
 
-  it('maps local Command+C to remote Ctrl+C for Windows desktop streams', () => {
+  it('maps click-owned local Command+C to remote Ctrl+C for Windows desktop streams', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads, remotePlatform: 'windows' }));
     const stream = screen.getByTestId('stream');
 
-    stream.focus();
+    clickStreamToAcquireKeyboardOwnership(stream);
     fireEvent.keyDown(window, {
       key: 'c',
       code: 'KeyC',

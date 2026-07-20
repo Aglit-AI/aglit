@@ -333,6 +333,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       { waitForResponse: false }
     );
     expect(dispatchMacWebRtcInput).toHaveBeenCalledTimes(2);
+    expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
   });
 
   it('preserves Shift+Enter modifiers for macOS desktop WebRTC key dispatch', async () => {
@@ -396,6 +397,75 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       undefined,
       { waitForResponse: false }
     );
+    expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps desktop typing pinned to the clicked PID without looking up the frontmost window', async () => {
+    setProcessPlatform('darwin');
+    const selectedWindow = {
+      id: 74,
+      title: 'Pinned routing target',
+      appId: 'com.apple.TextEdit',
+      ownerName: 'TextEdit',
+      ownerProcessId: 4444,
+      bounds: { x: 0, y: 0, width: 800, height: 600 },
+      isFrontmost: true,
+    };
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+      ]),
+      getFrontmostWindow: jest.fn(async () => selectedWindow),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const target = {
+      streamType: 'desktop' as const,
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-pinned-type',
+      displayId: 1,
+    };
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'click',
+      target,
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+    expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
+
+    desktopService.getFrontmostWindow.mockRejectedValue(
+      new Error('typing must not enumerate windows')
+    );
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target,
+      text: 'fast path',
+    });
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'key',
+      target,
+      key: 'enter',
+    });
+
+    expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      { type: 'type', text: 'fast path', pid: 4444 },
+      undefined,
+      { waitForResponse: false }
+    );
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      { type: 'key', key: 'enter', modifiers: undefined, pid: 4444 },
+      undefined,
+      { waitForResponse: false }
+    );
   });
 
   it('rejects desktop typing from a different chat session without emitting keys', async () => {
@@ -420,6 +490,114 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         text: 'must-not-reach-chat',
       })
     ).rejects.toThrow('chatSessionId does not match');
+    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
+  });
+
+  it('does not reuse a desktop keyboard binding across stream or WebRTC session identities', async () => {
+    setProcessPlatform('darwin');
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+      ]),
+      getFrontmostWindow: jest.fn(async () => ({
+        id: 75,
+        title: 'Scoped routing target',
+        appId: 'com.apple.TextEdit',
+        ownerName: 'TextEdit',
+        ownerProcessId: 4545,
+        bounds: { x: 0, y: 0, width: 800, height: 600 },
+        isFrontmost: true,
+      })),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const boundTarget = {
+      streamType: 'desktop' as const,
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-scoped',
+      displayId: 1,
+    };
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'click',
+      target: boundTarget,
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+    (dispatchMacWebRtcInput as jest.Mock).mockClear();
+
+    await expect(
+      dispatchWebRtcInput('agent-1', 'session-1', {
+        type: 'type',
+        target: { ...boundTarget, streamId: 'display-2' },
+        text: 'wrong stream',
+      })
+    ).rejects.toThrow('requires a window selected by this stream session');
+    await expect(
+      dispatchWebRtcInput('agent-1', 'session-1', {
+        type: 'key',
+        target: { ...boundTarget, webrtcSessionId: 'webrtc-other' },
+        key: 'enter',
+      })
+    ).rejects.toThrow('requires a window selected by this stream session');
+    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
+  });
+
+  it('clears an existing desktop keyboard binding before a failed click recapture', async () => {
+    setProcessPlatform('darwin');
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+      ]),
+      getFrontmostWindow: jest.fn(async () => ({
+        id: 76,
+        title: 'Initial routing target',
+        appId: 'com.apple.TextEdit',
+        ownerName: 'TextEdit',
+        ownerProcessId: 4646,
+        bounds: { x: 0, y: 0, width: 800, height: 600 },
+        isFrontmost: true,
+      })),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const target = {
+      streamType: 'desktop' as const,
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-recapture',
+      displayId: 1,
+    };
+    const click = {
+      type: 'click' as const,
+      target,
+      x: 10,
+      y: 20,
+      clickType: 'left' as const,
+      coordinateSystem: 'display' as const,
+    };
+    await dispatchWebRtcInput('agent-1', 'session-1', click);
+    desktopService.getFrontmostWindow.mockRejectedValueOnce(new Error('window lookup failed'));
+    await dispatchWebRtcInput('agent-1', 'session-1', click);
+    (dispatchMacWebRtcInput as jest.Mock).mockClear();
+
+    await expect(
+      dispatchWebRtcInput('agent-1', 'session-1', {
+        type: 'type',
+        target,
+        text: 'must not reach stale pid',
+      })
+    ).rejects.toThrow('requires a window selected by this stream session');
     expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
   });
 

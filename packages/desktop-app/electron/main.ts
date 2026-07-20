@@ -6173,11 +6173,10 @@ const registerAppLevelIpcHandlers = () => {
         return { success: false, error: 'WebRTC input target identity does not match IPC scope' };
       }
       try {
-        const shouldLogInputDispatch =
-          process.env.AGLIT_WEBRTC_INPUT_DEBUG === '1' ||
-          (payload.message.type !== 'move' &&
-            payload.message.type !== 'mouseDrag' &&
-            payload.message.type !== 'scroll');
+        // Input is a latency-sensitive hot path. Per-packet console output can
+        // block Electron's main process, so keep it behind the explicit debug
+        // flag for every input type (including type/key batches).
+        const shouldLogInputDispatch = process.env.AGLIT_WEBRTC_INPUT_DEBUG === '1';
         if (shouldLogInputDispatch) {
           console.log('[remote-desktop:dispatch-webrtc-input] received', {
             sessionId,
