@@ -13,6 +13,23 @@ const os = require('os');
 const path = require('path');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
 
+const EXPO_PUBLIC_ENV_MAPPINGS = Object.freeze({
+  GOOGLE_LOGIN_WEB_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID',
+  GOOGLE_LOGIN_IOS_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID',
+  GOOGLE_LOGIN_ANDROID_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_LOGIN_ANDROID_CLIENT_ID',
+});
+
+function assignLoadedEnvValue(key, value, { override = false, env = process.env } = {}) {
+  if (override || !env[key]) {
+    env[key] = value;
+  }
+
+  const expoPublicKey = EXPO_PUBLIC_ENV_MAPPINGS[key];
+  if (expoPublicKey && (override || !env[expoPublicKey])) {
+    env[expoPublicKey] = env[key];
+  }
+}
+
 // Load environment variables from env files
 function loadEnvFile(envPath, options = {}) {
   const { override = false } = options;
@@ -23,9 +40,7 @@ function loadEnvFile(envPath, options = {}) {
       if (match) {
         const key = match[1].trim();
         const value = match[2].trim();
-        if (override || !process.env[key]) {
-          process.env[key] = value;
-        }
+        assignLoadedEnvValue(key, value, { override });
       }
     });
   }
@@ -2624,5 +2639,6 @@ module.exports = {
   exportArchive,
   uploadToAppStore,
   buildHeavyDeployLeaseInvocation,
+  loadEnvFile,
   shouldCleanIosBuild,
 };

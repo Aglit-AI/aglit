@@ -213,6 +213,10 @@ GOOGLE_LOGIN_WEB_CLIENT_ID=your-login-only-web-client.apps.googleusercontent.com
 GOOGLE_LOGIN_IOS_CLIENT_ID=your-login-only-ios-client.apps.googleusercontent.com
 GOOGLE_LOGIN_ANDROID_CLIENT_ID=your-login-only-android-client.apps.googleusercontent.com
 
+# The iOS release deploy maps these short login-only names to EXPO_PUBLIC_* before
+# Metro creates the embedded production bundle. Keep the matching Public API
+# GOOGLE_LOGIN_* audience variables aligned with the mobile release environment.
+
 # Expo Account
 EXPO_TOKEN=your-expo-token-here
 ```

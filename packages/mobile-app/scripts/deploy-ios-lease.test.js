@@ -1,10 +1,16 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const { buildHeavyDeployLeaseInvocation, shouldCleanIosBuild } = require('./deploy-ios');
+const {
+  buildHeavyDeployLeaseInvocation,
+  loadEnvFile,
+  shouldCleanIosBuild,
+} = require('./deploy-ios');
 
 test('direct iOS deploys re-enter through the shared heavy-deploy lease', () => {
   const invocation = buildHeavyDeployLeaseInvocation(['--skip-version-bump'], {
@@ -36,4 +42,30 @@ test('lease-owned iOS deploy child does not recursively re-enter the lease', () 
 test('interrupted iOS build resume preserves Xcode intermediates with --skip-clean', () => {
   assert.equal(shouldCleanIosBuild(['--skip-version-bump', '--skip-clean']), false);
   assert.equal(shouldCleanIosBuild(['--skip-version-bump']), true);
+});
+
+test('release env exposes the login-only iOS audience to the Expo bundle', t => {
+  const shortKey = 'GOOGLE_LOGIN_IOS_CLIENT_ID';
+  const publicKey = 'EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID';
+  const previousShortValue = process.env[shortKey];
+  const previousPublicValue = process.env[publicKey];
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ios-env-'));
+  const envPath = path.join(tempDir, '.env.local');
+
+  fs.writeFileSync(envPath, `${shortKey}=login-only-ios-audience\n`);
+  delete process.env[shortKey];
+  delete process.env[publicKey];
+
+  t.after(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    if (previousShortValue === undefined) delete process.env[shortKey];
+    else process.env[shortKey] = previousShortValue;
+    if (previousPublicValue === undefined) delete process.env[publicKey];
+    else process.env[publicKey] = previousPublicValue;
+  });
+
+  loadEnvFile(envPath, { override: true });
+
+  assert.equal(process.env[shortKey], 'login-only-ios-audience');
+  assert.equal(process.env[publicKey], 'login-only-ios-audience');
 });

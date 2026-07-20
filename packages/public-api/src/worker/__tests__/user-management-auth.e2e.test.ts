@@ -1329,8 +1329,8 @@ describe('User management auth routes', () => {
       csrfToken: 'csrf-token',
     };
     const env = createEnv();
-    (env as any).GOOGLE_IOS_CLIENT_ID = 'ios-client';
-    (env as any).GOOGLE_ANDROID_CLIENT_ID = 'android-client';
+    (env as any).GOOGLE_LOGIN_IOS_CLIENT_ID = 'login-ios-client';
+    (env as any).GOOGLE_LOGIN_ANDROID_CLIENT_ID = 'login-android-client';
 
     const response = await app.request(
       '/create-with-oauth',
@@ -1348,7 +1348,7 @@ describe('User management auth routes', () => {
     expect(response.status).toBe(201);
     expect(mockAuthService.verifyGoogleLoginIdentityToken).toHaveBeenCalledWith(
       'native-mobile-id-token',
-      ['client', 'ios-client', 'android-client']
+      ['login-ios-client', 'login-android-client']
     );
   });
 
