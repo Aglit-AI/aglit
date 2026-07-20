@@ -1952,7 +1952,7 @@ describe('TaskSchedulerService polling interval', () => {
     expect((service as any).readTaskRunTodosResolved(run)).toBe(false);
   });
 
-  it('pauses a task awaiting clarification without completing its running run', async () => {
+  it('pauses a task awaiting clarification and releases its running admission slot', async () => {
     const service = createService();
     const task = { id: 'task-needs-login', name: 'Deploy mobile app' } as any;
     const run = {
@@ -1975,7 +1975,8 @@ describe('TaskSchedulerService polling interval', () => {
 
     expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(task.id, {
       ...run,
-      status: 'running',
+      status: 'succeeded',
+      finishedAt: '2026-07-10T08:01:00.000Z',
       summary: 'Task "Deploy mobile app" is awaiting user clarification.',
     });
     expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
@@ -6163,7 +6164,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
   });
 
-  it('cold-reaps terminal handoffs but preserves clarification pauses', async () => {
+  it('cold-reaps terminal handoffs including clarification pauses', async () => {
     const service = createService();
     const task = { id: 'task-terminal-reap', name: 'Terminal reap task' } as any;
     const run = {
@@ -6182,7 +6183,9 @@ describe('TaskSchedulerService chat task session routing', () => {
       { type: 'handoff', action: 'request_clarification' },
       new Date()
     );
-    expect(terminateSpy).not.toHaveBeenCalled();
+    expect(terminateSpy).toHaveBeenCalledWith(task, { markSessionCancelled: false });
+
+    terminateSpy.mockClear();
 
     await (service as any).recordUserHandoffRunningTaskRun(
       task,

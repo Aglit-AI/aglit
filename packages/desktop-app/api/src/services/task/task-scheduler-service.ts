@@ -4199,13 +4199,20 @@ export class TaskSchedulerService {
     if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
       await this.taskService.recordTaskRun(task.id, {
         ...run,
-        status: 'running',
+        status: 'succeeded',
+        finishedAt,
         summary: `Task "${task.name || task.id}" is awaiting user clarification.`,
       });
       await this.taskService.updateTask(task.id, {
         nextRunAt: null,
         status: 'paused',
       });
+      // A clarification is a terminal handoff for this provider turn. Keeping the durable run
+      // marked running (and its provider resident) makes admission accounting treat a paused task
+      // as active work, which prevents the next queued task from starting. A later user reply can
+      // still resume the same chat/session; it does not require this provider process to remain
+      // resident while waiting on a human.
+      this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
       return;
     }
     await this.taskService.recordTaskRun(task.id, {
