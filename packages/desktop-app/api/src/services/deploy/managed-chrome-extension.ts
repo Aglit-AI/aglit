@@ -9,6 +9,8 @@ export const MANAGED_CHROME_EXTENSION_UPDATE_PORT = 49119;
 export const MANAGED_CHROME_EXTENSION_UPDATE_PATH = '/chrome-extension/update.xml';
 export const MANAGED_CHROME_EXTENSION_CRX_PATH = '/chrome-extension/aglit-ai-managed.crx';
 export const MANAGED_CHROME_EXTENSION_METADATA_PATH = '/chrome-extension/metadata.json';
+export const MANAGED_CHROME_EXTENSION_MAC_POLICY_PATH =
+  '/Library/Managed Preferences/com.google.Chrome.plist';
 
 export type ManagedChromeExtensionMetadata = {
   extensionId: string;
@@ -314,7 +316,7 @@ export const installManagedChromeExtensionMacPolicy = async (options: {
   policyPath?: string;
 }): Promise<void> => {
   if (process.platform !== 'darwin') return;
-  const policyPath = options.policyPath || '/Library/Preferences/com.google.Chrome.plist';
+  const policyPath = options.policyPath || MANAGED_CHROME_EXTENSION_MAC_POLICY_PATH;
   const temporaryPath = path.join(
     os.tmpdir(),
     `com.google.Chrome.aglit-managed-${process.pid}-${crypto.randomUUID()}.plist`

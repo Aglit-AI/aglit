@@ -11,6 +11,7 @@ import {
   getManagedChromeExtensionPaths,
   MANAGED_CHROME_EXTENSION_CRX_PATH,
   MANAGED_CHROME_EXTENSION_METADATA_PATH,
+  MANAGED_CHROME_EXTENSION_MAC_POLICY_PATH,
   MANAGED_CHROME_EXTENSION_UPDATE_PATH,
   writeManagedChromeExtensionPolicyFile,
 } from './managed-chrome-extension';
@@ -46,6 +47,9 @@ describe('managed Chrome extension deployment', () => {
   });
 
   it('derives the stable Chrome ID from the RSA public key', () => {
+    expect(MANAGED_CHROME_EXTENSION_MAC_POLICY_PATH).toBe(
+      '/Library/Managed Preferences/com.google.Chrome.plist'
+    );
     const first = crypto.generateKeyPairSync('rsa', { modulusLength: 1024 });
     const second = crypto.generateKeyPairSync('rsa', { modulusLength: 1024 });
     const firstDer = first.publicKey.export({ type: 'spki', format: 'der' });
