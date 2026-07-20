@@ -872,18 +872,32 @@ export function addRemoteDesktopWebRtcRoutes(
         const webrtcSession = getRemoteDesktopWebRtcService().getSession(
           inputTarget.webrtcSessionId
         );
-        const activeStream = webrtcSession
+        let activeStream = webrtcSession
           ? null
           : (getStreamStateRepository().loadState(requestAgentId, chatSessionId)?.[
               inputTarget.streamId
             ] ?? null);
-        if (!isAuthorizedRemoteDesktopInputTarget({
+        let authorized = isAuthorizedRemoteDesktopInputTarget({
           activeStream,
           chatSessionId,
           directSession: webrtcSession,
           requestAgentId,
           target: inputTarget,
-        })) {
+        });
+        if (!authorized && !webrtcSession) {
+          activeStream =
+            getStreamStateRepository().loadFreshState(requestAgentId, chatSessionId)?.[
+              inputTarget.streamId
+            ] ?? null;
+          authorized = isAuthorizedRemoteDesktopInputTarget({
+            activeStream,
+            chatSessionId,
+            directSession: null,
+            requestAgentId,
+            target: inputTarget,
+          });
+        }
+        if (!authorized) {
           return res.status(409).json({
             success: false,
             error: 'WebRTC input target does not match the requested chat and stream session',

@@ -25,6 +25,24 @@ const stopRepositoryFlushTimer = (repository: StreamStateRepository): void => {
 };
 
 describe('StreamStateRepository browser frame hydration', () => {
+  it('refreshes shared persisted state after another process updates the session file', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-refresh-'));
+    const repository = new StreamStateRepository(createStorageManager(tempRoot) as any);
+    const stateDir = path.join(tempRoot, 'sessions', 'session-refresh', 'live-streams');
+    const statePath = path.join(stateDir, 'state.json');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(statePath, JSON.stringify({ stream: { marker: 'initial' } }));
+
+    expect(repository.loadState('agent-refresh', 'session-refresh').stream.marker).toBe('initial');
+    fs.writeFileSync(statePath, JSON.stringify({ stream: { marker: 'updated' } }));
+    expect(repository.loadState('agent-refresh', 'session-refresh').stream.marker).toBe('initial');
+    expect(repository.loadFreshState('agent-refresh', 'session-refresh').stream.marker).toBe(
+      'updated'
+    );
+
+    stopRepositoryFlushTimer(repository);
+  });
+
   it('hydrates disk frames once and serves subsequent reads from memory', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-cache-'));
     const storageManager = createStorageManager(tempRoot);

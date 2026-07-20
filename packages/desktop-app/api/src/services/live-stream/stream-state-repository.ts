@@ -436,6 +436,17 @@ export class StreamStateRepository {
   }
 
   /**
+   * Reload persisted state when another managed runtime process may have updated
+   * the shared session file after this repository populated its memory cache.
+   */
+  loadFreshState(agent: string, session: string): Record<string, any> {
+    const cacheKey = this.cacheKey(agent, session);
+    const state = this.readStateFromDisk(agent, session);
+    this.inMemoryState.set(cacheKey, state);
+    return state;
+  }
+
+  /**
    * Load state with frames for each stream.
    * For visual streams without frames in state, discovers frame files from disk.
    */
