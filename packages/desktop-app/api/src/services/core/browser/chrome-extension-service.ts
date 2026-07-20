@@ -27,6 +27,11 @@ const KNOWN_EXTENSION_IDS = [
   EXTENSION_ID_DEV,
   EXTENSION_ID_MANAGED_UNPACKED,
 ] as const;
+const MANAGED_EXTENSION_METADATA_RELATIVE_PATH = path.join(
+  'deploy',
+  'chrome-extension-managed',
+  'metadata.json'
+);
 const NATIVE_HOST_NAMES = {
   legacy: 'com.aglit.ai.chrome_bridge',
   dev: 'com.aglit.ai.chrome_bridge.dev',
@@ -348,6 +353,7 @@ export class ChromeExtensionService {
   private resolvePreferredProfileDirectoryForExtension(): string | null {
     const knownExtensionIds = new Set<string>([
       ...KNOWN_EXTENSION_IDS,
+      ...this.getManagedExtensionIds(),
       ...this.findInstalledExtensionIds(),
       ...this.findExtensionIdsFromExtensionDirs(),
     ]);
@@ -371,6 +377,22 @@ export class ChromeExtensionService {
     }
 
     return this.selectPreferredChromeProfile(extensionProfiles)?.profile ?? null;
+  }
+
+  private getManagedExtensionIds(): string[] {
+    try {
+      const metadata = JSON.parse(
+        fs.readFileSync(
+          path.join(PathManager.getUserDataPath(), MANAGED_EXTENSION_METADATA_RELATIVE_PATH),
+          'utf8'
+        )
+      ) as { extensionId?: unknown };
+      return typeof metadata.extensionId === 'string' && /^[a-p]{32}$/.test(metadata.extensionId)
+        ? [metadata.extensionId]
+        : [];
+    } catch {
+      return [];
+    }
   }
 
   private selectPreferredChromeProfile(
@@ -2518,6 +2540,7 @@ export class ChromeExtensionService {
       const detectedExtensionIds = this.findInstalledExtensionIds();
       const allowedOrigins = new Set<string>();
       KNOWN_EXTENSION_IDS.forEach(id => allowedOrigins.add(`chrome-extension://${id}/`));
+      this.getManagedExtensionIds().forEach(id => allowedOrigins.add(`chrome-extension://${id}/`));
       detectedExtensionIds.forEach(id => allowedOrigins.add(`chrome-extension://${id}/`));
 
       if (detectedExtensionIds.length === 0) {

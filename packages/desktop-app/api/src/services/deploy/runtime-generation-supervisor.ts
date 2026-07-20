@@ -14,6 +14,15 @@ import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-clou
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
 import { getDesktopBuildInfo } from '../../build-info';
+import {
+  addManagedExtensionOriginToNativeHosts,
+  createManagedChromeExtensionUpdateServer,
+  ensureManagedChromeExtensionArtifacts,
+  getManagedChromeExtensionPaths,
+  installManagedChromeExtensionMacPolicy,
+  MANAGED_CHROME_EXTENSION_UPDATE_PORT,
+  type ManagedChromeExtensionMetadata,
+} from './managed-chrome-extension';
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 
@@ -162,6 +171,10 @@ export type SupervisorOptions = {
   autostartGeneration?: boolean;
   startTunnel?: boolean;
   standby?: boolean;
+  managedChromeExtension?: boolean;
+  managedChromeExtensionSourceDirectory?: string;
+  managedChromeExtensionUpdatePort?: number;
+  managedChromeExtensionPolicyPath?: string;
   persistentPublisherLifecycle?: {
     reconcile(release: { appPath: string; fingerprint: string }): Promise<unknown>;
     orchestrate?(request: {
@@ -1493,6 +1506,9 @@ export class RuntimeGenerationSupervisor {
   private readonly storageManager: FileStorageManager;
   private readonly children = new Map<string, ChildProcess>();
   private readonly server: http.Server;
+  private managedChromeExtensionServer: http.Server | null = null;
+  private managedChromeExtensionRefreshPromise: Promise<ManagedChromeExtensionMetadata | null> | null =
+    null;
   private readonly isStandby: boolean;
   private tunnelProcess: ChildProcess | null = null;
   private tunnelStartupPromise: Promise<void> | null = null;
@@ -1664,6 +1680,7 @@ export class RuntimeGenerationSupervisor {
     // canonical supervisor; doing cleanup first can kill the healthy runtime and trigger a
     // self-amplifying orphan/recovery loop.
     await this.listenOnStablePort();
+    await this.startManagedChromeExtensionUpdater();
 
     // Do not kill existing Cloudflare connectors during supervisor startup. They may be
     // the only live origin for the named tunnel while this replacement supervisor is
@@ -1760,6 +1777,76 @@ export class RuntimeGenerationSupervisor {
     });
   }
 
+  private isManagedChromeExtensionEnabled(): boolean {
+    return (
+      this.options.managedChromeExtension === true ||
+      (this.options.managedChromeExtension !== false &&
+        (readBoolEnv('AGLIT_MANAGED_DEVICE') || Boolean(process.env.AGLIT_MANAGED_DEVICE_ID)))
+    );
+  }
+
+  private async startManagedChromeExtensionUpdater(): Promise<void> {
+    if (!this.isManagedChromeExtensionEnabled() || this.isStandby) return;
+    const port =
+      this.options.managedChromeExtensionUpdatePort ??
+      readIntEnv(
+        'AGLIT_MANAGED_CHROME_EXTENSION_UPDATE_PORT',
+        MANAGED_CHROME_EXTENSION_UPDATE_PORT
+      );
+    const paths = getManagedChromeExtensionPaths(PathManager.getUserDataPath());
+    const server = createManagedChromeExtensionUpdateServer(paths);
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    this.managedChromeExtensionServer = server;
+    console.log(
+      `[DeploySupervisor] Managed Chrome extension updater listening on loopback port ${port}`
+    );
+    void this.refreshManagedChromeExtension().catch(error => {
+      console.warn('[DeploySupervisor] Failed to prepare managed Chrome extension:', error);
+    });
+  }
+
+  async refreshManagedChromeExtension(
+    sourceDirectory = this.options.managedChromeExtensionSourceDirectory ||
+      path.join(this.appPath, 'Contents', 'Resources', 'chrome-extension')
+  ): Promise<ManagedChromeExtensionMetadata | null> {
+    if (!this.isManagedChromeExtensionEnabled() || this.isStandby) return null;
+    if (this.managedChromeExtensionRefreshPromise) {
+      return this.managedChromeExtensionRefreshPromise;
+    }
+    const port =
+      this.options.managedChromeExtensionUpdatePort ??
+      readIntEnv(
+        'AGLIT_MANAGED_CHROME_EXTENSION_UPDATE_PORT',
+        MANAGED_CHROME_EXTENSION_UPDATE_PORT
+      );
+    this.managedChromeExtensionRefreshPromise = (async () => {
+      const metadata = await ensureManagedChromeExtensionArtifacts({
+        sourceDirectory,
+        userDataPath: PathManager.getUserDataPath(),
+        updatePort: port,
+      });
+      await installManagedChromeExtensionMacPolicy({
+        metadata,
+        policyPath: this.options.managedChromeExtensionPolicyPath,
+      });
+      await addManagedExtensionOriginToNativeHosts(metadata.extensionId);
+      process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID = metadata.extensionId;
+      console.log(
+        `[DeploySupervisor] Managed Chrome extension ${metadata.extensionId} v${metadata.version} is ready for policy updates.`
+      );
+      return metadata;
+    })().finally(() => {
+      this.managedChromeExtensionRefreshPromise = null;
+    });
+    return this.managedChromeExtensionRefreshPromise;
+  }
+
   private listRuntimeSupervisorPortOwners(): number[] {
     return listListeningPidsForPort(this.stableRemotePort).filter(pid => {
       if (pid === process.pid) {
@@ -1835,6 +1922,10 @@ export class RuntimeGenerationSupervisor {
     if (this.tunnelMonitorTimer) {
       clearInterval(this.tunnelMonitorTimer);
       this.tunnelMonitorTimer = null;
+    }
+    if (this.managedChromeExtensionServer) {
+      await new Promise<void>(resolve => this.managedChromeExtensionServer?.close(() => resolve()));
+      this.managedChromeExtensionServer = null;
     }
     if (this.isStandby) {
       await new Promise<void>(resolve => this.server.close(() => resolve()));
@@ -3153,6 +3244,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         error
       );
     }
+    void this.refreshManagedChromeExtension(
+      path.join(next.appPath, 'Contents', 'Resources', 'chrome-extension')
+    ).catch(error => {
+      console.warn(
+        `[DeploySupervisor] Failed to refresh the managed Chrome extension for generation ${next.id}:`,
+        error
+      );
+    });
 
     if (previous && previous.id !== id) {
       setTimeout(() => {
