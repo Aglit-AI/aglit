@@ -20,12 +20,11 @@ renegotiation must never mutate or close the media peer. The host coalesces inpu
 another 8 ms. macOS type and key packets are written to the
 persistent native helper without waiting for an acknowledgement; stdin ordering preserves key/type
 order while preventing a delayed helper acknowledgement from blocking the reliable-input queue for
-seconds. The helper preserves each printable batch as bounded Unicode chunks instead of expanding
-every character into a separate key-down/key-up pair. A desktop click resolves the selected window
-once and binds the explicit chat, stream, and WebRTC session identity to that app PID. Type and key
-packets reuse the captured binding and post directly to the PID; they must not enumerate or refocus
-the frontmost window on the keyboard hot path. A later accepted click replaces or clears the
-binding, so keyboard input cannot drift to an unrelated newly-frontmost application.
+seconds. A desktop click resolves the selected window once and binds the explicit chat, stream, and
+WebRTC session identity to that app PID. Type and key packets reuse the captured binding and post
+directly to the PID; they must not enumerate or refocus the frontmost window on the keyboard hot
+path. A later accepted click replaces or clears the binding, so keyboard input cannot drift to an
+unrelated newly-frontmost application.
 
 ```mermaid
 sequenceDiagram
@@ -38,7 +37,7 @@ sequenceDiagram
   API->>Host: authorized input packet
   Host->>Host: resolve session-bound PID (memory only)
   Host->>Helper: ordered fire-and-forget type/key packet + PID
-  Helper->>App: bounded Unicode batch events posted to PID
+  Helper->>App: native keyboard events posted to PID
   App-->>UI: next WebRTC video frame
 ```
 
