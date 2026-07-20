@@ -1175,9 +1175,6 @@ export class BrowserProvider {
         suppliedTabId && suppliedTabTarget && !Number.isNaN(Number(suppliedTabTarget))
           ? Number(suppliedTabTarget)
           : undefined;
-      let attachedUntargetedListingSession:
-        | { sessionId?: string; windowId?: string; tabId?: number }
-        | undefined;
       if (suppliedTabId) {
         // Tab id is the primary target. Resolve and attach the matching window id later.
         resolvedBrowserId = undefined;
@@ -1208,34 +1205,6 @@ export class BrowserProvider {
         }
       } else {
         resolvedBrowserId = this.browserService.generateBrowserId();
-      }
-
-      if (
-        isBrowserAgnosticListingOperation &&
-        !resolvedBrowserId &&
-        !suppliedTabId &&
-        typeof (this.browserService as any).attachToOpenBrowserWindowForAgent === 'function'
-      ) {
-        attachedUntargetedListingSession = await (
-          this.browserService as any
-        ).attachToOpenBrowserWindowForAgent({
-          agentId: context.agentId,
-          sessionId: undefined,
-        });
-        if (
-          attachedUntargetedListingSession &&
-          typeof attachedUntargetedListingSession.windowId === 'string' &&
-          attachedUntargetedListingSession.windowId.trim().length > 0
-        ) {
-          resolvedBrowserId = attachedUntargetedListingSession.windowId.trim();
-        }
-        if (
-          attachedUntargetedListingSession &&
-          typeof attachedUntargetedListingSession.tabId === 'number' &&
-          Number.isFinite(attachedUntargetedListingSession.tabId)
-        ) {
-          resolvedTabId = attachedUntargetedListingSession.tabId;
-        }
       }
 
       if (resolvedBrowserId) {
@@ -1271,7 +1240,6 @@ export class BrowserProvider {
           ? this.browserService.generateSessionId()
           : undefined) ||
         windowScopedSessionId ||
-        attachedUntargetedListingSession?.sessionId ||
         context.sessionId;
       const shouldEnsureSession =
         Boolean(resolvedSessionId) &&

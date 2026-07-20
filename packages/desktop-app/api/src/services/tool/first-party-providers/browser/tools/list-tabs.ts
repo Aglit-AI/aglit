@@ -217,25 +217,6 @@ export class ListTabsTool extends BaseBrowserTool {
         );
       }
       if (!sessionId) {
-        const attachedSession =
-          typeof (this.browserService as any).attachToOpenBrowserWindowForAgent === 'function'
-            ? await (this.browserService as any).attachToOpenBrowserWindowForAgent({
-                agentId,
-                sessionId:
-                  typeof context?.sessionId === 'string' &&
-                  context.sessionId.trim().length > 0 &&
-                  !this.browserService.getSessionInfo(context.sessionId)
-                    ? undefined
-                    : context?.sessionId,
-                windowId: windowId || undefined,
-              })
-            : null;
-        if (attachedSession?.sessionId) {
-          sessionId = attachedSession.sessionId;
-          windowId = attachedSession.windowId;
-        }
-      }
-      if (!sessionId) {
         const directExtensionTabs = await listExtensionTabsDirectly();
         if (directExtensionTabs.length > 0) {
           const activeTabIndex = directExtensionTabs.findIndex(tab => tab.isActive);
@@ -319,21 +300,7 @@ export class ListTabsTool extends BaseBrowserTool {
           tabs = directExtensionTabs;
           sessionId = undefined;
         } else {
-          const fallbackAttachedSession =
-            typeof (this.browserService as any).attachToOpenBrowserWindowForAgent === 'function'
-              ? await (this.browserService as any).attachToOpenBrowserWindowForAgent({
-                  agentId,
-                  sessionId: undefined,
-                  windowId: windowId || undefined,
-                })
-              : null;
-          if (!fallbackAttachedSession?.sessionId) {
-            throw error;
-          }
-          const fallbackSessionId = fallbackAttachedSession.sessionId;
-          sessionId = fallbackSessionId;
-          windowId = fallbackAttachedSession.windowId;
-          tabs = await getAllPagesWithTimeout(fallbackSessionId);
+          throw error;
         }
       }
 

@@ -254,7 +254,7 @@ describe('ListTabsTool', () => {
     expect(runResult.result.content?.[0]?.type).toBe('text');
   });
 
-  it('attaches to the current open browser window when no browser session exists', async () => {
+  it('does not register a desktop fallback when no extension browser session exists', async () => {
     const { tool, browserService } = buildTool();
     browserService.resolveSessionIdForAgent.mockReturnValue(undefined);
     browserService.attachToOpenBrowserWindowForAgent.mockResolvedValue({
@@ -263,7 +263,7 @@ describe('ListTabsTool', () => {
       runtime: 'desktop',
     });
 
-    await (tool as any).executeWithBrowser(
+    const runResult = await (tool as any).executeWithBrowser(
       {
         agentId: 'agent-1',
         action: 'list_tabs',
@@ -274,14 +274,8 @@ describe('ListTabsTool', () => {
       } as ToolExecutionContext
     );
 
-    expect(browserService.attachToOpenBrowserWindowForAgent).toHaveBeenCalledWith({
-      agentId: 'agent-1',
-      sessionId: undefined,
-      windowId: undefined,
-    });
-    expect(browserService.getAllPages).toHaveBeenCalledWith('browser-session-attached', {
-      browserWindowId: undefined,
-      includeAllWindows: false,
-    });
+    expect(browserService.attachToOpenBrowserWindowForAgent).not.toHaveBeenCalled();
+    expect(browserService.getAllPages).not.toHaveBeenCalled();
+    expect(runResult.result.isError).toBe(true);
   });
 });

@@ -4597,7 +4597,13 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       };
     }
     if (this.isDesktopAutomationSession(sessionId)) {
-      return this.desktopProvider.click(sessionId, x, y, { clickType: options?.clickType });
+      return {
+        success: false,
+        error:
+          'Browser click requires an addressable extension tab; refusing native desktop input fallback.',
+        clickedAt: { x, y },
+        tabId: undefined,
+      };
     }
     return super.clickAtCoordinates(sessionId, x, y, options);
   }
@@ -4792,11 +4798,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       });
     }
     if (this.isDesktopAutomationSession(sessionId)) {
-      throwIfAbortRequested();
-      return this.desktopProvider.type(sessionId, text, {
-        pressEnter: options.pressEnter,
-        clearBeforeType: options.clearBehavior === 'selectAllDelete',
-      });
+      return {
+        success: false,
+        error:
+          'Browser typing requires an addressable extension tab; refusing native desktop input fallback.',
+        typedText: text,
+        typingMethod: 'unsupported',
+        tabId: undefined,
+      };
     }
     return super.typeWithSpecialKeys(sessionId, text, options);
   }
@@ -4854,8 +4863,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return;
     }
     if (this.isDesktopAutomationSession(sessionId)) {
-      await this.desktopProvider.scroll(sessionId, deltas.deltaX ?? 0, deltas.deltaY ?? 0);
-      return;
+      throw new Error(
+        'Browser scrolling requires an addressable extension tab; refusing native desktop input fallback.'
+      );
     }
     await super.scrollBy(sessionId, deltas);
   }

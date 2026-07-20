@@ -103,25 +103,6 @@ export class ListWindowsTool extends BaseBrowserTool {
         );
       }
       if (!sessionId) {
-        const attachedSession =
-          typeof (this.browserService as any).attachToOpenBrowserWindowForAgent === 'function'
-            ? await (this.browserService as any).attachToOpenBrowserWindowForAgent({
-                agentId,
-                sessionId:
-                  typeof context?.sessionId === 'string' &&
-                  context.sessionId.trim().length > 0 &&
-                  !this.browserService.getSessionInfo(context.sessionId)
-                    ? undefined
-                    : context?.sessionId,
-                windowId: windowId || undefined,
-              })
-            : null;
-        if (attachedSession?.sessionId) {
-          sessionId = attachedSession.sessionId;
-          windowId = attachedSession.windowId;
-        }
-      }
-      if (!sessionId) {
         const errorMessage = `No active browser session found for windowId "${windowId}". Run p1_browser with action "navigate" to create one.`;
         const result: CallToolResult = {
           content: [

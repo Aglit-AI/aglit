@@ -1858,3 +1858,55 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(captureScreenshot).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('BrowserAutomationService extension-only input guards', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('refuses click, type, and scroll when only a desktop fallback session is addressable', async () => {
+    const service = createService();
+    const click = jest.fn().mockResolvedValue({ success: true });
+    const type = jest.fn().mockResolvedValue({ success: true });
+    const scroll = jest.fn().mockResolvedValue(undefined);
+    service.desktopProvider = {
+      hasSession: jest.fn().mockReturnValue(true),
+      executeJavaScript: jest.fn(),
+      click,
+      type,
+      scroll,
+    };
+    service.desktopSessions.set('stale-desktop-session', {
+      agentId: 'agent-1',
+      sessionId: 'stale-desktop-session',
+      windowId: '77',
+    });
+    service.desktopSessionsByWindowId.set('77', 'stale-desktop-session');
+
+    const clickResult = await service.clickAtCoordinates('stale-desktop-session', 12, 18);
+    const typeResult = await service.typeWithSpecialKeys('stale-desktop-session', 'do not leak', {
+      pressEnter: true,
+      clearBehavior: 'selectAllDelete',
+    });
+    await expect(
+      service.scrollBy('stale-desktop-session', { deltaX: 0, deltaY: 240 })
+    ).rejects.toThrow('requires an addressable extension tab');
+
+    expect(clickResult).toEqual(
+      expect.objectContaining({
+        success: false,
+        error: expect.stringContaining('requires an addressable extension tab'),
+      })
+    );
+    expect(typeResult).toEqual(
+      expect.objectContaining({
+        success: false,
+        error: expect.stringContaining('requires an addressable extension tab'),
+        typingMethod: 'unsupported',
+      })
+    );
+    expect(click).not.toHaveBeenCalled();
+    expect(type).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
+  });
+});
