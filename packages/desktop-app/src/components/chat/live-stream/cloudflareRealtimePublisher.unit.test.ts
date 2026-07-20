@@ -13,6 +13,7 @@ describe('CloudflareRealtimePublisher', () => {
       addEventListener: jest.fn(),
       addTransceiver: jest.fn(() => ({ mid: '0' })),
       createOffer: jest.fn(async () => offer),
+      createAnswer: jest.fn(async () => answer),
       setLocalDescription: jest.fn(async () => undefined),
       setRemoteDescription: jest.fn(async () => undefined),
       createDataChannel: jest.fn(() => ({
@@ -35,8 +36,8 @@ describe('CloudflareRealtimePublisher', () => {
         tracks: [],
       })),
       establishDataChannelTransport: jest.fn(async () => ({
-        requiresImmediateRenegotiation: false,
-        sessionDescription: answer,
+        requiresImmediateRenegotiation: true,
+        sessionDescription: offer,
       })),
       addDataChannels: jest.fn(async () => ({
         dataChannels: [
@@ -74,7 +75,12 @@ describe('CloudflareRealtimePublisher', () => {
     expect(states).toEqual(['connecting', 'connected']);
     await Promise.resolve();
     await Promise.resolve();
-    expect(api.establishDataChannelTransport).toHaveBeenCalledWith(
+    expect(api.establishDataChannelTransport).toHaveBeenCalledWith({
+      sessionId: 'publisher-control-session',
+    });
+    expect(controlPeer.createOffer).not.toHaveBeenCalled();
+    expect(controlPeer.createAnswer).toHaveBeenCalledTimes(1);
+    expect(api.renegotiate).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'publisher-control-session' })
     );
     expect(mediaPeer.createDataChannel).not.toHaveBeenCalled();

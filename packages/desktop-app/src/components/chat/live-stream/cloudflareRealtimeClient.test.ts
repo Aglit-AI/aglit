@@ -102,8 +102,8 @@ const makeApi = (): jest.Mocked<CloudflareRealtimeSessionApi> => {
     })),
     renegotiate: jest.fn(async () => undefined),
     establishDataChannelTransport: jest.fn(async () => ({
-      requiresImmediateRenegotiation: false,
-      sessionDescription: { type: 'answer', sdp: 'data-answer' },
+      requiresImmediateRenegotiation: true,
+      sessionDescription: { type: 'offer', sdp: 'data-offer' },
     })),
     addDataChannels: jest.fn(async input => ({
       dataChannels: input.dataChannels.map(channel => ({
@@ -153,7 +153,7 @@ describe('Cloudflare Realtime remote desktop client', () => {
     expect(onInput).toHaveBeenCalledWith({ type: 'click', x: 10, y: 20 }, 'viewer-1');
   });
 
-  it('keeps media independent from the disabled Cloudflare control plane', async () => {
+  it('keeps media independent while the Cloudflare control plane connects', async () => {
     const api = makeApi();
     const peer = new FakePeer();
     const viewer = new CloudflareRealtimeViewer({
@@ -167,11 +167,18 @@ describe('Cloudflare Realtime remote desktop client', () => {
     });
 
     await viewer.connect();
+    for (
+      let attempt = 0;
+      attempt < 10 && viewer.inputTransport.readyState !== 'open';
+      attempt += 1
+    ) {
+      await Promise.resolve();
+    }
 
     expect(api.addTracks).toHaveBeenCalledTimes(1);
-    expect(api.establishDataChannelTransport).not.toHaveBeenCalled();
-    expect(api.addDataChannels).not.toHaveBeenCalled();
-    expect(viewer.inputTransport.readyState).toBe('connecting');
+    expect(api.establishDataChannelTransport).toHaveBeenCalledWith({ sessionId: 'session-2' });
+    expect(api.addDataChannels).toHaveBeenCalledTimes(1);
+    expect(viewer.inputTransport.readyState).toBe('open');
   });
 
   it('refreshes a stale publisher source with a fresh viewer session', async () => {
@@ -210,7 +217,7 @@ describe('Cloudflare Realtime remote desktop client', () => {
       await connecting;
 
       expect(api.closeSession).toHaveBeenCalledWith('session-1');
-      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(api.createSession).toHaveBeenCalledTimes(3);
       expect(api.addTracks).toHaveBeenCalledTimes(2);
       expect(peers[0]?.connectionState).toBe('closed');
     } finally {
@@ -311,7 +318,7 @@ describe('Cloudflare Realtime remote desktop client', () => {
       await Promise.resolve();
       await Promise.resolve();
 
-      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(api.createSession).toHaveBeenCalledTimes(3);
       expect(states).toContain('reconnecting');
       expect(diagnostics).toContainEqual(
         expect.objectContaining({
@@ -351,7 +358,7 @@ describe('Cloudflare Realtime remote desktop client', () => {
         await Promise.resolve();
       }
 
-      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(api.createSession).toHaveBeenCalledTimes(3);
       expect(onPublished).toHaveBeenCalledTimes(2);
       expect(diagnostics).toContainEqual(
         expect.objectContaining({

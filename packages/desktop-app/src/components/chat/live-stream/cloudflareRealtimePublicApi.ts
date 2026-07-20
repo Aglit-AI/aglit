@@ -111,10 +111,7 @@ const normalizeDataChannels = (
       : []
   );
 
-const buildViewerSourceUrl = (
-  scope: CloudflareRealtimeScope,
-  apiBaseUrl?: string
-): string => {
+const buildViewerSourceUrl = (scope: CloudflareRealtimeScope, apiBaseUrl?: string): string => {
   const baseUrl =
     typeof apiBaseUrl === 'string' && /^https?:\/\//i.test(apiBaseUrl.trim())
       ? apiBaseUrl.trim()
@@ -181,7 +178,9 @@ export const createCloudflareRealtimeViewerInvoker =
         const input = {
           ...scopedSession,
           realtimeSessionId: request.realtimeSessionId,
-          sessionDescription: toCloudflareDescription(request.sessionDescription),
+          ...(request.sessionDescription
+            ? { sessionDescription: toCloudflareDescription(request.sessionDescription) }
+            : {}),
         } satisfies PublicApiRouteInput<typeof ROUTES.establishData>;
         const response = await client.invoke(ROUTES.establishData, input);
         return {

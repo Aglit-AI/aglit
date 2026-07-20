@@ -95,7 +95,7 @@ export interface CloudflareRealtimeSessionApi {
   }): Promise<void>;
   establishDataChannelTransport(input: {
     sessionId: string;
-    sessionDescription: RTCSessionDescriptionInit;
+    sessionDescription?: RTCSessionDescriptionInit;
   }): Promise<{
     requiresImmediateRenegotiation: boolean;
     sessionDescription?: RTCSessionDescriptionInit;

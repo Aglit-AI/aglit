@@ -50,8 +50,8 @@ describe('CloudflareRealtimeViewer control plane', () => {
       })),
       renegotiate: jest.fn(async () => undefined),
       establishDataChannelTransport: jest.fn(async () => ({
-        requiresImmediateRenegotiation: false,
-        sessionDescription: { type: 'answer' as const, sdp: 'control-answer' },
+        requiresImmediateRenegotiation: true,
+        sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
       })),
       addDataChannels: jest.fn(async () => ({
         dataChannels: [
@@ -89,11 +89,13 @@ describe('CloudflareRealtimeViewer control plane', () => {
     await viewer.close();
 
     expect(mediaPeer.createDataChannel).not.toHaveBeenCalled();
-    expect(controlPeer.channels.map(item => item.label)).toEqual([
-      'server-events',
-      'aglit-remote-desktop-input-v1',
-    ]);
-    expect(api.establishDataChannelTransport).toHaveBeenCalledWith(
+    expect(controlPeer.channels.map(item => item.label)).toEqual(['aglit-remote-desktop-input-v1']);
+    expect(api.establishDataChannelTransport).toHaveBeenCalledWith({
+      sessionId: 'viewer-control',
+    });
+    expect(controlPeer.createOffer).not.toHaveBeenCalled();
+    expect(controlPeer.createAnswer).toHaveBeenCalledTimes(1);
+    expect(api.renegotiate).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'viewer-control' })
     );
     expect(api.closeSession).toHaveBeenCalledWith('viewer-media');

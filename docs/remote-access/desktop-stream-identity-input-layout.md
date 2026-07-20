@@ -18,6 +18,9 @@ Browser key events are coalesced for at most 16 ms. Cloudflare Realtime carries 
 persistent reliable data channel negotiated on a dedicated control peer and session. The video
 peer is never renegotiated for data channels: a failed control negotiation closes only the control
 peer and falls back to the authenticated runtime interaction API while video continues. The host
+requests Cloudflare's server offer first, answers it immediately, and only then creates the
+negotiated channels. The worker must preserve Cloudflare's exact `dataChannel` request spelling;
+an unknown field is rejected and would silently strand input on the HTTP fallback. The host
 coalesces input for at most another 8 ms. macOS type and key packets are written to the
 persistent native helper without waiting for an acknowledgement; stdin ordering preserves key/type
 order while preventing a delayed helper acknowledgement from blocking the reliable-input queue for

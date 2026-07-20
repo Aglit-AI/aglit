@@ -50,7 +50,7 @@ export type CloudflareRealtimeOrchestrationRequest = ScopedRequestBase &
     | {
         action: 'establish-data-transport';
         realtimeSessionId: string;
-        sessionDescription: RTCSessionDescriptionInit;
+        sessionDescription?: RTCSessionDescriptionInit;
       }
     | {
         action: 'add-data-channels';
@@ -130,9 +130,9 @@ export const buildCloudflareRealtimePublicApiRequest = (
       return {
         method: 'POST',
         path: `${sessionPath}/datachannels/establish`,
-        body: {
-          sessionDescription: serializeSessionDescription(request.sessionDescription),
-        },
+        body: request.sessionDescription
+          ? { sessionDescription: serializeSessionDescription(request.sessionDescription) }
+          : {},
       };
     case 'add-data-channels':
       return {
