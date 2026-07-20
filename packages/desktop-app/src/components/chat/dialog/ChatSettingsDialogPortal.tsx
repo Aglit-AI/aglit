@@ -279,9 +279,9 @@ export function ChatSettingsDialogPortal({
       };
       const setProviderSettingsArgs: SetProviderSettingsInput = {
         action: 'set_provider_settings',
-        sessionId: resolvedSessionId,
-        agentId: normalizedAgentId,
-        providerSettings: cleanedSettings,
+        session_id: resolvedSessionId,
+        agent_id: normalizedAgentId,
+        provider_settings: cleanedSettings,
       };
       const result = await executeTool({
         toolName: 'p1_chat',

@@ -74,4 +74,49 @@ describe('DesktopViewTool', () => {
     expect(errorMeta.failures).toHaveLength(1);
     expect(errorMeta.failures[0].windowId).toBe(101);
   });
+
+  it('returns the primary app screenshot as an image preview resource', async () => {
+    const desktopService = {
+      checkPlatformSupported: jest.fn(),
+      getWindows: jest.fn().mockResolvedValue([makeWindow({ id: 101, isFrontmost: true })]),
+    };
+    const screenshotPath =
+      '/Users/test/Library/Application Support/Aglit AI/sessions/session/apps/app/frame.webp';
+    const screenshotUri = '/session-assets/sessions/session/apps/app/frame.webp';
+    const tool = new DesktopViewTool(desktopService);
+    tool.getAppNameFromBundleId = jest.fn().mockResolvedValue('Meridian');
+    tool.resolveIncludeFlag = jest.fn().mockReturnValue(false);
+    tool.prepareWindowForCapture = jest.fn().mockResolvedValue(undefined);
+    tool.tryReuseLiveStreamWindowCapture = jest.fn().mockResolvedValue(null);
+    tool.captureWindowScreenshot = jest.fn().mockResolvedValue({
+      windowId: 101,
+      windowTitle: 'Window',
+      appName: 'Meridian',
+      appId: 'com.meridian.desktop',
+      isFrontmost: true,
+      bounds: { x: 0, y: 0, width: 1200, height: 800 },
+      screenshotPath,
+      screenshotSessionAssetUri: screenshotUri,
+    });
+    tool.captureAppFrameAfterAction = jest.fn().mockResolvedValue(undefined);
+    tool.annotateLiveStreams = jest.fn().mockResolvedValue(undefined);
+
+    const result = await tool.execute(
+      { action: 'view', appId: 'com.meridian.desktop', fast: true },
+      { agentId: 'agent', sessionId: 'session' }
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result.content).toContainEqual(
+      expect.objectContaining({
+        type: 'resource_link',
+        uri: screenshotUri,
+        _meta: expect.objectContaining({
+          'x-type-subtype': 'image',
+          sessionAssetUri: screenshotUri,
+          screenshotPath,
+        }),
+      })
+    );
+  });
 });

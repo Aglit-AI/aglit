@@ -670,10 +670,28 @@ export class DesktopViewTool extends BaseDesktopTool {
 
       // Extract windowId from first captured window for stream matching (as string)
       const primaryWindowId = String(captures[0]?.windowId ?? prioritizedWindows[0]?.id ?? '');
+      const primaryWindow = result.windows[0];
+      const content: any[] = [{ type: 'text', text: JSON.stringify(result) }];
+      if (primaryWindow?.screenshotUri) {
+        content.push({
+          type: 'resource_link',
+          name: primaryWindow.title || appName || appId || 'Application screenshot',
+          uri: primaryWindow.screenshotUri,
+          description: primaryWindow.title || appName || appId || 'Application screenshot',
+          _meta: {
+            'x-type-subtype': 'image',
+            sessionAssetUri: primaryWindow.screenshotUri,
+            screenshotPath: primaryWindow.screenshotPath,
+            appId,
+            appName: appName || appId,
+            windowId: primaryWindow.windowId,
+          },
+        });
+      }
 
       return {
         // Use compact JSON to keep tool output structured and lightweight.
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content,
         isError: false,
         _meta: {
           ...result,

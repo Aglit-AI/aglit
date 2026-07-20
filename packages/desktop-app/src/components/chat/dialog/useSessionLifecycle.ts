@@ -438,13 +438,13 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           : await p1_chatTools.chat(
               {
                 action: 'get',
-                sessionId: targetSessionId,
-                agentId: targetAgentId,
-                includeMessages: false,
-                includeToolExecutions: true,
-                includeFullToolData: false,
-                toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-                toolExecutionOffset: 0,
+                session_id: targetSessionId,
+                agent_id: targetAgentId,
+                include_messages: false,
+                include_tool_executions: true,
+                include_full_tool_data: false,
+                tool_execution_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                tool_execution_offset: 0,
               },
               'UI: Hydrate recent tool history',
               {
@@ -658,17 +658,17 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           : await p1_chatTools.chat(
               {
                 action: 'get',
-                sessionId: targetSessionId,
-                agentId: targetAgentId,
-                includeMessages: true,
-                includeToolExecutions: !shouldHydrateToolsInBackground,
-                includeFullToolData: false,
-                messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-                messageOffset: 0,
+                session_id: targetSessionId,
+                agent_id: targetAgentId,
+                include_messages: true,
+                include_tool_executions: !shouldHydrateToolsInBackground,
+                include_full_tool_data: false,
+                message_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                message_offset: 0,
                 ...(!shouldHydrateToolsInBackground
                   ? {
-                      toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-                      toolExecutionOffset: 0,
+                      tool_execution_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                      tool_execution_offset: 0,
                     }
                   : {}),
               },

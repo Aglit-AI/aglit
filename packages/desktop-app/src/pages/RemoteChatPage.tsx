@@ -83,12 +83,12 @@ import { useSessionConversationStore } from '../stores/sessionConversationStore'
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
+import { getRemoteNewChatLaunchRetryDelay } from '../utils/remoteNewChatLaunchRetry';
 import {
   notifyRemoteChatSessionChanged,
   readPreferredRemoteChatDesktopSnapshot,
   readPreferredRemoteChatSurface,
 } from '../utils/remoteScopedNavigation';
-import { getRemoteNewChatLaunchRetryDelay } from '../utils/remoteNewChatLaunchRetry';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
@@ -2075,8 +2075,8 @@ export function RemoteChatPage({
           toolName: 'p1_chat',
           args: {
             action: 'update_config',
-            agentId: targetAgentId,
-            defaultVoiceMode: newMode === 'voice',
+            agent_id: targetAgentId,
+            default_voice_mode: newMode === 'voice',
           },
           x_aglit_ai_tool_reason: `UI: Update default voice mode for ${targetAgentId}`,
           agentId: targetAgentId,
@@ -4942,7 +4942,7 @@ export function RemoteChatPage({
       try {
         const result = await executeTool({
           toolName: 'p1_chat',
-          args: { action: 'get_config', agentId },
+          args: { action: 'get_config', agent_id: agentId },
           x_aglit_ai_tool_reason: `UI: Get chat config for ${agentId}`,
           agentId,
           workspaceId: effectiveWorkspaceId || undefined,

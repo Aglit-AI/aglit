@@ -85,7 +85,7 @@ export function useDomainSetup(agentId?: string) {
         if (normalizedType === 'public-chat') {
           const result = await executeTool({
             toolName: 'p1_chat',
-            args: { action: 'publish', agentId },
+            args: { action: 'publish', agent_id: agentId },
             x_aglit_ai_tool_reason: 'UI: Publish public chat',
           });
 
@@ -199,7 +199,7 @@ export function useDomainSetup(agentId?: string) {
         if (normalizedType === 'public-chat') {
           const result = await executeTool({
             toolName: 'p1_chat',
-            args: { action: 'unpublish', agentId },
+            args: { action: 'unpublish', agent_id: agentId },
             x_aglit_ai_tool_reason: 'UI: Unpublish public chat',
           });
 

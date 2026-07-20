@@ -159,7 +159,7 @@ describe('System metadata tools E2E', () => {
       const sessionId = `system-chat-config-${Date.now().toString(36)}`;
       const result = await harness.executeTool(
         'p1_chat',
-        { action: 'get_config', agentId },
+        { action: 'get_config', agent_id: agentId },
         agentId,
         { sessionId }
       );

@@ -35,6 +35,12 @@ $defs:
       custom_theme_css:
         type: string
         description: Theme CSS.
+      initial_message:
+        type: string
+        description: Initial public chat message.
+      default_voice_mode:
+        type: boolean
+        description: Whether new public chats default to voice mode.
   P1ChatUpdateConfigOutput:
     type: object
     additionalProperties: false

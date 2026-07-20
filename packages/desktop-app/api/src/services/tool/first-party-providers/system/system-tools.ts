@@ -757,6 +757,8 @@ export class SystemToolsProvider {
               auth_mode: args.authMode,
               allowed_email_patterns: args.allowedEmailPatterns,
               custom_theme_css: args.customThemeCss,
+              initial_message: args.initialMessage,
+              default_voice_mode: args.defaultVoiceMode,
             };
             return this.handleUpdateConfig(normalizedArgs, context);
           }
@@ -2276,13 +2278,19 @@ export class SystemToolsProvider {
     if (typeof args.custom_theme_css === 'string') {
       updates.customThemeCss = args.custom_theme_css;
     }
+    if (typeof args.initial_message === 'string') {
+      updates.initialMessage = args.initial_message;
+    }
+    if (typeof args.default_voice_mode === 'boolean') {
+      updates.defaultVoiceMode = args.default_voice_mode;
+    }
 
     if (Object.keys(updates).length === 0) {
       return {
         content: [
           {
             type: 'text',
-            text: 'No updates provided. Supply preferences, require_api_key/auth_mode, allowed_email_patterns, or custom_theme_css.',
+            text: 'No updates provided. Supply preferences, require_api_key/auth_mode, allowed_email_patterns, custom_theme_css, initial_message, or default_voice_mode.',
           },
         ],
         isError: true,

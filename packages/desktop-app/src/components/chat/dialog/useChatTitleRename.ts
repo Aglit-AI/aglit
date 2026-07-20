@@ -117,8 +117,8 @@ export function useChatTitleRename({
           toolName: 'p1_chat',
           args: {
             action: 'rename',
-            sessionId: targetSessionId,
-            agentId: agentId ?? '',
+            session_id: targetSessionId,
+            agent_id: agentId ?? '',
             title: trimmedTitle,
           },
           agentId: 'root-agent',

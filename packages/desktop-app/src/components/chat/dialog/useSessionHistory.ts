@@ -207,21 +207,21 @@ export const useSessionHistory = ({
         const result = await p1_chatTools.chat(
           {
             action: 'get',
-            sessionId: targetSessionId,
-            agentId: targetAgentId,
-            includeMessages: shouldLoadMessages,
-            includeToolExecutions: shouldLoadTools,
-            includeFullToolData: false,
+            session_id: targetSessionId,
+            agent_id: targetAgentId,
+            include_messages: shouldLoadMessages,
+            include_tool_executions: shouldLoadTools,
+            include_full_tool_data: false,
             ...(shouldLoadMessages
               ? {
-                  messageLimit: olderSessionHistoryPageSize,
-                  messageOffset: currentPaging.loadedMessages,
+                  message_limit: olderSessionHistoryPageSize,
+                  message_offset: currentPaging.loadedMessages,
                 }
               : {}),
             ...(shouldLoadTools
               ? {
-                  toolExecutionLimit: olderSessionHistoryPageSize,
-                  toolExecutionOffset: currentPaging.loadedToolExecutions,
+                  tool_execution_limit: olderSessionHistoryPageSize,
+                  tool_execution_offset: currentPaging.loadedToolExecutions,
                 }
               : {}),
           },

@@ -1180,15 +1180,15 @@ const SubtasksDialog = memo(function SubtasksDialog({
       const result = await p1_chatTools.chat(
         {
           action: 'get',
-          sessionId: subtask.childSessionId,
-          agentId: subtask.childAgentId,
-          includeMessages: true,
-          includeToolExecutions: true,
-          includeFullToolData: false,
-          messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-          messageOffset: 0,
-          toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-          toolExecutionOffset: 0,
+          session_id: subtask.childSessionId,
+          agent_id: subtask.childAgentId,
+          include_messages: true,
+          include_tool_executions: true,
+          include_full_tool_data: false,
+          message_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+          message_offset: 0,
+          tool_execution_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+          tool_execution_offset: 0,
         },
         'UI: Load subtask chat details',
         { agentId: 'root-agent' }
@@ -2730,13 +2730,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           p1_chatTools.chat(
             {
               action: 'get',
-              sessionId: session.id,
-              agentId: targetAgentId,
-              includeMessages: false,
-              includeToolExecutions: true,
-              includeFullToolData: true,
-              toolExecutionLimit: limit,
-              toolExecutionOffset:
+              session_id: session.id,
+              agent_id: targetAgentId,
+              include_messages: false,
+              include_tool_executions: true,
+              include_full_tool_data: true,
+              tool_execution_limit: limit,
+              tool_execution_offset:
                 typeof requestedOffset === 'number' && Number.isFinite(requestedOffset)
                   ? Math.max(0, Math.trunc(requestedOffset))
                   : 0,

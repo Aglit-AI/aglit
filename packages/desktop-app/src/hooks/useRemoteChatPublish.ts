@@ -208,7 +208,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
 
     executeTool({
       toolName: 'p1_chat',
-      args: { action: 'get_config', agentId },
+      args: { action: 'get_config', agent_id: agentId },
       x_aglit_ai_tool_reason: 'UI: Load chat config',
     })
       .then(result => {
@@ -410,14 +410,14 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
           toolName: 'p1_chat',
           args: {
             action: 'update_config',
-            agentId,
+            agent_id: agentId,
             ...(Object.keys(preferences).length > 0 ? { preferences } : {}),
             ...(typeof changes.requireApiKey === 'boolean'
-              ? { requireApiKey: changes.requireApiKey }
+              ? { require_api_key: changes.requireApiKey }
               : {}),
-            authMode: nextAuthMode,
+            auth_mode: nextAuthMode,
             ...(nextAuthMode === 'email'
-              ? { allowedEmailPatterns: effectiveAllowedEmailPatterns }
+              ? { allowed_email_patterns: effectiveAllowedEmailPatterns }
               : {}),
           },
           x_aglit_ai_tool_reason: 'UI: Update chat config',
@@ -529,10 +529,10 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
           toolName: 'p1_chat',
           args: {
             action: 'update_config',
-            agentId,
-            authMode: 'email',
-            requireApiKey: false,
-            allowedEmailPatterns: validPatterns,
+            agent_id: agentId,
+            auth_mode: 'email',
+            require_api_key: false,
+            allowed_email_patterns: validPatterns,
           },
           x_aglit_ai_tool_reason: 'UI: Update email access patterns',
         });
