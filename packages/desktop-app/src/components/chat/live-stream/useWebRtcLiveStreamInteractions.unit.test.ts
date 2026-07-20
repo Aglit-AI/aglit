@@ -531,6 +531,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 50, clientY: 60 });
     fireEvent.click(stream, { button: 0, clientX: 50, clientY: 60 });
 
+    expect(inputTypes(payloads)).not.toContain('focus');
     expect(nonFocusInputTypes(payloads)).toEqual(['click']);
     expect(payloads.find(payload => payload.type === 'click')).toEqual(
       expect.objectContaining({

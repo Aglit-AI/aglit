@@ -2496,29 +2496,30 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             : undefined;
     const shouldOpenInDedicatedWindow =
       syntheticWebToolWindowId &&
+      !openInBackground &&
       targetTabId === undefined &&
       typeof trackedExtensionSession?.browserWindowId !== 'number';
     const canFallbackToNewWindow =
-      !shouldOpenInDedicatedWindow && targetTabId === undefined && !syntheticWebToolWindowId;
+      !openInBackground &&
+      !shouldOpenInDedicatedWindow &&
+      targetTabId === undefined &&
+      !syntheticWebToolWindowId;
     const shouldOpenInNewTab =
       shouldOpenInDedicatedWindow || options.openInNewTab === true || targetTabId === undefined;
 
     if (shouldOpenInNewTab) {
-      let previouslyActiveTabId: number | undefined;
       let preExistingTabIds = new Set<number>();
       if (openInBackground) {
         try {
           const tabsBeforeOpen = await this.chromeExtensionService.listTabs(
             this.withExtensionAvailability()
           );
-          previouslyActiveTabId = tabsBeforeOpen.find(tab => tab.active)?.id;
           preExistingTabIds = new Set(
             tabsBeforeOpen
               .map(tab => (typeof tab.id === 'number' ? tab.id : undefined))
               .filter((id): id is number => typeof id === 'number')
           );
         } catch {
-          previouslyActiveTabId = undefined;
           preExistingTabIds = new Set<number>();
         }
       }
@@ -2652,22 +2653,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           url: openedTab.url || url,
           title: openedTab.title || '',
         };
-      }
-      if (
-        openInBackground &&
-        typeof previouslyActiveTabId === 'number' &&
-        previouslyActiveTabId !== tabId
-      ) {
-        try {
-          await this.chromeExtensionService.activateTab(
-            previouslyActiveTabId,
-            this.withExtensionAvailability({
-              ...controllerMetadata,
-            })
-          );
-        } catch {
-          // Best-effort focus restoration only.
-        }
       }
     } else {
       const navigation = await this.chromeExtensionService.navigateTab(

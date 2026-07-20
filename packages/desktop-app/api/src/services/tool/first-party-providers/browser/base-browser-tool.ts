@@ -1921,7 +1921,7 @@ export abstract class BaseBrowserTool extends BaseTool {
             screenshotPath,
             {
               format: 'png',
-              allowFocus: true,
+              allowFocus: false,
               tabId: this.getTabId(args),
             }
           );

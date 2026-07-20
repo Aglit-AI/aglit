@@ -571,6 +571,7 @@ const resolveDesktopInputTarget = async (target: WebRtcInputTarget) => {
     return {
       appId: 'desktop',
       windowId: null,
+      processId: null,
       bounds: null,
       ownerName: 'Desktop',
       displayBounds: matchedDisplay?.bounds ?? null,
@@ -589,6 +590,10 @@ const resolveDesktopInputTarget = async (target: WebRtcInputTarget) => {
   return {
     appId,
     windowId: numericWindowId,
+    processId:
+      typeof window.ownerProcessId === 'number' && window.ownerProcessId > 0
+        ? window.ownerProcessId
+        : null,
     bounds: window.bounds,
     ownerName: window.ownerName || appId,
     displayBounds: null,
@@ -872,11 +877,15 @@ const dispatchWebRtcInputOnce = async (
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
+  // Legacy viewers emitted focus packets on pointer hover. Never translate
+  // those packets into browser-tab or OS-window activation.
+  if (message.type === 'focus') {
+    return;
+  }
   if (
-    message.type !== 'focus' &&
-    (await tryDispatchDirectDesktopWebRtcInput(sessionId, message, {
+    await tryDispatchDirectDesktopWebRtcInput(sessionId, message, {
       allowCriticalInput: true,
-    }))
+    })
   ) {
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: true,
@@ -897,19 +906,6 @@ const dispatchWebRtcInputOnce = async (
         windowId: message.target.windowId ?? undefined,
         ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
       });
-    }
-
-    if (message.type === 'focus') {
-      const switchResult = await browserService.switchToPage(sessionId, 0, {
-        ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
-      });
-      if (!switchResult.success) {
-        throw new Error('Failed to focus browser target for WebRTC input');
-      }
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-        directDesktop: false,
-      });
-      return;
     }
 
     if (message.type === 'move') {
@@ -1035,17 +1031,6 @@ const dispatchWebRtcInputOnce = async (
     }
   }
   const desktopService = getDesktopService();
-
-  if (message.type === 'focus') {
-    const target = await resolveDesktopInputTarget(message.target);
-    if (target.windowId !== null) {
-      await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
-    }
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-      directDesktop: false,
-    });
-    return;
-  }
 
   if (message.type === 'move') {
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
@@ -1398,7 +1383,10 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
   message: WebRtcInputMessage,
   options: { allowCriticalInput?: boolean } = {}
 ): Promise<boolean> => {
-  if (process.platform !== 'darwin' || message.target.streamType !== 'desktop') {
+  if (
+    process.platform !== 'darwin' ||
+    (message.target.streamType !== 'desktop' && message.target.streamType !== 'app')
+  ) {
     return false;
   }
 
@@ -1418,6 +1406,117 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       message.type === 'fileDrop')
   ) {
     return false;
+  }
+
+  if (message.target.streamType === 'app') {
+    const target = await resolveDesktopInputTarget(message.target);
+    if (target.windowId === null || target.processId === null) {
+      throw new Error('Isolated app input requires a live target process');
+    }
+    message.target.resolvedAppId = target.appId;
+    message.target.resolvedWindowId = target.windowId;
+    message.target.resolvedProcessId = target.processId;
+    const coordinateSystem = 'coordinateSystem' in message ? message.coordinateSystem : undefined;
+    const pointFor = async (point: { x: number; y: number }) =>
+      toScreenPoint(message.target, point, coordinateSystem);
+
+    switch (message.type) {
+      case 'move': {
+        const point = await pointFor(message);
+        await dispatchMacWebRtcInput(
+          { type: 'move', x: point.x, y: point.y, pid: target.processId },
+          undefined,
+          { waitForResponse: false }
+        );
+        return true;
+      }
+      case 'click': {
+        const point = await pointFor(message);
+        await dispatchMacWebRtcInput({
+          type: 'click',
+          x: point.x,
+          y: point.y,
+          clickType: message.clickType ?? 'left',
+          pid: target.processId,
+        });
+        return true;
+      }
+      case 'mouseDown':
+      case 'mouseDrag':
+      case 'mouseUp': {
+        const point = await pointFor(message);
+        await dispatchMacWebRtcInput(
+          {
+            type: message.type,
+            x: point.x,
+            y: point.y,
+            clickType: message.clickType ?? 'left',
+            pid: target.processId,
+          },
+          undefined,
+          message.type === 'mouseDrag' ? { waitForResponse: false } : undefined
+        );
+        return true;
+      }
+      case 'drag': {
+        const start = await pointFor({ x: message.fromX, y: message.fromY });
+        const end = await pointFor({ x: message.toX, y: message.toY });
+        await dispatchMacWebRtcInput({
+          type: 'drag',
+          fromX: start.x,
+          fromY: start.y,
+          toX: end.x,
+          toY: end.y,
+          pid: target.processId,
+        });
+        return true;
+      }
+      case 'scroll': {
+        const point =
+          typeof message.x === 'number' && typeof message.y === 'number'
+            ? await pointFor({ x: message.x, y: message.y })
+            : null;
+        await dispatchMacWebRtcInput(
+          {
+            type: 'scroll',
+            deltaX: message.deltaX ?? 0,
+            deltaY: message.deltaY ?? 0,
+            ...(point ? { x: point.x, y: point.y } : {}),
+            pid: target.processId,
+          },
+          undefined,
+          { waitForResponse: false }
+        );
+        return true;
+      }
+      case 'type':
+        await dispatchMacWebRtcInput(
+          { type: 'type', text: message.text, pid: target.processId },
+          undefined,
+          { waitForResponse: false }
+        );
+        return true;
+      case 'key':
+        await dispatchMacWebRtcInput(
+          {
+            type: 'key',
+            key: message.key,
+            modifiers: message.modifiers,
+            pid: target.processId,
+          },
+          undefined,
+          { waitForResponse: false }
+        );
+        return true;
+      case 'clipboard':
+        await writeRemoteClipboardText(message.text);
+        return true;
+      case 'focus':
+        return true;
+      case 'gesture':
+      case 'fileDrop':
+        throw new Error(`Isolated app input does not support ${message.type}`);
+    }
   }
 
   if (message.type === 'move') {

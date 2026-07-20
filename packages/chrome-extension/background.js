@@ -3649,21 +3649,15 @@ async function handleOpenTab(message) {
       ? Math.max(message.timeoutMs, 0)
       : 0;
 
-  // On macOS, chrome.windows.create() ignores focused:false and always focuses the new
-  // window. To prevent focus stealing for background tab creation, we snapshot the
-  // currently-focused window first and restore focus to it after creation.
-  let previousFocusedWindowId;
+  // Chrome on macOS may focus a newly-created window even when focused:false.
+  // Refuse that operation instead of stealing focus and attempting another
+  // focus-changing call to repair it afterward.
   if (newWindow && !active) {
-    try {
-      const [focusedWindow] = await chrome.windows
-        .getAll({ windowTypes: ['normal'] })
-        .then(wins => wins.filter(w => w.focused));
-      if (focusedWindow?.id) {
-        previousFocusedWindowId = focusedWindow.id;
-      }
-    } catch {
-      // Best-effort only.
-    }
+    return {
+      ok: false,
+      error: 'Cannot create a background browser window without risking focus activation.',
+      ...(fileSchemeAccessAllowed !== undefined ? { fileSchemeAccessAllowed } : {}),
+    };
   }
 
   let created;
@@ -3686,15 +3680,6 @@ async function handleOpenTab(message) {
       error: error?.message || 'Failed to open tab.',
       ...(fileSchemeAccessAllowed !== undefined ? { fileSchemeAccessAllowed } : {}),
     };
-  }
-
-  // Restore focus to the previously-focused window if we created a background window.
-  if (!active && previousFocusedWindowId && typeof previousFocusedWindowId === 'number') {
-    try {
-      await chrome.windows.update(previousFocusedWindowId, { focused: true });
-    } catch {
-      // Best-effort only.
-    }
   }
 
   if (created?.id && waitForLoad && timeoutMs > 0) {

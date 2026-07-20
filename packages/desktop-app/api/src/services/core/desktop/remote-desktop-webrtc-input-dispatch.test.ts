@@ -55,7 +55,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     setProcessPlatform(originalPlatform);
   });
 
-  it('focuses the requested browser tab for WebRTC focus input', async () => {
+  it('ignores legacy browser focus input without resolving or activating the tab', async () => {
     const browserService = {
       hasSession: jest.fn(() => true),
       switchToPage: jest.fn(async () => ({
@@ -86,9 +86,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       },
     });
 
-    expect(browserService.switchToPage).toHaveBeenCalledWith('session-1', 0, {
-      tabId: 42,
-    });
+    expect(browserService.switchToPage).not.toHaveBeenCalled();
   });
 
   it('injects browser WebRTC file drops as page upload/drop events', async () => {
@@ -146,7 +144,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     }
   });
 
-  it('focuses the requested desktop app window for WebRTC focus input', async () => {
+  it('ignores legacy desktop app focus input without activating the window', async () => {
     const browserService = {};
     const desktopService = {
       getAvailabilityStatus: jest.fn(async () => ({ available: true })),
@@ -176,7 +174,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       },
     });
 
-    expect(desktopService.focusWindow).toHaveBeenCalledWith('com.apple.Notes', 123, 'Notes');
+    expect(desktopService.focusWindow).not.toHaveBeenCalled();
+    expect(desktopService.getWindowById).not.toHaveBeenCalled();
   });
 
   it('routes macOS desktop WebRTC clicks through the direct worker during dispatch', async () => {

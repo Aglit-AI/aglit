@@ -1032,67 +1032,14 @@ export const useWebRtcLiveStreamInteractions = ({
     );
   }, []);
 
-  const updateHoverFocus = useCallback(
-    (focused: boolean) => {
-      if (hoverFocusedRef.current === focused) {
-        return;
-      }
-      hoverFocusedRef.current = focused;
-      if (!sessionId || !streamId || !webrtcSessionId || !remoteKeyboardTargetIdentity) {
-        logInputDebug('focus-rejected', {
-          reason: 'ambiguous-target',
-          focused,
-          streamType,
-        });
-        return;
-      }
-      const channel = webRtcInputReliableChannelRef.current;
-      if (
-        channel &&
-        channel.readyState === 'open' &&
-        channel.bufferedAmount <= WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT
-      ) {
-        try {
-          channel.send(
-            JSON.stringify({
-              type: 'focus',
-              focused,
-              seq: Date.now(),
-              sentAt: Date.now(),
-              target: {
-                streamType,
-                chatSessionId: sessionId,
-                streamId,
-                webrtcSessionId,
-                ...(deviceId ? { deviceId } : {}),
-                ...(workspaceId ? { workspaceId } : {}),
-                ...(appId ? { appId } : {}),
-                ...(browserInteractionWindowId ? { windowId: browserInteractionWindowId } : {}),
-                ...(typeof browserTabId === 'number' ? { tabId: browserTabId } : {}),
-                ...(typeof desktopDisplayId === 'number' ? { displayId: desktopDisplayId } : {}),
-              },
-            })
-          );
-        } catch {
-          // ignore transient data channel races
-        }
-      }
-    },
-    [
-      appId,
-      browserInteractionWindowId,
-      browserTabId,
-      desktopDisplayId,
-      deviceId,
-      remoteKeyboardTargetIdentity,
-      sessionId,
-      streamId,
-      streamType,
-      webrtcSessionId,
-      webRtcInputReliableChannelRef,
-      workspaceId,
-    ]
-  );
+  const updateHoverFocus = useCallback((focused: boolean) => {
+    if (hoverFocusedRef.current === focused) {
+      return;
+    }
+    hoverFocusedRef.current = focused;
+    // Hover/focus is local viewer state only. It must never activate a remote
+    // application, browser tab, or OS window.
+  }, []);
 
   const convertToVideoCoordinates = useCallback(
     (clientX: number, clientY: number): InteractionCoordinateSet | null => {

@@ -148,8 +148,9 @@ export class BrowserViewTool extends BaseBrowserTool {
 
     const screenshot = await this.browserService.screenshot(sessionId, screenshotPath, {
       format: 'png',
-      // Viewing explicitly requests a screenshot; allow focus fallback if CDP capture fails.
-      allowFocus: true,
+      // Browser views must remain isolated. A failed extension/CDP capture is an
+      // error, never permission to activate Chrome or use a native screenshot.
+      allowFocus: false,
       tabId: resolvedTabId,
     });
 

@@ -523,7 +523,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(playwrightSpy).not.toHaveBeenCalled();
   });
 
-  it('opens a dedicated Chrome window for synthetic web-tool extension sessions', async () => {
+  it('opens a background tab without creating or focusing a Chrome window for synthetic web tools', async () => {
     const service = createService();
     const openTab = jest.fn().mockResolvedValue({ success: true, tabId: 2001 });
     const listTabs = jest
@@ -584,9 +584,9 @@ describe('BrowserAutomationService browser profile session modes', () => {
       'https://suno.com/create',
       expect.objectContaining({
         active: false,
-        newWindow: true,
       })
     );
+    expect(openTab.mock.calls[0]?.[1]).not.toHaveProperty('newWindow');
     expect(result.success).toBe(true);
     expect(result.windowId).toBe('web-auto-custom-web-suno-myra-session-1');
     expect(service.extensionSessions.get('session-1')).toEqual(
@@ -718,7 +718,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(service.extensionSessions.get('session-1')).toBeUndefined();
   });
 
-  it('restores previously active Chrome tab after opening a background extension tab', async () => {
+  it('does not issue tab activation after opening a background extension tab', async () => {
     const service = createService();
     const openTab = jest.fn().mockResolvedValue({ success: true, tabId: 2001 });
     const listTabs = jest
@@ -802,8 +802,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
         active: false,
       })
     );
-    expect(activateTab).toHaveBeenCalledTimes(1);
-    expect(activateTab).toHaveBeenCalledWith(1555, expect.any(Object));
+    expect(activateTab).not.toHaveBeenCalled();
     expect(service.extensionSessions.get('session-1')).toEqual(
       expect.objectContaining({
         tabId: 2001,

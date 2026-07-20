@@ -79,7 +79,7 @@ describe('BrowserViewTool', () => {
       expect.stringContaining('/tmp/aglit-session/browsers/ext-session-1/screenshots/view-'),
       expect.objectContaining({
         tabId: 644951655,
-        allowFocus: true,
+        allowFocus: false,
       })
     );
     expect(runResult.result._meta?.tabId).toBe(644951655);

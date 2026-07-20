@@ -778,7 +778,13 @@ private func dispatchInput(_ command: InputCommand) throws {
     try ensureInputTrusted()
     switch command.action {
     case "move":
-        try moveMouse(requiredInputPoint(command.x, command.y), inputEventSource())
+        let point = try requiredInputPoint(command.x, command.y)
+        let source = try inputEventSource()
+        if let pid = command.pid, pid > 0 {
+            try postMouseMove(point, source, pid: pid)
+        } else {
+            try moveMouse(point, source)
+        }
     case "mouseDown":
         try postMouseButton(requiredInputPoint(command.x, command.y), clickType: command.clickType, down: true, pid: command.pid)
     case "mouseDrag":
