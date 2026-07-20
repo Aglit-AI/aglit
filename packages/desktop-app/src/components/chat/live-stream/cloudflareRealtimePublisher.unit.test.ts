@@ -1,6 +1,43 @@
 import { CloudflareRealtimePublisher } from './cloudflareRealtimePublisher';
 
 describe('CloudflareRealtimePublisher', () => {
+  it('acknowledges an attached input channel that is already open', async () => {
+    const send = jest.fn();
+    const channel = {
+      readyState: 'open',
+      send,
+      addEventListener: jest.fn(),
+    };
+    const controlPeer = {
+      createDataChannel: jest.fn(() => channel),
+    };
+    const api = {
+      addDataChannels: jest.fn(async () => ({
+        dataChannels: [
+          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 7, location: 'remote' },
+        ],
+      })),
+    };
+    const publisher = new CloudflareRealtimePublisher({
+      api: api as any,
+      correlationId: 'publisher:device-1:display-1',
+      onInput: async () => undefined,
+    });
+    Object.assign(publisher as any, {
+      controlPeer,
+      controlSessionId: 'publisher-control-session',
+    });
+
+    await publisher.attachViewerInput('viewer-session');
+
+    expect(send).toHaveBeenCalledWith('ack');
+    expect(channel.addEventListener).not.toHaveBeenCalledWith(
+      'open',
+      expect.any(Function),
+      expect.anything()
+    );
+  });
+
   it('publishes video while negotiating control on an independent peer', async () => {
     const states: string[] = [];
     const published: string[] = [];

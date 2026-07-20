@@ -21,6 +21,7 @@ import {
 } from './webRtcMediaProgress';
 import {
   buildWebRtcViewerTargetKey,
+  isWebRtcViewerTransportAuthReady,
   shouldPrimeRemoteSessionAuth,
   shouldPreserveWebRtcViewerWhenHidden,
   shouldReconnectWebRtcAfterMediaStall,
@@ -605,6 +606,18 @@ export const useWebRtcLiveStreamViewer = ({
   windowId,
   windowName,
 }: UseWebRtcLiveStreamViewerOptions): void => {
+  const canUseCloudflareRealtimePublicAuth = shouldUseCloudflareRealtimeDesktopFanout({
+    captureSpeakerAudio: speakerAudioEnabled === true,
+    deviceId,
+    streamId,
+    streamType,
+    viewerMicrophoneEnabled,
+    workspaceId,
+  });
+  const viewerTransportAuthReady = isWebRtcViewerTransportAuthReady({
+    canUseCloudflareRealtimePublicAuth,
+    remoteRuntimeAuthReady,
+  });
   const stopWebRtcViewerRef = useRef<
     | ((options?: {
         terminateRemoteSession?: boolean;
@@ -950,7 +963,7 @@ export const useWebRtcLiveStreamViewer = ({
     }
     if (
       !webRtcClientActive ||
-      !remoteRuntimeAuthReady ||
+      !viewerTransportAuthReady ||
       !shouldUseDedicatedWebRtc ||
       !sessionId ||
       !streamId
@@ -960,6 +973,7 @@ export const useWebRtcLiveStreamViewer = ({
         {
           shouldUseDedicatedWebRtc,
           remoteRuntimeAuthReady,
+          viewerTransportAuthReady,
           webRtcClientActive,
           sessionId,
           streamId,
@@ -992,6 +1006,7 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcStartAttemptStartedAtRef.current = Date.now();
     recordViewerDebugStep('start-requested', {
       remoteRuntimeAuthReady,
+      viewerTransportAuthReady,
       shouldUseDedicatedWebRtc,
     });
     stopWebRtcViewer({
@@ -1039,6 +1054,7 @@ export const useWebRtcLiveStreamViewer = ({
 
     try {
       if (
+        !canUseCloudflareRealtimePublicAuth &&
         shouldPrimeRemoteSessionAuth({
           isScopedRemoteChat: isScopedRemoteChat(),
           primedSessionId: viewerAuthPrimedSessionRef.current,
@@ -2598,6 +2614,7 @@ export const useWebRtcLiveStreamViewer = ({
     isTerminalWebRtcHostError,
     restartNonce,
     remoteRuntimeAuthReady,
+    canUseCloudflareRealtimePublicAuth,
     sessionId,
     setRestartNonce,
     setRemoteCursorOverlay,
@@ -2609,6 +2626,7 @@ export const useWebRtcLiveStreamViewer = ({
     stopWebRtcViewer,
     streamId,
     streamType,
+    viewerTransportAuthReady,
     webRtcConnectTimeoutRef,
     webRtcClientActive,
     webRtcConnectedRef,
@@ -2667,7 +2685,7 @@ export const useWebRtcLiveStreamViewer = ({
     const requestForegroundReconnect = (reason: string) => {
       if (
         !webRtcClientActive ||
-        !remoteRuntimeAuthReady ||
+        !viewerTransportAuthReady ||
         !shouldUseDedicatedWebRtc ||
         !sessionId ||
         !streamId
@@ -2785,7 +2803,7 @@ export const useWebRtcLiveStreamViewer = ({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [
-    remoteRuntimeAuthReady,
+    viewerTransportAuthReady,
     sessionId,
     setRestartNonce,
     setWebRtcUnavailableMessage,
@@ -2857,7 +2875,7 @@ export const useWebRtcLiveStreamViewer = ({
       stopWebRtcViewer({ reason: 'viewer-inactive' });
       return;
     }
-    if (!remoteRuntimeAuthReady) {
+    if (!viewerTransportAuthReady) {
       setWebRtcBootstrapping(true);
       return;
     }
@@ -2889,6 +2907,7 @@ export const useWebRtcLiveStreamViewer = ({
     logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Requesting WebRTC viewer start from effect', {
       shouldUseDedicatedWebRtc,
       remoteRuntimeAuthReady,
+      viewerTransportAuthReady,
       sessionId,
       streamId,
       viewerMicrophoneEnabled,
@@ -2918,7 +2937,7 @@ export const useWebRtcLiveStreamViewer = ({
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
     restartNonce,
-    remoteRuntimeAuthReady,
+    viewerTransportAuthReady,
     shouldUseDedicatedWebRtc,
     startWebRtcViewer,
     stopWebRtcViewer,
@@ -3356,7 +3375,7 @@ export const useWebRtcLiveStreamViewer = ({
     if (
       typeof window === 'undefined' ||
       !webRtcClientActive ||
-      !remoteRuntimeAuthReady ||
+      !viewerTransportAuthReady ||
       !shouldUseDedicatedWebRtc ||
       !webRtcStateKey
     ) {
@@ -3439,7 +3458,7 @@ export const useWebRtcLiveStreamViewer = ({
       window.clearInterval(timer);
     };
   }, [
-    remoteRuntimeAuthReady,
+    viewerTransportAuthReady,
     recordViewerDebugStep,
     requestRateLimitedWebRtcReconnect,
     shouldUseDedicatedWebRtc,

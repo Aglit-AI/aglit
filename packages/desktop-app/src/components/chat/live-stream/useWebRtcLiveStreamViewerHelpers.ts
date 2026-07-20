@@ -137,6 +137,14 @@ export const shouldUseCloudflareRealtimeInputTransport = ({
   controlPlaneEnabled: boolean;
 }): boolean => controlPlaneEnabled;
 
+export const isWebRtcViewerTransportAuthReady = ({
+  canUseCloudflareRealtimePublicAuth,
+  remoteRuntimeAuthReady,
+}: {
+  canUseCloudflareRealtimePublicAuth: boolean;
+  remoteRuntimeAuthReady: boolean;
+}): boolean => remoteRuntimeAuthReady || canUseCloudflareRealtimePublicAuth;
+
 export const shouldPrimeRemoteSessionAuth = ({
   isScopedRemoteChat,
   primedSessionId,

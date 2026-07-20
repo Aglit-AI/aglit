@@ -4,6 +4,7 @@ import {
   buildWebRtcViewerTargetKey,
   WEBRTC_IDLE_STOP_GRACE_MS,
   getWebRtcViewerStopDelay,
+  isWebRtcViewerTransportAuthReady,
   shouldPrimeRemoteSessionAuth,
   shouldPreserveWebRtcViewerWhenHidden,
   shouldReconnectWebRtcAfterMediaStall,
@@ -108,6 +109,24 @@ describe('Cloudflare desktop fanout selection', () => {
   it('does not expose the fanout input transport while its control plane is disabled', () => {
     expect(shouldUseCloudflareRealtimeInputTransport({ controlPlaneEnabled: false })).toBe(false);
     expect(shouldUseCloudflareRealtimeInputTransport({ controlPlaneEnabled: true })).toBe(true);
+  });
+
+  it('allows public-auth Cloudflare viewers to start before runtime auth hydration', () => {
+    expect(
+      isWebRtcViewerTransportAuthReady({
+        canUseCloudflareRealtimePublicAuth: true,
+        remoteRuntimeAuthReady: false,
+      })
+    ).toBe(true);
+  });
+
+  it('keeps direct WebRTC blocked until runtime auth is ready', () => {
+    expect(
+      isWebRtcViewerTransportAuthReady({
+        canUseCloudflareRealtimePublicAuth: false,
+        remoteRuntimeAuthReady: false,
+      })
+    ).toBe(false);
   });
 });
 

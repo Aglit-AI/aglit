@@ -245,7 +245,16 @@ export class CloudflareRealtimePublisher {
       `${CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL}-${viewerSessionId}`,
       { negotiated: true, id: descriptor.id, ordered: true }
     );
-    channel.addEventListener('open', () => channel.send('ack'), { once: true });
+    const acknowledgeChannel = (): void => {
+      if (channel.readyState === 'open') {
+        channel.send('ack');
+      }
+    };
+    if (channel.readyState === 'open') {
+      acknowledgeChannel();
+    } else {
+      channel.addEventListener('open', acknowledgeChannel, { once: true });
+    }
     channel.addEventListener('message', event => {
       try {
         void this.options.onInput(JSON.parse(String(event.data)), viewerSessionId);
