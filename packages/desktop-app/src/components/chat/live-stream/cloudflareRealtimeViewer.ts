@@ -4,7 +4,6 @@ import {
 } from './cloudflareRealtimePeer';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
-  CLOUDFLARE_REMOTE_DESKTOP_CURSOR_CHANNEL,
   CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
   type CloudflareRealtimeSessionApi,
   type CloudflareRealtimeSource,
@@ -45,9 +44,12 @@ export class CloudflareRealtimeViewer {
   private readonly options: CloudflareRealtimeViewerOptions;
   private readonly createPeer: (configuration: RTCConfiguration) => RTCPeerConnection;
   private peer: RTCPeerConnection | null = null;
+  private controlPeer: RTCPeerConnection | null = null;
   private inputChannel: RTCDataChannel | null = null;
   private cursorChannel: RTCDataChannel | null = null;
   private sessionId: string | null = null;
+  private controlSessionId: string | null = null;
+  private controlPlanePromise: Promise<void> | null = null;
   private reconnectTimer: number | null = null;
   private connectPromise: Promise<void> | null = null;
   private reconnectAttempt = 0;
@@ -244,58 +246,61 @@ export class CloudflareRealtimeViewer {
     // surface controls when negotiation succeeds instead of tearing down the
     // whole viewer and starting another reconnect loop.
     if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
-      void this.establishControlPlane(peer, session.sessionId, source).catch(error => {
-        if (peer === this.peer && !this.closed) {
+      void this.ensureControlPlane().catch(error => {
+        if (!this.closed) {
           console.warn('[CloudflareRealtimeViewer] Control plane setup failed', error);
         }
       });
     }
   }
 
-  private async establishControlPlane(
-    peer: RTCPeerConnection,
-    sessionId: string,
-    source: CloudflareRealtimeSource
-  ): Promise<void> {
-    await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId);
-    if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
-    const dataResponse = await this.options.api.addDataChannels({
-      sessionId,
-      dataChannels: [
-        { location: 'local', dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL },
-        {
-          location: 'remote',
-          sessionId: source.publisherSessionId,
-          dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_CURSOR_CHANNEL,
-          waitForAck: true,
-        },
-      ],
+  private ensureControlPlane(): Promise<void> {
+    if (this.controlPlanePromise) return this.controlPlanePromise;
+    if (this.controlPeer && this.controlSessionId) return Promise.resolve();
+    this.controlPlanePromise = this.establishControlPlane().finally(() => {
+      this.controlPlanePromise = null;
     });
-    if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
-    const input = dataResponse.dataChannels.find(channel => channel.location === 'local');
-    const cursor = dataResponse.dataChannels.find(channel => channel.location === 'remote');
-    if (!input || !cursor) {
-      throw new Error('Cloudflare Realtime did not create remote desktop data channels');
-    }
-    this.inputChannel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
-      negotiated: true,
-      id: input.id,
-      ordered: true,
+    return this.controlPlanePromise;
+  }
+
+  private async establishControlPlane(): Promise<void> {
+    const session = await this.options.api.createSession({
+      correlationId: `${this.options.correlationId}:control`,
+      role: 'viewer',
     });
-    this.cursorChannel = peer.createDataChannel(
-      `${CLOUDFLARE_REMOTE_DESKTOP_CURSOR_CHANNEL}-subscribed`,
-      { negotiated: true, id: cursor.id, ordered: false, maxRetransmits: 0 }
-    );
-    this.cursorChannel.addEventListener('open', () => this.cursorChannel?.send('ack'), {
-      once: true,
+    const peer = this.createPeer({
+      bundlePolicy: 'max-bundle',
+      iceServers: session.iceServers ?? [{ urls: 'stun:stun.cloudflare.com:3478' }],
     });
-    this.cursorChannel.addEventListener('message', event => {
-      try {
-        this.options.onCursor?.(JSON.parse(String(event.data)));
-      } catch (error) {
-        console.warn('[CloudflareRealtimeViewer] Invalid cursor packet', error);
+    this.controlPeer = peer;
+    this.controlSessionId = session.sessionId;
+    const sessionId = session.sessionId;
+    try {
+      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId);
+      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
+      const dataResponse = await this.options.api.addDataChannels({
+        sessionId,
+        dataChannels: [
+          { location: 'local', dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL },
+        ],
+      });
+      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
+      const input = dataResponse.dataChannels.find(channel => channel.location === 'local');
+      if (!input) {
+        throw new Error('Cloudflare Realtime did not create the remote desktop input channel');
       }
-    });
+      this.inputChannel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
+        negotiated: true,
+        id: input.id,
+        ordered: true,
+      });
+    } catch (error) {
+      if (peer === this.controlPeer) this.controlPeer = null;
+      if (sessionId === this.controlSessionId) this.controlSessionId = null;
+      peer.close();
+      await this.options.api.closeSession?.(sessionId).catch(() => undefined);
+      throw error;
+    }
   }
 
   private async resolveSourceAfterSession(): Promise<CloudflareRealtimeSource> {
@@ -363,14 +368,20 @@ export class CloudflareRealtimeViewer {
   }
 
   private disposePeer(): void {
-    this.inputChannel?.close();
-    this.cursorChannel?.close();
-    this.inputChannel = null;
-    this.cursorChannel = null;
     this.peer?.close();
     this.peer = null;
     this.options.onPeer?.(null);
     this.options.onStream?.(null);
+  }
+
+  private disposeControlPlane(): void {
+    this.inputChannel?.close();
+    this.cursorChannel?.close();
+    this.inputChannel = null;
+    this.cursorChannel = null;
+    this.controlPeer?.close();
+    this.controlPeer = null;
+    this.controlSessionId = null;
   }
 
   async close(): Promise<void> {
@@ -381,11 +392,15 @@ export class CloudflareRealtimeViewer {
       this.reconnectTimer = null;
     }
     const sessionId = this.sessionId;
+    const controlSessionId = this.controlSessionId;
     this.sessionId = null;
     this.disposePeer();
-    if (sessionId) {
-      await this.options.api.closeSession?.(sessionId);
-    }
+    this.disposeControlPlane();
+    await Promise.all(
+      [sessionId, controlSessionId]
+        .filter((value): value is string => Boolean(value))
+        .map(value => this.options.api.closeSession?.(value))
+    );
     this.options.onStateChange?.('closed');
   }
 }

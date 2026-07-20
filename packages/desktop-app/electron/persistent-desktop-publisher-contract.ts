@@ -22,7 +22,11 @@ export type PersistentDesktopPublisherBridge = {
     request: CloudflareRealtimeManagedDeviceTransportRequest
   ): Promise<CloudflareRealtimeOrchestrationResponse>;
   discoverOrchestration(request: PersistentDesktopPublisherOrchestration): Promise<{
-    sessions: Array<{ sessionId: string; participantRole: 'publisher' | 'viewer' }>;
+    sessions: Array<{
+      sessionId: string;
+      participantRole: 'publisher' | 'viewer';
+      dataChannels?: Array<{ dataChannelName?: string; location?: 'local' | 'remote' }>;
+    }>;
   }>;
   dispatchInput(
     request: PersistentDesktopPublisherOrchestration,

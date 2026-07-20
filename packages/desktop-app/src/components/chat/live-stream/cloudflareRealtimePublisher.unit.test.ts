@@ -1,13 +1,12 @@
 import { CloudflareRealtimePublisher } from './cloudflareRealtimePublisher';
 
 describe('CloudflareRealtimePublisher', () => {
-  it('publishes video without mutating the media peer for control negotiation', async () => {
+  it('publishes video while negotiating control on an independent peer', async () => {
     const states: string[] = [];
     const published: string[] = [];
-    let establishStarted = false;
     const offer = { type: 'offer' as const, sdp: 'offer-sdp' };
     const answer = { type: 'answer' as const, sdp: 'answer-sdp' };
-    const peer = {
+    const makePeer = () => ({
       iceGatheringState: 'complete',
       connectionState: 'new',
       localDescription: offer,
@@ -22,25 +21,37 @@ describe('CloudflareRealtimePublisher', () => {
       })),
       close: jest.fn(),
       getSenders: jest.fn(() => []),
-    };
+    });
+    const mediaPeer = makePeer();
+    const controlPeer = makePeer();
     const api = {
-      createSession: jest.fn(async () => ({ sessionId: 'publisher-session' })),
+      createSession: jest
+        .fn()
+        .mockResolvedValueOnce({ sessionId: 'publisher-session' })
+        .mockResolvedValueOnce({ sessionId: 'publisher-control-session' }),
       addTracks: jest.fn(async () => ({
         requiresImmediateRenegotiation: false,
         sessionDescription: answer,
         tracks: [],
       })),
-      establishDataChannelTransport: jest.fn(() => {
-        establishStarted = true;
-        throw new Error('control transport should stay disabled');
-      }),
-      addDataChannels: jest.fn(async () => ({ dataChannels: [] })),
+      establishDataChannelTransport: jest.fn(async () => ({
+        requiresImmediateRenegotiation: false,
+        sessionDescription: answer,
+      })),
+      addDataChannels: jest.fn(async () => ({
+        dataChannels: [
+          { dataChannelName: 'aglit-remote-desktop-cursor-v1', id: 1, location: 'local' },
+        ],
+      })),
       renegotiate: jest.fn(async () => undefined),
     };
     const publisher = new CloudflareRealtimePublisher({
       api: api as any,
       correlationId: 'publisher:device-1:display-1',
-      createPeer: () => peer as any,
+      createPeer: jest
+        .fn()
+        .mockReturnValueOnce(mediaPeer as any)
+        .mockReturnValueOnce(controlPeer as any),
       onInput: async () => undefined,
       onPublished: source => {
         published.push(source.publisherSessionId);
@@ -61,8 +72,13 @@ describe('CloudflareRealtimePublisher', () => {
     });
     expect(published).toEqual(['publisher-session']);
     expect(states).toEqual(['connecting', 'connected']);
-    expect(establishStarted).toBe(false);
-    expect(peer.addTransceiver).toHaveBeenCalledWith(
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(api.establishDataChannelTransport).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'publisher-control-session' })
+    );
+    expect(mediaPeer.createDataChannel).not.toHaveBeenCalled();
+    expect(mediaPeer.addTransceiver).toHaveBeenCalledWith(
       videoTrack,
       expect.objectContaining({
         direction: 'sendonly',

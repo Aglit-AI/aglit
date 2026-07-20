@@ -14,10 +14,11 @@ device identity with its own managed keypair, runtime registration, last frame, 
 
 ## Low-latency desktop typing
 
-Browser key events are coalesced for at most 16 ms and sent through the existing authenticated
-runtime interaction API. Cloudflare Realtime is video fanout only: a failed SFU data-channel
-renegotiation must never mutate or close the media peer. The host coalesces input for at most
-another 8 ms. macOS type and key packets are written to the
+Browser key events are coalesced for at most 16 ms. Cloudflare Realtime carries them over a
+persistent reliable data channel negotiated on a dedicated control peer and session. The video
+peer is never renegotiated for data channels: a failed control negotiation closes only the control
+peer and falls back to the authenticated runtime interaction API while video continues. The host
+coalesces input for at most another 8 ms. macOS type and key packets are written to the
 persistent native helper without waiting for an acknowledgement; stdin ordering preserves key/type
 order while preventing a delayed helper acknowledgement from blocking the reliable-input queue for
 seconds. A desktop click resolves the selected window once and binds the explicit chat, stream, and
@@ -29,12 +30,17 @@ unrelated newly-frontmost application.
 ```mermaid
 sequenceDiagram
   participant UI as Stream viewer
-  participant API as Authenticated runtime API
+  participant Control as Dedicated SFU control peer
+  participant API as Authenticated HTTP fallback
   participant Host as Desktop WebRTC host
   participant Helper as Native input helper
   participant App as Click-bound remote app PID
-  UI->>API: type(text, clientSentAtEpochMs)
-  API->>Host: authorized input packet
+  UI->>Control: type(text, clientSentAtEpochMs)
+  Control->>Host: reliable input data channel
+  opt control peer unavailable
+    UI->>API: authenticated type fallback
+    API->>Host: authorized input packet
+  end
   Host->>Host: resolve session-bound PID (memory only)
   Host->>Helper: ordered fire-and-forget type/key packet + PID
   Helper->>App: native keyboard events posted to PID
@@ -247,9 +253,11 @@ because that content is the result rather than redundant image metadata.
 - Publisher authorization: send a signed orchestration POST without a viewer remote-session
   cookie, verify the consolidated middleware accepts it, and verify an unsigned request still
   receives `401`/`403` before the supervisor handler.
-- Media/control isolation: force Cloudflare's data-channel endpoint to return `502`, verify no
-  data-channel request is made by the production media path, video continues advancing, and an
-  authenticated runtime-API click still reaches the device.
+- Media/control isolation: force Cloudflare's data-channel endpoint to return `502`, verify the
+  dedicated control peer closes without mutating the media peer, video continues advancing, and an
+  authenticated runtime-API click still reaches the device. In the healthy case, verify the
+  viewer's local input channel is attached by the publisher's separate control session and typing
+  does not issue one HTTP request per batch.
 - Signaling load: with no pending events, verify one 25–30 second request replaces the previous
   250 ms polling loop and that a new answer/ICE event releases the request immediately.
 - Layout: verify a 900×700 desktop window keeps the large stream, then constrain the actual stream

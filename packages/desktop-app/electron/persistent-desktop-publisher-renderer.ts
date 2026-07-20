@@ -4,7 +4,10 @@ import {
   replacePersistentCloudflareRealtimeCapture,
   stopPersistentCloudflareRealtimePublisher,
 } from '../src/components/chat/live-stream/persistentCloudflareRealtimePublisher';
-import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from '../src/components/chat/live-stream/cloudflareRealtimeProtocol';
+import {
+  CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
+  CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
+} from '../src/components/chat/live-stream/cloudflareRealtimeProtocol';
 import type { PersistentDesktopPublisherBridge } from './persistent-desktop-publisher-contract';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 
@@ -130,7 +133,16 @@ const pollOrchestration = async () => {
         attachedViewers: attachedViewers.size,
       });
       for (const session of state.sessions) {
-        if (session.participantRole !== 'viewer' || attachedViewers.has(session.sessionId))
+        const exposesInput = session.dataChannels?.some(
+          channel =>
+            channel.location === 'local' &&
+            channel.dataChannelName === CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL
+        );
+        if (
+          session.participantRole !== 'viewer' ||
+          !exposesInput ||
+          attachedViewers.has(session.sessionId)
+        )
           continue;
         await attachPersistentCloudflareRealtimeViewerInput(session.sessionId);
         attachedViewers.add(session.sessionId);

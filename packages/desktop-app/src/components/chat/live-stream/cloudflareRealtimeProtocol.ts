@@ -2,11 +2,12 @@ export const CLOUDFLARE_REMOTE_DESKTOP_VIDEO_TRACK = 'aglit-remote-desktop-video
 export const CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL = 'aglit-remote-desktop-input-v1';
 export const CLOUDFLARE_REMOTE_DESKTOP_CURSOR_CHANNEL = 'aglit-remote-desktop-cursor-v1';
 
-// Cloudflare Realtime is the media fanout. Remote-control commands already have
-// an authenticated runtime API path, and attempting to add data channels to the
-// media peer currently makes Cloudflare reject the negotiation and tears down a
-// healthy video track. Keep media and control lifecycles independent.
-export const CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED = false;
+// Cloudflare Realtime is the media fanout and low-latency input transport. The
+// control plane must use its own peer/session: renegotiating the media peer for
+// data channels can make Cloudflare reject negotiation and tear down healthy
+// video. Keeping the lifecycles separate makes control failure fall back to the
+// authenticated runtime API without disturbing the stream.
+export const CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED = true;
 
 export type CloudflareRealtimeRole = 'publisher' | 'viewer';
 export type CloudflareRealtimeState =
