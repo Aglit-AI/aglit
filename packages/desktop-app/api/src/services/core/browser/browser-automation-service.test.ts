@@ -204,6 +204,69 @@ describe('BrowserAutomationService browser profile session modes', () => {
     jest.restoreAllMocks();
   });
 
+  it('never falls back to focus-taking desktop navigation when extension routing is unavailable', async () => {
+    const service = createService();
+    service.browserProfileServiceRef.getProfile.mockResolvedValue({
+      id: 'sandbox-profile',
+      settings: { sessionOptions: { mode: 'reusable-sandbox' } },
+    });
+    const desktopNavigation = jest
+      .spyOn(service as any, 'navigateWithDesktopAutomation')
+      .mockResolvedValue({ success: true, sessionId: 'session-1' });
+    const playwrightNavigation = jest
+      .spyOn(PlaywrightBrowserProvider.prototype, 'navigateToUrl')
+      .mockResolvedValue({
+        success: true,
+        sessionId: 'session-1',
+        url: 'https://example.com',
+        title: 'Example Domain',
+      });
+
+    const result = await service.navigateToUrl(
+      'session-1',
+      undefined,
+      'https://example.com',
+      { browserProfileId: 'sandbox-profile', startInFocus: false },
+      'root-agent'
+    );
+
+    expect(result.success).toBe(true);
+    expect(desktopNavigation).not.toHaveBeenCalled();
+    expect(playwrightNavigation).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed when ordinary Chrome extension navigation fails', async () => {
+    const service = createService();
+    service.chromeExtensionService = {};
+    service.browserProfileServiceRef.getProfile.mockResolvedValue({
+      id: 'browser-profile-no-sandbox',
+      settings: {},
+    });
+    service.navigateWithChromeExtension.mockResolvedValue({
+      success: false,
+      sessionId: 'session-1',
+      url: 'https://example.com',
+      title: '',
+      error: 'extension unavailable',
+    });
+    const desktopNavigation = jest.spyOn(service as any, 'navigateWithDesktopAutomation');
+    const playwrightNavigation = jest.spyOn(PlaywrightBrowserProvider.prototype, 'navigateToUrl');
+
+    const result = await service.navigateToUrl(
+      'session-1',
+      undefined,
+      'https://example.com',
+      { browserProfileId: 'browser-profile-no-sandbox', startInFocus: false },
+      'root-agent'
+    );
+
+    expect(result).toEqual(
+      expect.objectContaining({ success: false, error: 'extension unavailable' })
+    );
+    expect(desktopNavigation).not.toHaveBeenCalled();
+    expect(playwrightNavigation).not.toHaveBeenCalled();
+  });
+
   it('prefers the tracked browser window id when resolving extension stream window identity', () => {
     const service = createService();
     service.extensionSessions.set('session-1', {

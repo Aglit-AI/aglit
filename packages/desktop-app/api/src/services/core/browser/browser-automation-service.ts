@@ -2029,13 +2029,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return undefined;
   }
 
-  private isBundledPlaywrightMissingError(errorMessage: string | undefined): boolean {
-    if (!errorMessage) {
-      return false;
-    }
-    return errorMessage.toLowerCase().includes('unable to locate bundled playwright installation');
-  }
-
   async navigateToUrl(
     sessionId: string,
     windowId: string | undefined,
@@ -2066,8 +2059,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const extensionBrowserType = this.getRequestedExtensionBrowserType(options);
     const extensionLabel =
       extensionBrowserType === 'safari' ? 'Safari extension' : 'Chrome extension';
-    const isFileUrl = url.startsWith('file://');
-
     if (requiresRealBrowser && !extensionAllowed) {
       return {
         sessionId,
@@ -2076,25 +2067,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         success: false,
         error: `This browser profile is configured for the real browser, but ${extensionLabel} automation is unavailable.`,
       };
-    }
-
-    if (
-      extensionAllowed &&
-      extensionBrowserType === 'chrome' &&
-      isFileUrl &&
-      (await this.shouldUseDesktopAutomation(options))
-    ) {
-      const status = await this.chromeExtensionService.getExtensionStatus();
-      if (status.fileSchemeAccessAllowed !== true) {
-        console.warn(
-          '⚠️ [BrowserAutomationService] Chrome extension file URL access unavailable; using desktop automation directly:',
-          JSON.stringify({
-            extensionVersion: status.extensionVersion ?? null,
-            fileSchemeAccessAllowed: status.fileSchemeAccessAllowed ?? null,
-          })
-        );
-        return this.navigateWithDesktopAutomation(sessionId, windowId, url, options, agentId);
-      }
     }
 
     if (extensionAllowed) {
@@ -2106,101 +2078,32 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         if (extensionResult.success) {
           return extensionResult;
         }
-        if (requiresRealBrowser) {
-          if (isFileUrl && (await this.shouldUseDesktopAutomation(options))) {
-            console.warn(
-              '⚠️ [BrowserAutomationService] Real-browser extension file navigation failed; retrying local file via desktop automation:',
-              extensionResult.error || 'unknown error'
-            );
-            return this.navigateWithDesktopAutomation(sessionId, windowId, url, options, agentId);
-          }
-          return {
-            sessionId,
-            url,
-            title: '',
-            success: false,
-            error:
-              extensionResult.error ||
-              `${extensionLabel} navigation failed for a real-browser profile.`,
-          };
-        }
+        return {
+          sessionId,
+          url,
+          title: '',
+          success: false,
+          error: extensionResult.error || `${extensionLabel} navigation failed.`,
+        };
       } catch (error) {
         // The native host can be down (Chrome not running, dev extension not loaded, etc.).
-        // Treat this as a soft failure and fall back to desktop automation or Playwright.
+        // Never translate an extension failure into OS-level browser automation.
         const message = error instanceof Error ? error.message : String(error);
-        if (requiresRealBrowser) {
-          if (isFileUrl && (await this.shouldUseDesktopAutomation(options))) {
-            console.warn(
-              '⚠️ [BrowserAutomationService] Real-browser extension file navigation threw; retrying local file via desktop automation:',
-              message
-            );
-            return this.navigateWithDesktopAutomation(sessionId, windowId, url, options, agentId);
-          }
-          return {
-            sessionId,
-            url,
-            title: '',
-            success: false,
-            error: `This browser profile requires real-browser extension automation, but ${extensionLabel} navigation failed: ${message}`,
-          };
-        }
-        console.warn(
-          '⚠️ [BrowserAutomationService] Extension navigation threw; falling back:',
-          message
-        );
+        return {
+          sessionId,
+          url,
+          title: '',
+          success: false,
+          error: `${extensionLabel} navigation failed: ${message}`,
+        };
       }
-    }
-
-    if (await this.shouldUseDesktopAutomation(options)) {
-      return this.navigateWithDesktopAutomation(sessionId, windowId, url, options, agentId);
     }
 
     const extensionSession = this.getExtensionSession(sessionId);
     await this.clearExtensionSessionState(extensionSession);
     this.untrackDesktopSession(sessionId);
     this.untrackExtensionSession(sessionId);
-    const playwrightResult = await super.navigateToUrl(
-      sessionId,
-      windowId,
-      url,
-      options,
-      agentId,
-      retryAttempt
-    );
-
-    if (
-      !playwrightResult.success &&
-      this.isBundledPlaywrightMissingError(playwrightResult.error) &&
-      extensionAllowed
-    ) {
-      console.warn(
-        '[BrowserAutomationService] Playwright runtime unavailable; retrying navigation via extension backend.'
-      );
-      try {
-        const extensionFallback =
-          extensionBrowserType === 'safari'
-            ? await this.navigateWithSafariExtension(sessionId, windowId, url, options, agentId)
-            : await this.navigateWithChromeExtension(sessionId, windowId, url, options, agentId);
-        if (extensionFallback.success) {
-          return extensionFallback;
-        }
-
-        const extensionError =
-          extensionFallback.error || `${extensionLabel} navigation failed during fallback`;
-        return {
-          ...playwrightResult,
-          error: `${playwrightResult.error}\nExtension fallback failed: ${extensionError}`,
-        };
-      } catch (error) {
-        const extensionError = error instanceof Error ? error.message : String(error);
-        return {
-          ...playwrightResult,
-          error: `${playwrightResult.error}\nExtension fallback threw: ${extensionError}`,
-        };
-      }
-    }
-
-    return playwrightResult;
+    return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
   }
 
   private resolveRuntime(sessionId: string): BrowserRuntimeVariant {
