@@ -4232,6 +4232,30 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 
+  it('does not renew provider cooldown from a historical quota failure', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-old-provider-cooldown-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const service = createService();
+    const oldFailure = {
+      id: 'old-quota-run',
+      taskId: 'old-quota-task',
+      status: 'failed',
+      startedAt: new Date(Date.now() - 3 * 60 * 60_000).toISOString(),
+      finishedAt: new Date(Date.now() - 2 * 60 * 60_000).toISOString(),
+      errorDetails: 'Provider quota or rate limit reached',
+    } as any;
+
+    const decision = await (service as any).shouldHoldAutomaticTaskRetry(
+      { id: oldFailure.taskId, trigger: [] },
+      oldFailure
+    );
+
+    expect(decision).toEqual({ hold: true, reason: 'provider_limit' });
+    expect(
+      fs.existsSync(path.join(tempUserData, 'runtime', 'task-provider-limit-cooldown.json'))
+    ).toBe(false);
+  });
+
   it('keeps explicit queued chat launch tasks running until assistant execution is observed', async () => {
     const service = createService();
     const now = new Date();

@@ -35,6 +35,7 @@ export async function readTaskProviderLimitCooldown(): Promise<{
 export async function recordTaskProviderLimitCooldown(input: {
   runId: string;
   taskId: string;
+  occurredAtMs?: number;
 }): Promise<number> {
   const now = Date.now();
   const rawDuration = process.env.AGLIT_TASK_PROVIDER_LIMIT_COOLDOWN_MS;
@@ -45,7 +46,14 @@ export async function recordTaskProviderLimitCooldown(input: {
       ? parsedDuration
       : DEFAULT_TASK_PROVIDER_LIMIT_COOLDOWN_MS;
   const existing = await readTaskProviderLimitCooldown();
-  const untilMs = Math.max(existing.untilMs, now + durationMs);
+  const occurredAtMs =
+    Number.isFinite(input.occurredAtMs) && Number(input.occurredAtMs) > 0
+      ? Math.min(Number(input.occurredAtMs), now)
+      : now;
+  const untilMs = Math.max(existing.untilMs, occurredAtMs + durationMs);
+  if (untilMs <= now) {
+    return untilMs;
+  }
   const cooldownPath = getTaskProviderLimitCooldownPath();
   const tempPath = `${cooldownPath}.${process.pid}.${randomUUID()}.tmp`;
 
@@ -59,6 +67,7 @@ export async function recordTaskProviderLimitCooldown(input: {
           until: new Date(untilMs).toISOString(),
           runId: input.runId,
           taskId: input.taskId,
+          occurredAt: new Date(occurredAtMs).toISOString(),
           reason: 'provider_limit',
         },
         null,

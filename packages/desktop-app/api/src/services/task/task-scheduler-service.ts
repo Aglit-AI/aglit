@@ -3478,10 +3478,20 @@ export class TaskSchedulerService {
 
   private async recordProviderLimitCooldown(run: TaskRunDetail): Promise<void> {
     try {
+      const failureAtMs = Date.parse(run.finishedAt ?? run.startedAt ?? '');
       const untilMs = await recordTaskProviderLimitCooldown({
         runId: run.id,
         taskId: run.taskId,
+        occurredAtMs: Number.isFinite(failureAtMs) ? failureAtMs : undefined,
       });
+      if (untilMs <= Date.now()) {
+        appendTaskSchedulerDebugLog('provider_limit.cooldown_not_renewed', {
+          runId: run.id,
+          taskId: run.taskId,
+          failureAt: Number.isFinite(failureAtMs) ? new Date(failureAtMs).toISOString() : null,
+        });
+        return;
+      }
       appendTaskSchedulerDebugLog('provider_limit.cooldown_recorded', {
         runId: run.id,
         taskId: run.taskId,
