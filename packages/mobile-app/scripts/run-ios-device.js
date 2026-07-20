@@ -152,6 +152,9 @@ if (loadEnvFile('.env.production')) {
     '[mobile-app] Warning: .env.production not found, using production public endpoint defaults'
   );
 }
+if (loadEnvFile('.env.local')) {
+  console.log('[mobile-app] Loaded local device-build secrets from .env.local');
+}
 
 const createSymlinkIfNeeded = (target, source) => {
   try {
@@ -655,7 +658,9 @@ function getExpoTunnelHost(port) {
   let randomness = '';
   try {
     const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    randomness = String(settings.urlRandomness || '').trim().toLowerCase();
+    randomness = String(settings.urlRandomness || '')
+      .trim()
+      .toLowerCase();
   } catch {}
 
   if (!randomness) {
@@ -799,15 +804,18 @@ async function startHostBridgeMetroProxy() {
           ? { advertisedHost: HOST_IOS_METRO_PROXY_ADVERTISE_HOST }
           : defaultIphoneReachableHost
             ? { advertisedHost: defaultIphoneReachableHost }
-          : {}),
+            : {}),
       };
 
       try {
-        const response = await fetch(`${HOST_IOS_BRIDGE_URL.replace(/\/$/, '')}/metro-proxy/start`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
+        const response = await fetch(
+          `${HOST_IOS_BRIDGE_URL.replace(/\/$/, '')}/metro-proxy/start`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          }
+        );
         const body = await response.json().catch(() => null);
         if (!response.ok || body?.ok === false || !body?.url) {
           throw new Error(body?.error || response.statusText || 'host bridge Metro proxy failed');
@@ -855,9 +863,7 @@ function writeGeneratedDevServerURL(url) {
 
 function withTemporaryXcodeEnvUpdates(contents, callback) {
   const hadExistingFile = fs.existsSync(XCODE_ENV_UPDATES_PATH);
-  const existingContents = hadExistingFile
-    ? fs.readFileSync(XCODE_ENV_UPDATES_PATH, 'utf8')
-    : null;
+  const existingContents = hadExistingFile ? fs.readFileSync(XCODE_ENV_UPDATES_PATH, 'utf8') : null;
   if (contents) {
     fs.writeFileSync(XCODE_ENV_UPDATES_PATH, contents, 'utf8');
   }
@@ -1086,7 +1092,13 @@ function installAndLaunchViaHostBridge(device, appPath) {
   const launchResult = spawnSyncLowPriority(
     process.execPath,
     initialUrl
-      ? [HOST_IOS_DEVICE_CLIENT_PATH, 'launch-dev-client', device.udid, 'ai.aglit.mobile', initialUrl]
+      ? [
+          HOST_IOS_DEVICE_CLIENT_PATH,
+          'launch-dev-client',
+          device.udid,
+          'ai.aglit.mobile',
+          initialUrl,
+        ]
       : [HOST_IOS_DEVICE_CLIENT_PATH, 'launch', device.udid, 'ai.aglit.mobile'],
     {
       cwd: WORKSPACE_ROOT,
