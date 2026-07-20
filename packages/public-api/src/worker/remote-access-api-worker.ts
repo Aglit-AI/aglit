@@ -12613,13 +12613,19 @@ const handleGetRemoteDesktopRealtimeOrchestration = async (c: HonoRequestContext
   }
   const sessions = (
     await listCloudflareRealtimeSessionsForScope(env, {
+      agentId,
+      chatSessionId,
       deviceId,
       streamId,
+      workspaceId,
     })
   )
     .filter(
       session =>
         session.deviceId === deviceId &&
+        session.workspaceId === workspaceId &&
+        session.chatSessionId === chatSessionId &&
+        session.agentId === agentId &&
         (session.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID) === streamId
     )
     .map(session => ({

@@ -46,7 +46,10 @@ export type CloudflareRealtimeSessionRecord = {
 export type CloudflareRealtimeScope = Pick<
   CloudflareRealtimeSessionRecord,
   'deviceId' | 'streamId'
->;
+> &
+  Partial<
+    Pick<CloudflareRealtimeSessionRecord, 'agentId' | 'chatSessionId' | 'workspaceId'>
+  >;
 
 export type CloudflareRealtimeSourceScope = Pick<
   CloudflareRealtimeSessionRecord,
@@ -112,6 +115,9 @@ const scopeMatches = (
   scope: CloudflareRealtimeScope
 ): boolean =>
   record.deviceId === scope.deviceId &&
+  (!scope.workspaceId || record.workspaceId === scope.workspaceId) &&
+  (!scope.chatSessionId || record.chatSessionId === scope.chatSessionId) &&
+  (!scope.agentId || record.agentId === scope.agentId) &&
   (record.streamId || DEFAULT_REALTIME_STREAM_ID) ===
     (scope.streamId || DEFAULT_REALTIME_STREAM_ID);
 
@@ -123,9 +129,27 @@ const sourceScopeMatches = (
   (record.streamId || DEFAULT_REALTIME_STREAM_ID) ===
     (scope.streamId || DEFAULT_REALTIME_STREAM_ID);
 
-export const buildCloudflareRealtimeScopePrefix = (scope: CloudflareRealtimeScope): string => {
+const buildLegacyCloudflareRealtimeScopePrefix = (scope: CloudflareRealtimeScope): string => {
   const digest = createHash('sha256')
     .update([scope.deviceId, scope.streamId || DEFAULT_REALTIME_STREAM_ID].join('\u001f'))
+    .digest('hex');
+  return `${REALTIME_SCOPE_KEY_PREFIX}${digest}:`;
+};
+
+export const buildCloudflareRealtimeScopePrefix = (scope: CloudflareRealtimeScope): string => {
+  if (!scope.workspaceId || !scope.chatSessionId || !scope.agentId) {
+    return buildLegacyCloudflareRealtimeScopePrefix(scope);
+  }
+  const digest = createHash('sha256')
+    .update(
+      [
+        scope.deviceId,
+        scope.workspaceId,
+        scope.chatSessionId,
+        scope.agentId,
+        scope.streamId || DEFAULT_REALTIME_STREAM_ID,
+      ].join('\u001f')
+    )
     .digest('hex');
   return `${REALTIME_SCOPE_KEY_PREFIX}${digest}:`;
 };
@@ -162,6 +186,11 @@ export const storeCloudflareRealtimeSession = async (
         expirationTtl: REALTIME_SESSION_TTL_SECONDS,
       }
     ),
+    env.USER_SESSIONS.put(
+      `${buildLegacyCloudflareRealtimeScopePrefix(record)}${record.realtimeSessionId}`,
+      record.realtimeSessionId,
+      { expirationTtl: REALTIME_SESSION_TTL_SECONDS }
+    ),
   ];
   if (record.participantRole === 'publisher') {
     writes.push(
@@ -196,6 +225,11 @@ export const deleteCloudflareRealtimeSession = async (
   const deletes: Promise<void>[] = [env.USER_SESSIONS.delete(sessionKey(realtimeSessionId))];
   if (record) {
     deletes.push(env.USER_SESSIONS.delete(scopeMembershipKey(record, realtimeSessionId)));
+    deletes.push(
+      env.USER_SESSIONS.delete(
+        `${buildLegacyCloudflareRealtimeScopePrefix(record)}${realtimeSessionId}`
+      )
+    );
     if (record.participantRole === 'publisher') {
       deletes.push(env.USER_SESSIONS.delete(sourceScopeMembershipKey(record, realtimeSessionId)));
     }

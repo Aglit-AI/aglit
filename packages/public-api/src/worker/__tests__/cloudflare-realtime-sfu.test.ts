@@ -203,8 +203,11 @@ describe('Cloudflare Realtime SFU adapter', () => {
     await expect(loadCloudflareRealtimeSession(env, 'publisher-session')).resolves.toBeNull();
     await expect(
       listCloudflareRealtimeSessionsForScope(env, {
+        agentId: 'agent-1',
+        chatSessionId: 'chat-1',
         deviceId: 'device-1',
         streamId: 'display-1',
+        workspaceId: 'workspace-1',
       })
     ).resolves.toEqual([]);
   });
@@ -240,7 +243,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
 
     await expect(listCloudflareRealtimeSessionsForScope(env, scope)).resolves.toEqual([
       expect.objectContaining({ realtimeSessionId: 'scope-session', chatSessionId: 'chat-a' }),
-      expect.objectContaining({ realtimeSessionId: 'other-session', chatSessionId: 'chat-b' }),
     ]);
     expect(listSpy).toHaveBeenCalledWith(expect.objectContaining({ prefix: scopePrefix }));
     expect(listSpy.mock.calls.every(([options]) => Boolean(options?.prefix))).toBe(true);
