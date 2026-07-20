@@ -12354,11 +12354,18 @@ const handleEstablishRemoteDesktopRealtimeDataChannel = async (c: HonoRequestCon
       action: 'establish-datachannels',
       realtimeSessionId: authorized.record.realtimeSessionId,
       body: {
-        datachannel: { location: 'remote', dataChannelName: 'server-events' },
+        dataChannel: { location: 'remote', dataChannelName: 'server-events' },
         ...(isRealtimeSessionDescription(authorized.body.sessionDescription)
           ? { sessionDescription: authorized.body.sessionDescription }
           : {}),
       },
+    });
+    console.info('[RemoteDesktopRealtime] datachannel-establish-response', {
+      realtimeSessionId: authorized.record.realtimeSessionId,
+      responseKeys: Object.keys(payload).sort(),
+      hasSessionDescription: Boolean(asRecord(payload.sessionDescription)),
+      requiresImmediateRenegotiation: payload.requiresImmediateRenegotiation === true,
+      dataChannelKeys: Object.keys(asRecord(payload.dataChannel) ?? {}).sort(),
     });
     return respond(payload, 200);
   } catch (error) {

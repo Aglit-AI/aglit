@@ -674,7 +674,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       const body = (await request.json()) as Record<string, unknown>;
       if (request.url.endsWith('/datachannels/establish')) {
         expect(body).toEqual({
-          datachannel: { location: 'remote', dataChannelName: 'server-events' },
+          dataChannel: { location: 'remote', dataChannelName: 'server-events' },
           sessionDescription: { type: 'offer', sdp: 'data-offer' },
         });
         return new Response(JSON.stringify({ dataChannel: { id: 0 } }), { status: 200 });
