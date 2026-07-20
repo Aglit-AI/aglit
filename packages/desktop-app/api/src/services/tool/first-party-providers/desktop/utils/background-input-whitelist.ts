@@ -8,7 +8,13 @@ interface BackgroundInputEntry {
   avoidForegroundFallback?: boolean;
 }
 
-const MACOS_BACKGROUND_INPUT: BackgroundInputEntry[] = [];
+const MACOS_BACKGROUND_INPUT: BackgroundInputEntry[] = [
+  {
+    appIds: ['*'],
+    actions: ['click', 'type', 'scroll', 'key'],
+    avoidForegroundFallback: true,
+  },
+];
 
 const WINDOWS_BACKGROUND_INPUT: BackgroundInputEntry[] = [
   {
@@ -22,7 +28,9 @@ const BACKGROUND_INPUT_WHITELIST: Partial<Record<NodeJS.Platform, BackgroundInpu
   win32: WINDOWS_BACKGROUND_INPUT,
 };
 
-const BACKGROUND_INPUT_ENABLED = process.env.AGLIT_BACKGROUND_INPUT_ENABLED === 'true';
+const BACKGROUND_INPUT_ENABLED =
+  process.env.AGLIT_BACKGROUND_INPUT_ENABLED !== 'false' &&
+  (process.platform === 'darwin' || process.env.AGLIT_BACKGROUND_INPUT_ENABLED === 'true');
 const STRICT_BACKGROUND_WHITELIST = process.env.AGLIT_BACKGROUND_INPUT_STRICT === 'true';
 
 const normalizeIdentifier = (value?: string | null): string[] => {
@@ -67,7 +75,7 @@ export const isBackgroundInputAllowed = (options: {
     if (!entry.actions.includes(options.action)) {
       return false;
     }
-    return entry.appIds.some(id => candidates.includes(id.toLowerCase()));
+    return entry.appIds.some(id => id === '*' || candidates.includes(id.toLowerCase()));
   });
 
   if (matchedEntry) {
@@ -109,6 +117,6 @@ export const shouldAvoidForegroundFallback = (options: {
     if (!entry.avoidForegroundFallback || !entry.actions.includes(options.action)) {
       return false;
     }
-    return entry.appIds.some(id => candidates.includes(id.toLowerCase()));
+    return entry.appIds.some(id => id === '*' || candidates.includes(id.toLowerCase()));
   });
 };

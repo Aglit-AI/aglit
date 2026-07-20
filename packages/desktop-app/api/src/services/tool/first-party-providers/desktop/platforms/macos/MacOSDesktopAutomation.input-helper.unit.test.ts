@@ -15,10 +15,7 @@ import {
   dispatchMacWebRtcInput,
   getMacWebRtcCursorSnapshot,
 } from '../../../../../core/desktop/macos-webrtc-input-worker';
-import {
-  MacOSDesktopAutomation,
-  terminateSwiftProcessGroup,
-} from './MacOSDesktopAutomation';
+import { MacOSDesktopAutomation, terminateSwiftProcessGroup } from './MacOSDesktopAutomation';
 
 const originalPlatform = process.platform;
 
@@ -50,6 +47,51 @@ describe('MacOSDesktopAutomation native input helper routing', () => {
       undefined
     );
     expect(automation.getAutomationMethod()).toBe('macos_input_helper');
+  });
+
+  it('routes process-scoped clicks through the native helper without global fallback', async () => {
+    const automation = new MacOSDesktopAutomation();
+
+    await expect(automation.clickInProcess(4242, 12.4, 33.6, 'double')).resolves.toEqual({
+      success: true,
+    });
+
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      { type: 'click', pid: 4242, x: 12, y: 34, clickType: 'double' },
+      undefined,
+      undefined
+    );
+  });
+
+  it('routes process-scoped typing, scrolling, and keys through the native helper', async () => {
+    const automation = new MacOSDesktopAutomation();
+
+    await expect(automation.typeToProcess(4242, 'hello')).resolves.toEqual({ success: true });
+    await expect(automation.scrollInProcess(4242, 80, 'down')).resolves.toEqual({
+      success: true,
+    });
+    await expect(automation.sendKeyToProcess(4242, 36, { command: true })).resolves.toEqual({
+      success: true,
+    });
+
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
+      1,
+      { type: 'type', pid: 4242, text: 'hello' },
+      undefined,
+      undefined
+    );
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
+      2,
+      { type: 'scroll', pid: 4242, deltaX: 0, deltaY: -80 },
+      undefined,
+      undefined
+    );
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
+      3,
+      { type: 'key', pid: 4242, keyCode: 36, modifiers: { command: true } },
+      undefined,
+      undefined
+    );
   });
 
   it('falls back to the accessibility-backed click when HID injection is rejected', async () => {

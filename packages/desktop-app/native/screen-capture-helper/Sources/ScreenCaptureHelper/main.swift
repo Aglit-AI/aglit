@@ -146,6 +146,7 @@ struct InputCommand: Decodable {
     let forceHid: Bool?
     let text: String?
     let key: String?
+    let keyCode: UInt16?
     let keyEvent: String?
     let holdMs: Int?
     let modifiers: InputModifiers?
@@ -384,7 +385,16 @@ private func pressAXDescendant(containing point: CGPoint, from root: AXUIElement
     return false
 }
 
-private func pressAccessibilityElement(at point: CGPoint) -> Bool {
+private func pressAccessibilityElement(at point: CGPoint, pid: Int32? = nil) -> Bool {
+    if let pid = pid, pid > 0 {
+        let app = AXUIElementCreateApplication(pid)
+        if pressAXDescendant(containing: point, from: app) {
+            return true
+        }
+        sckLog("No pressable accessibility element found for pid=\(pid) at \(Int(point.x)),\(Int(point.y))", force: true)
+        return false
+    }
+
     let trusted = AXIsProcessTrusted()
     let systemWide = AXUIElementCreateSystemWide()
     var element: AXUIElement?
@@ -426,7 +436,7 @@ private func clickMouse(_ point: CGPoint, clickType: String?, pid: Int32? = nil,
     usleep(8_000)
     // WebRTC desktop stream clicks pass forceHid so the remote click is delivered
     // as mouse movement/down/up CGEvents instead of an Accessibility AXPress.
-    if !forceHid, pid == nil, clickType != "right", pressAccessibilityElement(at: point) {
+    if !forceHid, clickType != "right", pressAccessibilityElement(at: point, pid: pid) {
         return
     }
     let rightClick = clickType == "right"
@@ -703,6 +713,35 @@ private func selectAllFocusedText(pid: Int32?) -> Bool {
 }
 
 private func sendKeyCommand(_ command: InputCommand) throws {
+    if let keyCode = command.keyCode {
+        let flags = flagsFor(command.modifiers)
+        let event = (command.keyEvent ?? "press").lowercased()
+        func post(_ keyDown: Bool) throws {
+            guard let keyEvent = CGEvent(
+                keyboardEventSource: nil,
+                virtualKey: CGKeyCode(keyCode),
+                keyDown: keyDown
+            ) else {
+                throw HelperError.inputFailed("Failed to create key event")
+            }
+            keyEvent.flags = flags
+            postKeyboardEvent(keyEvent, pid: command.pid)
+        }
+        switch event {
+        case "down":
+            try post(true)
+        case "up":
+            try post(false)
+        case "press":
+            try post(true)
+            usleep(useconds_t(max(0, command.holdMs ?? 18) * 1000))
+            try post(false)
+        default:
+            throw HelperError.inputFailed("Unsupported key event: \(event)")
+        }
+        return
+    }
+
     let key = command.key ?? ""
     let event = (command.keyEvent ?? "press").lowercased()
     if event == "press",

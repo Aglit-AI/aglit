@@ -31,6 +31,7 @@ type MacWebRtcInputCommand = {
   pid?: number;
   text?: string;
   key?: string;
+  keyCode?: number;
   keyEvent?: 'press' | 'down' | 'up';
   holdMs?: number;
   modifiers?: {

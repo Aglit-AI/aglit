@@ -135,7 +135,11 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
           x: Math.round(x),
           y: Math.round(y),
           clickType:
-            clickType === 'double' ? ('double' as const) : clickType === 'right' ? ('right' as const) : ('left' as const),
+            clickType === 'double'
+              ? ('double' as const)
+              : clickType === 'right'
+                ? ('right' as const)
+                : ('left' as const),
         };
         try {
           // A coordinate click is an explicit pointer action. Prefer real mouse down/up events;
@@ -1796,10 +1800,7 @@ JSON.stringify(result);
     }
   }
 
-  /**
-   * Type text using CGEventPost to HID event tap.
-   * Posts globally to the system event queue.
-   */
+  /** Type text directly to a process without changing the system foreground app. */
   async typeToProcess(
     pid: number,
     text: string,
@@ -1811,120 +1812,20 @@ JSON.stringify(result);
       return { success: true };
     }
 
-    // Escape text for JXA string literal
-    const escapedText = text
-      .replace(/\\/g, '\\\\')
-      .replace(/'/g, "\\'")
-      .replace(/\n/g, '\\n')
-      .replace(/\r/g, '\\r');
-
-    const charDelayUs = (options?.charDelayMs || 0) * 1000;
-
-    const script = `
-      ObjC.import('Cocoa');
-      ObjC.import('CoreGraphics');
-      ObjC.import('Foundation');
-
-      const stdoutHandle = $.NSFileHandle.fileHandleWithStandardOutput;
-      function writeResult(result) {
-        const text = JSON.stringify(result) + '\\n';
-        const data = $(text).dataUsingEncoding($.NSUTF8StringEncoding);
-        stdoutHandle.writeData(data);
-      }
-
-      const pid = ${pid};
-      const text = '${escapedText}';
-      const charDelayUs = ${charDelayUs};
-      function sleepMicros(us) {
-        if (!us || us <= 0) return;
-        $.NSThread.sleepForTimeInterval(us / 1000000);
-      }
-      const pressEnter = ${options?.pressEnter ? 'true' : 'false'};
-
-      // Create an event source for all events
-      const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
-
-      function typeChar(char) {
-        // Handle special characters
-        if (char === '\\n' || char === '\\r') {
-          sendKeyCode(36, false); // Enter key
-          return;
-        }
-
-        // Create key event and set Unicode string using NSString bridge
-        const keyDown = $.CGEventCreateKeyboardEvent(eventSource, 0, true);
-        const keyUp = $.CGEventCreateKeyboardEvent(eventSource, 0, false);
-
-        if (!keyDown || !keyUp) {
-          throw new Error('Failed to create key event');
-        }
-
-        // Convert JS string to NSString, get UTF-16 character
-        const nsStr = $(char);
-        const charCode = nsStr.characterAtIndex(0);
-
-        // Create NSData with UTF-16 encoding of the character
-        const utf16Data = nsStr.dataUsingEncoding($.NSUTF16LittleEndianStringEncoding);
-        if (utf16Data && utf16Data.length >= 2) {
-          $.CGEventKeyboardSetUnicodeString(keyDown, 1, utf16Data.bytes);
-          $.CGEventKeyboardSetUnicodeString(keyUp, 1, utf16Data.bytes);
-        }
-
-        // Post to HID event tap (global) - CGEventPostToPid is not available
-        $.CGEventPost($.kCGHIDEventTap, keyDown);
-        $.CGEventPost($.kCGHIDEventTap, keyUp);
-
-        // Release events
-        $.CFRelease(keyDown);
-        $.CFRelease(keyUp);
-      }
-
-      function sendKeyCode(keyCode, shift) {
-        const keyDown = $.CGEventCreateKeyboardEvent(eventSource, keyCode, true);
-        const keyUp = $.CGEventCreateKeyboardEvent(eventSource, keyCode, false);
-
-        if (shift) {
-          $.CGEventSetFlags(keyDown, $.kCGEventFlagMaskShift);
-        }
-
-        $.CGEventPost($.kCGHIDEventTap, keyDown);
-        $.CGEventPost($.kCGHIDEventTap, keyUp);
-
-        $.CFRelease(keyDown);
-        $.CFRelease(keyUp);
-      }
-
-      try {
-        for (let i = 0; i < text.length; i++) {
-          typeChar(text[i]);
-          sleepMicros(charDelayUs);
-        }
-
-        if (pressEnter) {
-          sendKeyCode(36, false);
-        }
-
-        if (eventSource) {
-          $.CFRelease(eventSource);
-        }
-
-        writeResult({ success: true });
-      } catch (e) {
-        writeResult({ success: false, error: String(e) });
-      }
-    `;
-
     try {
-      const { stdout } = await execAsync(
-        `osascript -l JavaScript -e '${script.replace(/'/g, "'\"'\"'")}'`,
-        { timeout: 10000 + text.length * 10 }
-      );
-
-      try {
-        return JSON.parse(stdout.trim());
-      } catch {
-        return { success: true };
+      const delayMs = Math.max(0, options?.charDelayMs ?? 0);
+      if (delayMs > 0) {
+        for (const character of text) {
+          await this.dispatchNativeInput({ type: 'type', pid, text: character });
+          await new Promise(resolve => setTimeout(resolve, delayMs));
+        }
+      } else {
+        await this.dispatchNativeInput({ type: 'type', pid, text });
       }
+      if (options?.pressEnter) {
+        await this.dispatchNativeInput({ type: 'key', pid, keyCode: 36 });
+      }
+      return { success: true };
     } catch (error: any) {
       return {
         success: false,
@@ -1933,10 +1834,7 @@ JSON.stringify(result);
     }
   }
 
-  /**
-   * Click at coordinates using CGEventPost to HID event tap.
-   * Posts globally to the system event queue.
-   */
+  /** Click a process-scoped AX target or post the mouse event directly to its PID. */
   async clickInProcess(
     pid: number,
     x: number,
@@ -1945,7 +1843,13 @@ JSON.stringify(result);
   ): Promise<{ success: boolean; error?: string }> {
     this.ensureMacPlatform();
     try {
-      await this.runJxaMouseClick(x, y, clickType ?? 'left', 0);
+      await this.dispatchNativeInput({
+        type: 'click',
+        pid,
+        x: Math.round(x),
+        y: Math.round(y),
+        clickType: clickType === 'double' ? 'double' : clickType === 'right' ? 'right' : 'left',
+      });
       return { success: true };
     } catch (error: any) {
       return {
@@ -2081,10 +1985,7 @@ $.CGEventPost($.kCGHIDEventTap, moveEvent);
     }
   }
 
-  /**
-   * Scroll using CGEventPost to HID event tap.
-   * Posts globally to the system event queue.
-   */
+  /** Scroll directly in a process without changing the system foreground app. */
   async scrollInProcess(
     pid: number,
     amount: number,
@@ -2113,63 +2014,14 @@ $.CGEventPost($.kCGHIDEventTap, moveEvent);
         vertical = delta;
     }
 
-    const script = `
-      ObjC.import('CoreGraphics');
-      ObjC.import('Foundation');
-
-      const stdoutHandle = $.NSFileHandle.fileHandleWithStandardOutput;
-      function writeResult(result) {
-        const text = JSON.stringify(result) + '\\n';
-        const data = $(text).dataUsingEncoding($.NSUTF8StringEncoding);
-        stdoutHandle.writeData(data);
-      }
-
-      const pid = ${pid};
-      const vertical = ${vertical};
-      const horizontal = ${horizontal};
-
-      try {
-        const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
-        const wheelCount = horizontal === 0 ? 1 : 2;
-        const event = $.CGEventCreateScrollWheelEvent(
-          eventSource,
-          $.kCGScrollEventUnitPixel,
-          wheelCount,
-          vertical,
-          horizontal,
-          0
-        );
-
-        if (!event) {
-          throw new Error('Failed to create scroll event');
-        }
-
-        // Post to HID event tap (global) - CGEventPostToPid is not available
-        $.CGEventPost($.kCGHIDEventTap, event);
-
-        // Release resources
-        $.CFRelease(event);
-        if (eventSource) {
-          $.CFRelease(eventSource);
-        }
-
-        writeResult({ success: true });
-      } catch (e) {
-        writeResult({ success: false, error: String(e) });
-      }
-    `;
-
     try {
-      const { stdout } = await execAsync(
-        `osascript -l JavaScript -e '${script.replace(/'/g, "'\"'\"'")}'`,
-        { timeout: 5000 }
-      );
-
-      try {
-        return JSON.parse(stdout.trim());
-      } catch {
-        return { success: true };
-      }
+      await this.dispatchNativeInput({
+        type: 'scroll',
+        pid,
+        deltaX: horizontal === 0 ? 0 : -horizontal,
+        deltaY: vertical === 0 ? 0 : -vertical,
+      });
+      return { success: true };
     } catch (error: any) {
       return {
         success: false,
@@ -2178,10 +2030,7 @@ $.CGEventPost($.kCGHIDEventTap, moveEvent);
     }
   }
 
-  /**
-   * Send a key press using CGEventPost to HID event tap.
-   * Posts globally to the system event queue.
-   */
+  /** Send a key press directly to a process without changing foreground focus. */
   async sendKeyToProcess(
     pid: number,
     keyCode: number,
@@ -2189,69 +2038,9 @@ $.CGEventPost($.kCGHIDEventTap, moveEvent);
   ): Promise<{ success: boolean; error?: string }> {
     this.ensureMacPlatform();
 
-    let flagsMask = 0;
-    if (modifiers?.shift) flagsMask |= 0x00020000; // kCGEventFlagMaskShift
-    if (modifiers?.control) flagsMask |= 0x00040000; // kCGEventFlagMaskControl
-    if (modifiers?.option) flagsMask |= 0x00080000; // kCGEventFlagMaskAlternate
-    if (modifiers?.command) flagsMask |= 0x00100000; // kCGEventFlagMaskCommand
-
-    const script = `
-      ObjC.import('Cocoa');
-      ObjC.import('CoreGraphics');
-      ObjC.import('Foundation');
-
-      const stdoutHandle = $.NSFileHandle.fileHandleWithStandardOutput;
-      function writeResult(result) {
-        const text = JSON.stringify(result) + '\\n';
-        const data = $(text).dataUsingEncoding($.NSUTF8StringEncoding);
-        stdoutHandle.writeData(data);
-      }
-
-      const pid = ${pid};
-      const keyCode = ${keyCode};
-      const flagsMask = ${flagsMask};
-
-      try {
-        const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
-        const keyDown = $.CGEventCreateKeyboardEvent(eventSource, keyCode, true);
-        const keyUp = $.CGEventCreateKeyboardEvent(eventSource, keyCode, false);
-
-        if (!keyDown || !keyUp) {
-          throw new Error('Failed to create key event');
-        }
-
-        if (flagsMask !== 0) {
-          $.CGEventSetFlags(keyDown, flagsMask);
-        }
-
-        // Post to HID event tap (global) - CGEventPostToPid is not available
-        $.CGEventPost($.kCGHIDEventTap, keyDown);
-        $.CGEventPost($.kCGHIDEventTap, keyUp);
-
-        // Release resources
-        $.CFRelease(keyDown);
-        $.CFRelease(keyUp);
-        if (eventSource) {
-          $.CFRelease(eventSource);
-        }
-
-        writeResult({ success: true });
-      } catch (e) {
-        writeResult({ success: false, error: String(e) });
-      }
-    `;
-
     try {
-      const { stdout } = await execAsync(
-        `osascript -l JavaScript -e '${script.replace(/'/g, "'\"'\"'")}'`,
-        { timeout: 5000 }
-      );
-
-      try {
-        return JSON.parse(stdout.trim());
-      } catch {
-        return { success: true };
-      }
+      await this.dispatchNativeInput({ type: 'key', pid, keyCode, modifiers });
+      return { success: true };
     } catch (error: any) {
       return {
         success: false,

@@ -16,8 +16,8 @@ describe('background input whitelist', () => {
     jest.resetModules();
   });
 
-  it('does not force background-only Meridian input when background input is disabled', () => {
-    delete process.env.AGLIT_BACKGROUND_INPUT_ENABLED;
+  it('allows an explicit opt-out from process-scoped macOS input', () => {
+    process.env.AGLIT_BACKGROUND_INPUT_ENABLED = 'false';
     const { isBackgroundInputAllowed, shouldAvoidForegroundFallback } = loadModule();
 
     expect(
@@ -36,8 +36,8 @@ describe('background input whitelist', () => {
     ).toBe(false);
   });
 
-  it('does not force Meridian into background-only input when background input is enabled', () => {
-    process.env.AGLIT_BACKGROUND_INPUT_ENABLED = 'true';
+  it('uses process-scoped macOS input and forbids a foreground fallback by default', () => {
+    delete process.env.AGLIT_BACKGROUND_INPUT_ENABLED;
     const { isBackgroundInputAllowed, shouldAvoidForegroundFallback } = loadModule();
 
     expect(
@@ -46,13 +46,13 @@ describe('background input whitelist', () => {
         action: 'click',
         platform: 'darwin',
       })
-    ).toBe(false);
+    ).toBe(true);
     expect(
       shouldAvoidForegroundFallback({
         appId: 'com.meridian.desktop',
         action: 'click',
         platform: 'darwin',
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 });
