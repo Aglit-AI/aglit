@@ -4,11 +4,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import {
-  getPublicChatAuthSessionId,
-  getPublicChatSessionOwnerToken,
-  isRemoteUserChat,
-} from '../../../config/api';
+import { isRemoteUserChat } from '../../../config/api';
 import {
   WEBRTC_HANDSHAKE_TIMEOUT_MS,
   WEBRTC_POLL_FAILURE_LIMIT,
@@ -1042,10 +1038,8 @@ export const useWebRtcLiveStreamViewer = ({
     };
 
     try {
-      const hasPublicAuthSession = Boolean(getPublicChatAuthSessionId());
       if (
         shouldPrimeRemoteSessionAuth({
-          hasPublicAuthSession,
           isScopedRemoteChat: isScopedRemoteChat(),
           primedSessionId: viewerAuthPrimedSessionRef.current,
           sessionId,
@@ -1055,15 +1049,11 @@ export const useWebRtcLiveStreamViewer = ({
           await getRuntimeAPI().checkAuth(sessionId, workspaceId ?? undefined);
           viewerAuthPrimedSessionRef.current = sessionId;
         } catch (error) {
-          if (!getPublicChatSessionOwnerToken(sessionId)) {
-            console.warn(
-              '[WebRTCLiveStreamWindow] Failed to prime scoped auth before WebRTC create:',
-              error
-            );
-          }
+          console.warn(
+            '[WebRTCLiveStreamWindow] Failed to prime scoped auth before WebRTC create:',
+            error
+          );
         }
-      } else if (hasPublicAuthSession) {
-        viewerAuthPrimedSessionRef.current = sessionId;
       }
       const createChatScopedSession = shouldCreateChatScopedWebRtcSession(sessionId);
       const createEndpoint = createChatScopedSession

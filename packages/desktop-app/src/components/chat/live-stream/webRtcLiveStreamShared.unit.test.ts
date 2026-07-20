@@ -166,7 +166,7 @@ describe('WebRTC polling failure classification', () => {
   it.each(['authentication_required', 'user_not_found'])(
     'retries a viewer bootstrap that races public auth: %s',
     code => {
-      expect(isTransientWebRtcFailure({ code })).toBe(true);
+      expect(isTransientWebRtcFailure({ payload: { error: code } })).toBe(true);
     }
   );
 

@@ -115,7 +115,6 @@ describe('remote viewer auth priming', () => {
   it('primes workspace-scoped viewers before their first encrypted signaling response', () => {
     expect(
       shouldPrimeRemoteSessionAuth({
-        hasPublicAuthSession: false,
         isScopedRemoteChat: true,
         primedSessionId: null,
         sessionId: 'session_demo',
@@ -123,18 +122,9 @@ describe('remote viewer auth priming', () => {
     ).toBe(true);
   });
 
-  it('does not repeat priming when public API auth is already available', () => {
+  it('does not repeat priming after the active viewer session was validated', () => {
     expect(
       shouldPrimeRemoteSessionAuth({
-        hasPublicAuthSession: true,
-        isScopedRemoteChat: true,
-        primedSessionId: null,
-        sessionId: 'session_demo',
-      })
-    ).toBe(false);
-    expect(
-      shouldPrimeRemoteSessionAuth({
-        hasPublicAuthSession: false,
         isScopedRemoteChat: true,
         primedSessionId: 'session_demo',
         sessionId: 'session_demo',
@@ -142,13 +132,12 @@ describe('remote viewer auth priming', () => {
     ).toBe(false);
   });
 
-  it('requires public API auth even when chat capability state already exists', () => {
+  it('validates stored public auth instead of treating its presence as readiness', () => {
     expect(
       shouldPrimeRemoteSessionAuth({
-        hasPublicAuthSession: false,
         isScopedRemoteChat: true,
         primedSessionId: null,
-        sessionId: 'session_with_owner_capability',
+        sessionId: 'session_demo',
       })
     ).toBe(true);
   });

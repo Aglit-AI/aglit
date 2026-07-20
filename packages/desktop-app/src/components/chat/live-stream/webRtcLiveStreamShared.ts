@@ -695,10 +695,16 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
     errorRecord?.body && typeof errorRecord.body === 'object'
       ? (errorRecord.body as Record<string, unknown>)
       : null;
+  const payload =
+    errorRecord?.payload && typeof errorRecord.payload === 'object'
+      ? (errorRecord.payload as Record<string, unknown>)
+      : null;
   const code =
     (typeof errorRecord?.code === 'string' ? errorRecord.code : null) ||
     (typeof body?.error === 'string' ? body.error : null) ||
-    (typeof body?.code === 'string' ? body.code : null);
+    (typeof body?.code === 'string' ? body.code : null) ||
+    (typeof payload?.error === 'string' ? payload.error : null) ||
+    (typeof payload?.code === 'string' ? payload.code : null);
   if (
     code === 'publisher_not_ready' ||
     code === 'runtime_unavailable' ||

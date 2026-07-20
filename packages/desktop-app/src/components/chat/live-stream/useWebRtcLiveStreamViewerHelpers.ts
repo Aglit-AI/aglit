@@ -138,16 +138,14 @@ export const shouldUseCloudflareRealtimeInputTransport = ({
 }): boolean => controlPlaneEnabled;
 
 export const shouldPrimeRemoteSessionAuth = ({
-  hasPublicAuthSession,
   isScopedRemoteChat,
   primedSessionId,
   sessionId,
 }: {
-  hasPublicAuthSession: boolean;
   isScopedRemoteChat: boolean;
   primedSessionId: string | null;
   sessionId: string;
-}): boolean => isScopedRemoteChat && primedSessionId !== sessionId && !hasPublicAuthSession;
+}): boolean => isScopedRemoteChat && primedSessionId !== sessionId;
 
 export const buildWebRtcViewerTargetKey = ({
   browserInteractionWindowId,
