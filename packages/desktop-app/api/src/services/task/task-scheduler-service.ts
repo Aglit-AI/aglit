@@ -47,6 +47,10 @@ import {
 } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
+import {
+  readTaskProviderLimitCooldown,
+  recordTaskProviderLimitCooldown,
+} from './task-provider-limit-cooldown';
 import { PathManager } from '../../utils/path-manager';
 import { getFetch } from '../../utils/fetch';
 
@@ -197,10 +201,9 @@ const taskSchedulerRepeatedDebugLogStates = new Map<
 >();
 const DEFAULT_TASK_LAUNCH_RESERVATION_TTL_MS = 30_000;
 const DEFAULT_TASK_TICK_STALE_TIMEOUT_MS = 2 * 60_000;
-// Bound automatic scheduling so a stale backlog or recovery burst cannot exhaust the device.
-// Explicit environment overrides remain available for deliberate load tests, while direct user
-// launches can still make progress through the normal task execution path.
-const DEFAULT_MAX_SCHEDULED_TASK_STARTS_PER_TICK = 1;
+// Bound automatic scheduling by available provider capacity so restart recovery can fill
+// the intended parallel task slots without oversubscribing the model proxy. Explicit
+// environment overrides remain available for deliberate throttling/load tests.
 const DEFAULT_MAX_AUTOMATIC_TASK_FAILURE_RETRIES = 3;
 const MS_PER_MINUTE = 60_000;
 const CRON_FIELDS = 5;
@@ -1074,6 +1077,14 @@ function isToolError(result: unknown): boolean {
 
 function isTaskSchedulingDisabled(task: Task): boolean {
   return task.status === 'paused';
+}
+
+function isTaskTerminalForAutomaticScheduling(task: Task): boolean {
+  const status =
+    typeof (task as { status?: unknown }).status === 'string'
+      ? (task as { status: string }).status
+      : '';
+  return status === 'completed' || status === 'cancelled';
 }
 
 function collectToolResultText(value: unknown, output: string[] = []): string[] {
@@ -1991,13 +2002,14 @@ export class TaskSchedulerService {
   }
 
   private getMaxScheduledTaskStartsPerTick(): number {
+    const fallback = Math.max(1, this.getMaxScheduledTaskRuns());
     const raw = process.env.AGLIT_MAX_SCHEDULED_TASK_STARTS_PER_TICK;
     if (typeof raw !== 'string' || raw.trim().length === 0) {
-      return DEFAULT_MAX_SCHEDULED_TASK_STARTS_PER_TICK;
+      return fallback;
     }
     const parsed = Number.parseInt(raw.trim(), 10);
     if (!Number.isFinite(parsed) || parsed < 1) {
-      return DEFAULT_MAX_SCHEDULED_TASK_STARTS_PER_TICK;
+      return fallback;
     }
     return parsed;
   }
@@ -2947,6 +2959,7 @@ export class TaskSchedulerService {
     this.runEmailTriggersIfIdle(tasks);
 
     const now = new Date();
+    const providerLimitCooldownActive = (await readTaskProviderLimitCooldown()).active;
     let scheduledStartsReservedThisTick = 0;
     const maxStartsThisTick = this.getMaxScheduledTaskStartsPerTick();
     const dueCandidates: Array<{
@@ -2959,6 +2972,26 @@ export class TaskSchedulerService {
     }> = [];
 
     for (const task of this.sortTasksForScheduling(tasks, now)) {
+      if (isTaskTerminalForAutomaticScheduling(task)) {
+        if (task.nextRunAt) {
+          await this.taskService.updateTask(task.id, { nextRunAt: null });
+        }
+        // Terminal task state is authoritative even if a stale run/provider record
+        // survived an earlier generation. Reap it without changing the terminal task.
+        this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
+        if (task.nextRunAt && Date.parse(task.nextRunAt) <= now.getTime()) {
+          dueCandidates.push({
+            taskId: task.id,
+            ticketId: task.ticketId,
+            name: task.name,
+            status: task.status,
+            nextRunAt: task.nextRunAt,
+            reason: 'terminal_status',
+          });
+        }
+        continue;
+      }
+
       if (isTaskSchedulingDisabled(task)) {
         if (task.latestRunStatus === 'running' && task.lastRunAt) {
           // A manually launched paused task still owns a durable run. Reconcile that run without
@@ -3041,6 +3074,11 @@ export class TaskSchedulerService {
 
       if (isTaskResumptionDisabled()) {
         dueCandidates[dueCandidates.length - 1].reason = 'task_resumption_disabled';
+        continue;
+      }
+
+      if (providerLimitCooldownActive) {
+        dueCandidates[dueCandidates.length - 1].reason = 'provider_limit_cooldown';
         continue;
       }
 
@@ -3160,6 +3198,10 @@ export class TaskSchedulerService {
   }
 
   private getSchedulingSortTime(task: Task, now: Date): number {
+    if (isTaskTerminalForAutomaticScheduling(task)) {
+      return Number.POSITIVE_INFINITY;
+    }
+
     const existing = task.nextRunAt ? Date.parse(task.nextRunAt) : NaN;
     if (Number.isFinite(existing)) {
       return existing;
@@ -3434,6 +3476,22 @@ export class TaskSchedulerService {
       : DEFAULT_MAX_AUTOMATIC_TASK_FAILURE_RETRIES;
   }
 
+  private async recordProviderLimitCooldown(run: TaskRunDetail): Promise<void> {
+    try {
+      const untilMs = await recordTaskProviderLimitCooldown({
+        runId: run.id,
+        taskId: run.taskId,
+      });
+      appendTaskSchedulerDebugLog('provider_limit.cooldown_recorded', {
+        runId: run.id,
+        taskId: run.taskId,
+        until: new Date(untilMs).toISOString(),
+      });
+    } catch (error) {
+      console.warn('⚠️ [TaskScheduler] Failed to persist provider-limit cooldown:', error);
+    }
+  }
+
   private getTaskRunFailureText(run: TaskRunDetail | null | undefined): string {
     if (!run) {
       return '';
@@ -3496,14 +3554,8 @@ export class TaskSchedulerService {
     task: Task,
     currentFailure?: TaskRunDetail
   ): Promise<{ hold: boolean; reason?: string }> {
-    const timeTrigger = getTimeTrigger(task.trigger);
-    const shouldRetryFailedOnceTask =
-      timeTrigger?.frequency === 'once' && timeTrigger.runOnNextAvailability === true;
-    if (
-      currentFailure &&
-      this.isProviderLimitFailure(currentFailure) &&
-      !shouldRetryFailedOnceTask
-    ) {
+    if (currentFailure && this.isProviderLimitFailure(currentFailure)) {
+      await this.recordProviderLimitCooldown(currentFailure);
       return { hold: true, reason: 'provider_limit' };
     }
 
@@ -4125,7 +4177,6 @@ export class TaskSchedulerService {
     run: TaskRunDetail,
     terminalReason:
       | { type: 'handoff'; action: 'respond_to_user' | 'request_clarification'; timestamp?: string }
-      | { type: 'todos_resolved' }
       | { type: 'final_message' },
     now: Date
   ): Promise<void> {
@@ -4150,13 +4201,11 @@ export class TaskSchedulerService {
       status: 'succeeded',
       finishedAt,
       summary:
-        terminalReason.type === 'todos_resolved'
-          ? `Task "${task.name || task.id}" resolved all todos.`
-          : terminalReason.type === 'final_message'
-            ? `Task "${task.name || task.id}" received a final assistant response.`
-            : terminalReason.action === 'respond_to_user'
-              ? `Task "${task.name || task.id}" reached respond_to_user.`
-              : `Task "${task.name || task.id}" requested clarification.`,
+        terminalReason.type === 'final_message'
+          ? `Task "${task.name || task.id}" received a final assistant response.`
+          : terminalReason.action === 'respond_to_user'
+            ? `Task "${task.name || task.id}" reached respond_to_user.`
+            : `Task "${task.name || task.id}" requested clarification.`,
     });
     await this.taskService.updateTask(task.id, {
       nextRunAt: null,
@@ -4254,20 +4303,14 @@ export class TaskSchedulerService {
             );
             return null;
           }
+          const runStartedAtMs = Date.parse(latestRun.startedAt ?? '');
           if (this.isTaskRunProviderActive(latestRun)) {
+            // A live provider is authoritative. Quiet session artifacts are not evidence that
+            // the provider is orphaned: it may be reasoning, running a long tool, or waiting for
+            // approval. Only the dead-provider branch below may schedule recovery.
             await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
             return null;
           }
-          if (this.readTaskRunTodosResolved(latestRun)) {
-            await this.recordUserHandoffRunningTaskRun(
-              task,
-              latestRun,
-              { type: 'todos_resolved' },
-              now
-            );
-            return null;
-          }
-          const runStartedAtMs = Date.parse(latestRun.startedAt ?? '');
           if (
             Number.isFinite(runStartedAtMs) &&
             now.getTime() - runStartedAtMs < DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS
@@ -4504,16 +4547,6 @@ export class TaskSchedulerService {
           task,
           provisionalRun,
           { type: 'handoff', ...handoff },
-          finishedAt
-        );
-        this.unregisterSyntheticTaskSession(workflowContext.sessionId);
-        return;
-      }
-      if (this.readTaskRunTodosResolved(provisionalRun) && !providerStillActive) {
-        await this.recordUserHandoffRunningTaskRun(
-          task,
-          provisionalRun,
-          { type: 'todos_resolved' },
           finishedAt
         );
         this.unregisterSyntheticTaskSession(workflowContext.sessionId);

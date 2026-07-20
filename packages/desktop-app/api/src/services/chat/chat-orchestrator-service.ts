@@ -138,6 +138,7 @@ import {
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
+import { readTaskProviderLimitCooldown } from '../task/task-provider-limit-cooldown';
 import { EvaluationStorageService } from '../agent/evaluation-storage-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type {
@@ -2053,6 +2054,14 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     return { attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 };
   }
 
+  const providerLimitCooldown = await readTaskProviderLimitCooldown();
+  if (providerLimitCooldown.active) {
+    console.warn(
+      `[ProviderInvocationRegistry] Skipping automatic Codex recovery until ${new Date(providerLimitCooldown.untilMs).toISOString()}; provider-wide quota/rate-limit cooldown is active`
+    );
+    return { attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 };
+  }
+
   const records = readPersistedInvocationRecords();
   console.log(`[ProviderInvocationRegistry] Codex recovery scan started records=${records.length}`);
   let attempted = 0;
@@ -2125,17 +2134,35 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
-    if (hasRecentCodexQuotaFailure(recordSessionId)) {
+    if (hasRecentCodexQuotaFailure(recordSessionId, sessionPath)) {
       inactiveRecoverySkippedSessionIds.add(recordSessionId);
       console.log(
         `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; provider quota/rate-limit cooldown is active`
       );
       continue;
     }
-    if (hasRecentCodexAuthFailure(recordSessionId)) {
+    if (hasRecentCodexAuthFailure(recordSessionId, sessionPath)) {
       inactiveRecoverySkippedSessionIds.add(recordSessionId);
       console.warn(
         `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; Codex authentication is expired`
+      );
+      continue;
+    }
+    if (hasRecentCodexOversizedTurn(recordSessionId, sessionPath)) {
+      inactiveRecoverySkippedSessionIds.add(recordSessionId);
+      removePersistedInvocationRecord(record.streamId);
+      console.warn(
+        `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; recent Codex turn exceeded automatic recovery input budget`
+      );
+      continue;
+    }
+
+    if (hasStructuredCodexTerminalCompletion(recordSessionId, sessionPath)) {
+      inactiveRecoverySkippedSessionIds.add(recordSessionId);
+      markSessionAsFinalized(recordSessionId);
+      removePersistedInvocationRecord(record.streamId);
+      console.log(
+        `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; session has structured terminal evidence`
       );
       continue;
     }
@@ -2214,15 +2241,21 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     );
   }
   for (const session of inactiveSessions) {
-    if (hasRecentCodexQuotaFailure(session.sessionId)) {
+    if (hasRecentCodexQuotaFailure(session.sessionId, session.sessionPath)) {
       console.log(
         `[ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; provider quota/rate-limit cooldown is active`
       );
       continue;
     }
-    if (hasRecentCodexAuthFailure(session.sessionId)) {
+    if (hasRecentCodexAuthFailure(session.sessionId, session.sessionPath)) {
       console.warn(
         `[ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; Codex authentication is expired`
+      );
+      continue;
+    }
+    if (hasRecentCodexOversizedTurn(session.sessionId, session.sessionPath)) {
+      console.warn(
+        `[ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; recent Codex turn exceeded automatic recovery input budget`
       );
       continue;
     }
@@ -4746,37 +4779,129 @@ const CODEX_QUOTA_RECOVERY_COOLDOWN_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_CODEX_QUOTA_RECOVERY_COOLDOWN_MS,
   30 * 60 * 1000
 );
+const CODEX_RECOVERY_MAX_AUTO_INPUT_TOKENS = parsePositiveIntOrFallback(
+  process.env.AGLIT_CODEX_RECOVERY_MAX_AUTO_INPUT_TOKENS,
+  1_000_000
+);
 
-function hasRecentCodexQuotaFailure(sessionId: string): boolean {
-  return hasRecentCodexLogMatch(sessionId, PROVIDER_QUOTA_FAILURE_PATTERN);
+function hasRecentCodexQuotaFailure(sessionId: string, sessionPath?: string | null): boolean {
+  return hasRecentCodexLogMatch(sessionId, PROVIDER_QUOTA_FAILURE_PATTERN, sessionPath);
 }
 
-export function hasRecentCodexAuthFailure(sessionId: string): boolean {
-  return hasRecentCodexLogMatch(sessionId, CODEX_AUTH_FAILURE_PATTERN);
+export function hasRecentCodexAuthFailure(sessionId: string, sessionPath?: string | null): boolean {
+  return hasRecentCodexLogMatch(sessionId, CODEX_AUTH_FAILURE_PATTERN, sessionPath);
 }
 
-function hasRecentCodexLogMatch(sessionId: string, pattern: RegExp): boolean {
-  if (!sessionId) {
-    return false;
-  }
-  const logPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'codex-cli.log');
+function hasExplicitSessionFinishToolCall(sessionPath: string): boolean {
   try {
-    const stat = fs.statSync(logPath);
-    if (Date.now() - stat.mtimeMs > CODEX_QUOTA_RECOVERY_COOLDOWN_MS) {
-      return false;
-    }
-    const readLength = Math.min(stat.size, 128 * 1024);
-    const fd = fs.openSync(logPath, 'r');
-    try {
-      const buffer = Buffer.alloc(readLength);
-      fs.readSync(fd, buffer, 0, readLength, stat.size - readLength);
-      return pattern.test(buffer.toString('utf8'));
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
+    return (
+      readRecentSessionTimelineEntries(sessionPath, {
+        limit: 256,
+        roles: ['tool'],
+        predicate: isExplicitChatFinishEntry,
+      }).length > 0
+    );
+  } catch (error) {
+    console.warn(
+      `[ProviderInvocationRegistry] Failed to inspect terminal timeline evidence at ${sessionPath}:`,
+      error
+    );
     return false;
   }
+}
+
+function hasStructuredCodexTerminalCompletion(sessionId: string, sessionPath: string): boolean {
+  return (
+    wasSessionFinalized(sessionId) ||
+    degradedFinalizationSessions.has(sessionId) ||
+    hasExplicitSessionFinishToolCall(sessionPath)
+  );
+}
+
+function hasRecentCodexOversizedTurn(sessionId: string, sessionPath?: string | null): boolean {
+  for (const text of readRecentCodexLogTexts(sessionId, sessionPath, { ignoreCooldown: true })) {
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.includes('turn.completed')) {
+        continue;
+      }
+      try {
+        const jsonStart = line.indexOf('{');
+        if (jsonStart < 0) {
+          continue;
+        }
+        const entry = JSON.parse(line.slice(jsonStart)) as unknown;
+        if (
+          !entry ||
+          typeof entry !== 'object' ||
+          (entry as { type?: unknown }).type !== 'turn.completed'
+        ) {
+          continue;
+        }
+        const usage = (entry as { usage?: unknown }).usage;
+        if (!usage || typeof usage !== 'object') {
+          continue;
+        }
+        const usageRecord = usage as Record<string, unknown>;
+        const inputTokens = Number(usageRecord.input_tokens ?? 0);
+        if (Number.isFinite(inputTokens) && inputTokens >= CODEX_RECOVERY_MAX_AUTO_INPUT_TOKENS) {
+          return true;
+        }
+      } catch {
+        // Ignore partial/non-JSON log lines.
+      }
+    }
+  }
+  return false;
+}
+
+function readRecentCodexLogTexts(
+  sessionId: string,
+  sessionPath?: string | null,
+  options?: { ignoreCooldown?: boolean }
+): string[] {
+  if (!sessionId) {
+    return [];
+  }
+  const logPaths = Array.from(
+    new Set(
+      [
+        sessionPath ? path.join(sessionPath, 'codex-cli.log') : null,
+        path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'codex-cli.log'),
+      ].filter((value): value is string => typeof value === 'string' && value.length > 0)
+    )
+  );
+  const texts: string[] = [];
+  for (const logPath of logPaths) {
+    try {
+      const stat = fs.statSync(logPath);
+      if (
+        options?.ignoreCooldown !== true &&
+        Date.now() - stat.mtimeMs > CODEX_QUOTA_RECOVERY_COOLDOWN_MS
+      ) {
+        continue;
+      }
+      const readLength = Math.min(stat.size, 128 * 1024);
+      const fd = fs.openSync(logPath, 'r');
+      try {
+        const buffer = Buffer.alloc(readLength);
+        fs.readSync(fd, buffer, 0, readLength, stat.size - readLength);
+        texts.push(buffer.toString('utf8'));
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      // Optional session artifacts may not exist in both root and agent-scoped layouts.
+    }
+  }
+  return texts;
+}
+
+function hasRecentCodexLogMatch(
+  sessionId: string,
+  pattern: RegExp,
+  sessionPath?: string | null
+): boolean {
+  return readRecentCodexLogTexts(sessionId, sessionPath).some(text => pattern.test(text));
 }
 
 async function resolvePendingTodoSummary(
@@ -5783,7 +5908,14 @@ export class ChatOrchestratorService {
       const { hasUnresolvedTodos, unresolvedMessage, deferredToolHint } =
         await resolvePendingTodoSummary(agentId, sessionId);
 
-      const isFinalized = wasSessionFinalized(sessionId);
+      const hasStructuredTerminalCompletion = hasStructuredCodexTerminalCompletion(
+        sessionId,
+        sessionPath
+      );
+      if (hasStructuredTerminalCompletion) {
+        markSessionAsFinalized(sessionId);
+      }
+      const isFinalized = hasStructuredTerminalCompletion;
       const clarificationRequested = wasSessionClarificationRequested(sessionId);
       const finalizedWithoutTodos = isFinalized && !hasUnresolvedTodos;
       const hasSafeHandoff = finalizedWithoutTodos || clarificationRequested;

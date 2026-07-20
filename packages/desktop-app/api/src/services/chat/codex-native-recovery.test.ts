@@ -30,6 +30,7 @@ describe('Codex native stale invocation recovery', () => {
     process.env.SERVER_HOST = '127.0.0.1';
     process.env.SERVER_PORT = '49999';
     process.env.AGLIT_TEST_BYPASS_CURRENT_GENERATION_GUARD = '1';
+    process.env.AGLIT_ENABLE_INACTIVE_CODEX_SESSION_DISCOVERY = '1';
   });
 
   const writeUserTimeline = (sessionPath: string, content = 'Please finish this task'): void => {
@@ -50,6 +51,14 @@ describe('Codex native stale invocation recovery', () => {
     });
   };
 
+  const createStartedStream = (): ReadableStream<Uint8Array> =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"type":"session_start"}\n\n'));
+        controller.close();
+      },
+    });
+
   afterEach(() => {
     jest.restoreAllMocks();
     delete process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR;
@@ -57,6 +66,7 @@ describe('Codex native stale invocation recovery', () => {
     delete process.env.SERVER_HOST;
     delete process.env.SERVER_PORT;
     delete process.env.AGLIT_TEST_BYPASS_CURRENT_GENERATION_GUARD;
+    delete process.env.AGLIT_ENABLE_INACTIVE_CODEX_SESSION_DISCOVERY;
     if (recordPath) {
       fs.rmSync(recordPath, { force: true });
       recordPath = null;
@@ -89,11 +99,7 @@ describe('Codex native stale invocation recovery', () => {
       'utf8'
     );
 
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.close();
-      },
-    });
+    const stream = createStartedStream();
     const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
       ok: true,
       status: 200,
@@ -153,11 +159,7 @@ describe('Codex native stale invocation recovery', () => {
       'utf8'
     );
 
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.close();
-      },
-    });
+    const stream = createStartedStream();
     const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
       ok: true,
       status: 200,
@@ -247,11 +249,7 @@ describe('Codex native stale invocation recovery', () => {
       'utf8'
     );
 
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.close();
-      },
-    });
+    const stream = createStartedStream();
     const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
       ok: true,
       status: 200,
@@ -324,11 +322,7 @@ describe('Codex native stale invocation recovery', () => {
       'utf8'
     );
 
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.close();
-      },
-    });
+    const stream = createStartedStream();
     const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
       ok: true,
       status: 200,
@@ -473,11 +467,7 @@ describe('Codex native stale invocation recovery', () => {
       'utf8'
     );
 
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.close();
-      },
-    });
+    const stream = createStartedStream();
     const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
       ok: true,
       status: 200,
@@ -494,6 +484,147 @@ describe('Codex native stale invocation recovery', () => {
     ) as Record<string, unknown>;
     expect(body.sessionId).toBe('session-stale-record-no-native-id');
     expect(body.codexResumeSessionId).toBe('cccccccc-dddd-eeee-ffff-000000000000');
+    expect(fs.existsSync(recordPath)).toBe(false);
+  });
+
+  it('does not restart stale Codex records after an oversized native turn', async () => {
+    const sessionPath = path.join(
+      tempHome,
+      'agents',
+      'root-agent',
+      'sessions',
+      'session-huge-turn'
+    );
+    const activeDir = process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR as string;
+    const streamId = `test-codex-huge-turn-${Date.now()}`;
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(activeDir, { recursive: true });
+    recordPath = path.join(activeDir, `${streamId}.json`);
+    fs.writeFileSync(
+      recordPath,
+      JSON.stringify({
+        streamId,
+        agentId: 'root-agent',
+        sessionId: 'session-huge-turn',
+        sessionPath,
+        startTime: Date.now() - 30_000,
+        provider: 'codex',
+        model: 'gpt-5',
+        codexSessionId: 'eeeeeeee-1111-2222-3333-444444444444',
+        pid: 999_999_998,
+        ownerProcessPid: 999_999_999,
+        status: 'active',
+      }),
+      'utf8'
+    );
+    writeUserTimeline(sessionPath);
+    fs.writeFileSync(
+      path.join(sessionPath, 'codex-cli.log'),
+      [
+        '{"type":"thread.started","thread_id":"eeeeeeee-1111-2222-3333-444444444444"}',
+        '[STDOUT] {"type":"turn.completed","usage":{"input_tokens":1000001,"cached_input_tokens":900000,"output_tokens":10,"reasoning_output_tokens":0}}',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    const fetchMock = jest
+      .spyOn(globalThis, 'fetch' as any)
+      .mockRejectedValue(new Error('fetch should not be called'));
+    jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal === 0) {
+        const error = new Error('missing process') as NodeJS.ErrnoException;
+        error.code = 'ESRCH';
+        throw error;
+      }
+      return true;
+    });
+
+    const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
+    const result = await recoverStaleCodexProviderInvocations();
+
+    expect(result).toEqual({ attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fs.existsSync(recordPath)).toBe(false);
+  });
+
+  it('blocks every automatic Codex recovery during the durable provider cooldown', async () => {
+    const runtimeDir = path.join(tempHome, 'runtime');
+    fs.mkdirSync(runtimeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runtimeDir, 'task-provider-limit-cooldown.json'),
+      JSON.stringify({
+        recordedAt: new Date().toISOString(),
+        until: new Date(Date.now() + 30 * 60_000).toISOString(),
+        runId: 'quota-run',
+        taskId: 'quota-task',
+        reason: 'provider_limit',
+      }),
+      'utf8'
+    );
+    const fetchMock = jest
+      .spyOn(globalThis, 'fetch' as any)
+      .mockRejectedValue(new Error('fetch should not be called'));
+
+    const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
+    const result = await recoverStaleCodexProviderInvocations();
+
+    expect(result).toEqual({ attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not restart stale Codex records after explicit p1_system respond_to_user', async () => {
+    const sessionPath = path.join(
+      tempHome,
+      'agents',
+      'root-agent',
+      'sessions',
+      'session-tool-finished'
+    );
+    const activeDir = process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR as string;
+    const streamId = `test-codex-tool-finished-${Date.now()}`;
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(activeDir, { recursive: true });
+    recordPath = path.join(activeDir, `${streamId}.json`);
+    fs.writeFileSync(
+      recordPath,
+      JSON.stringify({
+        streamId,
+        agentId: 'root-agent',
+        sessionId: 'session-tool-finished',
+        sessionPath,
+        startTime: Date.now() - 30_000,
+        provider: 'codex',
+        model: 'gpt-5',
+        codexSessionId: 'dddddddd-1111-2222-3333-444444444444',
+        pid: 999_999_998,
+        ownerProcessPid: 999_999_999,
+        status: 'active',
+      }),
+      'utf8'
+    );
+    writeFinishedTimeline(sessionPath);
+    fs.writeFileSync(
+      path.join(sessionPath, 'codex-cli.log'),
+      '{"type":"thread.started","thread_id":"dddddddd-1111-2222-3333-444444444444"}\n',
+      'utf8'
+    );
+    const fetchMock = jest
+      .spyOn(globalThis, 'fetch' as any)
+      .mockRejectedValue(new Error('fetch should not be called'));
+    jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal === 0) {
+        const error = new Error('missing process') as NodeJS.ErrnoException;
+        error.code = 'ESRCH';
+        throw error;
+      }
+      return true;
+    });
+
+    const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
+    const result = await recoverStaleCodexProviderInvocations();
+
+    expect(result).toEqual({ attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(fs.existsSync(recordPath)).toBe(false);
   });
 
@@ -575,9 +706,8 @@ describe('Codex native stale invocation recovery', () => {
       return true;
     });
 
-    const { hasRecentCodexAuthFailure, recoverStaleCodexProviderInvocations } = await import(
-      './chat-orchestrator-service'
-    );
+    const { hasRecentCodexAuthFailure, recoverStaleCodexProviderInvocations } =
+      await import('./chat-orchestrator-service');
     expect(hasRecentCodexAuthFailure(sessionId)).toBe(true);
 
     const result = await recoverStaleCodexProviderInvocations();
@@ -634,11 +764,7 @@ describe('Codex native stale invocation recovery', () => {
       'utf8'
     );
 
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.close();
-      },
-    });
+    const stream = createStartedStream();
     const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
       ok: true,
       status: 200,

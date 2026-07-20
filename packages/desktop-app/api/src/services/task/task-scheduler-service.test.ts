@@ -516,7 +516,7 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
-  it('starts only one scheduled task in a single tick even when workflow completion is immediate', async () => {
+  it('starts scheduled tasks up to provider capacity in a single tick even when workflow completion is immediate', async () => {
     const service = createService();
     const now = new Date();
     const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -546,10 +546,47 @@ describe('TaskSchedulerService polling interval', () => {
 
     await (service as any).tick();
 
-    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(3);
     expect((service as any).startTaskExecution.mock.calls.map((call: any[]) => call[0].id)).toEqual(
-      ['task-due-batch-0']
+      ['task-due-batch-0', 'task-due-batch-1', 'task-due-batch-2']
     );
+  });
+
+  it('never launches terminal tasks and clears stale due state', async () => {
+    const service = createService();
+    const now = new Date();
+    const terminalTasks = [
+      {
+        id: 'task-completed-stale-due',
+        name: 'Completed stale due task',
+        status: 'completed',
+        nextRunAt: new Date(now.getTime() - 60_000).toISOString(),
+        trigger: [],
+      },
+      {
+        id: 'task-cancelled-stale-due',
+        name: 'Cancelled stale due task',
+        status: 'cancelled',
+        nextRunAt: new Date(now.getTime() - 60_000).toISOString(),
+        trigger: [],
+      },
+    ] as any[];
+    service.taskService.listTasks.mockResolvedValue(terminalTasks);
+    const terminateProvider = jest
+      .spyOn(service as any, 'terminateTaskProviderInvocations')
+      .mockReturnValue(false);
+    (service as any).startTaskExecution = jest.fn();
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(terminalTasks[0].id, {
+      nextRunAt: null,
+    });
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(terminalTasks[1].id, {
+      nextRunAt: null,
+    });
+    expect(terminateProvider).toHaveBeenCalledTimes(2);
   });
 
   it('prioritizes already-started task chats over fresh due backlog work after restart', async () => {
@@ -594,8 +631,10 @@ describe('TaskSchedulerService polling interval', () => {
 
     await (service as any).tick();
 
-    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
-    expect((service as any).startTaskExecution.mock.calls[0][0].id).toBe('task-started-due');
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(2);
+    expect((service as any).startTaskExecution.mock.calls.map((call: any[]) => call[0].id)).toEqual(
+      ['task-started-due', 'task-fresh-due']
+    );
   });
 
   it('does not count ordinary active chats against scheduled task concurrency', async () => {
@@ -817,6 +856,7 @@ describe('TaskSchedulerService polling interval', () => {
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
   it('defers later retry bookkeeping after a task consumes the per-tick start cap', async () => {
+    process.env.AGLIT_MAX_SCHEDULED_TASK_STARTS_PER_TICK = '1';
     const service = createService();
     const now = new Date();
     const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -881,6 +921,7 @@ describe('TaskSchedulerService polling interval', () => {
   });
 
   it('prioritizes explicit retry timestamps before old blank run-on-availability tasks', async () => {
+    process.env.AGLIT_MAX_SCHEDULED_TASK_STARTS_PER_TICK = '1';
     const service = createService();
     const now = new Date();
     const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -1167,10 +1208,7 @@ describe('TaskSchedulerService polling interval', () => {
     };
     service.taskService.listTasks.mockResolvedValue([task]);
     service.taskService.listTaskRuns.mockResolvedValue([runningRun]);
-    jest.spyOn(service as any, 'isTaskRunProviderActive').mockReturnValue(true);
-    const terminateProvider = jest
-      .spyOn(service, 'terminateTaskProviderInvocations')
-      .mockReturnValue(true);
+    jest.spyOn(service as any, 'isTaskRunProviderActive').mockReturnValue(false);
     (service as any).startTaskExecution = jest.fn().mockResolvedValue({
       runId: 'run-duplicate',
       sessionId: 'session-duplicate',
@@ -1192,6 +1230,53 @@ describe('TaskSchedulerService polling interval', () => {
       task.id,
       expect.objectContaining({ nextRunAt: expect.any(String) })
     );
+  });
+
+  it('never terminates a live provider merely because its session artifacts are quiet', async () => {
+    const service = createService();
+    const now = new Date();
+    const task = {
+      id: 'task-live-quiet-provider',
+      name: 'Live quiet provider',
+      status: 'active',
+      lastRunAt: new Date(now.getTime() - 30 * 60_000).toISOString(),
+      nextRunAt: null,
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const runningRun = {
+      id: 'run-live-quiet-provider',
+      taskId: task.id,
+      startedAt: task.lastRunAt,
+      status: 'running',
+      actionSnapshot: { workflowContext: { sessionId: 'live-quiet-provider-session' } },
+    } as any;
+    service.taskService.listTaskRuns.mockResolvedValue([runningRun]);
+    jest.spyOn(service as any, 'isTaskRunProviderActive').mockReturnValue(true);
+    jest.spyOn(service as any, 'getRecentTaskRunSessionActivityMs').mockReturnValue(0);
+    const terminateProvider = jest.spyOn(service, 'terminateTaskProviderInvocations');
+
+    const nextRun = await (service as any).ensureNextRun(task, now);
+
+    expect(nextRun).toBeNull();
+    expect(terminateProvider).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).not.toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ status: 'failed' })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'active',
+    });
   });
 
   it('keeps a running task in restart grace while its session is still producing activity', async () => {
@@ -1296,7 +1381,7 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
-  it('reopens a completed run while its provider still owes the terminal response', async () => {
+  it('keeps completed task state authoritative and reaps a leftover provider', async () => {
     const service = createService();
     const now = new Date();
     const task = {
@@ -1329,27 +1414,18 @@ describe('TaskSchedulerService polling interval', () => {
     } as any;
     service.taskService.listTasks.mockResolvedValue([task]);
     service.taskService.listTaskRuns.mockResolvedValue([succeededRun]);
-    jest.spyOn(service as any, 'isTaskRunProviderActive').mockReturnValue(true);
-    jest.spyOn(service as any, 'readTaskRunUserHandoff').mockReturnValue(null);
-    jest.spyOn(service as any, 'readTaskRunFinalMessageCompletion').mockReturnValue(false);
+    const terminateProvider = jest
+      .spyOn(service, 'terminateTaskProviderInvocations')
+      .mockReturnValue(true);
 
     await (service as any).tick();
 
-    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
-      task.id,
-      expect.objectContaining({
-        id: succeededRun.id,
-        status: 'running',
-        summary: expect.stringContaining('terminal response'),
-      })
-    );
-    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
-      nextRunAt: null,
-      status: 'active',
-    });
+    expect(service.taskService.listTaskRuns).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
+    expect(terminateProvider).toHaveBeenCalledWith(task, { markSessionCancelled: false });
   });
 
-  it('does not re-read an unchanged finished one-time task on every scheduler tick', async () => {
+  it('does not inspect runs for an unchanged terminal one-time task', async () => {
     const service = createService();
     const now = new Date();
     const task = {
@@ -1385,11 +1461,11 @@ describe('TaskSchedulerService polling interval', () => {
     await (service as any).tick();
     await (service as any).tick();
 
-    expect(service.taskService.listTaskRuns).toHaveBeenCalledTimes(1);
+    expect(service.taskService.listTaskRuns).not.toHaveBeenCalled();
     expect(service.taskService.updateTask).not.toHaveBeenCalled();
   });
 
-  it('rechecks a cached running one-time task after its provider exits', async () => {
+  it('rechecks a cached running task after provider exit without completing from todos alone', async () => {
     const service = createService();
     const now = new Date();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-running-cache-'));
@@ -1438,18 +1514,17 @@ describe('TaskSchedulerService polling interval', () => {
 
     await (service as any).ensureNextRun(task, now);
     providerActive = false;
-    await (service as any).ensureNextRun(task, new Date(now.getTime() + 31_000));
+    await (service as any).ensureNextRun(task, new Date(now.getTime() + 61_000));
 
     expect(service.taskService.listTaskRuns).toHaveBeenCalledTimes(2);
     expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
       task.id,
-      expect.objectContaining({ id: runId, status: 'succeeded' })
+      expect.objectContaining({ id: runId, status: 'failed' })
     );
-    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
-      nextRunAt: null,
-      status: 'completed',
-    });
-    expect(terminateProvider).toHaveBeenCalledWith(task, { markSessionCancelled: false });
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ nextRunAt: expect.any(String), status: 'active' })
+    );
   });
 
   it('reconciles a manually launched paused task without enabling its schedule', async () => {
@@ -1940,7 +2015,7 @@ describe('TaskSchedulerService polling interval', () => {
     ).toBe(true);
   });
 
-  it('finalizes an orphaned running one-time task when all todos are resolved', async () => {
+  it('does not treat resolved todos as a terminal user response', async () => {
     const service = createService();
     const now = new Date();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-todos-resolved-'));
@@ -1961,7 +2036,7 @@ describe('TaskSchedulerService polling interval', () => {
       id: 'task-todos-resolved',
       name: 'Todos resolved task',
       status: 'draft',
-      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
+      lastRunAt: new Date(now.getTime() - 5 * 60_000).toISOString(),
       nextRunAt: now.toISOString(),
       trigger: [
         {
@@ -1993,18 +2068,14 @@ describe('TaskSchedulerService polling interval', () => {
     await (service as any).tick();
 
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
-    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+    expect(service.taskService.recordTaskRun).not.toHaveBeenCalledWith(
       task.id,
-      expect.objectContaining({
-        id: runningRun.id,
-        status: 'succeeded',
-        summary: 'Task "Todos resolved task" resolved all todos.',
-      })
+      expect.objectContaining({ status: 'succeeded' })
     );
-    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
-      nextRunAt: null,
-      status: 'completed',
-    });
+    expect(service.taskService.updateTask).not.toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ status: 'completed' })
+    );
   });
 
   it('clears the active run marker when a scheduled task fails to start', async () => {
@@ -4071,7 +4142,9 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
-  it('keeps failed one-time run-on-availability tasks retryable after provider quota', async () => {
+  it('holds all automatic task starts after a provider quota failure', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-provider-cooldown-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     const service = createService();
     const now = new Date();
     const task = {
@@ -4134,11 +4207,29 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(service.taskService.updateTask).toHaveBeenCalledWith(
       task.id,
       expect.objectContaining({
-        nextRunAt: expect.any(String),
+        nextRunAt: null,
       })
     );
-    const nextRunAt = service.taskService.updateTask.mock.calls.at(-1)?.[1]?.nextRunAt;
-    expect(Date.parse(nextRunAt)).toBeGreaterThan(Date.now());
+    const cooldown = JSON.parse(
+      fs.readFileSync(
+        path.join(tempUserData, 'runtime', 'task-provider-limit-cooldown.json'),
+        'utf8'
+      )
+    );
+    expect(Date.parse(cooldown.until)).toBeGreaterThan(Date.now());
+
+    const secondTask = {
+      ...task,
+      id: 'task-blocked-by-provider-cooldown',
+      name: 'Blocked by provider cooldown',
+      nextRunAt: now.toISOString(),
+    };
+    service.taskService.listTasks.mockResolvedValue([secondTask]);
+    (service as any).startTaskExecution = jest.fn();
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 
   it('keeps explicit queued chat launch tasks running until assistant execution is observed', async () => {
