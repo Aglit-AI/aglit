@@ -226,6 +226,17 @@ const logDirectInputDispatch = (
   });
 };
 
+const logDirectInputTransportTelemetry = (details: Record<string, unknown>): void => {
+  if (
+    typeof window === 'undefined' ||
+    (!window.location.search.includes('debugInputEvents=1') &&
+      window.localStorage.getItem('aglit.debugInputEvents') !== '1')
+  ) {
+    return;
+  }
+  console.log('[VisualStreamInteraction] input-transport', details);
+};
+
 // ============================================================================
 // Helper: Determine stream type from appId
 // ============================================================================
@@ -379,7 +390,10 @@ export function useVisualStreamInteraction({
     [buildDirectInputTarget]
   );
 
-  const fallbackInputScheduler = useMemo(createRemoteDesktopInputFallbackScheduler, []);
+  const fallbackInputScheduler = useMemo(
+    () => createRemoteDesktopInputFallbackScheduler(logDirectInputTransportTelemetry),
+    []
+  );
   fallbackInputScheduler.update(directInputFallback, buildDirectInputPayload);
 
   const sendDirectInput = useCallback(
@@ -610,11 +624,7 @@ export function useVisualStreamInteraction({
         clickType: clickType === 'right' ? 'right' : 'left',
         coordinateSystem: resolvedCoordinateSystem,
       };
-      const volatileReady = directInputTransport?.isReady('volatile') === true;
-      if (
-        sendDirectInput(payload, { transport: 'volatile' }) ||
-        (!volatileReady && sendDirectInput(payload, { transport: 'reliable' }))
-      ) {
+      if (sendDirectInput(payload, { transport: 'volatile' })) {
         logDirectInputDispatch('mouseDrag', {
           streamType: effectiveDirectInputStreamType,
           x: normalizedX,
@@ -629,13 +639,7 @@ export function useVisualStreamInteraction({
       }
       warnDirectInputUnavailable('move', effectiveDirectInputStreamType);
     },
-    [
-      directInputTransport,
-      effectiveDirectInputStreamType,
-      isReady,
-      queueVolatileFallbackInput,
-      sendDirectInput,
-    ]
+    [effectiveDirectInputStreamType, isReady, queueVolatileFallbackInput, sendDirectInput]
   );
 
   const drag = useCallback(
@@ -725,11 +729,7 @@ export function useVisualStreamInteraction({
         ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
         coordinateSystem: resolvedCoordinateSystem,
       };
-      const volatileReady = directInputTransport?.isReady('volatile') === true;
-      if (
-        sendDirectInput(payload, { transport: 'volatile' }) ||
-        (!volatileReady && sendDirectInput(payload, { transport: 'reliable' }))
-      ) {
+      if (sendDirectInput(payload, { transport: 'volatile' })) {
         logDirectInputDispatch('scroll', {
           streamType: effectiveDirectInputStreamType,
           deltaX: deltaX ?? null,
@@ -747,13 +747,7 @@ export function useVisualStreamInteraction({
       void amount;
       warnDirectInputUnavailable('scroll', effectiveDirectInputStreamType);
     },
-    [
-      directInputTransport,
-      effectiveDirectInputStreamType,
-      isReady,
-      queueVolatileFallbackInput,
-      sendDirectInput,
-    ]
+    [effectiveDirectInputStreamType, isReady, queueVolatileFallbackInput, sendDirectInput]
   );
 
   const gesture = useCallback(

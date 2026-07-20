@@ -1,0 +1,121 @@
+import { createRemoteDesktopInputFallbackScheduler } from './remoteDesktopInputFallbackScheduler';
+
+const flushMicrotasks = async (): Promise<void> => {
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
+describe('remoteDesktopInputFallbackScheduler', () => {
+  it('dispatches reliable input without waiting for an in-flight volatile request', async () => {
+    let releaseMove: (() => void) | undefined;
+    const moveBlocked = new Promise<void>(resolve => {
+      releaseMove = resolve;
+    });
+    const dispatched: Array<Record<string, unknown>> = [];
+    const scheduler = createRemoteDesktopInputFallbackScheduler();
+    let seq = 0;
+    scheduler.update(
+      async payload => {
+        dispatched.push(payload);
+        if (payload.type === 'move') {
+          await moveBlocked;
+        }
+      },
+      payload => {
+        seq += 1;
+        return {
+          ...payload,
+          seq,
+          inputDebugId: `${String(payload.type)}-debug-${seq}`,
+        };
+      }
+    );
+
+    expect(scheduler.queueVolatile({ type: 'move', x: 10, y: 20 })).toBe(true);
+    const reliable = scheduler.sendReliable({ type: 'type', text: 'AGLE1259' });
+    await flushMicrotasks();
+
+    expect(dispatched.map(payload => payload.type)).toEqual(['move', 'type']);
+    await expect(reliable).resolves.toBe(true);
+    releaseMove?.();
+    await flushMicrotasks();
+  });
+
+  it('keeps only the latest motion sample while a volatile request is in flight', async () => {
+    let releaseFirstMove: (() => void) | undefined;
+    const firstMoveBlocked = new Promise<void>(resolve => {
+      releaseFirstMove = resolve;
+    });
+    const dispatched: Array<Record<string, unknown>> = [];
+    const telemetry: Array<Record<string, unknown>> = [];
+    const scheduler = createRemoteDesktopInputFallbackScheduler(event => telemetry.push(event));
+    scheduler.update(
+      async payload => {
+        dispatched.push(payload);
+        if (dispatched.length === 1) {
+          await firstMoveBlocked;
+        }
+      },
+      payload => payload
+    );
+
+    scheduler.queueVolatile({ type: 'move', x: 1, y: 1 });
+    scheduler.queueVolatile({ type: 'move', x: 2, y: 2 });
+    scheduler.queueVolatile({ type: 'move', x: 3, y: 3 });
+    await flushMicrotasks();
+
+    expect(dispatched).toEqual([{ type: 'move', x: 1, y: 1 }]);
+    expect(telemetry.filter(event => event.event === 'coalesced')).toHaveLength(1);
+
+    releaseFirstMove?.();
+    await flushMicrotasks();
+
+    expect(dispatched).toEqual([
+      { type: 'move', x: 1, y: 1 },
+      { type: 'move', x: 3, y: 3 },
+    ]);
+  });
+
+  it('keeps reliable packets exact-once with correlated sequence telemetry', async () => {
+    const dispatched: Array<Record<string, unknown>> = [];
+    const telemetry: Array<Record<string, unknown>> = [];
+    const scheduler = createRemoteDesktopInputFallbackScheduler(event => telemetry.push(event));
+    let seq = 40;
+    scheduler.update(
+      async payload => {
+        dispatched.push(payload);
+      },
+      payload => {
+        seq += 1;
+        return {
+          ...payload,
+          seq,
+          inputDebugId: `${String(payload.type)}-debug-${seq}`,
+        };
+      }
+    );
+
+    const typeResult = scheduler.sendReliable({ type: 'type', text: 'AGLE1259-CUJ' });
+    const clickResult = scheduler.sendReliable({ type: 'click', x: 10, y: 10 });
+    await expect(Promise.all([typeResult, clickResult])).resolves.toEqual([true, true]);
+
+    expect(dispatched).toEqual([
+      expect.objectContaining({
+        type: 'type',
+        text: 'AGLE1259-CUJ',
+        seq: 41,
+        inputDebugId: 'type-debug-41',
+      }),
+      expect.objectContaining({
+        type: 'click',
+        seq: 42,
+        inputDebugId: 'click-debug-42',
+      }),
+    ]);
+    const starts = telemetry.filter(event => event.event === 'dispatch-start');
+    expect(starts).toEqual([
+      expect.objectContaining({ kind: 'reliable', seq: 41, inputDebugId: 'type-debug-41' }),
+      expect.objectContaining({ kind: 'reliable', seq: 42, inputDebugId: 'click-debug-42' }),
+    ]);
+  });
+});

@@ -21,6 +21,8 @@ const pendingUserActionBatches = new Map<
 >();
 const USER_ACTION_FLUSH_DEBOUNCE_MS = 1500;
 const USER_ACTION_MAX_BUFFERED_ENTRIES = 12;
+const INPUT_DEBUG_ID_DEDUP_TTL_MS = 2 * 60_000;
+const INPUT_DEBUG_ID_DEDUP_MAX_ENTRIES = 4096;
 const shouldLogWebRtcInputDebug = (): boolean => process.env.AGLIT_WEBRTC_INPUT_DEBUG === '1';
 const AGLIT_DESKTOP_APP_ID = 'ai.aglit.desktop';
 
@@ -32,6 +34,10 @@ type DesktopInputBinding = {
 };
 
 const desktopInputBindings = new Map<string, DesktopInputBinding>();
+const recentInputDispatches = new Map<
+  string,
+  { promise: Promise<void>; completedAt: number | null }
+>();
 
 type PersistedWebRtcUserAction = {
   timestamp: string;
@@ -864,7 +870,7 @@ const tryDispatchBrowserFileDrop = async (
   return true;
 };
 
-export const dispatchWebRtcInput = async (
+const dispatchWebRtcInputOnce = async (
   agentId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage
@@ -1311,6 +1317,83 @@ export const dispatchWebRtcInput = async (
       directDesktop: false,
     });
   }
+};
+
+const getInputDispatchDedupKey = (
+  sessionId: string,
+  message: WebRtcInputMessage
+): string | null => {
+  const debugMessage = message as WebRtcInputMessage & { inputDebugId?: unknown };
+  const inputDebugId =
+    typeof debugMessage.inputDebugId === 'string' ? debugMessage.inputDebugId.trim() : '';
+  if (!inputDebugId) {
+    return null;
+  }
+  return [
+    sessionId.trim(),
+    message.target.chatSessionId?.trim() ?? '',
+    message.target.streamId?.trim() ?? '',
+    message.target.webrtcSessionId?.trim() ?? '',
+    inputDebugId,
+  ].join('\u0000');
+};
+
+const pruneRecentInputDispatches = (now: number): void => {
+  for (const [key, entry] of recentInputDispatches) {
+    if (entry.completedAt != null && now - entry.completedAt > INPUT_DEBUG_ID_DEDUP_TTL_MS) {
+      recentInputDispatches.delete(key);
+    }
+  }
+  if (recentInputDispatches.size <= INPUT_DEBUG_ID_DEDUP_MAX_ENTRIES) {
+    return;
+  }
+  for (const [key, entry] of recentInputDispatches) {
+    if (entry.completedAt != null) {
+      recentInputDispatches.delete(key);
+      if (recentInputDispatches.size <= INPUT_DEBUG_ID_DEDUP_MAX_ENTRIES) {
+        return;
+      }
+    }
+  }
+};
+
+export const dispatchWebRtcInput = (
+  agentId: string | null | undefined,
+  sessionId: string,
+  message: WebRtcInputMessage
+): Promise<void> => {
+  const dedupKey = getInputDispatchDedupKey(sessionId, message);
+  if (!dedupKey) {
+    return dispatchWebRtcInputOnce(agentId, sessionId, message);
+  }
+
+  const now = Date.now();
+  pruneRecentInputDispatches(now);
+  const existing = recentInputDispatches.get(dedupKey);
+  if (
+    existing &&
+    (existing.completedAt == null || now - existing.completedAt <= INPUT_DEBUG_ID_DEDUP_TTL_MS)
+  ) {
+    return existing.promise;
+  }
+
+  const entry: { promise: Promise<void>; completedAt: number | null } = {
+    promise: Promise.resolve(),
+    completedAt: null,
+  };
+  entry.promise = dispatchWebRtcInputOnce(agentId, sessionId, message).then(
+    () => {
+      entry.completedAt = Date.now();
+    },
+    error => {
+      if (recentInputDispatches.get(dedupKey) === entry) {
+        recentInputDispatches.delete(dedupKey);
+      }
+      throw error;
+    }
+  );
+  recentInputDispatches.set(dedupKey, entry);
+  return entry.promise;
 };
 
 export const tryDispatchDirectDesktopWebRtcInput = async (

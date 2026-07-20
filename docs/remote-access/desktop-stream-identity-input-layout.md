@@ -45,6 +45,14 @@ Persisted input actions include `clientSentAtEpochMs`, `viewerToHostDispatchMs`,
 delay without adding another input transport. A healthy run should pair the persisted action with
 the first decoded video frame containing the same unique marker.
 
+Every printable batch receives one monotonically increasing client `seq` and one `inputDebugId`.
+Viewer rerenders may preserve a batch only while the explicit chat, stream, and WebRTC session
+identity is unchanged. An unmount or target-identity change discards pending text, and timer
+callbacks carry a batch generation so an obsolete callback cannot flush text owned by a later
+surface. The host treats `chatSessionId + streamId + webrtcSessionId + inputDebugId` as an
+idempotency key for two minutes: concurrent or replayed copies await the first dispatch and are not
+injected or persisted again, while a failed first dispatch releases the key for a safe retry.
+
 ## Viewer and transport lifecycle
 
 The Cloudflare Realtime transport is keyed only by `deviceId + streamId`. Workspace, chat session,
@@ -220,7 +228,9 @@ because that content is the result rather than redundant image metadata.
   distinct device IDs are not collapsed.
 - Health: pair selector screenshots with a current JSON health response and a current last-frame
   timestamp for the exact device.
-- Input: record dispatch-to-visible-frame latency with a unique marker in a harmless app.
+- Input: record dispatch-to-visible-frame latency with a unique marker in a harmless app; require
+  one persisted `type` action, one matching client `inputDebugId`/`seq`, the same explicit target
+  identity, and no chat turn.
 - Lifecycle: background and foreground the existing tab, confirm the hidden peer is closed without
   a remote terminate request, then confirm exactly one fresh live track after foregrounding.
 - Publisher recovery: terminate the hidden publisher renderer, confirm status does not report PID

@@ -76,7 +76,7 @@ const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 16;
 const KEYBOARD_TYPE_BATCH_MAX_CHARS = 24;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
-const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 16 * 1024;
+const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 2 * 1024;
 const DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS = 500;
 const DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX = 8;
 const REMOTE_CLIPBOARD_READ_DELAY_MS = 140;
@@ -424,6 +424,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const pendingKeyboardTextRef = useRef('');
   const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
   const pendingKeyboardBatchStartedAtRef = useRef<number | null>(null);
+  const pendingKeyboardBatchGenerationRef = useRef(0);
   const lastKeyboardInputForwardedAtRef = useRef(0);
   const fnProxyActiveRef = useRef(false);
   const trackpadTouchStartTimerRef = useRef<number | null>(null);
@@ -499,9 +500,11 @@ export const useWebRtcLiveStreamInteractions = ({
     directInputTransport: {
       isReady: transport => {
         if (transport === 'volatile') {
+          const volatileChannel = webRtcInputVolatileChannelRef.current;
           return (
-            webRtcInputVolatileChannelRef.current?.readyState === 'open' ||
-            webRtcInputReliableChannelRef.current?.readyState === 'open'
+            volatileChannel != null &&
+            volatileChannel !== webRtcInputReliableChannelRef.current &&
+            volatileChannel.readyState === 'open'
           );
         }
         return webRtcInputReliableChannelRef.current?.readyState === 'open';
@@ -512,10 +515,27 @@ export const useWebRtcLiveStreamInteractions = ({
           return false;
         }
         if (channel.bufferedAmount > WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT) {
+          logInputDebug('transport-backpressure', {
+            transport: 'reliable',
+            outcome: 'fallback',
+            type: payload.type,
+            seq: payload.seq,
+            inputDebugId: payload.inputDebugId,
+            bufferedAmount: channel.bufferedAmount,
+            maxBufferedAmount: WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT,
+          });
           return false;
         }
         try {
           channel.send(JSON.stringify(payload));
+          logInputDebug('transport-dispatch', {
+            transport: 'reliable',
+            outcome: 'sent',
+            type: payload.type,
+            seq: payload.seq,
+            inputDebugId: payload.inputDebugId,
+            bufferedAmount: channel.bufferedAmount,
+          });
           return true;
         } catch {
           return false;
@@ -523,25 +543,50 @@ export const useWebRtcLiveStreamInteractions = ({
       },
       sendVolatile: payload => {
         const volatileChannel = webRtcInputVolatileChannelRef.current;
-        const channel =
-          volatileChannel?.readyState === 'open'
-            ? volatileChannel
-            : webRtcInputReliableChannelRef.current;
-        if (!channel || channel.readyState !== 'open') {
+        const reliableChannel = webRtcInputReliableChannelRef.current;
+        if (
+          !volatileChannel ||
+          volatileChannel === reliableChannel ||
+          volatileChannel.readyState !== 'open'
+        ) {
+          logInputDebug('transport-state', {
+            transport: 'volatile',
+            outcome: volatileChannel === reliableChannel ? 'aliased-rejected' : 'unavailable',
+            type: payload.type,
+            seq: payload.seq,
+            inputDebugId: payload.inputDebugId,
+            reliableReadyState: reliableChannel?.readyState ?? null,
+            reliableBufferedAmount: reliableChannel?.bufferedAmount ?? null,
+            volatileReadyState: volatileChannel?.readyState ?? null,
+            volatileBufferedAmount: volatileChannel?.bufferedAmount ?? null,
+          });
           return false;
         }
-        const maxBufferedAmount =
-          channel === webRtcInputReliableChannelRef.current
-            ? WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT
-            : WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT;
-        if (channel.bufferedAmount > maxBufferedAmount) {
+        if (volatileChannel.bufferedAmount > WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT) {
           // Volatile motion/scroll input is state, not history. Treat an over-buffered sample as
-          // handled and drop it so callers do not replay stale gestures over the reliable or HTTP
-          // fallback paths. The next animation-frame sample carries the current state.
+          // handled and drop it so callers do not replay stale gestures over HTTP. The next
+          // animation-frame sample carries the current state.
+          logInputDebug('transport-backpressure', {
+            transport: 'volatile',
+            outcome: 'dropped',
+            type: payload.type,
+            seq: payload.seq,
+            inputDebugId: payload.inputDebugId,
+            bufferedAmount: volatileChannel.bufferedAmount,
+            maxBufferedAmount: WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT,
+          });
           return true;
         }
         try {
-          channel.send(JSON.stringify(payload));
+          volatileChannel.send(JSON.stringify(payload));
+          logInputDebug('transport-dispatch', {
+            transport: 'volatile',
+            outcome: 'sent',
+            type: payload.type,
+            seq: payload.seq,
+            inputDebugId: payload.inputDebugId,
+            bufferedAmount: volatileChannel.bufferedAmount,
+          });
           return true;
         } catch {
           return false;
@@ -560,24 +605,37 @@ export const useWebRtcLiveStreamInteractions = ({
     typeof browserInteractionWindowId === 'string' &&
     browserInteractionWindowId.trim().length > 0;
 
-  const flushPendingKeyboardType = useCallback(() => {
-    const text = pendingKeyboardTextRef.current;
+  const clearPendingKeyboardType = useCallback(() => {
     if (pendingKeyboardTypeTimerRef.current != null) {
       window.clearTimeout(pendingKeyboardTypeTimerRef.current);
       pendingKeyboardTypeTimerRef.current = null;
     }
-    if (!text) {
-      pendingKeyboardBatchStartedAtRef.current = null;
-      return;
-    }
     pendingKeyboardTextRef.current = '';
     pendingKeyboardBatchStartedAtRef.current = null;
-    const currentInteraction = interactionRef.current;
-    if (!currentInteraction.isReady) {
-      return;
-    }
-    void currentInteraction.type({ text });
+    pendingKeyboardBatchGenerationRef.current += 1;
   }, []);
+
+  const flushPendingKeyboardType = useCallback(
+    (expectedGeneration?: number) => {
+      if (
+        expectedGeneration != null &&
+        expectedGeneration !== pendingKeyboardBatchGenerationRef.current
+      ) {
+        return;
+      }
+      const text = pendingKeyboardTextRef.current;
+      clearPendingKeyboardType();
+      if (!text) {
+        return;
+      }
+      const currentInteraction = interactionRef.current;
+      if (!currentInteraction.isReady) {
+        return;
+      }
+      void currentInteraction.type({ text });
+    },
+    [clearPendingKeyboardType]
+  );
 
   const queueKeyboardType = useCallback(
     (text: string) => {
@@ -587,6 +645,7 @@ export const useWebRtcLiveStreamInteractions = ({
         pendingKeyboardBatchStartedAtRef.current == null
       ) {
         pendingKeyboardBatchStartedAtRef.current = now;
+        pendingKeyboardBatchGenerationRef.current += 1;
       }
       pendingKeyboardTextRef.current += text;
       if (pendingKeyboardTypeTimerRef.current != null) {
@@ -605,8 +664,9 @@ export const useWebRtcLiveStreamInteractions = ({
         KEYBOARD_TYPE_BATCH_DELAY_MS,
         KEYBOARD_TYPE_BATCH_MAX_DELAY_MS - elapsedMs
       );
+      const batchGeneration = pendingKeyboardBatchGenerationRef.current;
       pendingKeyboardTypeTimerRef.current = window.setTimeout(() => {
-        flushPendingKeyboardType();
+        flushPendingKeyboardType(batchGeneration);
       }, delayMs);
     },
     [flushPendingKeyboardType]
@@ -626,11 +686,21 @@ export const useWebRtcLiveStreamInteractions = ({
         window.clearTimeout(touchDragHoldTimerRef.current);
         touchDragHoldTimerRef.current = null;
       }
-      flushPendingKeyboardType();
+      clearPendingKeyboardType();
       pendingTouchTapRef.current = null;
       touchDragStartRef.current = null;
     };
-  }, [flushPendingKeyboardType]);
+  }, [clearPendingKeyboardType]);
+
+  const keyboardTargetIdentity = `${sessionId ?? ''}\u0000${streamId ?? ''}\u0000${webrtcSessionId ?? ''}`;
+  const keyboardTargetIdentityRef = useRef(keyboardTargetIdentity);
+  useEffect(() => {
+    if (keyboardTargetIdentityRef.current === keyboardTargetIdentity) {
+      return;
+    }
+    clearPendingKeyboardType();
+    keyboardTargetIdentityRef.current = keyboardTargetIdentity;
+  }, [clearPendingKeyboardType, keyboardTargetIdentity]);
 
   useEffect(() => {
     return () => {

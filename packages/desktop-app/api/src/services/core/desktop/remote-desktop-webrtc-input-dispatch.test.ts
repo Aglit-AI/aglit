@@ -310,11 +310,18 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       clickType: 'left',
       coordinateSystem: 'display',
     });
-    await dispatchWebRtcInput('agent-1', 'session-1', {
+    const typeMessage = {
       type: 'type',
       target,
       text: 'hello',
-    });
+      seq: 42,
+      inputDebugId: 'type-host-dedup-42',
+    } as const;
+    await Promise.all([
+      dispatchWebRtcInput('agent-1', 'session-1', typeMessage),
+      dispatchWebRtcInput('agent-1', 'session-1', typeMessage),
+    ]);
+    await dispatchWebRtcInput('agent-1', 'session-1', typeMessage);
 
     expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith(
       {
@@ -325,6 +332,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       undefined,
       { waitForResponse: false }
     );
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledTimes(2);
   });
 
   it('preserves Shift+Enter modifiers for macOS desktop WebRTC key dispatch', async () => {

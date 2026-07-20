@@ -4,8 +4,32 @@ type BuildPayload = (payload: Record<string, unknown>) => Record<string, unknown
 type FallbackJob = {
   kind: 'reliable' | 'volatile';
   payload: Record<string, unknown>;
+  queuedAt: number;
   resolves: Array<(sent: boolean) => void>;
 };
+
+export type RemoteDesktopInputFallbackTelemetry = {
+  event:
+    | 'queued'
+    | 'coalesced'
+    | 'dropped'
+    | 'dispatch-start'
+    | 'dispatch-complete'
+    | 'dispatch-failed';
+  kind: 'reliable' | 'volatile';
+  inputType: string;
+  reliableQueueDepth: number;
+  reliableInFlight: boolean;
+  volatileInFlight: boolean;
+  volatilePending: boolean;
+  volatileCoalescedCount: number;
+  volatileDroppedCount: number;
+  queuedAgeMs?: number;
+  inputDebugId?: string;
+  seq?: number;
+};
+
+type TelemetryHandler = (event: RemoteDesktopInputFallbackTelemetry) => void;
 
 export type RemoteDesktopInputFallbackScheduler = {
   update(fallback: FallbackInput | undefined, buildPayload: BuildPayload): void;
@@ -13,89 +37,166 @@ export type RemoteDesktopInputFallbackScheduler = {
   queueVolatile(payload: Record<string, unknown>): boolean;
 };
 
-export const createRemoteDesktopInputFallbackScheduler =
-  (): RemoteDesktopInputFallbackScheduler => {
-    const queue: FallbackJob[] = [];
-    let fallback: FallbackInput | undefined;
-    let buildPayload: BuildPayload = payload => payload;
-    let draining = false;
+export const createRemoteDesktopInputFallbackScheduler = (
+  onTelemetry?: TelemetryHandler
+): RemoteDesktopInputFallbackScheduler => {
+  const reliableQueue: FallbackJob[] = [];
+  let fallback: FallbackInput | undefined;
+  let buildPayload: BuildPayload = payload => payload;
+  let reliableInFlight = false;
+  let volatileInFlight = false;
+  let volatilePending: FallbackJob | null = null;
+  let volatileCoalescedCount = 0;
+  let volatileDroppedCount = 0;
 
-    const drain = async (): Promise<void> => {
-      if (draining) return;
-      draining = true;
-      try {
-        while (queue.length > 0) {
-          const job = queue.shift();
-          if (!job) continue;
-          if (!fallback) {
-            job.resolves.forEach(resolve => resolve(false));
-            continue;
-          }
-          try {
-            await fallback(buildPayload(job.payload));
-            job.resolves.forEach(resolve => resolve(true));
-          } catch (error) {
-            const type = typeof job.payload.type === 'string' ? job.payload.type : 'unknown';
-            if (type !== 'move' && type !== 'mouseDrag' && type !== 'scroll') {
-              console.warn('[VisualStreamInteraction] fallback input send failed', { type, error });
-            }
-            job.resolves.forEach(resolve => resolve(false));
-          }
-        }
-      } finally {
-        draining = false;
-      }
-    };
+  const inputType = (payload: Record<string, unknown>): string =>
+    typeof payload.type === 'string' ? payload.type : 'unknown';
 
-    return {
-      update(nextFallback, nextBuildPayload) {
-        fallback = nextFallback;
-        buildPayload = nextBuildPayload;
-      },
-      sendReliable(payload) {
-        if (!fallback) return Promise.resolve(false);
-        return new Promise(resolve => {
-          const lastJob = queue[queue.length - 1];
-          if (
-            payload.type === 'type' &&
-            typeof payload.text === 'string' &&
-            lastJob?.kind === 'reliable' &&
-            lastJob.payload.type === 'type' &&
-            typeof lastJob.payload.text === 'string' &&
-            lastJob.payload.sensitive === payload.sensitive
-          ) {
-            lastJob.payload = {
-              ...lastJob.payload,
-              text: `${lastJob.payload.text}${payload.text}`,
-            };
-            lastJob.resolves.push(resolve);
-          } else {
-            queue.push({ kind: 'reliable', payload, resolves: [resolve] });
-          }
-          void drain();
-        });
-      },
-      queueVolatile(payload) {
-        if (!fallback) return false;
-        const lastJob = queue[queue.length - 1];
-        const type = typeof payload.type === 'string' ? payload.type : 'unknown';
-        const lastType =
-          lastJob && typeof lastJob.payload.type === 'string' ? lastJob.payload.type : 'unknown';
-        const isMotion = type === 'move' || type === 'mouseDrag';
-        const isLastMotion = lastType === 'move' || lastType === 'mouseDrag';
-        if (lastJob?.kind === 'volatile' && isMotion && isLastMotion) {
-          lastJob.payload = payload;
-        } else if (lastJob?.kind === 'volatile' && type === 'scroll' && lastType === 'scroll') {
-          lastJob.payload = {
-            ...payload,
-            deltaX: Number(lastJob.payload.deltaX ?? 0) + Number(payload.deltaX ?? 0),
-            deltaY: Number(lastJob.payload.deltaY ?? 0) + Number(payload.deltaY ?? 0),
-          };
-        } else {
-          queue.push({ kind: 'volatile', payload, resolves: [] });
-        }
-        void drain();
-        return true;
-      },
-    };
+  const emit = (
+    event: RemoteDesktopInputFallbackTelemetry['event'],
+    job: FallbackJob,
+    extra: Pick<RemoteDesktopInputFallbackTelemetry, 'queuedAgeMs' | 'inputDebugId' | 'seq'> = {}
+  ): void => {
+    onTelemetry?.({
+      event,
+      kind: job.kind,
+      inputType: inputType(job.payload),
+      reliableQueueDepth: reliableQueue.length,
+      reliableInFlight,
+      volatileInFlight,
+      volatilePending: volatilePending != null,
+      volatileCoalescedCount,
+      volatileDroppedCount,
+      ...extra,
+    });
   };
+
+  const dispatch = async (job: FallbackJob): Promise<boolean> => {
+    if (!fallback) {
+      job.resolves.forEach(resolve => resolve(false));
+      return false;
+    }
+    const enrichedPayload = buildPayload(job.payload);
+    const telemetry = {
+      queuedAgeMs: Math.max(0, Date.now() - job.queuedAt),
+      inputDebugId:
+        typeof enrichedPayload.inputDebugId === 'string' ? enrichedPayload.inputDebugId : undefined,
+      seq: typeof enrichedPayload.seq === 'number' ? enrichedPayload.seq : undefined,
+    };
+    emit('dispatch-start', job, telemetry);
+    try {
+      await fallback(enrichedPayload);
+      job.resolves.forEach(resolve => resolve(true));
+      emit('dispatch-complete', job, telemetry);
+      return true;
+    } catch (error) {
+      const type = inputType(job.payload);
+      if (type !== 'move' && type !== 'mouseDrag' && type !== 'scroll') {
+        console.warn('[VisualStreamInteraction] fallback input send failed', { type, error });
+      }
+      job.resolves.forEach(resolve => resolve(false));
+      emit('dispatch-failed', job, telemetry);
+      return false;
+    }
+  };
+
+  const drainReliable = async (): Promise<void> => {
+    if (reliableInFlight) return;
+    reliableInFlight = true;
+    try {
+      while (reliableQueue.length > 0) {
+        const job = reliableQueue.shift();
+        if (job) await dispatch(job);
+      }
+    } finally {
+      reliableInFlight = false;
+    }
+  };
+
+  const drainVolatile = async (): Promise<void> => {
+    if (volatileInFlight) return;
+    volatileInFlight = true;
+    try {
+      while (volatilePending) {
+        const job = volatilePending;
+        volatilePending = null;
+        await dispatch(job);
+      }
+    } finally {
+      volatileInFlight = false;
+    }
+  };
+
+  return {
+    update(nextFallback, nextBuildPayload) {
+      fallback = nextFallback;
+      buildPayload = nextBuildPayload;
+    },
+    sendReliable(payload) {
+      if (!fallback) return Promise.resolve(false);
+      return new Promise(resolve => {
+        const lastJob = reliableQueue[reliableQueue.length - 1];
+        if (
+          payload.type === 'type' &&
+          typeof payload.text === 'string' &&
+          lastJob?.kind === 'reliable' &&
+          lastJob.payload.type === 'type' &&
+          typeof lastJob.payload.text === 'string' &&
+          lastJob.payload.sensitive === payload.sensitive
+        ) {
+          lastJob.payload = {
+            ...lastJob.payload,
+            text: `${lastJob.payload.text}${payload.text}`,
+          };
+          lastJob.resolves.push(resolve);
+        } else {
+          const job: FallbackJob = {
+            kind: 'reliable',
+            payload,
+            queuedAt: Date.now(),
+            resolves: [resolve],
+          };
+          reliableQueue.push(job);
+          emit('queued', job);
+        }
+        void drainReliable();
+      });
+    },
+    queueVolatile(payload) {
+      if (!fallback) return false;
+      const type = inputType(payload);
+      const lastType = volatilePending ? inputType(volatilePending.payload) : 'unknown';
+      const isMotion = type === 'move' || type === 'mouseDrag';
+      const isLastMotion = lastType === 'move' || lastType === 'mouseDrag';
+      if (volatilePending && isMotion && isLastMotion) {
+        volatilePending.payload = payload;
+        volatilePending.queuedAt = Date.now();
+        volatileCoalescedCount += 1;
+        emit('coalesced', volatilePending);
+      } else if (volatilePending && type === 'scroll' && lastType === 'scroll') {
+        volatilePending.payload = {
+          ...payload,
+          deltaX: Number(volatilePending.payload.deltaX ?? 0) + Number(payload.deltaX ?? 0),
+          deltaY: Number(volatilePending.payload.deltaY ?? 0) + Number(payload.deltaY ?? 0),
+        };
+        volatilePending.queuedAt = Date.now();
+        volatileCoalescedCount += 1;
+        emit('coalesced', volatilePending);
+      } else {
+        if (volatilePending) {
+          volatileDroppedCount += 1;
+          emit('dropped', volatilePending);
+        }
+        volatilePending = {
+          kind: 'volatile',
+          payload,
+          queuedAt: Date.now(),
+          resolves: [],
+        };
+        emit('queued', volatilePending);
+      }
+      void drainVolatile();
+      return true;
+    },
+  };
+};

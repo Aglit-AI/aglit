@@ -118,7 +118,11 @@ const InteractionHarness = ({
   videoObjectFit = 'fill',
   currentFrame = frame,
   directInputReady = true,
+  volatileInputMode = 'dedicated',
   deviceId,
+  sessionId = 'session-1',
+  streamId = 'stream-1',
+  webrtcSessionId = 'webrtc-1',
   workspaceId,
 }: {
   payloads: SentInputPayload[];
@@ -129,13 +133,23 @@ const InteractionHarness = ({
   videoObjectFit?: string;
   currentFrame?: VisualFrame | null;
   directInputReady?: boolean;
+  volatileInputMode?: 'dedicated' | 'aliased' | 'unavailable';
   deviceId?: string;
+  sessionId?: string;
+  streamId?: string;
+  webrtcSessionId?: string;
   workspaceId?: string;
 }) => {
   const reliableChannelRef = useRef<RTCDataChannel | null>(
     directInputReady ? makeDataChannel(payloads) : null
   );
-  const volatileChannelRef = useRef<RTCDataChannel | null>(null);
+  const volatileChannelRef = useRef<RTCDataChannel | null>(
+    !directInputReady || volatileInputMode === 'unavailable'
+      ? null
+      : volatileInputMode === 'aliased'
+        ? reliableChannelRef.current
+        : makeDataChannel(payloads)
+  );
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const interactions = useWebRtcLiveStreamInteractions({
@@ -147,7 +161,9 @@ const InteractionHarness = ({
     hasInteractionContext: true,
     isInteractive: true,
     isPreview: false,
-    sessionId: 'session-1',
+    sessionId,
+    streamId,
+    webrtcSessionId,
     streamType: 'desktop',
     remotePlatform,
     webRtcInputReliableChannelRef: reliableChannelRef,
@@ -290,6 +306,85 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         expect.objectContaining({
           type: 'type',
           text: marker,
+          seq: expect.any(Number),
+          inputDebugId: expect.stringMatching(/^type-/),
+          target: expect.objectContaining({
+            chatSessionId: 'session-1',
+            streamId: 'stream-1',
+            webrtcSessionId: 'webrtc-1',
+          }),
+        }),
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('discards a pending printable batch when the interaction surface unmounts', () => {
+    jest.useFakeTimers();
+    try {
+      const payloads: SentInputPayload[] = [];
+      const { unmount } = render(createElement(InteractionHarness, { payloads }));
+      const stream = screen.getByTestId('stream');
+      stream.focus();
+
+      for (const key of 'stale-text') {
+        fireEvent.keyDown(stream, { key, bubbles: true, cancelable: true });
+      }
+      unmount();
+
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+
+      expect(payloads.filter(payload => payload.type === 'type')).toHaveLength(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('discards pending text when the explicit stream target changes', () => {
+    jest.useFakeTimers();
+    try {
+      const payloads: SentInputPayload[] = [];
+      const { rerender } = render(
+        createElement(InteractionHarness, {
+          payloads,
+          streamId: 'stream-1',
+          webrtcSessionId: 'webrtc-1',
+        })
+      );
+      let stream = screen.getByTestId('stream');
+      stream.focus();
+      for (const key of 'old-target') {
+        fireEvent.keyDown(stream, { key, bubbles: true, cancelable: true });
+      }
+
+      rerender(
+        createElement(InteractionHarness, {
+          payloads,
+          streamId: 'stream-2',
+          webrtcSessionId: 'webrtc-2',
+        })
+      );
+      stream = screen.getByTestId('stream');
+      stream.focus();
+      for (const key of 'new-target') {
+        fireEvent.keyDown(stream, { key, bubbles: true, cancelable: true });
+      }
+
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+
+      expect(payloads.filter(payload => payload.type === 'type')).toEqual([
+        expect.objectContaining({
+          type: 'type',
+          text: 'new-target',
+          target: expect.objectContaining({
+            streamId: 'stream-2',
+            webrtcSessionId: 'webrtc-2',
+          }),
         }),
       ]);
     } finally {
@@ -1068,6 +1163,37 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           coordinateSystem: 'display',
         }),
       ])
+    );
+  });
+
+  it('does not send volatile motion over an aliased reliable channel', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        volatileInputMode: 'aliased',
+      })
+    );
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.mouseMove(stream, { buttons: 0, clientX: 30, clientY: 35 });
+
+    expect(payloads.filter(payload => payload.type === 'move')).toHaveLength(0);
+    await waitFor(() =>
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
+        expect.objectContaining({
+          input: expect.objectContaining({
+            body: expect.objectContaining({
+              type: 'move',
+              x: 30,
+              y: 35,
+              inputDebugId: expect.stringMatching(/^move-/),
+              seq: expect.any(Number),
+            }),
+          }),
+        })
+      )
     );
   });
 
