@@ -699,7 +699,12 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
     (typeof errorRecord?.code === 'string' ? errorRecord.code : null) ||
     (typeof body?.error === 'string' ? body.error : null) ||
     (typeof body?.code === 'string' ? body.code : null);
-  if (code === 'publisher_not_ready' || code === 'runtime_unavailable') {
+  if (
+    code === 'publisher_not_ready' ||
+    code === 'runtime_unavailable' ||
+    code === 'authentication_required' ||
+    code === 'user_not_found'
+  ) {
     return true;
   }
   const message = getWebRtcErrorMessage(error).toLowerCase().trim();

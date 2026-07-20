@@ -4,7 +4,11 @@ import { useCallback, useEffect, useRef } from 'react';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import { getPublicChatSessionOwnerToken, isRemoteUserChat } from '../../../config/api';
+import {
+  getPublicChatAuthSessionId,
+  getPublicChatSessionOwnerToken,
+  isRemoteUserChat,
+} from '../../../config/api';
 import {
   WEBRTC_HANDSHAKE_TIMEOUT_MS,
   WEBRTC_POLL_FAILURE_LIMIT,
@@ -1038,10 +1042,10 @@ export const useWebRtcLiveStreamViewer = ({
     };
 
     try {
-      const hasScopedOwnerToken = Boolean(getPublicChatSessionOwnerToken(sessionId));
+      const hasPublicAuthSession = Boolean(getPublicChatAuthSessionId());
       if (
         shouldPrimeRemoteSessionAuth({
-          hasScopedOwnerToken,
+          hasPublicAuthSession,
           isScopedRemoteChat: isScopedRemoteChat(),
           primedSessionId: viewerAuthPrimedSessionRef.current,
           sessionId,
@@ -1058,7 +1062,7 @@ export const useWebRtcLiveStreamViewer = ({
             );
           }
         }
-      } else if (hasScopedOwnerToken) {
+      } else if (hasPublicAuthSession) {
         viewerAuthPrimedSessionRef.current = sessionId;
       }
       const createChatScopedSession = shouldCreateChatScopedWebRtcSession(sessionId);

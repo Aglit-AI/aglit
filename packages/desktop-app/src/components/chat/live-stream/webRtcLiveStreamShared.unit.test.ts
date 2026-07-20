@@ -147,21 +147,28 @@ describe('WebRTC polling failure classification', () => {
   });
 
   it('treats a temporarily missing managed generation as recoverable', () => {
-    expect(
-      isTransientWebRtcFailure(new Error('No healthy runtime generation is available'))
-    ).toBe(true);
+    expect(isTransientWebRtcFailure(new Error('No healthy runtime generation is available'))).toBe(
+      true
+    );
   });
 
   it('retries while the desktop publisher is still starting', () => {
-    expect(
-      isTransientWebRtcFailure(new Error('No ready publisher exists for this stream.'))
-    ).toBe(true);
+    expect(isTransientWebRtcFailure(new Error('No ready publisher exists for this stream.'))).toBe(
+      true
+    );
   });
 
   it('retries while a new Cloudflare publisher track is propagating', () => {
     expect(isTransientWebRtcFailure(new Error('Track not found on remote peer'))).toBe(true);
     expect(isTransientWebRtcFailure(new Error('not_found_track_error'))).toBe(true);
   });
+
+  it.each(['authentication_required', 'user_not_found'])(
+    'retries a viewer bootstrap that races public auth: %s',
+    code => {
+      expect(isTransientWebRtcFailure({ code })).toBe(true);
+    }
+  );
 
   it('does not schedule reconnects for stale WebRTC sessions', () => {
     expect(
