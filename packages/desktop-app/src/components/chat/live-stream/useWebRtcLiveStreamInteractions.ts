@@ -358,6 +358,7 @@ export const useWebRtcLiveStreamInteractions = ({
   // interactions, or page focus changes). This fixes "sudden typing stops" and "copy
   // stays on host".
   const lastPointerActivityRef = useRef<number>(0);
+  const remoteKeyboardOwnershipTargetRef = useRef<string | null>(null);
   const pointerDragStartRef = useRef<{
     x: number;
     y: number;
@@ -443,6 +444,66 @@ export const useWebRtcLiveStreamInteractions = ({
     () => resolveRemoteDesktopPlatform(remotePlatform),
     [remotePlatform]
   );
+  const remoteKeyboardTargetIdentity = useMemo(() => {
+    const normalizedSessionId = sessionId?.trim() ?? '';
+    const normalizedStreamId = streamId?.trim() ?? '';
+    const normalizedWebRtcSessionId = webrtcSessionId?.trim() ?? '';
+    if (!normalizedSessionId || !normalizedStreamId || !normalizedWebRtcSessionId) {
+      return null;
+    }
+    if (
+      streamType === 'desktop' &&
+      (typeof desktopDisplayId !== 'number' ||
+        !Number.isFinite(desktopDisplayId) ||
+        desktopDisplayId <= 0)
+    ) {
+      return null;
+    }
+    if (
+      streamType === 'app' &&
+      !(
+        appId?.trim() &&
+        typeof browserInteractionWindowId === 'string' &&
+        browserInteractionWindowId.trim().length > 0
+      )
+    ) {
+      return null;
+    }
+    if (
+      streamType === 'browser' &&
+      !(
+        (typeof browserInteractionWindowId === 'string' &&
+          browserInteractionWindowId.trim().length > 0) ||
+        (typeof browserTabId === 'number' && Number.isFinite(browserTabId))
+      )
+    ) {
+      return null;
+    }
+    return JSON.stringify({
+      deviceId: deviceId?.trim() || null,
+      workspaceId: workspaceId?.trim() || null,
+      chatSessionId: normalizedSessionId,
+      streamId: normalizedStreamId,
+      webrtcSessionId: normalizedWebRtcSessionId,
+      streamType,
+      displayId: streamType === 'desktop' ? desktopDisplayId : null,
+      appId: appId?.trim() || null,
+      windowId: browserInteractionWindowId?.trim() || null,
+      tabId:
+        typeof browserTabId === 'number' && Number.isFinite(browserTabId) ? browserTabId : null,
+    });
+  }, [
+    appId,
+    browserInteractionWindowId,
+    browserTabId,
+    desktopDisplayId,
+    deviceId,
+    sessionId,
+    streamId,
+    streamType,
+    webrtcSessionId,
+    workspaceId,
+  ]);
 
   const platformModifierKeys = useMemo(() => {
     const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
@@ -465,6 +526,8 @@ export const useWebRtcLiveStreamInteractions = ({
     streamId: streamId ?? '',
     webrtcSessionId: webrtcSessionId ?? '',
     agentId: agentId ?? '',
+    deviceId: deviceId ?? undefined,
+    workspaceId: workspaceId ?? undefined,
     streamType,
     windowId: browserInteractionWindowId ?? undefined,
     appId: appId ?? undefined,
@@ -598,6 +661,28 @@ export const useWebRtcLiveStreamInteractions = ({
   useEffect(() => {
     interactionRef.current = interaction;
   }, [interaction]);
+  useEffect(() => {
+    remoteKeyboardOwnershipTargetRef.current = null;
+  }, [remoteKeyboardTargetIdentity]);
+  const acquireRemoteKeyboardOwnership = useCallback((): boolean => {
+    if (!interaction.isReady || !remoteKeyboardTargetIdentity) {
+      logInputDebug('keyboard-ownership-rejected', {
+        reason: 'ambiguous-target',
+        interactionReady: interaction.isReady,
+        streamType,
+      });
+      remoteKeyboardOwnershipTargetRef.current = null;
+      return false;
+    }
+    remoteKeyboardOwnershipTargetRef.current = remoteKeyboardTargetIdentity;
+    return true;
+  }, [interaction.isReady, remoteKeyboardTargetIdentity, streamType]);
+  const hasExplicitRemoteKeyboardOwnership = useCallback(
+    (): boolean =>
+      remoteKeyboardTargetIdentity != null &&
+      remoteKeyboardOwnershipTargetRef.current === remoteKeyboardTargetIdentity,
+    [remoteKeyboardTargetIdentity]
+  );
   const prefersBrowserViewportCoordinates =
     streamType === 'app' &&
     typeof browserTabId === 'number' &&
@@ -953,6 +1038,14 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       hoverFocusedRef.current = focused;
+      if (!sessionId || !streamId || !webrtcSessionId || !remoteKeyboardTargetIdentity) {
+        logInputDebug('focus-rejected', {
+          reason: 'ambiguous-target',
+          focused,
+          streamType,
+        });
+        return;
+      }
       const channel = webRtcInputReliableChannelRef.current;
       if (
         channel &&
@@ -968,6 +1061,11 @@ export const useWebRtcLiveStreamInteractions = ({
               sentAt: Date.now(),
               target: {
                 streamType,
+                chatSessionId: sessionId,
+                streamId,
+                webrtcSessionId,
+                ...(deviceId ? { deviceId } : {}),
+                ...(workspaceId ? { workspaceId } : {}),
                 ...(appId ? { appId } : {}),
                 ...(browserInteractionWindowId ? { windowId: browserInteractionWindowId } : {}),
                 ...(typeof browserTabId === 'number' ? { tabId: browserTabId } : {}),
@@ -985,8 +1083,14 @@ export const useWebRtcLiveStreamInteractions = ({
       browserInteractionWindowId,
       browserTabId,
       desktopDisplayId,
+      deviceId,
+      remoteKeyboardTargetIdentity,
+      sessionId,
+      streamId,
       streamType,
+      webrtcSessionId,
       webRtcInputReliableChannelRef,
+      workspaceId,
     ]
   );
 
@@ -1565,7 +1669,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
       const coords = convertToVideoCoordinates(clientX, clientY);
       const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      if (!target) {
+      if (!target || !acquireRemoteKeyboardOwnership()) {
         return;
       }
 
@@ -1577,7 +1681,13 @@ export const useWebRtcLiveStreamInteractions = ({
         coordinateSystem,
       });
     },
-    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
+    [
+      acquireRemoteKeyboardOwnership,
+      convertToVideoCoordinates,
+      interaction,
+      isInteractive,
+      resolveInteractionPoints,
+    ]
   );
 
   const clearPendingTouchTap = useCallback(() => {
@@ -1894,6 +2004,9 @@ export const useWebRtcLiveStreamInteractions = ({
         event.stopPropagation();
         suppressNextSyntheticClick();
         if (streamType === 'desktop') {
+          if (!acquireRemoteKeyboardOwnership()) {
+            return;
+          }
           const now = Date.now();
           const lastClick = lastDesktopPrimaryClickRef.current;
           const isDoubleClick =
@@ -1958,6 +2071,7 @@ export const useWebRtcLiveStreamInteractions = ({
       });
     },
     [
+      acquireRemoteKeyboardOwnership,
       cancelPendingMouseDrag,
       convertToVideoCoordinates,
       interaction,
@@ -3792,7 +3906,10 @@ export const useWebRtcLiveStreamInteractions = ({
     // active drag state between mousemove and mouseup, which turns drags into clicks.
   }, [cancelPendingMouseDrag]);
 
-  const hasStreamInputFocus = useCallback((options?: { allowEditableOverride?: boolean }) => {
+  const hasStreamInputFocus = useCallback(() => {
+    if (hasExplicitRemoteKeyboardOwnership()) {
+      return true;
+    }
     const container = interactiveContainerRef.current;
     const streamHasDomFocus =
       typeof document !== 'undefined' &&
@@ -3804,11 +3921,11 @@ export const useWebRtcLiveStreamInteractions = ({
     const recent = now - lastPointerActivityRef.current < 4000;
     const recentKeyboard =
       now - lastKeyboardInputForwardedAtRef.current < KEYBOARD_INPUT_FOCUS_LEASE_MS;
-    if (isLocalEditableElementFocused() && !options?.allowEditableOverride) {
+    if (isLocalEditableElementFocused()) {
       return false;
     }
     return hover || capture || streamHasDomFocus || recent || recentKeyboard;
-  }, []);
+  }, [hasExplicitRemoteKeyboardOwnership]);
 
   const syncBrowserClipboardToRemote = useCallback(async (): Promise<void> => {
     if (
@@ -3916,7 +4033,8 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!isInteractive || !interaction.isReady) {
         return;
       }
-      if (event.defaultPrevented) {
+      const hasExplicitOwnership = hasExplicitRemoteKeyboardOwnership();
+      if (event.defaultPrevented && !hasExplicitOwnership) {
         return;
       }
       const container = interactiveContainerRef.current;
@@ -3935,7 +4053,7 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       const editableTarget = isEditableKeyboardTarget(event.target);
       const editableFocused = isLocalEditableElementFocused();
-      if ((editableTarget || editableFocused) && !allowGlobalFnProxy) {
+      if ((editableTarget || editableFocused) && !allowGlobalFnProxy && !hasExplicitOwnership) {
         return;
       }
       const wantsKeyboard = hasStreamInputFocus();
@@ -3996,6 +4114,14 @@ export const useWebRtcLiveStreamInteractions = ({
         !isEditingKey
       ) {
         return;
+      }
+      preventDefaultIfAllowed(event);
+      event.stopPropagation();
+      if (
+        'stopImmediatePropagation' in event &&
+        typeof event.stopImmediatePropagation === 'function'
+      ) {
+        event.stopImmediatePropagation();
       }
 
       // Re-claim DOM focus on the container when we decide to forward input. This
@@ -4103,6 +4229,7 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [
       flushPendingKeyboardType,
+      hasExplicitRemoteKeyboardOwnership,
       hasStreamInputFocus,
       interaction,
       isInteractive,
@@ -4124,10 +4251,14 @@ export const useWebRtcLiveStreamInteractions = ({
   useEffect(() => {
     if (!isInteractive) {
       fnProxyActiveRef.current = false;
+      remoteKeyboardOwnershipTargetRef.current = null;
       return undefined;
     }
 
     const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (!hasExplicitRemoteKeyboardOwnership()) {
+        return;
+      }
       if (isFnProxyKeyboardEvent(event)) {
         if (!hasStreamInputFocus()) {
           return;
@@ -4150,6 +4281,12 @@ export const useWebRtcLiveStreamInteractions = ({
         fnProxyActiveRef.current = false;
       }
     };
+    const handleWindowPointerDown = (event: globalThis.PointerEvent) => {
+      const container = interactiveContainerRef.current;
+      if (!container || !(event.target instanceof Node) || !container.contains(event.target)) {
+        remoteKeyboardOwnershipTargetRef.current = null;
+      }
+    };
 
     const handleWindowBlur = () => {
       fnProxyActiveRef.current = false;
@@ -4163,17 +4300,25 @@ export const useWebRtcLiveStreamInteractions = ({
 
     window.addEventListener('keydown', handleWindowKeyDown, true);
     window.addEventListener('keyup', handleWindowKeyUp, true);
+    window.addEventListener('pointerdown', handleWindowPointerDown, true);
     window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       window.removeEventListener('keydown', handleWindowKeyDown, true);
       window.removeEventListener('keyup', handleWindowKeyUp, true);
+      window.removeEventListener('pointerdown', handleWindowPointerDown, true);
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       fnProxyActiveRef.current = false;
+      remoteKeyboardOwnershipTargetRef.current = null;
     };
-  }, [hasStreamInputFocus, isInteractive, processKeyboardEvent]);
+  }, [
+    hasExplicitRemoteKeyboardOwnership,
+    hasStreamInputFocus,
+    isInteractive,
+    processKeyboardEvent,
+  ]);
 
   const handleTypeSubmit = useCallback(() => {
     const value = typeInput;
