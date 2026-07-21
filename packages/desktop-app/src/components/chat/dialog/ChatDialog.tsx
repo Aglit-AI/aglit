@@ -711,6 +711,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     });
   }, [desktopStreamPercent, isMobileLandscapeSplitViewport]);
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
+  const isCompactPublicViewport = isPublicLayout && !isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
   const shouldKeepPrimaryStreamClosedByDefault =
     isMobileEmbeddedPublicChat && !isMobileLandscapeSplitViewport;
@@ -5625,7 +5626,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     enableInlineRemoteStreamLayout &&
     ((isRemoteScopedWorkspaceStreamSurface && !isRemoteSurfaceChatOpen) ||
       shouldUseMobileFullscreenStreamLayout({
-        isMobileEmbeddedPublicChat,
+        isCompactPublicViewport,
         isMobileLandscapeSplitViewport,
         hasExplicitStreamSelection: hasExplicitPublicStreamExpansion,
         hasLiveStream: Boolean(livePublicPaneStream),
@@ -6556,6 +6557,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     mainPanelMaxHeightClass,
     isWaveActive ? 'chat-dialog-wave' : '',
     containerClassName || '',
+    shouldRenderPublicStreamOnlyLayout && isCompactPublicViewport
+      ? 'fixed inset-0 z-[80] h-[100dvh] max-h-none w-screen rounded-none bg-black'
+      : '',
   ]
     .filter(Boolean)
     .join(' ')
@@ -6891,19 +6895,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </button>
   ) : null;
   const mobileStreamOnlyBackButton =
-    isMobileEmbeddedPublicChat && shouldRenderPublicStreamOnlyLayout ? (
+    isCompactPublicViewport && shouldRenderPublicStreamOnlyLayout ? (
       <button
         type="button"
         onClick={event => {
           event.stopPropagation();
-          handlePublicChatBack();
+          handleClosePublicStreamPane();
         }}
         onMouseDown={event => event.stopPropagation()}
         onPointerDown={event => event.stopPropagation()}
         className="absolute left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] inline-flex h-11 w-11 items-center justify-center text-3xl leading-none text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80"
         style={{ zIndex: 999 }}
-        title={t('chatHeader.goBack')}
-        aria-label={t('chatHeader.goBack')}
+        title="Exit live stream"
+        aria-label="Exit live stream"
       >
         ‹
       </button>

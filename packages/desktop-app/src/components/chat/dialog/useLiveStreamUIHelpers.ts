@@ -419,18 +419,18 @@ export function shouldAllowPublicSidebarStreamPane({
 }
 
 export function shouldUseMobileFullscreenStreamLayout({
-  isMobileEmbeddedPublicChat,
+  isCompactPublicViewport,
   isMobileLandscapeSplitViewport,
   hasExplicitStreamSelection,
   hasLiveStream,
 }: {
-  isMobileEmbeddedPublicChat: boolean;
+  isCompactPublicViewport: boolean;
   isMobileLandscapeSplitViewport: boolean;
   hasExplicitStreamSelection: boolean;
   hasLiveStream: boolean;
 }): boolean {
   return (
-    isMobileEmbeddedPublicChat &&
+    isCompactPublicViewport &&
     !isMobileLandscapeSplitViewport &&
     hasExplicitStreamSelection &&
     hasLiveStream

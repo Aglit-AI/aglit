@@ -480,10 +480,10 @@ describe('useLiveStreamUI helper logic', () => {
     expect(result.map(stream => stream.streamId)).toEqual(['display-1']);
   });
 
-  it('uses a full-screen stream layout after a portrait mobile thumbnail selection', () => {
+  it('uses a full-screen stream layout after a compact public thumbnail selection', () => {
     expect(
       shouldUseMobileFullscreenStreamLayout({
-        isMobileEmbeddedPublicChat: true,
+        isCompactPublicViewport: true,
         isMobileLandscapeSplitViewport: false,
         hasExplicitStreamSelection: true,
         hasLiveStream: true,
@@ -491,8 +491,16 @@ describe('useLiveStreamUI helper logic', () => {
     ).toBe(true);
     expect(
       shouldUseMobileFullscreenStreamLayout({
-        isMobileEmbeddedPublicChat: true,
+        isCompactPublicViewport: true,
         isMobileLandscapeSplitViewport: true,
+        hasExplicitStreamSelection: true,
+        hasLiveStream: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldUseMobileFullscreenStreamLayout({
+        isCompactPublicViewport: false,
+        isMobileLandscapeSplitViewport: false,
         hasExplicitStreamSelection: true,
         hasLiveStream: true,
       })
