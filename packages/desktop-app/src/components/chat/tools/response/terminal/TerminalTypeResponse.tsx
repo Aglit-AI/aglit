@@ -69,6 +69,7 @@ export const TerminalTypeResponse = memo(
             value={combinedQueryPreview}
             language="text"
             textSize="xs"
+            forceReadableText
             className="max-h-[180px] w-full max-w-full overflow-auto rounded border border-slate-700 bg-slate-950 !text-slate-100"
           />
         ) : normalizedCommand ? (

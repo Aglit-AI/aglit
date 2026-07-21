@@ -15,6 +15,7 @@ describe('TerminalTypeResponse mobile preview layout', () => {
     expect(source).toContain('w-full max-w-full overflow-x-auto');
     expect(source).toContain('w-full max-w-full overflow-auto');
     expect(source).toContain('bg-slate-950 text-slate-100');
+    expect(source).toContain('forceReadableText');
   });
 
   it('uses the shared semantic header while keeping terminal content readable', () => {

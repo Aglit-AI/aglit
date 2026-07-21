@@ -51,6 +51,7 @@ export function RemoteWorkspaceHeader({
   const agentConfigTarget = useAgentConfigStore(state => state.target);
   const agentConfigOpen = useAgentConfigStore(state => state.isOpen);
   const openAgentConfig = useAgentConfigStore(state => state.open);
+  const responsiveReviewSummary = mobileReviewSummary ?? reviewSummary;
   const closeAgentConfig = useAgentConfigStore(state => state.close);
   const openSettings = useSettingsStore(state => state.openSettings);
   const closeSettings = useSettingsStore(state => state.closeSettings);
@@ -60,7 +61,7 @@ export function RemoteWorkspaceHeader({
 
   return (
     <>
-      <header className="aglit-remote-workspace-header flex h-14 shrink-0 items-center gap-2 sm:gap-4">
+      <header className="aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center gap-2 sm:gap-4">
         <a
           href={brandHref ?? newChatHref ?? newTaskHref ?? '#'}
           onClick={event => {
@@ -80,9 +81,9 @@ export function RemoteWorkspaceHeader({
         <div className="aglit-remote-workspace-selector min-w-0 flex-1 lg:w-[220px] lg:flex-none">
           {selector}
         </div>
-        {reviewSummary ? (
-          <div className="hidden min-w-0 flex-1 items-center justify-center gap-2 lg:flex">
-            {reviewSummary}
+        {responsiveReviewSummary ? (
+          <div className="order-last mt-3 flex w-full min-w-0 basis-full items-center justify-center gap-2 lg:order-none lg:mt-0 lg:w-auto lg:flex-1 lg:basis-auto">
+            {responsiveReviewSummary}
           </div>
         ) : null}
         <div className="aglit-remote-workspace-actions ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
@@ -198,7 +199,6 @@ export function RemoteWorkspaceHeader({
           </button>
         </div>
       </header>
-      {mobileReviewSummary ? <div className="mt-3 lg:hidden">{mobileReviewSummary}</div> : null}
       <SettingsDialog
         isOpen={showSettingsDialog}
         onClose={closeSettings}

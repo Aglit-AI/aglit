@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from 'react';
+import { type ReactNode, memo } from 'react';
 
 export type ToolPreviewHeaderTone = 'default' | 'success' | 'error' | 'warning' | 'info';
 
@@ -9,11 +9,11 @@ interface ToolPreviewHeaderProps {
 }
 
 const TOOL_PREVIEW_HEADER_TONES: Record<ToolPreviewHeaderTone, string> = {
-  default: 'text-foreground',
-  success: 'text-foreground',
-  error: 'text-foreground',
-  warning: 'text-foreground',
-  info: 'text-foreground',
+  default: 'text-neutral-950',
+  success: 'text-neutral-950',
+  error: 'text-neutral-950',
+  warning: 'text-neutral-950',
+  info: 'text-neutral-950',
 };
 
 export const ToolPreviewHeader = memo(

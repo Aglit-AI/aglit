@@ -29,6 +29,7 @@ interface CodePreviewProps {
   textSize?: CodePreviewTextSize;
   lineHighlights?: CodePreviewLineHighlight[];
   compact?: boolean;
+  forceReadableText?: boolean;
   /**
    * When true, automatically scrolls to the bottom of the content.
    * Useful for live transcript streams where new content is appended.
@@ -124,6 +125,7 @@ export const CodePreview = memo(function CodePreview({
   textSize = 'sm',
   lineHighlights,
   compact = false,
+  forceReadableText = false,
   scrollToBottom = false,
 }: CodePreviewProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -321,7 +323,9 @@ export const CodePreview = memo(function CodePreview({
           {hasHighlight ? overlayElements : null}
           <span
             className={hasHighlight ? 'relative z-10 block' : 'block'}
-            dangerouslySetInnerHTML={{ __html: lineHtml && lineHtml.length > 0 ? lineHtml : '&nbsp;' }}
+            dangerouslySetInnerHTML={{
+              __html: lineHtml && lineHtml.length > 0 ? lineHtml : '&nbsp;',
+            }}
           />
         </span>
       );
@@ -347,6 +351,9 @@ export const CodePreview = memo(function CodePreview({
         >
           <pre
             className={`hljs m-0 ${paddingClass} whitespace-pre-wrap break-words leading-relaxed font-mono !text-slate-100 text-left ${textSizeClass} w-full h-full flex-1`}
+            style={
+              forceReadableText ? { color: '#f1f5f9', WebkitTextFillColor: '#f1f5f9' } : undefined
+            }
           >
             <code className={codeClassName}>{renderedCodeLines}</code>
           </pre>

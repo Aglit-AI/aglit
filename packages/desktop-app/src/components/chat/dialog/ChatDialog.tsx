@@ -171,6 +171,7 @@ import {
   isFreshPublicVisualStream,
   shouldAllowPublicSidebarStreamPane,
   shouldShowCollapsedStreamPreviews,
+  shouldUseMobileFullscreenStreamLayout,
 } from './useLiveStreamUIHelpers';
 import { useLiveStreams } from './useLiveStreams';
 import { useMessageStreamEvents } from './useMessageStreamEvents';
@@ -5622,8 +5623,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const shouldRenderPublicStreamOnlyLayout = Boolean(
     !suppressPublicStreamPaneResolved &&
     enableInlineRemoteStreamLayout &&
-    isRemoteScopedWorkspaceStreamSurface &&
-    !isRemoteSurfaceChatOpen
+    ((isRemoteScopedWorkspaceStreamSurface && !isRemoteSurfaceChatOpen) ||
+      shouldUseMobileFullscreenStreamLayout({
+        isMobileEmbeddedPublicChat,
+        isMobileLandscapeSplitViewport,
+        hasExplicitStreamSelection: hasExplicitPublicStreamExpansion,
+        hasLiveStream: Boolean(livePublicPaneStream),
+      }))
   );
   const shouldRenderPublicStackedStreamLayout = Boolean(
     (allowPublicSidebarStreamPane ||
@@ -6618,12 +6624,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ]
   );
   const visibleCollapsedStreams = useMemo(() => {
-    // A lone live stream is already represented by the primary stream surface. Rendering the
-    // same desktop stream again as a collapsed preview produces a misleading duplicate
-    // thumbnail; collapsed previews are only useful when there is another stream to switch to.
-    if (orderedStreams.length <= 1) {
-      return [];
-    }
     if (
       !shouldShowCollapsedStreamPreviews({
         isVoiceMode,

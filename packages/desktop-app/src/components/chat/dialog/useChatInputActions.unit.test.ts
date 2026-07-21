@@ -48,6 +48,18 @@ describe('deriveChatInputRuntimeState', () => {
     expect(state.showQueuePendingButton).toBe(true);
   });
 
+  it('does not show a send control for an empty message while the session is active', () => {
+    const state = deriveChatInputRuntimeState({
+      ...baseParams,
+      streamKeySessionEntry: {
+        status: 'active',
+        isStreaming: true,
+      },
+    });
+    expect(state.stopAvailable).toBe(true);
+    expect(state.showQueuePendingButton).toBe(false);
+  });
+
   it('keeps awaiting-user sessions marked active without making them abortable', () => {
     const state = deriveChatInputRuntimeState({
       ...baseParams,
@@ -91,6 +103,6 @@ describe('deriveChatInputRuntimeState', () => {
 
     expect(state.sessionIsActive).toBe(true);
     expect(state.stopAvailable).toBe(false);
-    expect(state.showQueuePendingButton).toBe(true);
+    expect(state.showQueuePendingButton).toBe(false);
   });
 });

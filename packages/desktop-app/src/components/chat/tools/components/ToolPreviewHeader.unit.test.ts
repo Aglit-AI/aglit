@@ -17,7 +17,7 @@ describe('ToolPreviewHeader', () => {
         })
       );
 
-      expect(markup).toContain('text-foreground');
+      expect(markup).toContain('text-neutral-950');
       expect(markup).not.toMatch(/text-(?:emerald|rose|amber|sky)-/);
     }
   );

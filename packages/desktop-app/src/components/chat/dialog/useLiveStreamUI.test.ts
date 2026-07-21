@@ -12,6 +12,7 @@ import {
   selectPreferredPublicVisualStream,
   shouldAllowPublicSidebarStreamPane,
   shouldShowCollapsedStreamPreviews,
+  shouldUseMobileFullscreenStreamLayout,
 } from './useLiveStreamUIHelpers';
 import {
   SESSION_FILE_ACTIVITY_STREAM_ID_PREFIX,
@@ -477,6 +478,25 @@ describe('useLiveStreamUI helper logic', () => {
     });
 
     expect(result.map(stream => stream.streamId)).toEqual(['display-1']);
+  });
+
+  it('uses a full-screen stream layout after a portrait mobile thumbnail selection', () => {
+    expect(
+      shouldUseMobileFullscreenStreamLayout({
+        isMobileEmbeddedPublicChat: true,
+        isMobileLandscapeSplitViewport: false,
+        hasExplicitStreamSelection: true,
+        hasLiveStream: true,
+      })
+    ).toBe(true);
+    expect(
+      shouldUseMobileFullscreenStreamLayout({
+        isMobileEmbeddedPublicChat: true,
+        isMobileLandscapeSplitViewport: true,
+        hasExplicitStreamSelection: true,
+        hasLiveStream: true,
+      })
+    ).toBe(false);
   });
 
   it('hides the active desktop thumbnail while keeping other desktop thumbnails', () => {

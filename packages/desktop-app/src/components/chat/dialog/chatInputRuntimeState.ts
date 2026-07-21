@@ -71,11 +71,17 @@ export const deriveChatInputRuntimeState = ({
     );
   const hasLiveRunSignals =
     !awaitingUserMessage &&
-    Boolean(loading || hasLiveStreaming(activeSessionEntry) || hasLiveStreaming(streamKeySessionEntry) || isChatActive);
+    Boolean(
+      loading ||
+      hasLiveStreaming(activeSessionEntry) ||
+      hasLiveStreaming(streamKeySessionEntry) ||
+      isChatActive
+    );
   const stopAvailable = !wasManuallyStoppedSession && hasLiveRunSignals;
   const showQueuePendingButton = Boolean(
     !isVisiblePendingApprovalPending &&
-    (isVoiceMode ? message.trim().length > 0 : hasActiveRunSignals)
+    message.trim().length > 0 &&
+    (isVoiceMode || hasActiveRunSignals)
   );
   const sendDisabled = !canSend && !hasPendingApprovalForMessage;
 

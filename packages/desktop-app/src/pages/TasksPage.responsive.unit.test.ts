@@ -56,6 +56,13 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).not.toContain('aria-label="Board view"');
     expect(tasksPageSource).not.toContain('aria-label="List view"');
   });
+  it('mounts one responsive task progress summary instead of desktop and mobile copies', () => {
+    expect(remoteHeaderSource).toContain(
+      'const responsiveReviewSummary = mobileReviewSummary ?? reviewSummary;'
+    );
+    expect(remoteHeaderSource.match(/\{responsiveReviewSummary\}/g)).toHaveLength(1);
+    expect(remoteHeaderSource).not.toContain('mt-3 lg:hidden');
+  });
 
   it('keeps notification settings in user settings instead of the Tasks toolbar', () => {
     expect(tasksPageSource).toContain(
