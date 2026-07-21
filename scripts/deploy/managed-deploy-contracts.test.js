@@ -131,8 +131,11 @@ test('full mac bundle host transfer is resumable and atomically promoted', () =>
   assert.match(macDeployScript, /incoming_name="\.\$source_name\.incoming"/);
   assert.match(macDeployScript, /archive_name="\.\$source_name\.bundle\.tar\.gz"/);
   assert.match(macDeployScript, /gzip -1n > "\$local_archive"/);
-  assert.match(macDeployScript, /--partial --partial-dir=\.rsync-partial/);
+  assert.match(macDeployScript, /archive_sha256="\$\(shasum -a 256/);
+  assert.match(macDeployScript, /--inplace --append --partial/);
   assert.match(macDeployScript, /AGLIT_MANAGED_HOST_TRANSFER_IO_TIMEOUT_SECONDS:-60/);
+  assert.match(macDeployScript, /actual_hash=.*shasum -a 256/);
+  assert.match(macDeployScript, /test .*actual_hash.*expected_hash/);
   assert.match(macDeployScript, /gunzip -c \\\"\\\$archive\\\" \| tar -xf -/);
   assert.match(macDeployScript, /mv \\\"\\\$incoming\\\" \\\"\\\$target\\\"/);
   assert.doesNotMatch(macDeployScript, /Copying \$reason to host staging area with tar stream/);

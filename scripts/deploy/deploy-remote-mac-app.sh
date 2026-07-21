@@ -776,6 +776,9 @@ copy_full_bundle_to_host_cache() {
   local incoming_q
   local archive_name
   local archive_q
+  local archive_sha256
+  local archive_sha256_name
+  local archive_sha256_q
   local local_archive
   local extract_root
   local extract_root_q
@@ -791,17 +794,29 @@ copy_full_bundle_to_host_cache() {
   incoming_q="$(shell_quote "$host_payload_cache_root/$incoming_name")"
   archive_name=".$source_name.bundle.tar.gz"
   archive_q="$(shell_quote "$host_payload_cache_root/$archive_name")"
+  archive_sha256_name="$archive_name.sha256"
+  archive_sha256_q="$(shell_quote "$host_payload_cache_root/$archive_sha256_name")"
   local_archive="${TMPDIR:-/tmp}/aglit-managed-${HOST_IDENTIFIER//[^A-Za-z0-9._-]/-}.tar.gz"
   extract_root="$host_payload_cache_root/.bundle-extract-$deploy_id"
   extract_root_q="$(shell_quote "$extract_root")"
 
   echo "Preparing deterministic compressed archive for $reason..."
   COPYFILE_DISABLE=1 tar -C "$source_parent" -cf - "$source_name" | gzip -1n > "$local_archive"
+  archive_sha256="$(shasum -a 256 "$local_archive" | awk '{print $1}')"
   echo "Copying $reason to host staging area with resumable archive transfer..."
-  run_host_shell "mkdir -p $host_payload_cache_root_q" >/dev/null
+  run_host_shell "
+    set -e
+    mkdir -p $host_payload_cache_root_q
+    expected_hash='$archive_sha256'
+    previous_hash=\$(cat $archive_sha256_q 2>/dev/null || true)
+    if [ \"\$previous_hash\" != \"\$expected_hash\" ]; then
+      rm -f $archive_q $archive_sha256_q
+    fi
+    printf '%s\\n' \"\$expected_hash\" > $archive_sha256_q
+  " >/dev/null
   local host_transfer_io_timeout_seconds="${AGLIT_MANAGED_HOST_TRANSFER_IO_TIMEOUT_SECONDS:-60}"
   RSYNC_RSH="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
-    "${RSYNC_BASE_CMD[@]}" -a --partial --partial-dir=.rsync-partial \
+    "${RSYNC_BASE_CMD[@]}" -a --inplace --append --partial \
       --timeout="$host_transfer_io_timeout_seconds" \
       "$local_archive" \
       "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_cache_root/$archive_name")"
@@ -811,7 +826,11 @@ copy_full_bundle_to_host_cache() {
     incoming=$incoming_q
     target=$host_payload_app_q
     archive=$archive_q
+    archive_hash_file=$archive_sha256_q
     extract_root=$extract_root_q
+    expected_hash='$archive_sha256'
+    actual_hash=\$(shasum -a 256 \"\$archive\" | awk '{print \$1}')
+    test \"\$actual_hash\" = \"\$expected_hash\"
     rm -rf \"\$extract_root\" \"\$incoming\"
     mkdir -p \"\$extract_root\"
     gunzip -c \"\$archive\" | tar -xf - -C \"\$extract_root\"
@@ -821,7 +840,7 @@ copy_full_bundle_to_host_cache() {
     rm -rf \"\$target\"
     mv \"\$incoming\" \"\$target\"
     touch \"\$target\"
-    rm -f \"\$archive\"
+    rm -f \"\$archive\" \"\$archive_hash_file\"
   "
 }
 
