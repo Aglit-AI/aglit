@@ -135,8 +135,17 @@ function readPersistedChatDispatchEvidence(
     if (!fs.existsSync(sessionPath)) {
       continue;
     }
+    const hasSessionConfig = fs.existsSync(path.join(sessionPath, 'session-config.json'));
+    const hasTimeline = hasSessionTimelineEntries(sessionPath);
+    // A bare directory is not a chat session. Task/task-preview bookkeeping can leave an empty
+    // agent-scoped shell behind before any provider session is created. Treating that shell as a
+    // resumable chat causes manual runs to reuse a dead session id and remain "running" forever
+    // without persisting a user turn or starting a provider invocation.
+    if (!hasSessionConfig && !hasTimeline) {
+      continue;
+    }
     sessionPresent = true;
-    if (!hasSessionTimelineEntries(sessionPath)) {
+    if (!hasTimeline) {
       continue;
     }
     // Read only a bounded tail from each supported storage location. During the

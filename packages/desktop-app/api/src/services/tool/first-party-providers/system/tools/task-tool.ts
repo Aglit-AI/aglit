@@ -1806,6 +1806,7 @@ export class TaskTool extends BaseTool {
 
   private async runTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
+    const requestedFocus = typeof args.focus === 'boolean' ? args.focus : undefined;
     const requestedAutoApproveTools =
       typeof (args as Record<string, unknown>).autoApproveTools === 'boolean'
         ? ((args as Record<string, unknown>).autoApproveTools as boolean)
@@ -1847,6 +1848,9 @@ export class TaskTool extends BaseTool {
     const toolArguments = {
       ...(baseToolArguments ?? {}),
       ...(topLevelProvider ? { provider: topLevelProvider } : {}),
+      ...(typeof args.message === 'string' && args.message.trim().length > 0
+        ? { message: args.message }
+        : {}),
     };
     const executionContext =
       args.executionContext &&
@@ -1860,6 +1864,9 @@ export class TaskTool extends BaseTool {
       ...(toolArguments ? { toolArguments } : {}),
       taskExecution: {
         autoApproveTools,
+        ...(typeof requestedFocus === 'boolean'
+          ? { openWindowedChat: requestedFocus }
+          : {}),
       },
       toolExecutionContext: {
         // A direct p1_task run has manual/scenario provenance. Email reply context is injected only
@@ -1879,7 +1886,9 @@ export class TaskTool extends BaseTool {
           : {}),
         ...(typeof executionContext?.suppressDesktopFocus === 'boolean'
           ? { suppressDesktopFocus: executionContext.suppressDesktopFocus }
-          : {}),
+          : requestedFocus === false
+            ? { suppressDesktopFocus: true }
+            : {}),
         // Task runs own scoped sessions. Never reuse the caller/root conversation here:
         // doing so injects unrelated history and lets a task mutate the wrong todo state.
         // Recovery targets the durable task/run IDs returned below.

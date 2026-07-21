@@ -656,6 +656,60 @@ describe('TaskTool', () => {
     );
   });
 
+  it('honors focus=false for direct task runs instead of opening the task chat', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+
+    const scheduler = {
+      runTaskNow: jest.fn().mockResolvedValue({
+        runId: 'run-background',
+        sessionId: 'session-background',
+      }),
+    };
+
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      if (token?.name === 'TaskSchedulerService') return scheduler;
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      return scheduler;
+    });
+
+    const taskService = {
+      getTask: jest.fn().mockResolvedValue({
+        id: 'task-background-run',
+        name: 'Background task',
+        sequence: { tool: { config: {} } },
+      }),
+    };
+
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'run',
+        taskId: 'task-background-run',
+        focus: false,
+        message: 'Investigate the newly reported regression.',
+      },
+      { agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(scheduler.runTaskNow).toHaveBeenCalledWith(
+      'task-background-run',
+      expect.objectContaining({
+        runtime: expect.objectContaining({
+          taskExecution: expect.objectContaining({ openWindowedChat: false }),
+          toolExecutionContext: expect.objectContaining({ suppressDesktopFocus: true }),
+          toolArguments: expect.objectContaining({
+            message: 'Investigate the newly reported regression.',
+          }),
+        }),
+      })
+    );
+  });
+
   it('does not turn stored notification recipients into email reply context for a manual run', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: undefined,

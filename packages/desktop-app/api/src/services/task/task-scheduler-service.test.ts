@@ -5645,6 +5645,49 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(run.sessionId).not.toBe('missing-session');
   });
 
+  it('does not resume an empty task chat directory without durable session evidence', async () => {
+    const service = createService();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-empty-chat-shell-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const emptySessionId = 'empty-task-chat-shell';
+    fs.mkdirSync(path.join(tempUserData, 'agents', 'root-agent', 'sessions', emptySessionId), {
+      recursive: true,
+    });
+    const task = {
+      id: 'task-empty-chat-shell',
+      name: 'Replace Empty Chat Shell',
+      chatSessionId: emptySessionId,
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-empty-chat-shell',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'root-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Run task',
+              create_session_id: '{{workflow.sessionId}}',
+            },
+          },
+        },
+      },
+    } as any;
+    service.taskService.getTaskForExecution.mockResolvedValue(task);
+    service.taskService.listTaskRuns.mockResolvedValue([]);
+    jest.spyOn(service as any, 'executeTask').mockResolvedValue(undefined);
+
+    const run = await service.runTaskNow(task.id, { triggerSource: 'manual' });
+
+    expect(run.sessionId).toBe(run.runId);
+    expect(run.sessionId).not.toBe(emptySessionId);
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ chatSessionId: run.runId })
+    );
+  });
+
   it('starts manual create-chat tasks with fresh run sessions instead of stale task chat sessions', async () => {
     const service = createService();
     const task = {
