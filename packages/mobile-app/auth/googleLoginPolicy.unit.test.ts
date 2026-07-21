@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  GOOGLE_LOGIN_SCOPES,
+  GOOGLE_LOGIN_BROWSER_SCOPES,
+  GOOGLE_LOGIN_NATIVE_ADDITIONAL_SCOPES,
   resolveGoogleLoginPolicy,
   type GoogleLoginClientConfig,
 } from './googleLoginPolicy';
@@ -16,13 +17,11 @@ const clients: GoogleLoginClientConfig = {
   workspaceAndroidClientId: 'workspace-android.apps.googleusercontent.com',
 };
 
-test('mobile Google login requests identity scopes only', () => {
-  assert.deepEqual(GOOGLE_LOGIN_SCOPES, ['openid', 'email']);
-  assert.deepEqual(resolveGoogleLoginPolicy('ios', clients).configure.scopes, ['openid', 'email']);
-  assert.deepEqual(resolveGoogleLoginPolicy('android', clients).configure.scopes, [
-    'openid',
-    'email',
-  ]);
+test('native mobile Google login requests no additional Google API scopes', () => {
+  assert.deepEqual(GOOGLE_LOGIN_BROWSER_SCOPES, ['openid', 'email']);
+  assert.deepEqual(GOOGLE_LOGIN_NATIVE_ADDITIONAL_SCOPES, []);
+  assert.deepEqual(resolveGoogleLoginPolicy('ios', clients).configure.scopes, []);
+  assert.deepEqual(resolveGoogleLoginPolicy('android', clients).configure.scopes, []);
 });
 
 test('native Google login disables offline access and uses dedicated platform clients', () => {
@@ -50,7 +49,7 @@ test('mobile Google login falls back to configured native clients when dedicated
   const android = resolveGoogleLoginPolicy('android', fallbackClients);
   assert.equal(android.loginClientId, clients.workspaceAndroidClientId);
   assert.equal(android.configure.webClientId, clients.workspaceWebClientId);
-  assert.deepEqual(android.configure.scopes, ['openid', 'email']);
+  assert.deepEqual(android.configure.scopes, []);
   assert.equal(android.configure.offlineAccess, false);
 });
 
@@ -62,7 +61,7 @@ test('mobile Google login accepts a platform client supplied through the optiona
 
   assert.equal(ios.loginClientId, clients.workspaceIosClientId);
   assert.equal(ios.configure.iosClientId, clients.workspaceIosClientId);
-  assert.deepEqual(ios.configure.scopes, ['openid', 'email']);
+  assert.deepEqual(ios.configure.scopes, []);
   assert.equal(ios.configure.offlineAccess, false);
 });
 

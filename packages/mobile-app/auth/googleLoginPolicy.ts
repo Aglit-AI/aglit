@@ -1,4 +1,9 @@
-export const GOOGLE_LOGIN_SCOPES = ['openid', 'email'] as const;
+export const GOOGLE_LOGIN_BROWSER_SCOPES = ['openid', 'email'] as const;
+
+// GoogleSignIn.configure() forwards this field to the native SDK as
+// `additionalScopes`. Native Google Sign-In already provides identity, so login
+// must not add Google API scopes here.
+export const GOOGLE_LOGIN_NATIVE_ADDITIONAL_SCOPES: readonly string[] = [];
 
 export type GoogleLoginClientConfig = {
   loginWebClientId: string;
@@ -40,7 +45,7 @@ export const resolveGoogleLoginPolicy = (
 ): GoogleLoginPolicy => {
   const configure: GoogleLoginPolicy['configure'] = {
     offlineAccess: false,
-    scopes: [...GOOGLE_LOGIN_SCOPES],
+    scopes: [...GOOGLE_LOGIN_NATIVE_ADDITIONAL_SCOPES],
   };
 
   if (platform === 'ios') {
