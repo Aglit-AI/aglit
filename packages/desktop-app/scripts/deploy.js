@@ -9077,21 +9077,17 @@ async function main() {
               }`
             );
           }
-          const managedBundle =
-            reusedBundle ??
-            (await packageManagedMacBundle({ changedFiles: managedRolloutChangedFiles }));
-
-          if (
+          // A full-bundle rollout may reuse an artifact only when no tracked app inputs changed.
+          // Reusing a stale signed bundle here previously logged that current outputs would be
+          // patched even though this branch never called patchManagedResourcesTree.
+          const canReuseBundleWithoutPatch =
             reusedBundle &&
             Array.isArray(managedRolloutChangedFiles) &&
-            managedRolloutChangedFiles.length > 0
-          ) {
-            success(
-              `Reusing managed macOS bundle for commit ${
-                normalizeOptionalString(reusedBundle.metadata?.commitSha) || getCurrentCommitSha()
-              }`
-            );
-          }
+            managedRolloutChangedFiles.length === 0;
+          const managedBundle = canReuseBundleWithoutPatch
+            ? reusedBundle
+            : await packageManagedMacBundle({ changedFiles: managedRolloutChangedFiles });
+
           payloadsByPlatform = {
             mac: {
               sourceApp: managedBundle.appPath,

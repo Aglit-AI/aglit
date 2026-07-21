@@ -138,6 +138,21 @@ test('full mac bundle host transfer is resumable and atomically promoted', () =>
   assert.doesNotMatch(macDeployScript, /Copying \$reason to host staging area with tar stream/);
 });
 
+test('full managed rollout never reuses a stale bundle when app inputs changed', () => {
+  assert.match(
+    deployScript,
+    /const canReuseBundleWithoutPatch =[\s\S]*?managedRolloutChangedFiles\.length === 0/
+  );
+  assert.match(
+    deployScript,
+    /const managedBundle = canReuseBundleWithoutPatch[\s\S]*?packageManagedMacBundle/
+  );
+  assert.doesNotMatch(
+    deployScript,
+    /const managedBundle =\s*reusedBundle \?\?\s*\(await packageManagedMacBundle/
+  );
+});
+
 test('supervisor canonical staging uses APFS clone-copy with bundle-aware fallback', () => {
   const supervisorSource = fs.readFileSync(
     path.join(
