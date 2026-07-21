@@ -3578,9 +3578,13 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
         timeout=10,
         check=False,
     )
-    if delta_unpacked_runtime_only and launch_agent.returncode == 0:
+    if launch_agent.returncode == 0 and (delta_unpacked_runtime_only or not sign_staged_app):
+        recovery_source = (
+            'signed runtime delta' if delta_unpacked_runtime_only else 'pre-signed full bundle'
+        )
         print(
-            f'managed supervisor is unhealthy on {vm_name}; staging a signed canonical recovery'
+            f'managed supervisor is unhealthy on {vm_name}; staging a '
+            f'{recovery_source} canonical recovery'
         )
         return False
     raise RuntimeError(
@@ -7632,9 +7636,13 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
         timeout=10,
         check=False,
     )
-    if delta_unpacked_runtime_only and launch_agent.returncode == 0:
+    if launch_agent.returncode == 0 and (delta_unpacked_runtime_only or not sign_staged_app):
+        recovery_source = (
+            'signed runtime delta' if delta_unpacked_runtime_only else 'pre-signed full bundle'
+        )
         print(
-            f'managed supervisor is unhealthy on {vm_name}; staging a signed canonical recovery'
+            f'managed supervisor is unhealthy on {vm_name}; staging a '
+            f'{recovery_source} canonical recovery'
         )
         return False
     raise RuntimeError(

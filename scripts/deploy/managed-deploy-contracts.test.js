@@ -156,6 +156,19 @@ test('full managed rollout never reuses a stale bundle when app inputs changed',
   );
 });
 
+test('pre-signed full mac bundles can bootstrap a legacy managed supervisor atomically', () => {
+  const recoveryGuards = macDeployScript.match(
+    /launch_agent\.returncode == 0 and \(delta_unpacked_runtime_only or not sign_staged_app\)/g
+  );
+  assert.equal(recoveryGuards?.length, 2);
+  assert.match(macDeployScript, /'pre-signed full bundle'/);
+  assert.match(
+    macDeployScript,
+    /recover_unhealthy_supervisor_with_staged_app\([\s\S]*?install_staged_app_for_supervised_promotion/
+  );
+  assert.match(macDeployScript, /restore_supervised_canonical_app/);
+});
+
 test('supervisor canonical staging uses APFS clone-copy with bundle-aware fallback', () => {
   const supervisorSource = fs.readFileSync(
     path.join(
