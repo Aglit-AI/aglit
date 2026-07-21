@@ -37,6 +37,10 @@ import {
   getFilesFromFileList,
   resolveAttachmentPreview,
 } from './chatInputAttachmentUtils';
+import {
+  resolveChatInputPlaceholder,
+  resolveChatInputPlaceholderHints,
+} from './chatInputPlaceholder';
 import { resolveChatInputPrimaryActionMode } from './chatInputPrimaryAction';
 
 type MobileChatLaunchIntentPayload = {
@@ -198,17 +202,19 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     activeSessionEntry?.hasPendingApproval,
   ]);
   const isSending = isStreaming;
-  const placeholderHints = useMemo(() => ['Aa'], []);
+  const placeholderHints = useMemo(
+    () => resolveChatInputPlaceholderHints(suggestions?.examplePhrases),
+    [suggestions?.examplePhrases]
+  );
   const rotatingPlaceholder = useIntervalRotation(placeholderHints, 8000);
-  const resolvedPlaceholder = useMemo(() => {
-    if (typeof placeholder === 'string' && placeholder.trim().length > 0) {
-      return placeholder;
-    }
-    if (rotatingPlaceholder && rotatingPlaceholder.trim().length > 0) {
-      return rotatingPlaceholder.trim();
-    }
-    return 'Ask a follow-up question…';
-  }, [placeholder, rotatingPlaceholder]);
+  const resolvedPlaceholder = useMemo(
+    () =>
+      resolveChatInputPlaceholder({
+        explicitPlaceholder: placeholder,
+        rotatingPlaceholder,
+      }),
+    [placeholder, rotatingPlaceholder]
+  );
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const lastHandledTodoDialogRequestRef = useRef<{ sessionId: string; nonce: number } | null>(null);
   const lastHandledVoiceIntentRef = useRef<string | null>(null);
