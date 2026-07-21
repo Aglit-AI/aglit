@@ -4,6 +4,29 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 
+const resolveWebsitePresentation = (
+  urlValue: string
+): { website: string; appIcon: string } | null => {
+  try {
+    const parsed = new URL(urlValue);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    const website = parsed.hostname.trim().toLowerCase();
+    if (!website) {
+      return null;
+    }
+    return {
+      website,
+      appIcon: `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(
+        `https://${website}`
+      )}`,
+    };
+  } catch {
+    return null;
+  }
+};
+
 /**
  * Switch Tab tool - switches to a specific tab in a browser session
  */
@@ -80,6 +103,7 @@ export class SwitchTabTool extends BaseBrowserTool {
 
       // Get updated tab list to show current state
       const tabs = await this.browserService.getAllPages(sessionId);
+      const websitePresentation = resolveWebsitePresentation(result.url);
 
       const tabLabel = typeof tabId === 'number' ? `tabId ${tabId}` : `tabIndex ${tabIndex}`;
       const response: CallToolResult = {
@@ -104,8 +128,16 @@ The tab is now active and ready for interaction. Use other browser tools to inte
           action: 'switch',
           tabIndex,
           tabId,
+          url: result.url,
+          title: result.title,
+          ...(websitePresentation ?? {}),
           result,
           tabs,
+        },
+        metadata: {
+          url: result.url,
+          title: result.title,
+          ...(websitePresentation ?? {}),
         },
       };
       return {

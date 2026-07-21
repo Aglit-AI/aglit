@@ -1639,6 +1639,9 @@ export class BrowserProvider {
     if (domain) {
       preview.domain = domain;
       preview.website = domain;
+      preview.appIcon = `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(
+        `https://${domain}`
+      )}`;
     }
     if (pageContext.title) {
       preview.tabName = pageContext.title;

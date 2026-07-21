@@ -767,19 +767,43 @@ export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResp
     progress: result?.progress,
   };
   const tabIndex = args.tabIndex as number | undefined;
-  const title = _meta?.title as string | undefined;
+  const title =
+    (typeof _meta?.title === 'string' ? _meta.title : undefined) ?? resultTitle ?? undefined;
+  const resolvedUrl = (typeof _meta?.url === 'string' ? _meta.url : undefined) ?? url ?? undefined;
+  const appIcon =
+    typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0
+      ? _meta.appIcon.trim()
+      : null;
+  const afterFrame = _meta?.afterFrame as CapturedFrame | undefined;
+  const latestFrame = _meta?.latestFrame as CapturedFrame | undefined;
+  const framePath = afterFrame?.path || latestFrame?.path;
+  const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
   return (
-    <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
-        {isError ? <XCircle size={12} /> : <ArrowRight size={12} />}
-        <span className="font-medium text-xs">
-          {tabIndex !== undefined
+    <ScreenshotPreview
+      screenshotUrl={screenshotUrl}
+      icon={
+        appIcon ? (
+          <ToolPillIcon
+            src={appIcon}
+            sizeClassName="h-3.5 w-3.5"
+            className="rounded-sm"
+            fallback={isError ? <XCircle size={12} /> : <ArrowRight size={12} />}
+          />
+        ) : isError ? (
+          <XCircle size={12} />
+        ) : (
+          <ArrowRight size={12} />
+        )
+      }
+      title={
+        title
+          ? `Switch tab · ${title}`
+          : tabIndex !== undefined
             ? t('toolResponse.switchedToTabNum', { num: tabIndex })
-            : t('toolResponse.switchedToTab')}
-        </span>
-      </div>
+            : t('toolResponse.switchedToTab')
+      }
+    >
+      {resolvedUrl && <div className="text-[10px] break-all text-black/65">{resolvedUrl}</div>}
       <KeyValueGrid
         rows={[
           { label: t('toolResponse.labels.success'), value: success },
@@ -790,7 +814,7 @@ export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResp
           { label: t('toolResponse.labels.tabs'), value: tabs },
           { label: t('toolResponse.labels.activeTab'), value: activeTabIndex },
           { label: t('toolResponse.labels.tab'), value: resultTabIndex ?? tabIndex },
-          { label: t('toolResponse.labels.url'), value: url },
+          { label: t('toolResponse.labels.url'), value: resolvedUrl },
           { label: t('toolResponse.labels.title'), value: resultTitle },
           { label: t('toolResponse.labels.remaining'), value: remainingTabs },
           { label: t('toolResponse.labels.logs'), value: logs },
@@ -805,8 +829,7 @@ export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResp
           { label: t('toolResponse.labels.progress'), value: progress },
         ]}
       />
-      {title && <div className="text-xs text-slate-400">{title}</div>}
-    </div>
+    </ScreenshotPreview>
   );
 });
 BrowserSwitchTabResponse.displayName = 'BrowserSwitchTabResponse';

@@ -1638,7 +1638,9 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (!encodedSegments) {
       return null;
     }
-    return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${encodedSegments}`;
+    return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+      sessionId
+    )}/${encodedSegments}`;
   }
 
   private humanizeElectronAppToken(value: string): string {
@@ -1796,7 +1798,7 @@ export abstract class BaseBrowserTool extends BaseTool {
   ): { framePath: string; hostPath: string } | null {
     const candidates = this.collectFramePathCandidates(result);
     for (const candidate of candidates) {
-      const hostPath = this.resolveSessionAssetHostPath(candidate);
+      const hostPath = this.resolveSessionAssetHostPath(candidate, agentId, sessionId);
       if (!hostPath || !existsSync(hostPath)) {
         continue;
       }
@@ -2015,7 +2017,11 @@ export abstract class BaseBrowserTool extends BaseTool {
     return resolvedFramePaths;
   }
 
-  private resolveSessionAssetHostPath(candidate: unknown): string | null {
+  private resolveSessionAssetHostPath(
+    candidate: unknown,
+    expectedAgentId?: string,
+    expectedSessionId?: string
+  ): string | null {
     if (typeof candidate !== 'string') {
       return null;
     }
@@ -2039,17 +2045,39 @@ export abstract class BaseBrowserTool extends BaseTool {
       return existsSync(resolved) ? resolved : null;
     }
 
-    // Convert /session-assets/sessions/{sessionId}/{...} to local session file path.
-    const canonicalMatch = trimmed.match(/^\/session-assets\/sessions\/([^/]+)\/(.+)$/);
-    if (!canonicalMatch) {
-      return null;
-    }
     if (!userDataPath) {
       return null;
     }
 
-    const encodedSessionId = canonicalMatch[1];
-    const encodedRest = canonicalMatch[2];
+    const normalizedAssetPath = trimmed.startsWith('aglit-ai://session/')
+      ? `/session-assets/${trimmed.slice('aglit-ai://session/'.length)}`
+      : trimmed;
+    const scopedMatch = normalizedAssetPath.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+    if (scopedMatch && scopedMatch[1] !== 'sessions') {
+      const decode = (value: string): string => {
+        try {
+          return decodeURIComponent(value);
+        } catch {
+          return value;
+        }
+      };
+      const agentId = decode(scopedMatch[1]);
+      const sessionId = decode(scopedMatch[2]);
+      const rest = scopedMatch[3].split('/').filter(Boolean).map(decode);
+      const resolved = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId, ...rest);
+      return existsSync(resolved) ? resolved : null;
+    }
+
+    // Legacy unscoped URIs omitted agentId. Resolve them only with the known
+    // execution scope first; the global sessions directory remains read-only
+    // compatibility for assets that truly live there.
+    const legacyMatch = normalizedAssetPath.match(/^\/session-assets\/sessions\/([^/]+)\/(.+)$/);
+    if (!legacyMatch) {
+      return null;
+    }
+
+    const encodedSessionId = legacyMatch[1];
+    const encodedRest = legacyMatch[2];
     const decode = (value: string): string => {
       try {
         return decodeURIComponent(value);
@@ -2062,8 +2090,21 @@ export abstract class BaseBrowserTool extends BaseTool {
       .split('/')
       .filter(Boolean)
       .map(segment => decode(segment));
-    const resolved = path.join(userDataPath, 'sessions', sessionId, ...rest);
-    return existsSync(resolved) ? resolved : null;
+    if (expectedAgentId && expectedSessionId && expectedSessionId === sessionId) {
+      const scoped = path.join(
+        userDataPath,
+        'agents',
+        expectedAgentId,
+        'sessions',
+        sessionId,
+        ...rest
+      );
+      if (existsSync(scoped)) {
+        return scoped;
+      }
+    }
+    const globalSessionAsset = path.join(userDataPath, 'sessions', sessionId, ...rest);
+    return existsSync(globalSessionAsset) ? globalSessionAsset : null;
   }
 
   private async attachLatestFramePreview(
@@ -2320,8 +2361,11 @@ export abstract class BaseBrowserTool extends BaseTool {
       };
     }
 
-    const framePath = frameResult.frame.path;
-    const frameHostPath = this.resolveSessionAssetHostPath(framePath);
+    const rawFramePath = frameResult.frame.path;
+    const frameHostPath = this.resolveSessionAssetHostPath(rawFramePath, agentId, sessionId);
+    const framePath = frameHostPath
+      ? (this.toSessionAssetPathFromHostPath(frameHostPath, agentId, sessionId) ?? rawFramePath)
+      : rawFramePath;
     const content = Array.isArray(result.content) ? [...result.content] : [];
     const alreadyIncluded = content.some(
       entry =>

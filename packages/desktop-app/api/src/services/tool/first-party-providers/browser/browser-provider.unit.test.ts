@@ -1733,6 +1733,8 @@ describe('BrowserProvider getToolPreview', () => {
       url: 'https://suno.com/home',
       domain: 'suno.com',
       website: 'suno.com',
+      appIcon:
+        'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fsuno.com',
       tabName: 'Suno',
       windowName: 'Suno',
       title: 'Suno',
@@ -1765,6 +1767,8 @@ describe('BrowserProvider getToolPreview', () => {
       url: 'https://news.ycombinator.com',
       domain: 'news.ycombinator.com',
       website: 'news.ycombinator.com',
+      appIcon:
+        'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fnews.ycombinator.com',
       tabName: 'Hacker News',
       windowName: 'Hacker News',
       title: 'Hacker News',
