@@ -14,7 +14,6 @@ import {
   Mic,
   MicOff,
   Minimize,
-  Monitor,
   Mouse,
   Terminal,
   Type,
@@ -78,7 +77,6 @@ export function WebRtcLiveStreamHeaderControls({
   modifierPanelRows,
   onOpenAppPicker,
   onOpenChat,
-  onOpenComputer,
   onOpenTerminal,
   onToggleFullscreen,
   onToggleFramesVisible,
@@ -176,7 +174,6 @@ export function WebRtcLiveStreamHeaderControls({
     !onToggleFramesVisible &&
     !canUseAppPicker &&
     !onOpenChat &&
-    !onOpenComputer &&
     !onOpenTerminal &&
     !onToggleFullscreen &&
     !onToggleMicrophone &&
@@ -310,22 +307,6 @@ export function WebRtcLiveStreamHeaderControls({
   }
   if (showDesktopActionControls && !isPreview) {
     pushAction(
-      'keyboard',
-      <button
-        type="button"
-        disabled={!isInteractive}
-        {...buildActionButtonHandlers(() => {
-          setShowQuickTypePanel(false);
-          setShowTypePanel(value => !value);
-        })}
-        className={interactiveActionButtonClass(showTypePanel)}
-        title={t('liveStream.visualWindow.typeAndKeysTitle')}
-        aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
-      >
-        {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" aria-hidden="true" />)}
-      </button>
-    );
-    pushAction(
       'quick-type',
       <button
         type="button"
@@ -340,6 +321,22 @@ export function WebRtcLiveStreamHeaderControls({
         aria-label="Type with native keyboard"
       >
         {renderActionContent('Type', <Type className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+    pushAction(
+      'keyboard',
+      <button
+        type="button"
+        disabled={!isInteractive}
+        {...buildActionButtonHandlers(() => {
+          setShowQuickTypePanel(false);
+          setShowTypePanel(value => !value);
+        })}
+        className={interactiveActionButtonClass(showTypePanel)}
+        title={t('liveStream.visualWindow.typeAndKeysTitle')}
+        aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
+      >
+        {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" aria-hidden="true" />)}
       </button>
     );
   }
@@ -384,20 +381,6 @@ export function WebRtcLiveStreamHeaderControls({
             <MicOff className="h-4 w-4" aria-hidden="true" />
           )
         )}
-      </button>
-    );
-  }
-  if (showDesktopActionControls && onOpenComputer) {
-    pushAction(
-      'computer',
-      <button
-        type="button"
-        {...buildActionButtonHandlers(onOpenComputer)}
-        className={actionButtonClass()}
-        title="Open computer"
-        aria-label="Open computer"
-      >
-        {renderActionContent('Desktop', <Monitor className="h-4 w-4" aria-hidden="true" />)}
       </button>
     );
   }
