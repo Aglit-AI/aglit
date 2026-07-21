@@ -5,6 +5,7 @@ import { memo } from 'react';
 
 import { CheckCircle2, Eye, XCircle } from 'lucide-react';
 
+import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput, normalizeTerminalOutput } from '../../shared';
 
 export { OpenTerminalResponse } from './OpenTerminalResponse';
@@ -31,7 +32,7 @@ CloseTerminalResponse.displayName = 'CloseTerminalResponse';
 // p1_terminal (action=list)
 export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
-  const listSessions = !args.windowId;
+  const listSessions = args.action === 'list';
   const result = extractTypedOutput<{
     output?: string;
     content?: string;
@@ -58,20 +59,18 @@ export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponse
 
   return (
     <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
-        {isError ? <XCircle size={12} /> : <Eye size={12} />}
-        <span className="font-medium text-[11px]">
-          {isError
+      <ToolPreviewHeader
+        icon={isError ? <XCircle size={12} /> : <Eye size={12} />}
+        title={
+          isError
             ? t('toolResponse.listFailed')
             : listSessions
               ? t('toolResponse.sessionCount', { count: sessionCount })
-              : t('toolResponse.terminalSnapshot')}
-        </span>
-      </div>
+              : t('toolResponse.terminalSnapshot')
+        }
+      />
       {hasOutput && (
-        <pre className="px-2 py-1 rounded bg-slate-900 border border-slate-700/60 text-[10px] text-slate-300 font-mono overflow-x-auto max-h-[120px]">
+        <pre className="max-h-[240px] overflow-auto rounded border border-border bg-background px-2 py-1 font-mono text-[10px] text-foreground">
           {normalizedOutputPreview.length > 800
             ? normalizedOutputPreview.slice(0, 800) + '\n...'
             : normalizedOutputPreview}

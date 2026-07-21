@@ -6,6 +6,7 @@ import { memo } from 'react';
 import { Globe } from 'lucide-react';
 
 import { openExternalUrl } from '../../../../../utils/externalLinks';
+import { ToolPillIcon } from '../../../shared/ToolPillIcon';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
@@ -33,21 +34,36 @@ export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolRespo
   const latestFrame = _meta?.latestFrame as CapturedFrame | undefined;
   const framePath = afterFrame?.path || latestFrame?.path;
   const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
+  const appIcon =
+    typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0
+      ? _meta.appIcon.trim()
+      : null;
+  const actionLabel = args.action === 'open_tab' ? 'Open tab' : 'Navigate';
 
   return (
     <ScreenshotPreview
       screenshotUrl={screenshotUrl}
-      icon={<Globe size={12} />}
+      icon={
+        appIcon ? (
+          <ToolPillIcon src={appIcon} sizeClassName="h-3.5 w-3.5" fallback={<Globe size={12} />} />
+        ) : (
+          <Globe size={12} />
+        )
+      }
       title={
-        success ? (title ? `Navigate · ${title}` : 'Navigate') : t('toolResponse.navigationFailed')
+        success
+          ? title
+            ? `${actionLabel} · ${title}`
+            : actionLabel
+          : t('toolResponse.navigationFailed')
       }
     >
-      <div className="text-[10px] text-black/65">
+      <div className="text-[10px] text-muted-foreground">
         <a
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="block truncate break-all font-mono underline hover:text-black"
+          className="block truncate break-all font-mono underline hover:text-foreground"
           onClick={event => {
             if (openExternalUrl(url)) {
               event.preventDefault();

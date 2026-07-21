@@ -5,7 +5,6 @@ import { memo } from 'react';
 import {
   Camera,
   CheckCircle,
-  Code,
   Download,
   ExternalLink,
   File,
@@ -19,6 +18,7 @@ import {
 
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { CodePreview } from '../live-stream/CodePreview';
+import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { ScreenshotPreview } from './screenshot-preview';
 
 interface BrowserNavigatePreviewProps {
@@ -231,51 +231,82 @@ BrowserScrollPreview.displayName = 'BrowserScrollPreview';
 interface BrowserJavaScriptPreviewProps {
   code: string;
   reason?: string;
+  appIcon?: string;
+  screenshotUrl?: string;
+  title?: string;
 }
 
 /** Request preview - shows only the code */
-export const BrowserJavaScriptPreview = memo(({ code }: BrowserJavaScriptPreviewProps) => (
-  <JavaScriptPreviewInner code={code} />
+export const BrowserJavaScriptPreview = memo((props: BrowserJavaScriptPreviewProps) => (
+  <JavaScriptPreviewInner {...props} />
 ));
 BrowserJavaScriptPreview.displayName = 'BrowserJavaScriptPreview';
 
-const JavaScriptPreviewInner = ({ code }: { code: string }) => {
+const JavaScriptPreviewInner = ({
+  code,
+  reason,
+  appIcon,
+  screenshotUrl,
+  title,
+}: BrowserJavaScriptPreviewProps) => {
   const { t } = useTypedTranslation();
   return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-1.5 text-amber-300">
-        <Code size={12} />
-        <span className="font-medium text-[11px]">
-          {t('toolPreviews.browser.executeJavaScript')}
-        </span>
-      </div>
+    <ScreenshotPreview
+      title={title ?? t('toolPreviews.browser.executeJavaScript')}
+      icon={
+        appIcon ? (
+          <ToolPillIcon src={appIcon} sizeClassName="h-3.5 w-3.5" fallback={<Globe size={12} />} />
+        ) : (
+          <Globe size={12} />
+        )
+      }
+      reason={reason}
+      screenshotUrl={screenshotUrl}
+    >
       <CodePreview
         value={code}
         language="javascript"
         textSize="xs"
-        className="max-h-[120px] rounded border border-slate-700/60"
+        className="max-h-[120px] rounded border border-border bg-background text-foreground"
       />
-    </div>
+    </ScreenshotPreview>
   );
 };
 
 interface BrowserJavaScriptResponsePreviewProps {
   stdout: string | null;
   stderr: string | null;
+  appIcon?: string;
+  screenshotUrl?: string;
+  title?: string;
 }
 
 /** Response preview - shows stdout/stderr from JS execution */
 export const BrowserJavaScriptResponsePreview = memo(
-  ({ stdout, stderr }: BrowserJavaScriptResponsePreviewProps) => {
+  ({ stdout, stderr, appIcon, screenshotUrl, title }: BrowserJavaScriptResponsePreviewProps) => {
     const { t } = useTypedTranslation();
     return (
-      <div className="space-y-1">
+      <ScreenshotPreview
+        title={title ?? t('toolPreviews.browser.executeJavaScript')}
+        icon={
+          appIcon ? (
+            <ToolPillIcon
+              src={appIcon}
+              sizeClassName="h-3.5 w-3.5"
+              fallback={<Globe size={12} />}
+            />
+          ) : (
+            <Globe size={12} />
+          )
+        }
+        screenshotUrl={screenshotUrl}
+      >
         {stderr && (
           <CodePreview
             value={stderr}
             language="text"
             textSize="xs"
-            className="max-h-[100px] rounded border border-rose-500/40"
+            className="max-h-[100px] rounded border border-rose-500/40 bg-background text-foreground"
           />
         )}
         {stdout && (
@@ -283,15 +314,15 @@ export const BrowserJavaScriptResponsePreview = memo(
             value={typeof stdout === 'string' ? stdout : JSON.stringify(stdout, null, 2)}
             language="json"
             textSize="xs"
-            className="max-h-[120px] rounded border border-slate-700/60"
+            className="max-h-[120px] rounded border border-border bg-background text-foreground"
           />
         )}
         {!stdout && !stderr && (
-          <div className="text-slate-500 text-[10px] italic">
+          <div className="text-muted-foreground text-[10px] italic">
             {t('toolPreviews.browser.noOutput')}
           </div>
         )}
-      </div>
+      </ScreenshotPreview>
     );
   }
 );

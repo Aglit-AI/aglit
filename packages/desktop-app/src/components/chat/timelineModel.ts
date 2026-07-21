@@ -23,7 +23,9 @@ export const toTimelineTimestampValue = (
   return null;
 };
 
-export const sortTimelineRecordsByTimestamp = <T extends { timestamp?: Date | string | number | null }>(
+export const sortTimelineRecordsByTimestamp = <
+  T extends { timestamp?: Date | string | number | null },
+>(
   records: readonly T[]
 ): T[] =>
   records
@@ -188,8 +190,55 @@ export const compareToolsByTimelineDesc = (
   return resolveToolTieBreaker(right).localeCompare(resolveToolTieBreaker(left));
 };
 
+const hasAuthoritativeValue = (value: unknown): boolean => {
+  if (value == null) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value as Record<string, unknown>).length > 0;
+  return true;
+};
+
+const mergeToolRecordObject = (
+  current: unknown,
+  incoming: unknown
+): Record<string, unknown> | undefined => {
+  const currentRecord =
+    current && typeof current === 'object' && !Array.isArray(current)
+      ? (current as Record<string, unknown>)
+      : undefined;
+  const incomingRecord =
+    incoming && typeof incoming === 'object' && !Array.isArray(incoming)
+      ? (incoming as Record<string, unknown>)
+      : undefined;
+  if (!currentRecord && !incomingRecord) return undefined;
+  const merged = { ...(currentRecord ?? {}) };
+  for (const [key, value] of Object.entries(incomingRecord ?? {})) {
+    if (hasAuthoritativeValue(value)) merged[key] = value;
+  }
+  return merged;
+};
+
+/** Preserve rich backend execution data when a later session snapshot is sparse. */
+export const mergeTimelineToolExecutions = (
+  current: ToolExecutionRecord,
+  incoming: ToolExecutionRecord
+): ToolExecutionRecord => {
+  const merged = { ...current } as ToolExecutionRecord & Record<string, unknown>;
+  for (const [key, value] of Object.entries(incoming as Record<string, unknown>)) {
+    if (hasAuthoritativeValue(value)) merged[key] = value;
+  }
+  merged.metadata = mergeToolRecordObject(current.metadata, incoming.metadata);
+  merged.toolExecutionContext = mergeToolRecordObject(
+    current.toolExecutionContext,
+    incoming.toolExecutionContext
+  ) as ToolExecutionRecord['toolExecutionContext'];
+  if (!hasAuthoritativeValue(incoming.arguments)) merged.arguments = current.arguments;
+  if (!hasAuthoritativeValue(incoming.result)) merged.result = current.result;
+  return merged;
+};
+
 export const dedupeTimelineTools = (tools: ToolExecutionRecord[]): ToolExecutionRecord[] => {
-  const seen = new Set<string>();
+  const indexByKey = new Map<string, number>();
   const deduped: ToolExecutionRecord[] = [];
   tools.forEach((tool, index) => {
     const metadata =
@@ -205,10 +254,12 @@ export const dedupeTimelineTools = (tools: ToolExecutionRecord[]): ToolExecution
         : typeof tool.toolUseId === 'string' && tool.toolUseId.trim().length > 0
           ? `toolUseId:${tool.toolUseId.trim()}`
           : `${tool.toolName ?? 'tool'}:${resolveToolTimelineTimestamp(tool)}:${index}`;
-    if (seen.has(key)) {
+    const existingIndex = indexByKey.get(key);
+    if (existingIndex !== undefined) {
+      deduped[existingIndex] = mergeTimelineToolExecutions(deduped[existingIndex], tool);
       return;
     }
-    seen.add(key);
+    indexByKey.set(key, deduped.length);
     deduped.push(tool);
   });
   return deduped;

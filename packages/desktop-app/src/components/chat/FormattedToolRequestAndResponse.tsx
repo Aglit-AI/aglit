@@ -243,7 +243,6 @@ interface FormattedToolRequestAndResponseProps {
 }
 
 const EMPTY_STREAMS: LiveStream[] = [];
-const TOOL_PREVIEW_FRAME_HOLD_MS = 4_000;
 
 // Helper to extract screenshot URL from result
 const extractScreenshotUrl = (
@@ -685,24 +684,27 @@ function FormattedToolRequestAndResponseComponent({
   ]);
   // When hideStreamPreview is true, don't resolve stream frames (for dialogs with separate stream view)
   const resolvedPreviewFrame = hideStreamPreview ? null : (previewResolution?.frame ?? null);
-  const [heldPreviewFrame, setHeldPreviewFrame] = useState<VisualFrame | null>(null);
+  const previewFrameExecutionKey =
+    toTrimmedString(execution.id) ??
+    toTrimmedString(execution.toolUseId) ??
+    `${normalizedToolId}:${toTrimmedString(execution.timestamp) ?? ''}`;
+  const [heldPreviewFrame, setHeldPreviewFrame] = useState<{
+    executionKey: string;
+    frame: VisualFrame;
+  } | null>(null);
 
   useEffect(() => {
-    if (hideStreamPreview) {
-      setHeldPreviewFrame(null);
-      return;
+    if (!hideStreamPreview && resolvedPreviewFrame) {
+      setHeldPreviewFrame({ executionKey: previewFrameExecutionKey, frame: resolvedPreviewFrame });
     }
-    if (resolvedPreviewFrame) {
-      setHeldPreviewFrame(resolvedPreviewFrame);
-      return;
-    }
-    const timeout = window.setTimeout(() => {
-      setHeldPreviewFrame(null);
-    }, TOOL_PREVIEW_FRAME_HOLD_MS);
-    return () => window.clearTimeout(timeout);
-  }, [hideStreamPreview, resolvedPreviewFrame]);
+  }, [hideStreamPreview, previewFrameExecutionKey, resolvedPreviewFrame]);
 
-  const previewFrame = resolvedPreviewFrame ?? heldPreviewFrame;
+  const previewFrame = hideStreamPreview
+    ? null
+    : (resolvedPreviewFrame ??
+      (heldPreviewFrame?.executionKey === previewFrameExecutionKey
+        ? heldPreviewFrame.frame
+        : null));
   const componentPreviewMeta = useMemo(() => {
     if (!previewFrame) {
       return previewMeta;
@@ -889,7 +891,12 @@ function FormattedToolRequestAndResponseComponent({
       : toTrimmedString(resultEnvelopeMeta?.action)) ??
     undefined;
 
-  const renderBrowserExecuteJavascript = () => {
+  const renderBrowserExecuteJavascript = (title = 'Execute JavaScript') => {
+    const frameSrc =
+      previewFrame && typeof previewFrame.path === 'string'
+        ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+        : extractScreenshotUrl(result, previewMeta);
+    const appIcon = toTrimmedString(previewMeta?.appIcon) ?? undefined;
     if (showResponse) {
       let stdout: string | null = null;
       let stderr: string | null = null;
@@ -925,12 +932,23 @@ function FormattedToolRequestAndResponseComponent({
         }
       }
 
-      return <BrowserJavaScriptResponsePreview stdout={stdout} stderr={stderr} />;
+      return (
+        <BrowserJavaScriptResponsePreview
+          stdout={stdout}
+          stderr={stderr}
+          appIcon={appIcon}
+          screenshotUrl={frameSrc}
+          title={title}
+        />
+      );
     }
     return (
       <BrowserJavaScriptPreview
         code={args.script || args.code || ''}
         reason={args.x_aglit_ai_tool_reason}
+        appIcon={appIcon}
+        screenshotUrl={frameSrc}
+        title={title}
       />
     );
   };
@@ -1379,6 +1397,8 @@ function FormattedToolRequestAndResponseComponent({
         }
         case 'execute_javascript':
           return renderBrowserExecuteJavascript();
+        case 'query_dom':
+          return renderBrowserExecuteJavascript('Query DOM');
         case 'attach_debugger': {
           const frameSrc =
             previewFrame && typeof previewFrame.path === 'string'

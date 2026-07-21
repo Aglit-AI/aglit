@@ -1,4 +1,6 @@
-import { sortTimelineRecordsByTimestamp } from './timelineModel';
+import type { ToolExecutionRecord } from '@aglit-ai/types';
+
+import { dedupeTimelineTools, sortTimelineRecordsByTimestamp } from './timelineModel';
 
 describe('sortTimelineRecordsByTimestamp', () => {
   it('orders records by timestamp while preserving original order for ties', () => {
@@ -31,5 +33,39 @@ describe('sortTimelineRecordsByTimestamp', () => {
       'missing',
       'invalid',
     ]);
+  });
+});
+
+describe('dedupeTimelineTools', () => {
+  it('preserves authoritative result and presentation metadata across a sparse snapshot', () => {
+    const authoritative = {
+      id: 'tool-1',
+      toolName: 'p1_todo',
+      arguments: { action: 'view' },
+      result: { items: [{ id: 'todo-1', content: 'Keep preview visible', status: 'pending' }] },
+      metadata: {
+        appIcon: '/browser-icon.png',
+        title: 'Authoritative title',
+        afterFrame: { path: '/session-assets/frame.png' },
+      },
+    } as unknown as ToolExecutionRecord;
+    const sparse = {
+      id: 'tool-1',
+      toolName: 'p1_todo',
+      result: {},
+      metadata: { isExecuting: false },
+      toolExecutionContext: { status: 'completed' },
+    } as unknown as ToolExecutionRecord;
+
+    const [merged] = dedupeTimelineTools([authoritative, sparse]);
+
+    expect(merged.result).toEqual(authoritative.result);
+    expect(merged.metadata).toMatchObject({
+      appIcon: '/browser-icon.png',
+      title: 'Authoritative title',
+      afterFrame: { path: '/session-assets/frame.png' },
+      isExecuting: false,
+    });
+    expect(merged.toolExecutionContext?.status).toBe('completed');
   });
 });

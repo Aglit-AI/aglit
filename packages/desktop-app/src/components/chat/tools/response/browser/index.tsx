@@ -363,16 +363,32 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
     progress: result?.progress,
   };
   const tabList = tabs || [];
+  const appIcon =
+    typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0
+      ? _meta.appIcon.trim()
+      : null;
+  const afterFrame = _meta?.afterFrame as CapturedFrame | undefined;
+  const latestFrame = _meta?.latestFrame as CapturedFrame | undefined;
+  const framePath = afterFrame?.path || latestFrame?.path;
+  const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
   return (
-    <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
-        {isError ? <XCircle size={12} /> : <Layers size={12} />}
-        <span className="font-medium text-xs">
-          {t('toolResponse.tabCount', { count: tabList.length })}
-        </span>
-      </div>
+    <ScreenshotPreview
+      screenshotUrl={screenshotUrl}
+      icon={
+        appIcon ? (
+          <ToolPillIcon
+            src={appIcon}
+            sizeClassName="h-3.5 w-3.5"
+            fallback={isError ? <XCircle size={12} /> : <Layers size={12} />}
+          />
+        ) : isError ? (
+          <XCircle size={12} />
+        ) : (
+          <Layers size={12} />
+        )
+      }
+      title={t('toolResponse.tabCount', { count: tabList.length })}
+    >
       <KeyValueGrid
         rows={[
           { label: t('toolResponse.labels.success'), value: success },
@@ -414,7 +430,7 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
           )}
         </div>
       )}
-    </div>
+    </ScreenshotPreview>
   );
 });
 BrowserListTabsResponse.displayName = 'BrowserListTabsResponse';
