@@ -80,6 +80,11 @@ const codexBodyWithTools = JSON.stringify({
   model: 'codex',
   input: 'hello',
   stream: true,
+  reasoning: { effort: 'high', summary: 'auto' },
+  reasoning_effort: 'high',
+  model_reasoning_effort: 'high',
+  store: false,
+  service_tier: 'priority',
   tools: [
     {
       type: 'function',
@@ -557,6 +562,10 @@ const codexProxy = createModelProxyServer({
   upstreamBaseUrl: null,
   upstreamAuthorization: null,
   backend: 'codex',
+  codexDisableFastPriorityServiceTier: true,
+  codexForceReasoningEffort: 'medium',
+  responsesStatefulRewriteEnabled: false,
+  codexMaxResponsesBodyBytes: 1000,
   codexCliPath: 'codex',
   codexHome: codexAuthRoot,
   codexAccountHomes: { 'codex-smoke@example.com': codexAuthRoot },
@@ -757,6 +766,12 @@ try {
     throw new Error(`Expected Codex backend to be tried twice, got ${codexBackendAttempts}.`);
   }
   const forwardedCodexBody = JSON.parse(codexBackendResponseBodies[0] || '{}') as {
+    previous_response_id?: unknown;
+    service_tier?: unknown;
+    store?: unknown;
+    reasoning?: { effort?: unknown; summary?: unknown };
+    reasoning_effort?: unknown;
+    model_reasoning_effort?: unknown;
     tools?: Array<{ type?: string; name?: string }>;
   };
   if (
@@ -767,6 +782,133 @@ try {
         forwardedCodexBody.tools
       )}`
     );
+  }
+  if (forwardedCodexBody.service_tier !== undefined) {
+    throw new Error(
+      `Expected Codex backend request to strip service_tier, got ${JSON.stringify(
+        forwardedCodexBody
+      )}`
+    );
+  }
+  if (forwardedCodexBody.store !== false) {
+    throw new Error(
+      `Expected Codex backend request to preserve store:false, got ${JSON.stringify(
+        forwardedCodexBody
+      )}`
+    );
+  }
+  if (forwardedCodexBody.reasoning?.effort !== 'medium') {
+    throw new Error(
+      `Expected Codex backend request to force reasoning.effort medium, got ${JSON.stringify(
+        forwardedCodexBody
+      )}`
+    );
+  }
+  if (forwardedCodexBody.reasoning_effort !== 'medium') {
+    throw new Error(
+      `Expected Codex backend request to force reasoning_effort medium, got ${JSON.stringify(
+        forwardedCodexBody
+      )}`
+    );
+  }
+  if (forwardedCodexBody.model_reasoning_effort !== 'medium') {
+    throw new Error(
+      `Expected Codex backend request to force model_reasoning_effort medium, got ${JSON.stringify(
+        forwardedCodexBody
+      )}`
+    );
+  }
+  if (forwardedCodexBody.previous_response_id !== undefined) {
+    throw new Error(
+      `Expected Codex backend request not to inject previous_response_id, got ${JSON.stringify(
+        forwardedCodexBody
+      )}`
+    );
+  }
+
+  const nativeRelayBody = JSON.stringify({
+    model: 'codex',
+    input: 'native-relay-smoke',
+    store: false,
+    service_tier: 'priority',
+    reasoning: { effort: 'high' },
+  });
+  const nativeRelayResponse = await fetch(
+    `http://127.0.0.1:${codexProxyPort}/backend-api/codex/responses`,
+    {
+      method: 'POST',
+      headers: signedHeaders(privateKey, {
+        path: '/backend-api/codex/responses',
+        body: nativeRelayBody,
+      }),
+      body: nativeRelayBody,
+    }
+  );
+  const nativeRelayText = await readText(nativeRelayResponse);
+  if (!nativeRelayResponse.ok || !nativeRelayText.includes('refreshed')) {
+    throw new Error(
+      `Unexpected native Codex relay response: ${nativeRelayResponse.status} ${nativeRelayText}`
+    );
+  }
+  const nativeForwardedBody = JSON.parse(codexBackendResponseBodies.at(-1) || '{}') as {
+    previous_response_id?: unknown;
+    service_tier?: unknown;
+    store?: unknown;
+    reasoning?: { effort?: unknown };
+  };
+  if (nativeForwardedBody.service_tier !== undefined) {
+    throw new Error(
+      `Expected native Codex relay to strip service_tier, got ${JSON.stringify(nativeForwardedBody)}`
+    );
+  }
+  if (nativeForwardedBody.store !== false) {
+    throw new Error(
+      `Expected native Codex relay to preserve store:false, got ${JSON.stringify(nativeForwardedBody)}`
+    );
+  }
+  if (nativeForwardedBody.reasoning?.effort !== 'medium') {
+    throw new Error(
+      `Expected native Codex relay to force reasoning.effort medium, got ${JSON.stringify(
+        nativeForwardedBody
+      )}`
+    );
+  }
+  if (nativeForwardedBody.previous_response_id !== undefined) {
+    throw new Error(
+      `Expected native Codex relay not to inject previous_response_id, got ${JSON.stringify(
+        nativeForwardedBody
+      )}`
+    );
+  }
+
+  const backendBodiesBeforeBlockedRequest = codexBackendResponseBodies.length;
+  const blockedBody = JSON.stringify({
+    model: 'codex',
+    input: 'x'.repeat(1500),
+    store: false,
+    service_tier: 'priority',
+  });
+  const blockedResponse = await fetch(
+    `http://127.0.0.1:${codexProxyPort}/backend-api/codex/responses`,
+    {
+      method: 'POST',
+      headers: signedHeaders(privateKey, {
+        path: '/backend-api/codex/responses',
+        body: blockedBody,
+      }),
+      body: blockedBody,
+    }
+  );
+  const blockedJson = (await blockedResponse.json()) as { bodyBytes?: number; limitBytes?: number };
+  if (blockedResponse.status !== 413 || blockedJson.limitBytes !== 1000) {
+    throw new Error(
+      `Expected oversized Codex request to be rejected with 413, got ${blockedResponse.status} ${JSON.stringify(
+        blockedJson
+      )}`
+    );
+  }
+  if (codexBackendResponseBodies.length !== backendBodiesBeforeBlockedRequest) {
+    throw new Error('Expected oversized Codex request to be rejected before reaching backend.');
   }
   const codexModelsResponse = await fetch(`http://127.0.0.1:${codexProxyPort}/v1/models`, {
     method: 'GET',
@@ -790,6 +932,25 @@ try {
       body: '',
     }),
   });
+  const codexHealthResponse = await fetch(`http://127.0.0.1:${codexProxyPort}/health`);
+  const codexHealthJson = (await codexHealthResponse.json()) as {
+    codexDisableFastPriorityServiceTier?: boolean;
+    codexForceReasoningEffort?: string | null;
+    responsesStatefulRewriteEnabled?: boolean;
+  };
+  if (
+    !codexHealthResponse.ok ||
+    codexHealthJson.codexDisableFastPriorityServiceTier !== true ||
+    codexHealthJson.codexForceReasoningEffort !== 'medium' ||
+    codexHealthJson.responsesStatefulRewriteEnabled !== false
+  ) {
+    throw new Error(
+      `Unexpected Codex health mitigation state: ${codexHealthResponse.status} ${JSON.stringify(
+        codexHealthJson
+      )}`
+    );
+  }
+
   const codexStatusJson = (await codexStatusResponse.json()) as {
     pool?: {
       id?: string;

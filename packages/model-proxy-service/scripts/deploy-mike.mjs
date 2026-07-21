@@ -70,6 +70,18 @@ const disableFastPriorityServiceTier =
   flagValue('--disable-fast-priority-service-tier') ||
   process.env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER ||
   null;
+const responsesStatefulRewrite =
+  flagValue('--responses-stateful-rewrite') ||
+  process.env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE ||
+  null;
+const forceReasoningEffort =
+  flagValue('--force-reasoning-effort') ||
+  process.env.MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT ||
+  null;
+const codexMaxResponsesBodyBytes =
+  flagValue('--codex-max-responses-body-bytes') ||
+  process.env.MODEL_PROXY_CODEX_MAX_RESPONSES_BODY_BYTES ||
+  null;
 
 const remote = `${user}@${host}`;
 const sshBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'ssh'] : ['ssh'];
@@ -286,11 +298,16 @@ configured_retry_after_quota_rotation=${JSON.stringify(retryAfterQuotaRotation |
 if [ -z "$configured_retry_after_quota_rotation" ] && [ -f "$plist" ]; then
   configured_retry_after_quota_rotation="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION' "$plist" 2>/dev/null || true)"
 fi
-# Fast-priority disable is a temporary mitigation. Clear stale launchd values on
+# Fast-priority disable is a temporary mitigation. Keep Mike conservative on
 # normal redeploys unless the operator explicitly passes a new override.
 configured_disable_fast_priority_service_tier=${JSON.stringify(
-  disableFastPriorityServiceTier === null ? '0' : disableFastPriorityServiceTier
+  disableFastPriorityServiceTier === null ? '1' : disableFastPriorityServiceTier
 )}
+configured_responses_stateful_rewrite=${JSON.stringify(
+  responsesStatefulRewrite === null ? '0' : responsesStatefulRewrite
+)}
+configured_force_reasoning_effort=${JSON.stringify(forceReasoningEffort || 'medium')}
+configured_codex_max_responses_body_bytes=${JSON.stringify(codexMaxResponsesBodyBytes || '')}
 configured_trusted_worker_public_key=""
 if [ -f "$release_dir/trusted-worker-public-key.b64" ]; then
   configured_trusted_worker_public_key="$(cat "$release_dir/trusted-worker-public-key.b64")"
@@ -345,6 +362,18 @@ fi
 if [ -n "$configured_disable_fast_priority_service_tier" ]; then
   printf '    <key>MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER</key>\n' >> "$plist"
   printf '    <string>%s</string>\n' "$configured_disable_fast_priority_service_tier" >> "$plist"
+fi
+if [ -n "$configured_responses_stateful_rewrite" ]; then
+  printf '    <key>MODEL_PROXY_RESPONSES_STATEFUL_REWRITE</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_responses_stateful_rewrite" >> "$plist"
+fi
+if [ -n "$configured_force_reasoning_effort" ]; then
+  printf '    <key>MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_force_reasoning_effort" >> "$plist"
+fi
+if [ -n "$configured_codex_max_responses_body_bytes" ]; then
+  printf '    <key>MODEL_PROXY_CODEX_MAX_RESPONSES_BODY_BYTES</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_codex_max_responses_body_bytes" >> "$plist"
 fi
 cat >> "$plist" <<PLIST
     <key>MODEL_PROXY_HOST</key>

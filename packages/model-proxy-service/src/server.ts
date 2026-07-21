@@ -41,7 +41,9 @@ type ServiceConfig = {
   codexHomeFailureCooldownMs?: number;
   codexRetryAfterQuotaRotation?: boolean;
   codexDisableFastPriorityServiceTier?: boolean;
+  codexForceReasoningEffort?: string | null;
   responsesStatefulRewriteEnabled?: boolean;
+  codexMaxResponsesBodyBytes?: number | null;
   requestLogPath?: string | null;
   requestLogMaxBytes?: number;
   requestLogMaxFiles?: number;
@@ -151,6 +153,22 @@ type ServiceTierRewrite = {
   applied: boolean;
   originalServiceTier: string | null;
   forwardedServiceTier: string | null;
+  reason: string | null;
+};
+
+type ReasoningEffortRewrite = {
+  enabled: boolean;
+  applied: boolean;
+  originalReasoningEffort: string | null;
+  forwardedReasoningEffort: string | null;
+  reason: string | null;
+};
+
+type RequestSizeGuard = {
+  enabled: boolean;
+  applied: boolean;
+  limitBytes: number | null;
+  bodyBytes: number | null;
   reason: string | null;
 };
 
@@ -547,7 +565,7 @@ const startsWithJsonItems = (items: string[], prefix: string[]): boolean => {
   return true;
 };
 
-const maybeRewriteResponsesContinuation = (
+export const maybeRewriteResponsesContinuation = (
   body: Buffer,
   config: ServiceConfig,
   runtimeState: RuntimeState,
@@ -629,7 +647,7 @@ const defaultServiceTierRewrite = (enabled: boolean): ServiceTierRewrite => ({
   reason: enabled ? 'not_evaluated' : 'disabled',
 });
 
-const maybeRewriteFastPriorityServiceTier = (
+export const maybeRewriteFastPriorityServiceTier = (
   body: Buffer,
   config: ServiceConfig
 ): { body: Buffer; rewrite: ServiceTierRewrite } => {
@@ -658,7 +676,70 @@ const maybeRewriteFastPriorityServiceTier = (
   return { body: Buffer.from(stableJsonStringify(nextRecord), 'utf8'), rewrite };
 };
 
-const updateResponsesContinuationState = (
+const defaultReasoningEffortRewrite = (
+  targetEffort: string | null | undefined
+): ReasoningEffortRewrite => ({
+  enabled: Boolean(targetEffort),
+  applied: false,
+  originalReasoningEffort: null,
+  forwardedReasoningEffort: targetEffort || null,
+  reason: targetEffort ? 'not_evaluated' : 'disabled',
+});
+
+export const maybeRewriteCodexReasoningEffort = (
+  body: Buffer,
+  config: ServiceConfig
+): { body: Buffer; rewrite: ReasoningEffortRewrite } => {
+  const targetEffort = stringField(config.codexForceReasoningEffort);
+  const rewrite = defaultReasoningEffortRewrite(targetEffort);
+  if (!targetEffort) {
+    return { body, rewrite };
+  }
+
+  const parsed = safeJsonParse(body);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    rewrite.reason = 'body_not_json_object';
+    return { body, rewrite };
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const reasoning =
+    record.reasoning && typeof record.reasoning === 'object' && !Array.isArray(record.reasoning)
+      ? (record.reasoning as Record<string, unknown>)
+      : null;
+  const originalReasoningEffort =
+    stringField(record.reasoning_effort) ??
+    stringField(record.model_reasoning_effort) ??
+    stringField(reasoning?.effort);
+  rewrite.originalReasoningEffort = originalReasoningEffort;
+
+  if (
+    originalReasoningEffort === targetEffort &&
+    reasoning &&
+    stringField(reasoning.effort) === targetEffort
+  ) {
+    rewrite.reason = 'already_target_reasoning_effort';
+    return { body, rewrite };
+  }
+
+  const nextRecord = { ...record };
+  nextRecord.reasoning = { ...(reasoning ?? {}), effort: targetEffort };
+  if (Object.prototype.hasOwnProperty.call(nextRecord, 'reasoning_effort')) {
+    nextRecord.reasoning_effort = targetEffort;
+  }
+  if (Object.prototype.hasOwnProperty.call(nextRecord, 'model_reasoning_effort')) {
+    nextRecord.model_reasoning_effort = targetEffort;
+  }
+
+  rewrite.applied = true;
+  rewrite.forwardedReasoningEffort = targetEffort;
+  rewrite.reason = originalReasoningEffort
+    ? 'reasoning_effort_forced'
+    : 'reasoning_effort_defaulted';
+  return { body: Buffer.from(stableJsonStringify(nextRecord), 'utf8'), rewrite };
+};
+
+export const updateResponsesContinuationState = (
   runtimeState: RuntimeState,
   capture: ResponsesContinuationCapture,
   metrics: ResponseMetrics
@@ -1938,6 +2019,14 @@ const resolveCodexRootUrl = (requestPath: string, config: ServiceConfig): URL =>
   return new URL(requestPath, `${baseUrl.origin}/`);
 };
 
+const resolveNativeCodexBackendUrl = (
+  requestUrl: string | undefined,
+  config: ServiceConfig
+): URL => {
+  const incoming = new URL(requestUrl || '/', 'http://model-proxy.local');
+  return resolveCodexRootUrl(`${incoming.pathname}${incoming.search}`, config);
+};
+
 const resolveCodexResponsesWebSocketUrl = (requestUrl: URL): URL => {
   const upstream = new URL('/backend-api/codex/responses', CODEX_CHATGPT_BASE_URL);
   requestUrl.searchParams.forEach((value, key) => upstream.searchParams.append(key, value));
@@ -2981,7 +3070,7 @@ const handleNativeCodexBackendRelayRequest = async (
   attemptMetrics: UpstreamAttemptMetrics,
   pool: CodexPoolResolution
 ) => {
-  const upstreamUrl = new URL(req.url || '/', CODEX_CHATGPT_BASE_URL);
+  const upstreamUrl = resolveNativeCodexBackendUrl(req.url, config);
   let auth = await resolveManagedCodexAccessToken(config, runtimeState, attemptMetrics, pool);
   if ('error' in auth) {
     json(res, auth.quotaReason ? 429 : 502, {
@@ -3369,7 +3458,7 @@ const handleCodexResponsesRequest = async (
     '-c',
     'tools.view_image=false',
     '-c',
-    'model_reasoning_effort=high',
+    'model_reasoning_effort=medium',
     ...(config.codexDisableFastPriorityServiceTier ? [] : ['-c', 'service_tier=fast']),
     ...codexCliModelArgument(model),
     prompt,
@@ -3598,6 +3687,14 @@ const handleProxyRequest = async (
   let serviceTierRewrite = defaultServiceTierRewrite(
     Boolean(config.codexDisableFastPriorityServiceTier)
   );
+  let reasoningEffortRewrite = defaultReasoningEffortRewrite(config.codexForceReasoningEffort);
+  let requestSizeGuard: RequestSizeGuard = {
+    enabled: false,
+    applied: false,
+    limitBytes: null,
+    bodyBytes: null,
+    reason: null,
+  };
   let responsesContinuationCapture: ResponsesContinuationCapture = null;
   const responseMetrics = createResponseMetrics();
   const attemptMetrics = createUpstreamAttemptMetrics();
@@ -3646,6 +3743,8 @@ const handleProxyRequest = async (
       requestShape,
       responsesContinuationRewrite,
       serviceTierRewrite,
+      reasoningEffortRewrite,
+      requestSizeGuard,
       responseByteLength: responseMetrics.responseByteLength,
       responseId: responseMetrics.responseId,
       responseCompleted: responseMetrics.responseCompleted || undefined,
@@ -3686,6 +3785,8 @@ const handleProxyRequest = async (
       unavailableCodexHomeCount,
       codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation,
       codexDisableFastPriorityServiceTier: config.codexDisableFastPriorityServiceTier,
+      codexForceReasoningEffort: config.codexForceReasoningEffort,
+      responsesStatefulRewriteEnabled: config.responsesStatefulRewriteEnabled,
       codexHomeFailureCooldownMs: resolveCodexHomeFailureCooldownMs(config),
     });
     return;
@@ -3698,6 +3799,39 @@ const handleProxyRequest = async (
   requestedReasoningEffort = requestSummary.reasoningEffort;
   requestedServiceTier = requestSummary.serviceTier;
   requestShape = requestSummary.shape;
+  const codexMaxResponsesBodyBytes = configuredPositiveNumber(
+    config.codexMaxResponsesBodyBytes
+  );
+  const isCodexResponsesRequest =
+    config.backend === 'codex' &&
+    req.method === 'POST' &&
+    req.url &&
+    (req.url === '/v1/responses' ||
+      req.url.startsWith('/v1/responses?') ||
+      requestPathname === '/backend-api/codex/responses');
+  requestSizeGuard = {
+    enabled: codexMaxResponsesBodyBytes !== null,
+    applied: false,
+    limitBytes: codexMaxResponsesBodyBytes,
+    bodyBytes: body.length,
+    reason: codexMaxResponsesBodyBytes === null ? 'disabled' : 'under_limit',
+  };
+  if (
+    isCodexResponsesRequest &&
+    codexMaxResponsesBodyBytes !== null &&
+    body.length > codexMaxResponsesBodyBytes
+  ) {
+    requestSizeGuard.applied = true;
+    requestSizeGuard.reason = 'codex_responses_body_too_large';
+    json(res, 413, {
+      error: 'Request Entity Too Large',
+      message: `Codex Responses request body is ${body.length} bytes, exceeding the configured ${codexMaxResponsesBodyBytes} byte limit.`,
+      bodyBytes: body.length,
+      limitBytes: codexMaxResponsesBodyBytes,
+    });
+    return;
+  }
+
   if (!config.allowUnsignedRequests) {
     const verification = verifyDispatch(req, body, config);
     if (!verification.ok) {
@@ -3719,30 +3853,14 @@ const handleProxyRequest = async (
     return;
   }
 
-  if (config.backend === 'codex' && isNativeCodexRelayPath(requestPathname)) {
-    await handleNativeCodexBackendRelayRequest(
-      req,
-      res,
-      body,
-      config,
-      runtimeState,
-      responseMetrics,
-      attemptMetrics,
-      codexPool
-    );
-    return;
-  }
-
   let forwardedBody = body;
-  if (
-    config.backend === 'codex' &&
-    req.method === 'POST' &&
-    req.url &&
-    (req.url === '/v1/responses' || req.url.startsWith('/v1/responses?'))
-  ) {
+  if (isCodexResponsesRequest) {
     const serviceTierRewriteResult = maybeRewriteFastPriorityServiceTier(forwardedBody, config);
     forwardedBody = serviceTierRewriteResult.body;
     serviceTierRewrite = serviceTierRewriteResult.rewrite;
+    const reasoningEffortRewriteResult = maybeRewriteCodexReasoningEffort(forwardedBody, config);
+    forwardedBody = reasoningEffortRewriteResult.body;
+    reasoningEffortRewrite = reasoningEffortRewriteResult.rewrite;
     const rewriteResult = maybeRewriteResponsesContinuation(forwardedBody, config, runtimeState, {
       authenticatedUserEmail,
       deviceId,
@@ -3751,6 +3869,21 @@ const handleProxyRequest = async (
     forwardedBody = rewriteResult.body;
     responsesContinuationRewrite = rewriteResult.rewrite;
     responsesContinuationCapture = rewriteResult.capture;
+  }
+
+  if (config.backend === 'codex' && isNativeCodexRelayPath(requestPathname)) {
+    await handleNativeCodexBackendRelayRequest(
+      req,
+      res,
+      forwardedBody,
+      config,
+      runtimeState,
+      responseMetrics,
+      attemptMetrics,
+      codexPool
+    );
+    updateResponsesContinuationState(runtimeState, responsesContinuationCapture, responseMetrics);
+    return;
   }
 
   if (
@@ -3874,6 +4007,19 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
   }
   const hourlyTokenLimit = Number.parseInt(env.MODEL_PROXY_HOURLY_TOKEN_LIMIT || '', 10);
   const weeklyTokenLimit = Number.parseInt(env.MODEL_PROXY_WEEKLY_TOKEN_LIMIT || '', 10);
+  const codexMaxResponsesBodyBytes = Number.parseInt(
+    env.MODEL_PROXY_CODEX_MAX_RESPONSES_BODY_BYTES || '',
+    10
+  );
+  const fastPriorityDisableFlag = env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER
+    ?.trim()
+    .toLowerCase();
+  const responsesStatefulRewriteFlag = env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE
+    ?.trim()
+    .toLowerCase();
+  const codexForceReasoningEffortFlag = env.MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT
+    ?.trim()
+    .toLowerCase();
   const parseObjectJson = <T extends Record<string, unknown>>(
     value: string | undefined
   ): T | undefined => {
@@ -3936,11 +4082,22 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION === '1' ||
       env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION === 'true',
     codexDisableFastPriorityServiceTier:
-      env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER === '1' ||
-      env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER === 'true',
+      fastPriorityDisableFlag === undefined ||
+      fastPriorityDisableFlag === '' ||
+      !['0', 'false', 'no'].includes(fastPriorityDisableFlag),
+    codexForceReasoningEffort:
+      codexForceReasoningEffortFlag === '0' ||
+      codexForceReasoningEffortFlag === 'false' ||
+      codexForceReasoningEffortFlag === 'no' ||
+      codexForceReasoningEffortFlag === 'none'
+        ? null
+        : codexForceReasoningEffortFlag || 'medium',
     responsesStatefulRewriteEnabled:
-      env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === '1' ||
-      env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === 'true',
+      responsesStatefulRewriteFlag === '1' || responsesStatefulRewriteFlag === 'true',
+    codexMaxResponsesBodyBytes:
+      Number.isFinite(codexMaxResponsesBodyBytes) && codexMaxResponsesBodyBytes > 0
+        ? codexMaxResponsesBodyBytes
+        : null,
     requestLogPath: env.MODEL_PROXY_REQUEST_LOG_PATH?.trim() || null,
     requestLogMaxBytes: configuredPositiveInteger(
       env.MODEL_PROXY_REQUEST_LOG_MAX_BYTES,
