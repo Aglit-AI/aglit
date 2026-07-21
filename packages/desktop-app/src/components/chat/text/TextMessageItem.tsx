@@ -957,7 +957,7 @@ export const MessageItem = memo(function MessageItem({
     [toolPillEntries]
   );
   const rawFormattedPreviewTool = useMemo(() => {
-    if (!isAssistantMessage || truncateToOneLine) {
+    if (!isAssistantMessage || truncateToOneLine || isFinalMessage) {
       return null;
     }
     for (let index = toolPillDisplayTargets.length - 1; index >= 0; index -= 1) {
@@ -970,7 +970,14 @@ export const MessageItem = memo(function MessageItem({
     return sessionPreviewTool && hasMeaningfulInlineFormattedPreview(sessionPreviewTool)
       ? sessionPreviewTool
       : null;
-  }, [isAssistantMessage, message, session, toolPillDisplayTargets, truncateToOneLine]);
+  }, [
+    isAssistantMessage,
+    isFinalMessage,
+    message,
+    session,
+    toolPillDisplayTargets,
+    truncateToOneLine,
+  ]);
   const rawFormattedPreviewToolKey = rawFormattedPreviewTool
     ? resolveToolExecutionKey(rawFormattedPreviewTool, 'formatted-preview')
     : null;

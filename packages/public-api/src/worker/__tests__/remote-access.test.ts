@@ -1689,6 +1689,36 @@ describe('Multi-device remote access', () => {
     ).toBe(true);
   });
 
+  it('filters a stale personal registration for a registry host transport', async () => {
+    currentUserId = 'google_100000000000000000001';
+    currentUserEmail = 'allen@aglit.ai';
+    await tunnelRegistry.put(
+      currentUserId,
+      JSON.stringify({
+        userId: currentUserId,
+        devices: [
+          {
+            deviceId: 'fc9035e43a728bf5',
+            deviceName: 'Lucas',
+            enabled: true,
+            registeredAt: '2026-06-01T00:00:00.000Z',
+            lastUpdated: '2026-06-01T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const response = await app.request(
+      '/me/devices',
+      { method: 'GET', headers: baseHeaders },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { devices: Array<{ deviceId: string }> };
+    expect(json.devices.map(device => device.deviceId)).not.toContain('fc9035e43a728bf5');
+  });
+
   it('returns authorized managed device workspaces when dynamic device KV is unavailable', async () => {
     currentUserId = 'google_100000000000000000001';
     currentUserEmail = 'allen@aglit.ai';

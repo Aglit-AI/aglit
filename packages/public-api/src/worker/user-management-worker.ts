@@ -2398,6 +2398,25 @@ const listManagedRegistryDevicesForUser = (
   });
 };
 
+const HIDDEN_HOST_TRANSPORT_DEVICE_IDS = new Set(
+  MANAGED_DEVICE_REGISTRY.flatMap(device => {
+    const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
+    const tags = Array.isArray((device as { tags?: unknown }).tags)
+      ? ((device as { tags?: unknown[] }).tags ?? [])
+          .filter((tag): tag is string => typeof tag === 'string')
+          .map(tag => tag.trim().toLowerCase())
+      : [];
+    return deviceId &&
+      (device as { runtimeTarget?: unknown }).runtimeTarget === 'host' &&
+      tags.includes('lucas-host')
+      ? [deviceId]
+      : [];
+  })
+);
+
+const isHiddenHostTransportDeviceId = (deviceId: string | null | undefined): boolean =>
+  typeof deviceId === 'string' && HIDDEN_HOST_TRANSPORT_DEVICE_IDS.has(deviceId.trim());
+
 const loadScopedSharedDeviceForUser = async (
   env: Env,
   userId: string,
@@ -6840,6 +6859,9 @@ app.get('/me/devices', requireAuth, async c => {
     >();
 
     for (const device of personalDevices) {
+      if (isHiddenHostTransportDeviceId(device.deviceId)) {
+        continue;
+      }
       visibleDevices.set(device.deviceId, {
         deviceId: device.deviceId,
         deviceName: device.deviceName,
@@ -6863,6 +6885,9 @@ app.get('/me/devices', requireAuth, async c => {
     }
 
     for (const device of scopedDevices) {
+      if (isHiddenHostTransportDeviceId(device.deviceId)) {
+        continue;
+      }
       if (visibleDevices.has(device.deviceId)) {
         continue;
       }

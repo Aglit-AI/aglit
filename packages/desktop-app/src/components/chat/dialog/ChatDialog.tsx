@@ -1,8 +1,10 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
 import {
+  type Dispatch,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type SetStateAction,
   memo,
   useCallback,
   useEffect,
@@ -205,6 +207,8 @@ const isElectronDesktopShell = (): boolean =>
 const AUTO_APPROVE_TOUCH_ID_TTL_MS = 30000;
 const VOICE_INTRO_PLAYED_SESSION_IDS = new Set<string>();
 const INLINE_VOICE_MODE_ENABLED = true;
+// Temporary product switch: keep microphone input as text dictation and never enter spoken mode.
+const CHAT_VOICE_MODE_ENABLED: boolean = false;
 
 const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
   try {
@@ -719,7 +723,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     enableInlineRemoteStreamLayout && !shouldKeepPrimaryStreamClosedByDefault;
   const useUniversalWindowedSizing = windowed || isPublicLayout;
   const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
-  const resolvedVoiceInputMode = voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation');
+  const resolvedVoiceInputMode = CHAT_VOICE_MODE_ENABLED
+    ? (voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation'))
+    : 'dictation';
   const resolvedAllowAppCapture = allowAppCapture ?? true;
   const resolvedAllowCameraCapture = allowCameraCapture ?? true;
   const resolvedAllowAudioCapture = allowAudioCapture ?? true;
@@ -3180,7 +3186,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           : isStreamingOutputSyntheticFiller;
   const getStreamFromStore = useLiveStreamStore(state => state.getStream);
 
-  const [isVoiceMode, setIsVoiceMode] = useState(() => mode === 'voice');
+  const [requestedVoiceMode, setRequestedVoiceMode] = useState(
+    () => CHAT_VOICE_MODE_ENABLED && mode === 'voice'
+  );
+  const isVoiceMode = CHAT_VOICE_MODE_ENABLED && requestedVoiceMode;
+  const setIsVoiceMode: Dispatch<SetStateAction<boolean>> = useCallback(next => {
+    if (!CHAT_VOICE_MODE_ENABLED) {
+      setRequestedVoiceMode(false);
+      return;
+    }
+    setRequestedVoiceMode(next);
+  }, []);
   const voiceModeTransitioningRef = useRef(false);
   const [isMicMuted, setIsMicMuted] = useState(false);
   const autoApproveOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
