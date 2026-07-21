@@ -10,10 +10,6 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool, extractReasonFromArgs } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { DisplayInfo } from '../../desktop/types';
-import {
-  isBackgroundInputAllowed,
-  shouldAvoidForegroundFallback,
-} from '../utils/background-input-whitelist';
 
 /**
  * Type tool - types text into a specific application window without stealing focus
@@ -176,11 +172,8 @@ export class DesktopTypeTool extends BaseDesktopTool {
       }
 
       const canUseBackgroundTyping =
-        targetPid !== null &&
-        targetPid > 0 &&
-        isBackgroundInputAllowed({ appId, appName, action: 'type' });
-      const avoidForegroundFallback =
-        !initiatedByUser && shouldAvoidForegroundFallback({ appId, appName, action: 'type' });
+        targetPid !== null && targetPid > 0;
+      const avoidForegroundFallback = process.platform === 'darwin';
       let method: string = this.desktopService.getAutomationMethod();
       let inputMode: 'background' | 'global_event' | 'direct' = 'global_event';
 

@@ -4,10 +4,6 @@ import { KeyModifierState } from '../platforms/IDesktopAutomation';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import {
-  isBackgroundInputAllowed,
-  shouldAvoidForegroundFallback,
-} from '../utils/background-input-whitelist';
 
 const KEY_ACTION_VALUES = new Set(['press', 'tap', 'down', 'up']);
 
@@ -298,17 +294,9 @@ export class DesktopKeyTool extends BaseDesktopTool {
           : !isDesktopTarget
             ? await this.desktopService.getPidByBundleId(appId)
             : null;
-      const backgroundKeyAllowed =
-        !isDesktopTarget && isBackgroundInputAllowed({ appId, appName, action: 'key' });
       const canUseBackgroundKey =
-        backgroundKeyAllowed &&
-        ((targetPid !== null && targetPid > 0) ||
-          // On macOS the background key path uses CGEventPost and does not truly
-          // require a process-targeted PID, so allow whitelisted apps to proceed
-          // even if window enumeration failed to hydrate ownerProcessId.
-          process.platform === 'darwin');
-      const avoidForegroundFallback =
-        !initiatedByUser && shouldAvoidForegroundFallback({ appId, appName, action: 'key' });
+        !isDesktopTarget && targetPid !== null && targetPid > 0;
+      const avoidForegroundFallback = process.platform === 'darwin';
       let method = this.desktopService.getAutomationMethod();
       let inputMode: 'background' | 'foreground' | 'direct' = 'foreground';
 
@@ -319,11 +307,14 @@ export class DesktopKeyTool extends BaseDesktopTool {
               `Background key input for ${appName} currently supports exactly one key at a time.`
             );
           }
-          await this.desktopService.sendKeyToProcess(
-            targetPid && targetPid > 0 ? targetPid : 0,
+          const result = await this.desktopService.sendKeyToProcess(
+            targetPid!,
             resolveMacBackgroundKeyCode(keys[0]),
             modifiers
           );
+          if (!result.success) {
+            throw new Error(result.error || `Process-scoped key input failed for ${appName}.`);
+          }
           method = 'background_process';
           inputMode = 'background';
           return;

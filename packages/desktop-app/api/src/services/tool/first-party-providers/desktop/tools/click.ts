@@ -6,10 +6,6 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ClickActionType, DisplayInfo } from '../../desktop/types';
-import {
-  isBackgroundInputAllowed,
-  shouldAvoidForegroundFallback,
-} from '../utils/background-input-whitelist';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 
@@ -422,10 +418,8 @@ export class DesktopClickTool extends BaseDesktopTool {
             !isDragOperation &&
             holdMs <= 0 &&
             targetPid !== null &&
-            backgroundClickType !== null &&
-            isBackgroundInputAllowed({ appId, appName, action: 'click' });
-          const avoidForegroundFallback =
-            !initiatedByUser && shouldAvoidForegroundFallback({ appId, appName, action: 'click' });
+            backgroundClickType !== null;
+          const avoidForegroundFallback = process.platform === 'darwin';
 
           if (allowBackground && targetPid && backgroundClickType) {
             const backgroundResult = await this.desktopService.clickInProcess(

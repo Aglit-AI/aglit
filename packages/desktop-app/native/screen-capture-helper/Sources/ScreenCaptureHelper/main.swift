@@ -219,13 +219,30 @@ struct ListWindowsResult: Encodable {
     let appIcons: [String: String] // bundleId -> base64 PNG icon
 }
 
-enum HelperError: Error {
+enum HelperError: LocalizedError {
     case invalidCommand(String)
     case missingWindow(UInt32)
     case missingDisplay(UInt32)
     case captureFailed(String)
     case timeout
     case inputFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidCommand(let message):
+            return "Invalid command: \(message)"
+        case .missingWindow(let windowNumber):
+            return "Window \(windowNumber) was not found"
+        case .missingDisplay(let displayId):
+            return "Display \(displayId) was not found"
+        case .captureFailed(let message):
+            return "Capture failed: \(message)"
+        case .timeout:
+            return "Operation timed out"
+        case .inputFailed(let message):
+            return "Input failed: \(message)"
+        }
+    }
 }
 
 private func requiredInputPoint(_ x: Double?, _ y: Double?) throws -> CGPoint {

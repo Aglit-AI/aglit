@@ -4,10 +4,6 @@ import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { DisplayInfo } from '../../desktop/types';
-import {
-  isBackgroundInputAllowed,
-  shouldAvoidForegroundFallback,
-} from '../utils/background-input-whitelist';
 
 /**
  * Scroll tool - performs scroll operations in the target window without stealing focus
@@ -145,12 +141,8 @@ export class DesktopScrollTool extends BaseDesktopTool {
       const appName = await this.getAppNameFromBundleId(appId);
       const targetPid =
         typeof targetWindow.ownerProcessId === 'number' ? targetWindow.ownerProcessId : null;
-      const canUseBackgroundScroll =
-        targetPid !== null &&
-        targetPid > 0 &&
-        isBackgroundInputAllowed({ appId, appName, action: 'scroll' });
-      const avoidForegroundFallback =
-        !initiatedByUser && shouldAvoidForegroundFallback({ appId, appName, action: 'scroll' });
+      const canUseBackgroundScroll = targetPid !== null && targetPid > 0;
+      const avoidForegroundFallback = process.platform === 'darwin';
       let method: string | undefined;
       let inputMode: 'background' | 'global_event' | 'direct' = 'global_event';
 
