@@ -24,7 +24,11 @@ import path from 'path';
 import { createRequire } from 'module';
 
 import type { ToolResultWithMeta } from '@aglit-ai/sdk';
-import type { TypedToolId, ToolInput } from '@aglit-ai/types';
+import type {
+  ToolInput,
+  TypedToolExecutionArguments,
+  TypedToolId,
+} from '@aglit-ai/types';
 
 const DEFAULT_HEALTH_CHECK_TIMEOUT_MS = 2000;
 const DEFAULT_SERVER_ATTEMPTS = 3;
@@ -92,9 +96,12 @@ const sdkModule = (() => {
   }
 })() as {
   executeTool: typeof import('@aglit-ai/sdk').executeTool;
+  executeTypedTool?: typeof import('@aglit-ai/sdk').executeTypedTool;
   closeLocalSdkIpcConnections?: () => void;
 };
 const { executeTool: sdkExecuteTool, closeLocalSdkIpcConnections } = sdkModule;
+const sdkExecuteTypedTool: typeof import('@aglit-ai/sdk').executeTypedTool =
+  sdkModule.executeTypedTool ?? sdkModule.executeTool;
 
 // Get platform-specific user data directory
 function getDefaultUserDataPath(): string {
@@ -876,8 +883,8 @@ export class TestHarness {
           'p1_chat',
           {
             action: 'get',
-            sessionId,
-            agentId: options.agentId,
+            session_id: sessionId,
+            agent_id: options.agentId,
           },
           'root-agent',
           {
@@ -1029,8 +1036,8 @@ export class TestHarness {
         'p1_chat',
         {
           action: 'delete',
-          sessionId,
-          agentId,
+          session_id: sessionId,
+          agent_id: agentId,
         },
         'root-agent',
         { timeout: 30000 }
@@ -1207,11 +1214,10 @@ export class TestHarness {
               }, bridgeTimeoutMs);
             });
 
-      // Cast to Record to allow adding reason property (not in schema types)
-      const argsWithReason: { x_aglit_ai_tool_reason: string } & Record<string, unknown> = {
-        ...(args as Record<string, unknown>),
+      const argsWithReason: TypedToolExecutionArguments<T, ToolInput<T>> = {
+        ...args,
         x_aglit_ai_tool_reason: options?.reason ?? `Test: ${toolName}`,
-      };
+      } as TypedToolExecutionArguments<T, ToolInput<T>>;
 
       if (this.showDebugChats && isChatTool && typeof argsWithReason['hidden'] === 'boolean') {
         argsWithReason['hidden'] = false;
@@ -1234,7 +1240,7 @@ export class TestHarness {
         }
       }
 
-      const sdkResultPromise = sdkExecuteTool({
+      const sdkResultPromise = sdkExecuteTypedTool({
         agentId,
         request: {
           method: 'tools/call',

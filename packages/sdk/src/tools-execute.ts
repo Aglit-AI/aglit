@@ -2,6 +2,11 @@ import type {
   ToolExecutionRequest,
   ToolExecutionResponse,
 } from '@aglit-ai/types/generated/tool-builder-input';
+import type {
+  ToolInput,
+  TypedToolExecutionArguments,
+  TypedToolId,
+} from '@aglit-ai/types';
 
 import crypto from 'crypto';
 
@@ -79,6 +84,22 @@ export type ExecuteToolInput = {
   timeoutMs?: number;
 };
 
+/**
+ * Strongly typed first-party tool execution input derived from generated tool schemas.
+ * Custom tools should continue to use {@link ExecuteToolInput} with `executeTool`.
+ */
+export type ExecuteTypedToolInput<
+  T extends TypedToolId,
+  Args extends ToolInput<T> = ToolInput<T>,
+> = Omit<ExecuteToolInput, 'request'> & {
+  request: Omit<ToolExecutionRequestInput, 'params'> & {
+    params: {
+      name: T;
+      arguments: TypedToolExecutionArguments<T, Args>;
+    };
+  };
+};
+
 type ExtractedToolMeta = {
   streamId?: string;
   status?: string;
@@ -118,6 +139,17 @@ export async function executeTool(params: ExecuteToolInput): Promise<{
     headers: { 'content-type': 'application/json' },
   });
   return { data: (result ?? null) as ToolExecutionResponse, response };
+}
+
+/** Execute a first-party tool through the generated tool-name-to-input contract. */
+export async function executeTypedTool<
+  T extends TypedToolId,
+  Args extends ToolInput<T> = ToolInput<T>,
+>(params: ExecuteTypedToolInput<T, Args>): Promise<{
+  data: ToolExecutionResponse | null;
+  response: Response;
+}> {
+  return executeTool(params);
 }
 
 /**

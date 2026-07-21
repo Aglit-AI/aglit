@@ -10,7 +10,13 @@ export {
   closeLocalSdkIpcConnections,
   resolveLocalSdkConfigPath,
 } from './ipc-client';
-export { executeTool, type ExecuteToolInput, type ToolResultWithMeta } from './tools-execute';
+export {
+  executeTool,
+  executeTypedTool,
+  type ExecuteToolInput,
+  type ExecuteTypedToolInput,
+  type ToolResultWithMeta,
+} from './tools-execute';
 export { executeToolRun, ToolRun, type ToolRunWaitOptions } from './tools-execute';
 export { createChat, type CreateChatInput, type CreateChatAttachment } from './create-chat';
 export { DESKTOP_API_OPENAPI_PATH, TOOLS_API_OPENAPI_PATH } from './openapi-paths';
