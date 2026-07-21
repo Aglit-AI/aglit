@@ -440,6 +440,13 @@ describe('NewChatPage stream and composer layout', () => {
     );
   });
 
+  it('opens stream thumbnail selections in true fullscreen on compact screens', () => {
+    expect(newChatPageSource).toContain('if (isCompactStreamViewport) {');
+    expect(newChatPageSource).toContain('setFullscreenLiveStreamId(streamId);');
+    expect(newChatPageSource).toContain('handleFocusLiveStream(targetSessionId, streamId, {');
+    expect(newChatPageSource).toContain('onOpenStream={handleFocusLiveStream}');
+  });
+
   it('suppresses the nested public stream pane inside the outer chat drawer', () => {
     const drawerIndex = newChatPageSource.indexOf('className={`aglit-new-chat-drawer');
     expect(drawerIndex).toBeGreaterThanOrEqual(0);

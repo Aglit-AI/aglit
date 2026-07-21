@@ -3524,30 +3524,41 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const streamStageElementRef = React.useRef<HTMLDivElement | null>(null);
   const isCompactStreamViewport = useCompactStreamViewport(streamStageElementRef);
-  const handleSelectLiveStreamTile = React.useCallback(
-    (streamId: string) => {
-      const selectedStream = liveStreams.find(stream => stream.streamId === streamId) ?? null;
-      const targetSessionId = selectedStream?.sessionId?.trim() || streamSessionId;
-      setFocusedLiveStreamId(streamId);
-      if (targetSessionId) {
-        setSelectedLiveStream({ sessionId: targetSessionId, streamId });
-        if (isBrowserLikeLiveStream(selectedStream) || isAppLikeLiveStream(selectedStream)) {
-          requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, streamId));
-        }
-        forceHydrateLiveStreams(targetSessionId, stableSessionLaunchAgentId);
+  const handleFocusLiveStream = React.useCallback(
+    (targetSessionId: string | null, streamId: string, options?: { requestRetry?: boolean }) => {
+      if (!streamId) {
+        return;
       }
+      setFocusedLiveStreamId(streamId);
       if (isCompactStreamViewport) {
         setFullscreenLiveStreamId(streamId);
       }
+      if (!targetSessionId) {
+        return;
+      }
+      setSelectedLiveStream({ sessionId: targetSessionId, streamId });
+      if (options?.requestRetry !== false) {
+        requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, streamId));
+      }
+      forceHydrateLiveStreams(targetSessionId, stableSessionLaunchAgentId);
     },
     [
       forceHydrateLiveStreams,
       isCompactStreamViewport,
-      liveStreams,
       setSelectedLiveStream,
       stableSessionLaunchAgentId,
-      streamSessionId,
     ]
+  );
+  const handleSelectLiveStreamTile = React.useCallback(
+    (streamId: string) => {
+      const selectedStream = liveStreams.find(stream => stream.streamId === streamId) ?? null;
+      const targetSessionId = selectedStream?.sessionId?.trim() || streamSessionId;
+      handleFocusLiveStream(targetSessionId, streamId, {
+        requestRetry:
+          isBrowserLikeLiveStream(selectedStream) || isAppLikeLiveStream(selectedStream),
+      });
+    },
+    [handleFocusLiveStream, liveStreams, streamSessionId]
   );
   const embeddedLiveStreamExpanded = Boolean(expandedLiveStream);
   const initialDesktopPlaceholderStream = React.useMemo<WorkspaceConfiguredStream | null>(
@@ -5867,19 +5878,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     streamOnlySessionId,
     streamStagePrimaryConfiguredStream,
   ]);
-
-  const handleFocusLiveStream = React.useCallback(
-    (targetSessionId: string, streamId: string) => {
-      if (!streamId) {
-        return;
-      }
-      setFocusedLiveStreamId(streamId);
-      setSelectedLiveStream({ sessionId: targetSessionId, streamId });
-      requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, streamId));
-      forceHydrateLiveStreams(targetSessionId, stableSessionLaunchAgentId);
-    },
-    [forceHydrateLiveStreams, setSelectedLiveStream, stableSessionLaunchAgentId]
-  );
 
   const handleConfiguredStreamAction = React.useCallback(
     async (
