@@ -82,7 +82,8 @@ export interface IDesktopAutomation {
   setWindowBounds(
     windowId: number,
     appId: string,
-    bounds: { x: number; y: number; width: number; height: number }
+    bounds: { x: number; y: number; width: number; height: number },
+    windowHint?: DesktopWindow
   ): Promise<boolean>;
 
   /**

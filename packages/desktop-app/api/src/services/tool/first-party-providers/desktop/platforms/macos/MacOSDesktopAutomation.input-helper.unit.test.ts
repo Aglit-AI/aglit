@@ -161,6 +161,41 @@ describe('MacOSDesktopAutomation native input helper routing', () => {
     expect(runSwift).not.toHaveBeenCalled();
   });
 
+  it('resolves CoreGraphics windows by existing bounds without activating the app', async () => {
+    const automation = new MacOSDesktopAutomation();
+    jest.spyOn(automation, 'prewarm').mockResolvedValue(undefined);
+    jest.spyOn(automation as any, 'resolveProcessName').mockResolvedValue('Google Chrome');
+    const executeAppleScript = jest
+      .spyOn(automation as any, 'executeAppleScript')
+      .mockResolvedValue('true');
+
+    await expect(
+      automation.setWindowBounds(
+        1565,
+        'com.google.Chrome',
+        { x: 112, y: 30, width: 430, height: 800 },
+        {
+          id: 1565,
+          title: 'Aglit Workspace',
+          appId: 'com.google.Chrome',
+          ownerName: 'Google Chrome',
+          bounds: { x: 112, y: 30, width: 1222, height: 813 },
+          isFrontmost: false,
+        }
+      )
+    ).resolves.toBe(true);
+
+    const script = executeAppleScript.mock.calls[0]?.[0] as string;
+    expect(script).toContain('set currentPosition to {112, 30}');
+    expect(script).toContain('set currentSize to {1222, 813}');
+    expect(script).toContain('if position of w is currentPosition and size of w is currentSize');
+    expect(script).toContain(
+      'set size of targetWindow to {item 3 of newBounds, item 4 of newBounds}'
+    );
+    expect(script).not.toContain('activate');
+    expect(script).not.toContain('frontmost');
+  });
+
   it('kills the full Swift compiler process group during fallback cleanup', () => {
     const kill = jest.spyOn(process, 'kill').mockImplementation(() => true);
     try {

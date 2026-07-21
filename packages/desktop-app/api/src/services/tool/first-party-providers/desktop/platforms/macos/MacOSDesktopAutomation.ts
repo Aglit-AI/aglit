@@ -652,7 +652,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async setWindowBounds(
     windowId: number,
     appId: string,
-    bounds: { x: number; y: number; width: number; height: number }
+    bounds: { x: number; y: number; width: number; height: number },
+    windowHint?: DesktopWindow
   ): Promise<boolean> {
     this.ensureMacPlatform();
     await this.prewarm();
@@ -666,6 +667,13 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       `set targetWindowId to ${windowId}`,
       `set targetBundle to "${escapeAppleScriptString(appId)}"`,
       `set targetProcess to "${escapeAppleScriptString(processName)}"`,
+      `set targetTitle to "${escapeAppleScriptString(windowHint?.title ?? '')}"`,
+      `set currentPosition to {${Math.round(windowHint?.bounds.x ?? -100000)}, ${Math.round(
+        windowHint?.bounds.y ?? -100000
+      )}}`,
+      `set currentSize to {${Math.round(windowHint?.bounds.width ?? -1)}, ${Math.round(
+        windowHint?.bounds.height ?? -1
+      )}}`,
       `set newBounds to {${Math.round(bounds.x)}, ${Math.round(bounds.y)}, ${Math.round(
         bounds.width
       )}, ${Math.round(bounds.height)}}`,
@@ -674,15 +682,44 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       '    return false',
       '  end if',
       '  tell application process targetProcess',
-      '    repeat with w in windows',
+      '    set targetWindow to missing value',
+      '    set processWindows to windows',
+      '    repeat with w in processWindows',
       '      try',
       '        if id of w is targetWindowId then',
-      '          set position of w to {item 1 of newBounds, item 2 of newBounds}',
-      '          set size of w to {item 3 of newBounds, item 4 of newBounds}',
-      '          return true',
+      '          set targetWindow to w',
+      '          exit repeat',
       '        end if',
       '      end try',
       '    end repeat',
+      '    if targetWindow is missing value then',
+      '      repeat with w in processWindows',
+      '        try',
+      '          if position of w is currentPosition and size of w is currentSize then',
+      '            set targetWindow to w',
+      '            exit repeat',
+      '          end if',
+      '        end try',
+      '      end repeat',
+      '    end if',
+      '    if targetWindow is missing value and targetTitle is not "" then',
+      '      repeat with w in processWindows',
+      '        try',
+      '          if name of w is targetTitle then',
+      '            set targetWindow to w',
+      '            exit repeat',
+      '          end if',
+      '        end try',
+      '      end repeat',
+      '    end if',
+      '    if targetWindow is missing value and (count of processWindows) is 1 then',
+      '      set targetWindow to item 1 of processWindows',
+      '    end if',
+      '    if targetWindow is not missing value then',
+      '      set position of targetWindow to {item 1 of newBounds, item 2 of newBounds}',
+      '      set size of targetWindow to {item 3 of newBounds, item 4 of newBounds}',
+      '      return true',
+      '    end if',
       '  end tell',
       'end tell',
       'return false',

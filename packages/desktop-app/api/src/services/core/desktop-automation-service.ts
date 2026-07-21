@@ -1470,9 +1470,10 @@ export class DesktopService {
           identity.windowId === 'unknown') &&
         this.liveStreamControllerService
       ) {
-        const existingStream = this.liveStreamControllerService.getStreamState(agentId, sessionId)?.[
-          streamId
-        ] as
+        const existingStream = this.liveStreamControllerService.getStreamState(
+          agentId,
+          sessionId
+        )?.[streamId] as
           | {
               appId?: string;
               appName?: string;
@@ -3395,7 +3396,8 @@ export class DesktopService {
     windowId: number,
     appId: string,
     bounds: { x: number; y: number; width: number; height: number },
-    ensureVisible: boolean = true
+    ensureVisible: boolean = true,
+    windowHint?: DesktopWindow
   ): Promise<boolean> {
     this.checkPlatformSupported();
 
@@ -3424,7 +3426,7 @@ export class DesktopService {
       }
     }
 
-    return await this.automation.setWindowBounds(windowId, appId, adjustedBounds);
+    return await this.automation.setWindowBounds(windowId, appId, adjustedBounds, windowHint);
   }
 
   /**
@@ -3992,7 +3994,9 @@ export class DesktopService {
     return await this.automation.getCursorPosition();
   }
 
-  async getCursorShape(): Promise<Awaited<ReturnType<NonNullable<IDesktopAutomation['getCursorShape']>>> | null> {
+  async getCursorShape(): Promise<Awaited<
+    ReturnType<NonNullable<IDesktopAutomation['getCursorShape']>>
+  > | null> {
     if (automationHasMethod(this.automation, 'getCursorShape')) {
       return await this.automation.getCursorShape();
     }

@@ -119,9 +119,16 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
           `(${newBounds.x}, ${newBounds.y}, ${newBounds.width}×${newBounds.height})`
       );
 
-      const success = await this.executeWithFocusPreservation(async () => {
-        return await this.desktopService.setWindowBounds(windowId, appId, newBounds, ensureVisible);
-      });
+      // Window bounds are a background-safe mutation. Do not run the focus preservation
+      // wrapper here: restoring an unchanged frontmost app still activates it and can
+      // interrupt unrelated input. The platform implementation must not activate the target.
+      const success = await this.desktopService.setWindowBounds(
+        windowId,
+        appId,
+        newBounds,
+        ensureVisible,
+        currentWindow
+      );
 
       if (!success) {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_BOUNDS_FAILED, {
