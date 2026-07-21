@@ -25,6 +25,8 @@ let publisherSessionId: string | null = null;
 let operationTail = Promise.resolve();
 const orchestrationScopes = new Map<string, PersistentDesktopPublisherOrchestration>();
 const attachedViewers = new Set<string>();
+const pendingExactViewers = new Map<string, PersistentDesktopPublisherOrchestration>();
+const attachedViewerScopes = new Map<string, PersistentDesktopPublisherOrchestration>();
 // ScreenCaptureKit source discovery can take 15–20 seconds on a cold or busy
 // managed macOS VM. Do not abort a healthy first capture and trigger a retry
 // loop just before the native picker resolves.
@@ -119,6 +121,27 @@ const pollOrchestration = async () => {
   if (!CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) return;
   if (orchestrationScopes.size === 0) return;
   try {
+    // Viewer creation already knows the exact Cloudflare control session. Attach
+    // it directly so input readiness never waits for an eventually-consistent
+    // KV prefix listing. Creation and DataChannel establishment are separate
+    // requests, so keep retrying until the local viewer channel exists.
+    for (const [viewerSessionId, viewerScope] of [...pendingExactViewers]) {
+      try {
+        await attachPersistentCloudflareRealtimeViewerInput(viewerSessionId);
+        pendingExactViewers.delete(viewerSessionId);
+        attachedViewers.add(viewerSessionId);
+        attachedViewerScopes.set(viewerSessionId, viewerScope);
+        logPublisherEvent('viewer-input-attached-exact', {
+          viewerSessionId,
+          attachedViewers: attachedViewers.size,
+        });
+      } catch (error) {
+        logPublisherEvent('viewer-input-attach-pending', {
+          viewerSessionId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     for (const request of orchestrationScopes.values()) {
       const state = await window.persistentDesktopPublisher.discoverOrchestration(request);
       logPublisherEvent('source-discovery', {
@@ -146,6 +169,7 @@ const pollOrchestration = async () => {
           continue;
         await attachPersistentCloudflareRealtimeViewerInput(session.sessionId);
         attachedViewers.add(session.sessionId);
+        attachedViewerScopes.set(session.sessionId, request);
         logPublisherEvent('viewer-input-attached', {
           ...publisherScopeDetails(request),
           sessionId: request.sessionId,
@@ -163,6 +187,11 @@ const pollOrchestration = async () => {
 };
 
 const applyOrchestration = async (request: PersistentDesktopPublisherOrchestration) => {
+  if (request.viewerSessionId && !attachedViewers.has(request.viewerSessionId)) {
+    pendingExactViewers.set(request.viewerSessionId, request);
+  } else if (request.viewerSessionId) {
+    attachedViewerScopes.set(request.viewerSessionId, request);
+  }
   // A matching scope is reusable only after the publisher actually registered.
   // Failed or hung bootstrap attempts set `active` before publishing; treating
   // that state as live permanently wedged every same-scope retry.
@@ -197,6 +226,9 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
   capture?.getTracks().forEach(track => track.stop());
   orchestrationScopes.clear();
   attachedViewers.clear();
+  attachedViewerScopes.clear();
+  pendingExactViewers.clear();
+  if (request.viewerSessionId) pendingExactViewers.set(request.viewerSessionId, request);
   active = request;
   orchestrationScopes.set(orchestrationScopeKey(request), request);
   capture = await captureTarget(request);
@@ -218,7 +250,11 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
     },
     managedDeviceTransport: requestPayload =>
       window.persistentDesktopPublisher.invokeManagedDevice(requestPayload),
-    onInput: packet => window.persistentDesktopPublisher.dispatchInput(request, packet),
+    onInput: (packet, viewerSessionId) =>
+      window.persistentDesktopPublisher.dispatchInput(
+        attachedViewerScopes.get(viewerSessionId) ?? active ?? request,
+        packet
+      ),
     onDisconnectDiagnostic: diagnostic => {
       logPublisherEvent('disconnect-diagnostic', {
         ...publisherScopeDetails(request),
@@ -280,6 +316,8 @@ window.persistentDesktopPublisher.onSuspend(() => {
       active = null;
       orchestrationScopes.clear();
       attachedViewers.clear();
+      attachedViewerScopes.clear();
+      pendingExactViewers.clear();
       window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
     });
 });

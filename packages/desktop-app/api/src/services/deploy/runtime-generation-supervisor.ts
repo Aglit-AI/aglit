@@ -189,6 +189,7 @@ export type SupervisorOptions = {
       appName?: string;
       windowId?: string;
       windowTitle?: string;
+      viewerSessionId?: string;
       forceRestart?: boolean;
     }): Promise<void>;
     close(): Promise<void>;
@@ -4397,6 +4398,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           : {}),
         ...(typeof body.windowTitle === 'string' && body.windowTitle.trim()
           ? { windowTitle: body.windowTitle.trim() }
+          : {}),
+        ...(typeof body.viewerSessionId === 'string' && body.viewerSessionId.trim()
+          ? { viewerSessionId: body.viewerSessionId.trim() }
           : {}),
         ...(body.forceRestart === true ? { forceRestart: true } : {}),
       };

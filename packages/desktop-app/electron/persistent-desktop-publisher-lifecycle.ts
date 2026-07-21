@@ -15,6 +15,7 @@ export type PersistentDesktopPublisherOrchestration = {
   appName?: string;
   windowId?: string;
   windowTitle?: string;
+  viewerSessionId?: string;
   forceRestart?: boolean;
 };
 

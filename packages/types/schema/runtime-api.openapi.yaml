@@ -548,6 +548,9 @@ paths:
                 streamId: { type: string }
                 streamType: { type: string, enum: [desktop, app, browser] }
                 displayId: { type: integer, nullable: true }
+                viewerSessionId:
+                  type: string
+                  description: Exact viewer control session to attach without eventually-consistent scope discovery.
                 forceRestart:
                   type: boolean
                   description: Replace an already-ready publisher after its provider source was invalidated.

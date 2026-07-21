@@ -109,7 +109,13 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
     const reusesPublishedCapture =
       this.published && canReusePersistentDesktopPublisher(this.desired, request);
     this.desired = request;
-    if (!reusesPublishedCapture) this.published = false;
+    // Readiness is also the acknowledgement that the renderer accepted this
+    // orchestration scope. Keeping the previous `published` value here made
+    // waitUntilReady() resolve before the IPC message was handled whenever the
+    // capture itself was reusable. A viewer could consequently receive a
+    // successful orchestration response while its input channel was never added
+    // to the renderer's discovery scopes.
+    this.published = false;
     console.info('[PersistentDesktopPublisher] orchestrate-process', {
       pid: this.pid,
       agentId: request.agentId,
@@ -118,6 +124,7 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
       streamId: request.streamId,
       streamType: request.streamType,
       workspaceId: request.workspaceId,
+      reusesPublishedCapture,
       scopeKey: [request.deviceId, request.workspaceId, request.agentId, request.streamId].join(
         '\u001f'
       ),
