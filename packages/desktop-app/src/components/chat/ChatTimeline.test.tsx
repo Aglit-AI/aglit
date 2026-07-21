@@ -619,6 +619,52 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('hides tool pills attached to a respond_to_user final message', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Show proof and finish',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Text-only reply verified.',
+          timestamp: new Date('2026-02-25T16:52:29.771Z'),
+          metadata: { messageType: 'message', fromRespondToUserTool: true },
+          tools: [
+            {
+              id: 'browser-view-1',
+              toolName: 'p1_browser',
+              toolId: 'p1_browser',
+              arguments: { action: 'view' },
+              status: 'completed',
+              timestamp: new Date('2026-02-25T16:52:28.000Z'),
+            },
+          ],
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('Text-only reply verified.');
+    expect(host.textContent).not.toContain('p1_browser');
+
+    await cleanup();
+  });
+
   it('uses respond_to_user tool text instead of a later chat-title tool reason', async () => {
     const session = {
       id: 'session-1',

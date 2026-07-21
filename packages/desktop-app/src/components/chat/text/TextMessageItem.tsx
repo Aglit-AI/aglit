@@ -44,12 +44,12 @@ import { stripPastedTags } from '../PastedContentInput';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
 import { ToolIcon } from '../shared/ToolIcon';
 import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
-import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import {
   buildToolPillExecutions,
   filterExecuteToolsChildExecutions,
   isSystemExecuteToolsTool,
 } from '../shared/executeToolsModel';
+import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { resolveCompletedTodoProofItemsFromMetadata } from './completedTodoProofItems';
 import {
@@ -82,7 +82,9 @@ const getRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
-const extractToolPreviewOutput = (execution: ToolExecutionRecord): Record<string, unknown> | null => {
+const extractToolPreviewOutput = (
+  execution: ToolExecutionRecord
+): Record<string, unknown> | null => {
   const directMeta = getRecord((execution as Record<string, unknown>)._meta);
   const directMetaResult = getRecord(directMeta?.result);
   if (directMetaResult) {
@@ -947,10 +949,12 @@ export const MessageItem = memo(function MessageItem({
   }, []);
   const toolPillEntries = useMemo(
     () =>
-      buildToolPillExecutions(toolDisplayList, item.timestamp, {
-        hideFromPill: isToolExecutionHiddenFromPill,
-      }),
-    [item.timestamp, toolDisplayList]
+      isFinalMessage
+        ? []
+        : buildToolPillExecutions(toolDisplayList, item.timestamp, {
+            hideFromPill: isToolExecutionHiddenFromPill,
+          }),
+    [isFinalMessage, item.timestamp, toolDisplayList]
   );
   const toolPillDisplayTargets = useMemo(
     () => toolPillEntries.map(entry => entry.pillTool),
@@ -981,12 +985,11 @@ export const MessageItem = memo(function MessageItem({
   const rawFormattedPreviewToolKey = rawFormattedPreviewTool
     ? resolveToolExecutionKey(rawFormattedPreviewTool, 'formatted-preview')
     : null;
-  const [formattedPreviewTool, setFormattedPreviewTool] =
-    useState<ToolExecutionRecord | null>(rawFormattedPreviewTool);
-  const formattedPreviewKeyRef = useRef<string | null>(rawFormattedPreviewToolKey);
-  const formattedPreviewShownAtRef = useRef<number>(
-    rawFormattedPreviewToolKey ? Date.now() : 0
+  const [formattedPreviewTool, setFormattedPreviewTool] = useState<ToolExecutionRecord | null>(
+    rawFormattedPreviewTool
   );
+  const formattedPreviewKeyRef = useRef<string | null>(rawFormattedPreviewToolKey);
+  const formattedPreviewShownAtRef = useRef<number>(rawFormattedPreviewToolKey ? Date.now() : 0);
 
   useEffect(() => {
     const currentKey = formattedPreviewKeyRef.current;
@@ -1224,11 +1227,11 @@ export const MessageItem = memo(function MessageItem({
                     <div className="min-w-0 flex-1">
                       <div>
                         <span>{item.content}</span>
-                      {item.proofLabel ? (
-                        <span className="ml-1 text-[11px] text-emerald-700">
-                          Proof: {item.proofLabel}
-                        </span>
-                      ) : null}
+                        {item.proofLabel ? (
+                          <span className="ml-1 text-[11px] text-emerald-700">
+                            Proof: {item.proofLabel}
+                          </span>
+                        ) : null}
                       </div>
                       {item.proofImagePath && resolveSessionAssetSrc([item.proofImagePath]) ? (
                         <div className="mt-2 overflow-hidden rounded-md border border-emerald-200 bg-white/70">
@@ -1289,8 +1292,11 @@ export const MessageItem = memo(function MessageItem({
                     ];
                   })()
                 : [];
-            const renderedPillEntries = [...toolPillEntries, ...syntheticToolPillEntries];
-            const showToolsSection = renderedPillEntries.length > 0 || Boolean(formattedPreviewTool);
+            const renderedPillEntries = isFinalMessage
+              ? []
+              : [...toolPillEntries, ...syntheticToolPillEntries];
+            const showToolsSection =
+              renderedPillEntries.length > 0 || Boolean(formattedPreviewTool);
 
             if (!showToolsSection) {
               return null;
@@ -1313,28 +1319,28 @@ export const MessageItem = memo(function MessageItem({
                     onWheelCapture={handleToolPillWheel}
                   >
                     {renderedPillEntries.map((entry, pillIdx) => {
-                    const isApproving = isToolPillApproving(entry.pillTool, entry.sourceTool);
-                    const entryMetadata =
-                      entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
-                        ? (entry.pillTool.metadata as Record<string, unknown>)
-                        : null;
-                    const nestedExecutionId =
-                      typeof entryMetadata?.nestedExecutionId === 'string'
-                        ? entryMetadata.nestedExecutionId
-                        : '';
-                    return (
-                      <ToolExecutionPill
-                        key={`${entry.sourceTool.toolUseId || entry.sourceTool.id || entry.sourceTool.toolId || entry.sourceTool.toolName || 'source_tool'}-${nestedExecutionId || entry.pillTool.toolUseId || entry.pillTool.id || entry.pillTool.toolId || entry.pillTool.toolName || 'pill_tool'}-${pillIdx}`}
-                        tool={entry.pillTool}
-                        toolIndex={entry.sourceToolIndex}
-                        pendingToolApproval={pendingToolApproval}
-                        isApproving={isApproving}
-                        executeToolsChildren={entry.executeToolsChildren}
-                        onToolClick={clickedTool => {
-                          onToolBadgeClick?.(clickedTool);
-                        }}
-                      />
-                    );
+                      const isApproving = isToolPillApproving(entry.pillTool, entry.sourceTool);
+                      const entryMetadata =
+                        entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
+                          ? (entry.pillTool.metadata as Record<string, unknown>)
+                          : null;
+                      const nestedExecutionId =
+                        typeof entryMetadata?.nestedExecutionId === 'string'
+                          ? entryMetadata.nestedExecutionId
+                          : '';
+                      return (
+                        <ToolExecutionPill
+                          key={`${entry.sourceTool.toolUseId || entry.sourceTool.id || entry.sourceTool.toolId || entry.sourceTool.toolName || 'source_tool'}-${nestedExecutionId || entry.pillTool.toolUseId || entry.pillTool.id || entry.pillTool.toolId || entry.pillTool.toolName || 'pill_tool'}-${pillIdx}`}
+                          tool={entry.pillTool}
+                          toolIndex={entry.sourceToolIndex}
+                          pendingToolApproval={pendingToolApproval}
+                          isApproving={isApproving}
+                          executeToolsChildren={entry.executeToolsChildren}
+                          onToolClick={clickedTool => {
+                            onToolBadgeClick?.(clickedTool);
+                          }}
+                        />
+                      );
                     })}
                   </div>
                 ) : null}

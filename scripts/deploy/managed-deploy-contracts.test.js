@@ -127,6 +127,17 @@ test('runtime-only host payload does not require a redundant full app skeleton',
   assert.equal(vanishedBaselineGuards?.length, 2);
 });
 
+test('full mac bundle host transfer is resumable and atomically promoted', () => {
+  assert.match(macDeployScript, /incoming_name="\.\$source_name\.incoming"/);
+  assert.match(macDeployScript, /archive_name="\.\$source_name\.bundle\.tar\.gz"/);
+  assert.match(macDeployScript, /gzip -1n > "\$local_archive"/);
+  assert.match(macDeployScript, /--partial --partial-dir=\.rsync-partial/);
+  assert.match(macDeployScript, /AGLIT_MANAGED_HOST_TRANSFER_IO_TIMEOUT_SECONDS:-60/);
+  assert.match(macDeployScript, /gunzip -c \\\"\\\$archive\\\" \| tar -xf -/);
+  assert.match(macDeployScript, /mv \\\"\\\$incoming\\\" \\\"\\\$target\\\"/);
+  assert.doesNotMatch(macDeployScript, /Copying \$reason to host staging area with tar stream/);
+});
+
 test('supervisor canonical staging uses APFS clone-copy with bundle-aware fallback', () => {
   const supervisorSource = fs.readFileSync(
     path.join(

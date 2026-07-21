@@ -774,36 +774,55 @@ copy_full_bundle_to_host_cache() {
   local host_payload_app_q
   local incoming_name
   local incoming_q
+  local archive_name
+  local archive_q
+  local local_archive
+  local extract_root
+  local extract_root_q
 
   source_parent="$(cd "$(dirname "$SOURCE_APP")" && pwd)"
   source_name="$(basename "$SOURCE_APP")"
   host_payload_cache_root_q="$(shell_quote "$host_payload_cache_root")"
   host_payload_app_q="$(shell_quote "$host_payload_app")"
-  incoming_name=".$source_name.incoming-$deploy_id"
+  # Transfer one deterministic compressed archive so high-latency hosts avoid a round trip for
+  # every file. The stable remote archive name lets rsync preserve and resume partial bytes across
+  # deploy retries; extraction and cache promotion happen only after the transfer completes.
+  incoming_name=".$source_name.incoming"
   incoming_q="$(shell_quote "$host_payload_cache_root/$incoming_name")"
+  archive_name=".$source_name.bundle.tar.gz"
+  archive_q="$(shell_quote "$host_payload_cache_root/$archive_name")"
+  local_archive="${TMPDIR:-/tmp}/aglit-managed-${HOST_IDENTIFIER//[^A-Za-z0-9._-]/-}.tar.gz"
+  extract_root="$host_payload_cache_root/.bundle-extract-$deploy_id"
+  extract_root_q="$(shell_quote "$extract_root")"
 
-  echo "Copying $reason to host staging area with tar stream..."
-  run_host_shell "mkdir -p $host_payload_cache_root_q && rm -rf $incoming_q" >/dev/null
-  COPYFILE_DISABLE=1 tar -C "$source_parent" -cf - "$source_name" | gzip -1 | \
-    run_host_transfer_ssh "$TAILSCALE_HOST" "
-      set -e
-      cache_root=$host_payload_cache_root_q
-      incoming=$incoming_q
-      target=$host_payload_app_q
-      rm -rf \"\$incoming\"
-      mkdir -p \"\$incoming\"
-      gunzip -c | tar -xf - -C \"\$incoming\"
-      if [ ! -d \"\$incoming/$source_name\" ]; then
-        echo \"managed host tar copy did not produce $source_name\" >&2
-        exit 1
-      fi
-      rm -rf \"\$target\"
-      mv \"\$incoming/$source_name\" \"\$target\"
-      # Tar preserves the source bundle directory timestamp. Refresh the cache
-      # entry so the age-based pruner does not delete a bundle just uploaded.
-      touch \"\$target\"
-      rmdir \"\$incoming\" 2>/dev/null || true
-    "
+  echo "Preparing deterministic compressed archive for $reason..."
+  COPYFILE_DISABLE=1 tar -C "$source_parent" -cf - "$source_name" | gzip -1n > "$local_archive"
+  echo "Copying $reason to host staging area with resumable archive transfer..."
+  run_host_shell "mkdir -p $host_payload_cache_root_q" >/dev/null
+  local host_transfer_io_timeout_seconds="${AGLIT_MANAGED_HOST_TRANSFER_IO_TIMEOUT_SECONDS:-60}"
+  RSYNC_RSH="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
+    "${RSYNC_BASE_CMD[@]}" -a --partial --partial-dir=.rsync-partial \
+      --timeout="$host_transfer_io_timeout_seconds" \
+      "$local_archive" \
+      "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_cache_root/$archive_name")"
+  rm -f "$local_archive"
+  run_host_shell "
+    set -e
+    incoming=$incoming_q
+    target=$host_payload_app_q
+    archive=$archive_q
+    extract_root=$extract_root_q
+    rm -rf \"\$extract_root\" \"\$incoming\"
+    mkdir -p \"\$extract_root\"
+    gunzip -c \"\$archive\" | tar -xf - -C \"\$extract_root\"
+    test -x \"\$extract_root/$source_name/Contents/MacOS/Aglit AI\"
+    mv \"\$extract_root/$source_name\" \"\$incoming\"
+    rmdir \"\$extract_root\"
+    rm -rf \"\$target\"
+    mv \"\$incoming\" \"\$target\"
+    touch \"\$target\"
+    rm -f \"\$archive\"
+  "
 }
 
 verify_managed_guest_anywhere_access() {
