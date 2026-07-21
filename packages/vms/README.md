@@ -41,6 +41,18 @@ For large Mac Tart exports, prefer `--via-r2`. It uploads chunks directly from t
 
 From the repo root, `pnpm run bootstrap:managed-mac -- --target-host <host>` is the canonical one-command managed Mac bootstrap. It restores the captured `tahoe-base` Tart image via R2, replaces the target image intentionally, runs the existing bootstrap in direct VM-only mode, and leaves app install/upgrade to the managed deploy path after registry targeting is verified.
 
+When a managed Mac host owns a configured physical iPhone, the managed deploy also verifies the
+root `ai.aglit.ios-tunneld` LaunchDaemon and the user-level host iOS bridge. Provisioning tunneld is
+idempotent and automatic when non-interactive sudo is available. A new host without root bootstrap
+must run the installer once from the staged bridge directory:
+
+```sh
+sudo node install-host-ios-device-bridge.js --install-tunneld
+```
+
+After that one-time host trust step, launchd starts and recovers tunneld across reboots and regular
+managed deploys require no sudo interaction.
+
 Managed Mac bootstrap remains in the deploy tooling:
 
 ```sh

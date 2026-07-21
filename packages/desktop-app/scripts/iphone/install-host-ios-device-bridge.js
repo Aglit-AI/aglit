@@ -14,6 +14,10 @@ const path = require('node:path');
 
 const label = process.env.AGLIT_HOST_IOS_BRIDGE_LABEL || 'ai.aglit.host-ios-bridge';
 const watchdogLabel = process.env.AGLIT_HOST_IOS_WATCHDOG_LABEL || 'ai.aglit.host-ios-watchdog';
+const tunneldLabel = process.env.AGLIT_HOST_IOS_TUNNELD_LABEL || 'ai.aglit.ios-tunneld';
+const tunneldHost = process.env.AGLIT_HOST_IOS_TUNNELD_HOST || '127.0.0.1';
+const tunneldPort = process.env.AGLIT_HOST_IOS_TUNNELD_PORT || '49151';
+const tunneldProtocol = process.env.AGLIT_HOST_IOS_TUNNELD_PROTOCOL || 'tcp';
 const bindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || '192.168.64.1';
 const port = process.env.AGLIT_HOST_IOS_BRIDGE_PORT || '51873';
 const bridgeToken = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
@@ -51,6 +55,7 @@ const watchdogTarget = path.join(supportDir, 'host-ios-device-watchdog.js');
 const reliabilityTarget = path.join(supportDir, 'iphone-bridge-reliability.js');
 const plistPath = path.join(launchAgentsDir, `${label}.plist`);
 const watchdogPlistPath = path.join(launchAgentsDir, `${watchdogLabel}.plist`);
+const tunneldPlistPath = path.join('/Library/LaunchDaemons', `${tunneldLabel}.plist`);
 const nodeBin =
   process.env.AGLIT_HOST_IOS_NODE_BIN ||
   (fs.existsSync('/opt/homebrew/bin/node') ? '/opt/homebrew/bin/node' : process.execPath);
@@ -86,9 +91,96 @@ function launchctl(args, options = {}) {
   });
 }
 
+function buildTunneldLaunchDaemonPlist({
+  label: daemonLabel = tunneldLabel,
+  host = tunneldHost,
+  port = tunneldPort,
+  protocol = tunneldProtocol,
+  executable = pymobiledevice3Bin,
+  pathValue = envPath,
+} = {}) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${xmlEscape(daemonLabel)}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${xmlEscape(executable)}</string>
+    <string>remote</string>
+    <string>tunneld</string>
+    <string>--host</string>
+    <string>${xmlEscape(host)}</string>
+    <string>--port</string>
+    <string>${xmlEscape(port)}</string>
+    <string>--protocol</string>
+    <string>${xmlEscape(protocol)}</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>/var/root</string>
+    <key>PATH</key>
+    <string>${xmlEscape(pathValue)}</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/var/log/aglit-ios-tunneld.log</string>
+  <key>StandardErrorPath</key>
+  <string>/var/log/aglit-ios-tunneld.err.log</string>
+</dict>
+</plist>
+`;
+}
+
+function installTunneldLaunchDaemon() {
+  if (process.getuid?.() !== 0) {
+    throw new Error(
+      'Installing the iOS tunneld LaunchDaemon requires root. Re-run with: sudo node install-host-ios-device-bridge.js --install-tunneld'
+    );
+  }
+  if (!fs.existsSync(pymobiledevice3Bin)) {
+    throw new Error(`pymobiledevice3 is unavailable at ${pymobiledevice3Bin}`);
+  }
+
+  const tunneldPlist = buildTunneldLaunchDaemonPlist();
+
+  fs.writeFileSync(tunneldPlistPath, tunneldPlist, { encoding: 'utf8', mode: 0o644 });
+  fs.chownSync(tunneldPlistPath, 0, 0);
+  fs.chmodSync(tunneldPlistPath, 0o644);
+  execFileSync('/usr/bin/plutil', ['-lint', tunneldPlistPath], { stdio: 'inherit' });
+
+  launchctl(['bootout', `system/${tunneldLabel}`], { quiet: true });
+  const bootstrap = launchctl(['bootstrap', 'system', tunneldPlistPath], { quiet: true });
+  if (
+    bootstrap.status !== 0 &&
+    !`${bootstrap.stderr || ''}`.includes('Service is already loaded')
+  ) {
+    throw new Error(bootstrap.stderr || bootstrap.stdout || 'system launchctl bootstrap failed');
+  }
+  launchctl(['enable', `system/${tunneldLabel}`], { quiet: true });
+  const kickstart = launchctl(['kickstart', '-k', `system/${tunneldLabel}`], { quiet: true });
+  if (kickstart.status !== 0) {
+    throw new Error(kickstart.stderr || kickstart.stdout || 'system launchctl kickstart failed');
+  }
+
+  console.log(`[host-ios-device-bridge] Installed root tunneld service ${tunneldLabel}`);
+  console.log(`[host-ios-device-bridge] Tunneld: http://${tunneldHost}:${tunneldPort}`);
+}
+
 function main() {
   if (process.platform !== 'darwin') {
     throw new Error('install-host-ios-device-bridge.js only supports macOS hosts.');
+  }
+  if (process.argv.includes('--install-tunneld')) {
+    installTunneldLaunchDaemon();
+    return;
   }
   if (!fs.existsSync(bridgeSource)) {
     throw new Error(`Missing bridge source: ${bridgeSource}`);
@@ -258,4 +350,10 @@ function main() {
   console.log(`[host-ios-device-bridge] URL: http://${bindHost}:${port}`);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  buildTunneldLaunchDaemonPlist,
+};

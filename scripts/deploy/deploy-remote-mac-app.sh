@@ -453,6 +453,10 @@ install_host_ios_bridge_for_guest_targets() {
     return 0
   fi
 
+  local tunneld_label="${AGLIT_HOST_IOS_TUNNELD_LABEL:-ai.aglit.ios-tunneld}"
+  local tunneld_host="${AGLIT_HOST_IOS_TUNNELD_HOST:-127.0.0.1}"
+  local tunneld_port="${AGLIT_HOST_IOS_TUNNELD_PORT:-49151}"
+  local tunneld_check="launchctl print 'system/$tunneld_label' >/dev/null 2>&1 && nc -z '$tunneld_host' '$tunneld_port' >/dev/null 2>&1"
   if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
     local existing_bridge_url="http://${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}:${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}"
     if run_host_shell "curl -fsS -m 3 $(shell_quote "$existing_bridge_url/health") >/dev/null"; then
@@ -475,6 +479,17 @@ install_host_ios_bridge_for_guest_targets() {
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     (
       cd "$source_dir"
+      if ! /bin/sh -lc "$tunneld_check"; then
+        if ! sudo -n env \
+          AGLIT_HOST_IOS_TUNNELD_LABEL="$tunneld_label" \
+          AGLIT_HOST_IOS_TUNNELD_HOST="$tunneld_host" \
+          AGLIT_HOST_IOS_TUNNELD_PORT="$tunneld_port" \
+          node install-host-ios-device-bridge.js --install-tunneld; then
+          echo "Managed host iOS tunneld is not provisioned. Run once on the physical host:" >&2
+          echo "  cd $source_dir && sudo node install-host-ios-device-bridge.js --install-tunneld" >&2
+          exit 1
+        fi
+      fi
       AGLIT_HOST_IOS_BRIDGE_BIND="${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}" \
         AGLIT_HOST_IOS_BRIDGE_PORT="${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}" \
         AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK="${AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK:-1}" \
@@ -527,6 +542,25 @@ if (missing.length > 0) {
   guest_ios_devices_json_q="$(shell_quote "$GUEST_IOS_DEVICES_JSON")"
   run_host_shell "rm -rf $remote_bridge_stage_q && mkdir -p $remote_bridge_stage_q" >/dev/null
   "${RSYNC_BASE_CMD[@]}" -a "$installer" "$bridge" "$watchdog" "$reliability" "${TAILSCALE_HOST}:$(printf '%q' "$remote_bridge_stage")/"
+  if ! run_host_shell "$tunneld_check"; then
+    if ! run_host_shell "
+cd $remote_bridge_stage_q
+sudo -n env \
+  AGLIT_HOST_IOS_TUNNELD_LABEL=$(shell_quote "$tunneld_label") \
+  AGLIT_HOST_IOS_TUNNELD_HOST=$(shell_quote "$tunneld_host") \
+  AGLIT_HOST_IOS_TUNNELD_PORT=$(shell_quote "$tunneld_port") \
+  node install-host-ios-device-bridge.js --install-tunneld
+"; then
+      echo "Managed host iOS tunneld is not provisioned and non-interactive sudo is unavailable." >&2
+      echo "Run this once on the physical host, then retry the deploy:" >&2
+      echo "  cd $remote_bridge_stage && sudo node install-host-ios-device-bridge.js --install-tunneld" >&2
+      exit 1
+    fi
+  fi
+  if ! run_host_shell "$tunneld_check"; then
+    echo "Managed host iOS tunneld did not become healthy at $tunneld_host:$tunneld_port" >&2
+    exit 1
+  fi
   run_host_shell "
 set -e
 cd $remote_bridge_stage_q
