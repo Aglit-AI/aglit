@@ -27,7 +27,7 @@ export class MoveCursorTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Move cursor to x,y coordinates without clicking. Use get_displays for bounds.';
+    return 'Move a pointer to x,y without clicking. For an app/window target on macOS, movement is process-scoped and does not change the global cursor or foreground app. Use appId="desktop" only for an intentional global cursor move.';
   }
 
   get shortDescription(): string {
@@ -67,9 +67,41 @@ export class MoveCursorTool extends BaseDesktopTool {
       const x = args.x;
       const y = args.y;
       const virtual = args.virtual === true;
+      const appId = typeof args.appId === 'string' ? args.appId.trim() : '';
+      const isAppTarget = appId.length > 0 && appId.toLowerCase() !== 'desktop';
+      const normalizedWindowId = this.normalizeWindowId(args.windowId);
+      let screenX = x;
+      let screenY = y;
+      let targetWindow: Awaited<ReturnType<DesktopService['getWindowById']>> | null = null;
+      let targetPid: number | null = null;
+
+      if (isAppTarget) {
+        let windowId = normalizedWindowId;
+        if (windowId === undefined) {
+          const windows = await this.desktopService.getWindows(appId);
+          const selected = windows.find(window => window.isFrontmost) ?? windows[0];
+          windowId = selected?.id;
+        }
+        if (windowId === undefined) {
+          throw new Error(`No window found for ${appId}`);
+        }
+        targetWindow = await this.desktopService.getWindowById(windowId, appId);
+        if (!targetWindow?.bounds) {
+          throw new Error(`Window ${windowId} was not found for ${appId}`);
+        }
+        if (x > targetWindow.bounds.width || y > targetWindow.bounds.height) {
+          throw new Error('App-scoped cursor coordinates must fall within the target window');
+        }
+        screenX = targetWindow.bounds.x + x;
+        screenY = targetWindow.bounds.y + y;
+        targetPid =
+          typeof targetWindow.ownerProcessId === 'number' && targetWindow.ownerProcessId > 0
+            ? targetWindow.ownerProcessId
+            : await this.desktopService.getPidByBundleId(appId);
+      }
 
       // Validate coordinates are within screen bounds
-      const validation = await this.desktopService.validateCoordinates(x, y);
+      const validation = await this.desktopService.validateCoordinates(screenX, screenY);
       if (!validation.valid) {
         let errorMsg = validation.reason || ERROR_MESSAGES.INVALID_COORDINATES;
         if (validation.suggestedBounds) {
@@ -117,13 +149,25 @@ export class MoveCursorTool extends BaseDesktopTool {
         );
       }
 
-      console.log(`🖱️  [MoveCursor] Moving cursor to (${x}, ${y})`);
+      console.log(`🖱️  [MoveCursor] Moving cursor to (${screenX}, ${screenY})`);
 
       let method = this.desktopService.getAutomationMethod();
-      let inputMode: 'direct' | 'global_event' = 'global_event';
-      await this.desktopService.moveCursor(x, y);
-      method = this.desktopService.getAutomationMethod();
-      inputMode = method === 'macos_input_helper' ? 'direct' : 'global_event';
+      let inputMode: 'background' | 'direct' | 'global_event' = 'global_event';
+      if (isAppTarget && process.platform === 'darwin') {
+        if (!targetPid) {
+          throw new Error(`Unable to resolve a process for ${appId}; refusing global cursor input`);
+        }
+        const result = await this.desktopService.moveCursorInProcess(targetPid, screenX, screenY);
+        if (!result.success) {
+          throw new Error(result.error || `Process-scoped cursor movement failed for ${appId}`);
+        }
+        method = 'background_process';
+        inputMode = 'background';
+      } else {
+        await this.desktopService.moveCursor(screenX, screenY);
+        method = this.desktopService.getAutomationMethod();
+        inputMode = method === 'macos_input_helper' ? 'direct' : 'global_event';
+      }
 
       console.log(`✅ [MoveCursor] Cursor moved using ${method}`);
 
@@ -132,9 +176,11 @@ export class MoveCursorTool extends BaseDesktopTool {
           `**Method:** ${method}\n` +
           `**Coordinates:** (${x}, ${y})\n` +
           `**Input Mode:** ${
-            inputMode === 'direct'
-              ? 'Direct macOS helper (no explicit focus)'
-              : 'Global event stream'
+            inputMode === 'background'
+              ? 'Background (global cursor unchanged)'
+              : inputMode === 'direct'
+                ? 'Direct macOS helper (no explicit focus)'
+                : 'Global event stream'
           }`,
         {
           x,
@@ -142,14 +188,18 @@ export class MoveCursorTool extends BaseDesktopTool {
           method,
           inputMode,
           virtual: false,
+          appId: appId || 'desktop',
+          windowId: targetWindow?.id,
+          screenCoordinates: { x: screenX, y: screenY },
           timestamp: new Date().toISOString(),
         },
         {
           action: 'move_cursor',
-          appId: 'desktop',
-          desktopAppleBundleId: 'desktop',
-          desktopStreamMode: 'desktop',
-          visualTarget: 'desktop',
+          appId: appId || 'desktop',
+          desktopAppleBundleId: appId || 'desktop',
+          desktopStreamMode: isAppTarget ? 'app' : 'desktop',
+          visualTarget: isAppTarget ? 'app' : 'desktop',
+          windowId: targetWindow?.id,
           x,
           y,
           virtual: false,

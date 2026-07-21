@@ -244,6 +244,13 @@ export interface IDesktopAutomation {
     direction: 'up' | 'down' | 'left' | 'right'
   ): Promise<{ success: boolean; error?: string }>;
 
+  /** Move a process-scoped pointer without changing the global cursor or foreground app. */
+  moveCursorInProcess?(
+    pid: number,
+    x: number,
+    y: number
+  ): Promise<{ success: boolean; error?: string }>;
+
   /**
    * Optional: Send a key press to a background application by PID.
    * Does NOT bring the application to the foreground.

@@ -3920,6 +3920,17 @@ export class DesktopService {
     return await this.automation.moveCursor(x, y);
   }
 
+  async moveCursorInProcess(
+    pid: number,
+    x: number,
+    y: number
+  ): Promise<{ success: boolean; error?: string }> {
+    if (!automationHasMethod(this.automation, 'moveCursorInProcess')) {
+      return { success: false, error: 'Process-scoped cursor movement is not supported' };
+    }
+    return await this.automation.moveCursorInProcess(pid, x, y);
+  }
+
   /**
    * Scroll in a direction
    * Delegates to platform-specific automation implementation

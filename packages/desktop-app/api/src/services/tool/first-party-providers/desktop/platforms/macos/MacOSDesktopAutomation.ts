@@ -277,6 +277,25 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
   }
 
+  async moveCursorInProcess(
+    pid: number,
+    x: number,
+    y: number
+  ): Promise<{ success: boolean; error?: string }> {
+    this.ensureMacPlatform();
+    try {
+      await this.dispatchNativeInput({
+        type: 'move',
+        pid,
+        x: Math.round(x),
+        y: Math.round(y),
+      });
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error.message || String(error) };
+    }
+  }
+
   async mouseDown(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('mouseDown');
