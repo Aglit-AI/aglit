@@ -60,7 +60,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).not.toContain('reviewSummary=');
     expect(newChatPageSource).not.toContain('mobileReviewSummary=');
     expect(tasksPageSource).toContain('reviewSummary={taskReviewSummary}');
-    expect(tasksPageSource).toContain('mobileReviewSummary={taskReviewSummary}');
+    expect(tasksPageSource).not.toContain('mobileReviewSummary=');
   });
 
   it('keeps existing chats in the established chat-owned stream layout', () => {

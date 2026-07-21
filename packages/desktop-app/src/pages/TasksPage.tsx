@@ -3301,7 +3301,6 @@ export const TasksPage = React.memo(function TasksPage() {
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
           reviewSummary={taskReviewSummary}
-          mobileReviewSummary={taskReviewSummary}
         />
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">

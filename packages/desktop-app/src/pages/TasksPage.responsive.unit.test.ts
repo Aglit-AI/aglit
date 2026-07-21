@@ -47,7 +47,7 @@ describe('TasksPage responsive controls', () => {
     expect(taskReviewSummarySource).toContain('title="Get task status update"');
     expect(tasksPageSource).toContain('data-mobile-task-update-button="true"');
     expect(tasksPageSource).toContain('reviewSummary={taskReviewSummary}');
-    expect(tasksPageSource).toContain('mobileReviewSummary={taskReviewSummary}');
+    expect(tasksPageSource).not.toContain('mobileReviewSummary=');
     expect(tasksPageSource).toContain('onOpen={() => setTaskSummaryOpen(true)}');
     expect(tasksPageSource).toContain('void handleRefreshTaskSummary();');
     expect(tasksPageSource).toContain(
@@ -56,12 +56,12 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).not.toContain('aria-label="Board view"');
     expect(tasksPageSource).not.toContain('aria-label="List view"');
   });
-  it('mounts one responsive task progress summary instead of desktop and mobile copies', () => {
+  it('removes the task progress summary from the mobile layout', () => {
+    expect(remoteHeaderSource).not.toContain('mobileReviewSummary');
     expect(remoteHeaderSource).toContain(
-      'const responsiveReviewSummary = mobileReviewSummary ?? reviewSummary;'
+      'className="hidden min-w-0 items-center justify-center gap-2 lg:flex lg:flex-1"'
     );
-    expect(remoteHeaderSource.match(/\{responsiveReviewSummary\}/g)).toHaveLength(1);
-    expect(remoteHeaderSource).not.toContain('mt-3 lg:hidden');
+    expect(remoteHeaderSource.match(/\{reviewSummary\}/g)).toHaveLength(1);
   });
 
   it('keeps notification settings in user settings instead of the Tasks toolbar', () => {
