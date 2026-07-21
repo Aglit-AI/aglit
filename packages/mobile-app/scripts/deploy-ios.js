@@ -967,6 +967,7 @@ function buildArchiveCommand(archivePath, signingConfig, mode) {
       -sdk iphoneos \
       COMPILER_INDEX_STORE_ENABLE=NO \
       CLANG_INDEX_STORE_ENABLE=NO \
+      APS_ENVIRONMENT=production \
       DEVELOPMENT_TEAM=${signingConfig.teamId}`);
 
   if (mode === 'unsigned') {
@@ -1104,8 +1105,44 @@ ${manualProfileEntries}
   );
 
   const ipaPath = path.join(exportPath, `${SCHEME}.ipa`);
+  assertExportedIpaApnsEnvironment(ipaPath);
   success(`IPA exported: ${ipaPath}`);
   return ipaPath;
+}
+
+function assertExportedIpaApnsEnvironment(ipaPath) {
+  const inspectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ios-export-'));
+  try {
+    const unzipResult = spawnSync('unzip', ['-q', ipaPath, '-d', inspectRoot], {
+      encoding: 'utf8',
+    });
+    if (unzipResult.status !== 0) {
+      throw new Error(`Unable to inspect exported IPA: ${unzipResult.stderr || 'unzip failed'}`);
+    }
+
+    const appPath = path.join(inspectRoot, 'Payload', `${SCHEME}.app`);
+    const infoPlistPath = path.join(appPath, 'Info.plist');
+    const plistEnvironment = spawnSync(
+      'plutil',
+      ['-extract', 'AglitAPNsEnvironment', 'raw', infoPlistPath],
+      { encoding: 'utf8' }
+    ).stdout?.trim();
+    const codeSignResult = spawnSync('codesign', ['-d', '--entitlements', ':-', appPath], {
+      encoding: 'utf8',
+    });
+    const signedEntitlements = `${codeSignResult.stdout || ''}\n${codeSignResult.stderr || ''}`;
+    const entitlementEnvironment = signedEntitlements.match(
+      /<key>aps-environment<\/key>\s*<string>(development|production)<\/string>/
+    )?.[1];
+
+    if (plistEnvironment !== 'production' || entitlementEnvironment !== 'production') {
+      throw new Error(
+        `Exported IPA APNs environment mismatch: plist=${plistEnvironment || 'missing'} entitlement=${entitlementEnvironment || 'missing'}`
+      );
+    }
+  } finally {
+    fs.rmSync(inspectRoot, { recursive: true, force: true });
+  }
 }
 
 function uploadToAppStore(ipaPath) {
