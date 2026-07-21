@@ -369,6 +369,12 @@ describe('DesktopWindowTool app selection', () => {
     );
   });
 
+  it('allows move_cursor to default to the desktop when no app target is provided', () => {
+    const tool = new DesktopWindowTool({} as any);
+
+    expect(() => tool.validateArgs({ action: 'move_cursor', x: 100, y: 200 })).not.toThrow();
+  });
+
   it('skips Aglit window during frontmost fallback on Windows-style appId paths', async () => {
     const desktopService = {
       getWindows: jest.fn().mockResolvedValue([

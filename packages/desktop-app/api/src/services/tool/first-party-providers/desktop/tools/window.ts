@@ -763,6 +763,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
       'screenshot',
       'list',
       'get_cursor_position',
+      'move_cursor',
       'get_displays',
       'list_apps',
       'resolve_app',
