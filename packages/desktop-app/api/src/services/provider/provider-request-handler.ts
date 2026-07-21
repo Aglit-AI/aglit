@@ -132,6 +132,7 @@ import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { shouldCompleteQueuedMessageOnProviderExit } from './provider-exit-finalization';
 import {
   buildCodexNativeRecoveryResumePrompt,
+  isLivePrewarmWaiterForAgent,
   shouldBypassCodexNativeRecoveryResume,
   shouldBypassCodexPrewarmResume,
 } from './prewarm-resume-policy';
@@ -2511,7 +2512,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         // Only deliver to a prewarm waiter if the provider invocation is still running.
         const activeInvocation = getActiveProviderInvocations(true).find(
-          entry => entry.sessionId === targetSessionId && entry.status === 'active'
+          entry =>
+            entry.sessionId === targetSessionId && isLivePrewarmWaiterForAgent(entry, agentId)
         );
         if (activeInvocation && shouldBypassCodexPrewarmResume(activeInvocation)) {
           console.log(
@@ -2529,30 +2531,22 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           return false;
         }
         if (!activeInvocation) {
-          if (!awaitingOnDisk) {
-            return false;
-          }
-          // Prewarm invocation might still be starting or paused; queue the message so the
-          // waiter can consume it once it is ready. Do NOT clear state as stale here.
-          const delivered = pendingUserMessageService.tryDeliverToWaiter(
-            targetSessionId,
-            prefixedQuery,
-            { displayMessage: userQuery }
-          );
-          if (!delivered) {
-            pendingUserMessageService.queue(targetSessionId, prefixedQuery, {
-              displayMessage: userQuery,
+          if (awaitingOnDisk) {
+            // A registered invocation exists before its provider process launches, so no
+            // matching active entry means there is no waiter to receive this message. Clear
+            // stale persisted/in-memory prewarm state and let the normal fresh invocation
+            // path run. Returning true here accepted follow-ups that could never execute.
+            pendingUserMessageService.clear(targetSessionId);
+            await updateSessionPrewarmState(sessionPath, {
+              hiddenUntilUserMessage: false,
+              awaitingUserMessage: false,
+              context: null,
             });
+            setSessionHiddenUntilUserMessage(targetSessionId, false);
+            clearFinalizedFlag(targetSessionId);
+            clearClarificationFlag(targetSessionId);
           }
-          await updateSessionPrewarmState(sessionPath, {
-            hiddenUntilUserMessage: false,
-            awaitingUserMessage: false,
-            context: null,
-          });
-          setSessionHiddenUntilUserMessage(targetSessionId, false);
-          clearFinalizedFlag(targetSessionId);
-          clearClarificationFlag(targetSessionId);
-          return true;
+          return false;
         }
 
         const delivered = pendingUserMessageService.tryDeliverToWaiter(
@@ -5227,7 +5221,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
           );
           const invocationProvider = effectiveProviderForAgent;
-          let invocationModel = invocationProvider
+          const invocationModel = invocationProvider
             ? resolveModelForReasoningEffort(invocationProvider, effectiveModelForAgent)
             : effectiveModelForAgent;
           if (!invocationProvider) {

@@ -2,9 +2,34 @@
 
 import {
   buildCodexNativeRecoveryResumePrompt,
+  isLivePrewarmWaiterForAgent,
   shouldBypassCodexNativeRecoveryResume,
   shouldBypassCodexPrewarmResume,
 } from './prewarm-resume-policy';
+
+describe('isLivePrewarmWaiterForAgent', () => {
+  it('requires a live invocation owned by the requested agent', () => {
+    expect(
+      isLivePrewarmWaiterForAgent(
+        { agentId: 'aglit-agle-agent', status: 'active' },
+        'aglit-agle-agent'
+      )
+    ).toBe(true);
+  });
+
+  it('rejects missing, inactive, and foreign-agent invocations', () => {
+    expect(isLivePrewarmWaiterForAgent(null, 'aglit-agle-agent')).toBe(false);
+    expect(
+      isLivePrewarmWaiterForAgent(
+        { agentId: 'aglit-agle-agent', status: 'stopped' },
+        'aglit-agle-agent'
+      )
+    ).toBe(false);
+    expect(
+      isLivePrewarmWaiterForAgent({ agentId: 'root-agent', status: 'active' }, 'aglit-agle-agent')
+    ).toBe(false);
+  });
+});
 
 describe('shouldBypassCodexPrewarmResume', () => {
   it('returns true for active codex prewarm invocations', () => {

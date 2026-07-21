@@ -13,6 +13,19 @@ export function shouldBypassCodexPrewarmResume(invocation: PrewarmResumeInvocati
   return invocation.provider === 'codex' || invocation.provider === 'openai';
 }
 
+export function isLivePrewarmWaiterForAgent(
+  invocation:
+    | {
+        agentId?: string | null;
+        status?: string | null;
+      }
+    | null
+    | undefined,
+  requestedAgentId: string
+): boolean {
+  return invocation?.status === 'active' && invocation.agentId === requestedAgentId;
+}
+
 export type CodexNativeRecoveryResumeLike =
   | {
       codexResumeSessionId?: string | null;
