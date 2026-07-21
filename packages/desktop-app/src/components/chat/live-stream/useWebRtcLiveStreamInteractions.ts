@@ -564,11 +564,12 @@ export const useWebRtcLiveStreamInteractions = ({
       isReady: transport => {
         if (transport === 'volatile') {
           const volatileChannel = webRtcInputVolatileChannelRef.current;
-          return (
-            volatileChannel != null &&
-            volatileChannel !== webRtcInputReliableChannelRef.current &&
-            volatileChannel.readyState === 'open'
-          );
+          // Cloudflare Realtime exposes one ordered input DataChannel for the
+          // viewer. It is intentionally shared by reliable clicks/keys and
+          // coalesced pointer motion. Treating that alias as unavailable sent
+          // every move and scroll sample over the HTTP fallback, which made the
+          // remote pointer trail input by seconds under even modest latency.
+          return volatileChannel?.readyState === 'open';
         }
         return webRtcInputReliableChannelRef.current?.readyState === 'open';
       },
@@ -607,14 +608,10 @@ export const useWebRtcLiveStreamInteractions = ({
       sendVolatile: payload => {
         const volatileChannel = webRtcInputVolatileChannelRef.current;
         const reliableChannel = webRtcInputReliableChannelRef.current;
-        if (
-          !volatileChannel ||
-          volatileChannel === reliableChannel ||
-          volatileChannel.readyState !== 'open'
-        ) {
+        if (!volatileChannel || volatileChannel.readyState !== 'open') {
           logInputDebug('transport-state', {
             transport: 'volatile',
-            outcome: volatileChannel === reliableChannel ? 'aliased-rejected' : 'unavailable',
+            outcome: 'unavailable',
             type: payload.type,
             seq: payload.seq,
             inputDebugId: payload.inputDebugId,
@@ -625,6 +622,10 @@ export const useWebRtcLiveStreamInteractions = ({
           });
           return false;
         }
+        // A shared reliable channel is the only direct control path provided by
+        // Cloudflare Realtime today. The interaction layer already coalesces
+        // pointer samples, and the buffered-amount guard below drops stale
+        // state, so using the alias remains bounded without an HTTP round trip.
         if (volatileChannel.bufferedAmount > WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT) {
           // Volatile motion/scroll input is state, not history. Treat an over-buffered sample as
           // handled and drop it so callers do not replay stale gestures over HTTP. The next

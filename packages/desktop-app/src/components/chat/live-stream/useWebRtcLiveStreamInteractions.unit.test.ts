@@ -1281,7 +1281,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
-  it('does not send volatile motion over an aliased reliable channel', async () => {
+  it('sends coalesced motion over the aliased Cloudflare input channel', () => {
     const payloads: SentInputPayload[] = [];
     render(
       createElement(InteractionHarness, {
@@ -1293,23 +1293,17 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
 
     fireEvent.mouseMove(stream, { buttons: 0, clientX: 30, clientY: 35 });
 
-    expect(payloads.filter(payload => payload.type === 'move')).toHaveLength(0);
-    await waitFor(() =>
-      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
-        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
+    expect(payloads).toEqual(
+      expect.arrayContaining([
         expect.objectContaining({
-          input: expect.objectContaining({
-            body: expect.objectContaining({
-              type: 'move',
-              x: 30,
-              y: 35,
-              inputDebugId: expect.stringMatching(/^move-/),
-              seq: expect.any(Number),
-            }),
-          }),
-        })
-      )
+          type: 'move',
+          x: 30,
+          y: 35,
+          coordinateSystem: 'display',
+        }),
+      ])
     );
+    expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
   });
 
   it('forwards every desktop wheel event immediately with stream coordinates', () => {
