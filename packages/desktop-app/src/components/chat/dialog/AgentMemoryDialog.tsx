@@ -2628,9 +2628,9 @@ flowchart LR
       contentClassName="aglit-agent-settings-dialog-light-content px-2 py-2 sm:px-3 sm:py-3"
       fullScreenOnCompact
     >
-      <div className="grid min-h-[360px] gap-3 text-xs sm:grid-cols-[150px_minmax(0,1fr)] sm:text-sm">
-        <div className="overflow-x-auto sm:overflow-visible">
-          <div className="flex min-w-max border-b border-slate-700 sm:min-w-0 sm:flex-col sm:border-b-0 sm:border-r sm:pr-2">
+      <div className="grid min-h-0 gap-3 text-xs sm:min-h-[360px] sm:grid-cols-[150px_minmax(0,1fr)] sm:text-sm">
+        <div className="overflow-x-auto overscroll-x-contain border-b border-slate-700 pb-1 sm:overflow-visible sm:border-b-0 sm:pb-0">
+          <div className="flex min-w-max snap-x snap-mandatory sm:min-w-0 sm:flex-col sm:border-r sm:pr-2">
             {tabs.map(tab => {
               const isActive = activeTab === tab.id;
               return (
@@ -2638,7 +2638,7 @@ flowchart LR
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors border-b-2 whitespace-nowrap sm:rounded-md sm:border-b-0 ${
+                  className={`flex min-h-11 snap-start items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[11px] font-semibold transition-colors sm:min-h-0 sm:rounded-md sm:border-b-0 sm:py-1.5 sm:text-xs ${
                     isActive
                       ? 'border-sky-400 bg-slate-800/70 text-sky-300'
                       : 'border-transparent text-slate-400 hover:bg-slate-800/40 hover:text-slate-200'
@@ -2659,7 +2659,7 @@ flowchart LR
             </div>
           )}
 
-          <div className="max-h-[380px] overflow-y-auto pr-1">
+          <div className="max-h-[calc(100dvh-13rem)] overflow-y-auto pr-1 sm:max-h-[380px]">
             {activeTab === 'overview' && renderOverviewTab()}
             {activeTab === 'team' && renderTeamEnergyTabV2()}
             {activeTab === 'memory' && renderLearningsTab()}

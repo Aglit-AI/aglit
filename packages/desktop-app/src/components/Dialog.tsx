@@ -111,18 +111,29 @@ export const Dialog = memo(function Dialog({
     }
 
     const updateViewportSize = () => {
+      const visualViewport = window.visualViewport;
       setViewportSize({
-        width: window.innerWidth,
-        height: window.innerHeight,
+        width: visualViewport?.width ?? window.innerWidth,
+        height: visualViewport?.height ?? window.innerHeight,
       });
     };
 
     updateViewportSize();
     window.addEventListener('resize', updateViewportSize);
-    return () => window.removeEventListener('resize', updateViewportSize);
+    window.visualViewport?.addEventListener('resize', updateViewportSize);
+    window.visualViewport?.addEventListener('scroll', updateViewportSize);
+    return () => {
+      window.removeEventListener('resize', updateViewportSize);
+      window.visualViewport?.removeEventListener('resize', updateViewportSize);
+      window.visualViewport?.removeEventListener('scroll', updateViewportSize);
+    };
   }, [isOpen]);
 
   const isCompact = viewportSize.width < 980 || viewportSize.height < 760;
+  const isNarrow = viewportSize.width < 640;
+  const mobileEmbed = isMobileWebViewEmbed();
+  const compactFullscreen = isCompact && fullScreenOnCompact;
+  const mobileSheet = !compactFullscreen && (isNarrow || (mobileEmbed && isCompact));
   const dialogLayoutContextValue = useMemo<DialogLayoutContextValue>(
     () => ({ isCompact }),
     [isCompact]
@@ -147,10 +158,12 @@ export const Dialog = memo(function Dialog({
     <button
       type="button"
       onClick={onClose}
-      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950 pointer-events-auto"
+      className={`inline-flex items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950 pointer-events-auto ${
+        mobileSheet ? 'h-10 w-10' : 'h-8 w-8'
+      }`}
       aria-label={t('dialogs.closeDialog')}
     >
-      <X className="h-4 w-4" />
+      <X className={mobileSheet ? 'h-[18px] w-[18px]' : 'h-4 w-4'} />
     </button>
   ) : null;
 
@@ -163,21 +176,27 @@ export const Dialog = memo(function Dialog({
         </div>
       ) : null
     ) : title ? (
-      <div className="flex flex-shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-4 py-4 sm:px-6 sm:py-5">
-        <div className="flex items-center gap-3">
+      <div
+        className={`flex flex-shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-4 sm:px-6 ${
+          mobileSheet ? 'pb-3 pt-2' : 'py-4 sm:py-5'
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-3">
           {showHeaderIcon ? (
-            <span className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700">
+            <span
+              className={`inline-flex flex-none items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700 ${
+                mobileSheet ? 'h-9 w-9' : 'h-10 w-10'
+              }`}
+            >
               {headerIcon ?? <Sparkles className="h-[18px] w-[18px]" />}
             </span>
           ) : null}
-          <div className="flex flex-col gap-1">
-            <h2 className="text-sm sm:text-lg font-semibold leading-tight text-neutral-950">
+          <div className="flex min-w-0 flex-col gap-1">
+            <h2 className="break-words text-base sm:text-lg font-semibold leading-tight text-neutral-950">
               {title}
             </h2>
             {description ? (
-              <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed">
-                {description}
-              </p>
+              <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed">{description}</p>
             ) : null}
           </div>
         </div>
@@ -203,10 +222,6 @@ export const Dialog = memo(function Dialog({
     overlayPaddingClassName ??
     'px-2 sm:px-4 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]';
 
-  // Native WebViews should behave like a mobile app, not a desktop window
-  // squeezed into a phone viewport. Keep the explicit opt-in for compact web
-  // layouts while making dialogs edge-to-edge by default in the mobile shell.
-  const compactFullscreen = isCompact && (fullScreenOnCompact || isMobileWebViewEmbed());
   const dialogContent = (
     <DialogLayoutContext.Provider value={dialogLayoutContextValue}>
       <div
@@ -216,24 +231,46 @@ export const Dialog = memo(function Dialog({
       >
         {/* Inner container for positioning content with topOffset */}
         <div
-          className={`absolute inset-0 flex items-center justify-center ${
-            compactFullscreen ? 'p-0' : overlayPadding
+          className={`absolute inset-0 flex justify-center ${
+            mobileSheet
+              ? 'items-end px-0 pt-[calc(env(safe-area-inset-top)+0.75rem)]'
+              : `items-center ${
+                  compactFullscreen
+                    ? 'px-0 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]'
+                    : overlayPadding
+                }`
           }`}
-          style={{ top: topOffset ?? 0 }}
+          style={{ top: mobileSheet ? 0 : (topOffset ?? 0) }}
         >
           <div
             className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${
-              compactFullscreen ? 'h-[100dvh] max-w-none rounded-none' : maxWidthClass
+              compactFullscreen
+                ? 'h-full max-w-none rounded-none'
+                : mobileSheet
+                  ? 'max-w-none rounded-b-none rounded-t-[28px] border-b-0'
+                  : maxWidthClass
             } ${className || ''} pointer-events-auto`.trim()}
             style={{
               maxHeight: compactFullscreen
-                ? '100dvh'
-                : topOffset
-                  ? `calc(96vh - ${topOffset})`
-                  : '96vh',
+                ? '100%'
+                : mobileSheet
+                  ? `min(92dvh, ${Math.max(320, viewportSize.height - 12)}px)`
+                  : topOffset
+                    ? `calc(96vh - ${topOffset})`
+                    : '96vh',
             }}
+            data-dialog-layout={
+              compactFullscreen ? 'compact-fullscreen' : mobileSheet ? 'mobile-sheet' : 'modal'
+            }
+            role="dialog"
+            aria-modal="true"
             onClick={e => e.stopPropagation()}
           >
+            {mobileSheet ? (
+              <div className="flex h-5 flex-none items-center justify-center bg-white">
+                <span className="h-1 w-10 rounded-full bg-neutral-300" aria-hidden="true" />
+              </div>
+            ) : null}
             {/* Header */}
             {renderHeader}
             {!renderHeader && closeButton ? (
@@ -253,6 +290,7 @@ export const Dialog = memo(function Dialog({
                 className={`flex-shrink-0 border-t border-neutral-200 bg-white ${
                   footerClassName ?? ''
                 }`.trim()}
+                style={{ paddingBottom: mobileSheet ? 'env(safe-area-inset-bottom)' : undefined }}
               >
                 {footer}
               </div>
