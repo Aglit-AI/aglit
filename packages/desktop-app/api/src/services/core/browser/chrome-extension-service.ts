@@ -46,7 +46,6 @@ const NATIVE_HOST_PORT_RANGE = {
   smokeCanary: { start: 49315, end: 49319 },
 } as const;
 const LEGACY_NATIVE_HOST_PORT_RANGE = { start: 49300, end: 49310 } as const;
-const ALLOW_DARWIN_CHROME_BOOTSTRAP_ENV = 'AGLIT_ALLOW_DARWIN_CHROME_BOOTSTRAP';
 const PREFERRED_CHROME_PROFILE_EMAIL_ENV = 'AGLIT_PREFERRED_CHROME_PROFILE_EMAIL';
 const LINUX_CHROME_EXECUTABLE_CANDIDATES = [
   '/usr/bin/google-chrome',
@@ -516,6 +515,13 @@ export class ChromeExtensionService {
     reason: string,
     preferredUrl?: string
   ): Promise<boolean> {
+    if (process.platform === 'darwin') {
+      console.warn(
+        `🔒 [ChromeExtensionService] Skipping macOS Chrome bootstrap (${reason}); browser tools must use an existing extension-backed tab without launching or activating Chrome.`
+      );
+      return false;
+    }
+
     const now = Date.now();
     if (now - this.lastChromeWindowBootstrapAttemptMs < this.chromeWindowBootstrapCooldownMs) {
       return false;
@@ -533,40 +539,6 @@ export class ChromeExtensionService {
     const bootstrapUrl = this.resolveBootstrapWindowUrl(preferredUrl);
 
     try {
-      if (process.platform === 'darwin') {
-        if (process.env[ALLOW_DARWIN_CHROME_BOOTSTRAP_ENV] !== '1') {
-          console.warn(
-            `🔒 [ChromeExtensionService] Skipping macOS Chrome bootstrap (${reason}); use the existing extension-backed browser session instead of launching Chrome with open -a. Set ${ALLOW_DARWIN_CHROME_BOOTSTRAP_ENV}=1 only for explicit OS-level browser launch debugging.`,
-            {
-              profile: preferredProfile ?? 'default',
-              bootstrapUrl,
-            }
-          );
-          return false;
-        }
-
-        const openArgs = [
-          '-g',
-          '-a',
-          'Google Chrome',
-          '--args',
-          ...profileArgs,
-          ...extensionArgs,
-          '--new-window',
-          bootstrapUrl,
-        ];
-        const proc = spawn('open', openArgs, { detached: true, stdio: 'ignore' });
-        proc.unref();
-        console.log(
-          `🔁 [ChromeExtensionService] Bootstrapped Chrome window for extension recovery (${reason})`,
-          {
-            profile: preferredProfile ?? 'default',
-          }
-        );
-        await this.sleep(500);
-        return true;
-      }
-
       if (process.platform === 'win32') {
         const programFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
         const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';

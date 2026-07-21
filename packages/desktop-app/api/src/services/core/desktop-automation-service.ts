@@ -41,6 +41,7 @@ import { FileStorageManager } from './file-storage-manager';
 import { WindowManagementService } from './window';
 import { SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE } from './screen-capture-kit-worker';
 import { PathManager } from '../../utils/path-manager';
+import { getSessionIdFromContext } from '../../utils/logging-context';
 
 const recordingRegistryKey = '__AGLIT_DESKTOP_RECORDINGS__';
 const sharedRecordingRegistry: Map<string, RecordingState> =
@@ -3369,6 +3370,21 @@ export class DesktopService {
     processName: string
   ): Promise<boolean> {
     this.checkPlatformSupported();
+    const caller = new Error().stack
+      ?.split('\n')
+      .slice(2)
+      .find(line => !line.includes('desktop-automation-service'))
+      ?.trim();
+    console.info(
+      '[FocusAudit]',
+      JSON.stringify({
+        appIdentifier,
+        windowId,
+        processName,
+        sessionId: getSessionIdFromContext() ?? null,
+        caller: caller ?? null,
+      })
+    );
     return await this.automation.focusWindow(windowId, appIdentifier, processName);
   }
 

@@ -563,16 +563,21 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     );
   });
 
-  it('does not bootstrap Chrome through macOS open unless explicitly allowed', async () => {
+  it('never bootstraps or activates Chrome during macOS extension recovery', async () => {
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
     Object.defineProperty(process, 'platform', {
       configurable: true,
       value: 'darwin',
     });
-    jest.spyOn(service, 'isChromeInstalled').mockResolvedValue(true);
-    jest.spyOn(service, 'resolvePreferredProfileDirectoryForExtension').mockReturnValue('Default');
-    jest.spyOn(service, 'resolveBundledExtensionPathForBootstrap').mockReturnValue(null);
+    process.env.AGLIT_ALLOW_DARWIN_CHROME_BOOTSTRAP = '1';
+    const isChromeInstalledSpy = jest.spyOn(service, 'isChromeInstalled').mockResolvedValue(true);
+    const resolveProfileSpy = jest
+      .spyOn(service, 'resolvePreferredProfileDirectoryForExtension')
+      .mockReturnValue('Default');
+    const resolveExtensionSpy = jest
+      .spyOn(service, 'resolveBundledExtensionPathForBootstrap')
+      .mockReturnValue(null);
 
     let result: boolean;
     try {
@@ -587,6 +592,9 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     }
 
     expect(result).toBe(false);
+    expect(isChromeInstalledSpy).not.toHaveBeenCalled();
+    expect(resolveProfileSpy).not.toHaveBeenCalled();
+    expect(resolveExtensionSpy).not.toHaveBeenCalled();
   });
 
   it('rejects Playwright-managed Chromium symlink targets as Linux Chrome candidates', () => {

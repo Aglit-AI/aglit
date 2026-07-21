@@ -71,6 +71,16 @@ describe('Chrome extension manifest', () => {
     expect(fallback).toContain('executeScriptViaDebuggerWithResult(tabId, code)');
   });
 
+  it('navigates targeted tabs through CDP without the focus-prone tabs API', () => {
+    const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
+    const navigateStart = background.indexOf('async function handleNavigateTab');
+    const navigateEnd = background.indexOf('async function handleSetNetworkPolicy', navigateStart);
+    const navigateHandler = background.slice(navigateStart, navigateEnd);
+
+    expect(navigateHandler).toContain("sendDebuggerCommand(tab.id, 'Page.navigate'");
+    expect(navigateHandler).not.toContain('chrome.tabs.update(tab.id');
+  });
+
   it('emits a framed readiness message after the native host starts listening', async () => {
     const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-native-host-test-'));
     const child = spawn(process.execPath, [path.join(extensionRoot, 'chrome-native-host.js')], {

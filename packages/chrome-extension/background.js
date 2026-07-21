@@ -3716,18 +3716,21 @@ async function handleNavigateTab(message) {
     const currentUrl = String(tab.url || tab.pendingUrl || '');
     const shouldWaitForLoad =
       message?.waitForLoad === true && !isHashOnlyNavigation(currentUrl, targetUrl);
-    const updatedTab = await new Promise((resolve, reject) => {
-      chrome.tabs.update(tab.id, { url: targetUrl }, result => {
-        const err = chrome.runtime.lastError;
-        if (err) {
-          reject(new Error(err.message));
-          return;
-        }
-        resolve(result || null);
-      });
-    });
+    // chrome.tabs.update({ url }) can activate Chrome on macOS when the target is
+    // the active tab in a background window. Navigation is automation, not a
+    // request to raise the browser, so use the same tab-scoped CDP channel as
+    // click/type/screenshot and fail closed if that channel is unavailable.
+    const navigationResult = await withTabDebuggerActionLock(tab.id, () =>
+      withDebugger(tab.id, async () => {
+        await sendDebuggerCommand(tab.id, 'Page.enable');
+        return await sendDebuggerCommand(tab.id, 'Page.navigate', { url: targetUrl });
+      })
+    );
+    if (navigationResult?.errorText) {
+      throw new Error(navigationResult.errorText);
+    }
 
-    let finalTab = updatedTab || (await getTabById(tab.id).catch(() => null));
+    let finalTab = await getTabById(tab.id).catch(() => null);
     if (shouldWaitForLoad) {
       const timeoutMs =
         typeof message?.timeoutMs === 'number' && Number.isFinite(message.timeoutMs)
