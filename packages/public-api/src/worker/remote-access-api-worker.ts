@@ -11622,6 +11622,9 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
   const participantRole = trimOptionalString(
     body?.participantRole
   ) as CloudflareRealtimeParticipantRole | null;
+  const isViewerControlSession =
+    participantRole === 'viewer' &&
+    trimOptionalString(body?.sessionPurpose) === 'control';
   const streamId = trimOptionalString(body?.streamId) || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
   if (
     !body ||
@@ -11811,6 +11814,7 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
           sessionId,
           streamId,
           streamType: 'desktop' as const,
+          ...(isViewerControlSession ? { viewerSessionId: realtimeSessionId } : {}),
           ...(forcePublisherRestart ? { forceRestart: true } : {}),
         };
         const orchestrationBody = JSON.stringify(orchestrationInput);
@@ -11823,37 +11827,53 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
           orchestrationInput
         );
         const orchestrationUrl = orchestrationRuntimeRequest.url;
-        const orchestrationRequest = await createProxiedRequest(
-          env,
-          new Request(orchestrationUrl, {
-            method: orchestrationRuntimeRequest.method,
-            headers: { 'content-type': 'application/json' },
-            body: orchestrationBody,
-          }),
-          orchestrationUrl,
-          authenticatedUser,
-          agentId,
-          new TextEncoder().encode(orchestrationBody).buffer,
-          {
-            workerIdentity: {
-              email: authenticatedUser.email,
-              userId: authenticatedUser.id ?? requestIdentity.userId,
-              deviceId,
-              authMode: 'email',
-            },
+        const retryDelaysMs = [0, 250, 500, 1_000, 2_000, 4_000];
+        let lastError: Error | null = null;
+        for (const retryDelayMs of retryDelaysMs) {
+          if (retryDelayMs > 0) {
+            await new Promise(resolve => setTimeout(resolve, retryDelayMs));
           }
-        );
-        const orchestrationResponse = await fetch(orchestrationRequest);
-        if (!orchestrationResponse.ok) {
-          const orchestrationError = asRecord(await orchestrationResponse.json().catch(() => null));
-          const errorCode =
-            trimOptionalString(orchestrationError?.code) ||
-            trimOptionalString(orchestrationError?.error) ||
-            'unknown_error';
-          throw new Error(
-            `Persistent publisher orchestration failed (${orchestrationResponse.status}: ${errorCode})`
-          );
+          try {
+            // Sign every attempt independently. Reusing a signed request would
+            // correctly trip the desktop's replay protection after a transient
+            // generation promotion or tunnel handoff.
+            const orchestrationRequest = await createProxiedRequest(
+              env,
+              new Request(orchestrationUrl, {
+                method: orchestrationRuntimeRequest.method,
+                headers: { 'content-type': 'application/json' },
+                body: orchestrationBody,
+              }),
+              orchestrationUrl,
+              authenticatedUser,
+              agentId,
+              new TextEncoder().encode(orchestrationBody).buffer,
+              {
+                workerIdentity: {
+                  email: authenticatedUser.email,
+                  userId: authenticatedUser.id ?? requestIdentity.userId,
+                  deviceId,
+                  authMode: 'email',
+                },
+              }
+            );
+            const orchestrationResponse = await fetch(orchestrationRequest);
+            if (orchestrationResponse.ok) return;
+            const orchestrationError = asRecord(
+              await orchestrationResponse.json().catch(() => null)
+            );
+            const errorCode =
+              trimOptionalString(orchestrationError?.code) ||
+              trimOptionalString(orchestrationError?.error) ||
+              'unknown_error';
+            lastError = new Error(
+              `Persistent publisher orchestration failed (${orchestrationResponse.status}: ${errorCode})`
+            );
+          } catch (error) {
+            lastError = error instanceof Error ? error : new Error(String(error));
+          }
         }
+        throw lastError || new Error('Persistent publisher orchestration failed');
       };
       const orchestrationPromise = orchestratePublisher().catch(error => {
         console.warn('[RemoteDesktopRealtime] Persistent publisher orchestration failed', {

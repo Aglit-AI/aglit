@@ -252,9 +252,11 @@ describe('remote desktop Cloudflare Realtime routes', () => {
 
   it('authorizes the device once and creates a viewer without probing chat or agent scope', async () => {
     const env = await createEnv();
+    let orchestrationAttempts = 0;
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init);
       if (request.url.endsWith('/system/remote-desktop/realtime/publisher/orchestrate')) {
+        orchestrationAttempts += 1;
         expect(request.method).toBe('POST');
         await expect(request.json()).resolves.toMatchObject({
           agentId: 'agent-1',
@@ -262,8 +264,15 @@ describe('remote desktop Cloudflare Realtime routes', () => {
           workspaceId: 'workspace-1',
           sessionId: 'chat-1',
           streamType: 'desktop',
+          viewerSessionId: 'viewer-sfu-session',
           forceRestart: true,
         });
+        if (orchestrationAttempts === 1) {
+          return new Response(JSON.stringify({ error: 'generation_promoting' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
         return new Response(JSON.stringify({ success: true }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -277,7 +286,11 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       });
     });
     try {
-      const baseRequest = viewerRequest({ agentId: 'agent-1', participantRole: 'viewer' });
+      const baseRequest = viewerRequest({
+        agentId: 'agent-1',
+        participantRole: 'viewer',
+        sessionPurpose: 'control',
+      });
       const request = {
         ...baseRequest,
         headers: {
@@ -295,7 +308,8 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       });
       expect(JSON.stringify(payload)).not.toContain('realtime-token');
       expect(response.headers.get('Cache-Control')).toBe('no-store');
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(orchestrationAttempts).toBe(2);
       expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/api/chats/'))).toBe(
         false
       );

@@ -874,7 +874,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["participantRole","streamId"],
+    requestBodyKeys: ["participantRole","streamId","sessionPurpose"],
   },
   '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels': {
     pathTemplate: '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels',

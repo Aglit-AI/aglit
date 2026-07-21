@@ -2173,6 +2173,11 @@ components:
           type: string
           minLength: 1
           description: Device-local stream identity. Defaults to display-1.
+        sessionPurpose:
+          type: string
+          enum:
+            - control
+          description: Marks the viewer control-plane session so its exact ID can be attached immediately.
     RemoteDesktopRealtimeCreateSessionResponse:
       type: object
       additionalProperties: false

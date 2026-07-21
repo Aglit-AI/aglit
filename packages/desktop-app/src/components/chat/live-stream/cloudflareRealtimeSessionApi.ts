@@ -35,7 +35,7 @@ type ScopedRequestBase = {
 
 export type CloudflareRealtimeOrchestrationRequest = ScopedRequestBase &
   (
-    | { action: 'create-session' }
+    | { action: 'create-session'; sessionPurpose?: 'control' }
     | {
         action: 'add-tracks';
         realtimeSessionId: string;
@@ -178,8 +178,12 @@ export const createCloudflareRealtimeSessionApi = (
     workspaceId: options.scope.workspaceId,
   };
   return {
-    async createSession() {
-      const response = await options.invoke({ ...base, action: 'create-session' });
+    async createSession(input) {
+      const response = await options.invoke({
+        ...base,
+        action: 'create-session',
+        ...(input.correlationId.endsWith(':control') ? { sessionPurpose: 'control' as const } : {}),
+      });
       if (!response.sessionId) {
         throw new Error('Cloudflare Realtime session bootstrap returned no sessionId');
       }

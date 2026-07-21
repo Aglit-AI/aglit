@@ -142,6 +142,7 @@ export const createCloudflareRealtimeViewerInvoker =
           ...scopedSession,
           participantRole: request.role,
           streamId: request.streamId,
+          ...(request.sessionPurpose ? { sessionPurpose: request.sessionPurpose } : {}),
         } as PublicApiRouteInput<typeof ROUTES.create>;
         const response = await client.invoke(ROUTES.create, input);
         return {
