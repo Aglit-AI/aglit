@@ -446,6 +446,13 @@ interface ChatOrchestratorHMRState {
   recoveryDispatchSessionIds: Set<string>;
   inactiveCodexRecoveryTimer?: NodeJS.Timeout;
   inactiveCodexRecoveryRunning: boolean;
+  persistedInvocationRecordsCache?: Map<string, PersistedInvocationEntry>;
+  persistedInvocationRecordsCacheReady?: boolean;
+  persistedInvocationRecordsDirtyFiles?: Set<string>;
+  persistedInvocationRecordsFullRefreshNeeded?: boolean;
+  persistedInvocationRecordsLastIncrementalRefreshAt?: number;
+  persistedInvocationRecordsLastFullRefreshAt?: number;
+  persistedInvocationRecordsWatcher?: fs.FSWatcher;
 }
 
 const HMR_STATE_KEY = '__aglit_chat_orchestrator_hmr_state__';
@@ -469,6 +476,12 @@ if (!globalAny[HMR_STATE_KEY]) {
     finalizationGuardTriggered: new Map<string, number>(),
     recoveryDispatchSessionIds: new Set<string>(),
     inactiveCodexRecoveryRunning: false,
+    persistedInvocationRecordsCache: new Map<string, PersistedInvocationEntry>(),
+    persistedInvocationRecordsCacheReady: false,
+    persistedInvocationRecordsDirtyFiles: new Set<string>(),
+    persistedInvocationRecordsFullRefreshNeeded: true,
+    persistedInvocationRecordsLastIncrementalRefreshAt: 0,
+    persistedInvocationRecordsLastFullRefreshAt: 0,
   };
 }
 
@@ -487,6 +500,14 @@ const userCancelledSessions = hmrState.userCancelledSessions;
 const finalizedSessions = hmrState.finalizedSessions;
 const degradedFinalizationSessions = hmrState.degradedFinalizationSessions;
 const clarificationSessions = hmrState.clarificationSessions;
+
+// Older HMR state objects do not contain the persisted-registry cache fields.
+hmrState.persistedInvocationRecordsCache ??= new Map<string, PersistedInvocationEntry>();
+hmrState.persistedInvocationRecordsDirtyFiles ??= new Set<string>();
+hmrState.persistedInvocationRecordsCacheReady ??= false;
+hmrState.persistedInvocationRecordsFullRefreshNeeded ??= true;
+hmrState.persistedInvocationRecordsLastIncrementalRefreshAt ??= 0;
+hmrState.persistedInvocationRecordsLastFullRefreshAt ??= 0;
 
 // Track how many times we've restarted a session to steer it to finalize.
 // Multi-step sessions may legitimately need several recovery passes because
@@ -1238,6 +1259,9 @@ const ACTIVE_INVOCATIONS_DIR =
     ? process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim()
     : path.join(os.homedir(), '.aglit-ai', 'runtime', 'active-provider-invocations');
 
+const PERSISTED_INVOCATION_INCREMENTAL_REFRESH_MIN_MS = 50;
+const PERSISTED_INVOCATION_FULL_REFRESH_INTERVAL_MS = 60_000;
+
 interface PersistedInvocationEntry {
   streamId: string;
   agentId: string;
@@ -1344,15 +1368,19 @@ const persistActiveInvocationRecord = (
       finalized: entry.finalized,
       hasPendingApproval: entry.hasPendingApproval,
     };
-    fs.writeFileSync(getInvocationPath(streamId), JSON.stringify(record, null, 2), 'utf8');
+    const invocationPath = getInvocationPath(streamId);
+    fs.writeFileSync(invocationPath, JSON.stringify(record, null, 2), 'utf8');
+    hmrState.persistedInvocationRecordsCache?.set(path.basename(invocationPath), record);
+    hmrState.persistedInvocationRecordsCacheReady = true;
   } catch (error) {
     console.warn('⚠️ [ProviderInvocationRegistry] Failed to persist invocation record:', error);
   }
 };
 
 const removePersistedInvocationRecord = (streamId: string) => {
+  const invocationPath = getInvocationPath(streamId);
   try {
-    fs.unlinkSync(getInvocationPath(streamId));
+    fs.unlinkSync(invocationPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       console.warn(
@@ -1360,6 +1388,8 @@ const removePersistedInvocationRecord = (streamId: string) => {
         error
       );
     }
+  } finally {
+    hmrState.persistedInvocationRecordsCache?.delete(path.basename(invocationPath));
   }
 };
 
@@ -1409,34 +1439,118 @@ const pruneDeadActiveProviderInvocations = (): number => {
   return removed;
 };
 
+const markPersistedInvocationCacheForFullRefresh = (): void => {
+  hmrState.persistedInvocationRecordsFullRefreshNeeded = true;
+};
+
+const ensurePersistedInvocationWatcher = (): void => {
+  if (hmrState.persistedInvocationRecordsWatcher) {
+    return;
+  }
+  try {
+    hmrState.persistedInvocationRecordsWatcher = fs.watch(
+      ACTIVE_INVOCATIONS_DIR,
+      { persistent: false },
+      (_eventType, filename) => {
+        const normalizedFilename = filename ? filename.toString() : '';
+        if (normalizedFilename.endsWith('.json')) {
+          hmrState.persistedInvocationRecordsDirtyFiles?.add(normalizedFilename);
+          return;
+        }
+        markPersistedInvocationCacheForFullRefresh();
+      }
+    );
+    hmrState.persistedInvocationRecordsWatcher.on('error', error => {
+      console.warn('⚠️ [ProviderInvocationRegistry] Persisted invocation watcher failed:', error);
+      hmrState.persistedInvocationRecordsWatcher?.close();
+      hmrState.persistedInvocationRecordsWatcher = undefined;
+      markPersistedInvocationCacheForFullRefresh();
+    });
+  } catch (error) {
+    console.warn('⚠️ [ProviderInvocationRegistry] Failed to watch persisted invocations:', error);
+    markPersistedInvocationCacheForFullRefresh();
+  }
+};
+
+const readPersistedInvocationFile = (filename: string): PersistedInvocationEntry | null => {
+  const fullPath = path.join(ACTIVE_INVOCATIONS_DIR, filename);
+  try {
+    const contents = fs.readFileSync(fullPath, 'utf8');
+    const parsed = JSON.parse(contents) as PersistedInvocationEntry;
+    return parsed && typeof parsed.streamId === 'string' && parsed.streamId.trim().length > 0
+      ? parsed
+      : null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(
+        `⚠️ [ProviderInvocationRegistry] Failed to parse persisted invocation record ${filename}:`,
+        error
+      );
+    }
+    return null;
+  }
+};
+
+const refreshAllPersistedInvocationRecords = (now: number): void => {
+  const nextCache = new Map<string, PersistedInvocationEntry>();
+  const files = fs.readdirSync(ACTIVE_INVOCATIONS_DIR);
+  for (const filename of files) {
+    if (!filename.endsWith('.json')) continue;
+    const record = readPersistedInvocationFile(filename);
+    if (record) nextCache.set(filename, record);
+  }
+  hmrState.persistedInvocationRecordsCache = nextCache;
+  hmrState.persistedInvocationRecordsCacheReady = true;
+  hmrState.persistedInvocationRecordsFullRefreshNeeded = false;
+  hmrState.persistedInvocationRecordsDirtyFiles?.clear();
+  hmrState.persistedInvocationRecordsLastFullRefreshAt = now;
+  hmrState.persistedInvocationRecordsLastIncrementalRefreshAt = now;
+};
+
+const refreshChangedPersistedInvocationRecords = (now: number): void => {
+  const cache = hmrState.persistedInvocationRecordsCache;
+  const dirtyFiles = hmrState.persistedInvocationRecordsDirtyFiles;
+  if (!cache || !dirtyFiles || dirtyFiles.size === 0) return;
+  const filenames = Array.from(dirtyFiles);
+  dirtyFiles.clear();
+  for (const filename of filenames) {
+    const record = readPersistedInvocationFile(filename);
+    if (record) cache.set(filename, record);
+    else cache.delete(filename);
+  }
+  hmrState.persistedInvocationRecordsLastIncrementalRefreshAt = now;
+};
+
 const readPersistedInvocationRecords = (): PersistedInvocationEntry[] => {
   ensureActiveInvocationDir();
+  ensurePersistedInvocationWatcher();
+  const now = Date.now();
   try {
-    const files = fs.readdirSync(ACTIVE_INVOCATIONS_DIR);
-    const records: PersistedInvocationEntry[] = [];
-    for (const file of files) {
-      if (!file.endsWith('.json')) continue;
-      const fullPath = path.join(ACTIVE_INVOCATIONS_DIR, file);
-      try {
-        const contents = fs.readFileSync(fullPath, 'utf8');
-        const parsed = JSON.parse(contents) as PersistedInvocationEntry;
-        if (parsed && typeof parsed.streamId === 'string' && parsed.streamId.trim().length > 0) {
-          records.push(parsed);
-        }
-      } catch (error) {
-        console.warn(
-          `⚠️ [ProviderInvocationRegistry] Failed to parse persisted invocation record ${file}:`,
-          error
-        );
-      }
+    const fullRefreshDue =
+      !hmrState.persistedInvocationRecordsCacheReady ||
+      hmrState.persistedInvocationRecordsFullRefreshNeeded === true ||
+      now - (hmrState.persistedInvocationRecordsLastFullRefreshAt ?? 0) >=
+        PERSISTED_INVOCATION_FULL_REFRESH_INTERVAL_MS;
+    if (fullRefreshDue) {
+      refreshAllPersistedInvocationRecords(now);
+    } else if (
+      (hmrState.persistedInvocationRecordsDirtyFiles?.size ?? 0) > 0 &&
+      now - (hmrState.persistedInvocationRecordsLastIncrementalRefreshAt ?? 0) >=
+        PERSISTED_INVOCATION_INCREMENTAL_REFRESH_MIN_MS
+    ) {
+      refreshChangedPersistedInvocationRecords(now);
     }
-    return records;
+    return Array.from(hmrState.persistedInvocationRecordsCache?.values() ?? [], record => ({
+      ...record,
+    }));
   } catch (error) {
     console.warn(
       '⚠️ [ProviderInvocationRegistry] Failed to read persisted invocation directory:',
       error
     );
-    return [];
+    return Array.from(hmrState.persistedInvocationRecordsCache?.values() ?? [], record => ({
+      ...record,
+    }));
   }
 };
 
@@ -1535,8 +1649,9 @@ export const coldStopPersistedProviderInvocation = (
   options: { markSessionCancelled?: boolean } = {}
 ): boolean => {
   const current = activeProviderInvocations.get(streamId);
+  const invocationPath = getInvocationPath(streamId);
   const record =
-    readPersistedInvocationRecords().find(candidate => candidate.streamId === streamId) ??
+    readPersistedInvocationFile(path.basename(invocationPath)) ??
     (current
       ? ({
           streamId,
@@ -1557,7 +1672,9 @@ export const coldStopPersistedProviderInvocation = (
     current.status = 'stopped';
     current.pausedByUser = true;
   }
-  fs.writeFileSync(getInvocationPath(record.streamId), JSON.stringify(record, null, 2), 'utf8');
+  fs.writeFileSync(invocationPath, JSON.stringify(record, null, 2), 'utf8');
+  hmrState.persistedInvocationRecordsCache?.set(path.basename(invocationPath), record);
+  hmrState.persistedInvocationRecordsCacheReady = true;
   if (record.sessionId && options.markSessionCancelled !== false) {
     markSessionAsUserCancelled(record.sessionId);
   }

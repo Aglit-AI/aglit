@@ -237,6 +237,33 @@ describe('chat-orchestrator resident provider ownership', () => {
     ).toBe(false);
   });
 
+  it('serves repeated resident ownership checks from the persisted registry cache', () => {
+    jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+    const streamId = `${TEST_STREAM_PREFIX}cached-resident`;
+    orchestrator.registerProviderInvocation(streamId, {
+      agentId: 'root-agent',
+      sessionId: 'cached-resident-session',
+      startTime: Date.now(),
+      provider: 'codex',
+      pid: 424_243,
+    });
+
+    expect(orchestrator.getResidentProviderInvocations()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ streamId, pid: 424_243 })])
+    );
+    const mutableFs = jest.requireActual<typeof import('node:fs')>('node:fs');
+    const readdirSpy = jest.spyOn(mutableFs, 'readdirSync');
+    const readFileSpy = jest.spyOn(mutableFs, 'readFileSync');
+
+    for (let index = 0; index < 100; index += 1) {
+      orchestrator.getResidentProviderInvocations();
+    }
+
+    expect(readdirSpy).not.toHaveBeenCalled();
+    expect(readFileSpy).not.toHaveBeenCalled();
+    orchestrator.unregisterProviderInvocation(streamId);
+  });
+
   it('drops stale pid-less provider entries from generation drain accounting', () => {
     const streamId = `${TEST_STREAM_PREFIX}stale-pidless-drain`;
     orchestrator.registerProviderInvocation(
