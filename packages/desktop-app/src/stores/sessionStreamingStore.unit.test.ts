@@ -125,12 +125,88 @@ describe('sessionStreamingStore', () => {
         status: 'active',
         isStreaming: false,
         hasPendingApproval: false,
+        awaitingUserMessage: true,
       },
     });
 
     const current = useSessionStreamingStore.getState().activeSessions[sessionId];
     expect(current.isStreaming).toBe(true);
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+  });
+
+  it('keeps an accepted local dispatch active through a newer transitional snapshot', () => {
+    const sessionId = 'session-newer-transitional-snapshot';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      startedAt: now,
+      lastActivity: now,
+      isStreaming: true,
+      localDispatchAt: now,
+    });
+
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: {
+        startedAt: now - 10_000,
+        lastActivity: now + 1_000,
+        streamId: 'stream-transitional',
+        status: 'active',
+        isStreaming: false,
+        hasPendingApproval: false,
+      },
+    });
+
+    const current = useSessionStreamingStore.getState().activeSessions[sessionId];
+    expect(current.isStreaming).toBe(true);
+    expect(current.localDispatchAt).toBe(now);
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+  });
+
+  it('replaces a pending local dispatch when authoritative runtime activity arrives', () => {
+    const sessionId = 'session-authoritative-runtime-active';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      startedAt: now,
+      lastActivity: now,
+      isStreaming: true,
+      localDispatchAt: now,
+    });
+
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: {
+        startedAt: now,
+        lastActivity: now + 1_000,
+        streamId: 'stream-authoritative',
+        status: 'active',
+        isStreaming: true,
+        hasPendingApproval: false,
+      },
+    });
+
+    const current = useSessionStreamingStore.getState().activeSessions[sessionId];
+    expect(current.isStreaming).toBe(true);
+    expect(current.streamId).toBe('stream-authoritative');
+    expect(current.localDispatchAt).toBeUndefined();
+  });
+
+  it('clears a pending local dispatch on an explicit local completion update', () => {
+    const sessionId = 'session-local-dispatch-complete';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      lastActivity: now,
+      isStreaming: true,
+      localDispatchAt: now,
+    });
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      lastActivity: now + 1,
+      isStreaming: false,
+    });
+
+    const current = useSessionStreamingStore.getState().activeSessions[sessionId];
+    expect(current.isStreaming).toBe(false);
+    expect(current.localDispatchAt).toBeUndefined();
   });
 
   it('keeps a newer local send active when an older stopped snapshot arrives', () => {

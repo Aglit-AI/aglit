@@ -487,11 +487,13 @@ export const useChatInputStream = (
       });
 
       clearLocalStoppedSession(resolvedSessionId);
+      const localDispatchAt = Date.now();
       markSessionActive(resolvedSessionId, {
         agentId: normalizedInvocationAgentId,
         agentName: normalizedInvocationAgentName,
-        lastActivity: Date.now(),
+        lastActivity: localDispatchAt,
         isStreaming: true,
+        localDispatchAt,
         prewarm: false,
       });
 

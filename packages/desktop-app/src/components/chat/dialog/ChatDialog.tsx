@@ -6371,11 +6371,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (voiceServerLoopEnabled) {
           const activeSessionId = sessionIdForStreams ?? null;
           if (activeSessionId) {
+            const localDispatchAt = Date.now();
             markSessionActive(activeSessionId, {
               agentId,
               agentName: resolvedAgentName,
-              lastActivity: Date.now(),
+              lastActivity: localDispatchAt,
               isStreaming: true,
+              localDispatchAt,
             });
             updateLocalSessionContext(activeSessionId, {
               awaitingUserMessage: false,
@@ -6559,7 +6561,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     containerClassName || '',
     shouldRenderPublicStreamOnlyLayout && isCompactPublicViewport
       ? 'fixed inset-0 z-[80] h-[100dvh] max-h-none w-screen rounded-none bg-black'
-      : '',
+      : 'relative',
   ]
     .filter(Boolean)
     .join(' ')
@@ -7086,7 +7088,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const mainPanel = (
     <div
-      className={`${mainPanelClasses} ${workspaceThemeActive ? 'workspace-chat-theme-active' : ''} relative overflow-hidden`}
+      className={`${mainPanelClasses} ${workspaceThemeActive ? 'workspace-chat-theme-active' : ''}`}
       style={workspaceThemeActive ? workspaceThemeStyle : undefined}
     >
       {!shouldRenderPublicSplitLayout &&

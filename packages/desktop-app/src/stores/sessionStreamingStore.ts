@@ -45,6 +45,8 @@ interface ActiveSessionMetadata {
   recentPreviewFramePath?: string | null;
   previewFramePath?: string | null;
   screenshotPath?: string | null;
+  /** Timestamp for a locally accepted send awaiting authoritative runtime activity. */
+  localDispatchAt?: number;
 }
 
 export interface ActiveSessionEntry extends ActiveSessionMetadata {
@@ -134,6 +136,7 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
 };
 
 const LOCAL_ACTIVE_SSE_GRACE_MS = 5_000;
+const LOCAL_DISPATCH_SSE_GRACE_MS = 15_000;
 
 const isSessionStreamingDebugLoggingEnabled = (): boolean => {
   if (process.env.NODE_ENV === 'development') {
@@ -172,6 +175,7 @@ const summarizeSessionEntryForDebug = (entry: ActiveSessionEntry | undefined | n
     showInRecentConversations: entry.showInRecentConversations ?? null,
     recentPreviewFramePath: entry.recentPreviewFramePath ?? null,
     pausedAction: entry.pausedAction ? entry.pausedAction.type : null,
+    localDispatchAt: entry.localDispatchAt ?? null,
   };
 };
 
@@ -344,6 +348,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             metadata?.recentPreviewFramePath ?? existing?.recentPreviewFramePath ?? null,
           previewFramePath: metadata?.previewFramePath ?? existing?.previewFramePath ?? null,
           screenshotPath: metadata?.screenshotPath ?? existing?.screenshotPath ?? null,
+          localDispatchAt:
+            metadata?.isStreaming === false
+              ? undefined
+              : (metadata?.localDispatchAt ?? existing?.localDispatchAt),
         };
         const nextEnded = { ...state.endedSessions };
         if (nextStatus === 'active' && nextEnded[sessionId]) {
@@ -410,6 +418,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           recentPreviewFramePath: existing?.recentPreviewFramePath ?? null,
           previewFramePath: existing?.previewFramePath ?? null,
           screenshotPath: existing?.screenshotPath ?? null,
+          localDispatchAt: undefined,
         };
         debugSessionStreamingStore('mark-stopped-locally', {
           sessionId,
@@ -516,11 +525,24 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           const isSseStoppedOrEnded =
             sseEntry?.status === 'stopped' || sseEntry?.status === 'ended';
           const isSseActive = !!sseEntry && deriveSessionActivityState(sseEntry).isRunActive;
+          const hasAuthoritativeSseRunSignal = Boolean(
+            sseEntry &&
+              sseEntry.status !== 'stopped' &&
+              sseEntry.status !== 'ended' &&
+              (sseEntry.isStreaming === true ||
+                sseEntry.hasPendingApproval === true ||
+                sseEntry.pausedAction != null)
+          );
           const localLastActivity = localEntry.lastActivity ?? 0;
           const sseLastActivity = sseEntry?.lastActivity ?? 0;
           const isSseStaleInactive =
             !!sseEntry && !isSseActive && localLastActivity > sseLastActivity;
           const isRecentLocalDispatch = localEntry.isStreaming === true && isLocalRecent;
+          const isPendingLocalDispatch = Boolean(
+            localEntry.isStreaming === true &&
+              localEntry.localDispatchAt &&
+              Date.now() - localEntry.localDispatchAt < LOCAL_DISPATCH_SSE_GRACE_MS
+          );
           const isStaleTerminalSnapshot =
             isRecentLocalDispatch &&
             isSseStoppedOrEnded &&
@@ -540,7 +562,21 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               (localEntry.showInRecentConversations === true &&
                 sseEntry.showInRecentConversations !== true));
 
-          if (isStaleTerminalSnapshot || isStaleRecentlyEnded) {
+          if (isPendingLocalDispatch && !hasAuthoritativeSseRunSignal) {
+            // Persisting the user message can produce a newer backend snapshot before the
+            // provider/runtime has flipped its stream-active bit. That transitional snapshot is
+            // not evidence that the accepted send stopped. Keep the explicit local dispatch
+            // until an active runtime snapshot arrives, a local/error path clears it, or the
+            // bounded dispatch grace expires.
+            delete nextEnded[sessionId];
+            mergedActiveSessions[sessionId] = localEntry;
+            decisions.push({
+              sessionId,
+              decision: 'preserve-pending-local-dispatch',
+              local: summarizeSessionEntryForDebug(localEntry),
+              sse: summarizeSessionEntryForDebug(sseEntry),
+            });
+          } else if (isStaleTerminalSnapshot || isStaleRecentlyEnded) {
             // A send marks the session streaming before the backend round trip. An older
             // terminal snapshot can still be queued at that point, so keep the newer local
             // dispatch. Equal/newer backend terminal timestamps continue to win below.
