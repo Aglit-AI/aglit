@@ -77,7 +77,10 @@ test('Root agent requires causal fixes instead of containment-only band-aids', (
 });
 
 test('Root agent uses the canonical p1_chat parameter spelling', () => {
-  assert.match(systemPrompt, /canonical snake_case parameters exactly as advertised by its schema/i);
+  assert.match(
+    systemPrompt,
+    /canonical snake_case parameters exactly as advertised by its schema/i
+  );
   assert.match(systemPrompt, /including an explicit `session_id`/i);
   assert.doesNotMatch(systemPrompt, /supported `sessionId` alias/i);
 });
@@ -174,6 +177,15 @@ test('Root agent keeps computer workflows in the existing checkout', () => {
   assert.match(systemPrompt, /Never create or reuse a git worktree, clone, alternate checkout/i);
   assert.match(systemPrompt, /A request to make a branch or PR is not permission/i);
   assert.match(systemPrompt, /never repoint or share node_modules across checkouts/i);
+});
+
+test('Root agent prefixes task-backed conventional commits with the public ticket', () => {
+  assert.match(systemPrompt, /conventional commit subject/i);
+  assert.match(systemPrompt, /leading bracketed prefix/i);
+  assert.match(systemPrompt, /\[AGLE-123\] fix\(stream\): recover stalled input/i);
+  assert.match(systemPrompt, /canonical workspace Task record/i);
+  assert.match(systemPrompt, /never invent, guess, or substitute an internal task UUID/i);
+  assert.match(systemPrompt, /without a ticket prefix/i);
 });
 
 test('Root agent unlocks a managed physical iPhone before asking the user', () => {
