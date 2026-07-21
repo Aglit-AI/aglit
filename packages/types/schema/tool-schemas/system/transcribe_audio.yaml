@@ -1,0 +1,80 @@
+$defs:
+  P1SystemTranscribeAudioInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - audio_path
+    properties:
+      action:
+        type: string
+        const: transcribe_audio
+        description: Transcribe an audio file with the configured speech-to-text provider.
+      audio_path:
+        type: string
+        description: Path to the audio file to transcribe.
+      model:
+        type: string
+        description: Optional configured speech-to-text model id.
+      language:
+        type: string
+        description: Optional language code.
+      diarize:
+        type: boolean
+        default: true
+        description: Label the transcript as a speaker stream when enabled.
+      word_timestamps:
+        type: boolean
+        default: true
+        description: Include word boundaries when the provider returns them.
+      live_stream:
+        type: boolean
+        default: true
+        description: Publish transcription progress to the session live stream.
+      include_timestamps:
+        type: boolean
+        default: true
+        description: Include timestamps in the formatted transcript.
+      source_label:
+        type: string
+        description: Optional label for the audio source.
+      write_to_file:
+        type: boolean
+        default: true
+        description: Write the formatted transcript to a text file.
+      transcript_path:
+        type: string
+        description: Optional output path for the transcript text file.
+      open_file:
+        type: boolean
+        default: false
+        description: Open the transcript file after transcription completes.
+  P1SystemTranscribeAudioOutput:
+    type: object
+    additionalProperties: true
+    properties:
+      success:
+        type: boolean
+      text:
+        type: string
+      language:
+        type: string
+      duration:
+        type: number
+      segments:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+      speakers:
+        type: array
+        items:
+          type: string
+      speaker_count:
+        type: integer
+      streamId:
+        type: string
+      transcript_path:
+        type: string
+    required:
+      - success

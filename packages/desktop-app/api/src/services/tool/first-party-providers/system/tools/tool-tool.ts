@@ -50,8 +50,7 @@ import {
   sanitizeWorkspaceToolSessionId,
 } from './workspace-scope';
 
-type ToolAction =
-  P1ToolInput['action'];
+type ToolAction = P1ToolInput['action'];
 
 type FlattenGeneratedInput<T> = {
   [K in T extends unknown ? keyof T : never]?: T extends { [P in K]?: infer V } ? V : never;
@@ -235,9 +234,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     if (!scopedWorkspaceId) {
       return true;
     }
-    return (
-      getCustomToolWorkspaceId(customTool, getDefaultWorkspaceId(args)) === scopedWorkspaceId
-    );
+    return getCustomToolWorkspaceId(customTool, getDefaultWorkspaceId(args)) === scopedWorkspaceId;
   }
 
   private resolveWorkspaceSessionId(
@@ -952,12 +949,12 @@ export class ToolTool extends BaseAgentBuilderTool {
 
       const customTools = (await userToolsService.getCustomTools()).filter(
         (entry: CustomToolApiModel) =>
-        this.isCustomToolAccessibleForWorkspace(
-          entry && typeof entry === 'object'
-            ? (entry as unknown as Record<string, unknown>)
-            : undefined,
-          args
-        )
+          this.isCustomToolAccessibleForWorkspace(
+            entry && typeof entry === 'object'
+              ? (entry as unknown as Record<string, unknown>)
+              : undefined,
+            args
+          )
       );
 
       return this.createSuccessResult({
@@ -1828,7 +1825,6 @@ const termResult = await invokeTool('p1_terminal', {
 | \`p1_terminal\` | Run terminal commands |
 | \`p1_desktop\` | Mouse/keyboard input and window management |
 | \`p1_file\` | Read/write/update/search files |
-| \`p1_office\` | Office content + productivity apps + transcription |
 | \`p1_photos\` | Native Photos library browsing/search/export |
 
 ## Environment Variables
@@ -1875,7 +1871,10 @@ const termResult = await invokeTool('p1_terminal', {
     try {
       const tools = await this.userToolsService.getCustomTools('default-user');
       for (const tool of tools) {
-        if (args && !this.isCustomToolAccessibleForWorkspace(tool as Record<string, unknown>, args)) {
+        if (
+          args &&
+          !this.isCustomToolAccessibleForWorkspace(tool as Record<string, unknown>, args)
+        ) {
           continue;
         }
         if (tool?.id) ids.add(tool.id);

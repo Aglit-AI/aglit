@@ -441,80 +441,6 @@ const coerceActionPresentationOverride = (
   };
 };
 
-const getOfficeAppActionPresentation = (
-  args: Record<string, any>,
-  platform: NodeJS.Platform
-): ToolActionPresentationOverride | null => {
-  if (!isRecord(args) || args.tool !== 'app') {
-    return null;
-  }
-
-  const nestedArgs = isRecord(args.args) ? (args.args as Record<string, unknown>) : null;
-  const app = normalizeOptionalString(args.app) ?? normalizeOptionalString(nestedArgs?.app);
-  const action = normalizeOptionalString(args.action);
-  if (!app || !action) {
-    return null;
-  }
-
-  const inputSchema = getToolSchema('p1_office')?.inputSchema as
-    | Record<string, unknown>
-    | undefined;
-  if (!isRecord(inputSchema) || !Array.isArray(inputSchema.oneOf)) {
-    return null;
-  }
-
-  let actionSchema: Record<string, unknown> | null = null;
-  for (const variant of inputSchema.oneOf) {
-    if (!isRecord(variant)) {
-      continue;
-    }
-    const properties = isRecord(variant.properties) ? variant.properties : null;
-    const toolSchema = properties && isRecord(properties.tool) ? properties.tool : null;
-    if (toolSchema?.const === 'app') {
-      actionSchema =
-        properties && isRecord(properties.action)
-          ? (properties.action as Record<string, unknown>)
-          : null;
-      break;
-    }
-  }
-  if (!actionSchema) {
-    return null;
-  }
-
-  const presentationMapRaw = actionSchema[ACTION_PRESENTATION_EXTENSION];
-  if (!isRecord(presentationMapRaw)) {
-    return null;
-  }
-
-  const appEntry = getCaseInsensitiveRecordValue(presentationMapRaw, app);
-  if (!isRecord(appEntry)) {
-    return null;
-  }
-
-  const actionEntry = getCaseInsensitiveRecordValue(appEntry, action);
-  if (!actionEntry) {
-    return null;
-  }
-
-  const platformKey = platform.toLowerCase();
-  if (isRecord(actionEntry)) {
-    const platformEntry =
-      getCaseInsensitiveRecordValue(actionEntry, platformKey) ??
-      getCaseInsensitiveRecordValue(actionEntry, 'default') ??
-      getCaseInsensitiveRecordValue(actionEntry, 'all');
-    if (platformEntry) {
-      const scoped = coerceActionPresentationOverride(platformEntry);
-      if (scoped) {
-        return scoped;
-      }
-    }
-    return coerceActionPresentationOverride(actionEntry);
-  }
-
-  return null;
-};
-
 const getPhotosActionPresentation = (
   args: Record<string, any>,
   platform: NodeJS.Platform
@@ -664,9 +590,6 @@ const getSchemaActionPresentation = (
 ): ToolActionPresentationOverride | null => {
   if (toolName === 'p1_code') {
     return getCodeActionPresentation(args);
-  }
-  if (toolName === 'p1_office') {
-    return getOfficeAppActionPresentation(args, platform);
   }
   if (toolName === 'p1_photos') {
     return getPhotosActionPresentation(args, platform);
@@ -8871,17 +8794,6 @@ export class AgentManagementService {
     if (this.isNeverApprovalToolAction(normalizedToolId, operation)) {
       return false;
     }
-    const toolTarget = typeof args?.tool === 'string' ? args.tool.toLowerCase() : undefined;
-    const appTarget = typeof args?.app === 'string' ? args.app.toLowerCase() : undefined;
-    const isContactsSearch =
-      normalizedToolId === 'p1_office' &&
-      toolTarget === 'app' &&
-      appTarget === 'contacts' &&
-      operation === 'search';
-    if (isContactsSearch) {
-      return false;
-    }
-
     // Check agent-specific and tool-specific auto-execute configuration FIRST
     // This ensures x_aglit_ai_autoexecute in schemas takes precedence over global approval mode
     const { override, defaultOverride } = this.resolveToolContextOverrides(

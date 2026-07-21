@@ -5,7 +5,6 @@
 
 // Built-in tool prefixes (first-party tools)
 export const BUILTIN_PREFIXES = [
-  'p1_office',
   'p1_asset_',
   'p1_browser_',
   'p1_desktop_',

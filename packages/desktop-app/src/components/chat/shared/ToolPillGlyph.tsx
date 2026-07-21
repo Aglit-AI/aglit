@@ -1,7 +1,6 @@
 import React from 'react';
 
 import {
-  AppWindow,
   Bug,
   CalendarClock,
   Image,
@@ -77,9 +76,6 @@ export const resolveCoreToolPillGlyph = (
   }
   if (normalized.startsWith('p1_chat') || normalized === 'p1_wait') {
     return <MessageCircle className={className} aria-hidden="true" />;
-  }
-  if (normalized.startsWith('p1_office') || normalized.startsWith('p1_app_')) {
-    return <AppWindow className={className} aria-hidden="true" />;
   }
   if (normalized.startsWith('p1_system_') || normalized === 'p1_system') {
     return <Settings className={className} aria-hidden="true" />;

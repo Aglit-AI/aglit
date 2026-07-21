@@ -22,12 +22,8 @@ const { spawn, spawnSync } = require('child_process');
 const MAX_REDIRECTS = 5;
 const EXTRACT_VISION_VENV_ON_STARTUP = process.env.AGLIT_EXTRACT_VISION_VENV_ON_STARTUP === '1';
 const DEFAULT_RUNTIME_ASSET_TAG = 'models';
-const DISABLED_STARTUP_VENV_NAMES = new Set(['whisper', 'home-assistant']);
-const DISABLED_STARTUP_VENV_ARCHIVES = new Set([
-  'whisper.tar.gz',
-  'stt.tar.gz',
-  'home-assistant.tar.gz',
-]);
+const DISABLED_STARTUP_VENV_NAMES = new Set(['home-assistant']);
+const DISABLED_STARTUP_VENV_ARCHIVES = new Set(['stt.tar.gz', 'home-assistant.tar.gz']);
 let cachedAppPackageMetadata = null;
 
 /**
@@ -894,91 +890,6 @@ function isUsingBundledPython(pythonPath, destDir) {
   }
 }
 
-function getRequiredModuleForVenv(venvName) {
-  if (venvName === 'whisper') {
-    return process.platform === 'darwin' ? 'mlx_whisper' : 'whisper';
-  }
-  return null;
-}
-
-function verifyVenvDependencies(venvName, venvPath) {
-  const requiredModule = getRequiredModuleForVenv(venvName);
-  if (!requiredModule) {
-    return true;
-  }
-
-  // Prefer a filesystem check first to avoid unnecessary process launches.
-  // On Windows we still require a runtime probe because stale pyvenv.cfg can pass
-  // file checks while failing at runtime once PYTHONHOME is set to bundled python.
-  let moduleFoundOnDisk = false;
-  try {
-    const sitePackagesCandidates = [];
-    if (process.platform === 'win32') {
-      sitePackagesCandidates.push(path.join(venvPath, 'Lib', 'site-packages'));
-    } else {
-      const libDir = path.join(venvPath, 'lib');
-      if (fs.existsSync(libDir)) {
-        const pythonDirs = fs
-          .readdirSync(libDir, { withFileTypes: true })
-          .filter(ent => ent.isDirectory() && ent.name.startsWith('python'))
-          .map(ent => path.join(libDir, ent.name, 'site-packages'));
-        sitePackagesCandidates.push(...pythonDirs);
-      }
-    }
-
-    for (const sitePackages of sitePackagesCandidates) {
-      const initPath = path.join(sitePackages, requiredModule, '__init__.py');
-      if (fs.existsSync(initPath)) {
-        moduleFoundOnDisk = true;
-        break;
-      }
-    }
-  } catch {
-    // Fall through to Python-based check.
-  }
-
-  const needsRuntimeProbe =
-    process.platform === 'win32' || process.env.AGLIT_FORCE_VENV_RUNTIME_PROBE === '1';
-  if (moduleFoundOnDisk && !needsRuntimeProbe) {
-    return true;
-  }
-
-  const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
-  const pythonBinary = process.platform === 'win32' ? 'python.exe' : 'python3';
-  const pythonPath = path.join(venvPath, binDir, pythonBinary);
-  if (!fs.existsSync(pythonPath)) {
-    return false;
-  }
-
-  const runtimeProbeCommand =
-    process.platform === 'win32' && venvName === 'whisper'
-      ? [
-          'import importlib.util, sys',
-          'import encodings',
-          'import colorama, tqdm',
-          "spec = importlib.util.find_spec('whisper')",
-          "sys.exit(0 if (spec and hasattr(colorama, 'init')) else 1)",
-        ].join('; ')
-      : `import importlib.util, sys; import encodings; sys.exit(0 if importlib.util.find_spec('${requiredModule}') else 1)`;
-
-  const result = spawnSync(pythonPath, ['-c', runtimeProbeCommand], {
-    encoding: 'utf8',
-    timeout: requiredModule === 'mlx_whisper' ? 60000 : 15000,
-    windowsHide: true,
-    env: getBundledPythonEnv(),
-  });
-
-  if (result.status === 0) {
-    return true;
-  }
-
-  const stderr = (result.stderr || '').trim();
-  log(
-    `❌ ${venvName} extracted but runtime probe failed (${requiredModule})${stderr ? `: ${stderr}` : ''}`
-  );
-  return false;
-}
-
 /**
  * Extract a venv archive asynchronously to avoid blocking the event loop.
  * This allows other startup tasks to run in parallel.
@@ -1005,7 +916,7 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
         timeout: 5000,
         env: getBundledPythonEnv(),
       });
-      if (usesBundledPython && result.status === 0 && verifyVenvDependencies(venvName, venvPath)) {
+      if (usesBundledPython && result.status === 0) {
         return { extracted: false, skipped: true };
       }
       if (!usesBundledPython) {
@@ -1032,7 +943,7 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
           // Python can fail to import `encodings` and crash at startup.
           env: getBundledPythonEnv(),
         });
-        if (result.status === 0 && verifyVenvDependencies(venvName, venvPath)) {
+        if (result.status === 0) {
           log(`✅ ${venvName} symlinks fixed successfully`);
           return { extracted: false, skipped: true, fixed: true };
         }
@@ -1048,12 +959,7 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
         env: getBundledPythonEnv(),
       });
       if (result.status === 0) {
-        if (verifyVenvDependencies(venvName, venvPath)) {
-          // Already extracted and using bundled Python with required modules
-          return { extracted: false, skipped: true };
-        }
-        log(`⚠️  ${venvName} missing required runtime modules, re-extracting...`);
-        fs.rmSync(venvPath, { recursive: true, force: true });
+        return { extracted: false, skipped: true };
       } else {
         // Invalid venv, remove and re-extract
         log(`⚠️  ${venvName} invalid, re-extracting...`);
@@ -1107,11 +1013,6 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
 
       if (!fs.existsSync(pythonPath)) {
         log(`❌ ${venvName} extracted but Python not found at ${pythonPath}`);
-        resolve({ extracted: false, skipped: false, failed: true });
-        return;
-      }
-
-      if (!verifyVenvDependencies(venvName, venvPath)) {
         resolve({ extracted: false, skipped: false, failed: true });
         return;
       }

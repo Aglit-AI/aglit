@@ -186,59 +186,6 @@ function maybeMigrateLegacyEnv(name) {
 
 const ENVIRONMENTS = [
   {
-    name: 'whisper',
-    platforms: ['darwin', 'win32', 'linux'],
-    packagesByPlatform: {
-      darwin: ['mlx-whisper'],
-      win32: [
-        'faster-whisper',
-        'ctranslate2<4.7',
-        'openai-whisper',
-        'torch',
-        'numpy',
-        'scipy',
-        'tqdm',
-        'colorama>=0.4.6',
-      ],
-      linux: [
-        '--index-url',
-        'https://download.pytorch.org/whl/cpu',
-        '--extra-index-url',
-        'https://pypi.org/simple',
-        'faster-whisper',
-        'openai-whisper',
-        'torch==2.12.0+cpu',
-        'numpy',
-        'scipy',
-        'tqdm',
-      ],
-    },
-    testImportByPlatform: {
-      darwin: 'import mlx_whisper',
-      win32: 'import colorama, tqdm, whisper, faster_whisper; assert hasattr(colorama, "init")',
-      linux: 'import whisper; import faster_whisper',
-    },
-    description: 'Speech-to-text with Whisper (MLX on macOS, OpenAI Whisper elsewhere)',
-    // Install compatible coverage version for numba (coverage 8+ removed types.Tracer)
-    postPipInstall: ['coverage<8'],
-  },
-  {
-    name: 'whisper-diarize-local',
-    packages: ['faster-whisper', 'resemblyzer', 'librosa', 'scikit-learn'],
-    testImport:
-      'from faster_whisper import WhisperModel; from resemblyzer import VoiceEncoder; import librosa',
-    description: 'Speech-to-text with LOCAL speaker diarization (no API needed)',
-    // Remove coverage to fix numba compatibility (coverage 8+ removed types.Tracer)
-    removePackages: ['coverage'],
-  },
-  {
-    name: 'eventkit',
-    platforms: ['darwin'],
-    packages: ['pyobjc-framework-EventKit', 'pyobjc-framework-Contacts'],
-    testImport: 'from EventKit import EKEventStore',
-    description: 'Apple Calendar/Contacts integration',
-  },
-  {
     name: 'home-assistant',
     packages: ['homeassistant'],
     testImport: 'import homeassistant',

@@ -11,27 +11,11 @@ import { BaseTool } from '../../base-tool';
 import { WindowsPhotosTool } from './tools/photos';
 
 type WindowsToolCtor = new () => BaseTool;
-type LazyToolSpec = {
-  modulePath: string;
-  exportName: string;
-};
-
 @singleton()
 export class WindowsProvider {
   name = 'windows';
   requiresAuth = false;
   private tools: Map<string, BaseTool> = new Map();
-  private readonly lazyToolSpecs: Record<string, LazyToolSpec> = {
-    office_app_mail: { modulePath: './tools/mail', exportName: 'WindowsMailTool' },
-    office_app_calendar: { modulePath: './tools/calendar', exportName: 'WindowsCalendarTool' },
-    office_app_contacts: { modulePath: './tools/contacts', exportName: 'WindowsContactsTool' },
-    office_app_notes: { modulePath: './tools/notes', exportName: 'WindowsNotesTool' },
-    office_app_reminders: {
-      modulePath: './tools/reminders',
-      exportName: 'WindowsRemindersTool',
-    },
-  };
-
   constructor() {
     // Keep Photos available even if optional tools fail to load in this environment.
     this.registerTools([WindowsPhotosTool], true);
@@ -60,25 +44,6 @@ export class WindowsProvider {
     }
   }
 
-  private tryLazyLoadTool(toolName: string): void {
-    const spec = this.lazyToolSpecs[toolName];
-    if (!spec || this.tools.has(toolName)) {
-      return;
-    }
-
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const moduleExports = require(spec.modulePath) as Record<string, unknown>;
-      const ToolClass = moduleExports[spec.exportName] as WindowsToolCtor | undefined;
-      if (!ToolClass) {
-        throw new Error(`Missing export ${spec.exportName}`);
-      }
-      this.registerTools([ToolClass], false);
-    } catch (error) {
-      console.warn(`[WindowsProvider] Optional tool "${toolName}" unavailable:`, error);
-    }
-  }
-
   async callTool(
     toolName: string,
     args: Record<string, any>,
@@ -94,10 +59,6 @@ export class WindowsProvider {
         ],
         isError: true,
       };
-    }
-
-    if (!this.tools.has(toolName)) {
-      this.tryLazyLoadTool(toolName);
     }
 
     const tool = this.tools.get(toolName);

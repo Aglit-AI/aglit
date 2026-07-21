@@ -10,7 +10,7 @@
 #
 # Examples:
 #   ./scripts/setup-python-venvs.sh           # Setup all venvs
-#   ./scripts/setup-python-venvs.sh eventkit  # Setup only eventkit venv
+#   ./scripts/setup-python-venvs.sh home-assistant
 #
 
 set -e
@@ -114,17 +114,6 @@ setup_home_assistant() {
   echo "  home-assistant: Done"
 }
 
-setup_eventkit() {
-  local venv_path="$VENVS_DIR/eventkit"
-  create_venv "eventkit"
-
-  echo "  eventkit: Installing packages..."
-  "$venv_path/bin/pip" install --quiet \
-    pyobjc-framework-EventKit \
-    pyobjc-framework-Contacts
-  echo "  eventkit: Done"
-}
-
 # Main
 echo "Setting up Python venvs with Python $REQUIRED_PYTHON_VERSION"
 echo "Venvs directory: $VENVS_DIR"
@@ -136,13 +125,11 @@ if [[ -n "$1" ]]; then
   # Setup specific venv
   case "$1" in
     home-assistant) setup_home_assistant ;;
-    eventkit) setup_eventkit ;;
     *) echo "Unknown venv: $1"; exit 1 ;;
   esac
 else
   # Setup all venvs
   setup_home_assistant
-  setup_eventkit
 fi
 
 echo ""

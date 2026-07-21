@@ -2876,14 +2876,10 @@ function collectRuntimeAssetMappings() {
         const archiveName = typeof bundle?.archive === 'string' ? bundle.archive : '';
         const assetName = typeof bundle?.asset === 'string' ? bundle.asset : archiveName;
         if (
-          [
-            'stt.tar.gz',
-            'tts.tar.gz',
-            'home-assistant.tar.gz',
-            'vision.tar.gz',
-            'whisper.tar.gz',
-          ].includes(assetName) ||
-          ['whisper.tar.gz', 'home-assistant.tar.gz', 'vision.tar.gz'].includes(archiveName)
+          ['stt.tar.gz', 'tts.tar.gz', 'home-assistant.tar.gz', 'vision.tar.gz'].includes(
+            assetName
+          ) ||
+          ['home-assistant.tar.gz', 'vision.tar.gz'].includes(archiveName)
         ) {
           continue;
         }
@@ -6951,7 +6947,7 @@ async function packageInstallers({ noSign = false, version = '' } = {}) {
 
   if (platform === 'darwin' && !noSign) {
     // Ship runtime Python through the runtime asset channels instead of embedding the venv
-    // archives inside the notarized .app bundle. Apple scans nested archives like whisper.tar.gz,
+    // archives inside the notarized .app bundle. Apple scans nested archives,
     // which makes notarization fail on bundled native Python extensions.
     env.AGLIT_BUNDLE_RUNTIME_PYTHON = '0';
   }

@@ -267,22 +267,3 @@ export function fixVenvConfig(venvName: string): void {
     `[python-env] Fixed pyvenv.cfg for ${venvName} (platform: ${currentPlatform}, python: ${pythonVersion})`
   );
 }
-
-/**
- * All known Python venvs that may need cross-platform fixing.
- */
-const KNOWN_VENVS = ['eventkit'];
-
-/**
- * Fix pyvenv.cfg for all known venvs.
- * Call this at startup to ensure venvs work on the current platform.
- */
-export function fixAllVenvConfigs(): void {
-  for (const venvName of KNOWN_VENVS) {
-    try {
-      fixVenvConfig(venvName);
-    } catch (error) {
-      console.warn(`[python-env] Failed to fix venv config for ${venvName}:`, error);
-    }
-  }
-}

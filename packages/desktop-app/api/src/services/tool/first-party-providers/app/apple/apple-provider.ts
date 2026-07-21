@@ -15,15 +15,7 @@ import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-s
 import { formatAppStreamLabel } from '../../desktop/base-desktop-tool';
 import { DesktopAppSecurityService } from '../../../../core/desktop/desktop-app-security-service';
 import { GlobalToolLock } from '../../desktop/utils/app-focus-lock';
-// Legacy call/message tools removed; call transcription is handled by CallTool.
 import { PhotosTool } from './tools/photos';
-import { CallTool } from './tools/phone';
-import { ContactsTool } from './tools/contacts/contacts';
-import { NotesTool } from './tools/notes/notes';
-import { RemindersTool } from './tools/reminders/reminders';
-import { CalendarTool } from './tools/calendar/calendar';
-import { MailTool } from './tools/mail/mail';
-import { FindMyFriendsTool } from './tools/find-my-friends/find-my-friends';
 
 import { REQUIRED_PERMISSIONS } from './constants';
 
@@ -55,16 +47,7 @@ export class AppleProvider {
     this.desktopService = desktopService;
 
     // Register macOS app tools for internal dispatch (not exposed in schema).
-    this.registerTools([
-      CallTool,
-      PhotosTool,
-      ContactsTool,
-      NotesTool,
-      RemindersTool,
-      CalendarTool,
-      MailTool,
-      FindMyFriendsTool,
-    ]);
+    this.registerTools([PhotosTool]);
 
     logger.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);
   }

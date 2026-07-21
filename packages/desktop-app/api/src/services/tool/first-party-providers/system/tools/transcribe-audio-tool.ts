@@ -55,11 +55,11 @@ interface TranscriptLine {
  */
 export class TranscribeAudioTool extends BaseTool {
   get id(): string {
-    return 'office_transcribe';
+    return 'system_transcribe_audio';
   }
 
   get name(): string {
-    return 'office_transcribe';
+    return 'system_transcribe_audio';
   }
 
   get displayName(): string {
@@ -94,11 +94,11 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       const actionRaw = args.action as string | undefined;
-      const action = actionRaw === 'file' ? undefined : actionRaw;
+      const action = actionRaw === 'transcribe_audio' ? undefined : actionRaw;
 
       if (action) {
         return this.createErrorResult(
-          `Unknown action: ${action}. Use action='file' or omit action for file transcription.`,
+          `Unknown action: ${action}. Use p1_system with action='transcribe_audio'.`,
           { windowId: 'system' }
         );
       }

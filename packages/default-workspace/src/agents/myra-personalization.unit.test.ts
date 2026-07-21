@@ -20,7 +20,7 @@ test('Myra focuses on image/music tooling and social publish tooling, while excl
   assert.ok(toolIds.includes('custom_web_reddit'));
   assert.ok(toolIds.includes('custom_web_youtube'));
   assert.ok(toolIds.includes('custom_spotify'));
-  assert.ok(toolIds.includes('p1_office'));
+  assert.ok(toolIds.includes('p1_system'));
 
   assert.ok(!toolIds.includes('custom_web_foxnews'));
   assert.ok(!toolIds.includes('custom_web_cnn'));
@@ -74,7 +74,7 @@ test('Myra prompt requires explicit image and audio quality verification before 
   );
   assert.match(
     prompt,
-    /Before saving or publishing any generated song\/audio, run p1_office with tool="transcribe" and action="file"/
+    /Before saving or publishing any generated song\/audio, run p1_system with action="transcribe_audio"/
   );
   assert.match(prompt, /If not, regenerate/);
 });
@@ -103,11 +103,11 @@ test('Myra prompt enforces explicit ChatGPT/Gemini and Suno action usage', () =>
   assert.match(prompt, /Do not use action="generate"/);
 });
 
-test('Myra restricts p1_office usage to transcription file action for QA', () => {
-  const officeContext = MYRA_PERSONALIZATION_AGENT.toolIdToAgentSpecificToolContext?.p1_office;
-  const actions = officeContext?.allowedActions ?? [];
-  assert.ok(officeContext);
-  assert.ok(actions.includes('file'));
+test('Myra allows the canonical p1_system transcription action for QA', () => {
+  const systemContext = MYRA_PERSONALIZATION_AGENT.toolIdToAgentSpecificToolContext?.p1_system;
+  const actions = systemContext?.allowedActions ?? [];
+  assert.ok(systemContext);
+  assert.ok(actions.includes('transcribe_audio'));
   assert.ok(!actions.includes('create'));
 });
 

@@ -12,8 +12,6 @@ import 'reflect-metadata';
 import { container } from 'tsyringe';
 
 // Fix Python venv configs for cross-platform compatibility (macOS venvs on Windows, etc.)
-import { fixAllVenvConfigs } from './utils/python-env';
-fixAllVenvConfigs();
 
 // Service imports - using correct paths from index.ts
 import { ApiKeyService } from './services/auth/api-key-service';

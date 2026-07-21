@@ -84,7 +84,6 @@ module.exports = {
     '^mime$': '<rootDir>/packages/desktop-app/src/testing/mocks/mime.ts',
     '^react-i18next$': '<rootDir>/packages/desktop-app/src/testing/mocks/react-i18next.ts',
     '^react-markdown$': '<rootDir>/packages/desktop-app/src/testing/mocks/react-markdown.tsx',
-    '^exceljs$': '<rootDir>/packages/desktop-app/src/testing/mocks/exceljs.ts',
     '^@modelcontextprotocol/sdk/(.*)$':
       '<rootDir>/packages/desktop-app/src/testing/mocks/mcp-sdk.ts',
     '^@/config/api$': '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',

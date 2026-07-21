@@ -165,8 +165,8 @@ import { AvatarTool } from './tools/avatar-tool';
 import { DeviceTool } from './tools/device-tool';
 import { AnywhereAccessTool } from './tools/anywhere-access-tool';
 import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
-import { OfficeTool } from './tools/office-tool';
 import { PhotosTool } from './tools/photos-tool';
+import { TranscribeAudioTool } from './tools/transcribe-audio-tool';
 import { PasswordsTool } from './tools/passwords-tool';
 import { ProfileTool } from './tools/profile-tool';
 import { TaskTool } from './tools/task-tool';
@@ -381,7 +381,7 @@ export class SystemToolsProvider {
   private viewLiveStreamsTool: ViewLiveStreamsTool;
   private emitLiveStreamTool: EmitLiveStreamTool;
   private cameraTool: CameraTool;
-  private officeTool: OfficeTool;
+  private transcribeAudioTool: TranscribeAudioTool;
   private photosTool: PhotosTool;
   private passwordsTool: PasswordsTool;
   private profileTool: ProfileTool;
@@ -467,7 +467,7 @@ export class SystemToolsProvider {
     this.emitLiveStreamTool = new EmitLiveStreamTool(this.liveStreamService);
     this.updateSystemTool = new UpdateSystemTool();
     this.cameraTool = new CameraTool(this.cameraCaptureService, this.remoteCameraService);
-    this.officeTool = new OfficeTool();
+    this.transcribeAudioTool = new TranscribeAudioTool();
     this.photosTool = new PhotosTool();
     this.passwordsTool = new PasswordsTool();
     this.profileTool = new ProfileTool();
@@ -558,7 +558,6 @@ export class SystemToolsProvider {
     const systemRuntimeTools = [
       this.cameraTool,
       this.avatarTool,
-      this.officeTool,
       this.photosTool,
       this.passwordsTool,
       this.deviceTool,
@@ -629,8 +628,6 @@ export class SystemToolsProvider {
 
       case 'p1_avatar':
         return this.avatarTool.execute(args, context);
-      case 'p1_office':
-        return this.officeTool.execute(args, context);
       case 'p1_photos':
         return this.photosTool.execute(args, context);
       case 'p1_device':
@@ -715,6 +712,8 @@ export class SystemToolsProvider {
             return this.handleStartAudioRecording(args, context);
           case 'end_audio_recording':
             return this.handleEndAudioRecording(args, context);
+          case 'transcribe_audio':
+            return this.transcribeAudioTool.execute(args, context);
           case 'request_clarification':
             return this.handleRequestClarification(args, context);
           case 'execute_app_js':

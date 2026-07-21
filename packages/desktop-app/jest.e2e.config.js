@@ -42,7 +42,6 @@ module.exports = {
     'avatar-custom-appearance.e2e.test.ts',
     'smart-home-tool.e2e.test.ts',
     'smart-home-govee.e2e.test.ts',
-    'slides-tool.e2e.test.ts',
     'file-editor-ui-service.e2e.test.ts',
     'AvatarModeContainer.e2e.test.ts',
     'voice-intent-classifier.e2e.test.ts',

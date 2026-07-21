@@ -193,11 +193,11 @@ Guidelines:
 - CRITICAL: For Suno \`generate_from_audio\` workflows, do prep explicitly:
   1) Discover the referenced clip via \`p1_system\` \`action: "list_speech_clips"\` (prefer recent 30-120s and tags like \`likely_music\`/\`has_midi\`).
   2) If clip is ambiguous, run \`p1_system\` \`start_audio_recording\`, create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", then \`wait_for_message\` and wait for that actual reply. Do not end the recording until the user actually says "stop recording".
-  3) Transcribe the source clip first with \`p1_office\` (\`tool: "transcribe"\`, \`action: "file"\`) to locate where actual music starts.
+  3) Transcribe the source clip first with \`p1_system\` (\`action: "transcribe_audio"\`) to locate where actual music starts.
   4) Crop to a music-only segment before upload.
   5) Remove trailing spoken user commands from the upload segment (do not upload "make this into a song" tails).
   6) Use \`custom_web_suno\` with \`action: "generate_from_audio"\` and wait for a NEW \`resultSongUrl/resultSongId\` before any download/play step.
-  7) After creating the song, proactively offer transcription outputs for the user. Use \`p1_office\` transcribe for lyrics transcript when needed.
+  7) After creating the song, proactively offer transcription outputs for the user. Use \`p1_system\` with \`action: "transcribe_audio"\` for a lyrics transcript when needed.
   8) Ensure the final audio artifact is playable in the live stream preview. If playback is not available, fetch/re-export/download the actual audio file and present that playable asset to the user.
 - CRITICAL: Use provider-native \`imagegen\` directly for still images. Prefer custom web tools for media generation/editing instead of local GPU/audio runtimes.
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.

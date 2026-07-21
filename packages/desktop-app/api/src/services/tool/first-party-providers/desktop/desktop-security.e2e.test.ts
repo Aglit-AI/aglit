@@ -10,7 +10,7 @@ describe('Desktop allow-list security', () => {
   // Use a dedicated session per run so session files exist for policy checks
   const sessionId = randomId('desktop-security');
   const restrictedProfileId = DEFAULT_DESKTOP_APP_PROFILE_IDS.BROWSER_ONLY;
-  const requiredTools = ['p1_desktop', 'p1_office'];
+  const requiredTools = ['p1_desktop'];
   let harness: TestHarness;
   let serverAvailable = false;
   let agentReady = false;
@@ -85,28 +85,5 @@ describe('Desktop allow-list security', () => {
     }
     expect(desktopMessage).toMatch(/App access blocked/i);
     expect(desktopMessage).toMatch(/com\.apple\.Notes/);
-
-    const unauthorizedAppleTool = await harness.executeTool(
-      'p1_office',
-      { tool: 'app', app: 'notes', action: 'list' },
-      agentId,
-      { sessionId }
-    );
-    const appleMessage = unauthorizedAppleTool.error || unauthorizedAppleTool.response || '';
-    if (!appleMessage) {
-      console.log('⚠️ No response from office tool - skipping');
-      return;
-    }
-    const appleMessageLower = appleMessage.toLowerCase();
-    if (appleMessageLower.includes('agent not found')) {
-      console.log('⚠️ Test agent missing - skipping');
-      return;
-    }
-    if (appleMessageLower.includes('tool not found')) {
-      console.log('⚠️ Office tool unavailable - skipping');
-      return;
-    }
-    expect(appleMessage).toMatch(/App access blocked/i);
-    expect(appleMessage).toMatch(/com\.apple\.Notes/);
   });
 });

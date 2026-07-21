@@ -4,7 +4,7 @@ This directory contains scripts for automatically setting up Python virtual envi
 
 ## Overview
 
-Aglit AI tools that require Python dependencies (like Apple Calendar integration and text-to-speech) automatically manage their own isolated Python virtual environments. This ensures:
+Aglit AI tools that require Python dependencies automatically manage their own isolated Python virtual environments. This ensures:
 
 - **Zero manual setup** - Dependencies are installed automatically on first use
 - **Isolation** - Each tool set has its own venv to prevent conflicts
@@ -13,20 +13,7 @@ Aglit AI tools that require Python dependencies (like Apple Calendar integration
 
 ## Environments
 
-### 1. EventKit (`~/.aglit-ai/python-venvs/<platform>/eventkit/`)
-
-**Purpose:** Apple Calendar and Contacts integration
-
-**Dependencies:**
-- `pyobjc-framework-EventKit` - Access to macOS EventKit framework
-- `pyobjc-framework-Contacts` - Access to macOS Contacts framework
-
-**Used by:**
-- `p1_office` (tool: `app`, app: `calendar`, action: `list`) - List calendar events
-
-**Setup:** Automatically created on first calendar tool use
-
-### 2. Piper TTS (`~/.aglit-ai/python-venvs/<platform>/piper-tts/`)
+### Piper TTS (`~/.aglit-ai/python-venvs/<platform>/piper-tts/`)
 
 **Purpose:** High-quality neural text-to-speech
 
@@ -117,7 +104,7 @@ const VENV_PYTHON = path.join(
 );
 
 async function ensureEnvironment(): Promise<void> {
-  // Setup logic (similar to eventkit-bridge.ts or piper-bridge.ts)
+  // Setup logic for the owning tool bridge.
 }
 
 export async function myToolFunction(args: any): Promise<Result> {

@@ -181,28 +181,6 @@ await executeTool({
 });
 ```
 
-### Office App Automations (macOS)
-
-```ts
-await executeTool({
-  agentId: 'root-agent',
-  request: {
-    jsonrpc: '2.0',
-    id: 'app-01',
-    params: {
-      name: 'p1_office',
-      arguments: {
-        tool: 'app',
-        app: 'calendar',
-        action: 'list',
-        x_aglit_ai_tool_reason: 'SDK example: list calendar events',
-      },
-    },
-    context: { sessionId: 'sdk-app', agentId: 'root-agent' },
-  },
-});
-```
-
 ### Create Chat Sessions
 
 ```ts

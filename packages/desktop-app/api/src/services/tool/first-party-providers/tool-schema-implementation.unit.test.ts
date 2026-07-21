@@ -41,7 +41,6 @@ const EXPECTED_TOOL_IDS = [
   'p1_livestream', // live stream listing, labeling, creation, and expansion
   'p1_mcp', // MCP server management
   'p1_memory', // memory operations
-  'p1_office', // slides/spreadsheets/plot
   'p1_passwords', // managed login credentials for expected sign-in pages
   'p1_photos', // native Photos library actions
   'p1_profile', // profile management (browser/terminal/desktop)
@@ -174,7 +173,7 @@ describe('First-party tool schema coverage', () => {
       'p1_system_stop_session',
       'p1_system_tool_approval',
 
-      // Legacy office tools - replaced by p1_office
+      // Removed legacy office tools
       'p1_slides',
       'p1_spreadsheets',
       'p1_plot',

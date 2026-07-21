@@ -2265,9 +2265,9 @@ export class LiveStreamControllerService implements LiveStreamController {
     if (normalizedAppId === 'com.apple.photos' || normalizedAppId === 'microsoft.windows.photos') {
       return 'p1_photos';
     }
-    // Any bundle ID (including browsers like com.google.Chrome) is an app
+    // Any bundle ID (including browsers like com.google.Chrome) is controlled through desktop.
     if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
-      return 'p1_office';
+      return 'p1_desktop';
     }
     return 'p1_desktop';
   }

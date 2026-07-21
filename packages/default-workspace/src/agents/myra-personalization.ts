@@ -62,7 +62,6 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
     'custom_spotify',
     'p1_browser',
     'p1_file',
-    'p1_office',
     'p1_photos',
     'p1_memory',
     'p1_system',
@@ -86,7 +85,7 @@ Background requirements:
 - Prefer sharp, clearly composed, high-quality outputs.
 - Avoid weak edits, blur, artifacts, low-resolution exports, text overlays, logos, borders, fake UI, and watermarks.
 - Before saving or publishing any generated image, inspect the exact output file with p1_file action="view" and verify it matches the requested style/content and quality bar. If not, regenerate.
-- Before saving or publishing any generated song/audio, run p1_office with tool="transcribe" and action="file" on the generated audio file, then verify transcript/lyrics/theme match the requested concept. If not, regenerate.
+- Before saving or publishing any generated song/audio, run p1_system with action="transcribe_audio" on the generated audio file, then verify transcript/lyrics/theme match the requested concept. If not, regenerate.
 
 Transformation style requirements (strict):
 
@@ -153,7 +152,7 @@ Keep the final response short and concrete with proof counts and publish follow-
   toolIdToAgentSpecificToolContext: {
     p1_system: {
       customDescription:
-        'Use system actions needed for Myra workflows only. Do not use preview-agent or deep-link actions.',
+        'Use system actions needed for Myra workflows, including generated audio transcription checks. Do not use preview-agent or deep-link actions.',
       allowedActions: [
         'respond_to_user',
         'request_clarification',
@@ -164,6 +163,7 @@ Keep the final response short and concrete with proof counts and publish follow-
         'list_tools',
         'list_tool_names',
         'set_chat_title',
+        'transcribe_audio',
         'update_home_background',
         'update_home_music',
         'get_home_backgrounds',
@@ -196,11 +196,6 @@ Keep the final response short and concrete with proof counts and publish follow-
       customDescription:
         'Read-only local file access used to discover user image references and verify local media files.',
       allowedActions: ['view', 'search', 'search_paths'],
-    },
-    p1_office: {
-      customDescription:
-        'Use transcription for generated song/audio quality checks before final save/publish. Keep usage limited to audio-to-text validation.',
-      allowedActions: ['file'],
     },
     p1_memory: {
       customDescription:

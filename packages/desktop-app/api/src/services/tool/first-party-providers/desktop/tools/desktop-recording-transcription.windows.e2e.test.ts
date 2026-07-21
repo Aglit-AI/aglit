@@ -248,7 +248,7 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
       name: 'Desktop Recording + Transcription Windows E2E',
       shortDescription: 'Windows recording + transcription test agent',
       provider: 'claude',
-      toolIds: ['p1_system', 'p1_office'],
+      toolIds: ['p1_system'],
       systemPrompt: 'You are a test agent for Windows recording + transcription.',
     });
     agentId = agent.id;
@@ -381,10 +381,9 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
       const wavPath = recordingPath;
 
       const transcribeResult = await harness.executeTool(
-        'p1_office',
+        'p1_system',
         {
-          tool: 'transcribe',
-          action: 'file',
+          action: 'transcribe_audio',
           audio_path: wavPath,
           model: 'base',
           language: 'en',

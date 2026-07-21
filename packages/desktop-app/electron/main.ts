@@ -3015,12 +3015,7 @@ import { LocalToolsProviderService } from '../api/src/services/tool/local-tools-
 import { getFetch } from '../api/src/utils/fetch';
 import { PathManager } from '../api/src/utils/path-manager';
 import { PermissionManager } from '../api/src/utils/permission-manager';
-import { fixAllVenvConfigs } from '../api/src/utils/python-env';
 import { resolveDesktopDistDir } from '../api/src/utils/dist-path-resolver';
-
-// Fix Python venv configs for cross-platform compatibility (macOS venvs on Windows, etc.)
-// This must run before any venv is used
-fixAllVenvConfigs();
 
 const rawSelfAutomationId =
   process.env.AGLIT_ELECTRON_AUTOMATION_ID ??

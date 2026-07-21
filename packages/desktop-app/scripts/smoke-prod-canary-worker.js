@@ -3145,13 +3145,7 @@ async function runVoiceWebSocketProbe({
   });
 }
 
-async function generateSpeechAudio({
-  outputPath,
-  text,
-  agentId,
-  sessionId,
-  reason,
-}) {
+async function generateSpeechAudio({ outputPath, text, agentId, sessionId, reason }) {
   let speakResult = null;
   const speak = await executeTool({
     agentId,
@@ -5447,7 +5441,7 @@ async function main() {
   ok(`wake-word audio file exists: ${wakeWordOutPath}`);
 
   // 2) STT via packaged app by transcribing the generated TTS audio.
-  ok(`starting STT (p1_office transcribe) <- ${ttsOutPath}`);
+  ok(`starting STT (p1_system transcribe_audio) <- ${ttsOutPath}`);
   const transcribe = await executeTool({
     agentId,
     timeoutMs: 600_000,
@@ -5455,20 +5449,17 @@ async function main() {
       jsonrpc: '2.0',
       id: `smoke-transcribe-${Date.now()}`,
       params: {
-        name: 'p1_office',
+        name: 'p1_system',
         arguments: {
-          tool: 'transcribe',
-          action: 'file',
-          args: {
-            audio_path: ttsOutPath,
-            model: process.env.AGLIT_STT_MODEL || 'turbo',
-            diarize: false,
-            live_stream: false,
-            write_to_file: false,
-            open_file: false,
-            include_timestamps: false,
-          },
-          x_aglit_ai_tool_reason: 'Smoke: validate STT via p1_office transcribe (file mode)',
+          action: 'transcribe_audio',
+          audio_path: ttsOutPath,
+          model: process.env.AGLIT_STT_MODEL || 'ink-whisper',
+          diarize: false,
+          live_stream: false,
+          write_to_file: false,
+          open_file: false,
+          include_timestamps: false,
+          x_aglit_ai_tool_reason: 'Smoke: validate STT via p1_system transcribe_audio',
         },
       },
       context: { agentId, sessionId },
@@ -5481,7 +5472,7 @@ async function main() {
   });
   if (!trResult || trResult.isError) {
     const text = trResult ? extractJsonText(trResult) : '';
-    fail(`p1_office transcribe failed${text ? `: ${text.slice(0, 400)}` : ''}`);
+    fail(`p1_system transcribe_audio failed${text ? `: ${text.slice(0, 400)}` : ''}`);
   }
   const trMeta =
     trResult && trResult._meta && typeof trResult._meta === 'object' ? trResult._meta : {};

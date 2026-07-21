@@ -32,7 +32,6 @@ const ALL_TOOLS = [
   'p1_device',
   'p1_mcp',
   'p1_memory',
-  'p1_office',
   'p1_profile',
   'p1_remote',
   'p1_system',
@@ -43,7 +42,7 @@ const ALL_TOOLS = [
 ];
 
 // Tool count configurations to test
-const TOOL_COUNTS = [0, 1, 5, 10, 15, 21];
+const TOOL_COUNTS = [0, 1, 5, 10, 15, 20];
 
 // Number of runs per configuration for statistical significance
 const RUNS_PER_CONFIG = 3;

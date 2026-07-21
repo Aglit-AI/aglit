@@ -16,7 +16,6 @@ Each tool now lives in its own folder:
 | `file/p1_file.yaml` | p1_file | File operation tools |
 | `photos/p1_photos.yaml` | p1_photos | Native Photos library actions |
 | `system/p1_system.yaml` | p1_system | Core system actions |
-| `office/p1_office.yaml` | p1_office | Office content + app actions + transcription |
 
 ## Action-Based Tool Convention
 

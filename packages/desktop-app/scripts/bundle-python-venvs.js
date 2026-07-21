@@ -36,7 +36,6 @@ const VENV_ASSET_OVERRIDES = {};
 // Venvs to bundle per platform
 // null = all platforms, array = specific platforms only
 const VENV_CONFIGS = {
-  eventkit: { platforms: ['darwin'], description: 'Apple Calendar/Contacts' },
   'home-assistant': { platforms: null, description: 'Smart home' },
 };
 

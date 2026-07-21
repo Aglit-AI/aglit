@@ -79,8 +79,6 @@ import {
   BrowserSwitchTabResponse,
   BrowserViewLogsRequest,
   BrowserViewLogsResponse,
-  CalendarRequest,
-  CalendarResponse,
   CameraResponse,
   ChangeDirectoryRequest,
   CloseBrowserProfileResourcesRequest,
@@ -97,8 +95,6 @@ import {
   CloseTerminalResponse,
   CompareAgentVersionsRequest,
   CompareAgentVersionsResponse,
-  ContactsRequest,
-  ContactsResponse,
   // System (publishing)
   CreateApiKeyRequest,
   CreateApiKeyResponse,
@@ -188,14 +184,10 @@ import {
   // System (terminal profiles)
   ListTerminalProfilesRequest,
   ListTerminalProfilesResponse,
-  MailRequest,
-  MailResponse,
   MarkTodoDoneRequest,
   MarkTodoDoneResponse,
   MobileDeviceRequest,
   MobileDeviceResponse,
-  NotesRequest,
-  NotesResponse,
   // Terminal
   OpenTerminalRequest,
   OpenTerminalResponse,
@@ -207,8 +199,6 @@ import {
   PublishLocalAgentResponse,
   PublishPublicChatRequest,
   PublishPublicChatResponse,
-  RemindersRequest,
-  RemindersResponse,
   SearchMcpServersRequest,
   SearchMcpServersResponse,
   SpeakRequest,
@@ -237,10 +227,10 @@ import {
   WaitRequest,
   WaitResponse,
 } from './tools';
-import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
 import { KeyValueGrid } from './tools/browserPreviewUtils';
 import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
+import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
 
 interface FormattedToolRequestAndResponseProps {
@@ -2788,79 +2778,6 @@ function FormattedToolRequestAndResponseComponent({
         );
       }
       return <CreateOrUpdateTaskRequest args={args} />;
-    }
-
-    // Office tool (macOS app actions)
-    case 'p1_office': {
-      const officeArgs = args as { tool?: string; app?: string; args?: Record<string, any> };
-      const resolvedArgs = {
-        ...(officeArgs.args ?? {}),
-        ...officeArgs,
-      } as Record<string, any>;
-      delete resolvedArgs.args;
-
-      if (resolvedArgs.tool === 'app') {
-        switch (resolvedArgs.app) {
-          case 'calendar':
-            return showResponse ? (
-              <CalendarResponse
-                args={resolvedArgs}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            ) : (
-              <CalendarRequest args={resolvedArgs} />
-            );
-          case 'reminders':
-            return showResponse ? (
-              <RemindersResponse
-                args={resolvedArgs}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            ) : (
-              <RemindersRequest args={resolvedArgs} />
-            );
-          case 'notes':
-            return showResponse ? (
-              <NotesResponse
-                args={resolvedArgs}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            ) : (
-              <NotesRequest args={resolvedArgs} />
-            );
-          case 'mail':
-            return showResponse ? (
-              <MailResponse
-                args={resolvedArgs}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            ) : (
-              <MailRequest args={resolvedArgs} />
-            );
-          case 'contacts':
-            return showResponse ? (
-              <ContactsResponse
-                args={resolvedArgs}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            ) : (
-              <ContactsRequest args={resolvedArgs} />
-            );
-          default:
-            return showResponse ? fallbackResponse : fallbackRequest;
-        }
-      }
-      return showResponse ? fallbackResponse : fallbackRequest;
     }
 
     case 'p1_photos':

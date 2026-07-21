@@ -210,12 +210,12 @@ describe('LiveStreamControllerService tabId stream matching', () => {
     );
     expect(browserAppMatch).toBeNull();
 
-    const officeAppMatch = findStreamMatchingHints(
-      'p1_office_view_application',
+    const desktopAppMatch = findStreamMatchingHints(
+      'p1_desktop_view_application',
       { appId: 'com.google.Chrome' },
       streams
     );
-    expect(officeAppMatch).toBeNull();
+    expect(desktopAppMatch).toBeNull();
   });
 });
 
