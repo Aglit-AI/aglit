@@ -1449,6 +1449,22 @@ export class PathManager {
       return debugPath;
     }
 
+    const bundledAppPath = this.getRuntimePath(
+      'dist-electron',
+      'desktop-app',
+      'bin',
+      'screen-capture-helper.app',
+      'Contents',
+      'MacOS',
+      'screen-capture-helper'
+    );
+    if (fs.existsSync(bundledAppPath)) {
+      return bundledAppPath;
+    }
+
+    // Managed rollouts run from immutable generations while /Applications may
+    // be refreshed asynchronously. Keep the canonical install as a last-resort
+    // compatibility fallback so a promoted API never launches stale native code.
     if (process.platform === 'darwin') {
       const canonicalMacHelperPath = path.join(
         '/Applications',
@@ -1469,19 +1485,7 @@ export class PathManager {
       }
     }
 
-	    const bundledAppPath = this.getRuntimePath(
-	      'dist-electron',
-	      'desktop-app',
-	      'bin',
-	      'screen-capture-helper.app',
-	      'Contents',
-	      'MacOS',
-	      'screen-capture-helper'
-	    );
-	    if (fs.existsSync(bundledAppPath)) {
-	      return bundledAppPath;
-	    }
-	    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'screen-capture-helper');
+    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'screen-capture-helper');
   }
 
   static getScreenCaptureHelperCandidates(): string[] {
@@ -1582,6 +1586,17 @@ export class PathManager {
       return candidates;
     }
 
+    const bundledAppPath = this.getRuntimePath(
+      'dist-electron',
+      'desktop-app',
+      'bin',
+      'screen-capture-helper.app',
+      'Contents',
+      'MacOS',
+      'screen-capture-helper'
+    );
+    addCandidate(bundledAppPath);
+
     if (process.platform === 'darwin') {
       addCandidate(
         path.join(
@@ -1601,17 +1616,7 @@ export class PathManager {
       );
     }
 
-	    const bundledAppPath = this.getRuntimePath(
-	      'dist-electron',
-	      'desktop-app',
-	      'bin',
-	      'screen-capture-helper.app',
-	      'Contents',
-	      'MacOS',
-	      'screen-capture-helper'
-	    );
-	    addCandidate(bundledAppPath);
-	    addCandidate(this.getScreenCaptureHelperPath());
+    addCandidate(this.getScreenCaptureHelperPath());
     addWorkspaceCandidates();
     return candidates;
   }

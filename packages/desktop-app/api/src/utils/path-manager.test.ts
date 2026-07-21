@@ -102,3 +102,42 @@ describe('PathManager.getCanonicalRuntimeRoot', () => {
     expect(PathManager.getCanonicalRuntimeRoot()).toBe(path.join(tempResources, 'app'));
   });
 });
+
+describe('PathManager.getScreenCaptureHelperPath', () => {
+  const originalRuntimeRoot = process.env.AGLIT_RUNTIME_ROOT;
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalHelperPath = process.env.AGLIT_SCK_HELPER_PATH;
+
+  afterEach(() => {
+    if (originalRuntimeRoot === undefined) delete process.env.AGLIT_RUNTIME_ROOT;
+    else process.env.AGLIT_RUNTIME_ROOT = originalRuntimeRoot;
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+    if (originalHelperPath === undefined) delete process.env.AGLIT_SCK_HELPER_PATH;
+    else process.env.AGLIT_SCK_HELPER_PATH = originalHelperPath;
+  });
+
+  it('prefers the promoted runtime generation over the canonical application bundle', () => {
+    const runtimeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-helper-generation-'));
+    const helperPath = path.join(
+      runtimeRoot,
+      'dist-electron',
+      'desktop-app',
+      'bin',
+      'screen-capture-helper.app',
+      'Contents',
+      'MacOS',
+      'screen-capture-helper'
+    );
+    fs.mkdirSync(path.dirname(helperPath), { recursive: true });
+    fs.mkdirSync(path.join(runtimeRoot, 'node_modules'), { recursive: true });
+    fs.writeFileSync(helperPath, 'generation helper');
+
+    process.env.AGLIT_RUNTIME_ROOT = runtimeRoot;
+    process.env.NODE_ENV = 'production';
+    delete process.env.AGLIT_SCK_HELPER_PATH;
+
+    expect(PathManager.getScreenCaptureHelperPath()).toBe(helperPath);
+    expect(PathManager.getScreenCaptureHelperCandidates()[0]).toBe(helperPath);
+  });
+});

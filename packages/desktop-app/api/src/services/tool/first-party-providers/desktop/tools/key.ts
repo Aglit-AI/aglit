@@ -89,6 +89,55 @@ const normalizeKeys = (args: Record<string, any>): string[] => {
   throw new Error('key or keys is required');
 };
 
+const MODIFIER_KEYS: Record<string, keyof KeyModifierState> = {
+  shift: 'shift',
+  control: 'control',
+  ctrl: 'control',
+  option: 'option',
+  alt: 'option',
+  command: 'command',
+  cmd: 'command',
+  meta: 'command',
+};
+
+const resolveBackgroundKeyInput = (
+  keys: string[],
+  explicitModifiers?: KeyModifierState
+): { key: string; modifiers?: KeyModifierState } => {
+  const chordModifiers: KeyModifierState = { ...explicitModifiers };
+  const nonModifierKeys: string[] = [];
+
+  for (const key of keys) {
+    const modifier = MODIFIER_KEYS[key];
+    if (modifier) {
+      chordModifiers[modifier] = true;
+    } else {
+      nonModifierKeys.push(key);
+    }
+  }
+
+  if (nonModifierKeys.length > 1) {
+    throw new Error('Background key input supports one key plus optional modifier keys');
+  }
+
+  // Preserve a single standalone modifier key as an ordinary key press.
+  const key = nonModifierKeys[0] ?? (keys.length === 1 ? keys[0] : null);
+  if (!key) {
+    throw new Error('A key chord must include one non-modifier key');
+  }
+
+  return {
+    key,
+    modifiers:
+      chordModifiers.shift ||
+      chordModifiers.control ||
+      chordModifiers.option ||
+      chordModifiers.command
+        ? chordModifiers
+        : undefined,
+  };
+};
+
 const resolveMacBackgroundKeyCode = (rawKey: string): number => {
   const normalized = rawKey.trim().toLowerCase();
   const map: Record<string, number> = {
@@ -302,15 +351,11 @@ export class DesktopKeyTool extends BaseDesktopTool {
 
       const keyAction = async () => {
         if (canUseBackgroundKey) {
-          if (keys.length !== 1) {
-            throw new Error(
-              `Background key input for ${appName} currently supports exactly one key at a time.`
-            );
-          }
+          const backgroundInput = resolveBackgroundKeyInput(keys, modifiers);
           const result = await this.desktopService.sendKeyToProcess(
             targetPid!,
-            resolveMacBackgroundKeyCode(keys[0]),
-            modifiers
+            resolveMacBackgroundKeyCode(backgroundInput.key),
+            backgroundInput.modifiers
           );
           if (!result.success) {
             throw new Error(result.error || `Process-scoped key input failed for ${appName}.`);
