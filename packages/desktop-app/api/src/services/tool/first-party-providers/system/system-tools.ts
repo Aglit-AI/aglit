@@ -3000,17 +3000,12 @@ export class SystemToolsProvider {
         !shouldSkipNotifications && isDesktopAppFocused();
       if (shouldSuppressFocusedAppNotifications) {
         console.log(
-          `[SystemTools] Suppressing session completion notifications while desktop app is focused: ${context?.sessionId ?? 'unknown'}`
+          `[SystemTools] Suppressing the local desktop completion notification while the desktop app is focused: ${context?.sessionId ?? 'unknown'}`
         );
       }
 
       // Send push notification for session completion with the final message
-      if (
-        context?.sessionId &&
-        targetAgentId !== 'unknown' &&
-        !shouldSkipNotifications &&
-        !shouldSuppressFocusedAppNotifications
-      ) {
+      if (context?.sessionId && targetAgentId !== 'unknown' && !shouldSkipNotifications) {
         const agentName = targetAgent?.name || targetAgentId;
         // Look up the first user message for the notification title
         let initialUserMessage: string | undefined;
@@ -3038,22 +3033,24 @@ export class SystemToolsProvider {
                 return record.type === 'time' && record.frequency !== 'once';
               })
             : false;
-          sendDesktopSessionCompletedNotification(
-            agentName,
-            resolvedFinalMessage.trim(),
-            proofImageForRelays.path, // Use local path for desktop notification
-            {
-              taskName:
-                typeof linkedTask?.name === 'string'
-                  ? linkedTask.name.trim() || undefined
-                  : undefined,
-              taskTicketId:
-                typeof linkedTaskRecord?.ticketId === 'string'
-                  ? linkedTaskRecord.ticketId.trim() || undefined
-                  : undefined,
-              isRecurring: isRecurringTask,
-            }
-          );
+          if (!shouldSuppressFocusedAppNotifications) {
+            sendDesktopSessionCompletedNotification(
+              agentName,
+              resolvedFinalMessage.trim(),
+              proofImageForRelays.path, // Use local path for desktop notification
+              {
+                taskName:
+                  typeof linkedTask?.name === 'string'
+                    ? linkedTask.name.trim() || undefined
+                    : undefined,
+                taskTicketId:
+                  typeof linkedTaskRecord?.ticketId === 'string'
+                    ? linkedTaskRecord.ticketId.trim() || undefined
+                    : undefined,
+                isRecurring: isRecurringTask,
+              }
+            );
+          }
           void this.agentService.sendSessionCompletedPushNotification(
             targetAgentId,
             agentName,

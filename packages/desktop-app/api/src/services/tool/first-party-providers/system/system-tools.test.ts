@@ -178,6 +178,7 @@ function createProviderWithStubs(options?: {
     toolRequiresApproval: jest.Mock;
     getToolOperation: jest.Mock;
     isNeverApprovalToolAction: jest.Mock;
+    sendSessionCompletedPushNotification: jest.Mock;
     sendTaskClarificationRequiredPushNotification: jest.Mock;
     systemSettingsService: {
       getToolApprovalMode: jest.Mock;
@@ -205,6 +206,7 @@ function createProviderWithStubs(options?: {
     toolRequiresApproval: jest.fn().mockReturnValue(false),
     getToolOperation: jest.fn().mockReturnValue(null),
     isNeverApprovalToolAction: jest.fn().mockReturnValue(false),
+    sendSessionCompletedPushNotification: jest.fn().mockResolvedValue(undefined),
     sendTaskClarificationRequiredPushNotification: jest.fn().mockResolvedValue(undefined),
     systemSettingsService: {
       getToolApprovalMode: jest.fn().mockResolvedValue('all'),
@@ -1322,6 +1324,69 @@ describe('SystemToolsProvider approval gating', () => {
         sessionId,
         'respond_to_user',
         'Validation complete.'
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('still sends mobile push when focus suppresses only the local desktop notification', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-push-focused-${Date.now()}-`));
+    const agentId = 'agent-focused-push';
+    const sessionId = 'session-focused-push';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    const sendSessionCompletedPushNotification = jest.fn().mockResolvedValue(undefined);
+    const desktopNotificationSpy = jest
+      .spyOn(chatOrchestrator as any, 'sendDesktopSessionCompletedNotification')
+      .mockImplementation(() => undefined);
+    jest.spyOn(chatOrchestrator as any, 'isDesktopAppFocused').mockReturnValue(true);
+
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString(), userInitiated: true }, null, 2),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs({
+        agentService: {
+          getAgent: jest.fn().mockResolvedValue({ id: agentId, name: 'Agle', hidden: false }),
+          sendSessionCompletedPushNotification,
+        },
+        taskService: {
+          resolveTaskBySessionId: jest.fn().mockResolvedValue(null),
+        },
+      });
+      (provider as any).chatHistoryService = {
+        getConversationById: jest.fn().mockResolvedValue({
+          messages: [{ role: 'user', content: 'Please verify mobile notification delivery.' }],
+        }),
+      };
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage: 'Mobile notification verification is ready.',
+          proof: attachRespondProof(provider, agentId, sessionId),
+        },
+        { id: 'exec-respond-focused-push', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+      await waitForCondition(() => sendSessionCompletedPushNotification.mock.calls.length === 1);
+      expect(desktopNotificationSpy).not.toHaveBeenCalled();
+      expect(sendSessionCompletedPushNotification).toHaveBeenCalledWith(
+        agentId,
+        'Agle',
+        sessionId,
+        'Mobile notification verification is ready.',
+        'Please verify mobile notification delivery.',
+        undefined,
+        `/session-assets/${agentId}/${sessionId}/proofs/test-proof.png`
       );
     } finally {
       userDataSpy.mockRestore();
