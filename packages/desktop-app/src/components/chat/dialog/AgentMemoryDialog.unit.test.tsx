@@ -30,9 +30,25 @@ jest.mock('../../../hooks/useToolsAPI', () => ({
 }));
 
 jest.mock('../../Dialog', () => ({
-  Dialog: ({ isOpen, title, description, children }: any) =>
+  Dialog: ({
+    isOpen,
+    title,
+    description,
+    children,
+    headerContent,
+    fullScreenOnCompact,
+    contentClassName,
+    maxWidth,
+  }: any) =>
     isOpen ? (
-      <div role="dialog" aria-label={title}>
+      <div
+        role="dialog"
+        aria-label={title}
+        data-fullscreen-on-compact={String(Boolean(fullScreenOnCompact))}
+        data-content-class-name={contentClassName}
+        data-max-width={maxWidth}
+      >
+        {headerContent}
         <h1>{title}</h1>
         <p>{description}</p>
         {children}
@@ -173,6 +189,11 @@ describe('AgentMemoryDialog', () => {
 
     render(<AgentMemoryDialog isOpen onClose={jest.fn()} agentId="root-agent" agentName="Lucas" />);
 
+    const dialog = screen.getByRole('dialog', { name: 'Agent Settings' });
+    expect(dialog.getAttribute('data-fullscreen-on-compact')).toBe('false');
+    expect(dialog.getAttribute('data-max-width')).toBe('3xl');
+    expect(dialog.getAttribute('data-content-class-name')).toContain('safe-area-inset-bottom');
+
     await waitFor(() => expect(screen.getByText('Guide the user across Aglit.')).toBeTruthy());
     expect(screen.queryByRole('button', { name: 'Mishearings' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Proposals' })).toBeNull();
@@ -194,6 +215,43 @@ describe('AgentMemoryDialog', () => {
     expect(screen.getByRole('button', { name: /Architecture/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Agent flow/ }));
     expect(screen.getByText(/Agent --> Access/)).toBeTruthy();
+  });
+
+  it('scopes a Team Energy timeout to the Team Energy tab', async () => {
+    executeToolMock.mockImplementation(async (request: any): Promise<any> => {
+      if (request.toolName === 'p1_agent' && request.args.action === 'get') {
+        return { success: false, error: 'Agent config timed out' };
+      }
+      if (request.toolName === 'p1_agent' && request.args.action === 'get_memories') {
+        return { success: true, data: { memories: null } };
+      }
+      if (request.toolName === 'p1_agent' && request.args.action === 'get_skills') {
+        return { success: true, data: { skills: {} } };
+      }
+      if (request.toolName === 'p1_memory') {
+        return { success: true, data: { memories: {} } };
+      }
+      return { success: true, data: {} };
+    });
+
+    render(
+      <AgentMemoryDialog
+        isOpen
+        onClose={jest.fn()}
+        agentId="root-agent"
+        agentName="Lucas"
+        initialAgentConfig={{ id: 'root-agent', name: 'Lucas' }}
+      />
+    );
+
+    await waitFor(() => expect(screen.queryByText('Agent config timed out')).toBeNull());
+    expect(screen.queryByText('Team Energy is temporarily unavailable.')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Team Energy' }));
+    expect(await screen.findByText('Team Energy is temporarily unavailable.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'System' }));
+    expect(screen.queryByText('Team Energy is temporarily unavailable.')).toBeNull();
   });
 
   it('surfaces project CUJs with website and app skills', async () => {

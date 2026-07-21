@@ -80,18 +80,18 @@ function Pagination({
         type="button"
         onClick={() => onPageChange(currentPage - 1)}
         disabled={currentPage === 1}
-        className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+        className="p-0.5 rounded hover:bg-neutral-200/50 text-neutral-600 hover:text-neutral-900 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
       >
         <ChevronLeft className="w-3.5 h-3.5" />
       </button>
-      <span className="text-[10px] text-slate-500">
+      <span className="text-[10px] text-neutral-500">
         {currentPage}/{totalPages}
       </span>
       <button
         type="button"
         onClick={() => onPageChange(currentPage + 1)}
         disabled={currentPage === totalPages}
-        className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+        className="p-0.5 rounded hover:bg-neutral-200/50 text-neutral-600 hover:text-neutral-900 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
       >
         <ChevronRight className="w-3.5 h-3.5" />
       </button>
@@ -113,7 +113,7 @@ function TabHeader({
 }) {
   return (
     <div className="flex items-center justify-between gap-2 mb-2">
-      <p className="text-[11px] text-slate-500 flex-1">{description}</p>
+      <p className="text-[11px] text-neutral-500 flex-1">{description}</p>
       {showCreate && onCreateClick && (
         <button
           type="button"
@@ -326,6 +326,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [teamEnergy, setTeamEnergy] = useState<TeamEnergySummary | null>(null);
+  const [teamEnergyError, setTeamEnergyError] = useState<string | null>(null);
   const [selectedDesignId, setSelectedDesignId] = useState<string | null>(null);
   const [learningProposals, setLearningProposals] = useState<LearningProposalsFile | null>(null);
   const [loadingProposals, setLoadingProposals] = useState(false);
@@ -400,6 +401,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       setLoading(true);
       setError(null);
       setTeamEnergy(null);
+      setTeamEnergyError(null);
       try {
         const [
           agentResult,
@@ -453,20 +455,32 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         const loadErrors: string[] = [];
         const readSettledToolResult = (
           result: PromiseSettledResult<{ success: boolean; data?: unknown; error?: string }>,
-          fallbackError: string
+          fallbackError: string,
+          scope: 'dialog' | 'teamEnergy' = 'dialog'
         ): unknown | null => {
+          const recordError = (message: string) => {
+            if (scope === 'teamEnergy') {
+              setTeamEnergyError('Team Energy is temporarily unavailable.');
+              return;
+            }
+            loadErrors.push(message);
+          };
           if (result.status === 'rejected') {
-            loadErrors.push(result.reason instanceof Error ? result.reason.message : fallbackError);
+            recordError(result.reason instanceof Error ? result.reason.message : fallbackError);
             return null;
           }
           if (!result.value.success || !result.value.data) {
-            loadErrors.push(result.value.error || fallbackError);
+            recordError(result.value.error || fallbackError);
             return null;
           }
           return result.value.data;
         };
 
-        const agentData = readSettledToolResult(agentResult, 'Failed to load agent config') as {
+        const agentData = readSettledToolResult(
+          agentResult,
+          'Failed to load Team Energy',
+          'teamEnergy'
+        ) as {
           agent?: AgentConfigData;
           teamEnergy?: TeamEnergySummary | null;
         } | null;
@@ -501,7 +515,11 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         } else if (initialAgentConfig) {
           setAgentConfig(previous => previous ?? initialAgentConfig);
         }
-        setTeamEnergy(agentData?.teamEnergy ?? null);
+        const resolvedTeamEnergy = agentData?.teamEnergy ?? null;
+        setTeamEnergy(resolvedTeamEnergy);
+        if (agentData && !resolvedTeamEnergy) {
+          setTeamEnergyError('Team Energy is temporarily unavailable.');
+        }
 
         const memoryPayload = memoriesData ?? {};
         setMemories({
@@ -1153,18 +1171,18 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
   const renderOverviewTab = () => (
     <div className="space-y-3">
-      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+      <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
           System prompt
         </div>
         {systemInstructions ? (
-          <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap rounded-md border border-slate-800/70 bg-slate-950/60 p-3 text-[11px] leading-5 text-slate-200">
+          <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap rounded-md border border-neutral-200/70 bg-neutral-50/60 p-3 text-[11px] leading-5 text-neutral-900">
             {systemInstructions}
           </pre>
         ) : loading ? (
-          <p className="mt-2 text-xs text-slate-500">Loading agent instructions...</p>
+          <p className="mt-2 text-xs text-neutral-500">Loading agent instructions...</p>
         ) : (
-          <p className="mt-2 text-xs text-slate-500">No custom system instructions found.</p>
+          <p className="mt-2 text-xs text-neutral-500">No custom system instructions found.</p>
         )}
       </div>
 
@@ -1176,19 +1194,19 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         ].map(section => (
           <div
             key={section.label}
-            className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3"
+            className="rounded-lg border border-neutral-200/70 bg-white/70 p-3"
           >
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
               {section.label}
             </div>
-            <ul className="mt-2 space-y-1 text-xs text-slate-300">
+            <ul className="mt-2 space-y-1 text-xs text-neutral-700">
               {section.values.slice(0, 5).map(value => (
                 <li key={value} className="truncate">
                   {value}
                 </li>
               ))}
               {section.values.length > 5 ? (
-                <li className="text-slate-500">+{section.values.length - 5} more</li>
+                <li className="text-neutral-500">+{section.values.length - 5} more</li>
               ) : null}
             </ul>
           </div>
@@ -1196,31 +1214,31 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+        <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
             Memory state
           </div>
-          <dl className="mt-2 space-y-1 text-xs text-slate-300">
+          <dl className="mt-2 space-y-1 text-xs text-neutral-700">
             <div className="flex justify-between gap-3">
-              <dt className="text-slate-500">General memory</dt>
+              <dt className="text-neutral-500">General memory</dt>
               <dd>{memories?.overall?.text ? 'Present' : 'Empty'}</dd>
             </div>
             <div className="flex justify-between gap-3">
-              <dt className="text-slate-500">App scopes</dt>
+              <dt className="text-neutral-500">App scopes</dt>
               <dd>{Object.keys(memories?.apps ?? {}).length}</dd>
             </div>
             <div className="flex justify-between gap-3">
-              <dt className="text-slate-500">Website scopes</dt>
+              <dt className="text-neutral-500">Website scopes</dt>
               <dd>{Object.keys(memories?.websites ?? {}).length}</dd>
             </div>
             <div className="flex justify-between gap-3">
-              <dt className="text-slate-500">Facts</dt>
+              <dt className="text-neutral-500">Facts</dt>
               <dd>{facts.length}</dd>
             </div>
           </dl>
         </div>
-        <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+        <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
             Tool access
           </div>
           {toolIds.length > 0 ? (
@@ -1228,19 +1246,19 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
               {toolIds.slice(0, 18).map(toolId => (
                 <span
                   key={toolId}
-                  className="rounded-full border border-slate-700/60 bg-slate-800/60 px-2 py-0.5 text-[10px] text-slate-300"
+                  className="rounded-full border border-neutral-200/60 bg-neutral-100/60 px-2 py-0.5 text-[10px] text-neutral-700"
                 >
                   {toolId}
                 </span>
               ))}
               {toolIds.length > 18 ? (
-                <span className="rounded-full border border-slate-700/60 px-2 py-0.5 text-[10px] text-slate-500">
+                <span className="rounded-full border border-neutral-200/60 px-2 py-0.5 text-[10px] text-neutral-500">
                   +{toolIds.length - 18}
                 </span>
               ) : null}
             </div>
           ) : (
-            <p className="mt-2 text-xs text-slate-500">No explicit tool list exposed.</p>
+            <p className="mt-2 text-xs text-neutral-500">No explicit tool list exposed.</p>
           )}
         </div>
       </div>
@@ -1276,12 +1294,12 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                   <div className="text-[11px] font-semibold uppercase text-amber-100/90">
                     Team Energy
                   </div>
-                  <div className="truncate text-[11px] text-slate-400">
+                  <div className="truncate text-[11px] text-neutral-600">
                     Default team pool - 1 team share
                   </div>
                 </div>
               </div>
-              <p className="max-w-xl text-xs leading-5 text-slate-300">
+              <p className="max-w-xl text-xs leading-5 text-neutral-700">
                 This employee uses shared team energy. You can get more energy by hiring more
                 employees.
               </p>
@@ -1301,16 +1319,16 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           {energyWindows.map(window => (
             <div
               key={window.label}
-              className="rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2.5"
+              className="rounded-lg border border-neutral-200/70 bg-white/70 px-3 py-2.5"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-200">{window.label}</span>
-                <span className="text-[11px] text-slate-400">{window.percentLabel} used</span>
+                <span className="text-xs font-medium text-neutral-900">{window.label}</span>
+                <span className="text-[11px] text-neutral-600">{window.percentLabel} used</span>
               </div>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-neutral-100">
                 <div className="h-full w-0 rounded-full bg-amber-300" />
               </div>
-              <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-500">
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-neutral-500">
                 <span className="truncate">{window.remainingLabel}</span>
                 <span className="shrink-0">{window.resetLabel}</span>
               </div>
@@ -1318,7 +1336,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           ))}
         </div>
 
-        <div className="rounded-lg border border-slate-800/70 bg-slate-950/50 p-3 text-xs leading-5 text-slate-400">
+        <div className="rounded-lg border border-neutral-200/70 bg-neutral-50/50 p-3 text-xs leading-5 text-neutral-600">
           Live team energy allocation currently flows through session settings. Agent settings shows
           the same team-energy concept, but does not expose billing, checkout, password, or payment
           data.
@@ -1329,31 +1347,31 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
   const renderDesignsTab = () => (
     <div className="space-y-3">
-      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+      <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
           Repo-backed design sources
         </div>
-        <div className="mt-2 space-y-2 text-xs text-slate-300">
-          <div className="rounded-md border border-slate-800/60 bg-slate-950/40 p-2">
-            <div className="font-semibold text-slate-100">PRD.md</div>
-            <div className="mt-1 text-slate-500">
+        <div className="mt-2 space-y-2 text-xs text-neutral-700">
+          <div className="rounded-md border border-neutral-200/60 bg-neutral-50/40 p-2">
+            <div className="font-semibold text-neutral-950">PRD.md</div>
+            <div className="mt-1 text-neutral-500">
               Primary product requirements document for canary expectations and feature proof.
             </div>
           </div>
-          <div className="rounded-md border border-slate-800/60 bg-slate-950/40 p-2">
-            <div className="font-semibold text-slate-100">architecture.md</div>
-            <div className="mt-1 text-slate-500">
+          <div className="rounded-md border border-neutral-200/60 bg-neutral-50/40 p-2">
+            <div className="font-semibold text-neutral-950">architecture.md</div>
+            <div className="mt-1 text-neutral-500">
               Repo architecture notes. Agent-maintained notes should point back here when they
               describe durable product architecture.
             </div>
           </div>
         </div>
       </div>
-      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+      <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
           Agent config data flow
         </div>
-        <pre className="mt-2 overflow-auto rounded-md border border-slate-800/70 bg-slate-950/60 p-3 text-[11px] leading-5 text-slate-300">
+        <pre className="mt-2 overflow-auto rounded-md border border-neutral-200/70 bg-neutral-50/60 p-3 text-[11px] leading-5 text-neutral-700">
           {`mermaid
 flowchart LR
   Task[Task run] --> Agent[Agent config]
@@ -1370,43 +1388,43 @@ flowchart LR
   const renderSecurityTab = () => (
     <div className="space-y-3">
       <SessionSecurityTab sessionProfiles={agentSessionProfiles} />
-      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+      <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
+        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
           <KeyRound className="h-3.5 w-3.5" />
           Secrets and payment data
         </div>
-        <p className="mt-2 text-xs text-slate-300">
+        <p className="mt-2 text-xs text-neutral-700">
           Sensitive values are masked in this surface. The current agent API does not expose raw
           passwords, credit cards, or API keys to the agent settings dialog.
         </p>
-        <div className="mt-2 rounded-md border border-slate-800/60 bg-slate-950/40 px-3 py-2 text-xs text-slate-500">
+        <div className="mt-2 rounded-md border border-neutral-200/60 bg-neutral-50/40 px-3 py-2 text-xs text-neutral-500">
           Masked values only: ********
         </div>
       </div>
-      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+      <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
           Permissions
         </div>
         {permissionsSummary.length > 0 ? (
-          <ul className="mt-2 space-y-1 text-xs text-slate-300">
+          <ul className="mt-2 space-y-1 text-xs text-neutral-700">
             {permissionsSummary.map(item => (
               <li key={item}>{item}</li>
             ))}
           </ul>
         ) : (
-          <p className="mt-2 text-xs text-slate-500">
+          <p className="mt-2 text-xs text-neutral-500">
             No structured permissions summary is exposed for this agent.
           </p>
         )}
       </div>
-      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+      <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
           Risk instructions
         </div>
         {riskInstructions ? (
-          <p className="mt-2 whitespace-pre-wrap text-xs text-slate-300">{riskInstructions}</p>
+          <p className="mt-2 whitespace-pre-wrap text-xs text-neutral-700">{riskInstructions}</p>
         ) : (
-          <p className="mt-2 text-xs text-slate-500">No explicit risk instructions found.</p>
+          <p className="mt-2 text-xs text-neutral-500">No explicit risk instructions found.</p>
         )}
       </div>
     </div>
@@ -1424,14 +1442,14 @@ flowchart LR
 
     return (
       <div className="space-y-3">
-        <div className="rounded-xl border border-amber-300/20 bg-gradient-to-br from-amber-300/15 to-slate-900/80 p-4">
+        <div className="rounded-xl border border-amber-300/20 bg-gradient-to-br from-amber-300/15 to-amber-50 p-4">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-300/25 bg-amber-300/10 text-amber-200">
               <Zap className="h-5 w-5" />
             </span>
             <div className="min-w-0">
               <div className="text-xs font-semibold text-amber-50">Team Energy</div>
-              <div className="mt-0.5 truncate text-[11px] text-slate-400">
+              <div className="mt-0.5 truncate text-[11px] text-neutral-600">
                 {teamEnergy
                   ? `${teamEnergy.poolName} · ${teamEnergy.allocatedLabel}`
                   : loading
@@ -1451,21 +1469,21 @@ flowchart LR
               return (
                 <div
                   key={window.label}
-                  className="rounded-xl border border-slate-800/80 bg-slate-900/75 p-3.5"
+                  className="rounded-xl border border-neutral-200/80 bg-white/75 p-3.5"
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs font-semibold text-slate-100">{window.label}</span>
+                    <span className="text-xs font-semibold text-neutral-950">{window.label}</span>
                     <span className="text-[11px] font-medium text-amber-200">
                       {formatPercent(window.usedPercent)} used
                     </span>
                   </div>
-                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
+                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-neutral-100">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-300 transition-[width]"
                       style={{ width: `${progress}%` }}
                     />
                   </div>
-                  <div className="mt-2 flex items-start justify-between gap-3 text-[10px] text-slate-500">
+                  <div className="mt-2 flex items-start justify-between gap-3 text-[10px] text-neutral-500">
                     <span>{window.remainingLabel ?? 'Remaining capacity unavailable'}</span>
                     {resetLabel ? <span className="text-right">{resetLabel}</span> : null}
                   </div>
@@ -1474,14 +1492,14 @@ flowchart LR
             })}
           </div>
         ) : (
-          <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 px-4 py-6 text-center text-xs text-slate-400">
+          <div className="rounded-xl border border-dashed border-neutral-200/80 bg-neutral-50/40 px-4 py-6 text-center text-xs text-neutral-600">
             {loading
               ? 'Loading live Team Energy usage…'
               : 'Live Team Energy usage is unavailable for this account.'}
           </div>
         )}
         {teamEnergy?.generatedAt ? (
-          <p className="text-right text-[10px] text-slate-600">
+          <p className="text-right text-[10px] text-neutral-500">
             Updated {new Date(teamEnergy.generatedAt).toLocaleString()}
           </p>
         ) : null}
@@ -1514,17 +1532,17 @@ flowchart LR
                 key={artifact.id}
                 type="button"
                 onClick={() => handleOpenArtifact(artifact)}
-                className="group rounded-xl border border-slate-800/80 bg-slate-900/75 p-3.5 text-left transition hover:border-sky-400/40 hover:bg-slate-900"
+                className="group rounded-xl border border-neutral-200/80 bg-white/75 p-3.5 text-left transition hover:border-sky-400/40 hover:bg-white"
               >
                 <div className="flex items-start justify-between gap-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-sky-400/15 bg-sky-400/10 text-sky-300">
                     <FileText className="h-4 w-4" />
                   </span>
-                  <ExternalLink className="h-3.5 w-3.5 text-slate-600 transition group-hover:text-sky-300" />
+                  <ExternalLink className="h-3.5 w-3.5 text-neutral-500 transition group-hover:text-sky-600" />
                 </div>
-                <div className="mt-3 text-xs font-semibold text-slate-100">{artifact.title}</div>
+                <div className="mt-3 text-xs font-semibold text-neutral-950">{artifact.title}</div>
                 {artifact.description ? (
-                  <p className="mt-1 text-[11px] leading-4 text-slate-400">
+                  <p className="mt-1 text-[11px] leading-4 text-neutral-600">
                     {artifact.description}
                   </p>
                 ) : null}
@@ -1535,15 +1553,17 @@ flowchart LR
             ))}
           </div>
         ) : (
-          <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 px-4 py-6 text-center text-xs text-slate-400">
+          <div className="rounded-xl border border-dashed border-neutral-200/80 bg-neutral-50/40 px-4 py-6 text-center text-xs text-neutral-600">
             No design documents or diagrams are configured for this agent.
           </div>
         )}
 
         {selectedArtifact?.content ? (
-          <div className="rounded-xl border border-sky-400/20 bg-slate-950/70 p-3">
-            <div className="text-[11px] font-semibold text-slate-200">{selectedArtifact.title}</div>
-            <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-950 p-3 text-[11px] leading-5 text-slate-300">
+          <div className="rounded-xl border border-sky-400/20 bg-neutral-50/70 p-3">
+            <div className="text-[11px] font-semibold text-neutral-900">
+              {selectedArtifact.title}
+            </div>
+            <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-700">
               {selectedArtifact.content}
             </pre>
           </div>
@@ -1590,7 +1610,7 @@ flowchart LR
           {accessSections.map(section => (
             <div
               key={section.label}
-              className="rounded-xl border border-slate-800/80 bg-slate-900/75 p-3.5"
+              className="rounded-xl border border-neutral-200/80 bg-white/75 p-3.5"
             >
               <div className="flex items-center gap-3">
                 <span
@@ -1600,12 +1620,12 @@ flowchart LR
                 </span>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-100">{section.label}</span>
-                    <span className="rounded-full bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-400">
+                    <span className="text-xs font-semibold text-neutral-950">{section.label}</span>
+                    <span className="rounded-full bg-neutral-100 px-1.5 py-0.5 text-[9px] text-neutral-600">
                       {section.values.length}
                     </span>
                   </div>
-                  <p className="text-[10px] text-slate-500">{section.description}</p>
+                  <p className="text-[10px] text-neutral-500">{section.description}</p>
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
@@ -1613,13 +1633,13 @@ flowchart LR
                   <span
                     key={value}
                     title={value}
-                    className="max-w-full truncate rounded-full border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[10px] text-slate-300"
+                    className="max-w-full truncate rounded-full border border-neutral-200/70 bg-neutral-50/60 px-2 py-1 text-[10px] text-neutral-700"
                   >
                     {value}
                   </span>
                 ))}
                 {section.values.length > 12 ? (
-                  <span className="rounded-full border border-slate-700/70 px-2 py-1 text-[10px] text-slate-500">
+                  <span className="rounded-full border border-neutral-200/70 px-2 py-1 text-[10px] text-neutral-500">
                     +{section.values.length - 12} more
                   </span>
                 ) : null}
@@ -1629,38 +1649,38 @@ flowchart LR
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-slate-800/80 bg-slate-950/45 p-3.5">
-            <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-300">
+          <div className="rounded-xl border border-neutral-200/80 bg-neutral-50/45 p-3.5">
+            <div className="flex items-center gap-2 text-[11px] font-semibold text-neutral-700">
               <Shield className="h-3.5 w-3.5 text-emerald-300" />
               Permissions
             </div>
             {permissionsSummary.length > 0 ? (
-              <ul className="mt-2 space-y-1 text-[11px] text-slate-400">
+              <ul className="mt-2 space-y-1 text-[11px] text-neutral-600">
                 {permissionsSummary.map(item => (
                   <li key={item}>{item}</li>
                 ))}
               </ul>
             ) : (
-              <p className="mt-2 text-[11px] text-slate-500">
+              <p className="mt-2 text-[11px] text-neutral-500">
                 No additional structured permissions.
               </p>
             )}
           </div>
-          <div className="rounded-xl border border-slate-800/80 bg-slate-950/45 p-3.5">
-            <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-300">
+          <div className="rounded-xl border border-neutral-200/80 bg-neutral-50/45 p-3.5">
+            <div className="flex items-center gap-2 text-[11px] font-semibold text-neutral-700">
               <KeyRound className="h-3.5 w-3.5 text-sky-300" />
               Sensitive access
             </div>
-            <p className="mt-2 text-[11px] leading-4 text-slate-500">
+            <p className="mt-2 text-[11px] leading-4 text-neutral-500">
               Passwords, payment data, API keys, and other secrets stay masked in Agent Settings.
             </p>
           </div>
         </div>
 
         {riskInstructions ? (
-          <div className="rounded-xl border border-slate-800/80 bg-slate-950/45 p-3.5">
-            <div className="text-[11px] font-semibold text-slate-300">Risk instructions</div>
-            <p className="mt-2 whitespace-pre-wrap text-[11px] leading-4 text-slate-400">
+          <div className="rounded-xl border border-neutral-200/80 bg-neutral-50/45 p-3.5">
+            <div className="text-[11px] font-semibold text-neutral-700">Risk instructions</div>
+            <p className="mt-2 whitespace-pre-wrap text-[11px] leading-4 text-neutral-600">
               {riskInstructions}
             </p>
           </div>
@@ -1681,22 +1701,22 @@ flowchart LR
 
     return (
       <div className="space-y-3">
-        <div className="rounded-xl border border-slate-800/80 bg-slate-900/75 p-3.5">
+        <div className="rounded-xl border border-neutral-200/80 bg-white/75 p-3.5">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-semibold text-slate-100">Required validation CUJs</div>
-              <p className="mt-1 text-[10px] text-slate-500">
+              <div className="text-xs font-semibold text-neutral-950">Required validation CUJs</div>
+              <p className="mt-1 text-[10px] text-neutral-500">
                 Bounded discovery of project-owned *.skills.md files. Each file is one manual E2E
                 journey that applies to its target code, website, app, or project.
               </p>
             </div>
-            <span className="rounded-full bg-slate-800 px-2 py-1 text-[10px] text-slate-300">
+            <span className="rounded-full bg-neutral-100 px-2 py-1 text-[10px] text-neutral-700">
               {validationSkills.length}
             </span>
           </div>
           {skills?.projectRoot ? (
             <p
-              className="mt-2 truncate font-mono text-[9px] text-slate-500"
+              className="mt-2 truncate font-mono text-[9px] text-neutral-500"
               title={skills.projectRoot}
             >
               {skills.projectRoot}
@@ -1707,15 +1727,15 @@ flowchart LR
               {validationSkills.map(skill => (
                 <details
                   key={skill.id}
-                  className="rounded-lg border border-slate-800/80 bg-slate-950/55 px-3 py-2"
+                  className="rounded-lg border border-neutral-200/80 bg-neutral-50/55 px-3 py-2"
                 >
                   <summary className="cursor-pointer list-none">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="truncate text-[11px] font-semibold text-slate-200">
+                        <div className="truncate text-[11px] font-semibold text-neutral-900">
                           {skill.name}
                         </div>
-                        <div className="mt-0.5 truncate font-mono text-[9px] text-slate-500">
+                        <div className="mt-0.5 truncate font-mono text-[9px] text-neutral-500">
                           {skill.relativePath}
                         </div>
                       </div>
@@ -1724,17 +1744,17 @@ flowchart LR
                       </span>
                     </div>
                   </summary>
-                  <div className="mt-2 border-t border-slate-800/70 pt-2">
-                    <p className="text-[10px] leading-4 text-slate-400">{skill.description}</p>
-                    <dl className="mt-2 grid gap-1 text-[9px] text-slate-500">
+                  <div className="mt-2 border-t border-neutral-200/70 pt-2">
+                    <p className="text-[10px] leading-4 text-neutral-600">{skill.description}</p>
+                    <dl className="mt-2 grid gap-1 text-[9px] text-neutral-500">
                       <div>
-                        <dt className="inline font-semibold text-slate-400">Target: </dt>
+                        <dt className="inline font-semibold text-neutral-600">Target: </dt>
                         <dd className="inline font-mono">{skill.target}</dd>
                       </div>
                       {skill.website ? <div>Website: {skill.website}</div> : null}
                       {skill.appId ? <div>App: {skill.appId}</div> : null}
                     </dl>
-                    <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-slate-950 p-2 text-[9px] leading-4 text-slate-400">
+                    <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-neutral-50 p-2 text-[9px] leading-4 text-neutral-600">
                       {skill.excerpt}
                     </pre>
                   </div>
@@ -1742,17 +1762,17 @@ flowchart LR
               ))}
             </div>
           ) : (
-            <p className="mt-3 rounded-lg border border-dashed border-slate-800 px-3 py-4 text-center text-[10px] text-slate-500">
+            <p className="mt-3 rounded-lg border border-dashed border-neutral-200 px-3 py-4 text-center text-[10px] text-neutral-500">
               No project validation skills found. Add a colocated &lt;file-name&gt;.skills.md file
               for each customer journey that must be manually verified.
             </p>
           )}
         </div>
 
-        <div className="rounded-xl border border-slate-800/80 bg-slate-900/75 p-3.5">
+        <div className="rounded-xl border border-neutral-200/80 bg-white/75 p-3.5">
           <div className="flex items-center justify-between gap-3">
-            <div className="text-xs font-semibold text-slate-100">Agent skills</div>
-            <span className="rounded-full bg-slate-800 px-2 py-1 text-[10px] text-slate-300">
+            <div className="text-xs font-semibold text-neutral-950">Agent skills</div>
+            <span className="rounded-full bg-neutral-100 px-2 py-1 text-[10px] text-neutral-700">
               {globalSkills.length}
             </span>
           </div>
@@ -1761,19 +1781,21 @@ flowchart LR
               {globalSkills.map(skill => (
                 <div
                   key={skill.id}
-                  className="rounded-lg border border-slate-800/80 bg-slate-950/55 p-2.5"
+                  className="rounded-lg border border-neutral-200/80 bg-neutral-50/55 p-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-slate-200">{skill.name}</span>
-                    <span className="rounded-full border border-slate-700 px-1.5 py-0.5 text-[9px] capitalize text-slate-400">
+                    <span className="text-[11px] font-semibold text-neutral-900">{skill.name}</span>
+                    <span className="rounded-full border border-neutral-200 px-1.5 py-0.5 text-[9px] capitalize text-neutral-600">
                       {skill.kind}
                     </span>
                   </div>
                   {skill.description ? (
-                    <p className="mt-1 text-[10px] leading-4 text-slate-500">{skill.description}</p>
+                    <p className="mt-1 text-[10px] leading-4 text-neutral-500">
+                      {skill.description}
+                    </p>
                   ) : null}
                   {skill.website || skill.appId ? (
-                    <p className="mt-1 truncate font-mono text-[9px] text-slate-600">
+                    <p className="mt-1 truncate font-mono text-[9px] text-neutral-500">
                       {skill.website || skill.appId}
                     </p>
                   ) : null}
@@ -1781,16 +1803,16 @@ flowchart LR
               ))}
             </div>
           ) : (
-            <p className="mt-3 text-[10px] text-slate-500">
+            <p className="mt-3 text-[10px] text-neutral-500">
               No website, app, or general skills linked.
             </p>
           )}
           {skills?.text ? (
-            <details className="mt-3 rounded-lg border border-slate-800/80 bg-slate-950/55 px-3 py-2">
-              <summary className="cursor-pointer text-[10px] font-semibold text-slate-300">
+            <details className="mt-3 rounded-lg border border-neutral-200/80 bg-neutral-50/55 px-3 py-2">
+              <summary className="cursor-pointer text-[10px] font-semibold text-neutral-700">
                 Agent-specific skill notes
               </summary>
-              <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap text-[10px] leading-4 text-slate-400">
+              <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap text-[10px] leading-4 text-neutral-600">
                 {skills.text}
               </pre>
             </details>
@@ -1803,7 +1825,7 @@ flowchart LR
   const renderLearningsTab = () => {
     if (loading) {
       return (
-        <div className="flex items-center justify-center py-8 text-slate-400 text-xs">
+        <div className="flex items-center justify-center py-8 text-neutral-600 text-xs">
           Loading memories...
         </div>
       );
@@ -1811,7 +1833,7 @@ flowchart LR
 
     if (!memoryEnabled) {
       return (
-        <div className="text-center py-8 text-slate-400 text-xs">
+        <div className="text-center py-8 text-neutral-600 text-xs">
           Memory is disabled for this agent. Enable it in agent settings.
         </div>
       );
@@ -1824,7 +1846,7 @@ flowchart LR
 
     if (hasNoMemories) {
       return (
-        <div className="text-center py-8 text-slate-400 text-xs">
+        <div className="text-center py-8 text-neutral-600 text-xs">
           No learnings yet. The agent will learn from your interactions over time.
         </div>
       );
@@ -1834,9 +1856,9 @@ flowchart LR
       <div className="space-y-4">
         {/* Overall Memories */}
         {hasOverallMemory && (
-          <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
-            <div className="px-3 py-2 border-b border-slate-800/50 bg-slate-800/30 flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wide">
+          <div className="rounded-lg border border-neutral-200/70 bg-white/70 overflow-hidden">
+            <div className="px-3 py-2 border-b border-neutral-200/50 bg-neutral-100/30 flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-neutral-700 uppercase tracking-wide">
                 General Learnings
               </span>
               <div className="flex items-center gap-1">
@@ -1844,7 +1866,7 @@ flowchart LR
                   type="button"
                   onClick={handleStartEditOverall}
                   disabled={saving}
-                  className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-50"
+                  className="p-1 rounded hover:bg-neutral-200/50 text-neutral-600 hover:text-neutral-900 transition-colors disabled:opacity-50"
                   title={t('common.action.edit')}
                 >
                   <Pencil className="w-3 h-3" />
@@ -1853,7 +1875,7 @@ flowchart LR
                   type="button"
                   onClick={handleDeleteOverall}
                   disabled={saving}
-                  className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-rose-400 transition-colors disabled:opacity-50"
+                  className="p-1 rounded hover:bg-neutral-200/50 text-neutral-600 hover:text-rose-400 transition-colors disabled:opacity-50"
                   title={t('common.action.delete')}
                 >
                   <Trash2 className="w-3 h-3" />
@@ -1867,13 +1889,13 @@ flowchart LR
                     value={overallEditText}
                     onChange={e => setOverallEditText(e.target.value)}
                     rows={4}
-                    className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
+                    className="w-full rounded-md border border-neutral-200/70 bg-neutral-50/60 px-2.5 py-1.5 text-xs text-neutral-950 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
                   />
                   <div className="flex items-center gap-2 justify-end">
                     <button
                       type="button"
                       onClick={handleCancelEditOverall}
-                      className="rounded-md border border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:bg-slate-800"
+                      className="rounded-md border border-neutral-200 px-2.5 py-1 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100"
                     >
                       Cancel
                     </button>
@@ -1889,11 +1911,11 @@ flowchart LR
                 </div>
               ) : (
                 <>
-                  <p className="text-xs text-slate-300 whitespace-pre-wrap">
+                  <p className="text-xs text-neutral-700 whitespace-pre-wrap">
                     {memories?.overall?.text}
                   </p>
                   {memories?.overall?.updatedAt && (
-                    <p className="mt-2 text-[10px] text-slate-500">
+                    <p className="mt-2 text-[10px] text-neutral-500">
                       Last updated: {new Date(memories.overall.updatedAt).toLocaleDateString()}
                     </p>
                   )}
@@ -1905,13 +1927,13 @@ flowchart LR
 
         {/* App Memories */}
         {hasAppMemories && (
-          <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
-            <div className="px-3 py-2 border-b border-slate-800/50 bg-slate-800/30">
-              <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wide">
+          <div className="rounded-lg border border-neutral-200/70 bg-white/70 overflow-hidden">
+            <div className="px-3 py-2 border-b border-neutral-200/50 bg-neutral-100/30">
+              <span className="text-[11px] font-semibold text-neutral-700 uppercase tracking-wide">
                 App Learnings
               </span>
             </div>
-            <div className="divide-y divide-slate-800/50">
+            <div className="divide-y divide-neutral-200/50">
               {Object.entries(memories?.apps || {}).map(([appId, appMemories]) => (
                 <div key={appId} className="px-3 py-2">
                   <div className="flex items-center gap-2 mb-1">
@@ -1928,7 +1950,7 @@ flowchart LR
                       return (
                         <li
                           key={memory.id}
-                          className="rounded-md border border-slate-800/50 bg-slate-950/40 p-2"
+                          className="rounded-md border border-neutral-200/50 bg-neutral-50/40 p-2"
                         >
                           {isEditing ? (
                             <div className="space-y-2">
@@ -1936,13 +1958,13 @@ flowchart LR
                                 value={memoryEditContent}
                                 onChange={e => setMemoryEditContent(e.target.value)}
                                 rows={2}
-                                className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
+                                className="w-full rounded-md border border-neutral-200/70 bg-neutral-50/60 px-2.5 py-1.5 text-xs text-neutral-950 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
                               />
                               <div className="flex items-center gap-2 justify-end">
                                 <button
                                   type="button"
                                   onClick={handleCancelEditMemory}
-                                  className="rounded-md border border-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-300 transition hover:bg-slate-800"
+                                  className="rounded-md border border-neutral-200 px-2 py-0.5 text-[10px] font-semibold text-neutral-700 transition hover:bg-neutral-100"
                                 >
                                   Cancel
                                 </button>
@@ -1958,13 +1980,13 @@ flowchart LR
                             </div>
                           ) : (
                             <div className="flex items-start justify-between gap-2">
-                              <p className="text-xs text-slate-300 flex-1">{memory.content}</p>
+                              <p className="text-xs text-neutral-700 flex-1">{memory.content}</p>
                               <div className="flex items-center gap-1 shrink-0">
                                 <button
                                   type="button"
                                   onClick={() => handleStartEditMemory('app', appId, memory)}
                                   disabled={saving}
-                                  className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-50"
+                                  className="p-0.5 rounded hover:bg-neutral-200/50 text-neutral-600 hover:text-neutral-900 transition-colors disabled:opacity-50"
                                   title={t('common.action.edit')}
                                 >
                                   <Pencil className="w-2.5 h-2.5" />
@@ -1973,7 +1995,7 @@ flowchart LR
                                   type="button"
                                   onClick={() => handleDeleteMemory('app', appId, memory.id)}
                                   disabled={saving}
-                                  className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-rose-400 transition-colors disabled:opacity-50"
+                                  className="p-0.5 rounded hover:bg-neutral-200/50 text-neutral-600 hover:text-rose-400 transition-colors disabled:opacity-50"
                                   title={t('common.action.delete')}
                                 >
                                   <Trash2 className="w-2.5 h-2.5" />
@@ -1993,13 +2015,13 @@ flowchart LR
 
         {/* Website Memories */}
         {hasWebsiteMemories && (
-          <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
-            <div className="px-3 py-2 border-b border-slate-800/50 bg-slate-800/30">
-              <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wide">
+          <div className="rounded-lg border border-neutral-200/70 bg-white/70 overflow-hidden">
+            <div className="px-3 py-2 border-b border-neutral-200/50 bg-neutral-100/30">
+              <span className="text-[11px] font-semibold text-neutral-700 uppercase tracking-wide">
                 Website Learnings
               </span>
             </div>
-            <div className="divide-y divide-slate-800/50">
+            <div className="divide-y divide-neutral-200/50">
               {Object.entries(memories?.websites || {}).map(([urlKey, websiteMemories]) => (
                 <div key={urlKey} className="px-3 py-2">
                   <div className="flex items-center gap-2 mb-1">
@@ -2016,7 +2038,7 @@ flowchart LR
                       return (
                         <li
                           key={memory.id}
-                          className="rounded-md border border-slate-800/50 bg-slate-950/40 p-2"
+                          className="rounded-md border border-neutral-200/50 bg-neutral-50/40 p-2"
                         >
                           {isEditing ? (
                             <div className="space-y-2">
@@ -2024,13 +2046,13 @@ flowchart LR
                                 value={memoryEditContent}
                                 onChange={e => setMemoryEditContent(e.target.value)}
                                 rows={2}
-                                className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
+                                className="w-full rounded-md border border-neutral-200/70 bg-neutral-50/60 px-2.5 py-1.5 text-xs text-neutral-950 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
                               />
                               <div className="flex items-center gap-2 justify-end">
                                 <button
                                   type="button"
                                   onClick={handleCancelEditMemory}
-                                  className="rounded-md border border-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-300 transition hover:bg-slate-800"
+                                  className="rounded-md border border-neutral-200 px-2 py-0.5 text-[10px] font-semibold text-neutral-700 transition hover:bg-neutral-100"
                                 >
                                   Cancel
                                 </button>
@@ -2046,13 +2068,13 @@ flowchart LR
                             </div>
                           ) : (
                             <div className="flex items-start justify-between gap-2">
-                              <p className="text-xs text-slate-300 flex-1">{memory.content}</p>
+                              <p className="text-xs text-neutral-700 flex-1">{memory.content}</p>
                               <div className="flex items-center gap-1 shrink-0">
                                 <button
                                   type="button"
                                   onClick={() => handleStartEditMemory('website', urlKey, memory)}
                                   disabled={saving}
-                                  className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-50"
+                                  className="p-0.5 rounded hover:bg-neutral-200/50 text-neutral-600 hover:text-neutral-900 transition-colors disabled:opacity-50"
                                   title={t('common.action.edit')}
                                 >
                                   <Pencil className="w-2.5 h-2.5" />
@@ -2061,7 +2083,7 @@ flowchart LR
                                   type="button"
                                   onClick={() => handleDeleteMemory('website', urlKey, memory.id)}
                                   disabled={saving}
-                                  className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-rose-400 transition-colors disabled:opacity-50"
+                                  className="p-0.5 rounded hover:bg-neutral-200/50 text-neutral-600 hover:text-rose-400 transition-colors disabled:opacity-50"
                                   title={t('common.action.delete')}
                                 >
                                   <Trash2 className="w-2.5 h-2.5" />
@@ -2084,11 +2106,11 @@ flowchart LR
 
   const renderEquipmentTab = () => (
     <div className="space-y-3">
-      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+      <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600">
           Equipment
         </div>
-        <p className="mt-2 text-xs leading-5 text-slate-300">
+        <p className="mt-2 text-xs leading-5 text-neutral-700">
           Devices and hardware surfaces this agent can use, based on configured device metadata,
           security profiles, and enabled tools.
         </p>
@@ -2097,17 +2119,16 @@ flowchart LR
       {equipmentItems.length > 0 ? (
         <div className="grid gap-2 sm:grid-cols-2">
           {equipmentItems.map(item => (
-            <div
-              key={item.id}
-              className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3"
-            >
+            <div key={item.id} className="rounded-lg border border-neutral-200/70 bg-white/70 p-3">
               <div className="flex items-start gap-2">
-                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-700/70 bg-slate-950/60 text-slate-200">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200/70 bg-neutral-50/60 text-neutral-900">
                   {item.icon}
                 </span>
                 <div className="min-w-0">
-                  <div className="truncate text-xs font-semibold text-slate-100">{item.label}</div>
-                  <div className="mt-1 break-words text-[11px] leading-4 text-slate-400">
+                  <div className="truncate text-xs font-semibold text-neutral-950">
+                    {item.label}
+                  </div>
+                  <div className="mt-1 break-words text-[11px] leading-4 text-neutral-600">
                     {item.detail}
                   </div>
                 </div>
@@ -2116,7 +2137,7 @@ flowchart LR
           ))}
         </div>
       ) : (
-        <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3 text-xs leading-5 text-slate-400">
+        <div className="rounded-lg border border-neutral-200/70 bg-white/70 p-3 text-xs leading-5 text-neutral-600">
           No structured equipment metadata is exposed for this agent yet. Desktop, mobile, printer,
           and other device access will appear here when the agent config or enabled tools provide
           it.
@@ -2133,20 +2154,20 @@ flowchart LR
 
     return (
       <div className="space-y-3">
-        <div className="flex items-center justify-between text-[11px] text-slate-400">
+        <div className="flex items-center justify-between text-[11px] text-neutral-600">
           <span>{updatedAtLabel ? `Updated ${updatedAtLabel}` : 'No proposals yet.'}</span>
           <button
             type="button"
             onClick={fetchLearningProposals}
             disabled={loadingProposals}
-            className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-0.5 text-[10px] text-slate-200 transition hover:border-sky-400/40 hover:text-white disabled:opacity-60"
+            className="rounded border border-neutral-200/60 bg-white/60 px-2 py-0.5 text-[10px] text-neutral-900 transition hover:border-sky-400/40 hover:text-white disabled:opacity-60"
           >
             {loadingProposals ? 'Refreshing...' : 'Refresh'}
           </button>
         </div>
 
         {loadingProposals && !learningProposals && (
-          <div className="text-center py-6 text-slate-400 text-xs">
+          <div className="text-center py-6 text-neutral-600 text-xs">
             {t('agents.memories.proposals.loading')}
           </div>
         )}
@@ -2158,42 +2179,42 @@ flowchart LR
         )}
 
         {!loadingProposals && !proposalsError && !hasAny && (
-          <div className="text-center py-6 text-slate-400 text-xs">
+          <div className="text-center py-6 text-neutral-600 text-xs">
             No learning proposals yet. The agent will surface suggestions after sessions.
           </div>
         )}
 
         {agentLearningProposals.length > 0 && (
           <div className="space-y-2">
-            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+            <div className="text-[11px] font-semibold text-neutral-600 uppercase tracking-wide">
               Suggested learnings
             </div>
             {agentLearningProposals.map((proposal, index) => (
               <div
                 key={proposal.id ?? `${proposal.sessionId ?? 'session'}-${index}`}
-                className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3 text-xs text-slate-200"
+                className="rounded-lg border border-neutral-200/70 bg-white/70 p-3 text-xs text-neutral-900"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-neutral-600">
                   <span>{proposal.sessionId ? `Session ${proposal.sessionId}` : 'Session'}</span>
                   <span>{formatTimestamp(proposal.createdAt)}</span>
                 </div>
                 {proposal.summary ? (
-                  <p className="mt-2 text-xs text-slate-100">{proposal.summary}</p>
+                  <p className="mt-2 text-xs text-neutral-950">{proposal.summary}</p>
                 ) : null}
                 {proposal.memory ? (
                   <div className="mt-2">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-600">
                       Learning
                     </p>
-                    <p className="mt-1 text-xs text-slate-200">{proposal.memory}</p>
+                    <p className="mt-1 text-xs text-neutral-900">{proposal.memory}</p>
                   </div>
                 ) : null}
                 {proposal.examplePhrases?.length ? (
                   <div className="mt-2">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-600">
                       Example phrases
                     </p>
-                    <ul className="mt-1 space-y-1 text-xs text-slate-200">
+                    <ul className="mt-1 space-y-1 text-xs text-neutral-900">
                       {proposal.examplePhrases.map((phrase, phraseIndex) => (
                         <li key={`${phrase.phrase}-${phraseIndex}`}>"{phrase.phrase}"</li>
                       ))}
@@ -2202,10 +2223,10 @@ flowchart LR
                 ) : null}
                 {proposal.introductionPhrases?.length ? (
                   <div className="mt-2">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-600">
                       Introduction phrases
                     </p>
-                    <ul className="mt-1 space-y-1 text-xs text-slate-200">
+                    <ul className="mt-1 space-y-1 text-xs text-neutral-900">
                       {proposal.introductionPhrases.map((phrase, phraseIndex) => (
                         <li key={`${phrase}-${phraseIndex}`}>{phrase}</li>
                       ))}
@@ -2214,15 +2235,15 @@ flowchart LR
                 ) : null}
                 {proposal.scenarios?.length ? (
                   <div className="mt-2">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-600">
                       Scenarios
                     </p>
-                    <ul className="mt-1 space-y-1 text-xs text-slate-200">
+                    <ul className="mt-1 space-y-1 text-xs text-neutral-900">
                       {proposal.scenarios.map(scenario => (
                         <li key={scenario.id}>
-                          <span className="font-semibold text-slate-100">{scenario.name}</span>
+                          <span className="font-semibold text-neutral-950">{scenario.name}</span>
                           {scenario.description ? (
-                            <span className="text-slate-400"> · {scenario.description}</span>
+                            <span className="text-neutral-600"> · {scenario.description}</span>
                           ) : null}
                         </li>
                       ))}
@@ -2236,27 +2257,27 @@ flowchart LR
 
         {toolLearningProposals.length > 0 && (
           <div className="space-y-2">
-            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+            <div className="text-[11px] font-semibold text-neutral-600 uppercase tracking-wide">
               Tool proposals
             </div>
             {toolLearningProposals.map((proposal, index) => (
               <div
                 key={proposal.id ?? `${proposal.name ?? 'tool'}-${index}`}
-                className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3 text-xs text-slate-200"
+                className="rounded-lg border border-neutral-200/70 bg-white/70 p-3 text-xs text-neutral-900"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-neutral-600">
                   <span>{proposal.name || 'Untitled tool'}</span>
                   <span>{formatTimestamp(proposal.createdAt)}</span>
                 </div>
                 {proposal.description ? (
-                  <p className="mt-2 text-xs text-slate-100">{proposal.description}</p>
+                  <p className="mt-2 text-xs text-neutral-950">{proposal.description}</p>
                 ) : null}
                 {proposal.categories?.length ? (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {proposal.categories.map(category => (
                       <span
                         key={category}
-                        className="rounded-full border border-slate-700/60 bg-slate-800/60 px-2 py-0.5 text-[10px] text-slate-300"
+                        className="rounded-full border border-neutral-200/60 bg-neutral-100/60 px-2 py-0.5 text-[10px] text-neutral-700"
                       >
                         {category}
                       </span>
@@ -2265,16 +2286,16 @@ flowchart LR
                 ) : null}
                 {proposal.sampleUtterances?.length ? (
                   <div className="mt-2">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-600">
                       Sample utterances
                     </p>
-                    <div className="mt-1 text-[11px] text-slate-300">
+                    <div className="mt-1 text-[11px] text-neutral-700">
                       {proposal.sampleUtterances.join(' · ')}
                     </div>
                   </div>
                 ) : null}
                 {proposal.appId || proposal.website ? (
-                  <div className="mt-2 text-[11px] text-slate-400">
+                  <div className="mt-2 text-[11px] text-neutral-600">
                     {proposal.appId ? `App: ${proposal.appId}` : null}
                     {proposal.appId && proposal.website ? ' · ' : null}
                     {proposal.website ? `Site: ${proposal.website}` : null}
@@ -2322,13 +2343,13 @@ flowchart LR
 
         {/* Create form */}
         {isCreatingFact && (
-          <div className="border-b border-slate-700/50 pb-2 mb-1 space-y-1.5">
+          <div className="border-b border-neutral-200/50 pb-2 mb-1 space-y-1.5">
             <input
               type="text"
               value={newFactContent}
               onChange={e => setNewFactContent(e.target.value)}
               placeholder={t('agents.memories.facts.contentPlaceholder')}
-              className="w-full rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+              className="w-full rounded border border-neutral-200/70 bg-white/60 px-2 py-1 text-[11px] text-neutral-950 placeholder:text-neutral-500 focus:border-sky-500/50 focus:outline-none"
               autoFocus
             />
             <div className="flex items-center gap-1.5">
@@ -2337,12 +2358,12 @@ flowchart LR
                 value={newFactCategory}
                 onChange={e => setNewFactCategory(e.target.value)}
                 placeholder={t('agents.memories.facts.categoryOptionalPlaceholder')}
-                className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+                className="flex-1 rounded border border-neutral-200/70 bg-white/60 px-2 py-1 text-[11px] text-neutral-950 placeholder:text-neutral-500 focus:border-sky-500/50 focus:outline-none"
               />
               <button
                 type="button"
                 onClick={handleCancelCreateFact}
-                className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
+                className="px-2 py-0.5 text-[10px] text-neutral-600 hover:text-neutral-900"
               >
                 Cancel
               </button>
@@ -2360,7 +2381,7 @@ flowchart LR
 
         {/* Facts list */}
         {facts.length === 0 ? (
-          <div className="text-center py-4 text-slate-500 text-[11px]">
+          <div className="text-center py-4 text-neutral-500 text-[11px]">
             {t('agents.memories.facts.empty')}
           </div>
         ) : (
@@ -2369,7 +2390,7 @@ flowchart LR
               {paginatedFacts.map(fact => (
                 <div
                   key={fact.id}
-                  className="group flex items-start gap-2 py-1 px-1.5 rounded hover:bg-slate-800/40"
+                  className="group flex items-start gap-2 py-1 px-1.5 rounded hover:bg-neutral-100/40"
                 >
                   {editingFactId === fact.id ? (
                     <div className="flex-1 space-y-1.5">
@@ -2377,7 +2398,7 @@ flowchart LR
                         type="text"
                         value={editContent}
                         onChange={e => setEditContent(e.target.value)}
-                        className="w-full rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 focus:border-sky-500/50 focus:outline-none"
+                        className="w-full rounded border border-neutral-200/70 bg-white/60 px-2 py-1 text-[11px] text-neutral-950 focus:border-sky-500/50 focus:outline-none"
                       />
                       <div className="flex items-center gap-1.5">
                         <input
@@ -2385,12 +2406,12 @@ flowchart LR
                           value={editCategory}
                           onChange={e => setEditCategory(e.target.value)}
                           placeholder={t('agents.memories.facts.categoryPlaceholder')}
-                          className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+                          className="flex-1 rounded border border-neutral-200/70 bg-white/60 px-2 py-1 text-[11px] text-neutral-950 placeholder:text-neutral-500 focus:border-sky-500/50 focus:outline-none"
                         />
                         <button
                           type="button"
                           onClick={handleCancelEdit}
-                          className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
+                          className="px-2 py-0.5 text-[10px] text-neutral-600 hover:text-neutral-900"
                         >
                           Cancel
                         </button>
@@ -2407,7 +2428,7 @@ flowchart LR
                   ) : (
                     <>
                       <div className="flex-1 min-w-0">
-                        <p className="text-[11px] text-slate-200">{fact.content}</p>
+                        <p className="text-[11px] text-neutral-900">{fact.content}</p>
                         {fact.category && (
                           <span className="inline-block mt-0.5 px-1 py-0.5 rounded text-[9px] bg-sky-500/20 text-sky-300">
                             {fact.category}
@@ -2418,7 +2439,7 @@ flowchart LR
                         <button
                           type="button"
                           onClick={() => handleStartEdit(fact)}
-                          className="p-0.5 text-slate-400 hover:text-slate-200"
+                          className="p-0.5 text-neutral-600 hover:text-neutral-900"
                           title={t('common.action.edit')}
                         >
                           <Pencil className="w-2.5 h-2.5" />
@@ -2427,7 +2448,7 @@ flowchart LR
                           type="button"
                           onClick={() => handleDeleteFact(fact.id)}
                           disabled={saving}
-                          className="p-0.5 text-slate-400 hover:text-rose-400 disabled:opacity-50"
+                          className="p-0.5 text-neutral-600 hover:text-rose-400 disabled:opacity-50"
                           title={t('common.action.delete')}
                         >
                           <Trash2 className="w-2.5 h-2.5" />
@@ -2479,29 +2500,29 @@ flowchart LR
 
         {/* Create form */}
         {isCreatingMishearing && (
-          <div className="border-b border-slate-700/50 pb-2 mb-1 flex items-center gap-1.5">
+          <div className="border-b border-neutral-200/50 pb-2 mb-1 flex items-center gap-1.5">
             <input
               type="text"
               value={newMisheard}
               onChange={e => setNewMisheard(e.target.value)}
               placeholder={t('agents.memories.mishearings.misheardPlaceholder')}
-              className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+              className="flex-1 rounded border border-neutral-200/70 bg-white/60 px-2 py-1 text-[11px] text-neutral-950 placeholder:text-neutral-500 focus:border-sky-500/50 focus:outline-none"
               autoFocus
               onKeyDown={e => e.key === 'Enter' && handleSubmitMishearing()}
             />
-            <span className="text-slate-500 text-[10px]">→</span>
+            <span className="text-neutral-500 text-[10px]">→</span>
             <input
               type="text"
               value={newCorrected}
               onChange={e => setNewCorrected(e.target.value)}
               placeholder={t('agents.memories.mishearings.correctPlaceholder')}
-              className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+              className="flex-1 rounded border border-neutral-200/70 bg-white/60 px-2 py-1 text-[11px] text-neutral-950 placeholder:text-neutral-500 focus:border-sky-500/50 focus:outline-none"
               onKeyDown={e => e.key === 'Enter' && handleSubmitMishearing()}
             />
             <button
               type="button"
               onClick={handleCancelCreateMishearing}
-              className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
+              className="px-2 py-0.5 text-[10px] text-neutral-600 hover:text-neutral-900"
             >
               Cancel
             </button>
@@ -2518,7 +2539,7 @@ flowchart LR
 
         {/* Corrections list */}
         {editingSttCorrections.length === 0 ? (
-          <div className="text-center py-4 text-slate-500 text-[11px]">
+          <div className="text-center py-4 text-neutral-500 text-[11px]">
             {t('agents.memories.mishearings.empty')}
           </div>
         ) : (
@@ -2529,7 +2550,7 @@ flowchart LR
                 return (
                   <div
                     key={actualIndex}
-                    className="group flex items-center gap-1.5 py-1 px-1.5 rounded hover:bg-slate-800/40"
+                    className="group flex items-center gap-1.5 py-1 px-1.5 rounded hover:bg-neutral-100/40"
                   >
                     <input
                       type="text"
@@ -2538,9 +2559,9 @@ flowchart LR
                         handleUpdateSttCorrection(actualIndex, 'misheard', e.target.value)
                       }
                       placeholder={t('agents.memories.mishearings.misheardPlaceholder')}
-                      className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-0.5 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+                      className="flex-1 rounded border border-neutral-200/70 bg-white/60 px-2 py-0.5 text-[11px] text-neutral-950 placeholder:text-neutral-500 focus:border-sky-500/50 focus:outline-none"
                     />
-                    <span className="text-slate-500 text-[10px]">→</span>
+                    <span className="text-neutral-500 text-[10px]">→</span>
                     <input
                       type="text"
                       value={correction.corrected}
@@ -2548,12 +2569,12 @@ flowchart LR
                         handleUpdateSttCorrection(actualIndex, 'corrected', e.target.value)
                       }
                       placeholder={t('agents.memories.mishearings.correctPlaceholder')}
-                      className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-0.5 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+                      className="flex-1 rounded border border-neutral-200/70 bg-white/60 px-2 py-0.5 text-[11px] text-neutral-950 placeholder:text-neutral-500 focus:border-sky-500/50 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => handleRemoveSttCorrection(actualIndex)}
-                      className="p-0.5 text-slate-400 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                      className="p-0.5 text-neutral-600 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-opacity"
                       title={t('common.action.remove')}
                     >
                       <Trash2 className="w-2.5 h-2.5" />
@@ -2621,15 +2642,13 @@ flowchart LR
           </div>
         </div>
       }
-      maxWidth="4xl"
+      maxWidth="3xl"
       zIndex={100015}
-      className="aglit-agent-settings-dialog-light"
       overlayClassName="bg-neutral-950/45 backdrop-blur-sm"
-      contentClassName="aglit-agent-settings-dialog-light-content px-2 py-2 sm:px-3 sm:py-3"
-      fullScreenOnCompact
+      contentClassName="bg-white px-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pt-2 sm:px-4 sm:pb-4 sm:pt-4"
     >
-      <div className="grid min-h-0 gap-3 text-xs sm:min-h-[360px] sm:grid-cols-[150px_minmax(0,1fr)] sm:text-sm">
-        <div className="overflow-x-auto overscroll-x-contain border-b border-slate-700 pb-1 sm:overflow-visible sm:border-b-0 sm:pb-0">
+      <div className="grid min-h-0 gap-3 text-xs sm:min-h-[400px] sm:grid-cols-[164px_minmax(0,1fr)] sm:text-sm">
+        <div className="overflow-x-auto overscroll-x-contain border-b border-neutral-200 pb-1 sm:overflow-visible sm:border-b-0 sm:pb-0">
           <div className="flex min-w-max snap-x snap-mandatory sm:min-w-0 sm:flex-col sm:border-r sm:pr-2">
             {tabs.map(tab => {
               const isActive = activeTab === tab.id;
@@ -2640,8 +2659,8 @@ flowchart LR
                   onClick={() => setActiveTab(tab.id)}
                   className={`flex min-h-11 snap-start items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[11px] font-semibold transition-colors sm:min-h-0 sm:rounded-md sm:border-b-0 sm:py-1.5 sm:text-xs ${
                     isActive
-                      ? 'border-sky-400 bg-slate-800/70 text-sky-300'
-                      : 'border-transparent text-slate-400 hover:bg-slate-800/40 hover:text-slate-200'
+                      ? 'border-sky-600 bg-sky-50 text-sky-800'
+                      : 'border-transparent text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950'
                   }`}
                 >
                   {tab.icon}
@@ -2654,12 +2673,18 @@ flowchart LR
 
         <div className="min-w-0 space-y-2">
           {error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
               {error}
             </div>
           )}
 
-          <div className="max-h-[calc(100dvh-13rem)] overflow-y-auto pr-1 sm:max-h-[380px]">
+          {activeTab === 'team' && teamEnergyError ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              {teamEnergyError}
+            </div>
+          ) : null}
+
+          <div className="max-h-[calc(100dvh-13rem)] overflow-y-auto pr-1 sm:max-h-[440px]">
             {activeTab === 'overview' && renderOverviewTab()}
             {activeTab === 'team' && renderTeamEnergyTabV2()}
             {activeTab === 'memory' && renderLearningsTab()}
