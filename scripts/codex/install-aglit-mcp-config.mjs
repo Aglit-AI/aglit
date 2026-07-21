@@ -135,6 +135,8 @@ const envPattern = new RegExp(
 );
 const orphanedAglitMcpValuesPattern =
   /\n+command = "[^"]+"\nargs = \["[^"]*mcp-stdio-server\.js"[^\n]*\]\ntool_timeout_sec = \d+\n\nSERVER_PORT = "[^"]+"\nAGLIT_SDK_BYPASS_XPC = "1"\nAGLIT_SDK_ALLOW_SOCKET_FALLBACK = "1"(?:\nAGLIT_SDK_ALLOW_HTTP_FALLBACK = "0")?(?:\nAGLIT_SDK_TRANSPORT = "(?:http|ipc)")?\nAGLIT_ENABLE_MCP_FILE_LOG = "1"\nAGLIT_SUPPRESS_STDIO_LOGS = "1"(?:\nAGLIT_USER_DATA_PATH = "[^"]+")?\n/gm;
+const orphanedAglitMcpCommandPattern =
+  /(^|\n)command = "[^"]+"\nargs = \["[^"]*mcp-stdio-server\.js"[^\n]*\]\ntool_timeout_sec = \d+(?:\.\d+)?(?=\n(?:\s*\n)*\[|\s*$)/gm;
 const orphanedAglitMcpEnvLinePattern =
   /(^|\n)(?:SERVER_PORT|AGLIT_SDK_BYPASS_XPC|AGLIT_SDK_ALLOW_SOCKET_FALLBACK|AGLIT_SDK_ALLOW_HTTP_FALLBACK|AGLIT_SDK_TRANSPORT|AGLIT_ENABLE_MCP_FILE_LOG|AGLIT_SUPPRESS_STDIO_LOGS|AGLIT_USER_DATA_PATH) = "[^"]+"\n/gm;
 const envLines = [
@@ -160,6 +162,7 @@ const cleaned = current
   .replace(serverPattern, '')
   .replace(envPattern, '')
   .replace(orphanedAglitMcpValuesPattern, '\n')
+  .replace(orphanedAglitMcpCommandPattern, '\n')
   .replace(orphanedAglitMcpEnvLinePattern, '\n')
   .trimEnd();
 const next = `${cleaned}\n${block}`.trimStart();
