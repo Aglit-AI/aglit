@@ -107,7 +107,7 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
   });
 
-  it('does not let a stale inactive snapshot replace recent local active resend state', () => {
+  it('projects an authoritative inactive snapshot over local optimistic state', () => {
     const sessionId = 'session-resend';
     const now = Date.now();
 
@@ -130,11 +130,11 @@ describe('sessionStreamingStore', () => {
     });
 
     const current = useSessionStreamingStore.getState().activeSessions[sessionId];
-    expect(current.isStreaming).toBe(true);
-    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+    expect(current.isStreaming).toBe(false);
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
   });
 
-  it('keeps an accepted local dispatch active through a newer transitional snapshot', () => {
+  it('projects a newer transitional snapshot without a client-side grace window', () => {
     const sessionId = 'session-newer-transitional-snapshot';
     const now = Date.now();
 
@@ -142,7 +142,6 @@ describe('sessionStreamingStore', () => {
       startedAt: now,
       lastActivity: now,
       isStreaming: true,
-      localDispatchAt: now,
     });
 
     useSessionStreamingStore.getState().applySseSnapshot({
@@ -157,8 +156,7 @@ describe('sessionStreamingStore', () => {
     });
 
     const current = useSessionStreamingStore.getState().activeSessions[sessionId];
-    expect(current.isStreaming).toBe(true);
-    expect(current.localDispatchAt).toBe(now);
+    expect(current.isStreaming).toBe(false);
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
   });
 
@@ -170,7 +168,6 @@ describe('sessionStreamingStore', () => {
       startedAt: now,
       lastActivity: now,
       isStreaming: true,
-      localDispatchAt: now,
     });
 
     useSessionStreamingStore.getState().applySseSnapshot({
@@ -187,7 +184,6 @@ describe('sessionStreamingStore', () => {
     const current = useSessionStreamingStore.getState().activeSessions[sessionId];
     expect(current.isStreaming).toBe(true);
     expect(current.streamId).toBe('stream-authoritative');
-    expect(current.localDispatchAt).toBeUndefined();
   });
 
   it('clears a pending local dispatch on an explicit local completion update', () => {
@@ -197,7 +193,6 @@ describe('sessionStreamingStore', () => {
     useSessionStreamingStore.getState().markSessionActive(sessionId, {
       lastActivity: now,
       isStreaming: true,
-      localDispatchAt: now,
     });
     useSessionStreamingStore.getState().markSessionActive(sessionId, {
       lastActivity: now + 1,
@@ -206,10 +201,9 @@ describe('sessionStreamingStore', () => {
 
     const current = useSessionStreamingStore.getState().activeSessions[sessionId];
     expect(current.isStreaming).toBe(false);
-    expect(current.localDispatchAt).toBeUndefined();
   });
 
-  it('keeps a newer local send active when an older stopped snapshot arrives', () => {
+  it('accepts an authoritative stopped snapshot over local optimistic state', () => {
     const sessionId = 'session-stale-stopped';
     const now = Date.now();
 
@@ -231,12 +225,12 @@ describe('sessionStreamingStore', () => {
     });
 
     const current = useSessionStreamingStore.getState().activeSessions[sessionId];
-    expect(current.status).toBe('active');
-    expect(current.isStreaming).toBe(true);
+    expect(current.status).toBe('stopped');
+    expect(current.isStreaming).toBe(false);
     expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBeUndefined();
   });
 
-  it('does not let stale recently-ended state clear a newer local send', () => {
+  it('clears local optimistic state when the authoritative snapshot marks it ended', () => {
     const sessionId = 'session-stale-recently-ended';
     const now = Date.now();
 
@@ -248,10 +242,8 @@ describe('sessionStreamingStore', () => {
 
     useSessionStreamingStore.getState().applySseSnapshot({}, [sessionId]);
 
-    const current = useSessionStreamingStore.getState().activeSessions[sessionId];
-    expect(current.status).toBe('active');
-    expect(current.isStreaming).toBe(true);
-    expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBeUndefined();
+    expect(useSessionStreamingStore.getState().activeSessions[sessionId]).toBeUndefined();
+    expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBe(true);
   });
 
   it('accepts an equal or newer backend stop after a local send', () => {
@@ -281,7 +273,7 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
   });
 
-  it('preserves locally launched session visibility through stale snapshots', () => {
+  it('projects backend visibility metadata rather than retaining local metadata', () => {
     const sessionId = 'session-new-chat';
     const now = Date.now();
 
@@ -304,12 +296,12 @@ describe('sessionStreamingStore', () => {
     });
 
     const current = useSessionStreamingStore.getState().activeSessions[sessionId];
-    expect(current.showInRecentConversations).toBe(true);
-    expect(current.isStreaming).toBe(true);
+    expect(current.showInRecentConversations).toBeUndefined();
+    expect(current.isStreaming).toBe(false);
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
   });
 
-  it('preserves awaiting-user-message state without treating it as run-active', () => {
+  it('projects backend awaiting-user-message state', () => {
     const sessionId = 'session-awaiting-user';
     const now = Date.now();
 
@@ -333,11 +325,9 @@ describe('sessionStreamingStore', () => {
     });
 
     const current = useSessionStreamingStore.getState().activeSessions[sessionId];
-    expect(current.awaitingUserMessage).toBe(true);
-    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
-    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(
-      false
-    );
+    expect(current.awaitingUserMessage).toBe(false);
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(true);
   });
 
   it('treats backend status-active sessions as active before stream or tool flags arrive', () => {
@@ -357,9 +347,7 @@ describe('sessionStreamingStore', () => {
     });
 
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
-    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(
-      true
-    );
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(true);
   });
 
   it('does not treat prewarmed status-active sessions as active', () => {
@@ -380,9 +368,7 @@ describe('sessionStreamingStore', () => {
     });
 
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
-    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(
-      false
-    );
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(false);
   });
 
   it('derives optimistic run activity for a pending send before SSE confirms it', () => {

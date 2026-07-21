@@ -6,12 +6,12 @@ import { Eye, FileEdit, FilePlus, FileText, Trash2 } from 'lucide-react';
 
 import { CodePreview } from '../live-stream/CodePreview';
 import {
+  SplitDiffPreview,
   extractPatchFilePath,
   sanitizeDiffDisplayText,
-  SplitDiffPreview,
 } from '../live-stream/SplitDiffPreview';
-import { Model3DPreview } from '../tools/response/file/Model3DPreview';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
+import { Model3DPreview } from '../tools/response/file/Model3DPreview';
 import { shortenPath } from './helpers';
 
 interface FileWritePreviewProps {
@@ -93,9 +93,7 @@ export const FileWritePreview = memo(({ filePath, content }: FileWritePreviewPro
         <FilePathLabel filePath={filePath} />
         <DiffStatsBadge stats={diffStats} />
       </div>
-      {content && (
-        <SplitDiffPreview diffText={diff} className="rounded border border-border/60" />
-      )}
+      {content && <SplitDiffPreview diffText={diff} className="rounded border border-border/60" />}
     </div>
   );
 });
@@ -118,7 +116,7 @@ export const FileUpdatePreview = memo(
     const effectiveFilePath =
       filePath && filePath !== 'Patch'
         ? filePath
-        : extractPatchFilePath(effectiveDiff) ?? undefined;
+        : (extractPatchFilePath(effectiveDiff) ?? undefined);
     const diffStats = summarizeDiff(effectiveDiff);
     const leadingIcon = isPatch ? <FileText size={12} /> : <FileEdit size={12} />;
     if (effectiveDiff) {
@@ -212,7 +210,7 @@ export const FileViewPreview = memo(
               value={content}
               language={language}
               textSize="xs"
-              className="max-h-[200px] rounded border border-border/60"
+              className="max-h-[200px] border-0 bg-transparent shadow-none"
             />
           )
         )}

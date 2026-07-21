@@ -1,7 +1,8 @@
-import { describe, expect, it, jest } from '@jest/globals';
 import { renderToStaticMarkup } from 'react-dom/server.node';
 
-import { FileUpdatePreview } from './file-previews';
+import { describe, expect, it, jest } from '@jest/globals';
+
+import { FileUpdatePreview, FileViewPreview } from './file-previews';
 
 jest.mock('../tools/response/file/Model3DPreview', () => ({
   Model3DPreview: () => null,
@@ -24,12 +25,7 @@ describe('FileUpdatePreview', () => {
 
   it('renders a raw patch through the shared semantic diff surface', () => {
     const markup = renderToStaticMarkup(
-      <FileUpdatePreview
-        action="patch"
-        filePath="Patch"
-        content={patch}
-        language="tsx"
-      />
+      <FileUpdatePreview action="patch" filePath="Patch" content={patch} language="tsx" />
     );
 
     expect(markup).toContain('.../desktop-app/src/example.tsx');
@@ -40,5 +36,17 @@ describe('FileUpdatePreview', () => {
     expect(markup).toContain('text-slate-950');
     expect(markup).not.toContain('text-sky-400');
     expect(markup).not.toContain('border-slate-700');
+  });
+});
+
+describe('FileViewPreview', () => {
+  it('does not add a second bordered card around the shared code preview', () => {
+    const markup = renderToStaticMarkup(
+      <FileViewPreview filePath="/tmp/example.ts" content="const ok = true;" language="ts" />
+    );
+
+    expect(markup).toContain('border-0');
+    expect(markup).toContain('bg-transparent');
+    expect(markup).toContain('shadow-none');
   });
 });

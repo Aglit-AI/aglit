@@ -6393,7 +6393,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               agentName: resolvedAgentName,
               lastActivity: localDispatchAt,
               isStreaming: true,
-              localDispatchAt,
             });
             updateLocalSessionContext(activeSessionId, {
               awaitingUserMessage: false,
@@ -6981,13 +6980,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
           deviceId={remoteRouteDeviceId ?? undefined}
           variant="full"
+          isFullscreenOverride={shouldRenderPublicStreamOnlyLayout}
           showControls={!shouldRenderPublicSplitLayout}
           borderless={true}
           className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
           suppressInteractionBlockedNotice={false}
-          suppressInternalLandscapeRotation={
-            isMobileEmbeddedPublicChat || isMobileLandscapeSplitViewport
-          }
+          suppressInternalLandscapeRotation={isMobileLandscapeSplitViewport}
           suppressStatusOverlay={false}
           onClose={handleClosePublicStreamPane}
           onOpenStream={openLiveStreamWithTracking}

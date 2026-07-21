@@ -193,11 +193,19 @@ describe('sseSubscriptionManager session lifecycle state', () => {
       }),
     ]);
 
-    expect(manager.getSession(sessionId)).toMatchObject({
-      status: 'stopped',
-      streamId: 'stream-1',
-      messageStreamActive: false,
-      hasPendingApproval: false,
-    });
+    expect(manager.getSession(sessionId)).toBeUndefined();
+    expect(manager.getRecentlyEndedSessionIds()).toContain(sessionId);
+  });
+
+  it('removes an invocation omitted by the next successful backend snapshot', () => {
+    const sessionId = 'session-no-longer-active';
+    manager.updateSessions([makeSnapshot(sessionId)]);
+
+    expect(manager.getSession(sessionId)?.status).toBe('active');
+
+    manager.updateSessions([]);
+
+    expect(manager.getSession(sessionId)).toBeUndefined();
+    expect(manager.getRecentlyEndedSessionIds()).toContain(sessionId);
   });
 });

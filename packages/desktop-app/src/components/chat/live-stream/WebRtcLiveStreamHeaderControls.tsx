@@ -262,7 +262,11 @@ export function WebRtcLiveStreamHeaderControls({
 
   const actionItems: React.ReactNode[] = [];
   const pushAction = (key: string, node: React.ReactNode) => {
-    actionItems.push(<div key={key}>{node}</div>);
+    actionItems.push(
+      <div key={key} className="flex h-9 w-9 shrink-0 items-center justify-center leading-none">
+        {node}
+      </div>
+    );
   };
 
   if (onToggleFullscreen) {

@@ -493,7 +493,6 @@ export const useChatInputStream = (
         agentName: normalizedInvocationAgentName,
         lastActivity: localDispatchAt,
         isStreaming: true,
-        localDispatchAt,
         prewarm: false,
       });
 

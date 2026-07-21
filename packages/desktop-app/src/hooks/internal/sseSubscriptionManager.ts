@@ -1430,7 +1430,6 @@ class SSESubscriptionManager {
     const previousSessions = new Map(this.sessions);
     const currentSessionIds = new Set<string>();
     let hasStopOrEndTransition = false;
-    const SNAPSHOT_GAP_SESSION_TTL_MS = 5 * 60_000;
 
     // Clear existing sessions and rebuild from snapshot
     this.sessions.clear();
@@ -1625,21 +1624,11 @@ class SSESubscriptionManager {
     }
 
     // Unsubscribe from sessions that are no longer in the active list
-    const now = Date.now();
     for (const sessionId of previousSessions.keys()) {
       if (!currentSessionIds.has(sessionId)) {
-        const previousSession = previousSessions.get(sessionId);
-        // Preserve recently active or stopped sessions during SSE reconnection gaps.
-        // Without this, sessions disappear from the UI when the global SSE stream
-        // errors and the reconnection snapshot doesn't yet include them.
-        if (previousSession?.status === 'active' || previousSession?.status === 'stopped') {
-          const lastActivity = previousSession.lastActivity ?? now;
-          if (now - lastActivity < SNAPSHOT_GAP_SESSION_TTL_MS) {
-            this.sessions.set(sessionId, previousSession);
-            currentSessionIds.add(sessionId);
-            continue;
-          }
-        }
+        // A successfully received snapshot is authoritative. Connection failures retain the
+        // existing map because updateSessions is never called; once a snapshot arrives, a
+        // missing invocation is terminal and must not be kept alive by a client-side TTL.
         sessionEventsManager.unsubscribeFromSession(sessionId);
         this.markSessionEnded(sessionId);
         hasStopOrEndTransition = true;

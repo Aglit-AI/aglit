@@ -29,7 +29,7 @@ describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
     }
   );
 
-  it('preserves the decoded desktop orientation in a narrow portrait viewport', () => {
+  it('rotates a fullscreen desktop stream to use a narrow portrait viewport', () => {
     expect(
       shouldUseTinyLandscapeVisualStreamLayout({
         suppressInternalLandscapeRotation: false,
@@ -39,7 +39,7 @@ describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
         streamType: 'desktop',
         viewportSize: portraitPhone,
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it.each(['desktop', 'app', 'browser'] as const)(
@@ -71,7 +71,7 @@ describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
     ).toBe(false);
   });
 
-  it('does not rotate expanded streams inside the mobile WebView', () => {
+  it('rotates expanded desktop streams inside the mobile WebView', () => {
     expect(
       shouldUseTinyLandscapeVisualStreamLayout({
         suppressInternalLandscapeRotation: false,
@@ -81,7 +81,7 @@ describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
         streamType: 'desktop',
         viewportSize: portraitPhone,
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 });
 

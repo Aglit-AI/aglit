@@ -10,6 +10,10 @@ $defs:
         type: string
         const: continue
         description: Action to perform.
+        x_aglit_ai_action_presentation:
+          continue:
+            actionLabel: Task Continue
+            resolvedToolId: p1_task
       workspace_id:
         type: string
         description: Optional workspace ID. When omitted, searches the current session workspace and default user workspace.

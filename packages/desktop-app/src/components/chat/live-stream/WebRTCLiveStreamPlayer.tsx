@@ -1010,7 +1010,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     streamType,
     viewportSize,
   });
-  const fullscreenActionRailWidth = floatingRightContent && !mobileClient ? 92 : 0;
+  const fullscreenActionRailWidth = floatingRightContent ? (mobileClient ? 48 : 92) : 0;
   const mobileFullscreenActionRailWidth =
     'max(3rem, var(--aglit-native-safe-area-left, env(safe-area-inset-left, 0px)))';
   const fullscreenMediaViewportStyle = isFullscreenLike

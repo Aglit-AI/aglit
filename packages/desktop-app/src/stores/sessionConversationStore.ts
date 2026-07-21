@@ -5,7 +5,7 @@
  * Heavy conversation payloads are hydrated per window instead of being
  * broadcast across BrowserWindows.
  */
-import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
+import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 type SessionContext = SessionConversation['sessionContext'];
@@ -313,6 +313,61 @@ const dedupeSessionMessages = (messages: SessionMessage[]): SessionMessage[] => 
   return deduped;
 };
 
+const buildToolExecutionMergeKey = (execution: ToolExecutionRecord): string => {
+  const explicitId = typeof execution.id === 'string' ? execution.id.trim() : '';
+  if (explicitId) {
+    return `id:${explicitId}`;
+  }
+  const toolName = typeof execution.toolName === 'string' ? execution.toolName.trim() : '';
+  return `fallback:${toolName}:${normalizeDialogTimestamp(execution.timestamp)}`;
+};
+
+const mergeToolExecutionRecord = (
+  existing: ToolExecutionRecord,
+  incoming: ToolExecutionRecord
+): ToolExecutionRecord => ({
+  ...existing,
+  ...incoming,
+  arguments:
+    incoming.arguments && Object.keys(incoming.arguments).length > 0
+      ? incoming.arguments
+      : existing.arguments,
+  result: incoming.result ?? existing.result,
+  presentation: incoming.presentation ?? existing.presentation,
+  metadata: {
+    ...(existing.metadata ?? {}),
+    ...(incoming.metadata ?? {}),
+  },
+});
+
+/**
+ * Session history and live event payloads are intentionally paginated/sparse. Merge tool
+ * executions monotonically by their backend execution ID so a message-only refresh cannot
+ * temporarily remove already-rendered tool pills. A matching incoming record remains
+ * authoritative for lifecycle fields while retaining richer data omitted by compact snapshots.
+ */
+const mergeSessionToolExecutions = (
+  existing: ToolExecutionRecord[],
+  incoming: ToolExecutionRecord[]
+): ToolExecutionRecord[] => {
+  const merged = new Map<string, ToolExecutionRecord>();
+  for (const execution of existing) {
+    merged.set(buildToolExecutionMergeKey(execution), execution);
+  }
+  for (const execution of incoming) {
+    const key = buildToolExecutionMergeKey(execution);
+    const current = merged.get(key);
+    merged.set(key, current ? mergeToolExecutionRecord(current, execution) : execution);
+  }
+  return [...merged.values()].sort((left, right) => {
+    const timestampDelta =
+      normalizeDialogTimestamp(left.timestamp) - normalizeDialogTimestamp(right.timestamp);
+    return timestampDelta !== 0
+      ? timestampDelta
+      : buildToolExecutionMergeKey(left).localeCompare(buildToolExecutionMergeKey(right));
+  });
+};
+
 const hasPartialMessageWindow = (conversation: SessionConversation): boolean => {
   const context = conversation.sessionContext ?? {};
   const loadedCount =
@@ -390,10 +445,15 @@ export const mergeConversationPreservingLocalState = (
           return buildMessageMergeKey(left).localeCompare(buildMessageMergeKey(right));
         })
   );
+  const mergedToolExecutions = mergeSessionToolExecutions(
+    existing.toolExecutions ?? [],
+    sanitizedConversation.toolExecutions ?? []
+  );
 
   return {
     ...sanitizedConversation,
     messages: mergedMessages,
+    toolExecutions: mergedToolExecutions,
     ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
   };
 };

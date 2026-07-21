@@ -45,8 +45,6 @@ interface ActiveSessionMetadata {
   recentPreviewFramePath?: string | null;
   previewFramePath?: string | null;
   screenshotPath?: string | null;
-  /** Timestamp for a locally accepted send awaiting authoritative runtime activity. */
-  localDispatchAt?: number;
 }
 
 export interface ActiveSessionEntry extends ActiveSessionMetadata {
@@ -135,9 +133,6 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
   };
 };
 
-const LOCAL_ACTIVE_SSE_GRACE_MS = 5_000;
-const LOCAL_DISPATCH_SSE_GRACE_MS = 15_000;
-
 const isSessionStreamingDebugLoggingEnabled = (): boolean => {
   if (process.env.NODE_ENV === 'development') {
     return true;
@@ -175,14 +170,10 @@ const summarizeSessionEntryForDebug = (entry: ActiveSessionEntry | undefined | n
     showInRecentConversations: entry.showInRecentConversations ?? null,
     recentPreviewFramePath: entry.recentPreviewFramePath ?? null,
     pausedAction: entry.pausedAction ? entry.pausedAction.type : null,
-    localDispatchAt: entry.localDispatchAt ?? null,
   };
 };
 
-const debugSessionStreamingStore = (
-  source: string,
-  payload: Record<string, unknown>
-): void => {
+const debugSessionStreamingStore = (source: string, payload: Record<string, unknown>): void => {
   if (!isSessionStreamingDebugLoggingEnabled()) {
     return;
   }
@@ -204,8 +195,7 @@ const isInactiveAwaitingUserAction = (pausedAction: SessionPausedAction | null |
   const action = typeof args?.action === 'string' ? args.action : null;
   const hasFinalMessage = typeof args?.finalMessage === 'string' && args.finalMessage.length > 0;
   return Boolean(
-    (action && INACTIVE_AWAITING_SYSTEM_ACTIONS.has(action)) ||
-      (!action && hasFinalMessage)
+    (action && INACTIVE_AWAITING_SYSTEM_ACTIONS.has(action)) || (!action && hasFinalMessage)
   );
 };
 
@@ -228,11 +218,11 @@ export const deriveSessionActivityState = (
   const isRunActive =
     canShowRunControls &&
     Boolean(
-        options?.optimisticRunActive === true ||
-        hasActiveStatus ||
-        entry?.isStreaming === true ||
-        entry?.hasPendingApproval === true ||
-        hasActivePausedAction
+      options?.optimisticRunActive === true ||
+      hasActiveStatus ||
+      entry?.isStreaming === true ||
+      entry?.hasPendingApproval === true ||
+      hasActivePausedAction
     );
 
   return {
@@ -297,9 +287,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       const session = sseSubscriptionManager.getSession(sessionId);
       const managerRunActive = Boolean(
         (session?.status === 'active' && session?.prewarm !== true) ||
-          session?.messageStreamActive ||
-          session?.toolExecutionActive ||
-          session?.hasPendingApproval
+        session?.messageStreamActive ||
+        session?.toolExecutionActive ||
+        session?.hasPendingApproval
       );
       return deriveSessionActivityState(undefined, {
         optimisticRunActive: options?.optimisticRunActive === true || managerRunActive,
@@ -348,10 +338,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             metadata?.recentPreviewFramePath ?? existing?.recentPreviewFramePath ?? null,
           previewFramePath: metadata?.previewFramePath ?? existing?.previewFramePath ?? null,
           screenshotPath: metadata?.screenshotPath ?? existing?.screenshotPath ?? null,
-          localDispatchAt:
-            metadata?.isStreaming === false
-              ? undefined
-              : (metadata?.localDispatchAt ?? existing?.localDispatchAt),
         };
         const nextEnded = { ...state.endedSessions };
         if (nextStatus === 'active' && nextEnded[sessionId]) {
@@ -418,7 +404,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           recentPreviewFramePath: existing?.recentPreviewFramePath ?? null,
           previewFramePath: existing?.previewFramePath ?? null,
           screenshotPath: existing?.screenshotPath ?? null,
-          localDispatchAt: undefined,
         };
         debugSessionStreamingStore('mark-stopped-locally', {
           sessionId,
@@ -491,8 +476,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         const nextEnded = { ...currentState.endedSessions };
         const snapshotSessionIds = Object.keys(nextActiveSessions);
         const currentSessionIds = Object.keys(currentState.activeSessions);
-        const recentlyEndedSessionIds = new Set(recentlyEnded);
-        const decisions: Array<Record<string, unknown>> = [];
 
         for (const [sessionId, entry] of Object.entries(nextActiveSessions)) {
           if (entry.status === 'ended') {
@@ -508,123 +491,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           nextEnded[sessionId] = true;
         }
 
-        // Merge with current state to preserve locally marked active sessions.
-        // This prevents race conditions where markSessionActive is called and
-        // SSE still reports a stale inactive snapshot for the same session.
-        const mergedActiveSessions = { ...nextActiveSessions };
-        for (const [sessionId, localEntry] of Object.entries(currentState.activeSessions)) {
-          const sseEntry = nextActiveSessions[sessionId];
-          // Preserve local active status if local state is recent and either:
-          // 1) SSE doesn't have this session yet, or
-          // 2) SSE has a stale inactive snapshot older than local activity.
-          const isLocalRecent =
-            localEntry.lastActivity &&
-            Date.now() - localEntry.lastActivity < LOCAL_ACTIVE_SSE_GRACE_MS;
-          const isLocalActive = deriveSessionActivityState(localEntry).isRunActive;
-          const isSseMissing = !sseEntry;
-          const isSseStoppedOrEnded =
-            sseEntry?.status === 'stopped' || sseEntry?.status === 'ended';
-          const isSseActive = !!sseEntry && deriveSessionActivityState(sseEntry).isRunActive;
-          const hasAuthoritativeSseRunSignal = Boolean(
-            sseEntry &&
-              sseEntry.status !== 'stopped' &&
-              sseEntry.status !== 'ended' &&
-              (sseEntry.isStreaming === true ||
-                sseEntry.hasPendingApproval === true ||
-                sseEntry.pausedAction != null)
-          );
-          const localLastActivity = localEntry.lastActivity ?? 0;
-          const sseLastActivity = sseEntry?.lastActivity ?? 0;
-          const isSseStaleInactive =
-            !!sseEntry && !isSseActive && localLastActivity > sseLastActivity;
-          const isRecentLocalDispatch = localEntry.isStreaming === true && isLocalRecent;
-          const isPendingLocalDispatch = Boolean(
-            localEntry.isStreaming === true &&
-              localEntry.localDispatchAt &&
-              Date.now() - localEntry.localDispatchAt < LOCAL_DISPATCH_SSE_GRACE_MS
-          );
-          const isStaleTerminalSnapshot =
-            isRecentLocalDispatch &&
-            isSseStoppedOrEnded &&
-            localLastActivity > sseLastActivity;
-          const isStaleRecentlyEnded =
-            isRecentLocalDispatch &&
-            recentlyEndedSessionIds.has(sessionId) &&
-            (!sseEntry || localLastActivity > sseLastActivity);
-
-          const isSseStaleWeaker =
-            !!sseEntry &&
-            localLastActivity > sseLastActivity &&
-            ((localEntry.isStreaming === true && sseEntry.isStreaming !== true) ||
-              (localEntry.hasPendingApproval === true && sseEntry.hasPendingApproval !== true) ||
-              (localEntry.awaitingUserMessage === true && sseEntry.awaitingUserMessage !== true) ||
-              (localEntry.pausedAction != null && sseEntry.pausedAction == null) ||
-              (localEntry.showInRecentConversations === true &&
-                sseEntry.showInRecentConversations !== true));
-
-          if (isPendingLocalDispatch && !hasAuthoritativeSseRunSignal) {
-            // Persisting the user message can produce a newer backend snapshot before the
-            // provider/runtime has flipped its stream-active bit. That transitional snapshot is
-            // not evidence that the accepted send stopped. Keep the explicit local dispatch
-            // until an active runtime snapshot arrives, a local/error path clears it, or the
-            // bounded dispatch grace expires.
-            delete nextEnded[sessionId];
-            mergedActiveSessions[sessionId] = localEntry;
-            decisions.push({
-              sessionId,
-              decision: 'preserve-pending-local-dispatch',
-              local: summarizeSessionEntryForDebug(localEntry),
-              sse: summarizeSessionEntryForDebug(sseEntry),
-            });
-          } else if (isStaleTerminalSnapshot || isStaleRecentlyEnded) {
-            // A send marks the session streaming before the backend round trip. An older
-            // terminal snapshot can still be queued at that point, so keep the newer local
-            // dispatch. Equal/newer backend terminal timestamps continue to win below.
-            delete nextEnded[sessionId];
-            mergedActiveSessions[sessionId] = localEntry;
-            decisions.push({
-              sessionId,
-              decision: 'preserve-newer-local-dispatch',
-              isStaleTerminalSnapshot,
-              isStaleRecentlyEnded,
-              local: summarizeSessionEntryForDebug(localEntry),
-              sse: summarizeSessionEntryForDebug(sseEntry),
-            });
-          } else if (
-            (isLocalActive || localEntry.awaitingUserMessage === true) &&
-            isLocalRecent &&
-            !nextEnded[sessionId] &&
-            !isSseStoppedOrEnded &&
-            (isSseMissing || isSseStaleInactive || isSseStaleWeaker)
-          ) {
-            mergedActiveSessions[sessionId] = localEntry;
-            decisions.push({
-              sessionId,
-              decision: 'preserve-local-active',
-              isSseMissing,
-              isSseStaleInactive,
-              isSseStaleWeaker,
-              local: summarizeSessionEntryForDebug(localEntry),
-              sse: summarizeSessionEntryForDebug(sseEntry),
-            });
-          } else if (sseEntry || nextEnded[sessionId] || isSseMissing) {
-            decisions.push({
-              sessionId,
-              decision: isSseMissing
-                ? 'drop-or-omit-local'
-                : nextEnded[sessionId]
-                  ? 'mark-ended'
-                  : 'accept-sse',
-              isSseMissing,
-              isSseStoppedOrEnded,
-              isSseActive,
-              local: summarizeSessionEntryForDebug(localEntry),
-              sse: summarizeSessionEntryForDebug(sseEntry),
-              ended: Boolean(nextEnded[sessionId]),
-            });
-          }
-        }
-
         debugSessionStreamingStore('apply-sse-snapshot', {
           snapshotSessionIds,
           currentSessionIds,
@@ -636,12 +502,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               summarizeSessionEntryForDebug(entry),
             ])
           ),
-          decisions,
         });
 
         return {
           ...currentState,
-          activeSessions: mergedActiveSessions,
+          // SSESubscriptionManager already reconciles local lifecycle events with backend
+          // snapshots. This compatibility store is deliberately a direct projection; applying
+          // a second timestamp/grace state machine here caused clients to disagree.
+          activeSessions: { ...nextActiveSessions },
           endedSessions: nextEnded,
         };
       });
