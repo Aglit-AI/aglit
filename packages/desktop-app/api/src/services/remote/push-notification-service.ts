@@ -22,6 +22,8 @@ import { createDesktopPublicApiClient } from '../../utils/public-api-client';
 const STORAGE_NAMESPACE = 'push-devices';
 const NOTIFICATION_ACTION_NAMESPACE = 'notification-actions';
 const NOTIFICATION_ACTION_TTL_MS = 24 * 60 * 60 * 1000;
+const getNotificationCapabilityBaseUrl = (): string =>
+  process.env.AGLIT_NOTIFICATION_CAPABILITY_BASE_URL?.trim() || getAppBaseUrl();
 const NOTIFICATION_DEDUPE_NAMESPACE = 'push-notification-dedupe';
 const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM' as const;
 const AES_GCM_NONCE_LENGTH = 12;
@@ -535,8 +537,13 @@ export class PushNotificationService {
       expiresAt,
     };
     await this.storageManager.put(NOTIFICATION_ACTION_NAMESPACE, tokenHash, stored);
+    const endpoint = new URL(
+      `${getNotificationCapabilityBaseUrl().replace(/\/+$/, '')}/remote-access/api/notification-actions`
+    );
+    if (scope.deviceId) endpoint.searchParams.set('deviceId', scope.deviceId);
+    if (scope.workspaceId) endpoint.searchParams.set('workspaceId', scope.workspaceId);
     return {
-      endpoint: `${getAppBaseUrl().replace(/\/+$/, '')}/remote-access/api/notification-actions`,
+      endpoint: endpoint.toString(),
       token,
       idempotencyKey,
       expiresAt,
@@ -925,7 +932,7 @@ export class PushNotificationService {
 
     const query = new URLSearchParams(localSource.notificationAssetRoutingQuery);
     query.set('token', token);
-    return `${localSource.notificationAssetBaseUrl}/notification-assets/${encodeURIComponent(assetId)}?${query.toString()}`;
+    return `${getNotificationCapabilityBaseUrl().replace(/\/+$/, '')}/remote-access/api/notification-assets/${encodeURIComponent(assetId)}?${query.toString()}`;
   }
 
   public getEncryptedNotificationAsset(

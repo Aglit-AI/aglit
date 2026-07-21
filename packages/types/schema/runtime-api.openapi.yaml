@@ -71,6 +71,11 @@ components:
       name: X-Aglit-Request-Signature
       description: HMAC signature for request integrity
 
+    notificationActionBearer:
+      type: http
+      scheme: bearer
+      description: Short-lived, single-action capability issued with a mobile notification
+
   schemas:
     # -------------------------------------------------------------------------
     # Common Types
@@ -2280,7 +2285,7 @@ paths:
       tags: [Messaging]
       x-remote-access: true
       security:
-        - oauth: []
+        - notificationActionBearer: []
       parameters:
         - name: Idempotency-Key
           in: header

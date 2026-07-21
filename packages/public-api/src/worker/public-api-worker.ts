@@ -88,6 +88,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   WEB_PUSH_VAPID_PUBLIC_KEY?: string;
   WEB_PUSH_VAPID_PRIVATE_KEY?: string;
   WEB_PUSH_VAPID_SUBJECT?: string;
+  NOTIFICATION_CAPABILITIES: Fetcher;
 }
 
 // Create main Hono app
@@ -309,6 +310,15 @@ app.use('*', async (c, next) => {
     }
   });
 });
+
+// Keep the public URL and cookie/auth origin stable while delegating the two
+// narrow OS-notification capability routes to their isolated Worker.
+app.all('/remote-access/api/notification-actions', c =>
+  c.env.NOTIFICATION_CAPABILITIES.fetch(c.req.raw)
+);
+app.all('/remote-access/api/notification-assets/*', c =>
+  c.env.NOTIFICATION_CAPABILITIES.fetch(c.req.raw)
+);
 
 applyRemoteAccessApiRoutes(app);
 

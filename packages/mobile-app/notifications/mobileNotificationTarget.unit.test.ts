@@ -5,6 +5,7 @@ import {
   buildMobileNotificationDeepLink,
   buildMobileNotificationResponseDeepLink,
   buildMobileNotificationResponseKey,
+  buildMobileNotificationSessionSnapshot,
   resolveMobileNotificationReplyText,
 } from './mobileNotificationTarget';
 
@@ -66,6 +67,16 @@ test('keeps partial scope on the legacy session route', () => {
 
 test('does not create a notification target without a session', () => {
   assert.equal(buildMobileNotificationDeepLink({ agentId: 'agent-1' }), undefined);
+});
+
+test('builds an immediate placeholder from real notification content while chat restores', () => {
+  const snapshot = buildMobileNotificationSessionSnapshot(
+    { type: 'task_completed', title: 'Task finished', body: 'Deployment completed.' },
+    { type: 'session', agentId: 'agent-1', sessionId: 'session-1' }
+  );
+  assert.equal(snapshot?.id, 'session-1');
+  assert.equal(snapshot?.messages[0]?.content, 'Deployment completed.');
+  assert.equal(snapshot?.sessionContext?.__aglitPlaceholderSnapshot, true);
 });
 
 test('does not turn a background reply into a navigation deep link', () => {

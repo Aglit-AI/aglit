@@ -118,7 +118,6 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
     }
 
     let notification = response.notification
-    acknowledgeAction(notification, body: acknowledgementBody(for: action, completed: false))
 
     var payload: [String: Any] = [
       "action": action,
@@ -147,12 +146,9 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
       } else {
         NSLog("[NotificationActions] %@ completed with status %d", action, status)
       }
-      self?.acknowledgeAction(
-        notification,
-        body: succeeded
-          ? self?.acknowledgementBody(for: action, completed: true) ?? "Action completed"
-          : "Action failed — view the session to retry"
-      )
+      if succeeded {
+        self?.removeResolvedNotification(notification)
+      }
       if taskIdentifier != .invalid {
         UIApplication.shared.endBackgroundTask(taskIdentifier)
       }
@@ -161,28 +157,10 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
     return true
   }
 
-  private func acknowledgeAction(_ notification: UNNotification, body: String) {
-    let center = UNUserNotificationCenter.current()
-    let identifier = notification.request.identifier
-    center.removeDeliveredNotifications(withIdentifiers: [identifier])
-    let content = UNMutableNotificationContent()
-    content.title = notification.request.content.title
-    content.body = body
-    content.sound = nil
-    content.categoryIdentifier = ""
-    center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
-  }
-
-  private func acknowledgementBody(for action: String, completed: Bool) -> String {
-    switch action {
-    case "approve": return completed ? "Approved" : "Approving…"
-    case "reject": return completed ? "Rejected" : "Rejecting…"
-    case "reply": return completed ? "Reply sent" : "Sending reply…"
-    case "add_todo": return completed ? "Todo added" : "Adding todo…"
-    case "reopen_todo": return completed ? "Todo reopened" : "Reopening todo…"
-    case "send_clarification": return completed ? "Clarification sent" : "Sending clarification…"
-    default: return completed ? "Action completed" : "Sending…"
-    }
+  private func removeResolvedNotification(_ notification: UNNotification) {
+    UNUserNotificationCenter.current().removeDeliveredNotifications(
+      withIdentifiers: [notification.request.identifier]
+    )
   }
 
   private func nonEmptyString(_ value: Any?) -> String? {

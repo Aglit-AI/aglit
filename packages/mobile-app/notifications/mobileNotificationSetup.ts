@@ -42,6 +42,13 @@ export function configureMobileNotificationSetup(): void {
         opensAppToForeground: false,
       },
     },
+    {
+      identifier: 'view_session',
+      buttonTitle: 'View Session',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
   ]);
 
   void Notifications.setNotificationCategoryAsync('session_reply', [

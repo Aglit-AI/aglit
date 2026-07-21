@@ -119,78 +119,6 @@ const createApp = () => {
   return app;
 };
 
-describe('encrypted notification attachment capability', () => {
-  it('proxies the exact token-gated route without requiring user auth or exposing metadata', async () => {
-    const app = createApp();
-    const env = { ...(await createEnvWithRemoteWorkerIdentity()), ENVIRONMENT: 'production' };
-    const originalFetch = globalThis.fetch;
-    let forwardedRequest: Request | null = null;
-    const upstreamFetch = jest.fn(async (request: RequestInfo | URL) => {
-      forwardedRequest = request instanceof Request ? request : new Request(request);
-      return new Response(JSON.stringify({ _aglitEncryptedBlob: true, envelope: {} }), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Aglit-Encrypted-Blob': '1',
-        },
-      });
-    });
-    globalThis.fetch = upstreamFetch as typeof fetch;
-    try {
-      const response = await app.request(
-        '/remote-access/api/notification-assets/asset_capability_1?token=opaque-token-at-least-twenty-four&deviceId=6274c588cc041450&workspaceId=workspace-1',
-        {},
-        env
-      );
-      expect(response.status).toBe(200);
-      expect(response.headers.get('x-aglit-encrypted-blob')).toBe('1');
-      expect(await response.json()).toEqual({ _aglitEncryptedBlob: true, envelope: {} });
-      expect(upstreamFetch).toHaveBeenCalledTimes(1);
-      expect(forwardedRequest).not.toBeNull();
-      const requestUrl = new URL(forwardedRequest!.url);
-      expect(requestUrl.origin).toBe('https://6274c588cc041450-api.aglit.ai');
-      expect(requestUrl.pathname).toBe(
-        '/remote-access/api/notification-assets/asset_capability_1'
-      );
-      expect(requestUrl.searchParams.get('token')).toBe('opaque-token-at-least-twenty-four');
-      expect(requestUrl.searchParams.get('workspaceId')).toBe('workspace-1');
-      expect(forwardedRequest!.headers.get('x-aglit-user-email')).toBe(
-        'notification-assets@aglit.ai'
-      );
-      expect(forwardedRequest!.headers.get('x-aglit-worker-identity-path')).toBe(
-        `${requestUrl.pathname}${requestUrl.search}`
-      );
-      expect(forwardedRequest!.headers.get('x-aglit-worker-identity-signature')).toBeTruthy();
-      expect(forwardedRequest!.headers.get('x-aglit-worker-email-signature')).toBeTruthy();
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  it('rejects a missing capability token before resolving or contacting a device', async () => {
-    const app = createApp();
-    const env = createProdEnv();
-    const originalFetch = globalThis.fetch;
-    const upstreamFetch = jest.fn();
-    globalThis.fetch = upstreamFetch as typeof fetch;
-    try {
-      const response = await app.request(
-        '/remote-access/api/notification-assets/asset_capability_1?deviceId=6274c588cc041450&workspaceId=workspace-1',
-        {},
-        env
-      );
-      expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({
-        error: 'bad_request',
-        message: 'assetId, token, and deviceId are required',
-      });
-      expect(upstreamFetch).not.toHaveBeenCalled();
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-});
-
 const seedSharedWorkspaceDevice = async (
   env: ReturnType<typeof createEnv>,
   options: { deviceId?: string; tunnelUrl?: string; ownerUserId?: string } = {}
@@ -1898,11 +1826,7 @@ describe('Remote chat proxy session sync security', () => {
     const app = createApp();
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const url =
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.toString()
-            : input.url;
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       throw new Error(`Unauthenticated scoped request must not reach the device tunnel: ${url}`);
     });
 
@@ -3864,7 +3788,9 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(body).toContain('workspace-page');
     expect(body).toContain('"selectedDeviceName":"Eglit"');
     expect(body).toContain('"primaryAssistantName":"Eglit"');
-    expect(body).toContain('"primaryAssistantShortDescription":"Windows and Android dev box for Aglit."');
+    expect(body).toContain(
+      '"primaryAssistantShortDescription":"Windows and Android dev box for Aglit."'
+    );
   });
 
   it('keeps explicit workspace route params when host resolution points at a different workspace', async () => {

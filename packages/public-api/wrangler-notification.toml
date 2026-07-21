@@ -1,0 +1,17 @@
+name = "aglit-notification-capabilities"
+main = "src/worker/notification-capability-worker.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+account_id = "8ccd8a0c0c37fbe50594937c55680004"
+
+# Internal service-binding target only. Notification actions must stay on the
+# existing app.aglit.ai origin so they share the established auth boundary.
+workers_dev = false
+preview_urls = false
+
+[vars]
+ENVIRONMENT = "production"
+DOMAIN_NAME = "aglit.ai"
+
+[observability]
+enabled = true

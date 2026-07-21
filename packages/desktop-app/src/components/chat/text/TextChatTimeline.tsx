@@ -3407,14 +3407,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}
         data-testid="tool-approval-banner"
       >
-        <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4">
+        <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4 !border-black !bg-black !text-white">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-white">
               {pendingApproval.type === 'manual'
                 ? t('chat.timeline.manualActionRequired')
                 : t('chat.timeline.toolApprovalPending')}
             </p>
-            <p className="text-xs text-slate-300/80">
+            <p className="text-xs text-white/75">
               {pendingApproval.type === 'manual'
                 ? t('chat.timeline.completeManualStep')
                 : t('chat.timeline.reviewRequestApproveReject')}
@@ -3422,10 +3422,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           </div>
           <button
             type="button"
-            className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold"
+            className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black hover:!bg-neutral-200"
             data-testid="tool-approval-review-button"
             onClick={handleOpenApprovalDialog}
-            style={{ color: '#ffffff' }}
           >
             {t('chat.timeline.review')}
           </button>

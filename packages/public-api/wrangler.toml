@@ -101,6 +101,10 @@ MODEL_WORKER_RESOLVE_OVERRIDE = "model-proxy-origin.aglit.ai"
 binding = "USER_REGISTRY"
 id = "5d7cc882e6d54b7ba1e6a108e79055e7"
 
+[[services]]
+binding = "NOTIFICATION_CAPABILITIES"
+service = "aglit-notification-capabilities"
+
 [[kv_namespaces]]
 binding = "USER_TUNNELS"
 id = "cc6ac128d8d14ba59cf4f9b21e724248"

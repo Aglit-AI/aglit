@@ -1272,6 +1272,34 @@ export class AgentManagementService {
     return currentUserEmail ? [currentUserEmail] : [];
   }
 
+  private async resolveNotificationAgentName(
+    agentId: string,
+    fallbackName: string | undefined,
+    options?: { sessionId?: string; workspaceId?: string }
+  ): Promise<string | undefined> {
+    const workspaceId =
+      options?.workspaceId?.trim() ||
+      (options?.sessionId
+        ? this.resolveNotificationSessionScope(agentId, options.sessionId).workspaceId?.trim()
+        : undefined);
+    if (!workspaceId) return fallbackName;
+
+    const snapshot = await this.getManagedSnapshotSafely(
+      `resolveNotificationAgentName:${agentId}:${workspaceId}`
+    );
+    const reference = snapshot.references.find(entry => entry.id === workspaceId);
+    const primaryAssistantAgentId = reference?.primaryAssistantAgentId?.trim();
+    const primaryAssistantName = reference?.primaryAssistantName?.trim();
+
+    if (
+      primaryAssistantName &&
+      (agentId === ROOT_AGENT_ID || agentId === primaryAssistantAgentId)
+    ) {
+      return primaryAssistantName;
+    }
+    return fallbackName;
+  }
+
   private async resolveNotificationTaskContext(sessionId: string): Promise<{
     taskId?: string;
     taskName?: string;
@@ -9784,7 +9812,9 @@ export class AgentManagementService {
         agentId,
         sessionId,
         {
-          agentName,
+          agentName: await this.resolveNotificationAgentName(notificationAgentId, agentName, {
+            sessionId,
+          }),
           finalMessage,
           imageUrl,
           followUpSuggestions,
@@ -9829,13 +9859,16 @@ export class AgentManagementService {
         return;
       }
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
+        sessionId,
+      });
       await this.pushNotificationService.sendTaskClarificationRequiredNotification(
         accessToken,
         agentId,
         sessionId,
         summary,
         {
-          agentName,
+          agentName: notificationAgentName,
           ...taskContext,
           imageUrl,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
@@ -9899,11 +9932,16 @@ export class AgentManagementService {
           : await this.getAgent(notificationAgentId).catch(() => null);
       const mayUseSessionOwnerName =
         !taskContext.assignedAgentId && sessionOwner.agentId === notificationAgentId;
-      const notificationAgentName =
+      const fallbackNotificationAgentName =
         (notificationAgentId === agentId ? agentName : undefined) ||
         notificationAgent?.name ||
         (mayUseSessionOwnerName ? sessionOwner.agentName : undefined) ||
         notificationAgentId;
+      const notificationAgentName = await this.resolveNotificationAgentName(
+        notificationAgentId,
+        fallbackNotificationAgentName,
+        { sessionId }
+      );
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
         notificationAgentId,
@@ -9971,12 +10009,16 @@ export class AgentManagementService {
       const sessionScope = options?.sessionId
         ? this.resolveNotificationSessionScope(agentId, options.sessionId)
         : {};
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
+        sessionId: options?.sessionId,
+        workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
+      });
       const results = await this.pushNotificationService.sendTaskCreatedNotification(
         accessToken,
         agentId,
         taskId,
         {
-          agentName,
+          agentName: notificationAgentName,
           taskName,
           ticketId: options?.ticketId,
           deviceId: sessionScope.deviceId,
@@ -10024,8 +10066,12 @@ export class AgentManagementService {
       const sessionScope = options?.sessionId
         ? this.resolveNotificationSessionScope(agentId, options.sessionId)
         : {};
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
+        sessionId: options?.sessionId,
+        workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
+      });
       await this.pushNotificationService.sendTaskUpdatedNotification(accessToken, agentId, taskId, {
-        agentName,
+        agentName: notificationAgentName,
         taskName,
         ticketId: options?.ticketId,
         status: options?.status,
@@ -10082,7 +10128,7 @@ export class AgentManagementService {
         agentId,
         sessionId,
         {
-          agentName,
+          agentName: await this.resolveNotificationAgentName(agentId, agentName, { sessionId }),
           todoId,
           todoContent,
           cancelledReason,
@@ -10136,13 +10182,16 @@ export class AgentManagementService {
     }
 
     try {
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
+        sessionId,
+      });
       const results = await this.pushNotificationService.sendToolApprovalNotification(
         accessToken,
         agentId,
         sessionId,
         toolExecutionId,
         {
-          agentName,
+          agentName: notificationAgentName,
           toolName,
           toolReason,
           approvalRequest,
@@ -10217,8 +10266,17 @@ export class AgentManagementService {
   ): Promise<CallToolResult> {
     await this.toolApprovalService.ensureStorageLoaded();
 
+    const pendingApproval = this.toolApprovalService.getPendingApproval(toolExecutionId);
+    const isManualPendingAction =
+      pendingApproval?.pausedType === 'manual' ||
+      (pendingApproval?.toolName === 'p1_system' &&
+        (pendingApproval.arguments?.action === 'wait_for_message' ||
+          pendingApproval.arguments?.action === 'request_clarification'));
+
     // Check if this tool execution is already in progress (prevents double execution from rapid clicks)
-    if (this.isToolExecutionActive(toolExecutionId)) {
+    // Manual input tools are expected to remain active while awaiting the user's choice. They
+    // still need their pending approval consumed so the waiting resolver can continue.
+    if (this.isToolExecutionActive(toolExecutionId) && !isManualPendingAction) {
       verboseLog(
         '⏭️ [AgentManagementService] Tool execution already in progress, skipping duplicate:',
         { toolExecutionId, agentId }

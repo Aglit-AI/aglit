@@ -39,10 +39,9 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
       ?.getCharSequence(REMOTE_INPUT_KEY)?.toString()?.trim().orEmpty()
     val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
     if (action == "reopen_todo" && input.isEmpty()) {
-      acknowledge(context, notificationId, "Reason required")
+      Log.w(TAG, "Reopen Todo requires a reason")
       return
     }
-    acknowledge(context, notificationId, acknowledgementText(action, completed = false))
 
     val payload = JSONObject()
       .put("action", action)
@@ -67,15 +66,12 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
       connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
       val status = connection.responseCode
       Log.i(TAG, "Notification action $action completed with status $status")
-      acknowledge(
-        context,
-        notificationId,
-        if (status in 200..299) acknowledgementText(action, completed = true)
-        else "Action failed — view the session to retry"
-      )
+      if (status in 200..299) {
+        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+          .cancel(notificationId)
+      }
     } catch (error: Exception) {
       Log.w(TAG, "Notification action $action failed", error)
-      acknowledge(context, notificationId, "Action failed — view the session to retry")
     } finally {
       connection.disconnect()
     }
@@ -164,26 +160,5 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
       return true
     }
 
-    private fun acknowledge(context: Context, notificationId: Int, result: String) {
-      val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(context.applicationInfo.icon)
-        .setContentTitle("Aglit AI")
-        .setContentText(result)
-        .setPriority(NotificationCompat.PRIORITY_HIGH)
-        .setAutoCancel(true)
-        .build()
-      (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-        .notify(notificationId, notification)
-    }
-
-    private fun acknowledgementText(action: String, completed: Boolean): String = when (action) {
-      "approve" -> if (completed) "Approved" else "Approving…"
-      "reject" -> if (completed) "Rejected" else "Rejecting…"
-      "reply" -> if (completed) "Reply sent" else "Sending reply…"
-      "add_todo" -> if (completed) "Todo added" else "Adding todo…"
-      "reopen_todo" -> if (completed) "Todo reopened" else "Reopening todo…"
-      "send_clarification" -> if (completed) "Clarification sent" else "Sending clarification…"
-      else -> if (completed) "Action completed" else "Sending…"
-    }
   }
 }

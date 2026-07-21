@@ -129,6 +129,46 @@ describe('AgentManagementService approval resume handling', () => {
     );
   });
 
+  it('resolves an active manual input approval instead of reporting it already in progress', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    jest.spyOn(service, 'isToolExecutionActive').mockReturnValue(true);
+    jest.spyOn(service.toolApprovalService, 'hasExecutionOwnerPoller').mockReturnValue(true);
+
+    const pendingEntry: PendingApprovalEntry = {
+      id: 'approval-active-manual-input',
+      agentId: 'root-agent',
+      toolName: 'p1_system',
+      presentation: {
+        resolvedToolId: 'p1_system',
+        displayName: 'Wait for message',
+      },
+      arguments: {
+        action: 'wait_for_message',
+        actions: [{ id: 'leave_and_resume', label: 'Leave client, resume safely' }],
+      },
+      sessionId: 'task-active-manual-input',
+      sessionPath: '/tmp/task-active-manual-input',
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+      pausedType: 'manual',
+      manualActions: [{ id: 'leave_and_resume', label: 'Leave client, resume safely' }],
+    };
+    service.toolApprovalService.registerPendingApproval(pendingEntry);
+
+    const result = await service.approvePendingTool(
+      'root-agent',
+      pendingEntry.id,
+      undefined,
+      'leave_and_resume'
+    );
+
+    expect(result.content?.[0]?.type).toBe('text');
+    expect(result.content?.[0]?.text).toContain('delegated to polling handler');
+    expect(service.toolApprovalService.getPendingApproval(pendingEntry.id)).toBeUndefined();
+  });
+
   it('resumes approved background tool executions when a stale SSE response exists but the provider is inactive', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
@@ -257,5 +297,45 @@ describe('AgentManagementService approval resume handling', () => {
 
     expect(sendSessionResumeRequestSpy).not.toHaveBeenCalled();
     expect(service.deferredAutoContinueRequests.has('missing-finalize-disabled')).toBe(false);
+  });
+
+  it('uses the workspace primary assistant name only for primary notification agents', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    jest.spyOn(service, 'resolveNotificationSessionScope').mockReturnValue({
+      workspaceId: 'aglit-workspace',
+    });
+    jest.spyOn(service, 'getManagedSnapshotSafely').mockResolvedValue({
+      references: [
+        {
+          id: 'aglit-workspace',
+          primaryAssistantAgentId: 'aglit-agle-agent',
+          primaryAssistantName: 'Agle',
+        },
+      ],
+      agents: [],
+      tasks: [],
+      customTools: [],
+      skills: [],
+      widgets: [],
+      conflicts: [],
+    });
+
+    await expect(
+      service.resolveNotificationAgentName('root-agent', 'Lucas', { sessionId: 'session-1' })
+    ).resolves.toBe('Agle');
+    await expect(
+      service.resolveNotificationAgentName('aglit-agle-agent', 'Lucas', {
+        workspaceId: 'aglit-workspace',
+      })
+    ).resolves.toBe('Agle');
+    await expect(
+      service.resolveNotificationAgentName('lucas-specialist', 'Lucas', {
+        workspaceId: 'aglit-workspace',
+      })
+    ).resolves.toBe('Lucas');
+    await expect(service.resolveNotificationAgentName('root-agent', 'Lucas')).resolves.toBe(
+      'Lucas'
+    );
   });
 });

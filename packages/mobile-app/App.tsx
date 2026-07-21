@@ -86,6 +86,7 @@ import { normalizeAgentIdForMatch } from './links/mobileWebNavigation';
 import {
   buildMobileNotificationResponseDeepLink,
   buildMobileNotificationResponseKey,
+  buildMobileNotificationSessionSnapshot,
   resolveMobileNotificationReplyText,
 } from './notifications/mobileNotificationTarget';
 import {
@@ -1778,6 +1779,13 @@ function AppContent(): React.JSX.Element {
         mode: target.mode,
         audit: target.audit === true,
         loginToken: target.loginToken,
+        initialSessionSnapshot:
+          buildMobileNotificationSessionSnapshot(notificationData, target, {
+            title:
+              typeof notificationData.title === 'string'
+                ? notificationData.title.trim() || 'Session'
+                : 'Session',
+          }) ?? undefined,
         pendingSessionReply: target.followUp
           ? {
               id:
@@ -2043,6 +2051,12 @@ function AppContent(): React.JSX.Element {
         }}
         onLoadEnd={event => {
           const nativeEvent = event?.nativeEvent;
+          // The remote app can be fully rendered (including an active WebRTC
+          // stream) before its bridge-ready message reaches React Native. A
+          // successful document load is therefore the bounded fallback that
+          // prevents the native cover from trapping the user indefinitely.
+          handleMobileWebViewRenderReady(true);
+          setIsRestoringSession(false);
           if (SHOW_WEBVIEW_DEBUG_OVERLAY) {
             const url = nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
             setWebViewDebugLabel(`Document loaded; waiting for chat UI ${url}`);

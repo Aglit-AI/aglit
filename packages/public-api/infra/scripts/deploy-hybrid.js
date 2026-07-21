@@ -2,7 +2,8 @@
 'use strict';
 
 /**
- * Wrangler deployment script for the public-api + subdomain-proxy workers.
+ * Wrangler deployment script for the public API, notification capability,
+ * and subdomain-proxy workers.
  *
  * This repo previously experimented with Terraform/CDKTF, but that's been sunset for now.
  * Routes are managed via the `wrangler*.toml` config files.
@@ -196,6 +197,25 @@ async function main() {
     console.log('Public API worker deployed');
   } catch (error) {
     console.error('Failed to deploy public API worker');
+    throw error;
+  }
+
+  try {
+    await runWrangler(['deploy', '--config', 'wrangler-notification.toml']);
+    const notificationWorkerIdentity =
+      process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
+    if (notificationWorkerIdentity) {
+      await uploadSecret(
+        'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY',
+        notificationWorkerIdentity,
+        'wrangler-notification.toml'
+      );
+    } else {
+      console.log('Notification worker identity secret already managed by Cloudflare; preserving it');
+    }
+    console.log('Notification capability worker deployed');
+  } catch (error) {
+    console.error('Failed to deploy notification capability worker');
     throw error;
   }
 

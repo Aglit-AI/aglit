@@ -185,9 +185,6 @@ export function buildMobileNotificationSessionSnapshot(
     return null;
   }
   const proofImageUrl = readNotificationText(notificationData, 'proofImageUrl', 'imageUrl');
-  if (!proofImageUrl) {
-    return null;
-  }
 
   const timestamp = new Date();
   const title =
@@ -198,7 +195,9 @@ export function buildMobileNotificationSessionSnapshot(
     readNotificationText(notificationData, 'body', 'message', 'notificationBody') ??
     'Notification proof is available.';
   const agentName = options.agentName ?? target.agentId;
-  const attachment = buildNotificationProofAttachment(proofImageUrl, notificationData);
+  const attachment = proofImageUrl
+    ? buildNotificationProofAttachment(proofImageUrl, notificationData)
+    : null;
 
   return {
     id: target.sessionId,
@@ -215,11 +214,11 @@ export function buildMobileNotificationSessionSnapshot(
         content: body,
         timestamp,
         messageType: 'message',
-        attachments: [attachment],
+        ...(attachment ? { attachments: [attachment] } : {}),
         metadata: {
           source: 'mobile_notification',
           notificationType: readNotificationText(notificationData, 'type'),
-          proofImageUrl,
+          ...(proofImageUrl ? { proofImageUrl } : {}),
         },
       },
     ],
