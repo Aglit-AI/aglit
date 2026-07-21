@@ -3,22 +3,22 @@ import { describe, expect, it } from '@jest/globals';
 import { shouldShowNewChatSpeakAction } from './newChatComposerState';
 
 describe('shouldShowNewChatSpeakAction', () => {
-  it('keeps the speak action selected once the shared session store reports an active launch', () => {
+  it('keeps voice entry disabled for an empty composer', () => {
     expect(
       shouldShowNewChatSpeakAction({
         hasTextDraft: false,
         hasPendingAttachments: false,
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it('shows the speak action for an idle empty composer', () => {
+  it('keeps voice entry disabled while idle', () => {
     expect(
       shouldShowNewChatSpeakAction({
         hasTextDraft: false,
         hasPendingAttachments: false,
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('switches to the send action when the composer has text', () => {
