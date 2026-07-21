@@ -1,0 +1,112 @@
+/// <reference types="jest" />
+import { describe, expect, it } from '@jest/globals';
+import { Hono } from 'hono';
+import {
+  REMOTE_SESSION_COOKIE_NAMES,
+  clearRemoteSessionCookies,
+  normalizeRemoteSessionResponseCookies,
+  splitSetCookieHeaderValue,
+} from '../remote-access/auth-session';
+import {
+  buildDeterministicDeviceApiOrigin,
+  getRemoteDeviceIdAliases,
+  remoteDeviceIdsMatch,
+} from '../remote-access/device-registry';
+import { shouldRetryProxyRequest } from '../remote-access/proxy-transport';
+import {
+  REMOTE_DESKTOP_REALTIME_BASE_PATH,
+  registerRemoteDesktopRealtimeRoutes,
+} from '../remote-access/realtime-handlers';
+import {
+  absolutizeViteDevUrls,
+  getRemoteAssetCacheControl,
+  rewriteViteDevUrls,
+} from '../remote-access/static-shell';
+
+describe('remote access module boundaries', () => {
+  it('resolves only valid deterministic device origins', () => {
+    expect(
+      buildDeterministicDeviceApiOrigin('device-123', {
+        ENVIRONMENT: 'production',
+        DOMAIN_NAME: 'aglit.ai',
+      })
+    ).toBe('https://device-123-api.aglit.ai');
+    expect(
+      buildDeterministicDeviceApiOrigin('device-123', {
+        ENVIRONMENT: 'development',
+        REMOTE_DEMO_DOMAIN_ROOT: 'localhost',
+        DEV_SUBDOMAIN_PROXY_PORT: '8788',
+      })
+    ).toBe('http://device-123-api.localhost:8788');
+    expect(buildDeterministicDeviceApiOrigin('../invalid', { ENVIRONMENT: 'production' })).toBeNull();
+    expect(getRemoteDeviceIdAliases(' device-123 ')).toEqual(['device-123']);
+    expect(remoteDeviceIdsMatch('device-123', 'device-123')).toBe(true);
+  });
+
+  it('normalizes only remote-session response cookies', () => {
+    const headers = new Headers({
+      'set-cookie':
+        'aglit_remote_session=token; Domain=api.aglit.ai; Path=/private; SameSite=None, unrelated=value; Path=/unchanged',
+    });
+    normalizeRemoteSessionResponseCookies(headers, 'https://app.aglit.ai/remote-access');
+    const combined = headers.get('set-cookie') ?? '';
+    expect(combined).toContain('aglit_remote_session=token; Path=/; SameSite=Strict; Secure');
+    expect(combined).not.toContain('Domain=api.aglit.ai');
+    expect(combined).toContain('unrelated=value; Path=/unchanged');
+    expect(REMOTE_SESSION_COOKIE_NAMES.has('aglit_remote_session')).toBe(true);
+  });
+
+  it('preserves Expires commas and emits complete session clearing state', () => {
+    expect(
+      splitSetCookieHeaderValue(
+        'aglit_remote_session=a; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/, second=b; Path=/'
+      )
+    ).toHaveLength(2);
+    const headers = new Headers();
+    clearRemoteSessionCookies(headers, 'https://app.aglit.ai/remote-access');
+    const combined = headers.get('set-cookie') ?? '';
+    expect(combined).toContain('aglit_remote_session=');
+    expect(combined).toContain('aglit_remote_session_token=');
+    expect(combined).toContain('Domain=app.aglit.ai');
+    expect(combined).toContain('Max-Age=0');
+  });
+
+  it('keeps static shell URL and cache policy deterministic', () => {
+    const absolute = absolutizeViteDevUrls('<script src="/src/main.ts"></script>', 'http://localhost:5174/');
+    expect(absolute).toContain('http://localhost:5174/src/main.ts');
+    expect(rewriteViteDevUrls(absolute, 'http://localhost:5174/')).toContain('src="/src/main.ts"');
+    expect(getRemoteAssetCacheControl('assets/app-12345678.js')).toContain('immutable');
+    expect(getRemoteAssetCacheControl('assets/company-assets/logo.png')).toBe('public, max-age=300');
+  });
+
+  it('retries only idempotent transient proxy failures', () => {
+    expect(shouldRetryProxyRequest('GET', 503)).toBe(true);
+    expect(shouldRetryProxyRequest('HEAD', 524)).toBe(true);
+    expect(shouldRetryProxyRequest('POST', 503)).toBe(false);
+    expect(shouldRetryProxyRequest('GET', 401)).toBe(false);
+  });
+
+  it('registers the complete Realtime route boundary', async () => {
+    const app = new Hono();
+    const respond = (name: string) => (c: any) => c.text(name);
+    registerRemoteDesktopRealtimeRoutes(app, {
+      createSession: respond('create'),
+      addTracks: respond('tracks'),
+      renegotiateSession: respond('renegotiate'),
+      closeTracks: respond('close-tracks'),
+      establishDataChannel: respond('establish-data'),
+      addDataChannels: respond('add-data'),
+      closeDataChannels: respond('close-data'),
+      getViewerSource: respond('viewer-source'),
+      getOrchestration: respond('orchestration'),
+    });
+    const path = REMOTE_DESKTOP_REALTIME_BASE_PATH
+      .replace(':deviceId', 'device-1')
+      .replace(':workspaceId', 'workspace-1')
+      .replace(':sessionId', 'chat-1');
+    expect((await app.request(`${path}/sessions`, { method: 'POST' })).status).toBe(200);
+    expect(
+      await (await app.request(`${path}/agents/agent-1/orchestration`, { method: 'GET' })).text()
+    ).toBe('orchestration');
+  });
+});
