@@ -156,15 +156,21 @@ export class ListTabsTool extends BaseBrowserTool {
         const activeWindowId =
           typeof activeTab?.windowId === 'number' ? String(activeTab.windowId) : undefined;
         const activeTabId = activeTab?.tabId;
-        const activeSession = this.getSessionForAgent(agentId, activeWindowId ?? '', context);
-        sessionId =
-          activeSession?.sessionId ??
-          this.browserService.resolveSessionIdForAgent(agentId, undefined, activeWindowId);
+        const activeSession = await this.browserService.ensureSessionForAgent({
+          sessionId: context?.sessionId,
+          agentId,
+          windowId: activeWindowId,
+          tabId: activeTabId,
+          browserType: 'chrome',
+        });
+        sessionId = activeSession.sessionId;
+        const resolvedWindowId = activeSession.windowId ?? activeWindowId;
+        const resolvedTabId = activeSession.tabId ?? activeTabId;
         const payload: Record<string, unknown> = {
           action: 'list_tabs',
           success: true,
           sessionId,
-          windowId: activeWindowId,
+          windowId: resolvedWindowId,
           includeAllWindows,
           totalTabs: filteredExtensionTabs.length,
           activeTabIndex,
@@ -185,11 +191,11 @@ export class ListTabsTool extends BaseBrowserTool {
           _meta: {
             agentId,
             sessionId,
-            windowId: activeWindowId,
+            windowId: resolvedWindowId,
             action: 'list',
-            tabId: activeTabId,
+            tabId: resolvedTabId,
             targetTabId:
-              typeof activeTabId === 'number' ? String(Math.trunc(activeTabId)) : undefined,
+              typeof resolvedTabId === 'number' ? String(Math.trunc(resolvedTabId)) : undefined,
             tabs: filteredExtensionTabs,
             totalTabs: filteredExtensionTabs.length,
             activeTabIndex,
