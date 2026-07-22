@@ -3,7 +3,7 @@ import 'reflect-metadata';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { Readable } from 'stream';
+import { PassThrough, Readable } from 'stream';
 
 type RuntimeGenerationSupervisorModule = typeof import('./runtime-generation-supervisor');
 
@@ -70,6 +70,61 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
     expect(getPersistentPublisherInputTimeoutMs({ type: 'scroll' })).toBe(750);
     expect(getPersistentPublisherInputTimeoutMs({ type: 'type' })).toBe(3_000);
     expect(getPersistentPublisherInputTimeoutMs({ type: 'click' })).toBe(3_000);
+  });
+
+  it('keeps persistent publisher input pinned to the connected WebRTC generation during promotion', async () => {
+    const supervisor = new RuntimeGenerationSupervisor({
+      autostartGeneration: false,
+      startTunnel: false,
+    }) as any;
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: { 'sessionId:viewer-session': 'old' },
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'draining',
+          startedAt: Date.now() - 60_000,
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+        },
+      },
+    };
+
+    const requestSpy = jest
+      .spyOn(require('http'), 'request')
+      .mockImplementation((_options: any, callback: any) => {
+        const response = new PassThrough() as any;
+        response.statusCode = 204;
+        const request = new PassThrough() as any;
+        request.setTimeout = jest.fn();
+        request.destroy = jest.fn();
+        request.end = jest.fn(() => {
+          callback(response);
+          response.end();
+        });
+        return request;
+      });
+
+    await supervisor.dispatchPersistentPublisherInput(
+      { agentId: 'root-agent', sessionId: 'viewer-session' },
+      { type: 'click', inputDebugId: 'deploy-input-pin' }
+    );
+
+    expect(requestSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ port: 49218 }),
+      expect.any(Function)
+    );
   });
 
   it('skips an externally occupied recovery port pair', () => {
@@ -1403,6 +1458,90 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.verifyPublicCandidateCanary).toHaveBeenCalledWith('next', 120_000);
     expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
     expect(supervisor.state.activeGenerationId).toBe('old');
+  });
+
+  it('fails the public candidate gate when the public endpoint stays unavailable', async () => {
+    const previousHealthUrl = process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+    const originalFetch = global.fetch;
+    process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
+      'https://6274c588cc041450-api.aglit.ai/remote-access/api/health';
+    global.fetch = jest.fn(async () => ({ ok: false, status: 503 })) as unknown as typeof fetch;
+    jest.useFakeTimers();
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.ensureCloudflareTunnel = jest.fn().mockResolvedValue(undefined);
+
+      const verification = expect(
+        supervisor.verifyPublicCandidateCanary('next', 10)
+      ).rejects.toThrow('Generation next did not pass public canary verification: returned 503');
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      await verification;
+      expect(supervisor.ensureCloudflareTunnel).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+      global.fetch = originalFetch;
+      if (previousHealthUrl === undefined) {
+        delete process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+      } else {
+        process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL = previousHealthUrl;
+      }
+    }
+  });
+
+  it('fails post-promotion routing when the public alias remains unavailable', async () => {
+    const previousHealthUrl = process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+    const originalFetch = global.fetch;
+    process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
+      'https://6274c588cc041450-api.aglit.ai/remote-access/api/health';
+    global.fetch = jest.fn(async (url: URL | RequestInfo) => {
+      const target = String(url);
+      if (target.startsWith('http://127.0.0.1:49218/health')) {
+        return { ok: true, status: 200 };
+      }
+      if (target.includes('/remote-access/api/auth')) {
+        return { ok: false, status: 401 };
+      }
+      return { ok: false, status: 503 };
+    }) as unknown as typeof fetch;
+    jest.useFakeTimers();
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.state = {
+        activeGenerationId: 'next',
+        updatedAt: Date.now(),
+        sessionPins: {},
+        generations: {
+          next: {
+            id: 'next',
+            appPath: '/Applications/Aglit AI.app',
+            mainPort: 49237,
+            remotePort: 49238,
+            status: 'ready',
+            startedAt: Date.now(),
+          },
+        },
+      };
+      supervisor.ensureCloudflareTunnel = jest.fn().mockResolvedValue(undefined);
+
+      const verification = expect(
+        supervisor.verifyActiveGenerationRouting('next', 10)
+      ).rejects.toThrow(
+        'Generation next did not pass stable routed verification: public alias returned 503'
+      );
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      await verification;
+      expect(supervisor.ensureCloudflareTunnel).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+      global.fetch = originalFetch;
+      if (previousHealthUrl === undefined) {
+        delete process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+      } else {
+        process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL = previousHealthUrl;
+      }
+    }
   });
 
   it('refuses to bypass capture-false promotion over an active macOS generation', async () => {
@@ -3410,7 +3549,69 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }
   });
 
-  it('does not health-replace a live generation when provider state is unreadable', async () => {
+  it('health-replaces a fully unresponsive generation when provider state is unreadable', async () => {
+    jest.useFakeTimers();
+    try {
+      const supervisor = makeSupervisor();
+      const active = {
+        id: 'active',
+        appPath: '/Applications/Aglit AI.app',
+        mainPort: 49217,
+        remotePort: 49218,
+        pid: process.pid,
+        status: 'ready',
+        startedAt: Date.now() - 60_000,
+      };
+      supervisor.state = {
+        activeGenerationId: 'active',
+        updatedAt: Date.now(),
+        sessionPins: {},
+        generations: { active },
+      };
+      supervisor.getDrainStatus = jest.fn().mockRejectedValue(new Error('probe timed out'));
+      supervisor.spawnGeneration = jest.fn().mockResolvedValue({
+        id: 'replacement',
+        appPath: '/Applications/Aglit AI.app',
+        mainPort: 49237,
+        remotePort: 49238,
+        status: 'starting',
+        startedAt: Date.now(),
+      });
+      supervisor.waitForGenerationReady = jest.fn().mockResolvedValue({});
+      supervisor.verifyDesktopCaptureReadyBeforePromotion = jest.fn().mockResolvedValue(undefined);
+      supervisor.promoteGeneration = jest.fn().mockImplementation(async () => {
+        supervisor.state.activeGenerationId = 'replacement';
+      });
+      supervisor.reapDrainedGenerations = jest.fn().mockResolvedValue(undefined);
+
+      const failedHealth = {
+        ok: false,
+        mainOk: false,
+        remoteOk: false,
+        checkedAt: Date.now(),
+        error: 'localhost probes timed out under load',
+      };
+      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
+      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
+      await jest.advanceTimersByTimeAsync(90_000);
+      const recoveryPromise = supervisor.recoverActiveGenerationAfterHealthFailure(
+        active,
+        failedHealth
+      );
+      await jest.advanceTimersByTimeAsync(2_000);
+      await recoveryPromise;
+
+      expect(supervisor.spawnGeneration).toHaveBeenCalledWith({
+        id: expect.stringMatching(/^gen-.+-recovery$/),
+        appPath: '/Applications/Aglit AI.app',
+      });
+      expect(supervisor.promoteGeneration).toHaveBeenCalledWith('replacement');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('preserves a partially reachable generation when provider state is unreadable', async () => {
     jest.useFakeTimers();
     try {
       const supervisor = makeSupervisor();
@@ -3434,16 +3635,18 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 
       const failedHealth = {
         ok: false,
-        mainOk: false,
+        mainOk: true,
         remoteOk: false,
         checkedAt: Date.now(),
-        error: 'localhost probes timed out under load',
+        error: 'remote health probe timed out',
       };
-      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
-      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
-      await jest.advanceTimersByTimeAsync(90_000);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
+      }
+      await jest.advanceTimersByTimeAsync(120_000);
       await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
 
+      expect(supervisor.getDrainStatus).toHaveBeenCalledWith(active, 2_500);
       expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();

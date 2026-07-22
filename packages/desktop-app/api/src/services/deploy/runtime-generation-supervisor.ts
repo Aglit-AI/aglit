@@ -1585,7 +1585,16 @@ export class RuntimeGenerationSupervisor {
     },
     packet: Record<string, unknown>
   ): Promise<void> {
-    const generation = this.getActiveGeneration();
+    // Keep input for an established WebRTC viewer on the generation that owns that peer.
+    // Switching the destination halfway through an ordered mouse/keyboard stream can split
+    // key-down/key-up or click packets across generations during a deploy. The existing peer
+    // pin moves to the new active generation when the viewer reconnects there.
+    const pinnedGeneration = buildRoutingPinKeysForId(request.sessionId)
+      .map(key => this.state.sessionPins[key])
+      .filter((generationId): generationId is string => Boolean(generationId))
+      .map(generationId => this.state.generations[generationId])
+      .find(candidate => candidate && this.isGenerationRoutable(candidate));
+    const generation = pinnedGeneration ?? this.getActiveGeneration();
     if (!generation || generation.status === 'stopped' || generation.status === 'failed') {
       throw new Error('No active runtime generation is available for desktop input');
     }
@@ -2762,7 +2771,10 @@ export class RuntimeGenerationSupervisor {
             : 0),
         0
       );
-      if (unreadable || activeWorkCount > 0) {
+      const confirmedFullOutage =
+        failedGeneration.lastHealth?.mainOk === false &&
+        failedGeneration.lastHealth?.remoteOk === false;
+      if (activeWorkCount > 0 || (unreadable && !confirmedFullOutage)) {
         this.activeHealthFailures.delete(failedGeneration.id);
         console.warn(
           `[DeploySupervisor] Preserving live generation ${failedGeneration.id} after health uncertainty; ` +
@@ -2771,6 +2783,12 @@ export class RuntimeGenerationSupervisor {
               : `${activeWorkCount} provider/task/tool operation(s) are still active`)
         );
         return;
+      }
+      if (unreadable && confirmedFullOutage) {
+        console.error(
+          `[DeploySupervisor] Replacing unresponsive generation ${failedGeneration.id}; ` +
+            'both health endpoints failed after the recovery threshold and work state is unreadable'
+        );
       }
     }
 
@@ -3637,11 +3655,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       await sleep(1000);
     }
 
-    console.warn(
-      `[DeploySupervisor] Public canary did not become healthy before promotion for ${id}; last status ${lastStatus ?? 'no response'}. Proceeding with local-healthy promotion and repairing the public tunnel asynchronously.`
+    console.error(
+      `[DeploySupervisor] Public canary did not become healthy before promotion for ${id}; last status ${lastStatus ?? 'no response'}. Refusing promotion.`
     );
     void this.ensureCloudflareTunnel(
       `public canary returned ${lastStatus ?? 'no response'} before promotion`
+    );
+    throw new Error(
+      `Generation ${id} did not pass public canary verification: returned ${lastStatus ?? 'no response'}`
     );
   }
 
@@ -3649,6 +3670,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const deadline = now() + timeoutMs;
     let lastError = 'unknown';
     const publicAliasUrl = getPublicAliasHealthUrl();
+    let tunnelRepairRequested = false;
     while (now() < deadline) {
       const active = this.getActiveGeneration();
       if (active?.id !== id) {
@@ -3681,13 +3703,18 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         if (publicAliasStatus === 200) {
           return;
         }
-        console.warn(
-          `[DeploySupervisor] Stable local route for ${id} is healthy while public alias returned ${publicAliasStatus ?? 'no response'}; keeping generation active and repairing tunnel asynchronously.`
-        );
-        void this.ensureCloudflareTunnel(
-          `public alias health returned ${publicAliasStatus ?? 'no response'} after promotion`
-        );
-        return;
+        lastError = `public alias returned ${publicAliasStatus ?? 'no response'}`;
+        if (!tunnelRepairRequested) {
+          tunnelRepairRequested = true;
+          console.warn(
+            `[DeploySupervisor] Stable local route for ${id} is healthy while ${lastError}; requesting tunnel repair before accepting promotion.`
+          );
+          void this.ensureCloudflareTunnel(
+            `public alias health returned ${publicAliasStatus ?? 'no response'} after promotion`
+          );
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        continue;
       }
 
       lastError = `stable auth probe returned ${authStatus ?? 'no response'}`;
