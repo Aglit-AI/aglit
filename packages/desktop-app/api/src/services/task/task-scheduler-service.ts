@@ -220,8 +220,11 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
   autoApproveTools: true,
 };
 
-const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
-const DEFAULT_TASK_TRUTH_MAINTENANCE_INTERVAL_MS = 60_000;
+// Direct runs do not wait for this timer. This is only the durable schedule/trigger
+// reconciliation fallback, so keep it infrequent enough that a large task catalog does not
+// continuously consume a CPU core while providers already occupy all execution slots.
+const DEFAULT_TASK_POLL_INTERVAL_MS = 30_000;
+const DEFAULT_TASK_TRUTH_MAINTENANCE_INTERVAL_MS = 5 * 60_000;
 const LIVE_TASK_PROCESS_SCAN_TTL_MS = 30_000;
 const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
@@ -233,7 +236,12 @@ const TASK_SCHEDULER_DEBUG_LOG_MAX_BYTES = 8 * 1024 * 1024;
 const TASK_SCHEDULER_DEBUG_LOG_SIZE_REFRESH_WRITES = 64;
 const TASK_SCHEDULER_REPEATED_DEBUG_LOG_INTERVAL_MS = 60_000;
 
-type TaskSchedulerDebugLogState = { bytes: number; writes: number };
+type TaskSchedulerDebugLogState = {
+  bytes: number | null;
+  writes: number;
+  lines: string[];
+  flushing: boolean;
+};
 const taskSchedulerDebugLogStates = new Map<string, TaskSchedulerDebugLogState>();
 const taskSchedulerRepeatedDebugLogStates = new Map<
   string,
@@ -306,54 +314,74 @@ function appendEmailApprovalDebugLog(event: string, payload: Record<string, unkn
 }
 
 function appendTaskSchedulerDebugLog(event: string, payload: Record<string, unknown> = {}): void {
+  let logFilePath: string;
   try {
-    let logFilePath: string;
-    try {
-      logFilePath = path.join(PathManager.getUserDataPath(), 'logs', 'task-scheduler-debug.jsonl');
-    } catch {
-      logFilePath = path.join('/tmp', 'aglit-task-scheduler-debug.jsonl');
-    }
-    fs.mkdirSync(path.dirname(logFilePath), { recursive: true });
-    const line = `${JSON.stringify({ ts: new Date().toISOString(), event, pid: process.pid, ...payload })}\n`;
-    const lineBytes = Buffer.byteLength(line);
-    let state = taskSchedulerDebugLogStates.get(logFilePath);
-    if (!state || state.writes >= TASK_SCHEDULER_DEBUG_LOG_SIZE_REFRESH_WRITES) {
-      let bytes = 0;
-      try {
-        bytes = fs.statSync(logFilePath).size;
-      } catch {
-        // The log is created by the append below.
-      }
-      state = { bytes, writes: 0 };
-    }
-    if (state.bytes + lineBytes > TASK_SCHEDULER_DEBUG_LOG_MAX_BYTES) {
-      const rotatedPath = `${logFilePath}.1`;
-      try {
-        fs.rmSync(rotatedPath, { force: true });
-        fs.renameSync(logFilePath, rotatedPath);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          // Another generation may rotate the shared log concurrently. Refresh the actual size
-          // and continue; diagnostics must never affect task execution.
-          try {
-            state.bytes = fs.statSync(logFilePath).size;
-          } catch {
-            state.bytes = 0;
-          }
-        } else {
-          state.bytes = 0;
-        }
-      }
-      state.bytes = 0;
-      state.writes = 0;
-    }
-    fs.appendFileSync(logFilePath, line, 'utf8');
-    state.bytes += lineBytes;
-    state.writes += 1;
-    taskSchedulerDebugLogStates.set(logFilePath, state);
+    logFilePath = path.join(PathManager.getUserDataPath(), 'logs', 'task-scheduler-debug.jsonl');
   } catch {
-    // Debug logging must never affect task execution.
+    logFilePath = path.join('/tmp', 'aglit-task-scheduler-debug.jsonl');
   }
+  const state = taskSchedulerDebugLogStates.get(logFilePath) ?? {
+    bytes: null,
+    writes: 0,
+    lines: [],
+    flushing: false,
+  };
+  state.lines.push(
+    `${JSON.stringify({ ts: new Date().toISOString(), event, pid: process.pid, ...payload })}\n`
+  );
+  if (state.lines.length > 200) {
+    state.lines.splice(0, state.lines.length - 200);
+  }
+  taskSchedulerDebugLogStates.set(logFilePath, state);
+  scheduleTaskSchedulerDebugLogFlush(logFilePath, state);
+}
+
+function scheduleTaskSchedulerDebugLogFlush(
+  logFilePath: string,
+  state: TaskSchedulerDebugLogState
+): void {
+  if (state.flushing) return;
+  state.flushing = true;
+  queueMicrotask(() => {
+    const lines = state.lines.splice(0);
+    const batch = lines.join('');
+    if (!batch) {
+      state.flushing = false;
+      return;
+    }
+    const refreshSize =
+      state.bytes === null || state.writes >= TASK_SCHEDULER_DEBUG_LOG_SIZE_REFRESH_WRITES;
+    const readSize = refreshSize
+      ? fs.promises
+          .stat(logFilePath)
+          .then(result => result.size)
+          .catch(() => 0)
+      : Promise.resolve(state.bytes ?? 0);
+    void fs.promises
+      .mkdir(path.dirname(logFilePath), { recursive: true })
+      .then(() => readSize)
+      .then(async currentBytes => {
+        const batchBytes = Buffer.byteLength(batch);
+        if (currentBytes + batchBytes > TASK_SCHEDULER_DEBUG_LOG_MAX_BYTES) {
+          await fs.promises.rm(`${logFilePath}.1`, { force: true }).catch(() => undefined);
+          await fs.promises.rename(logFilePath, `${logFilePath}.1`).catch(error => {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          });
+          currentBytes = 0;
+          state.writes = 0;
+        }
+        await fs.promises.appendFile(logFilePath, batch, 'utf8');
+        state.bytes = currentBytes + batchBytes;
+        state.writes += lines.length;
+      })
+      .catch(() => {
+        // Best-effort diagnostics only.
+      })
+      .finally(() => {
+        state.flushing = false;
+        if (state.lines.length > 0) scheduleTaskSchedulerDebugLogFlush(logFilePath, state);
+      });
+  });
 }
 
 function appendRepeatedTaskSchedulerDebugLog(

@@ -2922,16 +2922,9 @@ export const TasksPage = React.memo(function TasksPage() {
       }
     };
     const debounce = window.setTimeout(() => void maintainArtifacts(), 600);
-    const followUps = [
-      window.setTimeout(() => void maintainArtifacts(), 10_000),
-      window.setTimeout(() => void maintainArtifacts(), 30_000),
-    ];
-    const schedule = window.setInterval(() => void maintainArtifacts(), 5 * 60 * 1000);
     return () => {
       disposed = true;
       window.clearTimeout(debounce);
-      followUps.forEach(timeout => window.clearTimeout(timeout));
-      window.clearInterval(schedule);
     };
   }, [selectedWeekStartMs, selectedWorkspaceTaskScopeId, taskArtifactSourceKey]);
   const taskReviewHeaderText = taskReviewUpdateText;
