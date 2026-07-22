@@ -1011,6 +1011,51 @@ describe('TaskSchedulerService polling interval', () => {
     expect(service.taskService.updateTask).not.toHaveBeenCalledWith(task.id, { nextRunAt: null });
   });
 
+  it('keeps an overdue runtime-interruption retry due without schedule catch-up enabled', async () => {
+    const service = createService();
+    const now = new Date();
+    const task = {
+      id: 'task-overdue-runtime-retry',
+      name: 'Overdue runtime retry',
+      status: 'active',
+      lastRunAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
+      nextRunAt: new Date(now.getTime() - 1_000).toISOString(),
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([task]);
+    service.taskService.listTaskRuns.mockResolvedValue([
+      {
+        id: 'run-overdue-runtime-retry',
+        taskId: task.id,
+        startedAt: task.lastRunAt,
+        finishedAt: new Date(now.getTime() - 5 * 60_000).toISOString(),
+        status: 'failed',
+        errorDetails: 'Task run was marked running but no active provider invocation was found.',
+      },
+    ]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-recovered',
+      sessionId: 'session-recovered',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).toHaveBeenCalledWith(task, {
+      triggerSource: 'time',
+    });
+    expect(service.taskService.updateTask).not.toHaveBeenCalledWith(task.id, { nextRunAt: null });
+  });
+
   it('does not duplicate a one-time task while its latest run still has an active provider', async () => {
     const service = createService();
     const now = new Date();

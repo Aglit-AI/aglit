@@ -4404,6 +4404,48 @@ export class TaskSchedulerService {
           });
           return null;
         }
+        if (
+          latestRun &&
+          latestRunStatus === 'failed' &&
+          this.isRuntimeInterruptionFailure(latestRun)
+        ) {
+          // Runtime interruption retries are recovery state, not ordinary schedule catch-up.
+          // Preserve them even when a one-time trigger did not opt into runOnNextAvailability:
+          // otherwise a retry that becomes overdue while all slots are occupied is cleared by
+          // computeNextRunAt() and the task remains "active" forever with nextRunAt=null.
+          const retryHold = await this.shouldHoldAutomaticTaskRetry(task, latestRun);
+          if (retryHold.hold) {
+            await this.taskService.updateTask(task.id, {
+              nextRunAt: null,
+              status: 'paused',
+            });
+            appendTaskSchedulerDebugLog('task.retry.held', {
+              taskId: task.id,
+              ticketId: task.ticketId,
+              name: task.name,
+              reason: retryHold.reason ?? 'runtime_interruption_latest_failed_run',
+            });
+            return null;
+          }
+          const existingRetryAt = task.nextRunAt ? new Date(task.nextRunAt) : null;
+          if (existingRetryAt && Number.isFinite(existingRetryAt.getTime())) {
+            return existingRetryAt.getTime() > now.getTime() ? existingRetryAt : now;
+          }
+          const retryAt = new Date(now.getTime() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS);
+          await this.taskService.updateTask(task.id, {
+            nextRunAt: retryAt.toISOString(),
+            status: 'active',
+          });
+          appendTaskSchedulerDebugLog('task.retry.scheduled', {
+            taskId: task.id,
+            ticketId: task.ticketId,
+            name: task.name,
+            reason: 'runtime_interruption_latest_failed_run',
+            latestRunId: latestRun.id,
+            nextRunAt: retryAt.toISOString(),
+          });
+          return retryAt;
+        }
         if (latestRunStatus !== 'failed') {
           if (task.nextRunAt || latestRunStatus === 'cancelled') {
             await this.taskService.updateTask(task.id, {
@@ -4414,40 +4456,6 @@ export class TaskSchedulerService {
           return null;
         }
         if (latestRun && timeTrigger.runOnNextAvailability === true) {
-          if (this.isRuntimeInterruptionFailure(latestRun)) {
-            const retryHold = await this.shouldHoldAutomaticTaskRetry(task, latestRun);
-            if (retryHold.hold) {
-              await this.taskService.updateTask(task.id, {
-                nextRunAt: null,
-                status: 'paused',
-              });
-              appendTaskSchedulerDebugLog('task.retry.held', {
-                taskId: task.id,
-                ticketId: task.ticketId,
-                name: task.name,
-                reason: retryHold.reason ?? 'runtime_interruption_latest_failed_run',
-              });
-              return null;
-            }
-            const existingRetryAt = task.nextRunAt ? new Date(task.nextRunAt) : null;
-            if (existingRetryAt && Number.isFinite(existingRetryAt.getTime())) {
-              return existingRetryAt.getTime() > now.getTime() ? existingRetryAt : now;
-            }
-            const retryAt = new Date(now.getTime() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS);
-            await this.taskService.updateTask(task.id, {
-              nextRunAt: retryAt.toISOString(),
-              status: 'active',
-            });
-            appendTaskSchedulerDebugLog('task.retry.scheduled', {
-              taskId: task.id,
-              ticketId: task.ticketId,
-              name: task.name,
-              reason: 'runtime_interruption_latest_failed_run',
-              latestRunId: latestRun.id,
-              nextRunAt: retryAt.toISOString(),
-            });
-            return retryAt;
-          }
           const retryHold = await this.shouldHoldAutomaticTaskRetry(task, latestRun);
           if (retryHold.hold) {
             await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'paused' });
