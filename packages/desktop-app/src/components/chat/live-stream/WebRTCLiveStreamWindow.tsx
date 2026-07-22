@@ -213,6 +213,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const [appControlPickerOpen, setAppControlPickerOpen] = useState(false);
   const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(false);
   const [viewerMicrophoneEnabled, setViewerMicrophoneEnabled] = useState(false);
+  const [streamRotationEnabled, setStreamRotationEnabled] = useState(false);
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
@@ -221,6 +222,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const previewBodyHeight = borderless ? containerHeight : containerHeight - PREVIEW_FOOTER_HEIGHT;
 
   const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
+  useEffect(() => {
+    if (!isFullscreenOverride) {
+      setStreamRotationEnabled(false);
+    }
+  }, [isFullscreenOverride, streamId]);
   const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
   const frameToActionMap = useMemo(
     () => buildActionFrameMap(visualFrames, annotations),
@@ -1003,6 +1009,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       onOpenComputer={onOpenComputer}
       onOpenTerminal={onOpenTerminal}
       onToggleFullscreen={onToggleFullscreen}
+      onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
       onToggleMicrophone={() => setViewerMicrophoneEnabled(value => !value)}
       onToggleSpeaker={handleToggleSpeakerAudio}
       onToggleFramesVisible={
@@ -1018,6 +1025,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       setTypeInput={setTypeInput}
       showTypePanel={showTypePanel}
       isFullscreenLike={Boolean(isFullscreenOverride)}
+      isStreamRotated={streamRotationEnabled}
       showDesktopActionControls={showDesktopActionControls}
       showAppPickerControl={showAppPickerControl}
       microphoneEnabled={viewerMicrophoneEnabled}
@@ -1122,6 +1130,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         zoom={zoom}
         panOffset={panOffset}
         suppressInternalLandscapeRotation={suppressInternalLandscapeRotation}
+        manualLandscapeRotation={streamRotationEnabled}
         suppressStatusOverlay={suppressStatusOverlay}
         latestAnnotationReason={latestAnnotation?.toolReason}
         showTimeline={showTimeline}

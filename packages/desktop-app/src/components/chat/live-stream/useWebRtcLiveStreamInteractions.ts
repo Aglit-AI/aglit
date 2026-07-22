@@ -4001,7 +4001,11 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       const editableTarget = isEditableKeyboardTarget(event.target);
       const editableFocused = isLocalEditableElementFocused();
-      if ((editableTarget || editableFocused) && !allowGlobalFnProxy && !hasExplicitOwnership) {
+      // Local editors always own their text. A prior click on the remote stream may leave
+      // explicit remote keyboard ownership active, but that must not mirror characters from
+      // the type panel (or any other local input) key-by-key before the panel sends the exact
+      // composed value through interaction.type().
+      if ((editableTarget || editableFocused) && !allowGlobalFnProxy) {
         return;
       }
       const wantsKeyboard = hasStreamInputFocus();

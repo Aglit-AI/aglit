@@ -8,6 +8,10 @@ import { BrowserService } from '../browser/browser-automation-service';
 import { DesktopService } from '../desktop-automation-service';
 import { PathManager } from '../../../utils/path-manager';
 import { dispatchMacWebRtcInput } from './macos-webrtc-input-worker';
+import {
+  withGlobalPointerLease,
+  type GlobalPointerAction,
+} from './remote-desktop-global-pointer-arbiter';
 
 const userActionWriteQueues = new Map<string, Promise<void>>();
 const pendingUserActionBatches = new Map<
@@ -107,8 +111,7 @@ const startDesktopInputBindingCapture = (
   invalidation: { key: string; generation: number }
 ): void => {
   const startedAt = Date.now();
-  let capture: Promise<void>;
-  capture = (async () => {
+  const capture: Promise<void> = (async () => {
     const window = await getDesktopService().getFrontmostWindow();
     if (desktopInputBindingGenerations.get(invalidation.key) !== invalidation.generation) {
       return;
@@ -958,7 +961,7 @@ const tryDispatchBrowserFileDrop = async (
   return true;
 };
 
-const dispatchWebRtcInputOnce = async (
+const dispatchWebRtcInputOnceUnarbitrated = async (
   agentId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage
@@ -1359,17 +1362,30 @@ const dispatchWebRtcInputOnce = async (
   }
 
   if (message.type === 'type') {
+    let processId: number | null = null;
     if (message.target.streamType === 'desktop') {
       const binding = await resolveDesktopInputBinding(sessionId, message.target);
-      await desktopService.focusWindow(binding.appId, binding.windowId, binding.ownerName);
+      processId = binding.processId;
     } else {
       const target = await resolveDesktopInputTarget(message.target);
+      if (target.windowId === null || target.processId === null) {
+        throw new Error('Keyboard input requires an explicit live app window and process');
+      }
+      processId = target.processId;
+    }
+    if (process.platform === 'darwin') {
+      await dispatchMacWebRtcInput({ type: 'type', text: message.text, pid: processId });
+    } else {
+      const target =
+        message.target.streamType === 'desktop'
+          ? await resolveDesktopInputBinding(sessionId, message.target)
+          : await resolveDesktopInputTarget(message.target);
       if (target.windowId === null) {
-        throw new Error('Keyboard input requires an explicit app window');
+        throw new Error('Keyboard input target window is no longer available');
       }
       await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
+      await desktopService.type(message.text);
     }
-    await desktopService.type(message.text);
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
     });
@@ -1385,25 +1401,71 @@ const dispatchWebRtcInputOnce = async (
   }
 
   if (message.type === 'key') {
+    let processId: number | null = null;
     if (message.target.streamType === 'desktop') {
       const binding = await resolveDesktopInputBinding(sessionId, message.target);
-      await desktopService.focusWindow(binding.appId, binding.windowId, binding.ownerName);
+      processId = binding.processId;
     } else {
       const target = await resolveDesktopInputTarget(message.target);
+      if (target.windowId === null || target.processId === null) {
+        throw new Error('Keyboard input requires an explicit live app window and process');
+      }
+      processId = target.processId;
+    }
+    if (process.platform === 'darwin') {
+      await dispatchMacWebRtcInput({
+        type: 'key',
+        key: message.key.trim().toLowerCase(),
+        keyEvent: 'press',
+        modifiers: message.modifiers,
+        pid: processId,
+      });
+    } else {
+      const target =
+        message.target.streamType === 'desktop'
+          ? await resolveDesktopInputBinding(sessionId, message.target)
+          : await resolveDesktopInputTarget(message.target);
       if (target.windowId === null) {
-        throw new Error('Keyboard input requires an explicit app window');
+        throw new Error('Keyboard input target window is no longer available');
       }
       await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
+      await desktopService.sendKeyAction({
+        keys: [message.key.trim().toLowerCase()],
+        action: 'press',
+        modifiers: message.modifiers,
+      });
     }
-    await desktopService.sendKeyAction({
-      keys: [message.key.trim().toLowerCase()],
-      action: 'press',
-      modifiers: message.modifiers,
-    });
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
     });
   }
+};
+
+const GLOBAL_POINTER_ACTIONS = new Set<GlobalPointerAction>([
+  'move',
+  'mouseDown',
+  'mouseDrag',
+  'mouseUp',
+  'click',
+  'drag',
+  'scroll',
+  'gesture',
+]);
+
+const dispatchWebRtcInputOnce = async (
+  agentId: string | null | undefined,
+  sessionId: string,
+  message: WebRtcInputMessage
+): Promise<void> => {
+  if (
+    message.target.streamType === 'desktop' &&
+    GLOBAL_POINTER_ACTIONS.has(message.type as GlobalPointerAction)
+  ) {
+    return withGlobalPointerLease(message.target, message.type as GlobalPointerAction, () =>
+      dispatchWebRtcInputOnceUnarbitrated(agentId, sessionId, message)
+    );
+  }
+  return dispatchWebRtcInputOnceUnarbitrated(agentId, sessionId, message);
 };
 
 const getInputDispatchDedupKey = (

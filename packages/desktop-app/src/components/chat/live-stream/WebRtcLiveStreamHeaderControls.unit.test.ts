@@ -117,6 +117,19 @@ describe('WebRtcLiveStreamHeaderControls', () => {
     expect(actionList.className).toContain('overflow-y-auto');
   });
 
+  it('offers manual stream rotation while fullscreen', () => {
+    const onToggleStreamRotation = jest.fn();
+    renderControls({
+      isFullscreenLike: true,
+      onToggleFullscreen: jest.fn(),
+      onToggleStreamRotation,
+    });
+
+    getButtonByName('Rotate stream').click();
+
+    expect(onToggleStreamRotation).toHaveBeenCalledTimes(1);
+  });
+
   it('disables input controls until the WebRTC interaction channel is ready', () => {
     const setShowTypePanel = jest.fn();
     renderControls({

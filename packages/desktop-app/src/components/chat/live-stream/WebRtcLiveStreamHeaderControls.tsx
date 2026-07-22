@@ -15,6 +15,7 @@ import {
   MicOff,
   Minimize,
   Mouse,
+  RotateCw,
   Terminal,
   Type,
   Volume2,
@@ -42,6 +43,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
   onOpenComputer?: () => void;
   onOpenTerminal?: () => void;
   onToggleFullscreen?: () => void;
+  onToggleStreamRotation?: () => void;
   onToggleFramesVisible?: () => void;
   onToggleMicrophone?: () => void;
   onToggleSpeaker?: () => void;
@@ -55,6 +57,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
   setTypeInput: React.Dispatch<React.SetStateAction<string>>;
   showTypePanel: boolean;
   isFullscreenLike?: boolean;
+  isStreamRotated?: boolean;
   showDesktopActionControls?: boolean;
   showAppPickerControl?: boolean;
   microphoneEnabled?: boolean;
@@ -79,6 +82,7 @@ export function WebRtcLiveStreamHeaderControls({
   onOpenChat,
   onOpenTerminal,
   onToggleFullscreen,
+  onToggleStreamRotation,
   onToggleFramesVisible,
   onToggleMicrophone,
   onToggleSpeaker,
@@ -92,6 +96,7 @@ export function WebRtcLiveStreamHeaderControls({
   setTypeInput,
   showTypePanel,
   isFullscreenLike = false,
+  isStreamRotated = false,
   showDesktopActionControls = true,
   showAppPickerControl = true,
   microphoneEnabled = false,
@@ -287,6 +292,21 @@ export function WebRtcLiveStreamHeaderControls({
             <Maximize className="h-4 w-4" aria-hidden="true" />
           )
         )}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && isFullscreenLike && onToggleStreamRotation) {
+    pushAction(
+      'rotate-stream',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onToggleStreamRotation)}
+        className={actionButtonClass(isStreamRotated)}
+        title={isStreamRotated ? 'Restore stream orientation' : 'Rotate stream'}
+        aria-label={isStreamRotated ? 'Restore stream orientation' : 'Rotate stream'}
+        aria-pressed={isStreamRotated}
+      >
+        {renderActionContent('Rotate', <RotateCw className="h-4 w-4" aria-hidden="true" />)}
       </button>
     );
   }

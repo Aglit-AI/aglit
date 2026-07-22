@@ -11,8 +11,7 @@ import {
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
-import { MobileVoiceSessionModule, OrientationLockModule } from '../config/mobileAppConstants';
-import { applyMobileDesktopStreamOrientation } from '../utils/mobileDesktopStreamOrientation';
+import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
@@ -66,10 +65,6 @@ export function useMobileChatWebViewBridge(props: any) {
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
   const mobileDesktopStreamFullscreenRef = useRef<boolean | null>(null);
-  const mobileDesktopStreamOrientationEnforcedAtRef = useRef(0);
-  const mobileDesktopStreamOrientationRetryTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>(
-    []
-  );
   const closeActiveView =
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
   const closeForFatalAuthFailure = isRemoteSurface ? () => {} : closeActiveView;
@@ -177,15 +172,6 @@ export function useMobileChatWebViewBridge(props: any) {
   useEffect(() => {
     runtimeErrorRecoveryKeyRef.current = null;
   }, [renderedChatTargetKey]);
-
-  useEffect(() => {
-    return () => {
-      mobileDesktopStreamOrientationRetryTimeoutsRef.current.forEach(timeoutId =>
-        clearTimeout(timeoutId)
-      );
-      mobileDesktopStreamOrientationRetryTimeoutsRef.current = [];
-    };
-  }, []);
 
   const recoverFromWebViewRuntimeFailure = useCallback(
     (kind: string, detail: unknown, sourceIsRemoteSurface = isRemoteSurface) => {
@@ -297,56 +283,13 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'mobileDesktopStreamState') {
-        const active = parsed.active === true;
         const fullscreen = parsed.fullscreen === true;
-        const now = Date.now();
-        const shouldRetryFullscreenLock =
-          fullscreen && now - mobileDesktopStreamOrientationEnforcedAtRef.current > 2000;
-        if (mobileDesktopStreamFullscreenRef.current === fullscreen && !shouldRetryFullscreenLock) {
+        if (mobileDesktopStreamFullscreenRef.current === fullscreen) {
           return;
         }
         mobileDesktopStreamFullscreenRef.current = fullscreen;
-        mobileDesktopStreamOrientationEnforcedAtRef.current = now;
-        mobileDesktopStreamOrientationRetryTimeoutsRef.current.forEach(timeoutId =>
-          clearTimeout(timeoutId)
-        );
-        mobileDesktopStreamOrientationRetryTimeoutsRef.current = [];
-        const applyDesktopStreamOrientation = async (source: string) => {
-          try {
-            await applyMobileDesktopStreamOrientation(OrientationLockModule, fullscreen);
-          } catch (error) {
-            console.warn('[mobile orientation] Failed to apply desktop stream orientation', {
-              active,
-              fullscreen,
-              source,
-              error,
-            });
-          }
-        };
-        if (fullscreen) {
-          await applyDesktopStreamOrientation('state-message');
-          if (typeof onMobileDesktopStreamStateChange === 'function') {
-            [100, 350, 900, 1600].forEach(delayMs => {
-              const timeoutId = setTimeout(() => {
-                void applyDesktopStreamOrientation(`retry-${delayMs}`);
-                onMobileDesktopStreamStateChange(fullscreen);
-              }, delayMs);
-              mobileDesktopStreamOrientationRetryTimeoutsRef.current.push(timeoutId);
-            });
-          }
-        } else {
-          await applyDesktopStreamOrientation('state-message');
-          if (typeof onMobileDesktopStreamStateChange === 'function') {
-            onMobileDesktopStreamStateChange(false);
-          }
-          // iOS can deliver the fullscreen-close message before the geometry
-          // update finishes. Re-assert portrait after that transition settles.
-          [150, 500, 1_200].forEach(delayMs => {
-            const timeoutId = setTimeout(() => {
-              void applyDesktopStreamOrientation(`portrait-retry-${delayMs}`);
-            }, delayMs);
-            mobileDesktopStreamOrientationRetryTimeoutsRef.current.push(timeoutId);
-          });
+        if (typeof onMobileDesktopStreamStateChange === 'function') {
+          onMobileDesktopStreamStateChange(fullscreen);
         }
         return;
       }

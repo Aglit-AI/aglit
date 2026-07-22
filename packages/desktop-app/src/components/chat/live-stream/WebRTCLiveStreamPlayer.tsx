@@ -102,6 +102,7 @@ type WebRTCLiveStreamPlayerProps = {
   zoom: number;
   panOffset?: { x: number; y: number };
   suppressInternalLandscapeRotation?: boolean;
+  manualLandscapeRotation?: boolean;
   suppressStatusOverlay?: boolean;
   latestAnnotationReason?: string | null;
   showTimeline: boolean;
@@ -310,6 +311,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   zoom,
   panOffset = { x: 0, y: 0 },
   suppressInternalLandscapeRotation = false,
+  manualLandscapeRotation = false,
   suppressStatusOverlay = false,
   showTimeline,
   visualFrames,
@@ -994,7 +996,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const isMobileDesktopStreamSurface = mobileClient && streamType === 'desktop' && !isPreview;
   const shouldUseFullBleedDesktopSurface = fullBleed && streamType === 'desktop' && !isPreview;
   const shouldUseTinyLandscapeStreamLayout = shouldUseTinyLandscapeVisualStreamLayout({
-    suppressInternalLandscapeRotation,
+    suppressInternalLandscapeRotation:
+      suppressInternalLandscapeRotation || !manualLandscapeRotation,
     mobileClient,
     isFullscreenLike,
     isPreview,
@@ -1166,7 +1169,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             </button>
           ) : null}
           <MobileDraggableActionRail fullscreen={isFullscreenLike}>
-            <div className="pointer-events-auto">{controlsContent}</div>
+            <div className="pointer-events-auto flex w-full flex-col items-center">
+              {controlsContent}
+            </div>
           </MobileDraggableActionRail>
         </>
       );

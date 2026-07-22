@@ -405,7 +405,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     }
   });
 
-  it('keeps printable keys exclusively owned by the clicked remote stream', () => {
+  it('returns printable-key ownership to a local editor after the remote stream was clicked', () => {
     jest.useFakeTimers();
     try {
       const payloads: SentInputPayload[] = [];
@@ -444,20 +444,9 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         jest.runOnlyPendingTimers();
       });
 
-      expect(composerKeyDown).not.toHaveBeenCalled();
-      expect(pageKeyDown).not.toHaveBeenCalled();
-      expect(payloads.filter(payload => payload.type === 'type')).toEqual([
-        expect.objectContaining({
-          type: 'type',
-          text: marker,
-          target: expect.objectContaining({
-            chatSessionId: 'session-1',
-            streamId: 'stream-1',
-            webrtcSessionId: 'webrtc-1',
-            displayId: 1,
-          }),
-        }),
-      ]);
+      expect(composerKeyDown).toHaveBeenCalledTimes(marker.length);
+      expect(pageKeyDown).toHaveBeenCalledTimes(marker.length);
+      expect(payloads.filter(payload => payload.type === 'type')).toEqual([]);
     } finally {
       jest.useRealTimers();
     }
@@ -1000,6 +989,32 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         }),
       ])
     );
+  });
+
+  it('does not mirror local type-field keys after remote keyboard ownership is acquired', () => {
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(
+        'div',
+        null,
+        createElement(InteractionHarness, { payloads }),
+        createElement('textarea', { 'aria-label': 'Exact text input' })
+      )
+    );
+    const stream = screen.getByTestId('stream');
+    const localInput = screen.getByLabelText('Exact text input');
+
+    clickStreamToAcquireKeyboardOwnership(stream);
+    payloads.length = 0;
+    localInput.focus();
+    fireEvent.keyDown(localInput, {
+      key: '.',
+      code: 'Period',
+      bubbles: true,
+      cancelable: true,
+    });
+
+    expect(payloads).toEqual([]);
   });
 
   it('copies remote clipboard text back to the browser clipboard after Command+C', async () => {
