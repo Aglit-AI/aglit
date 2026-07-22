@@ -160,9 +160,9 @@ const readToolResultText = (value: unknown, depth = 0): string | undefined => {
   }
   const record = value as Record<string, unknown>;
   for (const key of [
-    'responseText',
     'finalMessage',
     'lastAssistantMessage',
+    'responseText',
     'response',
     'result',
     'message',
@@ -1947,7 +1947,9 @@ export class TaskTool extends BaseTool {
             create_session_id: reviewSessionId,
             message: prompt,
             await_response: true,
-            completion_mode: 'response',
+            await_final_message: true,
+            completion_mode: 'finalized',
+            hidden: true,
             focus: false,
             workspace_id: workspaceId,
             context: {
