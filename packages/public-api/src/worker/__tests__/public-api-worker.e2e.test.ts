@@ -1,6 +1,52 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import * as nodeCrypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import app from '../public-api-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
+
+const managedDeviceId = '6ff440cb793a8849';
+const managedWorkspaceId = '5f8c08585cbc4ba986391f82d2c78a07';
+
+const createSignedManagedDeviceHeaders = (requestUrl: string): Record<string, string> => {
+  const privateKey = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      '../../../../managed-devices/secrets/identities',
+      managedDeviceId,
+      'app-rsa-key.pem'
+    ),
+    'utf8'
+  );
+  const url = new URL(requestUrl);
+  const timestamp = new Date().toISOString();
+  const nonce = nodeCrypto.randomUUID();
+  const bodySha256 = nodeCrypto.createHash('sha256').update('').digest('hex');
+  const canonical = [
+    'method=GET',
+    `path=${url.pathname}`,
+    `timestamp=${timestamp}`,
+    `nonce=${nonce}`,
+    `deviceId=${managedDeviceId}`,
+    `bodySha256=${bodySha256}`,
+  ].join('\n');
+  const signature = nodeCrypto
+    .sign('RSA-SHA256', Buffer.from(canonical, 'utf8'), {
+      key: privateKey,
+      padding: nodeCrypto.constants.RSA_PKCS1_PADDING,
+    })
+    .toString('base64url');
+  return {
+    'x-aglit-device-id': managedDeviceId,
+    'x-aglit-request-timestamp': timestamp,
+    'x-aglit-request-nonce': nonce,
+    'x-aglit-signed-path': url.pathname,
+    'x-aglit-body-sha256': bodySha256,
+    'x-aglit-signature-version': 'v1',
+    'x-aglit-signature-algorithm': 'RSA-SHA256',
+    'x-aglit-request-signature': signature,
+  };
+};
 
 const exportTestPrivateKeyPem = async (): Promise<string> => {
   const keyPair = await crypto.subtle.generateKey(
@@ -48,6 +94,44 @@ const createEnv = () => ({
 });
 
 describe('Public API worker security and CORS', () => {
+  it('authenticates managed-device Realtime orchestration at the parent boundary', async () => {
+    const env = createEnv();
+    const requestUrl =
+      `https://app.aglit.ai/remote-access/api/devices/${managedDeviceId}` +
+      `/workspaces/${managedWorkspaceId}/chats/chat-1/remote-desktop/realtime` +
+      '/agents/agent-1/orchestration?streamId=display-1';
+
+    const response = await app.request(
+      requestUrl,
+      { headers: createSignedManagedDeviceHeaders(requestUrl) },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      deviceId: managedDeviceId,
+      workspaceId: managedWorkspaceId,
+      sessionId: 'chat-1',
+      agentId: 'agent-1',
+      sessions: [],
+    });
+  });
+
+  it('rejects an invalid managed-device Realtime signature before route dispatch', async () => {
+    const env = createEnv();
+    const requestUrl =
+      `https://app.aglit.ai/remote-access/api/devices/${managedDeviceId}` +
+      `/workspaces/${managedWorkspaceId}/chats/chat-1/remote-desktop/realtime` +
+      '/agents/agent-1/orchestration';
+    const headers = createSignedManagedDeviceHeaders(requestUrl);
+    headers['x-aglit-request-signature'] = 'invalid';
+
+    const response = await app.request(requestUrl, { headers }, env);
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toMatchObject({ error: 'invalid_signature' });
+  });
+
   it('routes the production app root through authenticated remote bootstrap', async () => {
     const env = {
       ...createEnv(),

@@ -60,7 +60,10 @@ import {
   type CloudflareRealtimeParticipantRole,
   type CloudflareRealtimeSessionRecord,
 } from '../cloudflare-realtime-sfu';
-import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
+import {
+  verifyThirdPartyDeviceRequest,
+  type DeviceAuthResult,
+} from '../third-party-api/device-signature-auth';
 import {
   AUTH_PROXY_RETRY_DELAYS_MS,
   REMOTE_ACCESS_REQUEST_HEADER,
@@ -87,9 +90,7 @@ import {
   clearRemoteSessionCookies,
   normalizeRemoteSessionResponseCookies,
 } from './auth-session';
-import {
-  registerRemoteDesktopRealtimeRoutes,
-} from './realtime-handlers';
+import { registerRemoteDesktopRealtimeRoutes } from './realtime-handlers';
 
 type HonoRequestContext = Context;
 
@@ -496,6 +497,7 @@ interface RemoteChatEnv {
 type Variables = {
   authService: AuthorizationService;
   userService: UserInformationService;
+  managedDeviceAuth?: Extract<DeviceAuthResult, { ok: true }>;
 };
 export type RemoteAccessApiVariables = Variables;
 
@@ -11229,6 +11231,25 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
 const DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID = 'display-1';
 
+const resolveManagedDeviceRequestAuth = async (
+  c: HonoRequestContext,
+  rawBody: string
+): Promise<DeviceAuthResult> => {
+  const pathname = new URL(c.req.url).pathname;
+  const consolidatedAuth = c.get('managedDeviceAuth') as
+    | Extract<DeviceAuthResult, { ok: true }>
+    | undefined;
+  if (consolidatedAuth?.signedPath === pathname) {
+    return consolidatedAuth;
+  }
+  return verifyThirdPartyDeviceRequest({
+    request: c.req.raw,
+    bodySha256: createHash('sha256').update(rawBody).digest('hex'),
+    expectedPath: pathname,
+    env: getRemoteEnv(c),
+  });
+};
+
 const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) => {
   const nonce = generateNonce();
   const env = getRemoteEnv(c);
@@ -11263,8 +11284,7 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
     body?.participantRole
   ) as CloudflareRealtimeParticipantRole | null;
   const isViewerControlSession =
-    participantRole === 'viewer' &&
-    trimOptionalString(body?.sessionPurpose) === 'control';
+    participantRole === 'viewer' && trimOptionalString(body?.sessionPurpose) === 'control';
   const streamId = trimOptionalString(body?.streamId) || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
   if (
     !body ||
@@ -11283,14 +11303,7 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
     );
   }
   const signedDeviceAuth =
-    participantRole === 'publisher'
-      ? await verifyThirdPartyDeviceRequest({
-          request: c.req.raw,
-          bodySha256: createHash('sha256').update(rawBody).digest('hex'),
-          expectedPath: new URL(c.req.url).pathname,
-          env,
-        })
-      : null;
+    participantRole === 'publisher' ? await resolveManagedDeviceRequestAuth(c, rawBody) : null;
   if (signedDeviceAuth && !signedDeviceAuth.ok) {
     return respond(
       { error: signedDeviceAuth.code, message: signedDeviceAuth.message },
@@ -11650,12 +11663,7 @@ const authorizeRealtimeSessionOperation = async (
   }
 
   if (record.participantRole === 'publisher') {
-    const deviceAuth = await verifyThirdPartyDeviceRequest({
-      request: c.req.raw,
-      bodySha256: createHash('sha256').update(rawBody).digest('hex'),
-      expectedPath: new URL(c.req.url).pathname,
-      env,
-    });
+    const deviceAuth = await resolveManagedDeviceRequestAuth(c, rawBody);
     if (!deviceAuth.ok) {
       return respond(
         { error: deviceAuth.code, message: deviceAuth.message },
@@ -12242,12 +12250,7 @@ const handleGetRemoteDesktopRealtimeOrchestration = async (c: HonoRequestContext
   if (!deviceId || !workspaceId || !chatSessionId || !agentId) {
     return respond({ error: 'invalid_scope', message: 'The complete scope is required.' }, 400);
   }
-  const deviceAuth = await verifyThirdPartyDeviceRequest({
-    request: c.req.raw,
-    bodySha256: createHash('sha256').update('').digest('hex'),
-    expectedPath: new URL(c.req.url).pathname,
-    env,
-  });
+  const deviceAuth = await resolveManagedDeviceRequestAuth(c, '');
   if (!deviceAuth.ok) {
     return respond(
       { error: deviceAuth.code, message: deviceAuth.message },

@@ -15,6 +15,7 @@ import {
 import { shouldRetryProxyRequest } from '../remote-access/proxy-transport';
 import {
   REMOTE_DESKTOP_REALTIME_BASE_PATH,
+  matchManagedDeviceRealtimeAuthRoute,
   registerRemoteDesktopRealtimeRoutes,
 } from '../remote-access/realtime-handlers';
 import {
@@ -38,7 +39,9 @@ describe('remote access module boundaries', () => {
         DEV_SUBDOMAIN_PROXY_PORT: '8788',
       })
     ).toBe('http://device-123-api.localhost:8788');
-    expect(buildDeterministicDeviceApiOrigin('../invalid', { ENVIRONMENT: 'production' })).toBeNull();
+    expect(
+      buildDeterministicDeviceApiOrigin('../invalid', { ENVIRONMENT: 'production' })
+    ).toBeNull();
     expect(getRemoteDeviceIdAliases(' device-123 ')).toEqual(['device-123']);
     expect(remoteDeviceIdsMatch('device-123', 'device-123')).toBe(true);
   });
@@ -72,11 +75,16 @@ describe('remote access module boundaries', () => {
   });
 
   it('keeps static shell URL and cache policy deterministic', () => {
-    const absolute = absolutizeViteDevUrls('<script src="/src/main.ts"></script>', 'http://localhost:5174/');
+    const absolute = absolutizeViteDevUrls(
+      '<script src="/src/main.ts"></script>',
+      'http://localhost:5174/'
+    );
     expect(absolute).toContain('http://localhost:5174/src/main.ts');
     expect(rewriteViteDevUrls(absolute, 'http://localhost:5174/')).toContain('src="/src/main.ts"');
     expect(getRemoteAssetCacheControl('assets/app-12345678.js')).toContain('immutable');
-    expect(getRemoteAssetCacheControl('assets/company-assets/logo.png')).toBe('public, max-age=300');
+    expect(getRemoteAssetCacheControl('assets/company-assets/logo.png')).toBe(
+      'public, max-age=300'
+    );
   });
 
   it('retries only idempotent transient proxy failures', () => {
@@ -100,13 +108,40 @@ describe('remote access module boundaries', () => {
       getViewerSource: respond('viewer-source'),
       getOrchestration: respond('orchestration'),
     });
-    const path = REMOTE_DESKTOP_REALTIME_BASE_PATH
-      .replace(':deviceId', 'device-1')
+    const path = REMOTE_DESKTOP_REALTIME_BASE_PATH.replace(':deviceId', 'device-1')
       .replace(':workspaceId', 'workspace-1')
       .replace(':sessionId', 'chat-1');
     expect((await app.request(`${path}/sessions`, { method: 'POST' })).status).toBe(200);
     expect(
       await (await app.request(`${path}/agents/agent-1/orchestration`, { method: 'GET' })).text()
     ).toBe('orchestration');
+  });
+
+  it('limits managed-device authentication to publisher Realtime methods', () => {
+    const path = REMOTE_DESKTOP_REALTIME_BASE_PATH.replace(':deviceId', 'device-1')
+      .replace(':workspaceId', 'workspace-1')
+      .replace(':sessionId', 'chat-1');
+    expect(matchManagedDeviceRealtimeAuthRoute('POST', `${path}/sessions`)).toEqual({
+      deviceId: 'device-1',
+    });
+    expect(
+      matchManagedDeviceRealtimeAuthRoute(
+        'POST',
+        `${path}/sessions/realtime-1/datachannels/establish`
+      )
+    ).toEqual({ deviceId: 'device-1' });
+    expect(
+      matchManagedDeviceRealtimeAuthRoute('GET', `${path}/agents/agent-1/orchestration`)
+    ).toEqual({ deviceId: 'device-1' });
+    expect(
+      matchManagedDeviceRealtimeAuthRoute('GET', `${path}/agents/agent-1/viewer-source`)
+    ).toBeNull();
+    expect(matchManagedDeviceRealtimeAuthRoute('GET', `${path}/sessions`)).toBeNull();
+    expect(
+      matchManagedDeviceRealtimeAuthRoute(
+        'POST',
+        '/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/messages'
+      )
+    ).toBeNull();
   });
 });

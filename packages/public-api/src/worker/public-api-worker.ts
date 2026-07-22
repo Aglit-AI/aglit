@@ -13,7 +13,7 @@ import {
   getLocalAppPublicOrigin,
   getLocalDesktopRuntimeOrigin,
 } from '@aglit-ai/types';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import userManagementApp, {
   USER_WORKER_PUBLIC_ROUTES,
   createAuthenticatedPublicApiWorkerDependencies,
@@ -35,6 +35,7 @@ import {
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace, R2Bucket } from '@cloudflare/workers-types';
+import { createHash } from 'node:crypto';
 import {
   applyRemoteAccessApiRoutes,
   type RemoteAccessApiVariables,
@@ -48,6 +49,8 @@ import {
   buildRouteMatcher,
   createDefaultDenyAuthMiddleware,
 } from './middleware/default-deny-auth-policy';
+import { verifyThirdPartyDeviceRequest } from './third-party-api/device-signature-auth';
+import { matchManagedDeviceRealtimeAuthRoute } from './remote-access/realtime-handlers';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
@@ -174,9 +177,51 @@ const PARENT_PUBLIC_API_ROUTES = [
   buildRouteMatcher('HEAD', /^\/remote-access\/api\/notification-assets\/[^/]+$/),
 ];
 
+const authenticateManagedDeviceRealtimeRequest = async (
+  c: Context<{ Bindings: Env; Variables: RemoteAccessApiVariables }>
+): Promise<Response | boolean> => {
+  const method = c.req.method.toUpperCase();
+  const pathname = new URL(c.req.url).pathname;
+  const routeMatch = matchManagedDeviceRealtimeAuthRoute(method, pathname);
+  if (!routeMatch || !c.req.header('x-aglit-request-signature')?.trim()) {
+    return false;
+  }
+
+  const rawBody = method === 'GET' || method === 'HEAD' ? '' : await c.req.raw.clone().text();
+  const deviceAuth = await verifyThirdPartyDeviceRequest({
+    request: c.req.raw,
+    bodySha256: createHash('sha256').update(rawBody).digest('hex'),
+    expectedPath: pathname,
+    env: c.env,
+  });
+  if (!deviceAuth.ok) {
+    return c.json(
+      { error: deviceAuth.code, message: deviceAuth.message },
+      deviceAuth.status as 401
+    );
+  }
+
+  if (deviceAuth.deviceId !== routeMatch.deviceId) {
+    return c.json(
+      { error: 'device_signature_mismatch', message: 'Signed device scope mismatch.' },
+      403
+    );
+  }
+
+  c.set('managedDeviceAuth', deviceAuth);
+  return true;
+};
+
 const requireParentApiAuth = createDefaultDenyAuthMiddleware(
   PARENT_PUBLIC_API_ROUTES,
   async (c, next) => {
+    const managedDeviceAuth = await authenticateManagedDeviceRealtimeRequest(c);
+    if (managedDeviceAuth instanceof Response) {
+      return managedDeviceAuth;
+    }
+    if (managedDeviceAuth) {
+      return next();
+    }
     ensureUserManagementAuthServices(c as never);
     return requireAuth(c as never, next);
   }
