@@ -1909,6 +1909,111 @@ describe('ChatTool', () => {
       }
     });
 
+    it('does not let a historical assistant timeline entry satisfy a new dispatch', async () => {
+      jest.useFakeTimers();
+      const { readRecentSessionTimelineEntries } =
+        await import('../../../../chat/session-timeline-log');
+      const readRecentMock = readRecentSessionTimelineEntries as jest.Mock;
+      mockHasSessionTimelineEntries.mockReturnValue(true);
+      readRecentMock.mockReturnValue([
+        {
+          role: 'assistant',
+          content: 'Historical checkpoint from the cancelled run.',
+          timestamp: '2026-07-22T09:00:00.000Z',
+          sequence: 41,
+        },
+      ]);
+
+      try {
+        const finalizationPromise = (chatTool as any).awaitFinalizedMessage({
+          sessionId: 'task-historical-checkpoint',
+          agentId: 'test-agent',
+          sessionPath: path.join(TEST_SESSIONS_PATH, 'task-historical-checkpoint'),
+          timeoutMs: 500,
+          start: jest.fn().mockResolvedValue(true),
+        });
+
+        await jest.advanceTimersByTimeAsync(500);
+        const result = await finalizationPromise;
+
+        expect(result.finalMessage).toBeUndefined();
+        expect(result.lastAssistantMessage).toBeUndefined();
+        expect(result.timedOut).toBe(true);
+        expect(result.dispatchTimelineBaseline.sequence).toBe(41);
+      } finally {
+        readRecentMock.mockReturnValue([]);
+        mockHasSessionTimelineEntries.mockReturnValue(false);
+        jest.useRealTimers();
+      }
+    });
+
+    it('accepts an assistant timeline entry written after the dispatch baseline', async () => {
+      jest.useFakeTimers();
+      const { readRecentSessionTimelineEntries } =
+        await import('../../../../chat/session-timeline-log');
+      const readRecentMock = readRecentSessionTimelineEntries as jest.Mock;
+      mockHasSessionTimelineEntries.mockReturnValue(true);
+      let latestEntry = {
+        role: 'assistant',
+        content: 'Historical checkpoint.',
+        timestamp: '2026-07-22T09:00:00.000Z',
+        sequence: 41,
+      };
+      readRecentMock.mockImplementation(() => [latestEntry]);
+
+      try {
+        const finalizationPromise = (chatTool as any).awaitFinalizedMessage({
+          sessionId: 'post-dispatch-checkpoint',
+          agentId: 'test-agent',
+          sessionPath: path.join(TEST_SESSIONS_PATH, 'post-dispatch-checkpoint'),
+          timeoutMs: 5_000,
+          start: jest.fn().mockImplementation(async () => {
+            latestEntry = {
+              role: 'assistant',
+              content: 'New provider response.',
+              timestamp: new Date().toISOString(),
+              sequence: 42,
+            };
+            return true;
+          }),
+        });
+
+        await jest.advanceTimersByTimeAsync(300);
+        const result = await finalizationPromise;
+
+        expect(result.finalMessage).toBe('New provider response.');
+        expect(result.lastAssistantMessage).toBe('New provider response.');
+        expect(result.timedOut).toBe(false);
+      } finally {
+        readRecentMock.mockReset();
+        readRecentMock.mockReturnValue([]);
+        mockHasSessionTimelineEntries.mockReturnValue(false);
+        jest.useRealTimers();
+      }
+    });
+
+    it('keeps canonical respond_to_user finalization authoritative after dispatch', async () => {
+      const finalizationPromise = (chatTool as any).awaitFinalizedMessage({
+        sessionId: 'task-canonical-final-response',
+        agentId: 'test-agent',
+        timeoutMs: 5_000,
+        start: jest.fn().mockImplementation(async () => {
+          emitGlobalSessionEvent('task-canonical-final-response', 'test-agent', {
+            type: 'session_finalized',
+            finalMessage: 'Canonical completion with proof.',
+            finalMessageSource: 'respond_to_user',
+          });
+          return true;
+        }),
+      });
+
+      const result = await finalizationPromise;
+
+      expect(result.finalMessage).toBe('Canonical completion with proof.');
+      expect(result.finalMessageSource).toBe('respond_to_user');
+      expect(result.timedOut).toBe(false);
+    });
+
     it('should not resolve from a visible assistant status message when unresolved todos remain', async () => {
       jest.useFakeTimers();
       try {
@@ -1967,8 +2072,9 @@ describe('ChatTool', () => {
         expect(result.timedOut).toBe(true);
         expect(result.unresolvedTodosPreventedFinalization).toBe(true);
         expect(result.unresolvedTodosResumeHint).toContain(
-          `p1_chat queue_message with session_id: "${sessionId}"`
+          'provider lifecycle owns same-session recovery'
         );
+        expect(result.unresolvedTodosResumeHint).not.toContain('p1_chat queue_message');
       } finally {
         jest.useRealTimers();
       }
@@ -2008,6 +2114,37 @@ describe('ChatTool', () => {
         await jest.advanceTimersByTimeAsync(100);
 
         const result = await finalizationPromise;
+        expect(result.timedOut).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('aborts a provider request that is still waiting for stream startup at the task timeout', async () => {
+      jest.useFakeTimers();
+      try {
+        let startupAborted = false;
+        const finalizationPromise = (chatTool as any).awaitFinalizedMessage({
+          sessionId: 'task-stalled-provider-start',
+          agentId: 'test-agent',
+          timeoutMs: 100,
+          start: (signal: AbortSignal) =>
+            new Promise<boolean>(resolve => {
+              signal.addEventListener(
+                'abort',
+                () => {
+                  startupAborted = true;
+                  resolve(false);
+                },
+                { once: true }
+              );
+            }),
+        });
+
+        await jest.advanceTimersByTimeAsync(100);
+        const result = await finalizationPromise;
+
+        expect(startupAborted).toBe(true);
         expect(result.timedOut).toBe(true);
       } finally {
         jest.useRealTimers();

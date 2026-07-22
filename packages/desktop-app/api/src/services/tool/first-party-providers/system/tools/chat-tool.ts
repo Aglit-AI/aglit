@@ -39,6 +39,11 @@ type AwaitFinalizedMessageResult = {
   unresolvedTodosPreventedFinalization?: boolean;
   unresolvedTodosMessage?: string;
   unresolvedTodosResumeHint?: string;
+  dispatchTimelineBaseline: DispatchTimelineBaseline;
+};
+type DispatchTimelineBaseline = {
+  sequence: number;
+  capturedAtMs: number;
 };
 type ChatCompletionMode = 'queued' | 'response' | 'finalized';
 const AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT = 'Timed out waiting for final response.';
@@ -1076,7 +1081,7 @@ export class ChatTool extends ChatInvocationTool {
           this.hasEmailRelayTarget(sessionId),
           context
         ),
-        start: async () => {
+        start: async signal => {
           const success = await invokeSession({
             agentId,
             sessionId,
@@ -1088,6 +1093,7 @@ export class ChatTool extends ChatInvocationTool {
             suppressUserMessageLog: true,
             recordUserMessage: false,
             imageAttachment,
+            signal,
           });
           return success;
         },
@@ -1096,7 +1102,10 @@ export class ChatTool extends ChatInvocationTool {
       const persistedAssistantMessage =
         finalization.finalMessage || finalization.lastAssistantMessage
           ? null
-          : await this.waitForPersistedAssistantMessage(sessionPath);
+          : await this.waitForPersistedAssistantMessage(
+              sessionPath,
+              finalization.dispatchTimelineBaseline
+            );
       const summaryText = this.resolveAwaitedResponseText({
         finalization,
         persistedAssistantMessage,
@@ -1160,7 +1169,7 @@ export class ChatTool extends ChatInvocationTool {
           this.hasEmailRelayTarget(sessionId),
           context
         ),
-        start: async () => {
+        start: async signal => {
           const success = await invokeSession({
             agentId,
             sessionId,
@@ -1172,6 +1181,7 @@ export class ChatTool extends ChatInvocationTool {
             suppressUserMessageLog: true,
             recordUserMessage: false,
             imageAttachment,
+            signal,
           });
           return success;
         },
@@ -1179,7 +1189,10 @@ export class ChatTool extends ChatInvocationTool {
       const persistedAssistantMessage =
         finalization.finalMessage || finalization.lastAssistantMessage
           ? null
-          : await this.waitForPersistedAssistantMessage(sessionPath);
+          : await this.waitForPersistedAssistantMessage(
+              sessionPath,
+              finalization.dispatchTimelineBaseline
+            );
       const answer = this.resolveAwaitedResponseText({
         finalization,
         persistedAssistantMessage,
@@ -1391,7 +1404,7 @@ export class ChatTool extends ChatInvocationTool {
           this.hasEmailRelayTarget(sessionId),
           context
         ),
-        start: async () => {
+        start: async signal => {
           const success = await invokeSession({
             agentId,
             sessionId,
@@ -1404,6 +1417,7 @@ export class ChatTool extends ChatInvocationTool {
             recordUserMessage: false,
             imageAttachment,
             codexResumeSessionId,
+            signal,
           });
           return success;
         },
@@ -1412,7 +1426,10 @@ export class ChatTool extends ChatInvocationTool {
       const persistedAssistantMessage =
         finalization.finalMessage || finalization.lastAssistantMessage
           ? null
-          : await this.waitForPersistedAssistantMessage(sessionPath);
+          : await this.waitForPersistedAssistantMessage(
+              sessionPath,
+              finalization.dispatchTimelineBaseline
+            );
       const summaryText = this.resolveAwaitedResponseText({
         finalization,
         persistedAssistantMessage,
@@ -1512,7 +1529,7 @@ export class ChatTool extends ChatInvocationTool {
         this.hasEmailRelayTarget(sessionId),
         context
       ),
-      start: async () => {
+      start: async signal => {
         const success = await invokeSession({
           agentId,
           sessionId,
@@ -1525,6 +1542,7 @@ export class ChatTool extends ChatInvocationTool {
           recordUserMessage: false,
           imageAttachment,
           codexResumeSessionId,
+          signal,
         });
         return success;
       },
@@ -1532,7 +1550,10 @@ export class ChatTool extends ChatInvocationTool {
     const persistedAssistantMessage =
       finalization.finalMessage || finalization.lastAssistantMessage
         ? null
-        : await this.waitForPersistedAssistantMessage(sessionPath);
+        : await this.waitForPersistedAssistantMessage(
+            sessionPath,
+            finalization.dispatchTimelineBaseline
+          );
     const answer = this.resolveAwaitedResponseText({
       finalization,
       persistedAssistantMessage,
@@ -1897,8 +1918,12 @@ export class ChatTool extends ChatInvocationTool {
     agentId: string;
     sessionPath?: string;
     timeoutMs: number | null;
-    start: () => Promise<boolean> | boolean;
+    start: (signal: AbortSignal) => Promise<boolean> | boolean;
   }): Promise<AwaitFinalizedMessageResult> {
+    // A follow-up must only be finalized by output produced for this dispatch. Capture the
+    // bounded timeline cursor before invoking the provider so polling cannot reuse an old
+    // assistant checkpoint when there is temporarily no active provider owner.
+    const dispatchTimelineBaseline = this.captureDispatchTimelineBaseline(options.sessionPath);
     const partials: FinalMessagePartial[] = [];
     let finalMessage: string | undefined;
     let lastAssistantMessage: string | undefined;
@@ -1914,6 +1939,7 @@ export class ChatTool extends ChatInvocationTool {
     let settleTimeoutId: NodeJS.Timeout | null = null;
     let timelinePollIntervalId: NodeJS.Timeout | null = null;
     let deferredStopMessage: string | undefined;
+    const startAbortController = new AbortController();
 
     const buildUnresolvedTodosResumeHint = () =>
       [
@@ -1998,7 +2024,10 @@ export class ChatTool extends ChatInvocationTool {
       if (this.hasActiveProviderInvocation(options.sessionId)) {
         return false;
       }
-      let timelineAssistantMessage = this.getLatestAssistantMessage(options.sessionPath);
+      let timelineAssistantMessage = this.getLatestAssistantMessage(
+        options.sessionPath,
+        dispatchTimelineBaseline
+      );
       if (!timelineAssistantMessage) {
         const persistedHistory = loadConversationHistory({
           agentId: options.agentId,
@@ -2007,10 +2036,14 @@ export class ChatTool extends ChatInvocationTool {
         });
         for (let index = persistedHistory.length - 1; index >= 0; index -= 1) {
           const entry = persistedHistory[index];
+          const entryTimestampMs =
+            typeof entry.timestamp === 'string' ? Date.parse(entry.timestamp) : Number.NaN;
           if (
             entry.role === 'assistant' &&
             typeof entry.content === 'string' &&
-            entry.content.trim()
+            entry.content.trim() &&
+            Number.isFinite(entryTimestampMs) &&
+            entryTimestampMs >= dispatchTimelineBaseline.capturedAtMs
           ) {
             timelineAssistantMessage = entry.content.trim();
             break;
@@ -2196,6 +2229,10 @@ export class ChatTool extends ChatInvocationTool {
           deferredStopMessage = undefined;
         }
         timedOut = true;
+        // A timeout must also release a fetch that is still waiting for the internal provider
+        // route to produce response headers. Otherwise the task remains pending even though its
+        // finalization timer has fired, and the provider may launch later as an unowned orphan.
+        startAbortController.abort();
         resolveFinal?.();
       }, options.timeoutMs);
     };
@@ -2204,7 +2241,7 @@ export class ChatTool extends ChatInvocationTool {
 
     let started = false;
     try {
-      started = await Promise.resolve(options.start());
+      started = await Promise.resolve(options.start(startAbortController.signal));
     } catch (error) {
       if (timeoutId) {
         clearTimeout(timeoutId);
@@ -2232,6 +2269,7 @@ export class ChatTool extends ChatInvocationTool {
         unresolvedTodosResumeHint: unresolvedTodosPreventedFinalization
           ? buildUnresolvedTodosResumeHint()
           : undefined,
+        dispatchTimelineBaseline,
       };
     }
 
@@ -2259,6 +2297,7 @@ export class ChatTool extends ChatInvocationTool {
       unresolvedTodosResumeHint: unresolvedTodosPreventedFinalization
         ? buildUnresolvedTodosResumeHint()
         : undefined,
+      dispatchTimelineBaseline,
     };
   }
 
@@ -3164,15 +3203,40 @@ export class ChatTool extends ChatInvocationTool {
     return { pcm: wavData.subarray(dataOffset, dataOffset + dataSize), sampleRate };
   }
 
-  private getLatestAssistantMessage(sessionPath: string): string | null {
+  private captureDispatchTimelineBaseline(sessionPath?: string): DispatchTimelineBaseline {
+    const capturedAtMs = Date.now();
+    if (!sessionPath || !hasSessionTimelineEntries(sessionPath)) {
+      return { sequence: -1, capturedAtMs };
+    }
+    const [latestEntry] = readRecentSessionTimelineEntries(sessionPath, {
+      limit: 1,
+      newestFirst: true,
+    });
+    return {
+      sequence: latestEntry && Number.isFinite(latestEntry.sequence) ? latestEntry.sequence : -1,
+      capturedAtMs,
+    };
+  }
+
+  private getLatestAssistantMessage(
+    sessionPath: string,
+    after?: DispatchTimelineBaseline
+  ): string | null {
     if (!hasSessionTimelineEntries(sessionPath)) {
       return null;
     }
     const recentEntries = readRecentSessionTimelineEntries(sessionPath, {
       limit: 20,
       newestFirst: true,
+      roles: ['assistant'],
+      ...(after
+        ? { predicate: entry => Number.isFinite(entry.sequence) && entry.sequence > after.sequence }
+        : {}),
     });
     for (const entry of recentEntries) {
+      if (after && (!Number.isFinite(entry.sequence) || entry.sequence <= after.sequence)) {
+        continue;
+      }
       if (entry.role === 'assistant' && typeof entry.content === 'string' && entry.content.trim()) {
         return entry.content.trim();
       }
@@ -3182,17 +3246,18 @@ export class ChatTool extends ChatInvocationTool {
 
   private async waitForPersistedAssistantMessage(
     sessionPath: string,
+    after: DispatchTimelineBaseline,
     timeoutMs: number = 20_000
   ): Promise<string | null> {
     const startedAt = Date.now();
     while (Date.now() - startedAt < timeoutMs) {
-      const message = this.getLatestAssistantMessage(sessionPath);
+      const message = this.getLatestAssistantMessage(sessionPath, after);
       if (message) {
         return message;
       }
       await new Promise(resolve => setTimeout(resolve, 250));
     }
-    return this.getLatestAssistantMessage(sessionPath);
+    return this.getLatestAssistantMessage(sessionPath, after);
   }
 
   private async streamPcmToWebSocket(
