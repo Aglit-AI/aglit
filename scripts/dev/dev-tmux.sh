@@ -2,7 +2,7 @@
 # Development script with tmux layout
 # Runs by default: Desktop | Web App.
 # Set AGLIT_DEV_WITH_PUBLIC_API=1 / AGLIT_DEV_WITH_MOBILE=1 for staging-like full stack,
-# and AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 to also boot the mobile simulator/emulator.
+# Mobile opt-in starts Metro only. Native iOS launch is physical-device-only.
 #
 # Logs are written to ~/Library/Application Support/Aglit AI (Dev)/logs/dev-*.log
 # Use `pnpm run dev:logs` to view all logs for LLM analysis
@@ -271,17 +271,6 @@ tmux split-window -v -t "$SESSION_NAME:0.1"
 # Make all panes equal size
 tmux select-layout -t "$SESSION_NAME" tiled
 
-# Platform detection for mobile simulator
-# Mac: iOS only, Windows: Android only
-if [[ "$OSTYPE" == "darwin"* ]]; then
-  MOBILE_PLATFORM="ios"
-elif [[ "$OSTYPE" == "msys" || "$OSTYPE" == "win32" ]]; then
-  MOBILE_PLATFORM="android"
-else
-  # Linux: default to Android
-  MOBILE_PLATFORM="android"
-fi
-
 # Enable logging for each pane with rotation to avoid unbounded log growth.
 PIPE_ROTATE="node '$PROJECT_ROOT/scripts/dev/pipe-with-rotation.js'"
 tmux pipe-pane -t "$SESSION_NAME:0.0" -o "$PIPE_ROTATE '$LOG_DIR/dev-desktop.log'"
@@ -314,18 +303,8 @@ fi
 # Pane 3 (bottom-right): Mobile (platform-specific, opt-in)
 if [[ "$AGLIT_DEV_WITH_MOBILE" != "1" ]]; then
   tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE DISABLED (set AGLIT_DEV_WITH_MOBILE=1 to enable) ==='" C-m
-elif [[ "$MOBILE_PLATFORM" == "ios" ]]; then
-  if [[ "$AGLIT_DEV_BOOT_MOBILE_SIMULATOR" == "1" ]]; then
-    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (iOS simulator) ===' && AGLIT_METRO_MAX_WORKERS=1 EXPO_NO_TELEMETRY=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/mobile-app run dev -- --skip-build" C-m
-  else
-    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Metro only; set AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 for simulator) ===' && AGLIT_METRO_MAX_WORKERS=1 EXPO_NO_TELEMETRY=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/mobile-app run dev:metro-only" C-m
-  fi
 else
-  if [[ "$AGLIT_DEV_BOOT_MOBILE_SIMULATOR" == "1" ]]; then
-    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Android emulator) ===' && AGLIT_METRO_MAX_WORKERS=1 EXPO_NO_TELEMETRY=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/mobile-app run dev -- --android" C-m
-  else
-    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Metro only; set AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 for emulator) ===' && AGLIT_METRO_MAX_WORKERS=1 EXPO_NO_TELEMETRY=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/mobile-app run dev:metro-only" C-m
-  fi
+  tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Metro only; iOS uses physical iPhone) ===' && AGLIT_METRO_MAX_WORKERS=1 EXPO_NO_TELEMETRY=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/mobile-app run dev:metro-only" C-m
 fi
 
 # Select pane 0 (desktop) as the active pane
@@ -341,12 +320,8 @@ fi
 echo "  $LOG_DIR/dev-web.log"
 if [[ "$AGLIT_DEV_WITH_MOBILE" != "1" ]]; then
   echo "  $LOG_DIR/dev-mobile.log (disabled unless AGLIT_DEV_WITH_MOBILE=1)"
-elif [[ "$AGLIT_DEV_BOOT_MOBILE_SIMULATOR" != "1" ]]; then
-  echo "  $LOG_DIR/dev-mobile.log (Metro only; simulator disabled unless AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1)"
-elif [[ "$MOBILE_PLATFORM" == "ios" ]]; then
-  echo "  $LOG_DIR/dev-mobile.log"
 else
-  echo "  $LOG_DIR/dev-mobile-android.log"
+  echo "  $LOG_DIR/dev-mobile.log (Metro only; iOS uses physical iPhone)"
 fi
 echo ""
 echo "Use 'pnpm run dev:logs' to dump logs for LLM analysis"

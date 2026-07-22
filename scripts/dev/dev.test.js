@@ -65,14 +65,15 @@ test('does not clean dev commands that did not opt in, including dev:all and mob
   });
 });
 
-test('only normal dev opts into cleanup and explicit mobile startup keeps simulator intent', () => {
+test('only normal dev opts into cleanup and every mobile dev alias keeps native runtimes disabled', () => {
   assert.match(scripts.dev, /AGLIT_DEV_LEAN_VM_PREFLIGHT=1/);
   assert.match(scripts.dev, /AGLIT_DEV_WITH_WEB=1/);
   assert.match(scripts['dev:lean'], /AGLIT_DEV_WITH_WEB=0/);
   assert.doesNotMatch(scripts['dev:all'], /AGLIT_DEV_LEAN_VM_PREFLIGHT/);
   assert.doesNotMatch(scripts['dev:mobile-sim'], /AGLIT_DEV_LEAN_VM_PREFLIGHT/);
   assert.match(scripts['dev:all'], /AGLIT_DEV_WITH_MOBILE=1/);
-  assert.match(scripts['dev:mobile-sim'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1/);
+  assert.match(scripts['dev:mobile'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
+  assert.match(scripts['dev:mobile-sim'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
 });
 
 test('honors skip and already-completed guards', () => {

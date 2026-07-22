@@ -147,7 +147,6 @@ const DESKTOP_ONLY_MODE = String(process.env.AGLIT_DEV_DESKTOP_ONLY || '0') === 
 const WITH_PUBLIC_API = String(process.env.AGLIT_DEV_WITH_PUBLIC_API || '0') === '1';
 const WITH_WEB = String(process.env.AGLIT_DEV_WITH_WEB || '0') === '1';
 const WITH_MOBILE = String(process.env.AGLIT_DEV_WITH_MOBILE || '0') === '1';
-const BOOT_MOBILE_SIMULATOR = String(process.env.AGLIT_DEV_BOOT_MOBILE_SIMULATOR || '0') === '1';
 const VERIFY_NATIVE_DEPS =
   String(
     process.env.AGLIT_DEV_VERIFY_NATIVE_DEPS ?? (DESKTOP_ONLY_MODE ? '0' : '1')
@@ -1186,17 +1185,12 @@ async function main() {
       }
 
       if (WITH_MOBILE) {
-        const mobileScript = BOOT_MOBILE_SIMULATOR
-          ? process.platform === 'win32'
-            ? 'dev:android'
-            : 'dev'
-          : 'dev:metro-only';
         watchers.push(
           runCommandBackground(
             'pnpm',
-            ['--filter', '@aglit-ai/mobile-app', 'run', mobileScript],
+            ['--filter', '@aglit-ai/mobile-app', 'run', 'dev:metro-only'],
             ROOT_DIR,
-            `MOBILE-APP${BOOT_MOBILE_SIMULATOR && process.platform === 'win32' ? '-ANDROID' : ''}`,
+            'MOBILE-APP-METRO',
             { failOnExit: false }
           )
         );
