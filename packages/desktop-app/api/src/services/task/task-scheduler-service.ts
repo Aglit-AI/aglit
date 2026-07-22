@@ -288,6 +288,15 @@ class TaskCancelledError extends Error {
   }
 }
 
+class InvalidTaskDefinitionError extends Error {
+  constructor(taskId: string, taskName?: string) {
+    super(
+      `Task "${taskName || taskId}" has no executable tool sequence. Repair the task definition before running it.`
+    );
+    this.name = 'InvalidTaskDefinitionError';
+  }
+}
+
 function parseInteger(value: string): number | null {
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) ? parsed : null;
@@ -3509,11 +3518,21 @@ export class TaskSchedulerService {
         });
       } catch (error) {
         admission.reservation.release();
-        dueCandidates[dueCandidates.length - 1].reason = 'launch_error';
+        const invalidDefinition = error instanceof InvalidTaskDefinitionError;
+        dueCandidates[dueCandidates.length - 1].reason = invalidDefinition
+          ? 'invalid_definition_paused'
+          : 'launch_error';
+        if (invalidDefinition) {
+          await this.taskService.updateTask(task.id, {
+            status: 'paused',
+            nextRunAt: null,
+          });
+        }
         appendTaskSchedulerDebugLog('task.launch.error', {
           taskId: task.id,
           ticketId: task.ticketId,
           name: task.name,
+          paused: invalidDefinition,
           error: error instanceof Error ? error.message : String(error),
         });
         this.decrementActiveRun(task.id);
@@ -3669,9 +3688,7 @@ export class TaskSchedulerService {
   ): Promise<{ runId: string; sessionId: string; agentId?: string; completion: Promise<void> }> {
     const executableNode = task.sequence?.tool as TaskActionNode | undefined;
     if (!executableNode || executableNode.type !== 'call-tool' || !executableNode.config?.toolId) {
-      throw new Error(
-        `Task "${task.name || task.id}" has no executable tool sequence. Repair the legacy task definition before running it.`
-      );
+      throw new InvalidTaskDefinitionError(task.id, task.name);
     }
     const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
     if (incompleteDependencyIds.length > 0) {
