@@ -6,9 +6,42 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { PathManager } from '../../../../../utils/path-manager';
-import { TodoTool } from './todo-tool';
+import {
+  isFocusedPreviewCrop,
+  isTerminalProofAsset,
+  requiresFocusedPreviewCrop,
+  requiresRenderedProductProof,
+  TodoTool,
+} from './todo-tool';
 
 describe('TodoTool', () => {
+  it('requires rendered product proof for fullscreen and other visible UI outcomes', () => {
+    expect(requiresRenderedProductProof('Verify committed fullscreen fix')).toBe(true);
+    expect(requiresRenderedProductProof('Run the regression unit tests')).toBe(false);
+  });
+
+  it('recognizes canonical terminal screenshot assets', () => {
+    expect(
+      isTerminalProofAsset(
+        '/session-assets/sessions/task-1/proofs/terminal-snapshot-proof.png',
+        '/tmp/session/proofs/terminal-snapshot-proof.png'
+      )
+    ).toBe(true);
+    expect(
+      isTerminalProofAsset(
+        '/session-assets/sessions/task-1/browsers/1/screenshots/fixed-ui.png',
+        '/tmp/session/browsers/1/screenshots/fixed-ui.png'
+      )
+    ).toBe(false);
+  });
+
+  it('requires a materially focused crop for metadata and preview outcomes', () => {
+    expect(requiresFocusedPreviewCrop('Implement metadata preview fixes')).toBe(true);
+    expect(isFocusedPreviewCrop()).toBe(false);
+    expect(isFocusedPreviewCrop({ x: 0.65, y: 0.1, width: 0.3, height: 0.8 })).toBe(true);
+    expect(isFocusedPreviewCrop({ x: 0, y: 0, width: 1, height: 1 })).toBe(false);
+  });
+
   it('normalizes object-shaped add items with text or content fields', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';
@@ -319,6 +352,52 @@ describe('TodoTool', () => {
     }
   });
 
+  it('rejects terminal test output as proof for a fullscreen UI fix', async () => {
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'session-fullscreen-proof';
+    const todoId = 'todo-fullscreen';
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-fullscreen-proof-'));
+    const proofPath = path.join(sessionPath, 'proofs', 'terminal-snapshot-tests.png');
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    await sharp({ create: { width: 80, height: 40, channels: 3, background: '#ffffff' } })
+      .png()
+      .toFile(proofPath);
+    const imageAssetUri = `/session-assets/${agentId}/${sessionId}/proofs/terminal-snapshot-tests.png`;
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(sessionPath),
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Verify committed fullscreen fix',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markTodoDone: jest.fn(),
+    } as any;
+
+    try {
+      const tool = new TodoTool(todoService, {} as any);
+      const result = await tool.execute(
+        {
+          action: 'mark_done',
+          todoId,
+          proof: { imageAssetUri },
+          completionSummary: 'The fullscreen regression suite passed 31/31.',
+        } as any,
+        { agentId, sessionId, id: 'exec-fullscreen' } as any
+      );
+
+      expect(result.isError).toBe(true);
+      expect((result.content as Array<{ text?: string }>)[0]).toEqual(
+        expect.objectContaining({
+          text: expect.stringContaining('terminal output or test results cannot be'),
+        })
+      );
+      expect(todoService.markTodoDone).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+
   it('uses a nested p1_iphone session asset as rich notification proof', async () => {
     const agentId = 'aglit-agle-agent';
     const sessionId = 'session-iphone';
@@ -555,6 +634,77 @@ describe('TodoTool', () => {
       );
       expect(notifyTodoCompleted).toHaveBeenCalledWith(
         expect.objectContaining({ imageUrl: canonicalUri })
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(userDataPath, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves an explicitly global proof when todo state lives in a split agent session', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'split-session-test';
+    const todoId = 'todo-split-session';
+    const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-split-proof-'));
+    const agentSessionPath = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId);
+    const relativeProofPath = path.join('proofs', 'backend-result.png');
+    const proofPath = path.join(userDataPath, 'sessions', sessionId, relativeProofPath);
+    fs.mkdirSync(agentSessionPath, { recursive: true });
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+      .png()
+      .toFile(proofPath);
+    const proofImageAssetUri = `/session-assets/sessions/${sessionId}/proofs/backend-result.png`;
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(agentSessionPath),
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Record backend validation',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markTodoDone: jest.fn().mockImplementation(async (_agentId, _sessionId, _todoId, proof) => ({
+        id: todoId,
+        content: 'Record backend validation',
+        status: 'completed',
+        type: 'todo',
+        proof,
+      })),
+      list: jest.fn().mockResolvedValue([]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 1,
+        pending: 0,
+        inProgress: 0,
+        completed: 1,
+        cancelled: 0,
+      }),
+    } as any;
+    const notifyTodoCompleted = jest.fn().mockResolvedValue(undefined);
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userDataPath);
+
+    try {
+      const tool = new TodoTool(todoService, {} as any, notifyTodoCompleted as any);
+      const result = await tool.execute(
+        {
+          action: 'mark_done',
+          todoId,
+          proof: { imageAssetUri: proofImageAssetUri },
+          completionSummary: 'Captured the exact backend result.',
+        } as any,
+        { agentId, sessionId, id: 'exec-split-session' } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(todoService.markTodoDone).toHaveBeenCalledWith(
+        agentId,
+        sessionId,
+        todoId,
+        expect.objectContaining({ framePath: proofImageAssetUri }),
+        'Captured the exact backend result.',
+        undefined
+      );
+      expect(notifyTodoCompleted).toHaveBeenCalledWith(
+        expect.objectContaining({ imageUrl: proofImageAssetUri })
       );
     } finally {
       userDataSpy.mockRestore();

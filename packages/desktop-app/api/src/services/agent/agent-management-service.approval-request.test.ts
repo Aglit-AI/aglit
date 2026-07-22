@@ -14,7 +14,10 @@ if (!(globalThis as any).MessageChannel) {
   (globalThis as any).MessageChannel = MessageChannel;
 }
 
-import { buildApprovalRequest } from './agent-management-service';
+import {
+  buildApprovalRequest,
+  isExplicitHighRiskApprovalRequest,
+} from './agent-management-service';
 
 describe('buildApprovalRequest', () => {
   it('prefers the provided approval request over tool reason', () => {
@@ -35,5 +38,14 @@ describe('buildApprovalRequest', () => {
     });
 
     expect(result).toBe('Searching Google for OpenClaw opinions.');
+  });
+});
+
+describe('isExplicitHighRiskApprovalRequest', () => {
+  it('forces gating only for a non-empty explicit request above the high-risk threshold', () => {
+    expect(isExplicitHighRiskApprovalRequest(90, 'Can I run this command?')).toBe(true);
+    expect(isExplicitHighRiskApprovalRequest(75, 'Can I run this command?')).toBe(false);
+    expect(isExplicitHighRiskApprovalRequest(90, '   ')).toBe(false);
+    expect(isExplicitHighRiskApprovalRequest(null, 'Can I run this command?')).toBe(false);
   });
 });

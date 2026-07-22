@@ -62,6 +62,32 @@ const REPAIRABLE_BLOCKER_STATE_PATTERN =
 const VAGUE_CANCELLATION_REASON_PATTERN =
   /^(?:because\s+)?(?:placeholder|reason placeholder|cancelled|canceled|cancelled reason|canceled reason|n\/a|na|none|unknown|not applicable|no reason|todo cancelled|todo canceled|other|error)$/i;
 
+const VISUAL_PRODUCT_OUTCOME_PATTERN =
+  /\b(full[ -]?screen|ui|user interface|visual|screen|screenshot|mobile|iphone|android|desktop|browser|web|page|route|dialog|modal|form|layout|styling|stream|window|widget|thumbnail|image|frame)\b/i;
+
+const TERMINAL_PROOF_ASSET_PATTERN =
+  /(?:^|\/)(?:terminals?|terminal-assets?)(?:\/|$)|(?:^|\/)terminal-(?:snapshot|capture|proof)[^/]*\.(?:png|jpe?g|webp)$/i;
+
+const FOCUSED_PREVIEW_OUTCOME_PATTERN = /\b(metadata|preview|thumbnail)\b/i;
+const MAX_FOCUSED_PREVIEW_CROP_AREA = 0.7;
+
+export const requiresRenderedProductProof = (todoContent: string): boolean =>
+  VISUAL_PRODUCT_OUTCOME_PATTERN.test(todoContent.trim());
+
+export const isTerminalProofAsset = (imageAssetUri: string, localImagePath: string): boolean =>
+  TERMINAL_PROOF_ASSET_PATTERN.test(imageAssetUri) ||
+  TERMINAL_PROOF_ASSET_PATTERN.test(localImagePath.split(path.sep).join('/'));
+
+export const requiresFocusedPreviewCrop = (todoContent: string): boolean =>
+  FOCUSED_PREVIEW_OUTCOME_PATTERN.test(todoContent.trim());
+
+export const isFocusedPreviewCrop = (
+  boundingBox?: { x: number; y: number; width: number; height: number }
+): boolean =>
+  Boolean(
+    boundingBox && boundingBox.width * boundingBox.height <= MAX_FOCUSED_PREVIEW_CROP_AREA
+  );
+
 const asRecord = (value: unknown): Record<string, unknown> | undefined => {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -410,6 +436,7 @@ export class TodoTool extends BaseTool {
         agentId,
         sessionId,
         proofImageAssetUri!,
+        existingTodo.content,
         proofBoundingBox,
         proofCaption
       );
@@ -550,13 +577,24 @@ export class TodoTool extends BaseTool {
 
     if (path.isAbsolute(trimmed) && fs.existsSync(trimmed) && agentId && sessionId) {
       const sessionPath = this.todoService.getSessionPath(agentId, sessionId);
+      const globalSessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
+      const relativeToGlobalSession = path.relative(globalSessionPath, trimmed);
+      if (
+        relativeToGlobalSession &&
+        !relativeToGlobalSession.startsWith('..') &&
+        !path.isAbsolute(relativeToGlobalSession)
+      ) {
+        return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${relativeToGlobalSession
+          .split(path.sep)
+          .map(segment => encodeURIComponent(segment))
+          .join('/')}`;
+      }
       const relativeToSession = path.relative(sessionPath, trimmed);
       if (
         relativeToSession &&
         !relativeToSession.startsWith('..') &&
         !path.isAbsolute(relativeToSession)
       ) {
-        const globalSessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
         const scope =
           path.resolve(sessionPath) === path.resolve(globalSessionPath) ? 'sessions' : agentId;
         return `/session-assets/${encodeURIComponent(scope)}/${encodeURIComponent(sessionId)}/${relativeToSession
@@ -738,6 +776,7 @@ export class TodoTool extends BaseTool {
     agentId: string,
     sessionId: string,
     imageAssetUri: string,
+    todoContent: string,
     boundingBox?: { x: number; y: number; width: number; height: number },
     caption?: string
   ): Promise<ProofResolutionResult> {
@@ -747,6 +786,23 @@ export class TodoTool extends BaseTool {
         return {
           proof: null,
           error: 'The explicit proof image is missing or outside this session.',
+        };
+      }
+      if (
+        requiresRenderedProductProof(todoContent) &&
+        isTerminalProofAsset(imageAssetUri, localImagePath)
+      ) {
+        return {
+          proof: null,
+          error:
+            'This todo describes a visual product outcome, so terminal output or test results cannot be its completion proof. Capture the actual finished UI, screen, page, dialog, form, or app state and use that rendered screenshot instead. Terminal results may remain supporting evidence.',
+        };
+      }
+      if (requiresFocusedPreviewCrop(todoContent) && !isFocusedPreviewCrop(boundingBox)) {
+        return {
+          proof: null,
+          error:
+            'This todo is about metadata, preview, or thumbnail presentation, so a whole-screen frame is not focused enough. Inspect the image and provide proof.boundingBox that crops to the finished preview/thumbnail itself (no more than 70% of the source image area).',
         };
       }
       let framePath = this.getNotificationImageUrl(localImagePath, agentId, sessionId);
@@ -842,7 +898,11 @@ export class TodoTool extends BaseTool {
       .split('/')
       .map(segment => decodeURIComponent(segment))
       .filter(Boolean);
-    const localPath = path.join(sessionPath, ...rest);
+    const assetSessionPath =
+      assetAgentId === 'sessions'
+        ? path.join(PathManager.getUserDataPath(), 'sessions', sessionId)
+        : sessionPath;
+    const localPath = path.join(assetSessionPath, ...rest);
     return fs.existsSync(localPath) ? localPath : undefined;
   }
 
