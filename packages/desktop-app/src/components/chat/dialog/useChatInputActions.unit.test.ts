@@ -90,7 +90,7 @@ describe('deriveChatInputRuntimeState', () => {
     expect(state.showQueuePendingButton).toBe(false);
   });
 
-  it('does not swap to stop controls for approval-only run hints', () => {
+  it('keeps stop controls stable while the authoritative session is awaiting approval', () => {
     const state = deriveChatInputRuntimeState({
       ...baseParams,
       effectivePendingApprovalPending: true,
@@ -102,7 +102,31 @@ describe('deriveChatInputRuntimeState', () => {
     });
 
     expect(state.sessionIsActive).toBe(true);
-    expect(state.stopAvailable).toBe(false);
+    expect(state.stopAvailable).toBe(true);
     expect(state.showQueuePendingButton).toBe(false);
+  });
+  it('ignores competing local and tool-derived activity hints', () => {
+    const state = deriveChatInputRuntimeState({
+      ...baseParams,
+      loading: true,
+      isChatActive: true,
+      effectivePendingApprovalPending: true,
+      currentSessionHasPausedAction: true,
+    });
+    expect(state.sessionIsActive).toBe(false);
+    expect(state.stopAvailable).toBe(false);
+  });
+  it('does not let legacy local stop or awaiting flags override the runtime entry', () => {
+    const state = deriveChatInputRuntimeState({
+      ...baseParams,
+      wasManuallyStoppedSession: true,
+      awaitingUserMessage: true,
+      activeSessionEntry: {
+        status: 'active',
+        awaitingUserMessage: false,
+      },
+    });
+    expect(state.sessionIsActive).toBe(true);
+    expect(state.stopAvailable).toBe(true);
   });
 });

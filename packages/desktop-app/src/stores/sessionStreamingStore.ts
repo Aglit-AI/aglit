@@ -119,8 +119,9 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     // These fields don't exist on ActiveSession but are expected by old code
     streamingOutput: null,
     streamingUpdatedAt: session.lastActivity,
-    // Use messageStreamActive + toolExecutionActive to track actual activity
-    isStreaming: !isStopped && Boolean(session.messageStreamActive || session.toolExecutionActive),
+    // Tool presentation is independent of lifecycle. Only the model message stream contributes
+    // to this presentation flag; authoritative status owns whether the run is active.
+    isStreaming: !isStopped && Boolean(session.messageStreamActive),
     // Use hasPendingApproval from backend SSE data
     hasPendingApproval: !isStopped && (session.hasPendingApproval ?? false),
     prewarm: session.prewarm ?? false,
@@ -271,7 +272,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       if (
         (session?.status === 'active' && session?.prewarm !== true) ||
         session?.messageStreamActive ||
-        session?.toolExecutionActive ||
         session?.hasPendingApproval
       ) {
         return true;
@@ -288,7 +288,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       const managerRunActive = Boolean(
         (session?.status === 'active' && session?.prewarm !== true) ||
         session?.messageStreamActive ||
-        session?.toolExecutionActive ||
         session?.hasPendingApproval
       );
       return deriveSessionActivityState(undefined, {

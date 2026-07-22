@@ -1167,7 +1167,7 @@ class SSESubscriptionManager {
         } else if (shouldPreserveStoppedStatusForToolStart) {
           session.messageStreamActive = false;
           this.clearToolExecutionState(sessionId);
-        } else if (session.status !== 'active') {
+        } else if (eventType !== 'tool_start' && session.status !== 'active') {
           session.status = 'active';
         }
         session.lastActivity = Date.now();
@@ -1302,10 +1302,6 @@ class SSESubscriptionManager {
         const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
         const resolvedToolCompletionData = resolveToolData(toolPayload);
         const { executionId, toolName, toolAction, hasFinalMessage } = resolvedToolCompletionData;
-        const {
-          isHiddenToolEvent: isHiddenToolCompletion,
-          isCrossAgentToolEvent: isCrossAgentToolCompletion,
-        } = resolveToolEventVisibility(resolvedToolCompletionData);
         const isWaitForMessage = toolName === 'p1_system' && toolAction === 'wait_for_message';
         const isRequestClarification =
           toolName === 'p1_system' && toolAction === 'request_clarification';
@@ -1330,15 +1326,9 @@ class SSESubscriptionManager {
           this.syncToolExecutionState(session, sessionId);
         } else {
           this.syncToolExecutionState(session, sessionId);
-          if (
-            (isHiddenToolCompletion || isCrossAgentToolCompletion) &&
-            !session.messageStreamActive &&
-            !session.hasPendingApproval &&
-            !session.toolExecutionActive
-          ) {
-            session.status = 'stopped';
-            session.recentStopAt = undefined;
-          }
+          // Tool completion only updates the tool projection. It must not transition the
+          // session lifecycle; explicit session_stop/session_finalized/respond_to_user events
+          // own completion.
         }
         session.lastActivity = Date.now();
         shouldRefreshRecentHistory =
@@ -1431,8 +1421,9 @@ class SSESubscriptionManager {
     const currentSessionIds = new Set<string>();
     let hasStopOrEndTransition = false;
 
-    // Clear existing sessions and rebuild from snapshot
-    this.sessions.clear();
+    // Snapshots can be sparse while a runtime generation reconnects or hands off. Reconcile
+    // entries that are present, but retain absent sessions until an explicit stopped/ended
+    // snapshot or lifecycle event confirms completion.
 
     for (const snapshot of snapshots) {
       const sessionId = snapshot.sessionId ?? snapshot.streamId;
@@ -1524,6 +1515,7 @@ class SSESubscriptionManager {
           status: normalizedStatus,
         });
         sessionEventsManager.unsubscribeFromSession(sessionId);
+        this.sessions.delete(sessionId);
         this.markSessionEnded(sessionId);
         hasStopOrEndTransition = true;
         currentSessionIds.delete(sessionId);
@@ -1623,16 +1615,12 @@ class SSESubscriptionManager {
       }
     }
 
-    // Unsubscribe from sessions that are no longer in the active list
+    // Absence is not a lifecycle transition. During reconnect/deploy handoff an otherwise
+    // healthy invocation may be omitted from one or more snapshots, so only explicit terminal
+    // events or statuses may remove it from the authoritative runtime map.
     for (const sessionId of previousSessions.keys()) {
       if (!currentSessionIds.has(sessionId)) {
-        // A successfully received snapshot is authoritative. Connection failures retain the
-        // existing map because updateSessions is never called; once a snapshot arrives, a
-        // missing invocation is terminal and must not be kept alive by a client-side TTL.
-        sessionEventsManager.unsubscribeFromSession(sessionId);
-        this.markSessionEnded(sessionId);
-        hasStopOrEndTransition = true;
-        this.requestRecentHistoryRefresh();
+        debugLog(`↔️ [SSEManager] Retaining session omitted from sparse snapshot: ${sessionId}`);
       }
     }
 

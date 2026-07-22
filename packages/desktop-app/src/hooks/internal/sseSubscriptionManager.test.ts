@@ -193,11 +193,11 @@ describe('sseSubscriptionManager session lifecycle state', () => {
       }),
     ]);
 
-    expect(manager.getSession(sessionId)).toBeUndefined();
+    expect(manager.getSession(sessionId)?.status).toBe('stopped');
     expect(manager.getRecentlyEndedSessionIds()).toContain(sessionId);
   });
 
-  it('removes an invocation omitted by the next successful backend snapshot', () => {
+  it('retains an invocation omitted by a sparse backend snapshot', () => {
     const sessionId = 'session-no-longer-active';
     manager.updateSessions([makeSnapshot(sessionId)]);
 
@@ -205,7 +205,17 @@ describe('sseSubscriptionManager session lifecycle state', () => {
 
     manager.updateSessions([]);
 
-    expect(manager.getSession(sessionId)).toBeUndefined();
-    expect(manager.getRecentlyEndedSessionIds()).toContain(sessionId);
+    expect(manager.getSession(sessionId)?.status).toBe('active');
+    expect(manager.getRecentlyEndedSessionIds()).not.toContain(sessionId);
+  });
+  it('does not transition session lifecycle when a tool pill completes', () => {
+    const sessionId = 'session-tool-pill-lifecycle';
+    manager.updateSessions([makeSnapshot(sessionId)]);
+    manager.handleGlobalSessionEvent(
+      sessionId,
+      { type: 'tool_complete', data: { toolName: 'p1_file' } },
+      'agent-1'
+    );
+    expect(manager.getSession(sessionId)?.status).toBe('active');
   });
 });

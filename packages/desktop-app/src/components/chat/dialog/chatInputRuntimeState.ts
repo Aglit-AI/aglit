@@ -1,3 +1,8 @@
+import {
+  deriveSessionActivityState,
+  type ActiveSessionEntry,
+} from '../../../stores/sessionStreamingStore';
+
 export type SessionRuntimeEntry = {
   status?: 'active' | 'stopped' | 'ended';
   isStreaming?: boolean;
@@ -22,33 +27,7 @@ export type ChatInputRuntimeStateDerivationParams = {
   streamKeySessionEntry?: SessionRuntimeEntry;
 };
 
-const isSessionEntryActive = (entry: SessionRuntimeEntry | undefined): boolean => {
-  if (!entry || entry.status === 'stopped' || entry.status === 'ended') {
-    return false;
-  }
-  return Boolean(
-    entry.isStreaming === true ||
-    entry.hasPendingApproval === true ||
-    entry.pausedAction != null ||
-    entry.status === 'active'
-  );
-};
-
-const hasActivePendingApproval = (entry: SessionRuntimeEntry | undefined): boolean =>
-  Boolean(
-    entry && entry.status !== 'stopped' && entry.status !== 'ended' && entry.hasPendingApproval
-  );
-
-const hasLiveStreaming = (entry: SessionRuntimeEntry | undefined): boolean =>
-  Boolean(entry && entry.status !== 'stopped' && entry.status !== 'ended' && entry.isStreaming);
-
 export const deriveChatInputRuntimeState = ({
-  loading,
-  awaitingUserMessage,
-  isChatActive,
-  wasManuallyStoppedSession,
-  effectivePendingApprovalPending,
-  currentSessionHasPausedAction = false,
   isVoiceMode,
   message,
   isVisiblePendingApprovalPending,
@@ -57,27 +36,16 @@ export const deriveChatInputRuntimeState = ({
   activeSessionEntry,
   streamKeySessionEntry,
 }: ChatInputRuntimeStateDerivationParams) => {
-  const sessionIsActive = isSessionEntryActive(activeSessionEntry);
-  const streamSessionActive = isSessionEntryActive(streamKeySessionEntry);
-  const hasPendingApprovalHint =
-    effectivePendingApprovalPending ||
-    currentSessionHasPausedAction ||
-    hasActivePendingApproval(activeSessionEntry) ||
-    hasActivePendingApproval(streamKeySessionEntry);
-  const hasActiveRunSignals =
-    !awaitingUserMessage &&
-    Boolean(
-      loading || hasPendingApprovalHint || sessionIsActive || streamSessionActive || isChatActive
-    );
-  const hasLiveRunSignals =
-    !awaitingUserMessage &&
-    Boolean(
-      loading ||
-      hasLiveStreaming(activeSessionEntry) ||
-      hasLiveStreaming(streamKeySessionEntry) ||
-      isChatActive
-    );
-  const stopAvailable = !wasManuallyStoppedSession && hasLiveRunSignals;
+  // The active-session store is the sole owner of composer lifecycle state. UI request flags,
+  // rendered tool records, and transient stream text may lag or briefly disappear during
+  // reconciliation, so they must never select Send versus Stop.
+  const authoritativeSessionEntry = activeSessionEntry ?? streamKeySessionEntry;
+  const activity = deriveSessionActivityState(
+    authoritativeSessionEntry as ActiveSessionEntry | undefined
+  );
+  const sessionIsActive = activity.isRunActive;
+  const hasActiveRunSignals = !activity.isAwaitingUserMessage && sessionIsActive;
+  const stopAvailable = hasActiveRunSignals;
   const showQueuePendingButton = Boolean(
     !isVisiblePendingApprovalPending &&
     message.trim().length > 0 &&
