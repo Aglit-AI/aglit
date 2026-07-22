@@ -1749,10 +1749,7 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('workspaceId is required for summarize_workspace action');
     }
     const storageManager = container.resolve(FileStorageManager);
-    const primaryAgentId = await resolveManagedWorkspacePrimaryAgentId(
-      storageManager,
-      workspaceId
-    );
+    const primaryAgentId = await resolveManagedWorkspacePrimaryAgentId(storageManager, workspaceId);
     if (!primaryAgentId) {
       return this.createErrorResult(
         `Workspace ${workspaceId} has no canonical primary assistant agent.`

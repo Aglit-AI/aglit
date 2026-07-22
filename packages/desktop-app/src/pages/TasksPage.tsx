@@ -953,7 +953,6 @@ const formatTaskSummaryMarkdownList = (
     .join('\n');
 };
 
-
 const buildInitialNewTaskDraft = (
   currentUserEmail?: string | null,
   columnId?: TaskStatusBucket | null
@@ -3240,7 +3239,10 @@ export const TasksPage = React.memo(function TasksPage() {
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
         />
-        <div className="flex shrink-0 justify-center pt-2 sm:pt-3" data-tasks-review-summary-row="true">
+        <div
+          className="flex shrink-0 justify-center pt-2 sm:pt-3"
+          data-tasks-review-summary-row="true"
+        >
           {taskReviewSummary}
         </div>
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">

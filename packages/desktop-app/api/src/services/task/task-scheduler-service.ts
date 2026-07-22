@@ -2579,7 +2579,12 @@ export class TaskSchedulerService {
       const latestRun = (await this.taskService.listTaskRuns(ownerTask.id))[0] as
         | TaskRunDetail
         | undefined;
-      if (latestRun && this.readTaskRunTodosUnresolved(latestRun)) {
+      const handedOff = latestRun ? this.readTaskRunUserHandoff(latestRun) !== null : false;
+      if (
+        !latestRun ||
+        this.readTaskRunTodosUnresolved(latestRun) ||
+        ((latestRun.status === 'pending' || latestRun.status === 'running') && !handedOff)
+      ) {
         continue;
       }
       const lastActivity =
@@ -2591,7 +2596,7 @@ export class TaskSchedulerService {
         sessionId,
         streamId: invocation.streamId,
         lastActivity,
-        handedOff: latestRun ? this.readTaskRunUserHandoff(latestRun) !== null : false,
+        handedOff,
       });
     }
     candidates.sort((a, b) => {
