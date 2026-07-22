@@ -223,10 +223,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
   useEffect(() => {
+    setStreamRotationEnabled(false);
+  }, [streamId]);
+  useEffect(() => {
     if (!isFullscreenOverride) {
       setStreamRotationEnabled(false);
     }
-  }, [isFullscreenOverride, streamId]);
+  }, [isFullscreenOverride]);
   const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
   const frameToActionMap = useMemo(
     () => buildActionFrameMap(visualFrames, annotations),
