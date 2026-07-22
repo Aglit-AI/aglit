@@ -565,7 +565,30 @@ async function validateMetroProxyFromHost(url) {
 async function validateMetroUpstreamFromHost(targetHost, targetPort) {
   return validateMetroProxyFromHost(`http://${formatHttpHost(targetHost)}:${targetPort}`);
 }
+function isMetroProxyStateCompatible(state, { transport, udid }) {
+  return (
+    state.transport === transport &&
+    (transport !== 'usb-developer-tunnel' || state.udid === udid)
+  );
+}
+async function closeMetroProxyState(proxyKey, state) {
+  if (metroProxyStates.get(proxyKey) === state) {
+    metroProxyStates.delete(proxyKey);
+  }
+  if (!state.server?.listening) return;
+  await new Promise(resolve => state.server.close(resolve));
+}
 
+async function validateMetroProxyState(state) {
+  if (state.transport !== 'usb-developer-tunnel') {
+    return await validateMetroProxyFromHost(state.url);
+  }
+  const boundAddress = String(state.server?.address()?.address || '').split('%')[0];
+  if (!state.server?.listening || boundAddress !== state.listenHost) return false;
+  const activeTunnelHost = await getUsbTunnelHostAddress(state.udid, 1);
+  if (activeTunnelHost !== state.listenHost) return false;
+  return await validateMetroUpstreamFromHost(state.targetHost, state.targetPort);
+}
 function getProxyUpstreamLocalAddress(targetHost) {
   if (process.env.AGLIT_IOS_METRO_PROXY_UPSTREAM_LOCAL_ADDRESS) {
     return process.env.AGLIT_IOS_METRO_PROXY_UPSTREAM_LOCAL_ADDRESS;
@@ -661,6 +684,8 @@ async function startMetroProxy(payload) {
     );
   }
   const bindAddress = listenHost || usbTunnelHost || getAdvertisableIPv4Address();
+  const transport = usbTunnelHost ? 'usb-developer-tunnel' : 'network';
+  const normalizedUdid = String(payload.udid || '').trim();
   const advertisedHost = String(
     payload.advertisedHost ||
       (bindAddress && bindAddress !== '0.0.0.0' && bindAddress !== '::'
@@ -679,7 +704,14 @@ async function startMetroProxy(payload) {
   }
 
   const proxyKey = `${bindAddress}:${listenPort}`;
-  const existingState = metroProxyStates.get(proxyKey);
+  let existingState = metroProxyStates.get(proxyKey);
+  if (
+    existingState &&
+    !isMetroProxyStateCompatible(existingState, { transport, udid: normalizedUdid })
+  ) {
+    await closeMetroProxyState(proxyKey, existingState);
+    existingState = null;
+  }
   if (existingState) {
     const retargeted =
       existingState.targetHost !== targetHost || existingState.targetPort !== targetPort;
@@ -701,10 +733,8 @@ async function startMetroProxy(payload) {
       startedAt: existingState.startedAt,
       activeProxyCount: metroProxyStates.size,
       maxProxyCount: MAX_METRO_PROXY_LISTENERS,
-      validated: usbTunnelHost
-        ? await validateMetroUpstreamFromHost(targetHost, targetPort)
-        : await validateMetroProxyFromHost(url),
-      transport: usbTunnelHost ? 'usb-developer-tunnel' : 'network',
+      validated: await validateMetroProxyState(existingState),
+      transport,
     };
   }
 
@@ -722,6 +752,8 @@ async function startMetroProxy(payload) {
     listenHost: bindAddress,
     listenPort,
     advertisedHost,
+    transport,
+    udid: normalizedUdid,
     url: `http://${formatHttpHost(advertisedHost)}:${listenPort}`,
     startedAt: new Date().toISOString(),
   };
@@ -767,10 +799,8 @@ async function startMetroProxy(payload) {
     advertisedHost,
     activeProxyCount: metroProxyStates.size,
     maxProxyCount: MAX_METRO_PROXY_LISTENERS,
-    validated: usbTunnelHost
-      ? await validateMetroUpstreamFromHost(targetHost, targetPort)
-      : await validateMetroProxyFromHost(url),
-    transport: usbTunnelHost ? 'usb-developer-tunnel' : 'network',
+    validated: await validateMetroProxyState(state),
+    transport,
   };
 }
 

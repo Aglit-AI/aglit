@@ -84,8 +84,26 @@ test('Metro proxy prefers and validates the device-specific USB developer tunnel
   assert.match(bridgeSource, /usb-developer-tunnel/);
   assert.match(bridgeSource, /formatHttpHost\(advertisedHost\)/);
   assert.match(bridgeSource, /validateMetroProxyFromHost\(url\)/);
-  assert.match(bridgeSource, /validateMetroUpstreamFromHost\(targetHost, targetPort\)/);
+  assert.match(bridgeSource, /validateMetroProxyState\(state\)/);
+  assert.match(bridgeSource, /getUsbTunnelHostAddress\(state\.udid, 1\)/);
+  assert.match(bridgeSource, /state\.server\?\.address\(\)\?\.address/);
+  assert.match(bridgeSource, /validateMetroUpstreamFromHost\(state\.targetHost, state\.targetPort\)/);
   assert.match(bridgeSource, /proxyServer\.on\('clientError'/);
+});
+
+test('Metro proxy replaces listeners created for an incompatible transport or device', () => {
+  assert.match(bridgeSource, /function isMetroProxyStateCompatible\(state, \{ transport, udid \}\)/);
+  assert.match(bridgeSource, /state\.transport === transport/);
+  assert.match(
+    bridgeSource,
+    /transport !== 'usb-developer-tunnel' \|\| state\.udid === udid/
+  );
+  assert.match(
+    bridgeSource,
+    /if \(\s*existingState &&\s*!isMetroProxyStateCompatible\(existingState, \{ transport, udid: normalizedUdid \}\)\s*\)/
+  );
+  assert.match(bridgeSource, /await closeMetroProxyState\(proxyKey, existingState\)/);
+  assert.match(bridgeSource, /validated: await validateMetroProxyState\(existingState\)/);
 });
 
 test('Expo dev-client fallback verifies the URL before tapping Connect', () => {
