@@ -11,21 +11,16 @@ routes = [
   { pattern = "app.aglit.ai/favicon.png", zone_name = "aglit.ai" },
   # Vite production chunks are hosted directly by the Workers Assets binding.
   { pattern = "app.aglit.ai/assets/*", zone_name = "aglit.ai" },
-  # User management routes
-  { pattern = "app.aglit.ai/api/users/*", zone_name = "aglit.ai" },
-  # Subdomain management routes
-  { pattern = "app.aglit.ai/api/subdomains*", zone_name = "aglit.ai" },
-  # Subscription management routes
-  { pattern = "app.aglit.ai/api/subscriptions*", zone_name = "aglit.ai" },
-  # Push notification relay routes
-  { pattern = "app.aglit.ai/api/push/*", zone_name = "aglit.ai" },
-  # Hosted model endpoint proxy
-  { pattern = "app.aglit.ai/api/models/*", zone_name = "aglit.ai" },
-  # Marketing demo request capture
-  { pattern = "app.aglit.ai/api/demo-requests*", zone_name = "aglit.ai" },
-  # Email auth routes for public workspace verification
-  { pattern = "app.aglit.ai/auth/email/*", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/api/auth/email/*", zone_name = "aglit.ai" },
+  # Route every API namespace through the deny-by-default parent worker. Keep
+  # this consolidated so newly mounted or unknown API paths cannot fall through
+  # to the Pages application shell before authentication runs.
+  { pattern = "app.aglit.ai/api/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/auth/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/oauth/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/users/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/me/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/companies/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/session/*", zone_name = "aglit.ai" },
   # Anywhere Access chat routes
   { pattern = "app.aglit.ai/chat*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/devices", zone_name = "aglit.ai" },
@@ -34,8 +29,6 @@ routes = [
   { pattern = "app.aglit.ai/remote-access/*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/workspace-branding/*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/agents/*", zone_name = "aglit.ai" },
-  # Apple Sign In callback (Apple POSTs form data here)
-  { pattern = "app.aglit.ai/auth/apple/callback", zone_name = "aglit.ai" }
 ]
 
 [assets]
@@ -46,6 +39,11 @@ run_worker_first = [
   "/",
   "/api/*",
   "/auth/*",
+  "/oauth/*",
+  "/users/*",
+  "/me/*",
+  "/companies/*",
+  "/session/*",
   "/chat*",
   "/devices",
   "/devices/*",
