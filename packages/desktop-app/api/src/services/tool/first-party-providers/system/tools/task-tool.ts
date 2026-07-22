@@ -182,7 +182,6 @@ const truncateTaskEvidence = (value: unknown, maxLength = 280): string | undefin
 };
 
 const WORKSPACE_TASK_REVIEW_DATABASE = 'workspace-task-review-artifacts';
-const WORKSPACE_TASK_REVIEW_MAX_AGE_MS = 15 * 60 * 1000;
 const WORKSPACE_TASK_REVIEW_MAX_MARKDOWN_LENGTH = 16_000;
 const activeWorkspaceTaskReviews = new Map<string, Promise<void>>();
 
@@ -1793,30 +1792,22 @@ export class TaskTool extends BaseTool {
         strict: true,
       })
     );
-    const runEvidence = await Promise.all(
-      tasks.map(async task => {
-        try {
-          const response = await this.taskService.getTaskRunList(task.id);
-          return response.runs.slice(0, 3).map(run => ({
-            id: run.id,
-            status: run.status,
-            startedAt: run.startedAt,
-            finishedAt: run.finishedAt,
-            summary: truncateTaskEvidence(run.summary),
-            errorDetails: truncateTaskEvidence(run.errorDetails),
-          }));
-        } catch (error) {
-          return [
-            {
-              status: 'evidence_unavailable',
-              errorDetails: error instanceof Error ? error.message : String(error),
-            },
-          ];
-        }
-      })
-    );
-    const taskEvidence = tasks.map((task, index) => {
+    const taskEvidence = tasks.map(task => {
       const record = task as unknown as Record<string, unknown>;
+      const latestRun = isRecord(record.latestRun) ? record.latestRun : undefined;
+      const latestRunStatus = latestRun?.status ?? record.latestRunStatus;
+      const recentRuns = latestRunStatus
+        ? [
+            {
+              id: latestRun?.id,
+              status: latestRunStatus,
+              startedAt: latestRun?.startedAt ?? record.latestRunStartedAt,
+              finishedAt: latestRun?.finishedAt ?? record.latestRunFinishedAt,
+              summary: truncateTaskEvidence(latestRun?.summary ?? record.latestRunSummary),
+              errorDetails: truncateTaskEvidence(latestRun?.errorDetails),
+            },
+          ]
+        : [];
       return {
         id: task.id,
         ticketId: record.ticketId,
@@ -1830,7 +1821,7 @@ export class TaskTool extends BaseTool {
         chatSessionId: record.chatSessionId ?? record.latestRunChatSessionId,
         blockedByTaskIds: record.blockedByTaskIds,
         description: truncateTaskEvidence(task.description),
-        recentRuns: runEvidence[index],
+        recentRuns,
       };
     });
     const fingerprint = createHash('sha256').update(JSON.stringify(taskEvidence)).digest('hex');
@@ -1852,6 +1843,25 @@ export class TaskTool extends BaseTool {
       succeededActive: taskEvidence.filter(task => classify(task) === 'succeeded-active'),
       runnable: taskEvidence.filter(task => classify(task) === 'runnable'),
     };
+    const sortReviewEvidence = (
+      left: (typeof taskEvidence)[number],
+      right: (typeof taskEvidence)[number]
+    ): number =>
+      String(right.updatedAt ?? right.lastRunAt ?? '').localeCompare(
+        String(left.updatedAt ?? left.lastRunAt ?? '')
+      ) || String(left.ticketId ?? left.id).localeCompare(String(right.ticketId ?? right.id));
+    const takeReviewEvidence = (
+      items: Array<(typeof taskEvidence)[number]>,
+      limit: number
+    ): Array<(typeof taskEvidence)[number]> =>
+      items.slice().sort(sortReviewEvidence).slice(0, limit);
+    const reviewEvidence = [
+      ...takeReviewEvidence(buckets.blocked, 6),
+      ...takeReviewEvidence(buckets.succeededActive, 6),
+      ...takeReviewEvidence(buckets.running, 4),
+      ...takeReviewEvidence(buckets.runnable, 6),
+      ...takeReviewEvidence(buckets.completed, 2),
+    ];
     const formatRows = (rows: typeof taskEvidence) =>
       rows.slice(0, 12).map(task => {
         const latestRun = task.recentRuns[0];
@@ -1894,8 +1904,7 @@ export class TaskTool extends BaseTool {
     );
     const reviewIsFresh =
       existing?.agentReview.status === 'ready' &&
-      existing.agentReview.sourceFingerprint === fingerprint &&
-      now - (existing.agentReview.updatedAt ?? 0) < WORKSPACE_TASK_REVIEW_MAX_AGE_MS;
+      existing.agentReview.sourceFingerprint === fingerprint;
     const artifacts: WorkspaceTaskReviewArtifacts = {
       version: 1,
       workspaceId,
@@ -1933,8 +1942,16 @@ export class TaskTool extends BaseTool {
       'Return concise Markdown with sections: Evidence quality, Incorrectly resolved, Duplicates, Blockers and stalls, Runnable, Continuations. Keep issue keys/task ids and concrete causes visible.',
       `Workspace: ${workspaceId}`,
       `UI range context: ${rangeLabel}`,
-      `All canonical task records (${taskEvidence.length}):`,
-      JSON.stringify(taskEvidence),
+      `Canonical inventory counts: ${JSON.stringify({
+        total: taskEvidence.length,
+        blocked: buckets.blocked.length,
+        succeededActive: buckets.succeededActive.length,
+        running: buckets.running.length,
+        runnable: buckets.runnable.length,
+        completed: buckets.completed.length,
+      })}`,
+      `Deterministic high-signal sample (${reviewEvidence.length} of ${taskEvidence.length} canonical tasks):`,
+      JSON.stringify(reviewEvidence),
     ].join('\n');
     if (!reviewIsFresh && !activeWorkspaceTaskReviews.has(workspaceId)) {
       const toolsProvider = container.resolve(ToolsProviderService);
