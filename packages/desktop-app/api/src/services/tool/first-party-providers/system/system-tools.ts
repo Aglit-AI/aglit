@@ -94,6 +94,7 @@ import {
   isDesktopAppFocused,
   markSessionAsClarificationRequested,
   pauseSessionById,
+  releaseProviderInvocationsForSession,
   sendDesktopSessionCompletedNotification,
   setSessionAutoApproveTools,
   setSessionHiddenUntilUserMessage,
@@ -5725,6 +5726,16 @@ export class SystemToolsProvider {
       return this.createErrorResult('release_provider requires an active sessionId.');
     }
     const reason = typeof args.reason === 'string' ? args.reason.trim() : '';
+    const release = await releaseProviderInvocationsForSession(sessionId, {
+      reason: reason || 'release_provider',
+    });
+    if (!release.success) {
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ action: 'release_provider', ...release }) }],
+        isError: true,
+        _meta: { result: { action: 'release_provider', ...release } },
+      };
+    }
     return {
       content: [
         {
@@ -5734,6 +5745,7 @@ export class SystemToolsProvider {
             success: true,
             sessionId,
             resumable: true,
+            releasedInvocations: release.releasedInvocations,
             message: 'Provider turn released; session and todos remain resumable.',
             ...(reason ? { reason } : {}),
           }),
@@ -5746,6 +5758,7 @@ export class SystemToolsProvider {
           success: true,
           sessionId,
           resumable: true,
+          releasedInvocations: release.releasedInvocations,
           message: 'Provider turn released; session and todos remain resumable.',
         },
       },
@@ -5809,6 +5822,18 @@ export class SystemToolsProvider {
       await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
       setSessionAutoApproveTools(sessionId, false);
 
+      const release = await releaseProviderInvocationsForSession(sessionId, {
+        reason: 'stop_session',
+        pausedByUser: true,
+      });
+      if (!release.success) {
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ success: false, sessionId, release }) }],
+          isError: true,
+          _meta: { result: { success: false, sessionId, release } },
+        };
+      }
+
       return {
         content: [{ type: 'text', text: JSON.stringify({ success: true, sessionId }) }],
         isError: false,
@@ -5818,6 +5843,7 @@ export class SystemToolsProvider {
             sessionId,
             message: 'Session paused',
             cancelledToolExecutions,
+            releasedInvocations: release.releasedInvocations,
           },
         },
       };

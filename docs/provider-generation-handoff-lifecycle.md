@@ -10,6 +10,13 @@ Provider cleanup uses two independent boundaries:
 `stop_session` is a user cancellation/pause operation. It is not a rollout handoff and must not be
 used to free provider admission.
 
+Both actions are verified release boundaries for their resident provider tree. They atomically
+persist each matching lease as `releasing`, terminate the process group, wait for the tree to exit
+(escalating after the grace period), and only then atomically persist `released`. Success is
+returned only when no provider tree remains; otherwise a structured failure is returned and the
+`releasing` lease remains admission-blocking. Released leases retain native resume ownership and
+session/todo metadata across generations.
+
 ## Retirement invariants
 
 A draining generation is eligible for retirement only when its loopback drain report is readable,
@@ -22,9 +29,11 @@ elapsed. Before changing generation state or clearing routing pins, the supervis
 generation process tree, requests termination, and verifies that every captured PID has exited.
 
 A registered provider whose resolved session directory has been deleted is a deterministic orphan,
-not an idle-timeout case. Inactive recovery may terminate its process group and unregister both the
-in-memory and persisted invocation only when no tool is active and no approval, input, pause, or
-prewarm state is pending. An unresolved or unreadable session path remains fail-closed.
+not an idle-timeout case. Inactive recovery may signal its process group only when no tool is active
+and no approval, input, pause, or prewarm state is pending. The first scan preserves the active
+registry entry, persisted lease, counters, and generation pin while the PID remains alive. A later
+scan unregisters the orphan only after process death is confirmed. An unresolved or unreadable
+session path remains fail-closed.
 
 ```mermaid
 sequenceDiagram
@@ -40,8 +49,9 @@ sequenceDiagram
         Runtime-->>Provider: tool_complete
     else nonterminal rollout handoff
         Agent->>System: release_provider
-        System-->>Provider: resumable tool_complete
-        Runtime->>Runtime: emit session_provider_released
+        System->>Runtime: persist releasing lease + terminate tree
+        Runtime-->>System: verified tree exit + released lease
+        System-->>Provider: resumable success (or structured failure)
     end
 
     Runtime->>Provider: SIGTERM after successful handoff

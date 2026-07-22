@@ -1,4 +1,5 @@
 import type { EventEmitter } from 'events';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -236,7 +237,7 @@ interface ProviderInvocationRegistryEntry {
   terminate?: (signal?: NodeJS.Signals) => void;
   stdinWrite?: (chunk: string) => void;
   pid?: number;
-  status?: 'active' | 'stopped' | 'ended';
+  status?: 'active' | 'releasing' | 'released' | 'stopped' | 'ended';
   lastActivity?: number;
   agentName?: string;
   title?: string;
@@ -589,19 +590,21 @@ export interface ResidentProviderInvocation {
   sessionPath?: string;
   pid: number;
   provider?: string;
-  status?: 'active' | 'stopped' | 'ended';
+  status?: 'active' | 'releasing' | 'released' | 'stopped' | 'ended';
   prewarm?: boolean;
   hiddenUntilUserMessage?: boolean;
   awaitingUserMessage?: boolean;
   pausedByUser?: boolean;
   finalized?: boolean;
   hasPendingApproval?: boolean;
+  releasedAt?: string;
+  releaseReason?: string;
 }
 
 export const isResidentProviderCapacityBlocking = (
   invocation: ResidentProviderInvocation
 ): boolean =>
-  (!invocation.status || invocation.status === 'active') &&
+  (!invocation.status || invocation.status === 'active' || invocation.status === 'releasing') &&
   invocation.prewarm !== true &&
   invocation.hiddenUntilUserMessage !== true &&
   invocation.awaitingUserMessage !== true &&
@@ -1289,7 +1292,7 @@ interface PersistedInvocationEntry {
   startTime: number;
   pid?: number;
   ownerProcessPid?: number;
-  status?: 'active' | 'stopped' | 'ended';
+  status?: 'active' | 'releasing' | 'released' | 'stopped' | 'ended';
   provider?: string;
   model?: string;
   codexSessionId?: string;
@@ -1300,6 +1303,8 @@ interface PersistedInvocationEntry {
   pausedByUser?: boolean;
   finalized?: boolean;
   hasPendingApproval?: boolean;
+  releasedAt?: string;
+  releaseReason?: string;
 }
 
 interface UnresolvedTodoSummary {
@@ -1362,6 +1367,27 @@ const getInvocationPath = (streamId: string): string => {
   );
 };
 
+const writeJsonFileAtomicallySync = (targetPath: string, value: unknown): void => {
+  const temporaryPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`;
+  const descriptor = fs.openSync(temporaryPath, 'wx', 0o600);
+  try {
+    fs.writeFileSync(descriptor, JSON.stringify(value, null, 2), 'utf8');
+    fs.fsyncSync(descriptor);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  try {
+    fs.renameSync(temporaryPath, targetPath);
+  } catch (error) {
+    try {
+      fs.unlinkSync(temporaryPath);
+    } catch {
+      // Best effort cleanup only.
+    }
+    throw error;
+  }
+};
+
 const persistActiveInvocationRecord = (
   streamId: string,
   entry: ProviderInvocationRegistryEntry
@@ -1388,7 +1414,7 @@ const persistActiveInvocationRecord = (
       hasPendingApproval: entry.hasPendingApproval,
     };
     const invocationPath = getInvocationPath(streamId);
-    fs.writeFileSync(invocationPath, JSON.stringify(record, null, 2), 'utf8');
+    writeJsonFileAtomicallySync(invocationPath, record);
     hmrState.persistedInvocationRecordsCache?.set(path.basename(invocationPath), record);
     hmrState.persistedInvocationRecordsCacheReady = true;
   } catch (error) {
@@ -1663,6 +1689,164 @@ const terminatePersistedInvocationPid = (
   }
 };
 
+const isProviderProcessTreeAlive = (pid?: number): boolean => {
+  if (!pid || pid <= 0) return false;
+  if (process.platform === 'win32') return isProcessAlive(pid);
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+const waitForProviderTreesToExit = async (pids: readonly number[], timeoutMs: number) => {
+  const deadline = Date.now() + timeoutMs;
+  let remaining = pids.filter(isProviderProcessTreeAlive);
+  while (remaining.length > 0 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+    remaining = pids.filter(isProviderProcessTreeAlive);
+  }
+  return remaining;
+};
+
+export interface ProviderSessionReleaseResult {
+  success: boolean;
+  sessionId: string;
+  resumable: true;
+  requestedInvocations: number;
+  releasedInvocations: number;
+  remainingPids: number[];
+  errors: string[];
+}
+
+export const releaseProviderInvocationsForSession = async (
+  sessionId: string,
+  options: {
+    reason?: string;
+    pausedByUser?: boolean;
+    gracefulTimeoutMs?: number;
+    forceTimeoutMs?: number;
+  } = {}
+): Promise<ProviderSessionReleaseResult> => {
+  const normalizedSessionId = sessionId.trim();
+  const recordsByStreamId = new Map<string, PersistedInvocationEntry>();
+  for (const record of readPersistedInvocationRecords()) {
+    if (record.sessionId === normalizedSessionId && record.status !== 'released') {
+      recordsByStreamId.set(record.streamId, record);
+    }
+  }
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.sessionId !== normalizedSessionId || entry.status === 'released') continue;
+    recordsByStreamId.set(streamId, {
+      ...(recordsByStreamId.get(streamId) ?? {}),
+      streamId,
+      agentId: entry.agentId,
+      sessionId: entry.sessionId,
+      sessionPath: entry.sessionPath,
+      startTime: entry.startTime,
+      pid: entry.pid,
+      ownerProcessPid: process.pid,
+      status: entry.status,
+      provider: entry.provider,
+      model: entry.model,
+      codexSessionId: entry.codexSessionId,
+    });
+  }
+
+  const errors: string[] = [];
+  const releaseReason = options.reason?.trim();
+  const releaseStartedAt = new Date().toISOString();
+  for (const [streamId, record] of recordsByStreamId) {
+    const liveEntry = activeProviderInvocations.get(streamId);
+    record.status = 'releasing';
+    record.releasedAt = releaseStartedAt;
+    record.releaseReason = releaseReason;
+    record.pausedByUser = options.pausedByUser === true;
+    if (liveEntry) {
+      liveEntry.status = 'releasing';
+      liveEntry.pausedByUser = options.pausedByUser === true;
+      liveEntry.suppressStopEvent = true;
+    }
+    const invocationPath = getInvocationPath(streamId);
+    try {
+      writeJsonFileAtomicallySync(invocationPath, record);
+      hmrState.persistedInvocationRecordsCache?.set(path.basename(invocationPath), { ...record });
+      hmrState.persistedInvocationRecordsCacheReady = true;
+    } catch (error) {
+      errors.push(`Failed to persist releasing lease ${streamId}: ${String(error)}`);
+    }
+  }
+  if (errors.length > 0) {
+    return {
+      success: false,
+      sessionId: normalizedSessionId,
+      resumable: true,
+      requestedInvocations: recordsByStreamId.size,
+      releasedInvocations: 0,
+      remainingPids: Array.from(recordsByStreamId.values(), record => record.pid).filter(
+        (pid): pid is number => typeof pid === 'number' && isProviderProcessTreeAlive(pid)
+      ),
+      errors,
+    };
+  }
+
+  const pids = Array.from(
+    new Set(
+      Array.from(recordsByStreamId.values(), record => record.pid).filter(
+        (pid): pid is number => typeof pid === 'number' && pid > 0
+      )
+    )
+  );
+  for (const pid of pids) terminatePersistedInvocationPid(pid, 'SIGTERM');
+  let remainingPids = await waitForProviderTreesToExit(pids, options.gracefulTimeoutMs ?? 1_500);
+  for (const pid of remainingPids) terminatePersistedInvocationPid(pid, 'SIGKILL');
+  remainingPids = await waitForProviderTreesToExit(
+    remainingPids,
+    options.forceTimeoutMs ?? 1_500
+  );
+  if (remainingPids.length > 0) {
+    errors.push(`Provider process trees did not exit: ${remainingPids.join(', ')}`);
+    return {
+      success: false,
+      sessionId: normalizedSessionId,
+      resumable: true,
+      requestedInvocations: recordsByStreamId.size,
+      releasedInvocations: 0,
+      remainingPids,
+      errors,
+    };
+  }
+
+  const releasedAt = new Date().toISOString();
+  for (const [streamId, record] of recordsByStreamId) {
+    record.status = 'released';
+    record.releasedAt = releasedAt;
+    const invocationPath = getInvocationPath(streamId);
+    try {
+      writeJsonFileAtomicallySync(invocationPath, record);
+      hmrState.persistedInvocationRecordsCache?.set(path.basename(invocationPath), { ...record });
+      activeProviderInvocations.delete(streamId);
+      lastToolEventSignature.delete(streamId);
+      lastPersistedActivityByStreamId.delete(streamId);
+    } catch (error) {
+      errors.push(`Failed to persist released lease ${streamId}: ${String(error)}`);
+    }
+  }
+  if (errors.length === 0 && recordsByStreamId.size > 0) {
+    notifyActiveSessionsChanged('session-end');
+  }
+  return {
+    success: errors.length === 0,
+    sessionId: normalizedSessionId,
+    resumable: true,
+    requestedInvocations: recordsByStreamId.size,
+    releasedInvocations: errors.length === 0 ? recordsByStreamId.size : 0,
+    remainingPids: [],
+    errors,
+  };
+};
+
 export const cleanupMissingSessionProviderInvocation = (
   record: PersistedInvocationEntry
 ): boolean => {
@@ -1729,7 +1913,7 @@ export const coldStopPersistedProviderInvocation = (
     current.status = 'stopped';
     current.pausedByUser = true;
   }
-  fs.writeFileSync(invocationPath, JSON.stringify(record, null, 2), 'utf8');
+  writeJsonFileAtomicallySync(invocationPath, record);
   hmrState.persistedInvocationRecordsCache?.set(path.basename(invocationPath), record);
   hmrState.persistedInvocationRecordsCacheReady = true;
   if (record.sessionId && options.markSessionCancelled !== false) {
@@ -1784,7 +1968,10 @@ export const hasLiveInvocationForSession = (sessionId: string): boolean => {
 export const hasProviderInvocationOwnerForSession = (sessionId: string): boolean => {
   if (hasLiveInvocationForSession(sessionId)) return true;
   return readPersistedInvocationRecords().some(record => {
-    if (record.sessionId !== sessionId || (record.status && record.status !== 'active')) {
+    if (
+      record.sessionId !== sessionId ||
+      (record.status && record.status !== 'active' && record.status !== 'releasing')
+    ) {
       return false;
     }
     return isProcessAlive(record.pid);
@@ -3320,7 +3507,12 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
       agentId: entry.agentId,
       sessionId: entry.sessionId,
       startTime: entry.startTime,
-      status: entry.status ?? 'active',
+      status:
+        entry.status === 'releasing'
+          ? 'active'
+          : entry.status === 'released'
+            ? 'ended'
+            : (entry.status ?? 'active'),
       lastActivity: entry.lastActivity,
       agentName: entry.agentName,
       title: entry.title,

@@ -309,12 +309,20 @@ describe('chat-orchestrator resident provider ownership', () => {
     orchestrator.unregisterProviderInvocation(streamId, { persist: false });
   });
 
-  it('cold-stops a registered provider whose resolved session path no longer exists', () => {
+  it('signals a missing-session orphan but preserves drain ownership until its process exits', () => {
     const streamId = `${TEST_STREAM_PREFIX}missing-session-path`;
     const sessionId = 'missing-session-path-session';
     const sessionPath = path.join(TEST_ACTIVE_INVOCATIONS_DIR, 'deleted-session');
     const pid = 424_245;
-    const kill = jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+    let processAlive = true;
+    const kill = jest.spyOn(process, 'kill').mockImplementation((_target, signal) => {
+      if (signal === 0 && !processAlive) {
+        const error = new Error('process exited') as NodeJS.ErrnoException;
+        error.code = 'ESRCH';
+        throw error;
+      }
+      return true as any;
+    });
     orchestrator.registerProviderInvocation(streamId, {
       agentId: 'root-agent',
       sessionId,
@@ -326,19 +334,27 @@ describe('chat-orchestrator resident provider ownership', () => {
     });
 
     expect(fs.existsSync(sessionPath)).toBe(false);
-    expect(
-      orchestrator.cleanupMissingSessionProviderInvocation({
-        streamId,
-        agentId: 'root-agent',
-        sessionId,
-        sessionPath,
-        startTime: Date.now(),
-        provider: 'codex',
-        pid,
-        status: 'active',
-      })
-    ).toBe(true);
+    const record = {
+      streamId,
+      agentId: 'root-agent',
+      sessionId,
+      sessionPath,
+      startTime: Date.now(),
+      provider: 'codex',
+      pid,
+      status: 'active' as const,
+    };
+
+    expect(orchestrator.cleanupMissingSessionProviderInvocation(record)).toBe(false);
     expect(kill).toHaveBeenCalledWith(process.platform === 'win32' ? pid : -pid, 'SIGTERM');
+    expect(orchestrator.getProviderInvocationEntry(streamId)).toMatchObject({ status: 'active' });
+    expect(
+      orchestrator.getDrainBlockingProviderInvocations().some(item => item.streamId === streamId)
+    ).toBe(true);
+    expect(fs.existsSync(path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`))).toBe(true);
+
+    processAlive = false;
+    expect(orchestrator.cleanupMissingSessionProviderInvocation(record)).toBe(true);
     expect(orchestrator.getProviderInvocationEntry(streamId)).toBeUndefined();
     expect(fs.existsSync(path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`))).toBe(false);
   });
