@@ -14,7 +14,6 @@ import {
   Plus,
   Repeat,
   Search,
-  Sparkles,
   Upload,
   Webhook,
   X,
@@ -954,41 +953,6 @@ const formatTaskSummaryMarkdownList = (
     .join('\n');
 };
 
-const buildTaskHeaderUpdatePrompt = (input: {
-  agentName: string;
-  workspaceName: string;
-  rangeLabel: string;
-  activeTaskInventory: string;
-  workspaceId?: string | null;
-  deviceId?: string | null;
-}): string => {
-  const workspaceId = input.workspaceId?.trim();
-  const deviceId = input.deviceId?.trim();
-  return [
-    'This is a hidden, one-shot UI summary request. Do not create, update, run, or track a task or todo for this review. If you set a chat title, set createTask to false.',
-    `Review every active task and recent task chat for ${input.agentName} in the ${input.workspaceName || 'current'} workspace during ${input.rangeLabel}.`,
-    'Return a detailed consolidated update covering every active task in the selected date range.',
-    'For each active task, include its issue key/title, concrete progress, and any blocker, error, issue, or missing proof. Do not omit tasks to keep the answer short.',
-    'Format exactly as:',
-    'Status: one sentence under 180 characters',
-    'Todos:',
-    '- [x] Reviewed in-progress tasks',
-    '- [ ] Follow-up item or blocker',
-    'Blockers: one short sentence, or "None".',
-    'Focus on what is stuck, why it is stuck, which tasks need attention, and which tools or flows looked flaky or slowed the agent down.',
-    'Call out duplicate active tasks, stale in-progress work, completed-looking tasks without final user replies or proof, quota/rate-limit blockers, pending tool executions, missing browser/MCP/terminal capabilities, and unclear recovery hints when present.',
-    'If a tool is flaky, name the tool/action and the operator-visible symptom, then recommend the next concrete recovery step.',
-    'Mention completed work only if it changes the operator decision. Do not repeat status counts.',
-    'Do not include markdown headings, raw tool output, or screenshots.',
-    `Selected range: ${input.rangeLabel}`,
-    'Active task inventory (every item must be addressed):',
-    input.activeTaskInventory,
-    workspaceId ? `Workspace ID: ${workspaceId}` : '',
-    deviceId ? `Device ID: ${deviceId}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
-};
 
 const buildInitialNewTaskDraft = (
   currentUserEmail?: string | null,
@@ -2730,20 +2694,6 @@ export const TasksPage = React.memo(function TasksPage() {
       const activityMs = getSummaryActivityMs(summary);
       return activityMs >= selectedWeekStartMs && activityMs < rangeEndMs;
     });
-    const activeTaskInventoryForReview =
-      rangeSummaries
-        .filter(summary =>
-          isUnfinishedTaskSummary(summary, {
-            summaries: combinedTaskSummaries,
-            issueKeyBySummaryId,
-          })
-        )
-        .map(summary => {
-          const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
-          const preview = summary.preview?.trim();
-          return `- ${issueKey}: ${summary.title || summary.id}${preview ? ` — ${preview}` : ''}`;
-        })
-        .join('\n') || '- No active tasks in this range.';
     const applyLocalProgressSnapshot = (reason?: string) => {
       const counts = new Map<TaskStatusBucket, number>(
         TASK_STATUS_COLUMN_OPTIONS.map(option => [option.id, 0])
@@ -2799,36 +2749,25 @@ export const TasksPage = React.memo(function TasksPage() {
     applyLocalProgressSnapshot();
     try {
       const workspaceId = selectedWorkspaceTaskScopeId?.trim();
-      const updatePrompt = buildTaskHeaderUpdatePrompt({
-        agentName: tasksAgentName,
-        workspaceName: selectedWorkspace.label || 'current workspace',
-        rangeLabel: formatWeekRange(selectedWeekStartMs),
-        activeTaskInventory: activeTaskInventoryForReview,
-        workspaceId,
-        deviceId: taskDeviceId,
-      });
-      const reviewSessionId = `workspace-task-review-${workspaceId || taskDeviceId || 'default'}-${Date.now()}`;
+      if (!workspaceId) {
+        throw new Error('Select a canonical workspace before requesting a task summary.');
+      }
       const result = await withTaskProgressReviewTimeout(
         executeTool({
-          toolName: 'p1_chat',
-          agentId: taskAgentId || 'root-agent',
-          workspaceId: workspaceId || undefined,
+          toolName: 'p1_task',
+          workspaceId,
           args: {
-            action: 'send_message',
-            message: updatePrompt,
-            create_session_id: reviewSessionId,
-            await_response: true,
+            action: 'summarize_workspace',
+            workspaceId,
+            rangeStartMs: selectedWeekStartMs,
+            rangeEndMs,
+            rangeLabel: formatWeekRange(selectedWeekStartMs),
             focus: false,
-            completion_mode: 'response',
-            context: {
-              timeoutMs: 90_000,
-              workspaceTaskReviewHeader: true,
-            },
           } as any,
           userHidden: true,
           hiddenFromConversation: true,
           source: 'system',
-          x_aglit_ai_tool_reason: 'UI: Get workspace task review header update',
+          x_aglit_ai_tool_reason: 'UI: Diagnose workspace task stalls',
           x_aglit_ai_risk_score: 25,
         })
       );
@@ -2873,14 +2812,11 @@ export const TasksPage = React.memo(function TasksPage() {
     handleTasksChanged,
     issueKeyBySummaryId,
     refreshingTaskSummary,
-    selectedWorkspace.label,
     selectedWorkspaceTaskScopeId,
     selectedWeekStartMs,
     showError,
     showSuccess,
     taskAgentId,
-    taskDeviceId,
-    tasksAgentName,
   ]);
   const handleRunTask = React.useCallback(
     async (summary: P1ChatConversationSummary) => {
@@ -3303,8 +3239,10 @@ export const TasksPage = React.memo(function TasksPage() {
           onBrandClick={handleOpenNewChatPage}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
-          reviewSummary={taskReviewSummary}
         />
+        <div className="flex shrink-0 justify-center pt-2 sm:pt-3" data-tasks-review-summary-row="true">
+          {taskReviewSummary}
+        </div>
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
             <div className="hidden min-w-0 flex-1 sm:block">
@@ -3387,24 +3325,6 @@ export const TasksPage = React.memo(function TasksPage() {
                   />
                 </label>
               ) : null}
-              <button
-                type="button"
-                onClick={() => {
-                  setTaskSummaryOpen(true);
-                  void handleRefreshTaskSummary();
-                }}
-                disabled={refreshingTaskSummary}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-950 bg-neutral-950 text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 sm:hidden"
-                aria-label="Get task status update"
-                title="Get task status update"
-                data-mobile-task-update-button="true"
-              >
-                {refreshingTaskSummary ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
-                )}
-              </button>
               <a
                 href={tasksView === 'board' ? tasksListHref : tasksBoardHref}
                 onClick={event => {

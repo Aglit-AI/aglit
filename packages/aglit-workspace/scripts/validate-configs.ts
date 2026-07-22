@@ -11,7 +11,11 @@ function run(): void {
   const manifest = AGLIT_AGLIT_PACKAGE;
   const { resources } = manifest;
 
-  assert(resources.agents.length === 4, 'Expected exactly 4 managed agents.');
+  assert(
+    manifest.workspaceId === '5c380cb04542b8c3a1d56ae108cd7c7d',
+    'Aglit workspace must retain the canonical managed workspace ID.'
+  );
+  assert(resources.agents.length === 1, 'Expected exactly the canonical Agle managed agent.');
   assert(resources.tasks.length === 5, 'Expected exactly 5 managed tasks.');
   assert(
     !resources.agentOverrides || resources.agentOverrides.length === 0,
@@ -31,23 +35,10 @@ function run(): void {
     DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   ]);
 
-  const lucasAgent = resources.agents.find(agent => agent.id === 'aglit-lucas-agent');
   const agleAgent = resources.agents.find(agent => agent.id === 'aglit-agle-agent');
-  const dwightAgent = resources.agents.find(agent => agent.id === 'aglit-dwight-agent');
-  const gilfoyleAgent = resources.agents.find(agent => agent.id === 'aglit-gilfoyle-agent');
 
-  assert(lucasAgent, 'Lucas engineering agent is required.');
   assert(agleAgent, 'Agle principal engineering agent is required.');
-  assert(dwightAgent, 'Dwight sales agent is required.');
-  assert(gilfoyleAgent, 'Gilfoyle security agent is required.');
-  assert(lucasAgent.name === 'Lucas', 'Lucas engineering agent should use the name Lucas.');
   assert(agleAgent.name === 'Agle', 'Agle agent should use the name Agle.');
-  assert(dwightAgent.name === 'Dwight', 'Dwight agent should use the name Dwight.');
-  assert(gilfoyleAgent.name === 'Gilfoyle', 'Gilfoyle agent should use the name Gilfoyle.');
-  assert(
-    lucasAgent.baseAgentId === 'root-agent',
-    'Lucas engineering agent should inherit from the root agent.'
-  );
   assert(
     agleAgent.baseAgentId === 'root-agent',
     'Agle principal engineering agent should inherit from the root agent.'

@@ -11,6 +11,7 @@ import { AGLIT_CUSTOM_TOOLS } from './tools/index';
 import { AGLIT_WIDGETS } from './widgets/index';
 
 export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
+  workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
   slug: 'aglit-workspace',
   displayName: 'Aglit',
   taskIdPrefix: 'AGLE',

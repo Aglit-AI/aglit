@@ -103,6 +103,7 @@ async function run(): Promise<void> {
 
   await writeJson(path.join(outputRoot, 'metadata.json'), {
     generatedAt: new Date().toISOString(),
+    workspaceId: AGLIT_AGLIT_PACKAGE.workspaceId,
     slug: AGLIT_AGLIT_PACKAGE.slug,
     displayName: AGLIT_AGLIT_PACKAGE.displayName,
     ...(AGLIT_AGLIT_PACKAGE.taskIdPrefix ? { taskIdPrefix: AGLIT_AGLIT_PACKAGE.taskIdPrefix } : {}),

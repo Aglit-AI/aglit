@@ -22,6 +22,13 @@ const taskReviewStorageSource = fs.readFileSync(
   path.resolve(__dirname, '../utils/workspaceTaskReviewStorage.ts'),
   'utf8'
 );
+const taskToolSource = fs.readFileSync(
+  path.resolve(
+    __dirname,
+    '../../api/src/services/tool/first-party-providers/system/tools/task-tool.ts'
+  ),
+  'utf8'
+);
 const indexCss = fs.readFileSync(path.resolve(__dirname, '../index.css'), 'utf8');
 
 describe('TasksPage responsive controls', () => {
@@ -108,9 +115,7 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).toContain(
       "applyLocalProgressSnapshot(error instanceof Error ? error.message : 'Live audit unavailable')"
     );
-    expect(tasksPageSource).toContain(
-      "`workspace-task-review-${workspaceId || taskDeviceId || 'default'}-${Date.now()}`"
-    );
+    expect(tasksPageSource).toContain("action: 'summarize_workspace'");
   });
 
   it('keys persisted updates by workspace and agent while retaining the selected range', () => {
@@ -121,12 +126,16 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).toContain('persistWorkspaceTaskReviewUpdate(');
     expect(tasksPageSource).toContain('rangeStartMs: selectedWeekStartMs');
     expect(tasksPageSource).not.toContain('taskReviewRangeRef');
-    expect(tasksPageSource).toContain(
-      'This is a hidden, one-shot UI summary request. Do not create, update, run, or track a task or todo for this review.'
-    );
+    expect(tasksPageSource).toContain("toolName: 'p1_task'");
+    expect(tasksPageSource).toContain("action: 'summarize_workspace'");
+    expect(tasksPageSource).toContain('workspaceId,');
     expect(tasksPageSource).toContain('rangeLabel: formatWeekRange(selectedWeekStartMs)');
-    expect(tasksPageSource).toContain('Active task inventory (every item must be addressed):');
-    expect(tasksPageSource).toContain('Do not omit tasks to keep the answer short.');
+    expect(tasksPageSource).not.toContain("agentId: taskAgentId || 'root-agent'");
+    expect(taskToolSource).toContain('resolveManagedWorkspacePrimaryAgentId(');
+    expect(taskToolSource).toContain('All canonical task records (${taskEvidence.length}):');
+    expect(taskToolSource).toContain('Bounded recent session summaries');
+    expect(taskToolSource).toContain('Do not create a summary task or duplicate any run.');
+    expect(taskToolSource).toContain("action: 'continue'");
     expect(tasksPageSource).not.toContain('...active.slice(0, 5)');
   });
 

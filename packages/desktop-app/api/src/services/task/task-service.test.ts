@@ -932,6 +932,56 @@ describe('TaskService email trigger runtime state', () => {
     );
   });
 
+  it('preserves completed chat tasks after a reconciled late respond_to_user handoff', async () => {
+    const task = await taskService.createTask({
+      name: 'Late canonical handoff',
+      status: 'active',
+      source: 'chat-session',
+      workspaceId: 'ws_aglit',
+    } as any);
+    await taskService.recordTaskRun(task.id, {
+      id: 'late-terminal-handoff-run',
+      status: 'succeeded',
+      startedAt: '2026-07-22T10:00:00.000Z',
+      finishedAt: '2026-07-22T10:01:00.000Z',
+      summary: 'Reached respond_to_user after the initial await window.',
+      actionSnapshot: {
+        workflowContext: {
+          nodes: {
+            'chat-node': {
+              status: 'succeeded',
+              result: {
+                isError: false,
+                _meta: {
+                  completionMode: 'finalized',
+                  awaitFinalMessageBlockedByUnresolvedTodos: true,
+                  lateTerminalHandoffAction: 'respond_to_user',
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    await taskService.updateTask(task.id, {
+      status: 'completed',
+      resolution: 'completed',
+      resolutionNote: 'Production proof persisted.',
+    } as any);
+
+    const maintenance = await taskService.runTaskTruthReconciliationMaintenance();
+    const persisted = await storageManager.get<any>('tasks', `task:${task.id}`);
+
+    expect(maintenance.reconciled).toBe(0);
+    expect(persisted).toEqual(
+      expect.objectContaining({
+        status: 'completed',
+        resolution: 'completed',
+      })
+    );
+    expect(persisted.lifecycleReconciliationHistory).toBeUndefined();
+  });
+
   it('reissues stale default tickets when a chat task is repaired into a workspace scope', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-repair-workspaces-'));
     writeBundledWorkspace(bundleRoot, {

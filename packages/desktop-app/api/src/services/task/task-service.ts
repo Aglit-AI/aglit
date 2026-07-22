@@ -263,6 +263,16 @@ const didTaskRunReceiveFinalResponse = (run: TaskRunDetail | null | undefined): 
     return false;
   }
   const metadata = getTaskRunResultMetadata(run);
+  const lateTerminalHandoffAction = readNonEmptyString(
+    metadata?.lateTerminalHandoffAction ?? metadata?.late_terminal_handoff_action
+  )?.toLowerCase();
+  // The scheduler can reconcile an initially timed-out chat node after the
+  // same provider session later emits its canonical terminal handoff. The
+  // original await/todo flags remain useful history, but must not override
+  // that later respond_to_user evidence and reopen a genuinely completed task.
+  if (lateTerminalHandoffAction === 'respond_to_user') {
+    return true;
+  }
   if (metadata?.awaitFinalMessageTimedOut === true) {
     return false;
   }

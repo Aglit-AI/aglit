@@ -20,6 +20,7 @@ import {
 import {
   coldStopPersistedProviderInvocation,
   getActiveProviderInvocations,
+  getActiveToolCount,
   getResidentProviderInvocations,
   isResidentProviderCapacityBlocking,
   recordSessionActivity,
@@ -91,6 +92,7 @@ type WebhookEvent = {
 };
 
 export type TaskExecutionRuntimeOptions = {
+  admission?: TaskAdmissionDecision;
   parameters?: Record<string, unknown>;
   toolArguments?: Record<string, unknown>;
   taskExecution?: Partial<TaskExecutionMetadata>;
@@ -108,6 +110,31 @@ export type TaskExecutionRuntimeOptions = {
     };
     metadata?: Record<string, unknown>;
   };
+};
+
+type TaskAdmissionDecision = {
+  outcome: 'accepted' | 'priority_reclaimed';
+  priority: 'p0' | 'p1' | 'p2';
+  reason: 'capacity_available' | 'max_concurrency_reclaimed';
+  reclaimedTaskId?: string;
+  reclaimedSessionId?: string;
+  reclaimedPriority?: 'p0' | 'p1' | 'p2';
+};
+
+const getTaskPriority = (task: Task): 'p0' | 'p1' | 'p2' => {
+  const priority = (task as Task & { priority?: unknown }).priority;
+  return priority === 'p0' || priority === 'p1' || priority === 'p2' ? priority : 'p2';
+};
+
+const getTaskPriorityRank = (task: Task): number => {
+  switch (getTaskPriority(task)) {
+    case 'p0':
+      return 0;
+    case 'p1':
+      return 1;
+    default:
+      return 2;
+  }
 };
 
 type ConditionOutcome = 'true' | 'false' | 'default';
@@ -2474,6 +2501,136 @@ export class TaskSchedulerService {
     return normalized;
   }
 
+  private hasUnresolvedTodosForSession(sessionId: string): boolean {
+    for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(path.join(sessionPath, 'todo-list.json'), 'utf8')) as
+          | { items?: unknown; todos?: unknown }
+          | unknown[];
+        const items = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed.items)
+            ? parsed.items
+            : Array.isArray(parsed.todos)
+              ? parsed.todos
+              : [];
+        if (
+          items.some(
+            item =>
+              item !== null &&
+              typeof item === 'object' &&
+              ((item as Record<string, unknown>).type === undefined ||
+                (item as Record<string, unknown>).type === 'todo') &&
+              !isTodoResolvedForTaskCompletion(item as Record<string, unknown>)
+          )
+        ) {
+          return true;
+        }
+      } catch {
+        // A session without a todo file has no persisted unresolved todo ownership.
+      }
+    }
+    return false;
+  }
+
+  private async reclaimCapacityForP0(task: Task): Promise<
+    | {
+        taskId: string;
+        sessionId: string;
+        priority: 'p1' | 'p2';
+      }
+    | null
+  > {
+    if (getTaskPriority(task) !== 'p0') {
+      return null;
+    }
+    const tasks = await this.taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: false,
+      includeSessionMetadata: false,
+    });
+    const candidates: Array<{
+      task: Task;
+      sessionId: string;
+      streamId: string;
+      lastActivity: number;
+      handedOff: boolean;
+    }> = [];
+    for (const invocation of getActiveProviderInvocations(true)) {
+      const sessionId = typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
+      if (
+        !sessionId ||
+        invocation.status !== 'active' ||
+        invocation.hasPendingApproval === true ||
+        invocation.awaitingUserMessage === true ||
+        invocation.pausedByUser === true ||
+        getActiveToolCount(sessionId) > 0 ||
+        this.hasUnresolvedTodosForSession(sessionId)
+      ) {
+        continue;
+      }
+      const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
+      const ownerTask = tasks.find(candidate =>
+        [...this.getTaskIdentityKeys(candidate)].some(key => sessionKeys.has(key))
+      );
+      if (!ownerTask || ownerTask.id === task.id || getTaskPriorityRank(ownerTask) <= 0) {
+        continue;
+      }
+      const latestRun = (await this.taskService.listTaskRuns(ownerTask.id))[0] as
+        | TaskRunDetail
+        | undefined;
+      if (latestRun && this.readTaskRunTodosUnresolved(latestRun)) {
+        continue;
+      }
+      const lastActivity =
+        typeof invocation.lastActivity === 'number' && Number.isFinite(invocation.lastActivity)
+          ? invocation.lastActivity
+          : 0;
+      candidates.push({
+        task: ownerTask,
+        sessionId,
+        streamId: invocation.streamId,
+        lastActivity,
+        handedOff: latestRun ? this.readTaskRunUserHandoff(latestRun) !== null : false,
+      });
+    }
+    candidates.sort((a, b) => {
+      const priorityDelta = getTaskPriorityRank(b.task) - getTaskPriorityRank(a.task);
+      if (priorityDelta !== 0) return priorityDelta;
+      if (a.handedOff !== b.handedOff) return a.handedOff ? -1 : 1;
+      if (a.lastActivity !== b.lastActivity) return a.lastActivity - b.lastActivity;
+      return a.sessionId.localeCompare(b.sessionId);
+    });
+    const candidate = candidates[0];
+    if (!candidate) {
+      appendTaskSchedulerDebugLog('task.admission.priority_reclaim.unavailable', {
+        taskId: task.id,
+        priority: getTaskPriority(task),
+      });
+      return null;
+    }
+    const stopped = coldStopPersistedProviderInvocation(candidate.streamId, {
+      markSessionCancelled: false,
+    });
+    if (!stopped) {
+      return null;
+    }
+    appendTaskSchedulerDebugLog('task.admission.priority_reclaimed', {
+      taskId: task.id,
+      priority: getTaskPriority(task),
+      reclaimedTaskId: candidate.task.id,
+      reclaimedPriority: getTaskPriority(candidate.task),
+      reclaimedSessionId: candidate.sessionId,
+      handedOff: candidate.handedOff,
+      lastActivity: candidate.lastActivity || null,
+    });
+    return {
+      taskId: candidate.task.id,
+      sessionId: candidate.sessionId,
+      priority: getTaskPriority(candidate.task) as 'p1' | 'p2',
+    };
+  }
+
   public async runTaskNow(
     taskId: string,
     options?: {
@@ -2511,9 +2668,10 @@ export class TaskSchedulerService {
         }
       : undefined;
 
-    const admission = reserveAutomaticProviderStart({
+    const reservationId = `task-scheduler:${task.id}:manual:${randomUUID()}`;
+    let admission = reserveAutomaticProviderStart({
       source: 'task-scheduler',
-      reservationId: `task-scheduler:${task.id}:manual:${randomUUID()}`,
+      reservationId,
       sessionIds: [this.getExistingTaskSessionId(task)].filter(
         (value): value is string => typeof value === 'string' && value.length > 0
       ),
@@ -2521,6 +2679,34 @@ export class TaskSchedulerService {
         (value): value is string => typeof value === 'string' && value.length > 0
       ),
     });
+    let admissionDecision: TaskAdmissionDecision = {
+      outcome: 'accepted',
+      priority: getTaskPriority(task),
+      reason: 'capacity_available',
+    };
+    if (!admission.accepted && admission.reason === 'max_concurrency') {
+      const reclaimed = await this.reclaimCapacityForP0(task);
+      if (reclaimed) {
+        admission = reserveAutomaticProviderStart({
+          source: 'task-scheduler',
+          reservationId,
+          sessionIds: [this.getExistingTaskSessionId(task)].filter(
+            (value): value is string => typeof value === 'string' && value.length > 0
+          ),
+          taskIds: [task.id, task.ticketId].filter(
+            (value): value is string => typeof value === 'string' && value.length > 0
+          ),
+        });
+        admissionDecision = {
+          outcome: 'priority_reclaimed',
+          priority: 'p0',
+          reason: 'max_concurrency_reclaimed',
+          reclaimedTaskId: reclaimed.taskId,
+          reclaimedSessionId: reclaimed.sessionId,
+          reclaimedPriority: reclaimed.priority,
+        };
+      }
+    }
     if (!admission.accepted) {
       throw new Error(`Task ${taskId} cannot start: ${admission.reason}`);
     }
@@ -2531,7 +2717,10 @@ export class TaskSchedulerService {
       execution = await this.startTaskExecution(task, {
         triggerSource: options?.triggerSource ?? 'manual',
         triggerEvent,
-        runtime: options?.runtime,
+        runtime:
+          getTaskPriority(task) === 'p0'
+            ? { ...options?.runtime, admission: admissionDecision }
+            : options?.runtime,
       });
     } catch (error) {
       admission.reservation.release();
@@ -3274,7 +3463,20 @@ export class TaskSchedulerService {
       dueCandidates[dueCandidates.length - 1].reason = 'launching';
       let execution: Awaited<ReturnType<TaskSchedulerService['startTaskExecution']>>;
       try {
-        execution = await this.startTaskExecution(task, { triggerSource: 'time' });
+        execution = await this.startTaskExecution(task, {
+          triggerSource: 'time',
+          ...(getTaskPriority(task) === 'p0'
+            ? {
+                runtime: {
+                  admission: {
+                    outcome: 'accepted',
+                    priority: 'p0',
+                    reason: 'capacity_available',
+                  },
+                },
+              }
+            : {}),
+        });
       } catch (error) {
         admission.reservation.release();
         dueCandidates[dueCandidates.length - 1].reason = 'launch_error';
@@ -3322,6 +3524,10 @@ export class TaskSchedulerService {
 
   private sortTasksForScheduling(tasks: Task[], now: Date): Task[] {
     return [...tasks].sort((a, b) => {
+      const priorityDelta = getTaskPriorityRank(a) - getTaskPriorityRank(b);
+      if (priorityDelta !== 0) {
+        return priorityDelta;
+      }
       const aNext = this.getSchedulingSortTime(a, now);
       const bNext = this.getSchedulingSortTime(b, now);
       if (aNext !== bNext) {
@@ -3513,7 +3719,21 @@ export class TaskSchedulerService {
       runtime: options?.runtime,
       results: {},
       nodes: {},
-      logs: [],
+      logs: options?.runtime?.admission
+        ? [
+            {
+              timestamp: startedAt.toISOString(),
+              level: 'info',
+              message:
+                options.runtime.admission.outcome === 'priority_reclaimed'
+                  ? 'P0 task admitted after safe priority reclamation.'
+                  : 'Task admitted with priority-aware scheduling.',
+              metadata: {
+                admissionDecision: options.runtime.admission,
+              },
+            },
+          ]
+        : [],
     };
 
     if (options?.triggerEvent) {

@@ -45,6 +45,7 @@ import {
 import { compactTasksForList } from '../../../../task/task-list-output';
 import { container } from 'tsyringe';
 import { ToolsProviderService } from '../../../tools-provider-service';
+import { resolveManagedWorkspacePrimaryAgentId } from '../../../../workspace/workspace-service';
 import {
   buildTaskWorkspaceSource,
   getAgentWorkspaceId,
@@ -74,6 +75,9 @@ type TaskToolRuntimeArgs = {
   dateLabel?: string;
   weatherSummary?: string;
   mode?: string;
+  rangeStartMs?: number;
+  rangeEndMs?: number;
+  rangeLabel?: string;
   slackSocketMode?: boolean;
   slackSocketModeEnabled?: boolean;
   slackAppToken?: string;
@@ -138,6 +142,42 @@ const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+};
+const readToolResultText = (value: unknown, depth = 0): string | undefined => {
+  if (depth > 8) return undefined;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed || undefined;
+  }
+  if (!value || typeof value !== 'object') return undefined;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const nested = readToolResultText(item, depth + 1);
+      if (nested) return nested;
+    }
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of [
+    'responseText',
+    'finalMessage',
+    'lastAssistantMessage',
+    'response',
+    'result',
+    'message',
+    'text',
+    'content',
+    'data',
+  ]) {
+    const nested = readToolResultText(record[key], depth + 1);
+    if (nested) return nested;
+  }
+  return undefined;
+};
+const truncateTaskEvidence = (value: unknown, maxLength = 280): string | undefined => {
+  const text = parseOptionalNonEmptyString(value);
+  if (!text) return undefined;
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1).trim()}…` : text;
 };
 
 const looksLikeTaskTicketId = (value: string): boolean =>
@@ -313,6 +353,7 @@ const buildDefaultChatTaskSequence = (args: TaskToolArgs): CreateTaskRequest['se
           action: 'send_message',
           message,
           create_session_id: '{{workflow.sessionId}}',
+          await_final_message: true,
         },
         metadata: {
           taskExecution: {
@@ -637,6 +678,8 @@ export class TaskTool extends BaseTool {
           return await this.cloneTask(scopedArgs);
         case 'continue':
           return await this.continueTask(scopedArgs, context);
+        case 'summarize_workspace':
+          return await this.summarizeWorkspace(scopedArgs, context);
         case 'list':
           return await this.listTasks(scopedArgs);
         case 'get':
@@ -1695,6 +1738,166 @@ export class TaskTool extends BaseTool {
   }
 
   // ─────────────────────────────────────────────────────────────
+  // SUMMARIZE WORKSPACE
+  // ─────────────────────────────────────────────────────────────
+  private async summarizeWorkspace(
+    args: TaskToolArgs,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const workspaceId = getScopedWorkspaceId(args);
+    if (!workspaceId) {
+      return this.createErrorResult('workspaceId is required for summarize_workspace action');
+    }
+    const storageManager = container.resolve(FileStorageManager);
+    const primaryAgentId = await resolveManagedWorkspacePrimaryAgentId(
+      storageManager,
+      workspaceId
+    );
+    if (!primaryAgentId) {
+      return this.createErrorResult(
+        `Workspace ${workspaceId} has no canonical primary assistant agent.`
+      );
+    }
+    const allTasks = await this.taskService.listTasks({
+      workspaceId,
+      includeLatestRuns: true,
+      includeFastRunState: true,
+    });
+    const tasks = allTasks.filter(task =>
+      isTaskAccessibleForWorkspaceScope(task, workspaceId, getDefaultWorkspaceId(args), {
+        strict: true,
+      })
+    );
+    const runEvidence = await Promise.all(
+      tasks.map(async task => {
+        try {
+          const response = await this.taskService.getTaskRunList(task.id);
+          return response.runs.slice(0, 3).map(run => ({
+            id: run.id,
+            status: run.status,
+            startedAt: run.startedAt,
+            finishedAt: run.finishedAt,
+            summary: truncateTaskEvidence(run.summary),
+            errorDetails: truncateTaskEvidence(run.errorDetails),
+          }));
+        } catch (error) {
+          return [
+            {
+              status: 'evidence_unavailable',
+              errorDetails: error instanceof Error ? error.message : String(error),
+            },
+          ];
+        }
+      })
+    );
+    const chatHistory = container.resolve(ChatHistoryService);
+    const recentConversations = await chatHistory
+      .getRecentConversations({
+        workspaceId,
+        limit: 60,
+        sortBy: 'lastActivity',
+        sortOrder: 'desc',
+        includeMessages: false,
+        includeToolExecutions: false,
+        includeHidden: true,
+      })
+      .catch(() => null);
+    const sessionEvidence = (recentConversations?.conversations ?? []).map(conversation => {
+      const record = conversation as unknown as Record<string, unknown>;
+      return {
+        id: record.id ?? record.sessionId,
+        agentId: record.agentId,
+        title: truncateTaskEvidence(record.title, 140),
+        status: record.status,
+        lastActivity: record.lastActivity,
+        preview: truncateTaskEvidence(record.preview ?? record.lastMessage, 220),
+        hasErrors: record.hasErrors,
+        hasPendingApproval: record.hasPendingApproval,
+      };
+    });
+    const taskEvidence = tasks.map((task, index) => {
+      const record = task as unknown as Record<string, unknown>;
+      return {
+        id: task.id,
+        ticketId: record.ticketId,
+        name: task.name,
+        status: task.status,
+        resolution: record.resolution,
+        resolutionNote: truncateTaskEvidence(record.resolutionNote),
+        updatedAt: record.updatedAt,
+        lastRunAt: record.lastRunAt,
+        nextRunAt: record.nextRunAt,
+        chatSessionId: record.chatSessionId ?? record.latestRunChatSessionId,
+        blockedByTaskIds: record.blockedByTaskIds,
+        description: truncateTaskEvidence(task.description),
+        recentRuns: runEvidence[index],
+      };
+    });
+    const rangeLabel = parseOptionalNonEmptyString(args.rangeLabel) ?? 'the selected Tasks view';
+    const reviewSessionId = `workspace-task-summary-${workspaceId}-${Date.now()}`;
+    const prompt = [
+      'You are the canonical workspace primary agent performing an operator-facing task-system audit.',
+      'Inspect every canonical task record below plus the bounded recent run/session evidence. Do not create a summary task or duplicate any run.',
+      'Classify unfinished work as: already completed but still active, duplicate, blocked, currently running, or safely runnable.',
+      'For every active task that is not finishing, name the concrete stall cause from evidence (for example succeeded run without task finalization, failed run error, pending provider/tool execution, missing handoff/proof, dependency, idle chat, or duplicate work).',
+      'Recommend the smallest safe continuation. You may use p1_task action=continue only when an exact existing task/session is identified and continuation is safe; never create a replacement task or launch a second run.',
+      'If evidence is insufficient, say exactly what evidence is missing instead of guessing.',
+      'Return Markdown using exactly these top-level labels: Status:, Completed or duplicate:, Blocked or stalled:, Runnable:, Continuations:. Keep issue keys/task ids and concrete causes visible.',
+      `Workspace: ${workspaceId}`,
+      `UI range context: ${rangeLabel}`,
+      `All canonical task records (${taskEvidence.length}):`,
+      JSON.stringify(taskEvidence),
+      `Bounded recent session summaries (${sessionEvidence.length} of ${recentConversations?.totalCount ?? sessionEvidence.length}):`,
+      JSON.stringify(sessionEvidence),
+    ].join('\n');
+    const toolsProvider = container.resolve(ToolsProviderService);
+    const reviewResult = await toolsProvider.executeTool(
+      'p1_chat',
+      {
+        action: 'send_message',
+        agent_id: primaryAgentId,
+        create_session_id: reviewSessionId,
+        message: prompt,
+        await_response: true,
+        completion_mode: 'response',
+        focus: args.focus === true,
+        workspace_id: workspaceId,
+        context: {
+          timeoutMs: 120_000,
+          workspaceTaskSummary: true,
+          taskCount: taskEvidence.length,
+          sessionEvidenceCount: sessionEvidence.length,
+        },
+      },
+      {
+        ...context,
+        id: context?.id ?? `task-summary-${workspaceId}`,
+        agentId: primaryAgentId,
+        sessionId: reviewSessionId,
+      }
+    );
+    if (reviewResult.isError) {
+      return reviewResult;
+    }
+    const responseText = readToolResultText(reviewResult);
+    if (!responseText) {
+      return this.createErrorResult('Workspace primary agent returned no task summary text.');
+    }
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: 'summarize_workspace',
+        workspaceId,
+        primaryAgentId,
+        responseText,
+        taskCount: taskEvidence.length,
+        sessionEvidenceCount: sessionEvidence.length,
+        reviewSessionId,
+      },
+      responseText
+    );
+  }
+  // ─────────────────────────────────────────────────────────────
   // LIST
   // ─────────────────────────────────────────────────────────────
 
@@ -1864,9 +2067,7 @@ export class TaskTool extends BaseTool {
       ...(toolArguments ? { toolArguments } : {}),
       taskExecution: {
         autoApproveTools,
-        ...(typeof requestedFocus === 'boolean'
-          ? { openWindowedChat: requestedFocus }
-          : {}),
+        ...(typeof requestedFocus === 'boolean' ? { openWindowedChat: requestedFocus } : {}),
       },
       toolExecutionContext: {
         // A direct p1_task run has manual/scenario provenance. Email reply context is injected only
