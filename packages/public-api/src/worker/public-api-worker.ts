@@ -154,6 +154,8 @@ const API_NAMESPACE_PREFIXES = [
   '/session',
   '/workspace-branding',
   '/remote-access/api',
+  '/remote-access/public/api',
+  '/remote-access/user/api',
 ] as const;
 
 const isApiNamespacePath = (pathname: string): boolean =>

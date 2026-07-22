@@ -98,6 +98,11 @@ describe('Public API worker security and CORS', () => {
       '/remote-access/api/workspaces/workspace-1/devices/device-1/system/health',
       'device-scoped route',
     ],
+    ['/remote-access/user/api/agents', 'user-scoped remote API route'],
+    [
+      '/remote-access/public/api/unknown-auth-boundary-probe',
+      'unknown public-prefix remote API route',
+    ],
   ])('denies unauthenticated %s before mounted workers or fallbacks (%s)', async path => {
     const assetFetch = jest.fn(
       async () =>
