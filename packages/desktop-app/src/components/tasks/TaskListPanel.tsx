@@ -118,34 +118,34 @@ const getTaskPreviewFrameSrc = (summary: P1ChatConversationSummary): string | nu
   const runFramePath = runCandidates
     .map(run =>
       pickString(
+        run.proofThumbnailPath,
+        run.proofFramePath,
         run.recentPreviewFramePath,
         run.previewFramePath,
         run.latestPreviewFramePath,
         run.latestFramePath,
         run.thumbnailPath,
-        run.proofThumbnailPath,
-        run.proofFramePath,
         run.screenshotPath
       )
     )
     .find(Boolean);
   const framePath =
     pickString(
+      context?.proofThumbnailPath,
+      context?.proofFramePath,
+      task?.proofThumbnailPath,
+      task?.proofFramePath,
       context?.recentPreviewFramePath,
       context?.previewFramePath,
       context?.latestPreviewFramePath,
       context?.latestFramePath,
       context?.thumbnailPath,
-      context?.proofThumbnailPath,
-      context?.proofFramePath,
       context?.screenshotPath,
       task?.recentPreviewFramePath,
       task?.previewFramePath,
       task?.latestPreviewFramePath,
       task?.latestFramePath,
       task?.thumbnailPath,
-      task?.proofThumbnailPath,
-      task?.proofFramePath,
       task?.screenshotPath
     ) ?? runFramePath;
   if (!framePath) {

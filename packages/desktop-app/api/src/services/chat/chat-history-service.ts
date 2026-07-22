@@ -316,6 +316,8 @@ const extractToolProofFramePath = (
   const screenshotMetadata = asRecord(screenshot?.metadata);
 
   return pickNonEmptyString(
+    record.proofThumbnailPath,
+    record.proofFramePath,
     afterFrame?.path,
     afterFrame?.sessionAssetUri,
     afterFrame?.url,
@@ -338,8 +340,6 @@ const extractToolProofFramePath = (
     record.recentPreviewFramePath,
     record.screenshotPath,
     record.capturePath,
-    record.proofFramePath,
-    record.proofThumbnailPath,
     record.thumbnailPath,
     record.screenshotSessionAssetUri,
     record.sessionAssetUri
@@ -4119,25 +4119,24 @@ ${toolsList}
       );
     };
 
-    const getExplicitRespondProofPath = (parsed: Record<string, unknown>): string | undefined => {
+    const getExplicitProofPath = (parsed: Record<string, unknown>): string | undefined => {
       const request = asRecord(parsed.request);
       const requestArguments = asRecord(request?.arguments);
-      if (
-        pickNonEmptyString(request?.toolName) !== 'p1_system' ||
-        pickNonEmptyString(requestArguments?.action) !== 'respond_to_user'
-      ) {
-        return undefined;
-      }
       const requestProof = asRecord(requestArguments?.proof);
+      const resultProof = asRecord(asRecord(asRecord(parsed.result)?._meta)?.proof);
       const responseProof = asRecord(asRecord(asRecord(parsed.response)?._meta)?.proof);
-      return pickNonEmptyString(responseProof?.imageAssetUri, requestProof?.imageAssetUri);
+      return pickNonEmptyString(
+        responseProof?.imageAssetUri,
+        resultProof?.imageAssetUri,
+        requestProof?.imageAssetUri
+      );
     };
 
-    // A finalized reply's validated proof is the canonical task/chat preview. Ambient
-    // browser or desktop frames must never override this explicit selection.
+    // Explicit task/todo proof is the canonical preview. Ambient browser or desktop
+    // frames must never override the image deliberately attached to a completion.
     for (const { parsed } of parsedEntries) {
       const validatedFramePath = await this.resolveValidatedRecentPreviewFramePath(
-        getExplicitRespondProofPath(parsed),
+        getExplicitProofPath(parsed),
         sessionPath
       );
       if (validatedFramePath) {

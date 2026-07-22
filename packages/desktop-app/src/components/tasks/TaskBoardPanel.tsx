@@ -416,9 +416,7 @@ const getTaskCardPreviewParts = (
   let agentUpdate = pickNonEmptyString(context?.recentPreviewLatestMessage) ?? '';
   const repairMonitorSummary = pickNonEmptyString(context?.repairMonitorSummary) ?? '';
   if (repairMonitorSummary) {
-    agentUpdate = agentUpdate
-      ? `${repairMonitorSummary} — ${agentUpdate}`
-      : repairMonitorSummary;
+    agentUpdate = agentUpdate ? `${repairMonitorSummary} — ${agentUpdate}` : repairMonitorSummary;
   }
   const fallbackText = pickNonEmptyString(summary.preview);
   const latestKind =
@@ -629,6 +627,10 @@ const getPreviewFrameSrc = (
   const context = getSummaryContext(summary);
   const task = asRecord(context?.task);
   const summaryFramePath = pickNonEmptyString(
+    context?.proofThumbnailPath,
+    context?.proofFramePath,
+    task?.proofThumbnailPath,
+    task?.proofFramePath,
     ...readStringList(context?.recentPreviewFramePaths),
     ...readStringList(context?.previewFramePaths),
     context?.recentPreviewFramePath,

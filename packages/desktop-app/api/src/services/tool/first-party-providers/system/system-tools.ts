@@ -6943,6 +6943,22 @@ export class SystemToolsProvider {
                 );
           console.log(`[SystemTools] Found proof image path: ${proofImagePath}`);
 
+          if (!fs.existsSync(proofImagePath) && agentId !== 'sessions') {
+            const globalSessionProofPath = path.join(
+              PathManager.getUserDataPath(),
+              'sessions',
+              proofSessionId,
+              restOfPath
+            );
+            if (fs.existsSync(globalSessionProofPath)) {
+              // Some shared-session producers historically emitted an agent-scoped
+              // alias even though the asset lived in global session storage. The UI
+              // can resolve that alias, but notification relays require the canonical
+              // physical scope to encrypt and attach the exact image.
+              agentId = 'sessions';
+              proofImagePath = globalSessionProofPath;
+            }
+          }
           if (!fs.existsSync(proofImagePath)) {
             console.warn(`[SystemTools] Proof image file not found: ${proofImagePath}`);
             return {};

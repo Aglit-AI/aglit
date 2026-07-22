@@ -511,6 +511,12 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('Match proof to the todo outcome');
     expect(prompt).toContain('fresh screenshot, live frame, rendered preview');
     expect(prompt).toContain('Do not use a random terminal snapshot as primary proof');
+    expect(prompt).toContain('open the exact proof asset with the available image viewer');
+    expect(prompt).toContain('inspect its pixels yourself');
+    expect(prompt).toContain('notification and Tasks-page thumbnail');
+    expect(prompt).toContain('prominent, unobscured, and readable when reduced');
+    expect(prompt).toContain('tiny nested screens');
+    expect(prompt).toContain('Use proof.boundingBox to crop to the relevant result');
   });
 
   it('automatically appends recommended skills when the base prompt omits the macro', () => {

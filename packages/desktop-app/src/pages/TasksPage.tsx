@@ -40,6 +40,7 @@ import {
   sanitizeTaskPresentationText,
 } from '../components/tasks/taskPresentation';
 import { withTaskProgressReviewTimeout } from '../components/tasks/taskProgressUpdate';
+import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
@@ -485,6 +486,10 @@ const taskToSummary = (
         : undefined;
   const runRecords = getTaskRunRecords(taskRecord);
   const effectiveStatus = getTaskEffectiveStatus(task);
+  const taskProofFramePath = resolveTaskRecordProofPath(taskRecord);
+  const runProofFramePath = runRecords
+    .map(run => readTrimmedString(run.proofThumbnailPath) ?? readTrimmedString(run.proofFramePath))
+    .find(Boolean);
   const runPreviewFramePath = runRecords
     .map(
       run =>
@@ -493,19 +498,17 @@ const taskToSummary = (
         readTrimmedString(run.latestPreviewFramePath) ??
         readTrimmedString(run.latestFramePath) ??
         readTrimmedString(run.thumbnailPath) ??
-        readTrimmedString(run.proofThumbnailPath) ??
-        readTrimmedString(run.proofFramePath) ??
         readTrimmedString(run.screenshotPath)
     )
     .find(Boolean);
   const recentPreviewFramePath =
+    taskProofFramePath ??
+    runProofFramePath ??
     readTrimmedString(taskRecord.recentPreviewFramePath) ??
     readTrimmedString(taskRecord.previewFramePath) ??
     readTrimmedString(taskRecord.latestPreviewFramePath) ??
     readTrimmedString(taskRecord.latestFramePath) ??
     readTrimmedString(taskRecord.thumbnailPath) ??
-    readTrimmedString(taskRecord.proofThumbnailPath) ??
-    readTrimmedString(taskRecord.proofFramePath) ??
     readTrimmedString(taskRecord.screenshotPath) ??
     runPreviewFramePath;
   const recentPreviewFirstMessage = readTrimmedString(taskRecord.recentPreviewFirstMessage);

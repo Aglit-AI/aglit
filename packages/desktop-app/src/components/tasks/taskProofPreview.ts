@@ -2,6 +2,8 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 
 const TOOL_EXECUTION_PREVIEW_SCAN_LIMIT = 30;
 const IMAGE_EXTENSION_REGEX = /\.(?:png|jpe?g|webp|gif|avif|bmp)$/i;
+const SESSION_ASSET_IMAGE_REGEX =
+  /\/session-assets\/[A-Za-z0-9._~%/-]+?\.(?:png|jpe?g|webp|gif|avif|bmp)(?:\?[^\s)\]}>"']*)?/gi;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -35,6 +37,24 @@ const isRenderableImagePath = (value?: string): value is string => {
   );
 };
 
+const readLastExplicitImageFromText = (value: unknown): string | undefined => {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const matches = value.match(SESSION_ASSET_IMAGE_REGEX);
+  return matches?.at(-1)?.trim();
+};
+
+export const resolveTaskRecordProofPath = (
+  record: Record<string, unknown> | null | undefined
+): string | undefined => {
+  if (!record) return undefined;
+  return pickString(
+    record.proofThumbnailPath,
+    record.proofFramePath,
+    readLastExplicitImageFromText(record.resolutionNote),
+    readLastExplicitImageFromText(record.description)
+  );
+};
+
 const extractFramePath = (record: Record<string, unknown> | null): string | undefined => {
   if (!record) return undefined;
   const afterFrame = asRecord(record.afterFrame);
@@ -44,6 +64,8 @@ const extractFramePath = (record: Record<string, unknown> | null): string | unde
   const screenshot = asRecord(record.screenshot);
   const screenshotMetadata = asRecord(screenshot?.metadata);
   return pickString(
+    record.proofThumbnailPath,
+    record.proofFramePath,
     afterFrame?.path,
     afterFrame?.sessionAssetUri,
     latestFrame?.path,
@@ -60,8 +82,6 @@ const extractFramePath = (record: Record<string, unknown> | null): string | unde
     record.framePath,
     record.screenshotPath,
     record.capturePath,
-    record.proofFramePath,
-    record.proofThumbnailPath,
     record.thumbnailPath,
     record.screenshotSessionAssetUri,
     record.sessionAssetUri
@@ -93,7 +113,7 @@ const readExecution = (execution: ToolExecutionRecord) => {
   const responseProof = asRecord(asRecord(fullResponse?._meta)?.proof);
   const toolName = pickString(execution.toolName, request?.toolName);
   const action = pickString(args?.action, requestArgs?.action);
-  const explicitRespondProofPath = pickString(
+  const explicitProofPath = pickString(
     responseProof?.imageAssetUri,
     resultProof?.imageAssetUri,
     argsProof?.imageAssetUri,
@@ -102,9 +122,7 @@ const readExecution = (execution: ToolExecutionRecord) => {
 
   return {
     framePath: isRenderableImagePath(rawFramePath) ? rawFramePath : undefined,
-    explicitRespondProofPath: isRenderableImagePath(explicitRespondProofPath)
-      ? explicitRespondProofPath
-      : undefined,
+    explicitProofPath: isRenderableImagePath(explicitProofPath) ? explicitProofPath : undefined,
     isRespondToUser:
       toolName === 'p1_system' &&
       (action === 'respond_to_user' ||
@@ -130,7 +148,7 @@ export const resolvePreviewFramePathFromToolExecutions = (
 
   let latestFramePath: string | undefined;
   let latestRespondFramePath: string | undefined;
-  let explicitRespondProofPath: string | undefined;
+  let explicitProofPath: string | undefined;
   let proofExecutionId: string | undefined;
   const frameByExecutionId = new Map<string, string>();
 
@@ -142,9 +160,11 @@ export const resolvePreviewFramePathFromToolExecutions = (
     const execution = executions[index];
     const metadata = asRecord(execution.metadata);
     const parsed = readExecution(execution);
-    if (parsed.isRespondToUser && parsed.explicitRespondProofPath) {
-      explicitRespondProofPath ??= parsed.explicitRespondProofPath;
-      proofExecutionId ??= parsed.proofExecutionId;
+    if (parsed.explicitProofPath) {
+      explicitProofPath ??= parsed.explicitProofPath;
+      if (parsed.isRespondToUser) {
+        proofExecutionId ??= parsed.proofExecutionId;
+      }
     }
     if (
       execution.hiddenFromConversation === true ||
@@ -164,7 +184,7 @@ export const resolvePreviewFramePathFromToolExecutions = (
   }
 
   return (
-    explicitRespondProofPath ??
+    explicitProofPath ??
     (proofExecutionId ? frameByExecutionId.get(proofExecutionId) : undefined) ??
     latestRespondFramePath ??
     latestFramePath

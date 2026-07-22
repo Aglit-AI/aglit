@@ -536,12 +536,16 @@ export class TodoTool extends BaseTool {
     }
 
     const trimmed = framePath.trim();
-    if (
-      trimmed.startsWith('http://') ||
-      trimmed.startsWith('https://') ||
-      trimmed.startsWith('/session-assets/')
-    ) {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return trimmed;
+    }
+
+    if (trimmed.startsWith('/session-assets/')) {
+      if (!agentId || !sessionId) return undefined;
+      const localImagePath = this.resolveSessionImageAssetPath(trimmed, agentId, sessionId);
+      return localImagePath
+        ? this.getNotificationImageUrl(localImagePath, agentId, sessionId)
+        : undefined;
     }
 
     if (path.isAbsolute(trimmed) && fs.existsSync(trimmed) && agentId && sessionId) {
@@ -745,7 +749,13 @@ export class TodoTool extends BaseTool {
           error: 'The explicit proof image is missing or outside this session.',
         };
       }
-      let framePath = imageAssetUri;
+      let framePath = this.getNotificationImageUrl(localImagePath, agentId, sessionId);
+      if (!framePath) {
+        return {
+          proof: null,
+          error: 'The explicit proof image could not be canonicalized to its real session scope.',
+        };
+      }
       try {
         if (await isEffectivelyBlackProofImage(localImagePath)) {
           return { proof: null, error: 'The explicit proof image is effectively black.' };

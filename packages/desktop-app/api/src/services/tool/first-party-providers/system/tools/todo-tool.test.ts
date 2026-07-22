@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
+import { PathManager } from '../../../../../utils/path-manager';
 import { TodoTool } from './todo-tool';
 
 describe('TodoTool', () => {
@@ -53,9 +54,9 @@ describe('TodoTool', () => {
     const todoId = 'todo-1';
 
     const todoService = {
-      getSessionPath: jest.fn().mockReturnValue(
-        path.join(os.tmpdir(), 'aglit-missing-todo-proof-session')
-      ),
+      getSessionPath: jest
+        .fn()
+        .mockReturnValue(path.join(os.tmpdir(), 'aglit-missing-todo-proof-session')),
       getItem: jest.fn().mockResolvedValue({
         id: todoId,
         content: 'Do the thing',
@@ -106,9 +107,9 @@ describe('TodoTool', () => {
     const todoId = 'todo-1';
     const toolExecutionId = 'tool-1';
     const todoService = {
-      getSessionPath: jest.fn().mockReturnValue(
-        path.join(os.tmpdir(), 'aglit-missing-todo-proof-session')
-      ),
+      getSessionPath: jest
+        .fn()
+        .mockReturnValue(path.join(os.tmpdir(), 'aglit-missing-todo-proof-session')),
       getItem: jest.fn().mockResolvedValue({
         id: todoId,
         content: 'Do the thing',
@@ -235,6 +236,7 @@ describe('TodoTool', () => {
     expect(notifyTodoCompleted).toHaveBeenCalledWith({
       agentId,
       sessionId,
+      todoId,
       todoContent: completedTodo.content,
       completionSummary: 'Verified the mobile stream is visible and stable.',
       imageUrl: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
@@ -487,6 +489,78 @@ describe('TodoTool', () => {
     );
     fs.rmSync(sessionPath, { recursive: true, force: true });
   });
+
+  it('canonicalizes a legacy agent-scoped proof to global session storage for notifications', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-test';
+    const todoId = 'todo-1';
+    const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-global-proof-'));
+    const sessionPath = path.join(userDataPath, 'sessions', sessionId);
+    const relativeProofPath = path.join('browser', 'tab-1', 'proof.png');
+    const proofPath = path.join(sessionPath, relativeProofPath);
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+      .png()
+      .toFile(proofPath);
+    const legacyAgentScopedUri = '/session-assets/agent-test/session-test/browser/tab-1/proof.png';
+
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(sessionPath),
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Verify global proof routing',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markTodoDone: jest.fn().mockImplementation(async (_agentId, _sessionId, _todoId, proof) => ({
+        id: todoId,
+        content: 'Verify global proof routing',
+        status: 'completed',
+        type: 'todo',
+        proof,
+      })),
+      list: jest.fn().mockResolvedValue([]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 1,
+        pending: 0,
+        inProgress: 0,
+        completed: 1,
+        cancelled: 0,
+      }),
+    } as any;
+    const notifyTodoCompleted = jest.fn().mockResolvedValue(undefined);
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userDataPath);
+
+    try {
+      const tool = new TodoTool(todoService, {} as any, notifyTodoCompleted as any);
+      const result = await tool.execute(
+        {
+          action: 'mark_done',
+          todoId,
+          proof: { imageAssetUri: legacyAgentScopedUri },
+          completionSummary: 'Verified the exact global-session proof image.',
+        } as any,
+        { agentId, sessionId, id: 'exec-1' } as any
+      );
+
+      const canonicalUri = '/session-assets/sessions/session-test/browser/tab-1/proof.png';
+      expect(result.isError).toBe(false);
+      expect(todoService.markTodoDone).toHaveBeenCalledWith(
+        agentId,
+        sessionId,
+        todoId,
+        expect.objectContaining({ framePath: canonicalUri }),
+        'Verified the exact global-session proof image.',
+        undefined
+      );
+      expect(notifyTodoCompleted).toHaveBeenCalledWith(
+        expect.objectContaining({ imageUrl: canonicalUri })
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(userDataPath, { recursive: true, force: true });
+    }
+  });
   it('rejects cancellation when reason is only transient tool instability', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';
@@ -634,6 +708,7 @@ describe('TodoTool', () => {
     expect(notifyTodoCancelled).toHaveBeenCalledWith({
       agentId,
       sessionId,
+      todoId,
       todoContent: cancelledTodo.content,
       cancelledReason: cancelledTodo.cancelledReason,
       cancelledType: cancelledTodo.cancelledType,

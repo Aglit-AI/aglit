@@ -2026,6 +2026,35 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
+  it('canonicalizes a legacy agent-scoped proof alias backed by global session storage', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-global-proof-${Date.now()}-`));
+    const agentId = 'agent-global-proof';
+    const sessionId = 'session-global-proof';
+    const proofPath = path.join(tmpRoot, 'sessions', sessionId, 'proofs', 'proof.png');
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+      await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+        .png()
+        .toFile(proofPath);
+
+      const provider = createProviderWithStubs();
+      const proofImage = await (provider as any).resolveRespondToUserProofImage({
+        targetAgentId: agentId,
+        sessionId,
+        explicitProofImageAssetUri: `/session-assets/${agentId}/${sessionId}/proofs/proof.png`,
+      });
+
+      expect(proofImage).toEqual({
+        path: proofPath,
+        url: `/session-assets/sessions/${sessionId}/proofs/proof.png`,
+      });
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('does not append a separate proof screenshot when a visual attachment is already present', async () => {
     const tmpRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), `respond-email-existing-visual-${Date.now()}-`)
