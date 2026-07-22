@@ -25,9 +25,9 @@ export interface OpenAppInfo {
 
 // Shared respond_to_user tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the only user-visible output. Every reply requires explicit inspected image proof: open the exact asset with the available image viewer, inspect its pixels, and include its agent/session-scoped proof.imageAssetUri. The finished result must be prominent and readable as a notification/Tasks thumbnail; recapture or add normalized proof.boundingBox when framing is weak. Never use an inferred ambient/latest stream frame. Use p1_terminal action=snapshot only when terminal output itself is the outcome.';
+  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the only user-visible output. Image proof is required when the session contains tracked todos and optional for ordinary conversation or simple replies. Include proof when it materially helps the user; never capture irrelevant proof merely to respond. When proof is used, inspect the exact agent/session-scoped image first and provide proof.imageAssetUri. Never use an inferred ambient/latest stream frame.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
-  'Call p1_system respond_to_user with summary and followUpSuggestions plus the required explicit proof.imageAssetUri. Open and inspect the exact image pixels first. Ensure the finished result is prominent and readable as a notification/Tasks thumbnail; recapture or add proof.boundingBox when framing is weak.';
+  'Call p1_system respond_to_user with summary and followUpSuggestions. Image proof is required for todo-backed completion and otherwise optional; never capture irrelevant proof for simple replies.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
