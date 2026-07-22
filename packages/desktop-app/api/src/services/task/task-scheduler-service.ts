@@ -3670,7 +3670,7 @@ export class TaskSchedulerService {
       );
     }
     const startedAt = new Date();
-    const runId = randomUUID();
+    let runId = randomUUID();
     const triggerSource = options?.triggerSource ?? 'time';
     if (isTaskResumptionDisabled() && triggerSource !== 'manual' && triggerSource !== 'scenario') {
       throw new Error(
@@ -3716,7 +3716,7 @@ export class TaskSchedulerService {
       !isChatTask ||
       !configuredAgentId ||
       readPersistedChatDispatchEvidence(configuredAgentId, reusableTaskSessionId).sessionPresent;
-    const taskSessionId =
+    let taskSessionId =
       (reusableChatSessionExists ? reusableTaskSessionId : null) ??
       (shouldUseFreshRunSession ? runId : newTaskSessionId);
     const triggerIdentity = options?.emailInbound?.messageId
@@ -3746,7 +3746,16 @@ export class TaskSchedulerService {
       },
     });
     if (deduplicated) {
-      throw new Error(`Duplicate trigger already enqueued as durable run ${durableRun.id}`);
+      if (durableRun.state !== 'waiting') {
+        throw new Error(
+          `Trigger is already owned by durable run ${durableRun.id} in state ${durableRun.state}`
+        );
+      }
+      // A prior generation may have durably enqueued the trigger before it acquired a provider
+      // lease. Reuse that exact run/session identity instead of creating a replacement run or
+      // leaving the original permanently waiting.
+      runId = durableRun.id;
+      taskSessionId = durableRun.sessionId ?? taskSessionId;
     }
     const durableLeaseMs = Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000);
     const claimedRun = await this.durableRuntime.claim(runId, this.leaseOwnerId, durableLeaseMs);

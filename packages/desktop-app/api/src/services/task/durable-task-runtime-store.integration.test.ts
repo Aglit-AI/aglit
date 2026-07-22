@@ -195,6 +195,30 @@ describe('durable task runtime SQLite worker integration', () => {
     expect(claims.filter(Boolean)).toHaveLength(1);
   });
 
+  it('lets a replacement generation claim the existing waiting run returned by trigger dedupe', async () => {
+    const backend = await createBackend();
+    const original = await enqueue(backend, 'generation-a', 0, 'time:scheduled-once');
+    const recovered = await enqueue(backend, 'generation-b', 0, 'time:scheduled-once');
+    expect(recovered).toMatchObject({
+      id: original.id,
+      session_id: original.session_id,
+      state: 'waiting',
+    });
+
+    const claimed = await backend.taskRuntime<RunRow>('run.claim-id', {
+      runId: recovered.id,
+      ownerId: 'generation-b',
+      now: 2_000,
+      expiresAt: 20_000,
+    });
+    expect(claimed).toMatchObject({
+      id: original.id,
+      session_id: original.session_id,
+      state: 'starting',
+      owner_id: 'generation-b',
+    });
+  });
+
   it('keeps a claimed run alive before provider PID assignment', async () => {
     const backend = await createBackend();
     await enqueue(backend, 'pre-pid', 0);
