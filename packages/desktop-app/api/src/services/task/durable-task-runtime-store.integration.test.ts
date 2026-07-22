@@ -120,6 +120,49 @@ afterEach(async () => {
 });
 
 describe('durable task runtime SQLite worker integration', () => {
+  it('migrates the pre-starting schema without losing queued runs', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-durable-legacy-'));
+    roots.push(root);
+    const databasePath = path.join(root, 'runtime.sqlite');
+    const { DatabaseSync } = require('node:sqlite') as {
+      DatabaseSync: new (filename: string) => {
+        exec(sql: string): void;
+        close(): void;
+      };
+    };
+    const legacy = new DatabaseSync(databasePath);
+    legacy.exec(`
+      CREATE TABLE task_runtime_runs (
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL, session_id TEXT,
+        trigger_kind TEXT NOT NULL, trigger_key TEXT NOT NULL UNIQUE,
+        priority INTEGER NOT NULL CHECK(priority IN (0, 1, 2)),
+        state TEXT NOT NULL CHECK(state IN ('waiting', 'running', 'paused', 'succeeded', 'failed', 'cancelled')),
+        payload TEXT, owner_id TEXT, lease_expires_at INTEGER, provider_pid INTEGER,
+        available_at INTEGER NOT NULL, enqueued_at INTEGER NOT NULL, started_at INTEGER,
+        finished_at INTEGER, attempt INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL
+      );
+      INSERT INTO task_runtime_runs(
+        id, task_id, session_id, trigger_kind, trigger_key, priority, state,
+        available_at, enqueued_at, updated_at
+      ) VALUES ('legacy-waiting', 'task:legacy', 'session:legacy', 'scenario',
+        'trigger:legacy', 0, 'waiting', 1000, 1000, 1000);
+    `);
+    legacy.close();
+
+    const backend = await createBackend(databasePath);
+    const claimed = await backend.taskRuntime<RunRow>('run.claim', {
+      ownerId: 'new-generation',
+      now: 2_000,
+      expiresAt: 20_000,
+    });
+    expect(claimed).toMatchObject({
+      id: 'legacy-waiting',
+      state: 'starting',
+      owner_id: 'new-generation',
+      session_id: 'session:legacy',
+    });
+  });
+
   it('claims P0/P1/P2 in priority order and FIFO within a priority', async () => {
     const backend = await createBackend();
     await enqueue(backend, 'p2-first', 2);
@@ -206,6 +249,49 @@ describe('durable task runtime SQLite worker integration', () => {
     });
   });
 
+  it('persists pause and resumes through the FIFO queue without losing session identity', async () => {
+    const backend = await createBackend();
+    await enqueue(backend, 'paused-run', 1);
+    await backend.taskRuntime('run.claim-id', {
+      runId: 'paused-run',
+      ownerId: 'worker-a',
+      now: 2_000,
+      expiresAt: 5_000,
+    });
+    expect(
+      await backend.taskRuntime<boolean>('run.pause', {
+        runId: 'paused-run',
+        ownerId: 'worker-a',
+        now: 2_100,
+      })
+    ).toBe(true);
+    expect(
+      await backend.taskRuntime<RunRow | null>('run.claim', {
+        ownerId: 'worker-b',
+        now: 2_200,
+        expiresAt: 5_000,
+      })
+    ).toBeNull();
+    expect(
+      await backend.taskRuntime<boolean>('run.resume', {
+        runId: 'paused-run',
+        now: 2_300,
+        availableAt: 2_300,
+      })
+    ).toBe(true);
+    const resumed = await backend.taskRuntime<RunRow>('run.claim', {
+      ownerId: 'worker-b',
+      now: 2_301,
+      expiresAt: 6_000,
+    });
+    expect(resumed).toMatchObject({
+      id: 'paused-run',
+      state: 'starting',
+      owner_id: 'worker-b',
+      session_id: 'session:paused-run',
+    });
+  });
+
   it('serializes claims and notification idempotency across real child processes', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-durable-shared-'));
     roots.push(root);
@@ -275,5 +361,27 @@ describe('durable task runtime SQLite worker integration', () => {
       second.request<boolean>('notification.claim', { eventKey: 'process-run:completed' }),
     ]);
     expect(notificationClaims.filter(Boolean)).toHaveLength(1);
+
+    const finishResults = await Promise.all([
+      first.request<{ changed: boolean }>('run.finish', {
+        runId: 'process-run',
+        ownerId: runClaims.find(Boolean)?.owner_id,
+        state: 'succeeded',
+        eventKey: 'process-run:succeeded',
+        notificationKey: 'process-run:completion-notification',
+        now: 12_000,
+      }),
+      second.request<{ changed: boolean }>('run.finish', {
+        runId: 'process-run',
+        ownerId: runClaims.find(Boolean)?.owner_id,
+        state: 'succeeded',
+        eventKey: 'process-run:succeeded',
+        notificationKey: 'process-run:completion-notification',
+        now: 12_000,
+      }),
+    ]);
+    expect(finishResults.filter(result => result.changed)).toHaveLength(1);
+    const finishedRuns = await first.request<RunRow[]>('run.list', { limit: 10 });
+    expect(finishedRuns[0]).toMatchObject({ id: 'process-run', state: 'succeeded', owner_id: null });
   });
 });
