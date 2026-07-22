@@ -263,8 +263,7 @@ describe('IphoneTool device access', () => {
         return textResponse({
           ok: false,
           error: 'Device is password protected. Please unlock and retry',
-          note:
-            'Passcode unlock requires WebDriverAgent or an iOS version with CoreDevice universal HID support.',
+          note: 'Passcode unlock requires WebDriverAgent or an iOS version with CoreDevice universal HID support.',
         });
       }
       return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
@@ -394,6 +393,7 @@ describe('IphoneTool device access', () => {
   });
 
   it('fails launch_dev_client when the physical phone remains on no development servers found', async () => {
+    jest.useFakeTimers();
     global.fetch = jest.fn(async (url: string | URL | Request) => {
       const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
       if (rawUrl.endsWith('/devices')) {
@@ -409,24 +409,69 @@ describe('IphoneTool device access', () => {
         return textResponse({
           ok: true,
           source:
-            '<XCUIElementTypeApplication><XCUIElementTypeStaticText value="No development servers found" /></XCUIElementTypeApplication>',
+            '<XCUIElementTypeApplication><XCUIElementTypeStaticText value="No development servers found" /><XCUIElementTypeTextField value="http://192.168.64.1:8081/?disableOnboarding=1&amp;lazy=false" /></XCUIElementTypeApplication>',
         });
       }
       return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
     }) as typeof fetch;
 
-    const result = await new IphoneTool().execute({
+    const resultPromise = new IphoneTool().execute({
       action: 'launch_dev_client',
       udid: 'connected-udid',
       bundleId: 'ai.aglit.mobile',
       initialUrl: 'http://192.168.64.1:8081/',
     });
+    await jest.runAllTimersAsync();
+    const result = await resultPromise;
+    jest.useRealTimers();
 
     expect(result.isError).toBe(true);
     expect(resultText(result)).toContain('No development servers found');
     expect((result._meta as any)?.result).toMatchObject({
       launchVerified: false,
-      verificationAttempts: 1,
+      verificationAttempts: 8,
+    });
+  });
+
+  it('allows the Expo launcher time to transition after initially showing no servers', async () => {
+    jest.useFakeTimers();
+    let sourceCalls = 0;
+    global.fetch = jest.fn(async (url: string | URL | Request) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({ ok: true, devices: [{ udid: 'connected-udid' }] });
+      }
+      if (rawUrl.endsWith('/launch')) {
+        return textResponse({ ok: true });
+      }
+      if (rawUrl.endsWith('/mobile-action')) {
+        sourceCalls += 1;
+        return textResponse({
+          ok: true,
+          source:
+            sourceCalls === 1
+              ? '<XCUIElementTypeApplication><XCUIElementTypeStaticText value="No development servers found" /></XCUIElementTypeApplication>'
+              : '<XCUIElementTypeApplication><XCUIElementTypeButton value="Aglit Home" /></XCUIElementTypeApplication>',
+        });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const resultPromise = new IphoneTool().execute({
+      action: 'launch_dev_client',
+      udid: 'connected-udid',
+      bundleId: 'ai.aglit.mobile',
+      initialUrl: 'http://192.168.8.169:8081/',
+    });
+    await jest.runAllTimersAsync();
+    const result = await resultPromise;
+    jest.useRealTimers();
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any)?.result).toMatchObject({
+      launchVerified: true,
+      appContentVisible: true,
+      verificationAttempts: 2,
     });
   });
 

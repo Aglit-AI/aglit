@@ -5,10 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const bridgeSource = fs.readFileSync(
-  path.join(__dirname, 'host-ios-device-bridge.js'),
-  'utf8'
-);
+const bridgeSource = fs.readFileSync(path.join(__dirname, 'host-ios-device-bridge.js'), 'utf8');
 
 test('generic CoreDevice button presses tolerate a delivered CLI timeout', () => {
   assert.match(
@@ -45,4 +42,11 @@ test('Metro proxy preserves the phone-visible port for HTTP and WebSocket URLs',
 
   assert.equal(forwardedPortDeclarations?.length, 2);
   assert.equal(forwardedPortHeaders?.length, 2);
+});
+
+test('Expo dev-client fallback verifies the URL before tapping Connect', () => {
+  assert.match(bridgeSource, /elif action == "openExpoDevClient":/);
+  assert.match(bridgeSource, /if actual_value != url:/);
+  assert.match(bridgeSource, /"accessibility id", "Connect", session_id=session_id/);
+  assert.match(bridgeSource, /pymobiledevice3-wda-expo-dev-client/);
 });

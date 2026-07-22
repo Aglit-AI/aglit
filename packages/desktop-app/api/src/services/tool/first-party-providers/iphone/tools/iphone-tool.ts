@@ -104,7 +104,10 @@ export class IphoneTool extends BaseTool {
     return ['Device', 'Mobile', 'iPhone'];
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const action = normalizeAction(args.action);
     if (!action) {
       return this.createErrorResult('Missing iPhone action.');
@@ -319,7 +322,8 @@ export class IphoneTool extends BaseTool {
         }
       }
       const verified =
-        tap.ok === true && captures.some(capture => capture.ok) &&
+        tap.ok === true &&
+        captures.some(capture => capture.ok) &&
         (!requireVisualChange || visualChangeDetected);
       return {
         ok: verified,
@@ -418,20 +422,20 @@ export class IphoneTool extends BaseTool {
       const visibleElementCount = (lastSource.match(/XCUIElementType/g) ?? []).length;
       const appContentVisible = visibleElementCount > 1 && !launcherVisible;
 
-      if (noServersFound) {
+      if (noServersFound && attempt === DEV_CLIENT_VERIFY_ATTEMPTS) {
         return {
           ...launch,
           ok: false,
           success: false,
           launchVerified: false,
           requestedUrl: initialUrl,
-          verificationAttempts: attempt,
+          verificationAttempts: DEV_CLIENT_VERIFY_ATTEMPTS,
           error:
             'iPhone dev client did not open the requested Metro URL; the launcher remained on "No development servers found".',
         };
       }
 
-      if (requestedUrlObserved || appContentVisible) {
+      if ((requestedUrlObserved && !launcherVisible) || appContentVisible) {
         return {
           ...launch,
           ok: true,
@@ -602,7 +606,10 @@ export class IphoneTool extends BaseTool {
         'managed-device-registry.json'
       ),
       path.resolve(process.cwd(), 'packages/public-api/src/worker/managed-device-registry.json'),
-      path.resolve(process.cwd(), '../../packages/public-api/src/worker/managed-device-registry.json'),
+      path.resolve(
+        process.cwd(),
+        '../../packages/public-api/src/worker/managed-device-registry.json'
+      ),
     ];
     for (const candidate of candidates) {
       try {
@@ -702,9 +709,10 @@ export class IphoneTool extends BaseTool {
     if (!sessionId || sessionId === 'hidden') {
       return null;
     }
-    const agentId = typeof context?.agentId === 'string' && context.agentId.trim()
-      ? sanitizePathPart(context.agentId.trim())
-      : '';
+    const agentId =
+      typeof context?.agentId === 'string' && context.agentId.trim()
+        ? sanitizePathPart(context.agentId.trim())
+        : '';
     const sessionDir = path.join(defaultUserDataPath(), 'sessions', sanitizePathPart(sessionId));
     const fileName = `iphone-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
     return path.join(sessionDir, 'iphone', agentId ? `${agentId}-${fileName}` : fileName);

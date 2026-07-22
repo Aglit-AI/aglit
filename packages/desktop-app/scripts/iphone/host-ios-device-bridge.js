@@ -113,10 +113,7 @@ const runMobileActionOperation = createKeyedOperationGate();
 const metroProxyStates = new Map();
 const MAX_METRO_PROXY_LISTENERS = Math.max(
   1,
-  Math.min(
-    8,
-    Number.parseInt(process.env.AGLIT_IOS_METRO_PROXY_MAX_LISTENERS || '4', 10) || 4
-  )
+  Math.min(8, Number.parseInt(process.env.AGLIT_IOS_METRO_PROXY_MAX_LISTENERS || '4', 10) || 4)
 );
 
 const isLoopbackBind = host => ['127.0.0.1', '::1', 'localhost'].includes(host);
@@ -965,11 +962,18 @@ function sourceLooksLocked(source) {
 }
 
 function compactUnlockDiagnostic(value, depth = 0) {
-  if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'number') {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'number'
+  ) {
     return value;
   }
   if (typeof value === 'string') {
-    return value.length > 1200 ? `${value.slice(0, 1200)}… [truncated ${value.length - 1200} chars]` : value;
+    return value.length > 1200
+      ? `${value.slice(0, 1200)}… [truncated ${value.length - 1200} chars]`
+      : value;
   }
   if (depth >= 4) {
     return '[nested diagnostic omitted]';
@@ -1011,8 +1015,7 @@ async function unlockWithPasscode(udid, passcode) {
       error: noPasscodeUnlock.passcodeRequired
         ? 'The iPhone requires a passcode. Supply one or configure AGLIT_IOS_DEVICE_PASSCODE.'
         : noPasscodeUnlock.error,
-      note:
-        'The bridge tries a verified swipe-up unlock first. Passcodes should come from the credential tool or host environment only when iOS presents a passcode screen.',
+      note: 'The bridge tries a verified swipe-up unlock first. Passcodes should come from the credential tool or host environment only when iOS presents a passcode screen.',
     };
   }
   passcode = effectivePasscode;
@@ -1652,6 +1655,99 @@ async def main():
             if not url:
                 raise ValueError("openUrl requires url")
             await client._request_json("POST", f"/session/{session_id}/url", {"url": url})
+        elif action == "openExpoDevClient":
+            url = unicodedata.normalize("NFC", str(payload.get("url", "")))
+            payload_url = str(payload.get("payloadUrl", ""))
+            if not url:
+                raise ValueError("openExpoDevClient requires url")
+
+            # WDA's generic /url endpoint can report success for an Expo custom
+            # scheme without actually navigating. It does reliably foreground
+            # the launcher and focus its manual URL control, so use it only as
+            # setup for a verified native interaction in this same WDA session.
+            if payload_url:
+                try:
+                    await client._request_json(
+                        "POST", f"/session/{session_id}/url", {"url": payload_url}
+                    )
+                    await asyncio.sleep(0.4)
+                except Exception:
+                    pass
+
+            async def find_url_field():
+                for class_name in (
+                    "XCUIElementTypeTextField",
+                    "XCUIElementTypeTextView",
+                ):
+                    try:
+                        return await client.find_element(
+                            "class name", class_name, session_id=session_id
+                        )
+                    except Exception:
+                        pass
+                return None
+
+            field_id = await find_url_field()
+            if not field_id:
+                expand_id = await client.find_element(
+                    "accessibility id", "Enter URL manually", session_id=session_id
+                )
+                await client.click(expand_id, session_id=session_id)
+                await asyncio.sleep(0.4)
+                field_id = await find_url_field()
+            if not field_id:
+                raise RuntimeError("Expo development client URL field was not available")
+
+            await client.click(field_id, session_id=session_id)
+            try:
+                await client._request_json(
+                    "POST", f"/session/{session_id}/element/{field_id}/clear", {}
+                )
+            except Exception:
+                pass
+            await client._request_json(
+                "POST",
+                f"/session/{session_id}/element/{field_id}/value",
+                {"value": list(url)},
+            )
+            actual_value = None
+            for attribute in ("value", "text"):
+                try:
+                    response = await client._request_json(
+                        "GET",
+                        f"/session/{session_id}/element/{field_id}/attribute/{attribute}",
+                    )
+                    if response.get("value") is not None:
+                        actual_value = unicodedata.normalize(
+                            "NFC", str(response.get("value"))
+                        )
+                        break
+                except Exception:
+                    pass
+            if actual_value != url:
+                print(json.dumps({
+                    "ok": False,
+                    "sessionId": session_id,
+                    "error": "Expo development client URL did not match before Connect",
+                    "expectedValue": url,
+                    "actualValue": actual_value,
+                    "verified": False,
+                }))
+                return True
+
+            connect_id = await client.find_element(
+                "accessibility id", "Connect", session_id=session_id
+            )
+            await client.click(connect_id, session_id=session_id)
+            print(json.dumps({
+                "ok": True,
+                "sessionId": session_id,
+                "expectedValue": url,
+                "actualValue": actual_value,
+                "verified": True,
+                "connectTapped": True,
+            }))
+            return True
         elif action == "unlockPasscode":
             await client.swipe(196, 820, 196, 220, session_id=session_id)
             await asyncio.sleep(0.6)
@@ -1733,34 +1829,34 @@ async function runWdaAction(udid, payload) {
     await withWdaRunner(
       udid,
       async runnerState => {
-      const sessionTarget =
-        payload.systemUi || payload.bundleId === 'com.apple.springboard'
-          ? 'com.apple.springboard'
-          : payload.bundleId || '__active_application__';
-      const canReuseSession =
-        runnerState.sessionId && runnerState.sessionTarget === sessionTarget;
-      const result = await runWdaPythonAction(
-        udid,
-        {
-          ...payload,
-          keepSession: true,
-          ...(canReuseSession ? { sessionId: runnerState.sessionId } : {}),
-          ...(!canReuseSession && runnerState.sessionId
-            ? { staleSessionId: runnerState.sessionId }
-            : {}),
-        },
-        payload.passcode
-      );
-      if (result.ok && result.sessionId) {
-        runnerState.sessionId = result.sessionId;
-        runnerState.sessionTarget = sessionTarget;
-      } else if (
-        /session does not exist|invalid session/i.test(String(result.error || result.stderr))
-      ) {
-        runnerState.sessionId = null;
-        runnerState.sessionTarget = null;
-      }
-      return result;
+        const sessionTarget =
+          payload.systemUi || payload.bundleId === 'com.apple.springboard'
+            ? 'com.apple.springboard'
+            : payload.bundleId || '__active_application__';
+        const canReuseSession =
+          runnerState.sessionId && runnerState.sessionTarget === sessionTarget;
+        const result = await runWdaPythonAction(
+          udid,
+          {
+            ...payload,
+            keepSession: true,
+            ...(canReuseSession ? { sessionId: runnerState.sessionId } : {}),
+            ...(!canReuseSession && runnerState.sessionId
+              ? { staleSessionId: runnerState.sessionId }
+              : {}),
+          },
+          payload.passcode
+        );
+        if (result.ok && result.sessionId) {
+          runnerState.sessionId = result.sessionId;
+          runnerState.sessionTarget = sessionTarget;
+        } else if (
+          /session does not exist|invalid session/i.test(String(result.error || result.stderr))
+        ) {
+          runnerState.sessionId = null;
+          runnerState.sessionTarget = null;
+        }
+        return result;
       },
       payload.authorizeXCTest === false ? '' : passcodeForRunner
     );
@@ -2002,7 +2098,15 @@ async function screenshot(payload) {
       const coreDeviceResult = passwordProtected
         ? { code: 1, stdout: '', stderr: 'Skipped app-bound capture while device is locked' }
         : await runPymobiledevice3(
-            ['developer', 'core-device', 'screen-capture', 'screenshot', '--tunnel', udid, outputPath],
+            [
+              'developer',
+              'core-device',
+              'screen-capture',
+              'screenshot',
+              '--tunnel',
+              udid,
+              outputPath,
+            ],
             { timeoutMs: Math.min(deadline.remaining(), 30000) }
           );
       attempts.push({
@@ -2035,12 +2139,9 @@ async function screenshot(payload) {
       }
       const pmdResult = passwordProtected
         ? { code: 1, stdout: '', stderr: 'Skipped DVT capture while device is locked' }
-        : await runPymobiledevice3(
-            ['developer', 'dvt', 'screenshot', outputPath, '--udid', udid],
-            {
-              timeoutMs: deadline.remaining(),
-            }
-          );
+        : await runPymobiledevice3(['developer', 'dvt', 'screenshot', outputPath, '--udid', udid], {
+            timeoutMs: deadline.remaining(),
+          });
       attempts.push({
         backend: 'pymobiledevice3-dvt-screenshot',
         code: pmdResult.code,
@@ -2208,9 +2309,7 @@ async function controlPage(res, url) {
     8,
     Math.max(0.25, Number.parseFloat(url.searchParams.get('fps') || '2') || 2)
   );
-  const streamUrl = udid
-    ? `/screen.png?udid=${encodeURIComponent(udid)}`
-    : '';
+  const streamUrl = udid ? `/screen.png?udid=${encodeURIComponent(udid)}` : '';
   if (udid) {
     loadScreenshotCache(udid);
     refreshScreenshotCache(udid);
@@ -2559,9 +2658,14 @@ async function launchAppUnlocked(payload, deadline) {
       };
     }
     if (hasPymobiledevice3()) {
+      const initialUrl =
+        payload.env && typeof payload.env === 'object'
+          ? String(payload.env.AGLIT_EXPO_INITIAL_URL || '')
+          : '';
       const wdaResult = await runWdaAction(udid, {
-        action: 'openUrl',
-        url: payloadUrl,
+        action: initialUrl ? 'openExpoDevClient' : 'openUrl',
+        url: initialUrl || payloadUrl,
+        payloadUrl,
         bundleId,
         authorizeXCTest: payload.authorizeXCTest,
         passcode: payload.passcode,
@@ -2570,7 +2674,9 @@ async function launchAppUnlocked(payload, deadline) {
       if (wdaResult.ok) {
         return {
           ...wdaResult,
-          backend: 'pymobiledevice3-wda-open-url',
+          backend: initialUrl
+            ? 'pymobiledevice3-wda-expo-dev-client'
+            : 'pymobiledevice3-wda-open-url',
           devicectlAttempt: resultPayload(result),
         };
       }
