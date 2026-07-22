@@ -49,6 +49,7 @@ import {
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
 import { DurableTaskRuntimeStore } from './durable-task-runtime-store';
+import { TaskRunEnqueueService } from './task-run-enqueue-service';
 import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
 import {
@@ -1600,6 +1601,10 @@ export class TaskSchedulerService {
     @inject(DurableTaskRuntimeStore)
     private readonly durableRuntime: DurableTaskRuntimeStore = container.resolve(
       DurableTaskRuntimeStore
+    ),
+    @inject(TaskRunEnqueueService)
+    private readonly taskRunEnqueue: TaskRunEnqueueService = container.resolve(
+      TaskRunEnqueueService
     )
   ) {
     const intervalOverride = Number.parseInt(process.env.AGLIT_TASK_POLL_INTERVAL_MS ?? '', 10);
@@ -3725,19 +3730,22 @@ export class TaskSchedulerService {
         : triggerSource === 'time'
           ? `time:${task.nextRunAt ?? startedAt.toISOString()}`
           : `${triggerSource}:${runId}`;
-    const durableRun = await this.durableRuntime.enqueue({
+    const { run: durableRun, deduplicated } = await this.taskRunEnqueue.enqueue({
       taskId: task.id,
       runId,
       sessionId: taskSessionId,
-      triggerKind: triggerSource,
-      triggerKey: `${task.id}:${triggerIdentity}`,
       priority: ((task as Record<string, unknown>).priority === 'p0' ||
       (task as Record<string, unknown>).priority === 'p1'
         ? (task as Record<string, unknown>).priority
         : 'p2') as 'p0' | 'p1' | 'p2',
-      payload: { event: options?.triggerEvent ?? null },
+      trigger: {
+        kind: triggerSource,
+        key: triggerIdentity,
+        occurredAt: startedAt.getTime(),
+        payload: { event: options?.triggerEvent ?? null },
+      },
     });
-    if (durableRun.id !== runId) {
+    if (deduplicated) {
       throw new Error(`Duplicate trigger already enqueued as durable run ${durableRun.id}`);
     }
     const durableLeaseMs = Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000);
@@ -3870,19 +3878,24 @@ export class TaskSchedulerService {
           });
           return;
         }
-        await this.durableRuntime.setState(runId, state, this.leaseOwnerId);
-        await this.durableRuntime.appendEvent({
+        const finished = await this.durableRuntime.finish({
           runId,
-          type: `run.${state}`,
-          idempotencyKey: `${runId}:${state}`,
+          ownerId: this.leaseOwnerId,
+          state,
+          eventType: `run.${state}`,
+          eventKey: `${runId}:${state}`,
         });
+        if (!finished) {
+          throw new Error(`Lost durable ownership before completing task run ${runId}`);
+        }
       })
       .catch(async error => {
-        await this.durableRuntime.setState(runId, 'failed', this.leaseOwnerId);
-        await this.durableRuntime.appendEvent({
+        await this.durableRuntime.finish({
           runId,
-          type: 'run.failed',
-          idempotencyKey: `${runId}:failed`,
+          ownerId: this.leaseOwnerId,
+          state: 'failed',
+          eventType: 'run.failed',
+          eventKey: `${runId}:failed`,
           payload: { message: error instanceof Error ? error.message : String(error) },
         });
         throw error;

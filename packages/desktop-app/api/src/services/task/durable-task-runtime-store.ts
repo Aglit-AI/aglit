@@ -32,6 +32,11 @@ export type DurableTaskRun = {
   updatedAt: number;
 };
 
+export type DurableTaskFinishResult = {
+  changed: boolean;
+  row: RuntimeRunRow;
+};
+
 type RuntimeRunRow = {
   id: string;
   task_id: string;
@@ -177,6 +182,30 @@ export class DurableTaskRuntimeStore {
 
   markRunning(runId: string, ownerId: string): Promise<boolean> {
     return this.storage.taskRuntime<boolean>('run.mark-running', { runId, ownerId });
+  }
+
+  pause(runId: string, ownerId: string): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.pause', { runId, ownerId });
+  }
+
+  resume(runId: string, availableAt = Date.now()): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.resume', { runId, availableAt });
+  }
+
+  async finish(input: {
+    runId: string;
+    ownerId?: string;
+    state: Extract<DurableTaskRunState, 'succeeded' | 'failed' | 'cancelled'>;
+    eventType?: string;
+    eventKey?: string;
+    notificationKey?: string;
+    payload?: Record<string, unknown>;
+  }): Promise<{ changed: boolean; run: DurableTaskRun } | null> {
+    const result = await this.storage.taskRuntime<DurableTaskFinishResult | null>(
+      'run.finish',
+      input
+    );
+    return result ? { changed: result.changed, run: mapRun(result.row)! } : null;
   }
 
   setState(runId: string, state: DurableTaskRunState, ownerId?: string): Promise<boolean> {
