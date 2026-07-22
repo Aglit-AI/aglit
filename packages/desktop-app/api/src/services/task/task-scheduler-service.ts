@@ -47,6 +47,7 @@ import {
 } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
+import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
 import {
   readTaskProviderLimitCooldown,
   recordTaskProviderLimitCooldown,
@@ -187,9 +188,10 @@ type TaskExecutionMetadata = {
   autoApproveTools: boolean;
 };
 const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
-  openWindowedChat: true,
+  openWindowedChat: false,
   autoApproveTools: true,
 };
+
 const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
 const LIVE_TASK_PROCESS_SCAN_TTL_MS = 30_000;
 const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
@@ -4905,7 +4907,12 @@ export class TaskSchedulerService {
         ? context.sessionId
         : null;
     const suppressDesktopFocus = runtimeExecutionContext.suppressDesktopFocus === true;
-    const openWindowedChat = suppressDesktopFocus ? false : taskExecution.openWindowedChat;
+    const requestedWindowedChatFocus =
+      !suppressDesktopFocus && taskExecution.openWindowedChat === true;
+    // Scheduled and recovery work is background automation. A task node must never activate
+    // Chrome (or any other foreground app) as a side effect of dispatching a chat message.
+    // Browser activation is reserved for the explicit p1_browser switch_tab action.
+    const openWindowedChat = false;
 
     if (isChatSendMessage) {
       // Task sessions receive only the durable task objective, run state, and evidence
@@ -4928,14 +4935,21 @@ export class TaskSchedulerService {
         // runtime instructions must never be persisted as part of the visible user turn.
         toolArgs.message = inboundPrompt;
       }
-      if (typeof toolArgs.focus !== 'boolean') {
-        toolArgs.focus =
-          slackInbound || emailInbound
-            ? false
-            : hasExplicitSessionId
-              ? openWindowedChat
-              : !suppressDesktopFocus;
+      const focusRequest = resolveTaskChatFocusRequest({
+        toolFocus: toolArgs.focus,
+        requestedWindowedChatFocus,
+      });
+      if (focusRequest.requestedBy) {
+        appendTaskSchedulerDebugLog('task_chat_focus_suppressed', {
+          taskId: task.id,
+          runId: context.runId,
+          nodeId: node.id,
+          requestedBy: focusRequest.requestedBy,
+          hadExplicitSessionId: hasExplicitSessionId,
+          triggerSource: context.triggerSource,
+        });
       }
+      toolArgs.focus = focusRequest.focus;
       if (
         implicitCreateSessionId &&
         !coerceOptionalString(toolArgs.createSessionId) &&

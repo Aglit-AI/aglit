@@ -124,7 +124,7 @@ const buildDefaultChatTaskSequence = (params: {
         },
         metadata: {
           taskExecution: {
-            openWindowedChat: true,
+            openWindowedChat: false,
             autoApproveTools: true,
           },
         },

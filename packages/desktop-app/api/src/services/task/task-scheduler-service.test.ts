@@ -2223,9 +2223,16 @@ describe('TaskSchedulerService chat task session routing', () => {
       config: {
         toolId: 'p1_chat',
         agentId: 'lucas',
+        metadata: {
+          taskExecution: {
+            openWindowedChat: true,
+            autoApproveTools: true,
+          },
+        },
         arguments: {
           action: 'send_message',
           message: 'Refresh personalization',
+          focus: true,
         },
       },
     } as any;
@@ -2265,6 +2272,7 @@ describe('TaskSchedulerService chat task session routing', () => {
         create_session_id: 'task-task-123-run-123',
         completion_mode: 'finalized',
         enable_agent_mode: true,
+        focus: false,
         context: expect.stringContaining(
           'TASK-SCOPED CONTEXT (bounded; no parent/root conversation history is inherited)'
         ),
