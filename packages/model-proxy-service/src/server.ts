@@ -4082,9 +4082,9 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION === '1' ||
       env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION === 'true',
     codexDisableFastPriorityServiceTier:
-      fastPriorityDisableFlag === undefined ||
-      fastPriorityDisableFlag === '' ||
-      !['0', 'false', 'no'].includes(fastPriorityDisableFlag),
+      fastPriorityDisableFlag === '1' ||
+      fastPriorityDisableFlag === 'true' ||
+      fastPriorityDisableFlag === 'yes',
     codexForceReasoningEffort:
       codexForceReasoningEffortFlag === '0' ||
       codexForceReasoningEffortFlag === 'false' ||

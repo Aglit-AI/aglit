@@ -298,10 +298,10 @@ configured_retry_after_quota_rotation=${JSON.stringify(retryAfterQuotaRotation |
 if [ -z "$configured_retry_after_quota_rotation" ] && [ -f "$plist" ]; then
   configured_retry_after_quota_rotation="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION' "$plist" 2>/dev/null || true)"
 fi
-# Fast-priority disable is a temporary mitigation. Keep Mike conservative on
-# normal redeploys unless the operator explicitly passes a new override.
+# Fast-priority disable is an emergency mitigation. Normal deploys enable the
+# fast tier unless the operator explicitly passes a disabling override.
 configured_disable_fast_priority_service_tier=${JSON.stringify(
-  disableFastPriorityServiceTier === null ? '1' : disableFastPriorityServiceTier
+  disableFastPriorityServiceTier === null ? '0' : disableFastPriorityServiceTier
 )}
 configured_responses_stateful_rewrite=${JSON.stringify(
   responsesStatefulRewrite === null ? '0' : responsesStatefulRewrite

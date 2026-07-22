@@ -9,13 +9,13 @@ import {
   updateResponsesContinuationState,
 } from '../src/server.ts';
 
-test('model proxy disables fast and priority service tiers by default', () => {
+test('model proxy allows fast and priority service tiers by default', () => {
   const config = loadConfigFromEnv({
     HOME: '/tmp',
     MODEL_PROXY_BACKEND: 'codex',
   } as NodeJS.ProcessEnv);
 
-  assert.equal(config.codexDisableFastPriorityServiceTier, true);
+  assert.equal(config.codexDisableFastPriorityServiceTier, false);
 });
 
 test('model proxy allows explicit opt-in to fast and priority service tiers', () => {
@@ -26,6 +26,16 @@ test('model proxy allows explicit opt-in to fast and priority service tiers', ()
   } as NodeJS.ProcessEnv);
 
   assert.equal(config.codexDisableFastPriorityServiceTier, false);
+});
+
+test('model proxy supports an explicit emergency disable for fast and priority tiers', () => {
+  const config = loadConfigFromEnv({
+    HOME: '/tmp',
+    MODEL_PROXY_BACKEND: 'codex',
+    MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER: 'true',
+  } as NodeJS.ProcessEnv);
+
+  assert.equal(config.codexDisableFastPriorityServiceTier, true);
 });
 
 test('model proxy strips priority and fast service_tier values when disabled', () => {
