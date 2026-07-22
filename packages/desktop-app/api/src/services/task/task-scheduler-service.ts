@@ -388,6 +388,69 @@ async function getActiveRuntimeGenerationId(): Promise<string | null> {
   }
 }
 
+type HeavyDeployLeaseOwner = {
+  pid?: unknown;
+  label?: unknown;
+  startedAt?: unknown;
+  heartbeatAt?: unknown;
+};
+
+export type ActiveHeavyDeployLease = {
+  pid: number;
+  label: string;
+  heartbeatAt: string;
+};
+
+const HEAVY_DEPLOY_LEASE_MAX_HEARTBEAT_AGE_MS = 60_000;
+
+export function readActiveHeavyDeployLease(options?: {
+  ownerPath?: string;
+  nowMs?: number;
+  processAlive?: (pid: number) => boolean;
+}): ActiveHeavyDeployLease | null {
+  const ownerPath =
+    options?.ownerPath ??
+    path.join(
+      process.env.AGLIT_DEPLOY_WORK_DIR?.trim() ||
+        path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai'),
+      '.deploy-locks',
+      'heavy-deploy.lease',
+      'owner.json'
+    );
+  try {
+    const owner = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as HeavyDeployLeaseOwner;
+    const pid = Number(owner.pid);
+    const heartbeatAt =
+      typeof owner.heartbeatAt === 'string'
+        ? owner.heartbeatAt
+        : typeof owner.startedAt === 'string'
+          ? owner.startedAt
+          : '';
+    const heartbeatMs = Date.parse(heartbeatAt);
+    const nowMs = options?.nowMs ?? Date.now();
+    const processAlive = options?.processAlive ?? isProcessAlive;
+    if (
+      !Number.isInteger(pid) ||
+      pid <= 0 ||
+      !Number.isFinite(heartbeatMs) ||
+      nowMs - heartbeatMs > HEAVY_DEPLOY_LEASE_MAX_HEARTBEAT_AGE_MS ||
+      !processAlive(pid)
+    ) {
+      return null;
+    }
+    return {
+      pid,
+      label:
+        typeof owner.label === 'string' && owner.label.trim()
+          ? owner.label.trim()
+          : 'heavy-deploy',
+      heartbeatAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function isProcessAlive(pid: number): boolean {
   if (!Number.isFinite(pid) || pid <= 0) {
     return false;
@@ -2967,7 +3030,16 @@ export class TaskSchedulerService {
       return;
     }
 
-    this.runEmailTriggersIfIdle(tasks);
+    const activeHeavyDeployLease = readActiveHeavyDeployLease();
+    if (activeHeavyDeployLease) {
+      appendRepeatedTaskSchedulerDebugLog('tick.heavy_deploy_hold', {
+        label: activeHeavyDeployLease.label,
+        pid: activeHeavyDeployLease.pid,
+        heartbeatAt: activeHeavyDeployLease.heartbeatAt,
+      });
+    } else {
+      this.runEmailTriggersIfIdle(tasks);
+    }
 
     const now = new Date();
     const providerLimitCooldownActive = (await readTaskProviderLimitCooldown()).active;
@@ -3090,6 +3162,15 @@ export class TaskSchedulerService {
 
       if (providerLimitCooldownActive) {
         dueCandidates[dueCandidates.length - 1].reason = 'provider_limit_cooldown';
+        continue;
+      }
+
+      // Managed builds, signing, and bundle transfer are deliberately I/O and CPU intensive.
+      // Starting a background provider during that window makes its startup look orphaned and
+      // consumes retry limits even though the task itself is healthy. Preserve nextRunAt and let
+      // the first post-deploy tick launch the exact same canonical task.
+      if (activeHeavyDeployLease) {
+        dueCandidates[dueCandidates.length - 1].reason = 'heavy_deploy_in_progress';
         continue;
       }
 

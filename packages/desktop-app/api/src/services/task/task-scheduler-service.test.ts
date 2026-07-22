@@ -24,7 +24,7 @@ jest.mock('sharp', () => {
 });
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { TaskSchedulerService, extractLiveProviderSessionIds } =
+const { TaskSchedulerService, extractLiveProviderSessionIds, readActiveHeavyDeployLease } =
   require('./task-scheduler-service') as typeof import('./task-scheduler-service');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const chatOrchestratorModule =
@@ -105,6 +105,59 @@ describe('cross-generation task process discovery', () => {
       '/Applications/Aglit AI.app/node mcp-stdio-server.js --session-id task-recovery-session-1';
 
     expect(Array.from(extractLiveProviderSessionIds(output))).toEqual(['task-recovery-session-1']);
+  });
+});
+
+describe('heavy deploy task admission', () => {
+  it('recognizes a live, recently heartbeating deploy lease', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-task-deploy-lease-'));
+    const ownerPath = path.join(root, 'owner.json');
+    fs.writeFileSync(
+      ownerPath,
+      JSON.stringify({
+        pid: 42,
+        label: 'desktop-managed-fast',
+        heartbeatAt: '2026-07-22T06:00:00.000Z',
+      })
+    );
+
+    expect(
+      readActiveHeavyDeployLease({
+        ownerPath,
+        nowMs: Date.parse('2026-07-22T06:00:30.000Z'),
+        processAlive: pid => pid === 42,
+      })
+    ).toEqual({
+      pid: 42,
+      label: 'desktop-managed-fast',
+      heartbeatAt: '2026-07-22T06:00:00.000Z',
+    });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('ignores stale or dead deploy leases', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-task-deploy-lease-'));
+    const ownerPath = path.join(root, 'owner.json');
+    fs.writeFileSync(
+      ownerPath,
+      JSON.stringify({ pid: 42, heartbeatAt: '2026-07-22T06:00:00.000Z' })
+    );
+
+    expect(
+      readActiveHeavyDeployLease({
+        ownerPath,
+        nowMs: Date.parse('2026-07-22T06:02:00.000Z'),
+        processAlive: () => true,
+      })
+    ).toBeNull();
+    expect(
+      readActiveHeavyDeployLease({
+        ownerPath,
+        nowMs: Date.parse('2026-07-22T06:00:10.000Z'),
+        processAlive: () => false,
+      })
+    ).toBeNull();
+    fs.rmSync(root, { recursive: true, force: true });
   });
 });
 
