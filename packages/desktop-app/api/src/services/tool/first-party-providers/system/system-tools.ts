@@ -2478,18 +2478,34 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
+      const targetAgentId = (context?.agentId || 'unknown').toString();
+      const sessionId = context?.sessionId?.toString();
+      const sessionTodos =
+        sessionId && targetAgentId !== 'unknown'
+          ? await this.sessionTodoService.list(targetAgentId, sessionId).catch(error => {
+              console.warn(
+                '[SystemTools] Failed to inspect todos for response proof policy:',
+                error
+              );
+              return [];
+            })
+          : [];
+      const requiresCompletionProof = sessionTodos.length > 0;
       const explicitProof =
         args.proof && typeof args.proof === 'object' && !Array.isArray(args.proof)
           ? (args.proof as Record<string, unknown>)
           : null;
       const explicitProofImageAssetUri =
         typeof explicitProof?.imageAssetUri === 'string' ? explicitProof.imageAssetUri.trim() : '';
-      if (!explicitProofImageAssetUri) {
+      if (requiresCompletionProof && !explicitProofImageAssetUri) {
         return this.createErrorResult(
-          'respond_to_user requires proof.imageAssetUri for an explicit session-scoped proof image.'
+          'respond_to_user requires proof.imageAssetUri because this session contains tracked todos.'
         );
       }
-      if (!explicitProofImageAssetUri.startsWith('/session-assets/')) {
+      if (
+        explicitProofImageAssetUri &&
+        !explicitProofImageAssetUri.startsWith('/session-assets/')
+      ) {
         return this.createErrorResult(
           'proof.imageAssetUri must be an agent/session-scoped /session-assets/... image URI.'
         );
@@ -2501,8 +2517,6 @@ export class SystemToolsProvider {
           'proofBoundingBox must contain normalized x, y, width, and height values within 0..1, define a positive area, and remain inside the source image.'
         );
       }
-      const targetAgentId = (context?.agentId || 'unknown').toString();
-      const sessionId = context?.sessionId?.toString();
       if (sessionId && wasSessionFinalized(sessionId)) {
         if (targetAgentId !== 'unknown') {
           const { sessionPath } = this.ensureSessionPaths(targetAgentId, sessionId);
@@ -2798,17 +2812,17 @@ export class SystemToolsProvider {
       }
 
       if (!context?.sessionId || targetAgentId === 'unknown') {
-        return this.createErrorResult(
-          'respond_to_user requires agent and session context to validate explicit image proof.'
-        );
+        return this.createErrorResult('respond_to_user requires agent and session context.');
       }
-      const proofImageForRelays = await this.resolveRespondToUserProofImage({
-        targetAgentId,
-        sessionId: context.sessionId,
-        explicitProofImageAssetUri,
-        proofBoundingBox,
-      });
-      if (!proofImageForRelays.path || !proofImageForRelays.url) {
+      const proofImageForRelays = explicitProofImageAssetUri
+        ? await this.resolveRespondToUserProofImage({
+            targetAgentId,
+            sessionId: context.sessionId,
+            explicitProofImageAssetUri,
+            proofBoundingBox,
+          })
+        : {};
+      if (explicitProofImageAssetUri && (!proofImageForRelays.path || !proofImageForRelays.url)) {
         return this.createErrorResult(
           'The explicit proof image could not be validated. Use an exact non-black /session-assets/... image from this agent session.'
         );
@@ -2827,13 +2841,17 @@ export class SystemToolsProvider {
               ? normalizedAttachments.uiAttachments
               : undefined,
           bugs,
-          proof: {
-            imageAssetUri: proofImageForRelays.url,
-            sourceImageAssetUri: explicitProofImageAssetUri,
-            caption:
-              typeof explicitProof?.caption === 'string' ? explicitProof.caption.trim() : undefined,
-            boundingBox: proofBoundingBox,
-          },
+          proof: proofImageForRelays.url
+            ? {
+                imageAssetUri: proofImageForRelays.url,
+                sourceImageAssetUri: explicitProofImageAssetUri,
+                caption:
+                  typeof explicitProof?.caption === 'string'
+                    ? explicitProof.caption.trim()
+                    : undefined,
+                boundingBox: proofBoundingBox,
+              }
+            : undefined,
           hiddenFromConversation: hideFinalMessageInConversation,
           timestamp: new Date().toISOString(),
         });
@@ -2842,10 +2860,12 @@ export class SystemToolsProvider {
         );
 
         await this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim());
-        const emailAttachments = this.buildEmailRelayAttachmentsWithProof(
-          normalizedAttachments.emailAttachments,
-          proofImageForRelays.path
-        );
+        const emailAttachments = proofImageForRelays.path
+          ? this.buildEmailRelayAttachmentsWithProof(
+              normalizedAttachments.emailAttachments,
+              proofImageForRelays.path
+            )
+          : normalizedAttachments.emailAttachments;
         await this.postEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), {
           agentId: context.agentId,
           attachments: emailAttachments,
@@ -2914,15 +2934,17 @@ export class SystemToolsProvider {
               hiddenFromConversation: hideFinalMessageInConversation ? true : undefined,
               metadata: {
                 messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
-                proof: {
-                  imageAssetUri: proofImageForRelays.url,
-                  sourceImageAssetUri: explicitProofImageAssetUri,
-                  caption:
-                    typeof explicitProof?.caption === 'string'
-                      ? explicitProof.caption.trim()
-                      : undefined,
-                  boundingBox: proofBoundingBox,
-                },
+                proof: proofImageForRelays.url
+                  ? {
+                      imageAssetUri: proofImageForRelays.url,
+                      sourceImageAssetUri: explicitProofImageAssetUri,
+                      caption:
+                        typeof explicitProof?.caption === 'string'
+                          ? explicitProof.caption.trim()
+                          : undefined,
+                      boundingBox: proofBoundingBox,
+                    }
+                  : undefined,
                 followUpSuggestions:
                   followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
                 attachments:

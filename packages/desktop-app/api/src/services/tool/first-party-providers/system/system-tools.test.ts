@@ -187,6 +187,7 @@ function createProviderWithStubs(options?: {
   sessionTodoService?: Partial<{
     checkCanFinalize: jest.Mock;
     getSummary: jest.Mock;
+    list: jest.Mock;
   }>;
   desktopService?: Record<string, unknown>;
   taskService?: Record<string, unknown>;
@@ -216,11 +217,13 @@ function createProviderWithStubs(options?: {
   const sessionTodoService = {
     checkCanFinalize: jest.fn().mockResolvedValue({ canFinalize: true }),
     getSummary: jest.fn().mockResolvedValue({ unresolvedItems: [] }),
+    list: jest.fn().mockResolvedValue([]),
     ...(options?.sessionTodoService ?? {}),
   };
   const taskService = {
     syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null),
     applyChatSessionTaskLifecycleEvent: jest.fn().mockResolvedValue(null),
+    resolveTaskBySessionId: jest.fn().mockResolvedValue(null),
     ...(options?.taskService ?? {}),
   };
 
@@ -1329,6 +1332,55 @@ describe('SystemToolsProvider approval gating', () => {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it('allows a simple reply without image proof when the session has no todos', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-no-proof-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-simple-greeting';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString() }, null, 2),
+        'utf-8'
+      );
+      const provider = createProviderWithStubs();
+
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'respond_to_user', finalMessage: 'Hi Allen — what can I help you with?' },
+        { id: 'exec-simple-greeting', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('requires image proof when the session contains tracked todos', async () => {
+    const provider = createProviderWithStubs({
+      sessionTodoService: {
+        list: jest.fn().mockResolvedValue([{ id: 'todo-1', content: 'Verify result' }]),
+      },
+    });
+
+    const result = await provider.executeTool(
+      'p1_system',
+      { action: 'respond_to_user', finalMessage: 'Done.' },
+      {
+        id: 'exec-todo-without-proof',
+        sessionId: 'session-with-todo',
+        agentId: 'root-agent',
+      } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(toolText(result)).toContain('contains tracked todos');
   });
 
   it('still sends mobile push when focus suppresses only the local desktop notification', async () => {

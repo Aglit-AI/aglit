@@ -1,5 +1,6 @@
-import { describe, expect, it } from '@jest/globals';
 import { renderToStaticMarkup } from 'react-dom/server.node';
+
+import { describe, expect, it } from '@jest/globals';
 
 import { InitializeTaskResponse } from './InitializeTaskResponse';
 
@@ -18,7 +19,7 @@ describe('InitializeTaskResponse', () => {
       />
     );
 
-    expect(markup).toContain('Task initialized');
+    expect(markup).toContain('Task initialized (AGLE-42)');
     expect(markup).toContain('Task Title:');
     expect(markup).toContain('Keep desktop stream connected');
     expect(markup).toContain('AGLE-42');
