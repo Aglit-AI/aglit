@@ -285,6 +285,74 @@ describe('chat-orchestrator resident provider ownership', () => {
     expect(orchestrator.getProviderInvocationEntry(streamId)).toBeUndefined();
   });
 
+  it('keeps pending approval and input providers drain-blocking', () => {
+    jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+    const streamId = `${TEST_STREAM_PREFIX}pending-approval-drain`;
+    orchestrator.registerProviderInvocation(
+      streamId,
+      {
+        agentId: 'root-agent',
+        sessionId: 'pending-approval-session',
+        startTime: Date.now(),
+        lastActivity: Date.now(),
+        provider: 'codex',
+        pid: 424_244,
+        status: 'active',
+        hasPendingApproval: true,
+        awaitingUserMessage: true,
+      },
+      { persist: false }
+    );
+    expect(orchestrator.getDrainBlockingProviderInvocations()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ streamId })])
+    );
+    orchestrator.unregisterProviderInvocation(streamId, { persist: false });
+  });
+
+  it('cold-stops a registered provider whose resolved session path no longer exists', () => {
+    const streamId = `${TEST_STREAM_PREFIX}missing-session-path`;
+    const sessionId = 'missing-session-path-session';
+    const sessionPath = path.join(TEST_ACTIVE_INVOCATIONS_DIR, 'deleted-session');
+    const pid = 424_245;
+    const kill = jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+    orchestrator.registerProviderInvocation(streamId, {
+      agentId: 'root-agent',
+      sessionId,
+      sessionPath,
+      startTime: Date.now(),
+      provider: 'codex',
+      pid,
+      status: 'active',
+    });
+
+    expect(fs.existsSync(sessionPath)).toBe(false);
+    expect(
+      orchestrator.cleanupMissingSessionProviderInvocation({
+        streamId,
+        agentId: 'root-agent',
+        sessionId,
+        sessionPath,
+        startTime: Date.now(),
+        provider: 'codex',
+        pid,
+        status: 'active',
+      })
+    ).toBe(true);
+    expect(kill).toHaveBeenCalledWith(process.platform === 'win32' ? pid : -pid, 'SIGTERM');
+    expect(orchestrator.getProviderInvocationEntry(streamId)).toBeUndefined();
+    expect(fs.existsSync(path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`))).toBe(false);
+  });
+
+  it('records and clears an explicit natural provider yield', () => {
+    const sessionId = 'natural-yield-session';
+    orchestrator.emitEventToSession(sessionId, {
+      type: 'session_provider_released',
+      resumable: true,
+    });
+    expect(orchestrator.wasSessionNaturallyYielded(sessionId)).toBe(true);
+    orchestrator.clearFinalizedFlag(sessionId);
+    expect(orchestrator.wasSessionNaturallyYielded(sessionId)).toBe(false);
+  });
   it('persists terminal state before cold-reaping an old-generation provider=task group', () => {
     const streamId = `${TEST_STREAM_PREFIX}persisted-task`;
     const pid = 515_151;
@@ -784,5 +852,25 @@ describe('ChatOrchestratorService Codex provider args', () => {
     });
     expect(disabledArgs).toContain('features.computer_use=false');
     expect(disabledArgs).not.toContain('features.computer_use=true');
+  });
+
+  it('keeps background-task auto approval enabled when native search is available', () => {
+    const service = new orchestrator.ChatOrchestratorService(
+      {} as never,
+      {} as never,
+      {} as never
+    ) as any;
+
+    const autoApprovedArgs = service.computeProviderArgs('codex', [], {
+      codexBypassApprovals: true,
+      codexNativeSearchEnabled: true,
+    });
+    expect(autoApprovedArgs).toContain('--dangerously-bypass-approvals-and-sandbox');
+
+    const userApprovedArgs = service.computeProviderArgs('codex', [], {
+      codexBypassApprovals: false,
+      codexNativeSearchEnabled: true,
+    });
+    expect(userApprovedArgs).not.toContain('--dangerously-bypass-approvals-and-sandbox');
   });
 });

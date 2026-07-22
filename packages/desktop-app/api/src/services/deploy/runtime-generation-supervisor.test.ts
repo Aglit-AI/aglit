@@ -31,6 +31,7 @@ let shouldInstallManagedAppViaCanonicalPath: RuntimeGenerationSupervisorModule['
 let selectAvailableRuntimeGenerationPortPair: RuntimeGenerationSupervisorModule['selectAvailableRuntimeGenerationPortPair'];
 let isAglitAppRootCommand: RuntimeGenerationSupervisorModule['isAglitAppRootCommand'];
 let getPersistentPublisherInputTimeoutMs: RuntimeGenerationSupervisorModule['getPersistentPublisherInputTimeoutMs'];
+let resolveBundledPackageResourcesRootForAppPath: RuntimeGenerationSupervisorModule['resolveBundledPackageResourcesRootForAppPath'];
 let tempSdkRoot = '';
 
 beforeEach(async () => {
@@ -52,6 +53,7 @@ beforeEach(async () => {
     selectAvailableRuntimeGenerationPortPair,
     isAglitAppRootCommand,
     getPersistentPublisherInputTimeoutMs,
+    resolveBundledPackageResourcesRootForAppPath,
   } = await import('./runtime-generation-supervisor'));
 });
 
@@ -65,6 +67,24 @@ afterEach(() => {
 });
 
 describe('RuntimeGenerationSupervisor managed app paths', () => {
+  it('binds bundled workspaces to the launched generation instead of the supervisor bundle', () => {
+    expect(
+      resolveBundledPackageResourcesRootForAppPath(
+        '/Applications/.aglit-deploys/generations/next/Aglit AI.app',
+        '/Applications/.aglit-deploys/generations/next/Aglit AI.app/Contents/Resources/app'
+      )
+    ).toBe(
+      '/Applications/.aglit-deploys/generations/next/Aglit AI.app/Contents/Resources/workspaces'
+    );
+
+    expect(
+      resolveBundledPackageResourcesRootForAppPath(
+        '/opt/aglit/Aglit AI',
+        '/opt/aglit/resources/app'
+      )
+    ).toBe('/opt/aglit/resources/workspaces');
+  });
+
   it('bounds stale pointer fallback more aggressively than reliable input', () => {
     expect(getPersistentPublisherInputTimeoutMs({ type: 'move' })).toBe(750);
     expect(getPersistentPublisherInputTimeoutMs({ type: 'scroll' })).toBe(750);
@@ -2213,6 +2233,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       activeTaskRuns: 0,
       activeToolExecutions: 0,
       activeWorkCount: 0,
+      lastProviderActivityAt: Date.now() - 60_000,
       activeSessionIds: [],
     });
 
@@ -2621,9 +2642,9 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         publicAliasUrl: 'https://device-api.aglit.ai/remote-access/api/health',
         checkedAt: localCheckedAt,
       });
-      expect(
-        supervisor.state.generations.active.lastHealth.publicAliasCheckedAt
-      ).toBeGreaterThan(localCheckedAt);
+      expect(supervisor.state.generations.active.lastHealth.publicAliasCheckedAt).toBeGreaterThan(
+        localCheckedAt
+      );
     } finally {
       global.fetch = originalFetch;
       if (previousAliasUrl === undefined) {
@@ -2693,7 +2714,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.sessionPins).toEqual({});
   });
 
-  it('bounds detached tool-only drain retention without interrupting task-owned work', async () => {
+  it('never ages out a detached tool-only execution', async () => {
     const supervisor = makeSupervisor();
     const child = { kill: jest.fn() };
     supervisor.children.set('old', child);
@@ -2734,7 +2755,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.state.generations.old.status).toBe('stopped');
+    expect(supervisor.state.generations.old.status).toBe('draining');
   });
 
   it('continues preserving old generations when a long tool belongs to an active task', async () => {
@@ -2788,7 +2809,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.generations.old.status).toBe('draining');
   });
 
-  it('retires a legacy generation whose global task count and provider id have no local owner', async () => {
+  it('preserves a legacy generation while any task run remains reported', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
@@ -2826,7 +2847,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.state.generations.old.status).toBe('stopped');
+    expect(supervisor.state.generations.old.status).toBe('draining');
   });
 
   it('clears every retired-generation route pin after fixed grace', async () => {
@@ -3070,7 +3091,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           remotePort: 49218,
           status: 'draining',
           startedAt: Date.now() - 10 * 60_000,
-          drainingSince: Date.now() - 6 * 60_000,
+          drainingSince: Date.now() - 6 * 60 * 60_000,
         },
         next: {
           id: 'next',
@@ -3602,7 +3623,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }
   });
 
-  it('health-replaces a fully unresponsive generation when provider state is unreadable', async () => {
+  it('preserves a live generation when both health endpoints fail and provider state is unreadable', async () => {
     jest.useFakeTimers();
     try {
       const supervisor = makeSupervisor();
@@ -3654,11 +3675,9 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       await jest.advanceTimersByTimeAsync(2_000);
       await recoveryPromise;
 
-      expect(supervisor.spawnGeneration).toHaveBeenCalledWith({
-        id: expect.stringMatching(/^gen-.+-recovery$/),
-        appPath: '/Applications/Aglit AI.app',
-      });
-      expect(supervisor.promoteGeneration).toHaveBeenCalledWith('replacement');
+      expect(supervisor.getDrainStatus).toHaveBeenCalledWith(active, 2_500);
+      expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
+      expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }

@@ -35,6 +35,13 @@ import {
   resolveCodexDefaultSettings,
 } from './codex-config';
 import { normalizeCodexCompatibleModel } from '../codex-model-compat';
+import {
+  buildCodexNativeSearchGuardSource,
+  CODEX_NATIVE_SEARCH_HOOK_FILENAME,
+  parseCodexNativeSearchCommand,
+  resolveCodexNativeSearchBinary,
+} from './codex-native-search';
+import { mirrorProviderNativeSearch } from './provider-native-search-mirror';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 import {
   recordDelegatedRepairProviderEvent,
@@ -583,6 +590,12 @@ export class CodexAdapter implements ProviderAdapter {
             'FILE READS:',
             '- For local/workspace files, always use `p1_file` action="view" first instead of assuming direct filesystem reads.',
             '- For filename/path discovery, use `p1_file` action="search_paths" with `file_pattern`. For content search, use `p1_file` action="search_content" with `pattern`. `p1_file` does not support a directory list action. For edits, prefer targeted patches: use `p1_file` with `action:"patch"` or `action:"update"`. Use `action:"write"` only for new files or intentional full-file replacement; never pass a partial snippet to write as an edit.',
+            ...(process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0'
+              ? [
+                  '- Native repository search is available through direct `rg` commands. Use only one `rg` invocation with single-quoted patterns, an optional concrete repository root, and allowlisted read-only flags; do not use pipes, redirects, command substitution, `find`, `sed`, `awk`, or shell composition.',
+                  '- Native command execution is search-only. Continue to use `apply_patch` or `p1_file` for edits and Aglit tools for builds, tests, git, network, or terminal workflows.',
+                ]
+              : []),
             '- Provider-native patch tools such as `apply_patch` are acceptable when available and safer for contextual repository edits. When using Aglit file tools, prefer `p1_file` patch/update so approvals and evidence stay in Aglit.',
             '- Prefer paths returned by `p1_file` (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
             '- Session read paths are read mirrors only. Never target them with `write`/`update`/`patch`; edit canonical workspace paths instead.',
@@ -623,7 +636,9 @@ export class CodexAdapter implements ProviderAdapter {
       typeof prompt === 'string' && prompt.includes('\u0000') ? stripNullBytes(prompt) : prompt;
     let disableAllTools = false;
     let enableNativeEditTools = false;
+    let enableNativeSearchTools = false;
     const allowNativeEditTools = process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS !== '0';
+    const allowNativeSearchTools = process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0';
     let bypassApprovals = true;
     const sessionArgumentPrefixes = ['--session', '--session-id'];
     const sessionArgMatches = providerArgs.filter(arg =>
@@ -658,6 +673,16 @@ export class CodexAdapter implements ProviderAdapter {
         if (!allowNativeEditTools) {
           console.warn(
             '[CodexAdapter] Ignoring native edit tools flag because AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS=0.'
+          );
+        }
+        continue;
+      }
+      if (current === '--aglit-enable-native-search-tools') {
+        enableNativeSearchTools = allowNativeSearchTools;
+        bypassApprovals = false;
+        if (!allowNativeSearchTools) {
+          console.warn(
+            '[CodexAdapter] Ignoring native search tools flag because AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS=0.'
           );
         }
         continue;
@@ -733,7 +758,11 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push(current);
     }
 
-    sanitizedProviderArgs.push('-c', 'features.shell_tool=false');
+    const enableProviderNativeSearch = enableNativeSearchTools && !disableAllTools;
+    sanitizedProviderArgs.push(
+      '-c',
+      `features.shell_tool=${enableProviderNativeSearch ? 'true' : 'false'}`
+    );
     // MCP-backed tool calling remains available through unified_exec; turning this off is only
     // appropriate for strict no-tool invocations.
     sanitizedProviderArgs.push(
@@ -742,10 +771,16 @@ export class CodexAdapter implements ProviderAdapter {
     );
     // Keep legacy disable flags alongside canonical keys because the bundled Codex runtime still
     // appears to consult some older built-in tool gates during startup/resource discovery.
-    sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
-    sanitizedProviderArgs.push('-c', 'tools.command=false');
-    sanitizedProviderArgs.push('-c', 'tools.exec=false');
-    sanitizedProviderArgs.push('-c', 'tools.bash=false');
+    sanitizedProviderArgs.push(
+      '-c',
+      `experimental_use_exec_command_tool=${enableProviderNativeSearch ? 'true' : 'false'}`
+    );
+    sanitizedProviderArgs.push(
+      '-c',
+      `tools.command=${enableProviderNativeSearch ? 'true' : 'false'}`
+    );
+    sanitizedProviderArgs.push('-c', `tools.exec=${enableProviderNativeSearch ? 'true' : 'false'}`);
+    sanitizedProviderArgs.push('-c', `tools.bash=${enableProviderNativeSearch ? 'true' : 'false'}`);
     sanitizedProviderArgs.push('-c', 'web_search="disabled"');
     const hasComputerUseOverride = sanitizedProviderArgs.some(arg =>
       /features\.computer_use\s*=/i.test(arg)
@@ -780,9 +815,22 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push('-c', 'tools.view_image=false');
     }
     sanitizedProviderArgs.push('-c', `tools_view_image=${disableAllTools ? 'false' : 'true'}`);
-    sanitizedProviderArgs.push('-c', 'exec_command.enabled=false');
-    sanitizedProviderArgs.push('-c', 'shell.enabled=false');
+    sanitizedProviderArgs.push(
+      '-c',
+      `exec_command.enabled=${enableProviderNativeSearch ? 'true' : 'false'}`
+    );
+    sanitizedProviderArgs.push(
+      '-c',
+      `shell.enabled=${enableProviderNativeSearch ? 'true' : 'false'}`
+    );
     sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');
+    sanitizedProviderArgs.push('-c', 'allow_login_shell=false');
+    if (enableProviderNativeSearch) {
+      sanitizedProviderArgs.push('-c', 'approval_policy="never"');
+      sanitizedProviderArgs.push('-c', 'sandbox_workspace_write.network_access=false');
+      sanitizedProviderArgs.push('-c', 'features.hooks=true');
+      sanitizedProviderArgs.push('--dangerously-bypass-hook-trust');
+    }
     sanitizedProviderArgs.push(
       '-c',
       `developer_instructions=${JSON.stringify(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS)}`
@@ -939,6 +987,30 @@ supports_websockets = false
     const useDesktopApprovals = params.env?.AGLIT_AUTO_APPROVE_TOOLS !== '1';
     const computerUseEnabled = params.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
     const codexHomeDir = env.CODEX_HOME_DIR?.trim();
+    const nativeSearchRequested = env.AGLIT_CODEX_NATIVE_SEARCH_ENABLED === '1';
+    const nativeSearchHookPath = codexHomeDir
+      ? path.join(codexHomeDir, 'hooks', CODEX_NATIVE_SEARCH_HOOK_FILENAME)
+      : null;
+    if (nativeSearchRequested && (!nativeSearchHookPath || !fs.existsSync(nativeSearchHookPath))) {
+      throw new Error('Native Codex search requested without its deny-by-default guard hook.');
+    }
+    const nativeSearchEnabled = nativeSearchRequested && Boolean(nativeSearchHookPath);
+    const nativeSearchHookCommand = nativeSearchHookPath
+      ? `"${PathManager.getShortPath(nodeExecutable)}" "${PathManager.getShortPath(nativeSearchHookPath)}"`
+      : '';
+    const nativeSearchHookConfig = nativeSearchEnabled
+      ? `
+[[hooks.PreToolUse]]
+matcher = "^Bash$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "${escapeTomlString(nativeSearchHookCommand)}"
+timeout = 5
+statusMessage = "Validating read-only repository search"
+`
+      : '';
+    const projectTrustLevel = nativeSearchEnabled ? 'untrusted' : 'trusted';
     const bundledMarketplaceSource = codexHomeDir
       ? path.join(codexHomeDir, '.tmp', 'bundled-marketplaces', 'openai-bundled')
       : path.join(
@@ -982,6 +1054,14 @@ enabled = true
     // longer than Codex's default startup window while it discovers the active desktop port.
     const startupTimeoutSec = 60;
     const toolTimeoutSec = Math.floor(2147483647 / 1000);
+    // Codex treats destructive MCP annotations as approval boundaries even when the global
+    // approval policy is `never`; in non-interactive task runs that policy rejects the call as
+    // "user cancelled MCP tool call". Aglit owns approval enforcement for these first-party
+    // tools, so explicitly approve the generated server when the session is in auto-approve mode.
+    // This preserves Codex's workspace sandbox for native search instead of requiring `--yolo`.
+    const mcpApprovalConfigLine = useDesktopApprovals
+      ? ''
+      : 'default_tools_approval_mode = "approve"\n';
 
     const serviceTierConfigLine = defaultSettings.serviceTier
       ? `service_tier = "${defaultSettings.serviceTier}"\n`
@@ -995,7 +1075,7 @@ enabled = true
     if (envSection) {
       return `${summaryComment}${aglitModelProviderConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
-${serviceTierConfigLine}experimental_use_exec_command_tool = false
+${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = false
 web_search = "disabled"
 tools_view_image = true
@@ -1004,10 +1084,11 @@ developer_instructions = ${JSON.stringify(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS)}
 [features]
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
+hooks = ${nativeSearchEnabled ? 'true' : 'false'}
 image_generation = true
 memories = true
 plugins = ${computerUseEnabled ? 'true' : 'false'}
-shell_tool = false
+shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 unified_exec = true
 view_image_tool = true
 
@@ -1021,35 +1102,37 @@ command = "${escapedNodeExecutable}"
 args = [${mcpArgs}]
 startup_timeout_sec = ${startupTimeoutSec}
 tool_timeout_sec = ${toolTimeoutSec}
+${mcpApprovalConfigLine}
 
 [mcp_servers."${serverName}".env]
 ${envSection}
 
 [tools]
-command = false
-exec = false
-bash = false
+command = ${nativeSearchEnabled ? 'true' : 'false'}
+exec = ${nativeSearchEnabled ? 'true' : 'false'}
+bash = ${nativeSearchEnabled ? 'true' : 'false'}
 web_search = false
 view_image = true
 
 [exec_command]
-enabled = false
+enabled = ${nativeSearchEnabled ? 'true' : 'false'}
 
 [shell]
-enabled = false
+enabled = ${nativeSearchEnabled ? 'true' : 'false'}
 
 [shell_environment_policy]
 inherit = "none"
 
+${nativeSearchHookConfig}
 ${computerUsePluginConfig}
 [projects."${escapedProject}"]
-trust_level = "trusted"
+trust_level = "${projectTrustLevel}"
 `;
     }
 
     return `${summaryComment}${aglitModelProviderConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
-${serviceTierConfigLine}experimental_use_exec_command_tool = false
+${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = false
 web_search = "disabled"
 tools_view_image = true
@@ -1058,10 +1141,11 @@ developer_instructions = ${JSON.stringify(CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS)}
 [features]
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
+hooks = ${nativeSearchEnabled ? 'true' : 'false'}
 image_generation = true
 memories = true
 plugins = ${computerUseEnabled ? 'true' : 'false'}
-shell_tool = false
+shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 unified_exec = true
 view_image_tool = true
 
@@ -1075,26 +1159,28 @@ command = "${escapedNodeExecutable}"
 args = [${mcpArgs}]
 startup_timeout_sec = ${startupTimeoutSec}
 tool_timeout_sec = ${toolTimeoutSec}
+${mcpApprovalConfigLine}
 
 [tools]
-command = false
-exec = false
-bash = false
+command = ${nativeSearchEnabled ? 'true' : 'false'}
+exec = ${nativeSearchEnabled ? 'true' : 'false'}
+bash = ${nativeSearchEnabled ? 'true' : 'false'}
 web_search = false
 view_image = true
 
 [exec_command]
-enabled = false
+enabled = ${nativeSearchEnabled ? 'true' : 'false'}
 
 [shell]
-enabled = false
+enabled = ${nativeSearchEnabled ? 'true' : 'false'}
 
 [shell_environment_policy]
 inherit = "none"
 
+${nativeSearchHookConfig}
 ${computerUsePluginConfig}
 [projects."${escapedProject}"]
-trust_level = "trusted"
+trust_level = "${projectTrustLevel}"
 `;
   }
 
@@ -1365,6 +1451,37 @@ trust_level = "trusted"
               error
             );
           }
+        }
+
+        const rgPath = resolveCodexNativeSearchBinary();
+        const configuredSearchWorkspace =
+          context?.env?.AGLIT_CODEX_NATIVE_SEARCH_WORKSPACE_PATH?.trim();
+        let canonicalSearchWorkspace: string | null = null;
+        if (configuredSearchWorkspace) {
+          try {
+            canonicalSearchWorkspace = fs.realpathSync(configuredSearchWorkspace);
+            if (!fs.statSync(canonicalSearchWorkspace).isDirectory()) {
+              canonicalSearchWorkspace = null;
+            }
+          } catch {
+            canonicalSearchWorkspace = null;
+          }
+        }
+        const nativeSearchHookPath = path.join(
+          sessionCodexDir,
+          'hooks',
+          CODEX_NATIVE_SEARCH_HOOK_FILENAME
+        );
+        if (rgPath && canonicalSearchWorkspace) {
+          ensureFileWithContent(
+            nativeSearchHookPath,
+            buildCodexNativeSearchGuardSource({
+              rgPath,
+              workspacePath: canonicalSearchWorkspace,
+            })
+          );
+        } else if (fs.existsSync(nativeSearchHookPath)) {
+          fs.rmSync(nativeSearchHookPath, { force: true });
         }
       } catch (error) {
         console.warn(
@@ -1916,12 +2033,23 @@ class CodexInvocationRuntime {
             : undefined) ||
           crypto.randomUUID();
 
+        const commandText = typeof item.command === 'string' ? item.command : undefined;
+        if (commandText) {
+          void mirrorProviderNativeSearch({
+            context: this.context,
+            provider: 'codex-native-search',
+            item: item as Record<string, unknown>,
+          });
+        }
+
         if (!this.blockedCommandIds.has(commandKey)) {
           this.blockedCommandIds.add(commandKey);
-          this.handleBlockedCommandExecution({
-            toolId: commandKey,
-            commandText: typeof item.command === 'string' ? item.command : undefined,
-          });
+          if (!commandText || !parseCodexNativeSearchCommand(commandText)) {
+            this.handleBlockedCommandExecution({
+              toolId: commandKey,
+              commandText,
+            });
+          }
         }
 
         return { handled: true };

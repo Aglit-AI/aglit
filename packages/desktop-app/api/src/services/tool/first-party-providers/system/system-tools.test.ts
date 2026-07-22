@@ -1,4 +1,5 @@
 /// <reference types="jest" />
+import 'reflect-metadata';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -273,6 +274,31 @@ describe('SystemToolsProvider voice helpers', () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
+  it('releases the provider turn without resolving session work', async () => {
+    const provider = createProviderWithStubs({
+      sessionTodoService: {
+        checkCanFinalize: jest.fn().mockResolvedValue({
+          canFinalize: false,
+          unresolvedItems: [{ id: 'todo-1', status: 'pending' }],
+        }),
+      },
+    });
+
+    const result = await provider.executeTool(
+      'p1_system',
+      { action: 'release_provider', reason: 'managed rollout handoff' },
+      { id: 'release-exec', sessionId: 'release-session', agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as ToolResultMetaWithPayload<any>)?.result).toMatchObject({
+      action: 'release_provider',
+      success: true,
+      sessionId: 'release-session',
+      resumable: true,
+    });
+  });
+
   it('rejects deprecated collapse_live_stream action', async () => {
     const provider = createProviderWithStubs();
 

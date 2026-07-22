@@ -273,7 +273,61 @@ export class TerminalSessionTool {
     switch (action) {
       case 'open': {
         const openTool = container.resolve(OpenTerminalTool);
-        result = await openTool.execute(terminalService, rest, context);
+        const { command, ...openArgs } = rest;
+        const openResult = await openTool.execute(terminalService, openArgs, context);
+        const commandText = typeof command === 'string' ? command : '';
+        if (openResult.isError || commandText.length === 0) {
+          result = openResult;
+          break;
+        }
+
+        const openMeta = (openResult._meta ?? {}) as Record<string, any>;
+        const windowId =
+          typeof openMeta.windowId === 'string'
+            ? openMeta.windowId
+            : typeof openMeta.result?.windowId === 'string'
+              ? openMeta.result.windowId
+              : '';
+        if (!windowId) {
+          result = {
+            ...openResult,
+            content: [
+              ...openResult.content,
+              {
+                type: 'text',
+                text: 'The terminal was opened, but its command was not submitted because no terminal window ID was returned.',
+              },
+            ],
+            isError: true,
+          };
+          break;
+        }
+
+        const commandResult = await this.typeTool.execute(
+          terminalService,
+          this.normalizeTypeArgs({
+            ...openArgs,
+            windowId,
+            text: commandText,
+            submit_command: true,
+          }),
+          context
+        );
+        const commandMeta = (commandResult._meta ?? {}) as Record<string, any>;
+        result = {
+          ...commandResult,
+          content: [...openResult.content, ...commandResult.content],
+          _meta: {
+            ...openMeta,
+            commandResult: commandMeta.result ?? commandMeta,
+            commandSubmitted: commandResult.isError !== true,
+            action: 'open',
+            result: {
+              ...(openMeta.result && typeof openMeta.result === 'object' ? openMeta.result : {}),
+              commandSubmitted: commandResult.isError !== true,
+            },
+          },
+        };
         break;
       }
       case 'type':

@@ -146,10 +146,7 @@ const hasPreviewableFilePath = (filePath: unknown, mimeType: unknown): boolean =
   );
 };
 
-const hasMeaningfulInlineFormattedPreview = (execution: ToolExecutionRecord): boolean => {
-  if (!hasFormattedView(execution)) {
-    return false;
-  }
+const isPersistentFilePreviewExecution = (execution: ToolExecutionRecord): boolean => {
   const metadata = getRecord(execution.metadata);
   const normalizedToolId = normalizeToolIdentifier(
     typeof metadata?.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
@@ -159,13 +156,22 @@ const hasMeaningfulInlineFormattedPreview = (execution: ToolExecutionRecord): bo
   const args = getRecord(execution.arguments) ?? {};
   const rawAction = typeof args.action === 'string' ? args.action.trim().toLowerCase() : null;
   const fileAction = rawAction === 'read' ? 'view' : rawAction;
-  const isFileView =
+  return (
     FILE_VIEW_TOOL_IDS.has(normalizedToolId) ||
-    (normalizedToolId === 'p1_file' && fileAction === 'view');
-  if (!isFileView) {
+    (normalizedToolId === 'p1_file' &&
+      ['view', 'search', 'search_paths', 'search_content'].includes(fileAction ?? ''))
+  );
+};
+
+const hasMeaningfulInlineFormattedPreview = (execution: ToolExecutionRecord): boolean => {
+  if (!hasFormattedView(execution)) {
+    return false;
+  }
+  if (!isPersistentFilePreviewExecution(execution)) {
     return true;
   }
 
+  const args = getRecord(execution.arguments) ?? {};
   const output = extractToolPreviewOutput(execution);
   const outputMeta = getRecord(output?._meta);
   const filePath = output?.filePath ?? outputMeta?.filePath ?? args.file_path;
@@ -961,17 +967,23 @@ export const MessageItem = memo(function MessageItem({
     [toolPillEntries]
   );
   const rawFormattedPreviewTool = useMemo(() => {
-    if (!isAssistantMessage || truncateToOneLine || isFinalMessage) {
+    if (!isAssistantMessage || truncateToOneLine) {
       return null;
     }
     for (let index = toolPillDisplayTargets.length - 1; index >= 0; index -= 1) {
       const candidate = toolPillDisplayTargets[index];
-      if (candidate && hasMeaningfulInlineFormattedPreview(candidate)) {
+      if (
+        candidate &&
+        (!isFinalMessage || isPersistentFilePreviewExecution(candidate)) &&
+        hasMeaningfulInlineFormattedPreview(candidate)
+      ) {
         return candidate;
       }
     }
     const sessionPreviewTool = resolveSessionLevelAssistantPreviewTool(message, session);
-    return sessionPreviewTool && hasMeaningfulInlineFormattedPreview(sessionPreviewTool)
+    return sessionPreviewTool &&
+      (!isFinalMessage || isPersistentFilePreviewExecution(sessionPreviewTool)) &&
+      hasMeaningfulInlineFormattedPreview(sessionPreviewTool)
       ? sessionPreviewTool
       : null;
   }, [

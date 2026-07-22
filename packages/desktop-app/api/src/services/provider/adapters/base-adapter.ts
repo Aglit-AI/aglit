@@ -66,6 +66,8 @@ export interface AdapterInvocationContext {
   agentId: string;
   sessionId: string;
   sessionPath: string;
+  /** Directory in which native provider commands execute. */
+  workingDirectory?: string;
   toolUseDir: string;
   safeWrite: (payload: Record<string, unknown>) => void;
   logAssistantMessage: (

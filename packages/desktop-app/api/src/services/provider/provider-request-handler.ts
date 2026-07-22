@@ -1,8 +1,49 @@
 ﻿import * as crypto from 'crypto';
 import type { Request, Response } from 'express';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
+
+const OPTIONAL_PROVIDER_CONTEXT_TIMEOUT_MS = Math.max(
+  100,
+  Number.parseInt(process.env.AGLIT_OPTIONAL_PROVIDER_CONTEXT_TIMEOUT_MS ?? '750', 10) || 750
+);
+
+export async function resolveOptionalProviderContextForTest<T>(
+  label: string,
+  operation: Promise<T>,
+  fallback: T,
+  timeoutMs: number = OPTIONAL_PROVIDER_CONTEXT_TIMEOUT_MS
+): Promise<T> {
+  const startedAt = performance.now();
+  let timeoutId: NodeJS.Timeout | null = null;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>(resolve => {
+        timeoutId = setTimeout(() => {
+          console.warn(
+            `[ProviderRequestHandler] Optional context '${label}' exceeded ${timeoutMs}ms; continuing without it.`
+          );
+          resolve(fallback);
+        }, timeoutMs);
+      }),
+    ]);
+  } catch (error) {
+    console.warn(
+      `[ProviderRequestHandler] Optional context '${label}' failed after ${Math.round(performance.now() - startedAt)}ms; continuing without it:`,
+      error
+    );
+    return fallback;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+export const shouldHydrateOptionalProviderContextForTest = (
+  sessionTaskId: string | undefined
+): boolean => !sessionTaskId;
 
 import { perfLog } from '../../utils/perf-log';
 import type {
@@ -177,6 +218,70 @@ function hasUnresolvedSessionTodos(sessionPath: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function handleSuccessfulProviderReleaseToolEvent(
+  event: Record<string, unknown>,
+  options: {
+    sessionId: string;
+    agentId: string;
+    emit: (event: Record<string, unknown>) => void;
+    terminate: (signal: NodeJS.Signals) => void;
+    markObserved: () => void;
+    scheduleTermination?: (callback: () => void, delayMs: number) => void;
+  }
+): boolean {
+  const eventData =
+    event.data && typeof event.data === 'object'
+      ? (event.data as Record<string, unknown>)
+      : undefined;
+  const toolName =
+    (typeof event.toolName === 'string' && event.toolName.trim().toLowerCase()) ||
+    (typeof event.toolId === 'string' && event.toolId.trim().toLowerCase()) ||
+    (typeof eventData?.toolName === 'string' && eventData.toolName.trim().toLowerCase()) ||
+    (typeof eventData?.toolId === 'string' && eventData.toolId.trim().toLowerCase()) ||
+    '';
+  const rawArguments = event.arguments ?? eventData?.arguments;
+  let toolArguments: Record<string, unknown> | undefined;
+  if (rawArguments && typeof rawArguments === 'object') {
+    toolArguments = rawArguments as Record<string, unknown>;
+  } else if (typeof rawArguments === 'string') {
+    try {
+      const parsed = JSON.parse(rawArguments) as unknown;
+      if (parsed && typeof parsed === 'object') {
+        toolArguments = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return false;
+    }
+  }
+  const action =
+    typeof toolArguments?.action === 'string' ? toolArguments.action.trim().toLowerCase() : '';
+  if (
+    event.type !== 'tool_complete' ||
+    toolName !== 'p1_system' ||
+    action !== 'release_provider' ||
+    event.isError === true ||
+    eventData?.isError === true
+  ) {
+    return false;
+  }
+
+  options.markObserved();
+  options.emit({
+    type: 'session_provider_released',
+    sessionId: options.sessionId,
+    agentId: options.agentId,
+    resumable: true,
+    timestamp: new Date().toISOString(),
+  });
+  const terminate = () => options.terminate('SIGTERM');
+  if (options.scheduleTermination) {
+    options.scheduleTermination(terminate, 25);
+  } else {
+    setTimeout(terminate, 25).unref?.();
+  }
+  return true;
 }
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -997,11 +1102,17 @@ const readSessionProviderLockFromConversation = (
   return undefined;
 };
 
-const resolveWorkspaceRoot = (): string | null => {
+const isAppBundleExecutableDirectory = (directory: string): boolean => {
+  const normalized = path.normalize(directory);
+  const marker = `${path.sep}Contents${path.sep}MacOS`;
+  return normalized.includes(`.app${marker}`) || normalized.endsWith(marker);
+};
+
+export const resolveWorkspaceRootForTest = (homeDirectory = os.homedir()): string | null => {
   const envWorkspaceRoot = process.env.AGLIT_WORKSPACE_ROOT?.trim();
   if (envWorkspaceRoot) {
     const resolvedEnvRoot = path.resolve(envWorkspaceRoot);
-    if (fs.existsSync(resolvedEnvRoot)) {
+    if (fs.existsSync(resolvedEnvRoot) && !isAppBundleExecutableDirectory(resolvedEnvRoot)) {
       return resolvedEnvRoot;
     }
   }
@@ -1009,20 +1120,53 @@ const resolveWorkspaceRoot = (): string | null => {
   const detectedWorkspaceRoot = PathManager.findWorkspaceRoot();
   if (detectedWorkspaceRoot) {
     const resolvedDetectedRoot = path.resolve(detectedWorkspaceRoot);
-    if (fs.existsSync(resolvedDetectedRoot)) {
+    if (
+      fs.existsSync(resolvedDetectedRoot) &&
+      !isAppBundleExecutableDirectory(resolvedDetectedRoot)
+    ) {
       return resolvedDetectedRoot;
     }
   }
 
+  for (const projectsDirectory of ['Projects', 'Developer', 'Code', 'src']) {
+    const baseDirectory = path.join(homeDirectory, projectsDirectory);
+    if (!fs.existsSync(baseDirectory)) continue;
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(baseDirectory, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const candidate = path.join(baseDirectory, entry.name);
+      const packageJsonPath = path.join(candidate, 'package.json');
+      if (!fs.existsSync(path.join(candidate, 'packages')) || !fs.existsSync(packageJsonPath)) {
+        continue;
+      }
+      try {
+        const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as {
+          name?: string;
+          workspaces?: unknown;
+        };
+        if (packageJson.name === 'aglit-ai-monorepo' && packageJson.workspaces) {
+          return fs.realpathSync(candidate);
+        }
+      } catch {
+        // Continue searching conventional project directories.
+      }
+    }
+  }
+
   const cwd = path.resolve(process.cwd());
-  return fs.existsSync(cwd) ? cwd : null;
+  return fs.existsSync(cwd) && !isAppBundleExecutableDirectory(cwd) ? cwd : null;
 };
 
-const isAppBundleExecutableDirectory = (directory: string): boolean => {
-  const normalized = path.normalize(directory);
-  const marker = `${path.sep}Contents${path.sep}MacOS`;
-  return normalized.includes(`.app${marker}`) || normalized.endsWith(marker);
-};
+const resolveWorkspaceRoot = resolveWorkspaceRootForTest;
+
+export const resolveNativeSearchWorkspacePathForTest = (
+  sessionWorkingDirectory: string | undefined
+): string | null => sessionWorkingDirectory ?? null;
 
 type IncomingRequestAttachment = Partial<SessionMessageAttachment> & {
   base64?: string;
@@ -1852,52 +1996,63 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     visionProvider: Provider | null;
   }
 
-  // NOTE: No caching - always read fresh settings so provider changes take effect immediately
+  const fallbackSystemDefaults = (): SystemDefaults => ({
+    model: resolveProviderModelSelection('aglit', null) ?? null,
+    provider: 'aglit',
+    reasoningEffort: null,
+    visionModel: resolveProviderVisionModelSelection('aglit', null) ?? null,
+    visionProvider: 'aglit',
+  });
+  let cachedSystemDefaults: { value: SystemDefaults; expiresAt: number } | null = null;
+  let pendingSystemDefaults: Promise<SystemDefaults> | null = null;
+
+  // Provider dispatch must not wait indefinitely for a tiny settings read. Keep one short-lived
+  // snapshot per router and one in-flight read; settings writes already update the underlying
+  // service cache, while this bounded snapshot prevents five serial reads per invocation.
   const getSystemDefaults = async (): Promise<SystemDefaults> => {
+    if (cachedSystemDefaults && cachedSystemDefaults.expiresAt > Date.now()) {
+      return cachedSystemDefaults.value;
+    }
     if (!systemSettingsService) {
-      return {
-        model: resolveProviderModelSelection('aglit', null) ?? null,
-        provider: 'aglit',
-        reasoningEffort: null,
-        visionModel: resolveProviderVisionModelSelection('aglit', null) ?? null,
-        visionProvider: 'aglit',
-      };
+      return fallbackSystemDefaults();
     }
-    try {
-      const settings = await systemSettingsService.getSettings();
-      const providerSettings = settings.providerSettings;
-      const provider = normalizeProvider(providerSettings?.chatProvider ?? undefined) ?? 'aglit';
-      const visionProvider =
-        normalizeProvider(providerSettings?.visionProvider ?? undefined) ??
-        normalizeProvider(providerSettings?.chatProvider ?? undefined) ??
-        'aglit';
-      return {
-        model:
-          typeof providerSettings?.chatModel === 'string' && providerSettings.chatModel.length > 0
-            ? providerSettings.chatModel
-            : (resolveProviderModelSelection(provider, null) ?? null),
-        provider,
-        reasoningEffort: normalizeProviderReasoningEffort(providerSettings?.reasoningEffort),
-        visionModel:
-          typeof providerSettings?.visionModel === 'string' &&
-          providerSettings.visionModel.length > 0
-            ? providerSettings.visionModel
-            : (resolveProviderVisionModelSelection(visionProvider, null) ?? null),
-        visionProvider,
-      };
-    } catch (error) {
-      console.warn(
-        'âš ï¸ [ProviderInvocationRouter] Failed to load system defaults:',
-        error instanceof Error ? error.message : error
-      );
-      return {
-        model: resolveProviderModelSelection('aglit', null) ?? null,
-        provider: 'aglit',
-        reasoningEffort: null,
-        visionModel: resolveProviderVisionModelSelection('aglit', null) ?? null,
-        visionProvider: 'aglit',
-      };
+    if (!pendingSystemDefaults) {
+      pendingSystemDefaults = resolveOptionalProviderContextForTest(
+        'system_defaults',
+        systemSettingsService.getSettings().then(settings => {
+          const providerSettings = settings.providerSettings;
+          const provider =
+            normalizeProvider(providerSettings?.chatProvider ?? undefined) ?? 'aglit';
+          const visionProvider =
+            normalizeProvider(providerSettings?.visionProvider ?? undefined) ?? provider;
+          return {
+            model:
+              typeof providerSettings?.chatModel === 'string' &&
+              providerSettings.chatModel.length > 0
+                ? providerSettings.chatModel
+                : (resolveProviderModelSelection(provider, null) ?? null),
+            provider,
+            reasoningEffort: normalizeProviderReasoningEffort(providerSettings?.reasoningEffort),
+            visionModel:
+              typeof providerSettings?.visionModel === 'string' &&
+              providerSettings.visionModel.length > 0
+                ? providerSettings.visionModel
+                : (resolveProviderVisionModelSelection(visionProvider, null) ?? null),
+            visionProvider,
+          } satisfies SystemDefaults;
+        }),
+        fallbackSystemDefaults(),
+        500
+      )
+        .then(value => {
+          cachedSystemDefaults = { value, expiresAt: Date.now() + 1_000 };
+          return value;
+        })
+        .finally(() => {
+          pendingSystemDefaults = null;
+        });
     }
+    return pendingSystemDefaults;
   };
 
   // Legacy wrappers for compatibility - they all use the cached getSystemDefaults()
@@ -2029,7 +2184,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     try {
       const agentConfig = await agentManagementService.getAgent(agentId).catch(() => null);
 
-      const sessionPath = resolveSessionPath(storageManager, { sessionId });
+      const sessionPath = resolveSessionPath(storageManager, { agentId, sessionId });
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
       let sessionConfigProvider: Provider | undefined;
       let sessionPersistedProvider: Provider | undefined;
@@ -2492,7 +2647,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
           `4) The FINAL tool call for each handled user message MUST usually be p1_system respond_to_user (ALL providers: Codex, Claude, Gemini, Qwen). The exception is when you are intentionally entering an awaiting-user-input state via p1_system wait_for_message or request_clarification. Use p1_system request_clarification only when unresolved todos remain and you need to actively ask a new question.\n\n` +
           `[USER MESSAGE] ${userQuery}`;
-        const sessionPath = resolveSessionPath(storageManager, { sessionId: targetSessionId });
+        const sessionPath = resolveSessionPath(storageManager, {
+          agentId,
+          sessionId: targetSessionId,
+        });
         const configPath = path.join(sessionPath, 'session-config.json');
         let awaitingOnDisk = false;
         try {
@@ -2667,7 +2825,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
 
         try {
-          const sessionPath = resolveSessionPath(storageManager, { sessionId: targetSessionId });
+          const sessionPath = resolveSessionPath(storageManager, {
+            agentId,
+            sessionId: targetSessionId,
+          });
           await updateSessionPrewarmState(sessionPath, {
             hiddenUntilUserMessage: false,
             awaitingUserMessage: false,
@@ -2926,6 +3087,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             // Message delivered to active waiter - log and reconnect to stream.
             if (!suppressUserMessageLog) {
               const prewarmSessionPath = resolveSessionPath(storageManager, {
+                agentId,
                 sessionId,
                 ensureDirectory: true,
               });
@@ -3020,7 +3182,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const resumeResult = resumeProviderSession(sessionId, trimmedQuery);
           if (resumeResult.resumed) {
             try {
-              const sessionPath = resolveSessionPath(storageManager, { sessionId });
+              const sessionPath = resolveSessionPath(storageManager, { agentId, sessionId });
               await updateSessionPrewarmState(sessionPath, {
                 hiddenUntilUserMessage: false,
                 awaitingUserMessage: false,
@@ -3364,6 +3526,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       let observedProviderSessionFinalized = false;
       let observedProviderClarificationRequested = false;
+      let observedProviderNaturalYield = false;
+      let terminateActiveProviderInvocation: ((signal?: NodeJS.Signals) => void) | null = null;
 
       const safeWrite = (event: Record<string, unknown>) => {
         captureProviderErrorHintFromEvent(event);
@@ -3419,6 +3583,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (isRequestClarificationTool && eventType === 'tool_complete' && !isToolErrorPayload) {
           observedProviderClarificationRequested = true;
         }
+        handleSuccessfulProviderReleaseToolEvent(event, {
+          sessionId: actualSessionId,
+          agentId,
+          emit: safeWrite,
+          terminate: signal => terminateActiveProviderInvocation?.(signal),
+          markObserved: () => {
+            observedProviderNaturalYield = true;
+          },
+        });
         if (eventType === 'message_added') {
           const messagePayload = event.message;
           if (
@@ -3814,7 +3987,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Read session-config.json to check for explicit provider override (set by ChatTool)
       // This must happen before provider determination so session-level overrides take precedence
-      const sessionPath = resolveSessionPath(storageManager, { sessionId: actualSessionId });
+      const sessionPath = resolveSessionPath(storageManager, {
+        agentId,
+        sessionId: actualSessionId,
+      });
       appendSessionProviderDebugLog(sessionPath, 'provider_request_token', {
         agentId,
         sessionId: actualSessionId,
@@ -3850,6 +4026,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             workspaceId?: string;
             taskId?: string;
             parentTaskId?: string;
+            securitySnapshot?: {
+              terminalProfile?: {
+                allowedReadDirectories?: string[];
+              };
+            };
           };
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
@@ -3898,7 +4079,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       const effectiveAgentProviderSettings =
         agentConfig?.providerSettings ?? persistedProviderSettings ?? undefined;
+      const taskBackedInvocation =
+        !shouldHydrateOptionalProviderContextForTest(sessionConfigTaskId);
       endAgentFetch();
+      if (taskBackedInvocation) {
+        appendSessionProviderDebugLog(sessionPath, 'provider_task_fast_path', {
+          agentId,
+          sessionId: actualSessionId,
+          taskId: sessionConfigTaskId,
+          sessionConfigProvider,
+          sessionPersistedProvider,
+          sessionConfigModel,
+        });
+      }
 
       // Provider/Model precedence:
       // 1) Lock existing/recovery sessions to their established session provider
@@ -3913,9 +4106,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const agentReasoningEffort = normalizeProviderReasoningEffort(
         effectiveAgentProviderSettings?.reasoningEffort
       );
-      const systemDefaultModel = await getSystemDefaultModel();
-      const systemDefaultProvider = await getSystemDefaultProvider();
-      const systemDefaultReasoningEffort = await getSystemDefaultReasoningEffort();
+      const systemDefaultModel = taskBackedInvocation ? null : await getSystemDefaultModel();
+      const systemDefaultProvider = taskBackedInvocation ? null : await getSystemDefaultProvider();
+      const systemDefaultReasoningEffort = taskBackedInvocation
+        ? null
+        : await getSystemDefaultReasoningEffort();
       const normalizedRequestBodyReasoningEffort =
         normalizeProviderReasoningEffort(requestBodyReasoningEffort) ??
         normalizeProviderReasoningEffort(requestBodyReasoningEffortSnake);
@@ -3924,7 +4119,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const normalizedRequestBodyProvider = requestBodyProvider
         ? normalizeProvider(requestBodyProvider as string)
         : undefined;
-      const sessionHasHistory = hiddenInvocation ? false : hasSessionTimelineEntries(sessionPath);
+      // Task dispatch already carries an explicit provider snapshot. Do not scan or lock to an
+      // older timeline provider: a retried task can legitimately migrate providers, and reading
+      // history is unnecessary work on the hot dispatch path.
+      const sessionHasHistory =
+        hiddenInvocation || taskBackedInvocation ? false : hasSessionTimelineEntries(sessionPath);
       const sessionProviderFromHistory = sessionHasHistory
         ? readSessionProviderLockFromConversation(sessionPath)
         : undefined;
@@ -4217,8 +4416,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         | Provider
         | undefined;
       const agentVisionModel = effectiveAgentProviderSettings?.visionModel;
-      const systemDefaultVisionModel = await getSystemDefaultVisionModel();
-      const systemDefaultVisionProvider = await getSystemDefaultVisionProvider();
+      const systemDefaultVisionModel = taskBackedInvocation
+        ? null
+        : await getSystemDefaultVisionModel();
+      const systemDefaultVisionProvider = taskBackedInvocation
+        ? null
+        : await getSystemDefaultVisionProvider();
 
       let effectiveVisionProvider: Provider | null = null;
       let visionProviderSource: 'agent' | 'system' | 'chat' = 'chat';
@@ -4297,45 +4500,59 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       } else {
         // PERF: Run all independent context-building operations in parallel
         // This reduces latency from ~2-3 seconds to <500ms
+        const parallelContextStartedAt = performance.now();
         const endParallelContext = timeStart(
           'buildToolCatalog + memories + todos + openApps + userInfo + delegationAgents (parallel)'
         );
         const [_toolCatalogSection, _memoryText, todoItems, _openApps, _userInfo, _allAgents] =
           await Promise.all([
             // Tool catalog
-            chatContextBuilder.buildToolCatalogSection(agentConfig),
+            taskBackedInvocation
+              ? Promise.resolve(null)
+              : resolveOptionalProviderContextForTest(
+                  'tool_catalog',
+                  chatContextBuilder.buildToolCatalogSection(agentConfig),
+                  null
+                ),
             // Agent memories
-            agentConfig?.memoryEnabled !== false
-              ? readAgentMemories(agentId).catch(error => {
-                  console.warn(
-                    `âš ï¸ [ProviderRequestHandler] Failed to load memories for ${agentId}:`,
-                    error
-                  );
-                  return null;
-                })
+            !taskBackedInvocation && agentConfig?.memoryEnabled !== false
+              ? resolveOptionalProviderContextForTest(
+                  'agent_memories',
+                  readAgentMemories(agentId),
+                  null
+                )
               : Promise.resolve(null),
             // Session todos
-            sessionTodoService.list(agentId, actualSessionId).catch(error => {
-              verboseLog('âš ï¸ [ProviderRequestHandler] Failed to fetch current todos:', error);
-              return [];
-            }),
+            resolveOptionalProviderContextForTest(
+              'session_todos',
+              sessionTodoService.list(agentId, actualSessionId),
+              []
+            ),
             // Open applications (pass agentConfig to avoid duplicate fetch)
-            getFilteredOpenApps(agentId, agentConfig),
-            // User info
-            getUserInfo({
-              allowFrontmostCapture: true,
-              sessionId: actualSessionId,
-              captureOnce: true,
-            }),
+            taskBackedInvocation
+              ? Promise.resolve([])
+              : resolveOptionalProviderContextForTest(
+                  'open_apps',
+                  getFilteredOpenApps(agentId, agentConfig),
+                  []
+                ),
+            // User identity is prompt context, not visual evidence. Never capture the frontmost
+            // app while initializing a chat: it can steal focus, create unrelated File View
+            // entries, and serialize otherwise independent task dispatches behind ScreenCaptureKit.
+            taskBackedInvocation
+              ? Promise.resolve(null)
+              : resolveOptionalProviderContextForTest(
+                  'user_info',
+                  getUserInfo({ allowFrontmostCapture: false }),
+                  null
+                ),
             // Non-hidden agents for dynamic delegation hints in root-agent prompt
-            agentConfig?.id === ROOT_AGENT_ID
-              ? agentManagementService.getAllAgents(false).catch(error => {
-                  verboseLog(
-                    '⚠️ [ProviderRequestHandler] Failed to fetch delegation agents:',
-                    error
-                  );
-                  return [];
-                })
+            !taskBackedInvocation && agentConfig?.id === ROOT_AGENT_ID
+              ? resolveOptionalProviderContextForTest(
+                  'delegation_agents',
+                  agentManagementService.getAllAgents(false),
+                  []
+                )
               : Promise.resolve([]),
           ]);
         toolCatalogSection = _toolCatalogSection;
@@ -4373,6 +4590,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }
         }
         endParallelContext();
+        appendSessionProviderDebugLog(sessionPath, 'provider_context_ready', {
+          agentId,
+          sessionId: actualSessionId,
+          elapsedMs: Math.round(performance.now() - parallelContextStartedAt),
+          todoCount: currentTodos.length,
+          openAppCount: openApps.length,
+          delegationAgentCount: delegationAgents.length,
+          hasMemoryText: Boolean(memoryText),
+          hasUserInfo: Boolean(userInfo),
+        });
       }
 
       // Get voice personality from agent settings for voice mode
@@ -4436,15 +4663,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let recommendedCustomTools: any[] = [];
       let recommendedSkills: RecommendedSkill[] = [];
       const customToolsEnabled = areCustomToolsEnabled();
-      if (prewarm !== true) {
+      if (prewarm !== true && !taskBackedInvocation) {
         const searchToolsStart = performance.now();
         recommendedCustomTools =
           customToolsEnabled &&
           typeof toolsProviderService?.getRecommendedCustomTools === 'function'
-            ? await toolsProviderService.getRecommendedCustomTools(query, 5)
+            ? await resolveOptionalProviderContextForTest(
+                'recommended_custom_tools',
+                toolsProviderService.getRecommendedCustomTools(query, 5),
+                []
+              )
             : [];
         if (agentConfig?.id) {
-          const linkedGlobalSkills = await listGlobalSkillsForAgent(agentConfig.id).catch(() => []);
+          const linkedGlobalSkills = await resolveOptionalProviderContextForTest(
+            'linked_global_skills',
+            listGlobalSkillsForAgent(agentConfig.id),
+            []
+          );
           recommendedSkills = getRecommendedSkillsForSources(
             linkedGlobalSkills.map(skill => ({
               name: skill.name,
@@ -4470,7 +4705,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
           if (recommendedSkills.length === 0) {
             // Backward compatibility for legacy per-agent freeform skills text.
-            const skillsData = await readAgentSkillsWithMetadata(agentConfig.id).catch(() => null);
+            const skillsData = await resolveOptionalProviderContextForTest(
+              'legacy_agent_skills',
+              readAgentSkillsWithMetadata(agentConfig.id),
+              null
+            );
             recommendedSkills = getRecommendedSkillsForQuery(skillsData?.text, query, 5);
           }
         }
@@ -4490,14 +4729,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Similar sessions macro removed; skip search to avoid blocking the stream.
       const similarSessions: SimilarSession[] = [];
       const workspaceStreams =
-        prewarm === true
+        prewarm === true || taskBackedInvocation
           ? null
-          : await buildWorkspaceStreamsPromptInfo(
-              storageManager,
-              liveStreamStateService,
-              agentConfig?.id ?? agentId,
-              actualSessionId,
-              sessionAglitReferenceId
+          : await resolveOptionalProviderContextForTest(
+              'workspace_streams',
+              buildWorkspaceStreamsPromptInfo(
+                storageManager,
+                liveStreamStateService,
+                agentConfig?.id ?? agentId,
+                actualSessionId,
+                sessionAglitReferenceId
+              ),
+              null
             );
 
       const endBuildSystemPrompt = timeStart('buildSystemPromptWithAssets');
@@ -4983,6 +5226,18 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
         userQuery,
       });
       const invocationPrompt = effectiveCodexResumeSessionId ? nativeResumePrompt : effectivePrompt;
+      appendSessionProviderDebugLog(sessionPath, 'provider_dispatch_prepared', {
+        agentId,
+        sessionId: actualSessionId,
+        provider: effectiveProviderForAgent,
+        model: effectiveModelForAgent,
+        elapsedMs: Math.round(performance.now() - requestReceivedAt),
+        promptChars: invocationPrompt.length,
+        hasConversationPrefill: Boolean(conversationPrefill),
+        recommendedCustomToolCount: recommendedCustomTools.length,
+        recommendedSkillCount: recommendedSkills.length,
+        hasWorkspaceStreams: Boolean(workspaceStreams),
+      });
       if (effectiveCodexResumeSessionId) {
         try {
           fs.writeFileSync(
@@ -5263,11 +5518,17 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             hasAglitModelProxyToken,
             hasAdditionalModelProxyEnv: hasAdditionalModelProxyToken,
           });
+          const nativeSearchWorkspacePath =
+            resolveNativeSearchWorkspacePathForTest(
+              sessionConfigWorkingDirectory ?? resolveWorkspaceRoot() ?? undefined
+            ) ?? undefined;
           const invocationWorkingDirectory = sessionConfigWorkingDirectory
             ? sessionConfigWorkingDirectory
-            : sessionAutoApproveTools === true
-              ? (resolveWorkspaceRoot() ?? sessionPath)
-              : sessionPath;
+            : invocationProvider === 'codex'
+              ? nativeSearchWorkspacePath
+              : sessionAutoApproveTools === true
+                ? (resolveWorkspaceRoot() ?? sessionPath)
+                : sessionPath;
           sessionOrchestratorService
             .startInvocation({
               provider: invocationProvider,
@@ -5278,6 +5539,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               model: invocationModel ?? null,
               agentConfig,
               workingDirectory: invocationWorkingDirectory,
+              nativeSearchWorkspacePath,
               toolCatalogSection,
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
@@ -5408,6 +5670,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   );
                 }
               };
+              terminateActiveProviderInvocation = terminateChild;
 
               const maybeRecoverTransientProviderFailure = (options: {
                 providerEventType?: string | null;
@@ -5469,6 +5732,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 agentId,
                 sessionId: actualSessionId,
                 sessionPath,
+                workingDirectory: invocationWorkingDirectory,
                 toolUseDir,
                 safeWrite: payload => safeWrite(payload),
                 logAssistantMessage: (content, options) => {
@@ -6016,7 +6280,8 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   observedProviderSessionFinalized ||
                   wasSessionFinalized(actualSessionId) ||
                   observedProviderClarificationRequested ||
-                  wasSessionClarificationRequested(actualSessionId);
+                  wasSessionClarificationRequested(actualSessionId) ||
+                  observedProviderNaturalYield;
 
                 if (
                   trimmedAssistantResponse &&
@@ -6277,7 +6542,8 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     observedProviderSessionFinalized || wasSessionFinalized(actualSessionId),
                   clarificationRequested:
                     observedProviderClarificationRequested ||
-                    wasSessionClarificationRequested(actualSessionId),
+                    wasSessionClarificationRequested(actualSessionId) ||
+                    observedProviderNaturalYield,
                 })
                   ? 'completed'
                   : 'failed';

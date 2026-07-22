@@ -687,6 +687,8 @@ export class SystemToolsProvider {
             return this.waitForMessageTool.execute(args, context);
           case 'respond_to_user':
             return this.finalizeTask(args, context);
+          case 'release_provider':
+            return this.handleReleaseProvider(args, context);
           case 'set_chat_title':
             return this.handleSetChatTitle(args, context);
           case 'approve':
@@ -5710,6 +5712,42 @@ export class SystemToolsProvider {
       _meta: {
         toolName: 'p1_system',
         result: output,
+      },
+    };
+  }
+
+  private async handleReleaseProvider(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const sessionId = context?.sessionId?.toString();
+    if (!sessionId) {
+      return this.createErrorResult('release_provider requires an active sessionId.');
+    }
+    const reason = typeof args.reason === 'string' ? args.reason.trim() : '';
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            action: 'release_provider',
+            success: true,
+            sessionId,
+            resumable: true,
+            message: 'Provider turn released; session and todos remain resumable.',
+            ...(reason ? { reason } : {}),
+          }),
+        },
+      ],
+      isError: false,
+      _meta: {
+        result: {
+          action: 'release_provider',
+          success: true,
+          sessionId,
+          resumable: true,
+          message: 'Provider turn released; session and todos remain resumable.',
+        },
       },
     };
   }

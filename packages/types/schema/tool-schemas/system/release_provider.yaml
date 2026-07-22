@@ -1,0 +1,40 @@
+$defs:
+  P1SystemReleaseProviderInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: release_provider
+        description: End the current provider turn without completing or cancelling the session.
+      reason:
+        type: string
+        description: Optional concise reason for yielding the provider turn.
+  P1SystemReleaseProviderOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: release_provider
+        description: Action performed.
+      success:
+        type: boolean
+        description: Whether the resumable provider handoff was recorded.
+      sessionId:
+        type: string
+        description: Resumable session ID.
+      resumable:
+        type: boolean
+        const: true
+        description: Confirms that session and todo state were preserved for the next message.
+      message:
+        type: string
+        description: Human-readable release result.
+    required:
+      - action
+      - success
+      - sessionId
+      - resumable
+    additionalProperties: false

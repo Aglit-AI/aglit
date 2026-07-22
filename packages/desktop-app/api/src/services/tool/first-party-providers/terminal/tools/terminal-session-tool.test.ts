@@ -109,6 +109,63 @@ describe('TerminalSessionTool type argument normalization', () => {
     );
   });
 
+  it('submits an open command exactly once after the terminal is created', async () => {
+    const tool = new TerminalSessionTool();
+    const openExecuteMock = jest.fn().mockResolvedValue({
+      content: [{ type: 'text', text: 'opened' }],
+      isError: false,
+      _meta: {
+        windowId: 'terminal-approved',
+        result: { windowId: 'terminal-approved', sessionId: 'session-open-command' },
+      },
+    });
+    const typeExecuteMock = jest.spyOn((tool as any).typeTool, 'execute').mockResolvedValue({
+      content: [{ type: 'text', text: 'submitted' }],
+      isError: false,
+      _meta: { result: { submitCommand: true } },
+    });
+    const resolveMock = jest.spyOn(container, 'resolve').mockImplementation(token => {
+      if (token === OpenTerminalTool) {
+        return { execute: openExecuteMock } as unknown as OpenTerminalTool;
+      }
+      return jest.requireActual('tsyringe').container.resolve(token as any);
+    });
+
+    let result;
+    try {
+      result = await tool.execute(
+        {} as any,
+        {
+          action: 'open',
+          command: "printf 'approved-once'",
+        },
+        { sessionId: 'session-open-command' } as any
+      );
+    } finally {
+      resolveMock.mockRestore();
+    }
+
+    expect(openExecuteMock).toHaveBeenCalledTimes(1);
+    expect(openExecuteMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.not.objectContaining({ command: expect.anything() }),
+      { sessionId: 'session-open-command' }
+    );
+    expect(typeExecuteMock).toHaveBeenCalledTimes(1);
+    expect(typeExecuteMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        windowId: 'terminal-approved',
+        text: "printf 'approved-once'",
+        submit_command: true,
+      }),
+      { sessionId: 'session-open-command' }
+    );
+    expect(result?._meta).toEqual(
+      expect.objectContaining({ action: 'open', commandSubmitted: true })
+    );
+  });
+
   it('rejects conflicting submit flags', async () => {
     const tool = new TerminalSessionTool();
     expect(() =>

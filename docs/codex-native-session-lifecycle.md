@@ -41,7 +41,11 @@ Codex uses its native `apply_patch` tool when the session has writable `p1_file`
 rather than round-tripping through an MCP file call. Completed Codex `file_change` events are mirrored
 asynchronously through the existing Aglit file-view path so desktop, web, and mobile receive the
 same session file-activity preview. The mirror is presentation/audit work after the native edit; it
-is not fed back into the model as another tool decision.
+is not fed back into the model as another tool decision. Mirrored tool executions retain the
+canonical agent-scoped session path so the persisted preview is read by the same production chat
+timeline as the provider invocation. Completed file-view previews remain attached to the collapsed
+final assistant card, while ordinary completed tool pills keep their existing hidden-on-final
+behavior.
 
 ```mermaid
 sequenceDiagram
@@ -55,9 +59,59 @@ sequenceDiagram
     Preview-->>Adapter: persisted file frame / preview
 ```
 
-Native command execution remains disabled. Codex's general command tool is not a read-only search
-primitive: enabling it for `rg` or file discovery would also permit shell-side mutations outside
-the consolidated Aglit tool approval and preview contract. A native-search benchmark therefore
-needs either a provider-level read-only command policy with complete command event interception or
-a distinct provider-native search capability; it must not enable unrestricted shell execution as
-an undocumented substitute.
+## Guarded native repository search
+
+Sessions with authorized `p1_file` search access expose Codex's native command tool through a
+deny-by-default `PreToolUse` boundary. The boundary accepts only one direct `rg` invocation, rejects
+shell composition and non-allowlisted flags (including `--pre`), requires concrete search roots to
+resolve inside the authorized workspace, and rewrites approved calls to the trusted absolute
+`rg` binary. Codex stays in its read-only or workspace-write sandbox with network disabled; native
+search never enables the approvals-and-sandbox bypass. Set
+`AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS=0` as an emergency kill switch.
+
+Background task sessions with `autoApproveTools` keep that sandbox and set the generated Aglit MCP
+server's `default_tools_approval_mode` to `approve`. Codex otherwise rejects MCP tools carrying
+write/destructive annotations under global `approval_policy = "never"` as a cancelled call before
+the request reaches Aglit's server. Aglit's session-scoped approval middleware remains the source of
+truth; this server setting only prevents a second provider-owned approval boundary from cancelling
+calls that Aglit has already authorized.
+
+The authorized search workspace is propagated separately from the provider process cwd. Explicit
+session project paths are preferred. When `p1_file` search is authorized without an explicit
+project, the user's home directory is the conservative native-search root; packaged
+application-generation directories are never accepted as workspaces. The adapter realpaths the selected directory before
+generating the hook and removes any stale hook when the root is missing or invalid, so native
+command execution fails closed.
+
+Completed `command_execution` search events are parsed into the canonical generated `p1_file`
+`search_content` or `search_paths` input and mirrored asynchronously. The mirror supplies backend
+presentation metadata and persists the normal Aglit search preview; it does not put another search
+decision into the model loop. File-search previews remain attached to the collapsed final assistant
+card just like completed file-view previews.
+
+`p1_code` Codex launches use the same contract. Their required explicit `projectPath` becomes the
+guard root, the generated session-scoped Codex home contains the same hook, and completed one-shot
+JSONL command events are decoded and replayed through the same preview mirror into the caller's
+canonical agent/session scope. `p1_code` awaits that mirror before reporting completion and resolves
+relative native-search roots against the actual coding command working directory, rather than the
+packaged app process directory. The coding subprocess does not gain arbitrary shell access from
+this feature.
+
+```mermaid
+sequenceDiagram
+    participant Codex
+    participant Guard as PreToolUse search guard
+    participant RG as trusted rg binary
+    participant Adapter as Codex adapter
+    participant Preview as p1_file search preview
+    Codex->>Guard: Bash(command)
+    alt direct allowlisted rg inside workspace
+        Guard-->>Codex: allow + rewritten trusted command
+        Codex->>RG: sandboxed repository search
+        RG-->>Codex: search output
+        Codex-->>Adapter: completed command_execution
+        Adapter->>Preview: asynchronous canonical search mirror
+    else any other command or unsafe option
+        Guard-->>Codex: deny before side effects
+    end
+```

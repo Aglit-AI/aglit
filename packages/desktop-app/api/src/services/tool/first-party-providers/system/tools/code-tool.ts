@@ -11,6 +11,7 @@ import { TerminalService } from '../../../../core/terminal/terminal-automation-s
 import { formatShellInvocation } from '../../../../core/terminal/terminal-shell-command';
 import { appendSessionTimelineEntry } from '../../../../chat/session-timeline-log';
 import type {
+  AdapterInvocationContext,
   EnvironmentContext,
   HostConfigParams,
   ProviderAdapter,
@@ -18,6 +19,7 @@ import type {
 import { ClaudeAdapter } from '../../../../provider/adapters/claude-adapter';
 import { CodexAdapter } from '../../../../provider/adapters/codex-adapter';
 import { GeminiAdapter } from '../../../../provider/adapters/gemini-adapter';
+import { mirrorCodexNativeSearchJsonl } from '../../../../provider/adapters/provider-native-search-mirror';
 import { resolveAglitPublicModelProxyAccessToken } from '../../../../provider/model-proxy-token';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -72,6 +74,28 @@ const ISOLATED_CODE_AGENT_TTL_MS = 12 * 60 * 60 * 1000;
 const CODE_RUN_PROGRESS_INITIAL_DELAY_MS = 30_000;
 const CODE_RUN_PROGRESS_INTERVAL_MS = 30_000;
 const DEFAULT_PUBLIC_MODEL_PROXY_BASE_URL = 'https://app.aglit.ai/api/models/v1';
+
+export const resolveCodeCallerSessionPath = (params: {
+  userDataPath: string;
+  agentId: string;
+  sessionId: string;
+}): string => {
+  const agentSessionPath = path.join(
+    params.userDataPath,
+    'agents',
+    params.agentId,
+    'sessions',
+    params.sessionId
+  );
+  const topLevelSessionPath = path.join(params.userDataPath, 'sessions', params.sessionId);
+
+  // Agent-scoped storage is the canonical conversation path for managed agents. Direct tool
+  // execution can also create a top-level compatibility directory with the same session ID; that
+  // duplicate must not capture provider replay/tool-preview entries or the real chat will never
+  // render them. Root/legacy sessions still fall back to top-level storage when no scoped session
+  // exists.
+  return fs.existsSync(agentSessionPath) ? agentSessionPath : topLevelSessionPath;
+};
 
 export class CodeTool extends BaseTool {
   get id(): string {
@@ -154,6 +178,11 @@ export class CodeTool extends BaseTool {
       };
       const providerEnv = adapter.buildEnvironment(envContext);
       if (provider === 'codex') {
+        providerEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = '1';
+        providerEnv.AGLIT_CODEX_NATIVE_SEARCH_WORKSPACE_PATH = projectPath;
+        if (executionContext.autoApproveToolsEnabled) {
+          providerEnv.AGLIT_AUTO_APPROVE_TOOLS = '1';
+        }
         const proxyResolution = await this.applyCodexModelProxyEnv(providerEnv);
         if (!proxyResolution.configured) {
           return this.decorateResultWithPresentation(
@@ -188,12 +217,17 @@ export class CodeTool extends BaseTool {
         executionContext.mcpAgentId,
         executionContext.mcpSessionId,
         projectPath,
-        projectPath
+        projectPath,
+        { env: providerEnv }
       );
       adapter.writeConfigToHost(hostConfigParams);
 
       const prompt = this.buildTaskPrompt(task, oneshot);
-      const sanitized = adapter.sanitizeArgs(providerArgs, oneshot ? prompt : undefined);
+      const effectiveProviderArgs =
+        provider === 'codex' && !providerArgs.includes('--aglit-enable-native-search-tools')
+          ? [...providerArgs, '--aglit-enable-native-search-tools']
+          : providerArgs;
+      const sanitized = adapter.sanitizeArgs(effectiveProviderArgs, oneshot ? prompt : undefined);
       const commandSpec = await adapter.getCommandSpec(this.getNodeExecutablePath(), sanitized);
       const commandLine = this.buildCommandLine(
         commandSpec.commandExecutable,
@@ -231,6 +265,36 @@ export class CodeTool extends BaseTool {
           terminal.windowId,
           context
         );
+        if (provider === 'codex' && typeof adapter.handleStdoutChunk === 'function') {
+          const callerSessionId = executionContext.callerSessionId || executionContext.mcpSessionId;
+          const callerSessionPath = resolveCodeCallerSessionPath({
+            userDataPath: PathManager.getUserDataPath(),
+            agentId: executionContext.callerAgentId,
+            sessionId: callerSessionId,
+          });
+          const replayContext: AdapterInvocationContext = {
+            agentId: executionContext.callerAgentId,
+            sessionId: callerSessionId,
+            sessionPath: callerSessionPath,
+            workingDirectory: projectPath,
+            toolUseDir: path.join(callerSessionPath, 'tool-use'),
+            safeWrite: () => undefined,
+            logAssistantMessage: () => undefined,
+            appendAssistantOutput: () => undefined,
+            getAssistantOutput: () => '',
+            requestAbortDueToToolError: () => undefined,
+            verboseLog: () => undefined,
+            runtimeState: {},
+          };
+          adapter.handleStdoutChunk(
+            { raw: completion.fullOutput, stripped: completion.fullOutput },
+            replayContext
+          );
+          await mirrorCodexNativeSearchJsonl({
+            context: replayContext,
+            output: completion.fullOutput,
+          });
+        }
         const evidence = this.extractOneshotEvidence(completion.fullOutput);
         const payload = {
           action: 'launch',

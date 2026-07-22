@@ -15,7 +15,7 @@ async function getFreePort() {
   return address.port;
 }
 
-test('signed Codex proxy strips priority service tier before forwarding responses requests', async () => {
+test('signed Codex proxy preserves fast service tier when forwarding responses requests', async () => {
   const received = [];
   const upstream = http.createServer((req, res) => {
     const chunks = [];
@@ -69,13 +69,13 @@ test('signed Codex proxy strips priority service tier before forwarding response
     const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'gpt-5.6-sol', input: 'ping', service_tier: 'priority' }),
+      body: JSON.stringify({ model: 'gpt-5.6-sol', input: 'ping', service_tier: 'fast' }),
     });
     await response.text();
 
     assert.equal(received.length, 1);
     assert.equal(received[0].url, '/backend-api/codex/responses');
-    assert.equal(JSON.parse(received[0].body).service_tier, undefined);
+    assert.equal(JSON.parse(received[0].body).service_tier, 'fast');
   } finally {
     proxy.kill('SIGTERM');
     await close(upstream);

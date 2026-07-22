@@ -122,6 +122,7 @@ const buildMirrorKey = (toolUseId: string | null, toolName: string, input: Recor
 const executeFileView = async (params: {
   agentId: string;
   sessionId: string;
+  sessionPath?: string;
   filePath: string;
   lineStart?: number;
   lineEnd?: number;
@@ -151,6 +152,7 @@ const executeFileView = async (params: {
     _meta: {
       sessionId: params.sessionId,
       conversationSessionId: params.sessionId,
+      ...(params.sessionPath ? { sessionPath: params.sessionPath } : {}),
       source: 'provider_read_mirror',
     },
   };
@@ -202,6 +204,7 @@ export const mirrorProviderReadTool = async (params: {
       await executeFileView({
         agentId,
         sessionId,
+        sessionPath: params.context.sessionPath,
         filePath: target.filePath,
         lineStart: target.lineStart,
         lineEnd: target.lineEnd,

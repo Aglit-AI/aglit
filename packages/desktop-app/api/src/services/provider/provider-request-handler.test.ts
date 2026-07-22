@@ -5,6 +5,9 @@ import 'reflect-metadata';
 import { ReadableStream } from 'node:stream/web';
 import * as crypto from 'node:crypto';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 (globalThis as any).ReadableStream = (globalThis as any).ReadableStream || ReadableStream;
 (globalThis as any).MessagePort = (globalThis as any).MessagePort || MessagePort;
@@ -19,12 +22,148 @@ import {
   containsRecoveryScaffold,
   createLocalDevModelProxyAccessToken,
   getTransientProviderRetryDirective,
+  handleSuccessfulProviderReleaseToolEvent,
   isAglitNonRetriableProviderError,
   resolveAglitPublicModelProxyAccessToken,
+  resolveNativeSearchWorkspacePathForTest,
+  resolveOptionalProviderContextForTest,
+  resolveWorkspaceRootForTest,
   resolveVisiblePendingFollowUp,
   shouldClearDurablePauseForInvocation,
+  shouldHydrateOptionalProviderContextForTest,
   shouldUseAglitModelProviderForAttempt,
 } from './provider-request-handler';
+import { PathManager } from '../../utils/path-manager';
+
+describe('provider release tool boundary', () => {
+  it('emits a resumable release and SIGTERMs the active invocation without finalizing work', () => {
+    const emit = jest.fn();
+    const terminate = jest.fn();
+    const markObserved = jest.fn();
+    const scheduleTermination = jest.fn((callback: () => void, delayMs: number) => {
+      expect(delayMs).toBe(25);
+      callback();
+    });
+
+    const handled = handleSuccessfulProviderReleaseToolEvent(
+      {
+        type: 'tool_complete',
+        toolName: 'p1_system',
+        arguments: { action: 'release_provider', reason: 'managed rollout handoff' },
+        isError: false,
+      },
+      {
+        sessionId: 'release-session',
+        agentId: 'root-agent',
+        emit,
+        terminate,
+        markObserved,
+        scheduleTermination,
+      }
+    );
+
+    expect(handled).toBe(true);
+    expect(markObserved).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'session_provider_released',
+        sessionId: 'release-session',
+        agentId: 'root-agent',
+        resumable: true,
+      })
+    );
+    expect(emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'session_finalized' }));
+    expect(terminate).toHaveBeenCalledWith('SIGTERM');
+  });
+});
+
+describe('resolveOptionalProviderContextForTest', () => {
+  it('fails open with bounded latency when nonessential prompt context stalls', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const stalled = new Promise<string[]>(() => undefined);
+
+    const startedAt = Date.now();
+    await expect(
+      resolveOptionalProviderContextForTest('open_apps', stalled, [], 10)
+    ).resolves.toEqual([]);
+
+    expect(Date.now() - startedAt).toBeLessThan(250);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("'open_apps' exceeded 10ms"));
+    warn.mockRestore();
+  });
+
+  it('returns completed context without waiting for the timeout', async () => {
+    await expect(
+      resolveOptionalProviderContextForTest('session_todos', Promise.resolve(['todo']), [], 100)
+    ).resolves.toEqual(['todo']);
+  });
+});
+
+describe('shouldHydrateOptionalProviderContextForTest', () => {
+  it('skips nonessential prompt enrichment for task-backed invocations', () => {
+    expect(shouldHydrateOptionalProviderContextForTest('task-123')).toBe(false);
+    expect(shouldHydrateOptionalProviderContextForTest(undefined)).toBe(true);
+  });
+});
+
+describe('resolveWorkspaceRootForTest', () => {
+  it('rejects a packaged app executable directory as a native search workspace', () => {
+    const originalCwd = process.cwd();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-workspace-root-'));
+    const appExecutableDirectory = path.join(tempRoot, 'Aglit AI.app', 'Contents', 'MacOS');
+    fs.mkdirSync(appExecutableDirectory, { recursive: true });
+    jest.spyOn(PathManager, 'findWorkspaceRoot').mockReturnValue(appExecutableDirectory);
+    const previousWorkspaceRoot = process.env.AGLIT_WORKSPACE_ROOT;
+    delete process.env.AGLIT_WORKSPACE_ROOT;
+    process.chdir(appExecutableDirectory);
+
+    try {
+      expect(resolveWorkspaceRootForTest(tempRoot)).toBeNull();
+    } finally {
+      process.chdir(originalCwd);
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+      jest.restoreAllMocks();
+      if (previousWorkspaceRoot === undefined) delete process.env.AGLIT_WORKSPACE_ROOT;
+      else process.env.AGLIT_WORKSPACE_ROOT = previousWorkspaceRoot;
+    }
+  });
+
+  it('discovers the checked-out Aglit monorepo outside a packaged app cwd', () => {
+    const originalCwd = process.cwd();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-project-discovery-'));
+    const appExecutableDirectory = path.join(tempRoot, 'Aglit AI.app', 'Contents', 'MacOS');
+    const projectDirectory = path.join(tempRoot, 'Projects', 'aglit-ai');
+    fs.mkdirSync(appExecutableDirectory, { recursive: true });
+    fs.mkdirSync(path.join(projectDirectory, 'packages'), { recursive: true });
+    fs.writeFileSync(
+      path.join(projectDirectory, 'package.json'),
+      JSON.stringify({ name: 'aglit-ai-monorepo', workspaces: ['packages/*'] })
+    );
+    jest.spyOn(PathManager, 'findWorkspaceRoot').mockReturnValue(appExecutableDirectory);
+    const previousWorkspaceRoot = process.env.AGLIT_WORKSPACE_ROOT;
+    delete process.env.AGLIT_WORKSPACE_ROOT;
+    process.chdir(appExecutableDirectory);
+
+    try {
+      expect(resolveWorkspaceRootForTest(tempRoot)).toBe(fs.realpathSync(projectDirectory));
+    } finally {
+      process.chdir(originalCwd);
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+      jest.restoreAllMocks();
+      if (previousWorkspaceRoot === undefined) delete process.env.AGLIT_WORKSPACE_ROOT;
+      else process.env.AGLIT_WORKSPACE_ROOT = previousWorkspaceRoot;
+    }
+  });
+});
+
+describe('resolveNativeSearchWorkspacePathForTest', () => {
+  it('requires an explicit project and never falls back to the user home', () => {
+    expect(resolveNativeSearchWorkspacePathForTest('/Users/admin/Projects/aglit-ai')).toBe(
+      '/Users/admin/Projects/aglit-ai'
+    );
+    expect(resolveNativeSearchWorkspacePathForTest(undefined)).toBeNull();
+  });
+});
 
 describe('containsRecoveryScaffold', () => {
   it('detects internal recovery prompts', () => {

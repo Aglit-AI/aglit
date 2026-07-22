@@ -27,7 +27,7 @@ jest.mock('../../../../provider/adapters/gemini-adapter', () => ({
   GeminiAdapter: class MockGeminiAdapter {},
 }));
 
-import { CodeTool } from './code-tool';
+import { CodeTool, resolveCodeCallerSessionPath } from './code-tool';
 
 const createMockAdapter = (): jest.Mocked<ProviderAdapter> => {
   const sanitizeArgs = jest.fn(
@@ -59,8 +59,13 @@ const createMockAdapter = (): jest.Mocked<ProviderAdapter> => {
       AGLIT_PROXY_DUMMY_TOKEN: 'test-model-proxy-token',
     })),
     prepareSession: jest.fn(
-      (_agentId: string, _sessionId: string, _sessionPath: string, _workingDirectory: string) =>
-        undefined
+      (
+        _agentId: string,
+        _sessionId: string,
+        _sessionPath: string,
+        _workingDirectory: string,
+        _context?: unknown
+      ) => undefined
     ),
     generateServerName: jest.fn((_agentId: string) => 'aglit-test'),
     attachImage: jest.fn(
@@ -68,6 +73,7 @@ const createMockAdapter = (): jest.Mocked<ProviderAdapter> => {
         sanitizedArgs
     ),
     buildStdinContent: jest.fn(() => null),
+    handleStdoutChunk: jest.fn(() => undefined),
   } as unknown as jest.Mocked<ProviderAdapter>;
 };
 
@@ -93,6 +99,41 @@ describe('CodeTool', () => {
     jest.restoreAllMocks();
     jest.useRealTimers();
     fs.rmSync(projectPath, { recursive: true, force: true });
+  });
+
+  it('prefers the canonical agent-scoped session when a compatibility duplicate exists', () => {
+    const userDataPath = path.join(projectPath, 'user-data');
+    const agentSessionPath = path.join(
+      userDataPath,
+      'agents',
+      'aglit-agle-agent',
+      'sessions',
+      'session-1'
+    );
+    fs.mkdirSync(agentSessionPath, { recursive: true });
+    fs.mkdirSync(path.join(userDataPath, 'sessions', 'session-1'), { recursive: true });
+
+    expect(
+      resolveCodeCallerSessionPath({
+        userDataPath,
+        agentId: 'aglit-agle-agent',
+        sessionId: 'session-1',
+      })
+    ).toBe(agentSessionPath);
+  });
+
+  it('falls back to top-level storage for legacy sessions without an agent-scoped path', () => {
+    const userDataPath = path.join(projectPath, 'user-data');
+    const topLevelSessionPath = path.join(userDataPath, 'sessions', 'session-1');
+    fs.mkdirSync(topLevelSessionPath, { recursive: true });
+
+    expect(
+      resolveCodeCallerSessionPath({
+        userDataPath,
+        agentId: 'root-agent',
+        sessionId: 'session-1',
+      })
+    ).toBe(topLevelSessionPath);
   });
 
   it('defaults to an isolated no-tools MCP context while keeping the terminal in the caller session', async () => {
@@ -137,7 +178,25 @@ describe('CodeTool', () => {
       'code-agent-codex-test',
       expect.stringMatching(/^code-codex-/),
       path.resolve(projectPath),
-      path.resolve(projectPath)
+      path.resolve(projectPath),
+      expect.objectContaining({
+        env: expect.objectContaining({
+          AGLIT_AUTO_APPROVE_TOOLS: '1',
+          AGLIT_CODEX_NATIVE_SEARCH_ENABLED: '1',
+          AGLIT_CODEX_NATIVE_SEARCH_WORKSPACE_PATH: path.resolve(projectPath),
+        }),
+      })
+    );
+    expect(adapter.sanitizeArgs).toHaveBeenCalledWith(
+      expect.arrayContaining(['--aglit-enable-native-search-tools']),
+      expect.any(String)
+    );
+    expect(adapter.handleStdoutChunk).toHaveBeenCalledWith(
+      expect.objectContaining({ raw: expect.stringContaining('Implemented change') }),
+      expect.objectContaining({
+        agentId: 'root-agent',
+        sessionId: 'caller-session',
+      })
     );
     expect(getOrCreateSession).toHaveBeenCalledWith(
       'caller-session',

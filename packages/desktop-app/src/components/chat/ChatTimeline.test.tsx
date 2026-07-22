@@ -68,8 +68,16 @@ jest.mock('./AssistantReasoningDialog', () => ({
 }));
 
 jest.mock('./FormattedToolRequestAndResponse', () => ({
-  FormattedToolRequestAndResponse: () => null,
-  hasFormattedView: () => false,
+  FormattedToolRequestAndResponse: ({ execution }: { execution: any }) => (
+    <div data-testid="formatted-tool-preview">
+      {execution?.arguments?.file_path ??
+        execution?.arguments?.pattern ??
+        execution?.arguments?.file_pattern ??
+        execution?.toolName ??
+        'preview'}
+    </div>
+  ),
+  hasFormattedView: (execution: any) => execution?.toolName === 'p1_file',
 }));
 
 jest.mock('./ToolDetailDialog', () => ({
@@ -661,6 +669,124 @@ describe('ChatTimeline', () => {
 
     expect(host.textContent).toContain('Text-only reply verified.');
     expect(host.textContent).not.toContain('p1_browser');
+
+    await cleanup();
+  });
+
+  it('keeps a standalone completed file preview visible after the final response', async () => {
+    const session = {
+      id: 'session-native-file-preview',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-07-22T00:41:20.000Z'),
+      lastActivity: new Date('2026-07-22T00:42:05.284Z'),
+      title: 'Native file preview',
+      messages: [
+        {
+          role: 'user',
+          content: 'Update the file with native apply_patch.',
+          timestamp: new Date('2026-07-22T00:41:29.064Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'I will update only that file.',
+          timestamp: new Date('2026-07-22T00:41:40.487Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Updated only the requested line.',
+          timestamp: new Date('2026-07-22T00:42:05.284Z'),
+          metadata: { messageType: 'message', fromRespondToUserTool: true },
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'native-file-preview-mirror',
+          toolName: 'p1_file',
+          toolId: 'p1_file',
+          arguments: {
+            action: 'view',
+            file_path: '/tmp/native-codex-preview.txt',
+            x_aglit_ai_tool_reason: 'UI: Mirror codex-native-edit read_file file read',
+          },
+          result: {
+            content: [{ type: 'text', text: 'Native Codex preview rendered by Aglit' }],
+          },
+          timestamp: new Date('2026-07-22T00:41:44.585Z'),
+          metadata: {
+            resolvedToolId: 'p1_file',
+            isExecuting: false,
+            status: 'completed',
+          },
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('Updated only the requested line.');
+    expect(host.querySelector('[data-testid="formatted-tool-preview"]')?.textContent).toBe(
+      '/tmp/native-codex-preview.txt'
+    );
+
+    await cleanup();
+  });
+
+  it('keeps a mirrored native search preview visible after the final response', async () => {
+    const session = {
+      id: 'session-native-search-preview',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-07-22T01:00:00.000Z'),
+      lastActivity: new Date('2026-07-22T01:00:10.000Z'),
+      title: 'Native search preview',
+      messages: [
+        {
+          role: 'user',
+          content: 'Find the native search flag.',
+          timestamp: new Date('2026-07-22T01:00:01.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Found the native search flag.',
+          timestamp: new Date('2026-07-22T01:00:10.000Z'),
+          metadata: { messageType: 'message', fromRespondToUserTool: true },
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'native-search-preview-mirror',
+          toolName: 'p1_file',
+          toolId: 'p1_file',
+          arguments: {
+            action: 'search_content',
+            pattern: 'AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS',
+            path: 'packages/desktop-app/api',
+            x_aglit_ai_tool_reason: 'UI: Mirror codex-native-search search_content',
+          },
+          result: {
+            content: [{ type: 'text', text: 'codex-adapter.ts: native search flag' }],
+          },
+          timestamp: new Date('2026-07-22T01:00:05.000Z'),
+          metadata: { resolvedToolId: 'p1_file', isExecuting: false, status: 'completed' },
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('Found the native search flag.');
+    expect(host.querySelector('[data-testid="formatted-tool-preview"]')?.textContent).toBe(
+      'AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS'
+    );
 
     await cleanup();
   });

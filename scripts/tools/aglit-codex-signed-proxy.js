@@ -289,31 +289,6 @@ function forceResponsesStoreFalse(body, requestPath, method) {
   return Buffer.from(JSON.stringify({ ...parsed, store: false }));
 }
 
-function stripFastPriorityServiceTier(body, requestPath, method) {
-  if (method !== 'POST' || !(requestPath === '/v1/responses' || requestPath.startsWith('/v1/responses?'))) {
-    return body;
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(body.toString('utf8'));
-  } catch {
-    return body;
-  }
-
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return body;
-  }
-
-  if (parsed.service_tier !== 'priority' && parsed.service_tier !== 'fast') {
-    return body;
-  }
-
-  const next = { ...parsed };
-  delete next.service_tier;
-  return Buffer.from(JSON.stringify(next));
-}
-
 function rewriteResponsesRequestPathForUpstream(requestPath, method) {
   if (method !== 'POST') {
     return requestPath;
@@ -356,11 +331,7 @@ async function handleRequest(req, res, config) {
   const requestPath = req.url || '/';
   const method = req.method || 'GET';
   const originalBody = await readBody(req);
-  const body = stripFastPriorityServiceTier(
-    forceResponsesStoreFalse(originalBody, requestPath, method),
-    requestPath,
-    method
-  );
+  const body = forceResponsesStoreFalse(originalBody, requestPath, method);
   const upstreamRequestPath = rewriteResponsesRequestPathForUpstream(requestPath, method);
   const upstreamUrl = new URL(upstreamRequestPath, config.targetBaseUrl);
   const headers = buildSignedHeaders({ req, config, body, requestPath: upstreamRequestPath });

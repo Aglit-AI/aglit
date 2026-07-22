@@ -11,13 +11,20 @@ import {
 
 // Performance timing helper for provider invocation debugging
 const TIMING_ENABLED = process.env.AGLIT_PROVIDER_TIMING === '1';
+const SLOW_PROVIDER_STAGE_MS = 250;
 const MODEL_PROXY_TOKEN_PREFIX = 'aglit_model_proxy_v1.';
-function timeStart(_label: string): () => void {
-  if (!TIMING_ENABLED) return () => {};
+function timeStart(label: string): () => void {
   const start = performance.now();
   return () => {
-    const _elapsed = performance.now() - start;
-    // Timing logs disabled - enable via AGLIT_PROVIDER_TIMING=1
+    const elapsed = performance.now() - start;
+    if (TIMING_ENABLED || elapsed >= SLOW_PROVIDER_STAGE_MS) {
+      const message = `[ProviderTiming] ${label} ${elapsed.toFixed(1)}ms`;
+      if (elapsed >= SLOW_PROVIDER_STAGE_MS) {
+        console.warn(message);
+      } else {
+        console.log(message);
+      }
+    }
   };
 }
 
@@ -175,6 +182,13 @@ export interface ProviderInvocationRequest {
   providerArgs?: string[];
   additionalEnv?: Record<string, string>;
   workingDirectory?: string;
+  /**
+   * Canonical project root that provider-native search may inspect. This is
+   * deliberately separate from workingDirectory because deny-by-default chat
+   * sessions may execute from session storage while still having explicit
+   * p1_file search access to a checked-out project.
+   */
+  nativeSearchWorkspacePath?: string;
   toolCatalogSection?: string | null;
   imageAttachment?: {
     path: string;
@@ -436,6 +450,7 @@ interface ChatOrchestratorHMRState {
   sessionAutoApproveOverrides: Map<string, boolean>;
   userCancelledSessions: Set<string>;
   finalizedSessions: Set<string>;
+  naturallyYieldedSessions: Set<string>;
   degradedFinalizationSessions: Set<string>;
   clarificationSessions: Set<string>;
   sessionRestartAttempts: Map<string, number>;
@@ -467,6 +482,7 @@ if (!globalAny[HMR_STATE_KEY]) {
     sessionAutoApproveOverrides: new Map<string, boolean>(),
     userCancelledSessions: new Set<string>(),
     finalizedSessions: new Set<string>(),
+    naturallyYieldedSessions: new Set<string>(),
     degradedFinalizationSessions: new Set<string>(),
     clarificationSessions: new Set<string>(),
     sessionRestartAttempts: new Map<string, number>(),
@@ -498,8 +514,11 @@ const userCancelledSessions = hmrState.userCancelledSessions;
 // Track sessions that were properly finalized (called p1_system respond_to_user)
 // If a session exits without finalizing, we should restart it
 const finalizedSessions = hmrState.finalizedSessions;
+hmrState.naturallyYieldedSessions ??= new Set<string>();
+const naturallyYieldedSessions = hmrState.naturallyYieldedSessions;
 const degradedFinalizationSessions = hmrState.degradedFinalizationSessions;
 const clarificationSessions = hmrState.clarificationSessions;
+let lastProviderRegistryActivityAt = Date.now();
 
 // Older HMR state objects do not contain the persisted-registry cache fields.
 hmrState.persistedInvocationRecordsCache ??= new Map<string, PersistedInvocationEntry>();
@@ -1644,6 +1663,44 @@ const terminatePersistedInvocationPid = (
   }
 };
 
+export const cleanupMissingSessionProviderInvocation = (
+  record: PersistedInvocationEntry
+): boolean => {
+  const sessionPath = resolvePersistedInvocationSessionPath(record);
+  if (!sessionPath || fs.existsSync(sessionPath)) {
+    return false;
+  }
+  const liveEntry = activeProviderInvocations.get(record.streamId);
+  const sessionId = record.sessionId?.trim() || liveEntry?.sessionId?.trim() || '';
+  const hasProtectedWaitState = [record, liveEntry].some(
+    entry =>
+      entry?.prewarm === true ||
+      entry?.hiddenUntilUserMessage === true ||
+      entry?.awaitingUserMessage === true ||
+      entry?.pausedByUser === true ||
+      entry?.hasPendingApproval === true
+  );
+  if (hasProtectedWaitState || (sessionId && (activeToolCounts.get(sessionId) ?? 0) > 0)) {
+    return false;
+  }
+
+  const pid = liveEntry?.pid ?? record.pid;
+  if (isProcessAlive(pid)) {
+    terminatePersistedInvocationPid(pid);
+    console.warn(
+      `[ProviderInvocationRegistry] Signaled provider with missing session path stream=${record.streamId} ` +
+        `session=${sessionId || 'unknown'} pid=${pid ?? 'none'}; preserving drain ownership until exit`
+    );
+    return false;
+  }
+  unregisterProviderInvocation(record.streamId);
+  console.warn(
+    `[ProviderInvocationRegistry] Removed exited provider with missing session path stream=${record.streamId} ` +
+      `session=${sessionId || 'unknown'} pid=${pid ?? 'none'}`
+  );
+  return true;
+};
+
 export const coldStopPersistedProviderInvocation = (
   streamId: string,
   options: { markSessionCancelled?: boolean } = {}
@@ -2202,7 +2259,8 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       record.prewarm === true ||
       record.hiddenUntilUserMessage === true ||
       record.awaitingUserMessage === true ||
-      record.pausedByUser === true
+      record.pausedByUser === true ||
+      record.hasPendingApproval === true
     ) {
       if (recordSessionId) {
         inactiveRecoverySkippedSessionIds.add(recordSessionId);
@@ -2215,8 +2273,11 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     }
 
     const sessionPath = resolvePersistedInvocationSessionPath(record);
-    if (!sessionPath || !fs.existsSync(sessionPath)) {
-      removePersistedInvocationRecord(record.streamId);
+    if (!sessionPath) {
+      continue;
+    }
+    if (!fs.existsSync(sessionPath)) {
+      cleanupMissingSessionProviderInvocation(record);
       continue;
     }
 
@@ -2541,6 +2602,10 @@ export function registerProviderInvocation(
     entryWithStatus.autoApproveTools = overrideAutoApprove;
   }
   activeProviderInvocations.set(streamId, entryWithStatus);
+  lastProviderRegistryActivityAt = Math.max(
+    lastProviderRegistryActivityAt,
+    entryWithStatus.lastActivity ?? Date.now()
+  );
 
   if (options.persist !== false) {
     persistActiveInvocationRecord(streamId, entryWithStatus);
@@ -2558,6 +2623,7 @@ export function unregisterProviderInvocation(
   }
 
   activeProviderInvocations.delete(streamId);
+  lastProviderRegistryActivityAt = Date.now();
   lastToolEventSignature.delete(streamId);
   lastPersistedActivityByStreamId.delete(streamId);
   if (options.persist !== false) {
@@ -3282,21 +3348,10 @@ export function getDrainBlockingProviderInvocations(): ActiveSessionSnapshot[] {
     if (entry.status && entry.status !== 'active') {
       continue;
     }
-    if (
-      entry.finalized ||
-      entry.pausedByUser ||
-      entry.hasPendingApproval ||
-      entry.syntheticPendingApproval ||
-      entry.hiddenUntilUserMessage ||
-      entry.awaitingUserMessage ||
-      entry.prewarm
-    ) {
+    if (entry.finalized || entry.prewarm) {
       continue;
     }
-    if (
-      sessionId &&
-      (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId))
-    ) {
+    if (sessionId && wasSessionFinalized(sessionId)) {
       continue;
     }
     result.push({
@@ -3318,6 +3373,14 @@ export function getDrainBlockingProviderInvocations(): ActiveSessionSnapshot[] {
   }
 
   return result;
+}
+
+export function getLastProviderRegistryActivityAt(): number {
+  let latest = lastProviderRegistryActivityAt;
+  for (const entry of activeProviderInvocations.values()) {
+    latest = Math.max(latest, entry.lastActivity ?? entry.startTime ?? 0);
+  }
+  return latest;
 }
 
 export function getActiveToolCount(sessionId: string): number {
@@ -3974,6 +4037,9 @@ export function emitEventToSession(
     markSessionAsFinalized(sessionId);
     markSessionFinalized(sessionId);
   }
+  if (event.type === 'session_provider_released') {
+    naturallyYieldedSessions.add(sessionId);
+  }
 
   const eventType = typeof event.type === 'string' ? event.type : '';
   const toolEventData =
@@ -4101,6 +4167,29 @@ export function killProcessBySessionId(
     killedAny = killedAny || killed;
   }
 
+  if (killedAny && markUserCancelled) {
+    // Chat-session task records are durable Tasks-page state. A manual provider stop used to
+    // terminate the process while leaving its child task active forever, even after the session
+    // directory was cleaned up. Resolve lazily to avoid making the existing task/chat module
+    // cycle part of startup initialization.
+    void import('../task/task-service')
+      .then(({ TaskService }) =>
+        container
+          .resolve(TaskService)
+          .applyChatSessionTaskLifecycleEvent(
+            sessionId,
+            'session_stopped',
+            'Session stopped by user before completion.'
+          )
+      )
+      .catch(error => {
+        console.warn(
+          `[ChatOrchestratorService] Failed to close the chat-session task for stopped session ${sessionId}:`,
+          error
+        );
+      });
+  }
+
   return killedAny;
 }
 
@@ -4182,6 +4271,10 @@ export function wasSessionFinalized(sessionId: string): boolean {
   return finalizedSessions.has(sessionId);
 }
 
+export function wasSessionNaturallyYielded(sessionId: string): boolean {
+  return naturallyYieldedSessions.has(sessionId);
+}
+
 /**
  * Mark a session as finalized from fallback assistant output rather than an
  * explicit respond_to_user tool call.
@@ -4211,6 +4304,7 @@ export function wasSessionDegradedFinalized(sessionId: string): boolean {
  */
 export function clearFinalizedFlag(sessionId: string): void {
   finalizedSessions.delete(sessionId);
+  naturallyYieldedSessions.delete(sessionId);
   degradedFinalizationSessions.delete(sessionId);
   sessionRestartAttempts.delete(sessionId);
   finalizationGuardTriggered.delete(sessionId);
@@ -4322,6 +4416,8 @@ export interface InvokeSessionOptions {
   requestScopedModelProxyToken?: string | null;
   requestScopedUserToken?: string | null;
   codexResumeSessionId?: string | null;
+  /** Cancels an invocation that has not reached a usable provider stream in time. */
+  signal?: AbortSignal;
   /** Hidden mode: skip file I/O, capture response from stream. Returns response in result. */
   hidden?: boolean;
 }
@@ -4568,6 +4664,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     requestScopedModelProxyToken = null,
     requestScopedUserToken = null,
     codexResumeSessionId = null,
+    signal,
   } = options;
 
   if (isRecoverySession && isSessionPersistentlyPausedByUser(sessionId, agentId)) {
@@ -4613,6 +4710,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           ...(resolvedUserToken ? { 'x-aglit-user-token': resolvedUserToken } : {}),
         },
         dispatcher: INTERNAL_FETCH_DISPATCHER,
+        signal,
         body: JSON.stringify({
           agentId,
           query,
@@ -5567,6 +5665,37 @@ export class ChatOrchestratorService {
     const codexFileWriteEnabled =
       provider === 'codex' &&
       this.hasWritableP1FileAccess(effectiveAgentConfig, request.disableTools === true);
+    const requestedCodexNativeSearchWorkspacePath = request.nativeSearchWorkspacePath?.trim();
+    let codexNativeSearchWorkspacePath: string | undefined;
+    if (requestedCodexNativeSearchWorkspacePath) {
+      try {
+        const canonicalPath = fs.realpathSync(requestedCodexNativeSearchWorkspacePath);
+        if (
+          fs.statSync(canonicalPath).isDirectory() &&
+          !isAppBundleExecutableDirectory(canonicalPath)
+        ) {
+          codexNativeSearchWorkspacePath = canonicalPath;
+        }
+      } catch {
+        codexNativeSearchWorkspacePath = undefined;
+      }
+    }
+    const codexNativeSearchEnabled =
+      provider === 'codex' &&
+      process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0' &&
+      Boolean(codexNativeSearchWorkspacePath) &&
+      this.hasP1FileSearchAccess(effectiveAgentConfig, request.disableTools === true);
+    if (codexNativeSearchEnabled && typeof effectivePrompt === 'string') {
+      effectivePrompt = this.appendPromptSection(
+        effectivePrompt,
+        [
+          'Native Codex repository search is enabled for this turn.',
+          'For a direct ripgrep (`rg`) repository search, use Codex native command execution.',
+          'Do not route that search through p1_terminal or p1_file; Aglit mirrors the completed native command into the normal p1_file search preview.',
+          'The native command guard rejects every command other than a conservative direct rg invocation.',
+        ].join('\n')
+      );
+    }
     const codexComputerUseEnabled =
       provider === 'codex' &&
       process.env.AGLIT_ENABLE_CODEX_CUA === '1' &&
@@ -5575,11 +5704,20 @@ export class ChatOrchestratorService {
       codexSandboxMode: codexFileWriteEnabled ? 'workspace-write' : 'read-only',
       codexBypassApprovals: autoApproveToolsEnabled,
       codexComputerUseEnabled,
+      codexNativeSearchEnabled,
     });
     if (provider === 'codex') {
       providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-edit-tools');
+      providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-search-tools');
       if (codexFileWriteEnabled && process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS !== '0') {
         providerArgs.push('--aglit-enable-native-edit-tools');
+      }
+      if (codexNativeSearchEnabled) {
+        providerArgs.push('--aglit-enable-native-search-tools');
+        baseEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = '1';
+        if (codexNativeSearchWorkspacePath) {
+          baseEnv.AGLIT_CODEX_NATIVE_SEARCH_WORKSPACE_PATH = codexNativeSearchWorkspacePath;
+        }
       }
     }
 
@@ -5829,6 +5967,7 @@ export class ChatOrchestratorService {
     }
     if (provider === 'codex') {
       configEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';
+      configEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = codexNativeSearchEnabled ? '1' : '0';
     }
     // Pass agent config to MCP server to skip ~1 second SDK fetch
     // Use file-based approach to avoid Windows ENAMETOOLONG error with large env vars
@@ -6034,8 +6173,10 @@ export class ChatOrchestratorService {
       }
       const isFinalized = hasStructuredTerminalCompletion;
       const clarificationRequested = wasSessionClarificationRequested(sessionId);
+      const providerNaturallyYielded = wasSessionNaturallyYielded(sessionId);
       const finalizedWithoutTodos = isFinalized && !hasUnresolvedTodos;
-      const hasSafeHandoff = finalizedWithoutTodos || clarificationRequested;
+      const hasSafeHandoff =
+        finalizedWithoutTodos || clarificationRequested || providerNaturallyYielded;
       const stopContext = hasUnresolvedTodos
         ? { hasUnresolvedTodos: true, unresolvedMessage: unresolvedMessage ?? undefined }
         : {};
@@ -6340,7 +6481,7 @@ export class ChatOrchestratorService {
           },
           nativeCodexSessionId ? 2000 : 0
         );
-      } else if (code === 0 && !finalizedWithoutTodos && !wasSessionUserCancelled(sessionId)) {
+      } else if (code === 0 && !hasSafeHandoff && !wasSessionUserCancelled(sessionId)) {
         const reason = hasUnresolvedTodos
           ? 'Exited with unresolved todos (max restart attempts reached)'
           : 'Exited without respond_to_user or request_clarification (max restart attempts reached)';
@@ -6369,7 +6510,11 @@ export class ChatOrchestratorService {
         // Session properly finalized - emit session_stop to close the UI.
         // IMPORTANT: do NOT clear the finalized flag here; the provider may emit multiple exits
         // (e.g., expected SIGTERM after respond_to_user) and we must not restart finalization steering.
-        console.log(`✅ [ChatOrchestratorService] Session ${sessionId} properly finalized`);
+        console.log(
+          providerNaturallyYielded
+            ? `✅ [ChatOrchestratorService] Session ${sessionId} released its provider turn`
+            : `✅ [ChatOrchestratorService] Session ${sessionId} properly finalized`
+        );
         sessionErrorRetryAttempts.delete(sessionId);
         // Emit session_stop BEFORE unregistering so global broadcast works
         emitEventToSession(sessionId, {
@@ -6381,7 +6526,7 @@ export class ChatOrchestratorService {
         });
         doUnregister();
       } else if (code !== 0 || signal) {
-        if (finalizedWithoutTodos || clarificationRequested) {
+        if (hasSafeHandoff) {
           // Treat post-handoff termination (often SIGTERM) as expected and avoid restarting.
           console.log(
             `✅ [ChatOrchestratorService] Session ${sessionId} already handed off; ignoring exit (code=${code}, signal=${signal})`
@@ -6579,6 +6724,30 @@ export class ChatOrchestratorService {
     return normalizedAllowedActions.some(action => writableActions.has(action));
   }
 
+  private hasP1FileSearchAccess(
+    agentConfig: AgentConfig | null | undefined,
+    disableTools: boolean
+  ): boolean {
+    if (!this.hasToolAccess(agentConfig, 'p1_file', disableTools)) return false;
+    const context = (
+      agentConfig?.toolIdToAgentSpecificToolContext as Record<string, unknown> | undefined
+    )?.p1_file as Record<string, unknown> | undefined;
+    const rawAllowedActions = context?.allowedActions;
+    if (!Array.isArray(rawAllowedActions) || rawAllowedActions.length === 0) return true;
+    const allowedActions = new Set(
+      rawAllowedActions
+        .filter((action): action is string => typeof action === 'string')
+        .map(action => action.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    return (
+      allowedActions.has('*') ||
+      allowedActions.has('search') ||
+      allowedActions.has('search_paths') ||
+      allowedActions.has('search_content')
+    );
+  }
+
   private hasToolAccess(
     agentConfig: AgentConfig | null | undefined,
     toolId: string,
@@ -6615,10 +6784,11 @@ export class ChatOrchestratorService {
       codexSandboxMode?: 'read-only' | 'workspace-write';
       codexBypassApprovals?: boolean;
       codexComputerUseEnabled?: boolean;
+      codexNativeSearchEnabled?: boolean;
     }
   ): string[] {
     const args = [...baseArgs];
-    const enforceMcpOnly = true;
+    const enforceMcpOnly = options?.codexNativeSearchEnabled !== true;
 
     if (provider === 'codex') {
       const ensureConfigOverride = (key: string, value: string) => {
@@ -6660,6 +6830,18 @@ export class ChatOrchestratorService {
         ensureConfigOverride('web_search', '"disabled"');
         ensureConfigOverride('tools_view_image', 'true');
         ensureConfigOverride('shell_environment_policy.inherit', '"none"');
+      } else {
+        ensureConfigOverride('experimental_use_exec_command_tool', 'true');
+        ensureConfigOverride('tools.command.enabled', 'true');
+        ensureConfigOverride('tools.exec.enabled', 'true');
+        ensureConfigOverride('tools.bash.enabled', 'true');
+        ensureConfigOverride('exec_command.enabled', 'true');
+        ensureConfigOverride('shell.enabled', 'true');
+        ensureConfigOverride('features.shell_tool', 'true');
+        ensureConfigOverride('features.hooks', 'true');
+        ensureConfigOverride('approval_policy', '"never"');
+        ensureConfigOverride('allow_login_shell', 'false');
+        ensureConfigOverride('sandbox_workspace_write.network_access', 'false');
       }
 
       const codexSandboxMode = options?.codexSandboxMode ?? 'read-only';

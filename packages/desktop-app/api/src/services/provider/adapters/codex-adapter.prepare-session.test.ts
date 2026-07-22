@@ -3,14 +3,19 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { spawnSync } from 'child_process';
 
 jest.mock('./provider-read-tool-mirror', () => ({
   mirrorProviderReadTool: jest.fn(),
+}));
+jest.mock('./provider-native-search-mirror', () => ({
+  mirrorProviderNativeSearch: jest.fn(),
 }));
 
 import { PathManager } from '../../../utils/path-manager';
 import { CodexAdapter, redactCodexDiagnostic } from './codex-adapter';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
+import { mirrorProviderNativeSearch } from './provider-native-search-mirror';
 
 describe('CodexAdapter prepareSession', () => {
   let tempRoot = '';
@@ -21,6 +26,7 @@ describe('CodexAdapter prepareSession', () => {
     AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL,
     AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER,
     AGLIT_CODEX_SERVICE_TIER: process.env.AGLIT_CODEX_SERVICE_TIER,
+    AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS: process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS,
     NODE_PATH: process.env.NODE_PATH,
   };
 
@@ -32,6 +38,7 @@ describe('CodexAdapter prepareSession', () => {
     delete process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
     delete process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER;
     delete process.env.AGLIT_CODEX_SERVICE_TIER;
+    delete process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS;
     delete process.env.NODE_PATH;
   });
 
@@ -172,6 +179,60 @@ describe('CodexAdapter prepareSession', () => {
     }
   });
 
+  it('guards native search with the explicit canonical project root, not the session cwd', () => {
+    const workingDirectory = path.join(tempRoot, 'session-cwd');
+    const sessionPath = path.join(tempRoot, 'session');
+    const projectPath = path.join(tempRoot, 'project');
+    fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(sessionPath, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(projectPath, { recursive: true, mode: 0o700 });
+
+    const adapter = new CodexAdapter();
+    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
+      env: {
+        AGLIT_CODEX_NATIVE_SEARCH_WORKSPACE_PATH: projectPath,
+      },
+    });
+
+    const hookPath = path.join(
+      sessionPath,
+      '.codex-home',
+      '.codex',
+      'hooks',
+      'native-search-guard.cjs'
+    );
+    expect(fs.existsSync(hookPath)).toBe(true);
+    const hook = fs.readFileSync(hookPath, 'utf8');
+    expect(hook).toContain(
+      `const WORKSPACE_PATH = ${JSON.stringify(fs.realpathSync(projectPath))}`
+    );
+    expect(hook).not.toContain(`const WORKSPACE_PATH = ${JSON.stringify(workingDirectory)}`);
+  });
+
+  it('removes a stale native search hook when the explicit project root is unavailable', () => {
+    const workingDirectory = path.join(tempRoot, 'session-cwd');
+    const sessionPath = path.join(tempRoot, 'session');
+    const hookPath = path.join(
+      sessionPath,
+      '.codex-home',
+      '.codex',
+      'hooks',
+      'native-search-guard.cjs'
+    );
+    fs.mkdirSync(path.dirname(hookPath), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(hookPath, 'stale hook', 'utf8');
+
+    const adapter = new CodexAdapter();
+    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
+      env: {
+        AGLIT_CODEX_NATIVE_SEARCH_WORKSPACE_PATH: path.join(tempRoot, 'missing-project'),
+      },
+    });
+
+    expect(fs.existsSync(hookPath)).toBe(false);
+  });
+
   it('does not inherit stale config.toml into the session-scoped Codex home', () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
@@ -278,6 +339,7 @@ describe('CodexAdapter prepareSession', () => {
     fs.mkdirSync(appCodexDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(path.join(workingDirectory, 'src'), { recursive: true, mode: 0o700 });
+    expect(spawnSync('git', ['init', '-q'], { cwd: workingDirectory }).status).toBe(0);
     fs.writeFileSync(
       path.join(workingDirectory, 'src', 'viewer.ts.skills.md'),
       '# Control remote input\n\nClick and type through the real remote stream.\n',
@@ -298,6 +360,18 @@ describe('CodexAdapter prepareSession', () => {
     expect(
       fs.readFileSync(path.join(nativeSkillsDirectory, nativeCuj!, 'SKILL.md'), 'utf8')
     ).toContain('src/viewer.ts.skills.md');
+  });
+
+  it('never initializes Git in an arbitrary working directory', () => {
+    const workingDirectory = path.join(tempRoot, 'broad-working-directory');
+    const sessionPath = path.join(tempRoot, 'session');
+    fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
+
+    const adapter = new CodexAdapter();
+    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+
+    expect(fs.existsSync(path.join(sessionPath, '.git'))).toBe(true);
+    expect(fs.existsSync(path.join(workingDirectory, '.git'))).toBe(false);
   });
 
   it('replaces stale native Codex skill directories with the host source', () => {
@@ -369,6 +443,30 @@ describe('CodexAdapter prepareSession', () => {
         process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS = previous;
       }
     }
+  });
+
+  it('enables guarded native rg search without bypassing the Codex sandbox', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs(['--aglit-enable-native-search-tools'], 'hello');
+
+    expect(sanitized.cliArgs).toContain('features.shell_tool=true');
+    expect(sanitized.cliArgs).toContain('experimental_use_exec_command_tool=true');
+    expect(sanitized.cliArgs).toContain('exec_command.enabled=true');
+    expect(sanitized.cliArgs).toContain('features.hooks=true');
+    expect(sanitized.cliArgs).toContain('approval_policy="never"');
+    expect(sanitized.cliArgs).toContain('--dangerously-bypass-hook-trust');
+    expect(sanitized.cliArgs).not.toContain('--dangerously-bypass-approvals-and-sandbox');
+    expect(sanitized.cliArgs).not.toContain('--aglit-enable-native-search-tools');
+  });
+
+  it('supports an environment kill switch for native rg search', () => {
+    process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS = '0';
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs(['--aglit-enable-native-search-tools'], 'hello');
+
+    expect(sanitized.cliArgs).toContain('features.shell_tool=false');
+    expect(sanitized.cliArgs).toContain('exec_command.enabled=false');
+    expect(sanitized.cliArgs).not.toContain('--dangerously-bypass-hook-trust');
   });
 
   it('strips null bytes from prompt and provider args before spawn', () => {
@@ -723,6 +821,42 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('[shell]');
   });
 
+  it('fails closed without the native search hook and enables only guarded Bash with it', () => {
+    const adapter = new CodexAdapter();
+    const codexHome = path.join(tempRoot, '.codex-home', '.codex');
+    const env = {
+      AGLIT_CODEX_NATIVE_SEARCH_ENABLED: '1',
+      CODEX_HOME_DIR: codexHome,
+    };
+
+    expect(() =>
+      adapter.buildConfig({
+        agentId: 'agent-test',
+        sessionId: 'session-test',
+        commandPath: '/tmp/mcp-stdio-server.js',
+        projectPath: '/tmp/project',
+        env,
+      })
+    ).toThrow('deny-by-default guard hook');
+
+    const hookPath = path.join(codexHome, 'hooks', 'native-search-guard.cjs');
+    fs.mkdirSync(path.dirname(hookPath), { recursive: true });
+    fs.writeFileSync(hookPath, 'process.exit(0);\n');
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env,
+    });
+
+    expect(config).toContain('hooks = true');
+    expect(config).toContain('shell_tool = true');
+    expect(config).toContain('matcher = "^Bash$"');
+    expect(config).toContain('native-search-guard.cjs');
+    expect(config).toContain('trust_level = "untrusted"');
+  });
+
   it('enables Codex computer_use in generated config when p1_desktop is enabled', () => {
     const adapter = new CodexAdapter();
 
@@ -950,6 +1084,33 @@ describe('CodexAdapter prepareSession', () => {
     );
     expect(config).toContain('startup_timeout_sec = 60');
     expect(config).toContain('tool_timeout_sec = 2147483');
+    expect(config).not.toContain('default_tools_approval_mode = "approve"');
+  });
+
+  it('lets an auto-approve task use annotated MCP tools without disabling the native-search sandbox', () => {
+    const adapter = new CodexAdapter();
+    const codexHomeDir = path.join(tempRoot, 'auto-approve-codex-home');
+    fs.mkdirSync(path.join(codexHomeDir, 'hooks'), { recursive: true });
+    fs.writeFileSync(
+      path.join(codexHomeDir, 'hooks', 'native-search-guard.cjs'),
+      'process.exit(0);',
+      'utf8'
+    );
+    const config = adapter.buildConfig({
+      agentId: 'aglit-agle-agent',
+      sessionId: 'task-session',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {
+        AGLIT_AUTO_APPROVE_TOOLS: '1',
+        AGLIT_CODEX_NATIVE_SEARCH_ENABLED: '1',
+        CODEX_HOME_DIR: codexHomeDir,
+      },
+    });
+
+    expect(config).toContain('approval_policy = "never"');
+    expect(config).toContain('default_tools_approval_mode = "approve"');
+    expect(config).not.toContain('"--use-desktop-approvals"');
   });
 
   it('uses the short MCP server script path when building Codex config', () => {
@@ -1147,6 +1308,40 @@ describe('CodexAdapter prepareSession', () => {
       })
     );
     expect(mirrorProviderReadTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('mirrors completed native Codex rg searches into Aglit file previews', () => {
+    (mirrorProviderNativeSearch as jest.Mock).mockClear();
+    const adapter = new CodexAdapter();
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      sessionPath: tempRoot,
+      toolUseDir: path.join(tempRoot, 'tool-use'),
+      safeWrite: jest.fn(),
+      logAssistantMessage: jest.fn(),
+      appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: jest.fn(),
+      verboseLog: jest.fn(),
+      runtimeState: {},
+    } as any;
+    const item = {
+      id: 'native-search-1',
+      type: 'command_execution',
+      command: "rg -n 'native search' packages",
+      status: 'completed',
+      exit_code: 0,
+    };
+
+    adapter.handleInvocationEvent({ type: 'item.completed', item }, context);
+
+    expect(mirrorProviderNativeSearch).toHaveBeenCalledWith({
+      context,
+      provider: 'codex-native-search',
+      item,
+    });
+    expect(context.logAssistantMessage).not.toHaveBeenCalled();
   });
 
   it('emits session_finalized immediately for final_answer assistant messages', () => {

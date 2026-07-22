@@ -52,6 +52,7 @@ import { AgentManagementService } from './services/agent/agent-management-servic
 import { ChatHistoryService } from './services/chat/chat-history-service';
 import {
   getDrainBlockingProviderInvocations,
+  getLastProviderRegistryActivityAt,
   resumePausedSession,
 } from './services/chat/chat-orchestrator-service';
 import { PendingUserMessageService } from './services/chat/pending-user-message-service';
@@ -2873,6 +2874,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       activeToolExecutions,
       activeToolExecutionDetails,
       activeWorkCount: activeProviderInvocations.length + activeTaskRuns + activeToolExecutions,
+      lastProviderActivityAt: getLastProviderRegistryActivityAt(),
       activeTerminalSessions: 0,
       activeWebRtcSessions: 0,
       activeRemoteSessions: 0,

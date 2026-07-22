@@ -5,6 +5,9 @@ $defs:
       action:
         type: string
         const: open
+      command:
+        type: string
+        description: Optional command to submit exactly once after the terminal is ready.
     required:
       - action
     additionalProperties: true

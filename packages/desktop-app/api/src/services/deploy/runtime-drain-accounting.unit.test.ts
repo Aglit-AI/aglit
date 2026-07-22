@@ -9,10 +9,11 @@ const execution = (action: string, toolName = 'p1_system') => ({
 });
 
 describe('runtime drain accounting', () => {
-  it.each(['request_clarification', 'respond_to_user', 'wait_for_message'])(
-    'does not retain an obsolete generation for durable user wait action %s',
+  it.each(['request_clarification', 'respond_to_user', 'wait_for_message', 'release_provider'])(
+    'keeps system handoff action %s blocking until its execution unregisters',
     action => {
-      expect(filterDrainBlockingToolExecutions([execution(action)])).toEqual([]);
+      const activeExecution = execution(action);
+      expect(filterDrainBlockingToolExecutions([activeExecution])).toEqual([activeExecution]);
     }
   );
 

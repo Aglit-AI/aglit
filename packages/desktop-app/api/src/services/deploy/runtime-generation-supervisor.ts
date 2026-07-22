@@ -32,6 +32,7 @@ type RuntimeDrainStatus = {
   activeTaskRuns?: number;
   activeToolExecutions?: number;
   activeWorkCount?: number;
+  lastProviderActivityAt?: number;
   activeToolExecutionDetails?: Array<{
     toolExecutionId: string;
     sessionId: string;
@@ -243,30 +244,7 @@ const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
 const PUBLIC_CANARY_VERIFY_TIMEOUT_MS = 120_000;
 const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
 const GENERATION_SWAP_GRACE_MS = 15_000;
-const configuredOrphanToolOnlyDrainMaxMs = Number.parseInt(
-  process.env.AGLIT_ORPHAN_TOOL_ONLY_DRAIN_MAX_MS || '',
-  10
-);
-// A task or provider remains protected without a time cap. A detached direct-tool invocation,
-// however, must not retain an entire obsolete Electron generation forever after its caller is
-// gone. Twenty minutes is deliberately longer than ordinary browser/desktop calls and deploy
-// health checks while still bounding the overlap footprint.
-const ORPHAN_TOOL_ONLY_DRAIN_MAX_MS =
-  Number.isFinite(configuredOrphanToolOnlyDrainMaxMs) && configuredOrphanToolOnlyDrainMaxMs > 0
-    ? configuredOrphanToolOnlyDrainMaxMs
-    : 20 * 60_000;
-// Generations released before generation-scoped task accounting reported every live task on the
-// machine. Preserve that legacy count briefly for in-flight node transitions, then rely on live
-// provider/tool ownership so the duplicated count cannot retain old generations forever.
-const LEGACY_UNSCOPED_TASK_DRAIN_GRACE_MS = 2 * 60_000;
-const configuredUnreadableDrainMaxMs = Number.parseInt(
-  process.env.AGLIT_UNREADABLE_GENERATION_DRAIN_MAX_MS || '',
-  10
-);
-const UNREADABLE_GENERATION_DRAIN_MAX_MS =
-  Number.isFinite(configuredUnreadableDrainMaxMs) && configuredUnreadableDrainMaxMs > 0
-    ? configuredUnreadableDrainMaxMs
-    : 30 * 60_000;
+const PROVIDER_IDLE_HANDOFF_GRACE_MS = 15_000;
 const STALE_STARTING_GENERATION_REAP_MS = 2 * 60_000;
 const ORPHAN_GENERATION_PROFILE_MIN_AGE_MS = 30 * 60_000;
 const ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT = 64;
@@ -1388,6 +1366,14 @@ const resolveRuntimeRootForAppPath = (appPath: string): string => {
   return path.resolve(candidates[0] ?? appPath);
 };
 
+export const resolveBundledPackageResourcesRootForAppPath = (
+  appPath: string,
+  runtimeRoot: string
+): string =>
+  appPath.endsWith('.app')
+    ? path.join(appPath, 'Contents', 'Resources', 'workspaces')
+    : path.resolve(runtimeRoot, '..', 'workspaces');
+
 const assertLaunchableAppPath = (appPath: string): void => {
   if (appPath.endsWith('.app') && !fs.existsSync(appPath)) {
     throw new Error(`Generation app bundle does not exist: ${appPath}`);
@@ -2350,6 +2336,10 @@ export class RuntimeGenerationSupervisor {
     assertLaunchableAppPath(appPath);
     const executablePath = resolveAppExecutable(appPath);
     const runtimeRoot = resolveRuntimeRootForAppPath(appPath);
+    const bundledPackageResourcesRoot = resolveBundledPackageResourcesRootForAppPath(
+      appPath,
+      runtimeRoot
+    );
     const args = process.argv.filter(
       arg =>
         arg !== '--aglit-runtime-supervisor' && !arg.startsWith('--js-flags=--max-old-space-size=')
@@ -2408,6 +2398,9 @@ export class RuntimeGenerationSupervisor {
         AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
         AGLIT_MANAGED_APP_PATH: appPath,
         AGLIT_RUNTIME_ROOT: runtimeRoot,
+        // Never inherit the supervisor's immutable-generation workspace path. Each child must
+        // resolve code-backed workspace agents/tasks from the same app bundle it is executing.
+        AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT: bundledPackageResourcesRoot,
         AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
         AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
         AGLIT_SDK_TRANSPORT: 'http',
@@ -2772,10 +2765,7 @@ export class RuntimeGenerationSupervisor {
             : 0),
         0
       );
-      const confirmedFullOutage =
-        failedGeneration.lastHealth?.mainOk === false &&
-        failedGeneration.lastHealth?.remoteOk === false;
-      if (activeWorkCount > 0 || (unreadable && !confirmedFullOutage)) {
+      if (activeWorkCount > 0 || unreadable) {
         this.activeHealthFailures.delete(failedGeneration.id);
         console.warn(
           `[DeploySupervisor] Preserving live generation ${failedGeneration.id} after health uncertainty; ` +
@@ -2784,12 +2774,6 @@ export class RuntimeGenerationSupervisor {
               : `${activeWorkCount} provider/task/tool operation(s) are still active`)
         );
         return;
-      }
-      if (unreadable && confirmedFullOutage) {
-        console.error(
-          `[DeploySupervisor] Replacing unresponsive generation ${failedGeneration.id}; ` +
-            'both health endpoints failed after the recovery threshold and work state is unreadable'
-        );
       }
     }
 
@@ -5171,30 +5155,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             : (drainStatus.activeProviderInvocations ?? 0)
           : 0;
         const reportedTaskRuns = drainStatus?.activeTaskRuns ?? 0;
-        const activeTaskRuns = drainStatus
-          ? drainStatus.generationScoped === true ||
-            now() - retiredAt < LEGACY_UNSCOPED_TASK_DRAIN_GRACE_MS
-            ? reportedTaskRuns
-            : 0
-          : 0;
+        const activeTaskRuns = drainStatus ? reportedTaskRuns : 0;
         const activeToolExecutions = drainStatus?.activeToolExecutions ?? 0;
         const activeWorkCount = drainStatus
           ? activeProviderInvocations + activeTaskRuns + activeToolExecutions
           : null;
-        const toolOnlyWork =
-          activeToolExecutions > 0 &&
-          activeProviderInvocations === 0 &&
-          activeTaskRuns === 0 &&
-          activeWorkCount === activeToolExecutions;
-        const oldestToolStartedAt = drainStatus?.activeToolExecutionDetails
-          ?.map(detail => detail.startedAt)
-          .filter(startedAt => Number.isFinite(startedAt) && startedAt > 0)
-          .sort((a, b) => a - b)[0];
-        // Old generations cannot report per-tool timestamps. Falling back to drainingSince also
-        // ensures the migration itself can clean up a legacy ghost instead of preserving it.
-        const toolOnlyAgeMs = now() - (oldestToolStartedAt ?? retiredAt);
-        const staleToolOnlyWork = toolOnlyWork && toolOnlyAgeMs >= ORPHAN_TOOL_ONLY_DRAIN_MAX_MS;
-        if (activeWorkCount !== null && activeWorkCount > 0 && !staleToolOnlyWork) {
+        if (activeWorkCount !== null && activeWorkCount > 0) {
           this.unreadableDrainSince.delete(generation.id);
           shouldRetryDrain = true;
           console.log(
@@ -5203,37 +5169,49 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           );
           continue;
         }
-        if (staleToolOnlyWork) {
-          console.error(
-            `[DeploySupervisor] Retiring draining generation ${generation.id}; ` +
-              `${activeToolExecutions} detached tool execution(s) remained without provider or task ownership ` +
-              `for ${Math.round(toolOnlyAgeMs / 1000)}s. Details: ${JSON.stringify(
-                drainStatus?.activeToolExecutionDetails ?? []
-              )}`
+        // Older generation binaries do not report provider activity. Their retirement timestamp
+        // is the compatibility floor; newly started generations always report the precise value.
+        const lastProviderActivityAt =
+          Number.isFinite(drainStatus?.lastProviderActivityAt) &&
+          Number(drainStatus?.lastProviderActivityAt) > 0
+            ? Number(drainStatus?.lastProviderActivityAt)
+            : retiredAt;
+        const providerIdleForMs = now() - lastProviderActivityAt;
+        if (providerIdleForMs < PROVIDER_IDLE_HANDOFF_GRACE_MS) {
+          shouldRetryDrain = true;
+          console.log(
+            `[DeploySupervisor] Preserving draining generation ${generation.id} for ` +
+              `${Math.ceil((PROVIDER_IDLE_HANDOFF_GRACE_MS - providerIdleForMs) / 1000)}s of provider idle grace.`
           );
+          continue;
         }
         if (!drainStatus) {
           const unreadableSince = this.unreadableDrainSince.get(generation.id) ?? now();
           this.unreadableDrainSince.set(generation.id, unreadableSince);
           const unreadableForMs = now() - unreadableSince;
-          if (unreadableForMs < UNREADABLE_GENERATION_DRAIN_MAX_MS) {
-            shouldRetryDrain = true;
-            console.warn(
-              `[DeploySupervisor] Drain status is unreadable for ${generation.id}; ` +
-                `preserving it for ${(UNREADABLE_GENERATION_DRAIN_MAX_MS - unreadableForMs) / 1000}s more.`
-            );
-            continue;
-          }
-          console.error(
-            `[DeploySupervisor] Retiring unresponsive draining generation ${generation.id} after ` +
-              `${Math.round(unreadableForMs / 1000)}s without a readable work status.`
+          shouldRetryDrain = true;
+          console.warn(
+            `[DeploySupervisor] Drain status is unreadable for ${generation.id}; ` +
+              `preserving it after ${Math.round(unreadableForMs / 1000)}s because work ownership is unknown.`
           );
+          continue;
         } else {
           this.unreadableDrainSince.delete(generation.id);
         }
       }
-      await terminateCloudflaredDescendants(child?.pid || generation.pid);
-      await terminateProcessTree(child?.pid || generation.pid);
+      const generationRootPid = child?.pid || generation.pid;
+      const processTreePids = generationRootPid ? listProcessTreePids(generationRootPid) : [];
+      await terminateCloudflaredDescendants(generationRootPid);
+      await terminateProcessTree(generationRootPid);
+      const remainingProcessPids = processTreePids.filter(isPidAlive);
+      if (remainingProcessPids.length > 0) {
+        shouldRetryDrain = true;
+        console.error(
+          `[DeploySupervisor] Generation ${generation.id} still owns live process resources ` +
+            `after retirement was requested; preserving pins for pids ${remainingProcessPids.join(', ')}.`
+        );
+        continue;
+      }
       this.children.delete(generation.id);
       this.unreadableDrainSince.delete(generation.id);
       generation.status = 'stopped';
