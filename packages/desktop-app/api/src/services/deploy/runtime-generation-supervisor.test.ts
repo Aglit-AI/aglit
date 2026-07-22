@@ -2580,6 +2580,59 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }
   });
 
+  it('persists recovered public alias telemetry without refreshing stale local health', async () => {
+    const previousAliasUrl = process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+    process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
+      'https://device-api.aglit.ai/remote-access/api/health';
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200 }) as any;
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.options.startTunnel = true;
+      const localCheckedAt = Date.now() - 60_000;
+      supervisor.tunnelProcess = { pid: process.pid };
+      supervisor.state = {
+        activeGenerationId: 'active',
+        updatedAt: Date.now(),
+        sessionPins: {},
+        generations: {
+          active: {
+            id: 'active',
+            appPath: '/Applications/Aglit AI.app',
+            mainPort: 49217,
+            remotePort: 49218,
+            status: 'ready',
+            startedAt: Date.now() - 60_000,
+            lastHealth: {
+              ok: true,
+              mainOk: true,
+              remoteOk: true,
+              publicAliasOk: false,
+              publicAliasStatus: 530,
+              checkedAt: localCheckedAt,
+            },
+          },
+        },
+      };
+      await supervisor.monitorCloudflareTunnel();
+      expect(supervisor.state.generations.active.lastHealth).toMatchObject({
+        publicAliasOk: true,
+        publicAliasStatus: 200,
+        publicAliasUrl: 'https://device-api.aglit.ai/remote-access/api/health',
+        checkedAt: localCheckedAt,
+      });
+      expect(
+        supervisor.state.generations.active.lastHealth.publicAliasCheckedAt
+      ).toBeGreaterThan(localCheckedAt);
+    } finally {
+      global.fetch = originalFetch;
+      if (previousAliasUrl === undefined) {
+        delete process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+      } else {
+        process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL = previousAliasUrl;
+      }
+    }
+  });
   it('preserves a retired generation until active provider work drains', async () => {
     const supervisor = makeSupervisor();
     const child = { kill: jest.fn() };

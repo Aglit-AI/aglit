@@ -80,6 +80,7 @@ type RuntimeHealth = {
   publicAliasOk?: boolean;
   publicAliasUrl?: string;
   publicAliasStatus?: number | null;
+  publicAliasCheckedAt?: number;
   checkedAt: number;
   error?: string;
   desktopCaptureReady?: boolean;
@@ -3732,6 +3733,20 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const publicAliasStatus = publicAliasUrl
       ? await fetchStatus(publicAliasUrl, CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS)
       : null;
+    const activeGeneration = this.getActiveGeneration();
+    if (activeGeneration?.lastHealth && publicAliasUrl) {
+      activeGeneration.lastHealth = {
+        ...activeGeneration.lastHealth,
+        publicAliasOk: publicAliasStatus === 200,
+        publicAliasUrl,
+        publicAliasStatus,
+        publicAliasCheckedAt: now(),
+      };
+      // Do not advance lastHealth.checkedAt here: a healthy public alias must never make stale
+      // main/remote probes look fresh. Persist the alias-specific timestamp for actionable
+      // telemetry while local generation health keeps its independent freshness boundary.
+      this.persistState();
+    }
     const processAlive = this.tunnelProcess?.pid ? isPidAlive(this.tunnelProcess.pid) : false;
     if (!processAlive && publicAliasUrl && isPublicAliasTransportReachable(publicAliasStatus)) {
       this.cloudflarePublicAliasFailures = null;
