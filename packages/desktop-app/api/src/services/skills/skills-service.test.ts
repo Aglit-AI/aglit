@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { spawnSync } from 'child_process';
 
 import { materializeCodexValidationSkills } from './skills-service';
 
@@ -20,6 +21,7 @@ describe('materializeCodexValidationSkills', () => {
     const sourceDirectory = path.join(projectRoot, 'src');
     const codexSkillsDirectory = path.join(root, 'codex-home', 'skills');
     fs.mkdirSync(sourceDirectory, { recursive: true });
+    expect(spawnSync('git', ['init', '-q'], { cwd: projectRoot }).status).toBe(0);
     fs.writeFileSync(
       path.join(sourceDirectory, 'viewer.ts.skills.md'),
       '---\nname: Control remote input\ndescription: Click and type in the real stream.\n---\n# Remote input\n\nRun the production CUJ.\n',
@@ -46,6 +48,23 @@ describe('materializeCodexValidationSkills', () => {
     );
     expect(nativeSkill).toContain('`src/viewer.ts`');
     expect(nativeSkill).toContain('Read the full source contract at `src/viewer.ts.skills.md`');
+  });
+
+  it('does not recursively inspect a non-repository working directory', () => {
+    const projectRoot = path.join(root, 'broad-working-directory');
+    const codexSkillsDirectory = path.join(root, 'codex-home', 'skills');
+    fs.mkdirSync(path.join(projectRoot, 'Library', 'Caches', 'large-tree'), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(projectRoot, 'Library', 'Caches', 'large-tree', 'ignored.skills.md'),
+      '# Must not be scanned\n',
+      'utf8'
+    );
+
+    const records = materializeCodexValidationSkills({ projectRoot, codexSkillsDirectory });
+
+    expect(records).toEqual([]);
   });
 
   it('replaces only generated CUJ skills and preserves native system skills', () => {

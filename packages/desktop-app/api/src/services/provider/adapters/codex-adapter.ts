@@ -1230,9 +1230,10 @@ trust_level = "trusted"
       `[CodexAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
     );
 
-    for (const workspacePath of Array.from(new Set([_sessionPath, workingDirectory]))) {
-      ensureCodexMemoryGitBaseline(workspacePath);
-    }
+    // The session directory is Aglit-owned and safe to initialize. The caller's working directory
+    // may be the user's home directory or another broad scope; initializing Git there makes later
+    // provider discovery traverse unrelated files and can stall the entire Electron main process.
+    ensureCodexMemoryGitBaseline(_sessionPath);
 
     // Seed a minimal Codex home in the session workspace so the sandboxed process can authenticate
     // and load cached model metadata (without copying large history/session files).
