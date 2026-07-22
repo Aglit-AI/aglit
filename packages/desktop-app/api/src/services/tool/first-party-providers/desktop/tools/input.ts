@@ -104,13 +104,20 @@ export class DesktopInputTool extends BaseDesktopTool {
     if (!action) {
       throw new Error('action is required');
     }
-    // get_cursor_position doesn't need an appId - it just gets the screen cursor position
+    // Read-only cursor lookup is the sole untargeted input action.
     if (
       action !== 'get_cursor_position' &&
       !normalizeAppId(args?.appId) &&
       this.normalizeWindowId(args?.windowId) === undefined
     ) {
       throw new Error('appId is required');
+    }
+    if (
+      action !== 'get_cursor_position' &&
+      normalizeAppId(args?.appId)?.toLowerCase() !== 'desktop' &&
+      this.normalizeWindowId(args?.windowId) === undefined
+    ) {
+      throw new Error('windowId is required for targeted app input');
     }
   }
 

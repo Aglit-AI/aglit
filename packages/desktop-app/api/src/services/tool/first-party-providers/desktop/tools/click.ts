@@ -39,7 +39,7 @@ export class DesktopClickTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Click using explicit coordinates. For app windows, X/Y are window-relative by default. If the coordinates were read from a screenshot instead of the live window, also pass screenshotWidth and screenshotHeight so the tool can scale them deterministically. windowId is optional - if omitted, clicks the frontmost window. Use `"desktop"` as the appId to perform raw desktop/screen clicks.';
+    return 'Click using explicit coordinates and an explicit target. For app windows, appId and windowId are required and X/Y are window-relative by default. If the coordinates were read from a screenshot instead of the live window, also pass screenshotWidth and screenshotHeight so the tool can scale them deterministically. Use `"desktop"` as the appId only for raw desktop/screen clicks.';
   }
 
   get shortDescription(): string {
@@ -85,10 +85,9 @@ export class DesktopClickTool extends BaseDesktopTool {
       }
     }
 
-    // windowId is optional - if not provided, we'll use the frontmost window
     const normalizedWindow = this.normalizeWindowId(args.windowId);
-    if (args.windowId !== undefined && normalizedWindow === undefined) {
-      throw new Error('windowId must be a valid window identifier when provided');
+    if (!isDesktopTarget && normalizedWindow === undefined) {
+      throw new Error('windowId is required for targeted app clicks');
     }
 
     if (args.coordinateSystem && !['screen', 'window', 'display'].includes(args.coordinateSystem)) {
@@ -422,11 +421,15 @@ export class DesktopClickTool extends BaseDesktopTool {
           const avoidForegroundFallback = process.platform === 'darwin';
 
           if (allowBackground && targetPid && backgroundClickType) {
-            const backgroundResult = await this.desktopService.clickInProcess(
-              targetPid,
-              screenX,
-              screenY,
-              backgroundClickType
+            const backgroundResult = await this.executeWithoutFrontmostActivation(
+              'Background click',
+              () =>
+                this.desktopService.clickInProcess(
+                  targetPid,
+                  screenX,
+                  screenY,
+                  backgroundClickType
+                )
             );
             if (backgroundResult.success) {
               method = 'background_process';

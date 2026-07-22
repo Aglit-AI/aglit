@@ -32,7 +32,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Type text into app window by bundle ID. windowId is optional - if omitted, types in the frontmost window. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter. On macOS the tool avoids explicit focus by default by sending keyboard events to the target process; pass allowFocus=true to permit foreground fallback.`;
+    return `Type text into an explicitly identified app window. appId and windowId are required for app input. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter. On macOS the tool sends keyboard events to the bound target process and rejects activation drift.`;
   }
 
   get shortDescription(): string {
@@ -68,10 +68,9 @@ export class DesktopTypeTool extends BaseDesktopTool {
       }
     }
 
-    // windowId is optional - if not provided, we'll use the frontmost window
     const normalizedWindowId = this.normalizeWindowId(args.windowId);
-    if (args.windowId !== undefined && normalizedWindowId === undefined) {
-      throw new Error('windowId must be a valid window identifier when provided');
+    if (args.appId.trim().toLowerCase() !== 'desktop' && normalizedWindowId === undefined) {
+      throw new Error('windowId is required for targeted app typing');
     }
   }
 
@@ -148,6 +147,10 @@ export class DesktopTypeTool extends BaseDesktopTool {
         });
       }
 
+      if (process.platform === 'darwin' && !allowExplicitFocus) {
+        await this.assertExactTargetIsFrontmost(appId, windowId, 'Typing');
+      }
+
       let windowBounds = targetWindow?.bounds ?? null;
 
       console.log(
@@ -196,9 +199,11 @@ export class DesktopTypeTool extends BaseDesktopTool {
       };
 
       if (canUseBackgroundTyping) {
-        await sendAutocompleteEscape('before');
-        await this.typeUsingBackgroundProcess(targetPid!, textSegments, delay);
-        await sendAutocompleteEscape('after');
+        await this.executeWithoutFrontmostActivation('Background typing', async () => {
+          await sendAutocompleteEscape('before');
+          await this.typeUsingBackgroundProcess(targetPid!, textSegments, delay);
+          await sendAutocompleteEscape('after');
+        });
         method = 'background_process';
         inputMode = 'background';
         console.log('✅ [DesktopType] Text typed using background CGEvent process targeting');

@@ -97,6 +97,7 @@ interface FrontmostAppSnapshot {
   appId?: string;
   windowId?: number;
   processName?: string;
+  processId?: number;
 }
 
 /**
@@ -1137,6 +1138,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         appId: frontmostWindow.appId,
         windowId: frontmostWindow.id,
         processName: frontmostWindow.ownerName,
+        processId: frontmostWindow.ownerProcessId,
       };
     } catch (error: any) {
       console.warn(`⚠️ [Focus Preservation] Could not capture frontmost app:`, error.message);
@@ -1145,8 +1147,66 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   }
 
   /**
+   * Execute a process-scoped input operation and prove it did not activate another app.
+   * This deliberately never restores focus: activation drift is a delivery failure, not
+   * a condition to hide after the side effect.
+   */
+  protected async executeWithoutFrontmostActivation<T>(
+    label: string,
+    action: () => Promise<T>
+  ): Promise<T> {
+    const before = await this.saveFrontmostApp();
+    if (!before?.appId) {
+      throw new Error(`${label} requires frontmost-app attribution before input`);
+    }
+    const result = await action();
+    await new Promise(resolve => setTimeout(resolve, 75));
+    const after = await this.saveFrontmostApp();
+    console.log(`[DesktopInputOwnership] ${label}`, { before, after });
+    if (
+      !after?.appId ||
+      before.appId !== after.appId ||
+      (before.processId && after.processId && before.processId !== after.processId)
+    ) {
+      throw new Error(
+        `${label} activated a different app (before=${before.appId}, after=${after?.appId ?? 'unknown'})`
+      );
+    }
+    return result;
+  }
+
+  /**
    * Retrieve the current frontmost application's bundle identifier without modifying focus.
    */
+  /**
+   * macOS process-scoped CGEvents only acknowledge that an event was posted; they do not
+   * guarantee delivery to a background app or to a particular window. Treat the exact
+   * frontmost app/window as the only trustworthy target unless a caller uses an explicit
+   * focus-taking path.
+   */
+  protected async assertExactTargetIsFrontmost(
+    appId: string,
+    windowId: number,
+    actionLabel: string
+  ): Promise<void> {
+    if (process.platform !== 'darwin') {
+      return;
+    }
+
+    const frontmost = await this.saveFrontmostApp();
+    const expectedAppId = appId.trim().toLowerCase();
+    const actualAppId = frontmost?.appId?.trim().toLowerCase();
+    const actualWindowId = this.normalizeWindowId(frontmost?.windowId);
+
+    if (actualAppId !== expectedAppId || actualWindowId !== windowId) {
+      throw new Error(
+        `${actionLabel} rejected before input: macOS cannot guarantee non-activating delivery ` +
+          `to ${appId} window ${windowId}. The exact target must already be frontmost or the ` +
+          `request must explicitly allow focus.`
+      );
+    }
+  }
+
   protected async getFrontmostBundleId(): Promise<string | undefined> {
     const snapshot = await this.saveFrontmostApp();
     return snapshot?.appId || undefined;
