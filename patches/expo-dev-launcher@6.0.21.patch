@@ -1,0 +1,104 @@
+diff --git a/ios/Unsafe/RCTPackagerConnection+EXDevLauncherPackagerConnectionInterceptor.m b/ios/Unsafe/RCTPackagerConnection+EXDevLauncherPackagerConnectionInterceptor.m
+index eb2ddd2..15541f7 100644
+--- a/ios/Unsafe/RCTPackagerConnection+EXDevLauncherPackagerConnectionInterceptor.m
++++ b/ios/Unsafe/RCTPackagerConnection+EXDevLauncherPackagerConnectionInterceptor.m
+@@ -15,6 +15,13 @@ static RCTReconnectingWebSocket *createSocketForURL(NSURL * url)
+ {
+   NSURLComponents *const components = [NSURLComponents new];
+-  components.host = [url host];
++  NSString *host = [url host];
++  // On current iOS releases NSURL.host preserves brackets around an IPv6
++  // literal, while NSURLComponents.host requires the unwrapped address.
++  // Assigning the bracketed value produces a nil URL and SocketRocket aborts.
++  if ([host hasPrefix:@"["] && [host hasSuffix:@"]"] && host.length > 2) {
++    host = [host substringWithRange:NSMakeRange(1, host.length - 2)];
++  }
++  components.host = host;
+   components.scheme = @"http";
+   components.port =  [url port];
+   components.path = @"/message";
+@@ -22,13 +29,18 @@ static RCTReconnectingWebSocket *createSocketForURL(NSURL * url)
+   components.port =  [url port];
+   components.path = @"/message";
+   components.queryItems = @[[NSURLQueryItem queryItemWithName:@"role" value:@"ios"]];
++  NSURL *socketURL = components.URL;
++  if (socketURL == nil) {
++    [components release];
++    return nil;
++  }
+   static dispatch_queue_t queue;
+   static dispatch_once_t onceToken;
+   dispatch_once(&onceToken, ^{
+     queue = dispatch_queue_create("com.facebook.RCTPackagerConnectionQueue", DISPATCH_QUEUE_SERIAL);
+   });
+ 
+-  RCTReconnectingWebSocket *webSocket = [[RCTReconnectingWebSocket alloc] initWithURL:components.URL queue:queue];
++  RCTReconnectingWebSocket *webSocket = [[RCTReconnectingWebSocket alloc] initWithURL:socketURL queue:queue];
+   [components release];
+   return [webSocket autorelease]; // adds to ARC
+ }
+@@ -41,5 +53,9 @@ static RCTReconnectingWebSocket *createSocketForURL(NSURL * url)
+ - (void)setSocketConnectionURL:(NSURL *)url
+ {
++  if ([[url host] containsString:@":"]) {
++    return;
++  }
++
+   // Mutex isn't an objective-c object - [self valueForKey:@"_mutex"] will fail.
+   // The other solution requires `object_getInstanceVariable` which doesn't work with ARC.
+   // That's the only solution to get private variables that comes from cpp.
+@@ -55,12 +71,16 @@ - (void)setSocketConnectionURL:(NSURL *)url
+     return; // already stopped
+   }
+ 
++  RCTReconnectingWebSocket *newSocket = createSocketForURL(url);
++  if (newSocket == nil) {
++    return;
++  }
++
+   [self setValue:@NO forKey:@"_socketConnected"];
+ 
+   oldSocket.delegate = nil;
+   [oldSocket stop];
+-  
+-  RCTReconnectingWebSocket *newSocket = createSocketForURL(url);
++
+   newSocket.delegate = (id<RCTReconnectingWebSocketDelegate>)self;
+   [newSocket start];
+ 
+diff --git a/ios/DevLauncherNetworkInterceptor.swift b/ios/DevLauncherNetworkInterceptor.swift
+index 53e5e39..32db87a 100644
+--- a/ios/DevLauncherNetworkInterceptor.swift
++++ b/ios/DevLauncherNetworkInterceptor.swift
+@@ -41,10 +41,25 @@ public final class DevLauncherNetworkInterceptor: NSObject, ExpoRequestCdpInterc
+   private static func createNetworkInspectorUrl(bundleUrl: URL) -> URL {
+-    let host = bundleUrl.host ?? "localhost"
+-    let port = bundleUrl.port ?? 8081
+-    let scheme = bundleUrl.scheme == "https" ? "wss" : "ws"
+-    let urlString = "\(scheme)://\(host):\(port)/inspector/network"
+-    guard let url = URL(string: urlString) else {
+-      fatalError("Invalid network inspector URL: \(urlString)")
++    let rawHost = bundleUrl.host ?? "localhost"
++    let host = rawHost.hasPrefix("[") && rawHost.hasSuffix("]")
++      ? String(rawHost.dropFirst().dropLast())
++      : rawHost
++
++    // The network inspector is optional development telemetry. Foundation's
++    // URLComponents can reject tunneled CoreDevice IPv6 literals on-device,
++    // and Expo previously fatalErrored here before React Native could start.
++    // Keep the real bundle URL unchanged and let this optional socket fail
++    // harmlessly against loopback when Metro is reached over tunneled IPv6.
++    if host.contains(":") {
++      return URL(string: "ws://127.0.0.1:8081/inspector/network")!
++    }
++
++    var components = URLComponents()
++    components.scheme = bundleUrl.scheme == "https" ? "wss" : "ws"
++    components.host = host
++    components.port = bundleUrl.port ?? 8081
++    components.path = "/inspector/network"
++    guard let url = components.url else {
++      fatalError("Invalid network inspector URL for the configured Metro host")
+     }
+     return url
+   }

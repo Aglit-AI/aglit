@@ -5,7 +5,7 @@ index 4c7de9e1f2f5f2efdf57d3414d066f7da3a22270..9e44d41dcab1cdbf8345e63d9b46665a
 @@ -138,6 +138,15 @@ RCT_EXPORT_METHOD(close : (double)code reason : (NSString *)reason socketID : (d
    _contentHandlers[socketID] = handler;
  }
- 
+
 +- (void)sendWebSocketEventWithName:(NSString *)eventName body:(NSDictionary *)body
 +{
 +  if (!self.callableJSModules) {

@@ -114,6 +114,22 @@ test('uses notification request and action identity to deduplicate tap replay', 
   );
 });
 
+test('only View Session navigates from a tool approval notification', () => {
+  const data = {
+    type: 'tool_approval_required',
+    agentId: 'aglit-agle-agent',
+    sessionId: 'approval-session',
+  };
+
+  assert.equal(buildMobileNotificationResponseDeepLink(data), undefined);
+  assert.equal(buildMobileNotificationResponseDeepLink(data, 'approve'), undefined);
+  assert.equal(buildMobileNotificationResponseDeepLink(data, 'reject'), undefined);
+  assert.equal(
+    buildMobileNotificationResponseDeepLink(data, 'view_session'),
+    'aglit-ai://session/aglit-agle-agent/approval-session'
+  );
+});
+
 test('short-circuits duplicate iOS background actions before React Native navigation', () => {
   for (const action of [
     'reply',

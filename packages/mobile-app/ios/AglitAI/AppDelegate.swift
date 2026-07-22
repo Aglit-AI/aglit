@@ -18,6 +18,14 @@ public class AppDelegate: ExpoAppDelegate {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
+#if DEBUG
+    // Metro routing is supplied to Expo through --initialUrl. A previous
+    // physical-device build persisted its USB IPv6 peer in RCT_jsLocation,
+    // which React Native's packager socket cannot parse and will SIGABRT on.
+    // Clear any legacy override before DevMenu creates that singleton.
+    RCTBundleURLProvider.sharedSettings().jsLocation = nil
+#endif
+
     FirebaseApp.configure()
     registerNativeNotificationCategories()
     NotificationCenterManager.shared.addDelegate(AglitNotificationActionExecutor.shared)
@@ -41,10 +49,7 @@ public class AppDelegate: ExpoAppDelegate {
     let didFinishLaunching = super.application(application, didFinishLaunchingWithOptions: launchOptions)
 
     if let initialURL = AglitAIInitialDevClientURL() {
-      NSLog("[AglitAI] Loading initial Expo dev client URL: \(initialURL.absoluteString)")
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-        AglitAILoadDevLauncherURL(initialURL)
-      }
+      NSLog("[AglitAI] Expo dev client is handling the initial URL: \(initialURL.absoluteString)")
     } else {
       NSLog("[AglitAI] No initial Expo dev client URL configured")
     }
@@ -238,12 +243,24 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
   // Extension point for config-plugins
 
   override func sourceURL(for bridge: RCTBridge) -> URL? {
-    // needed to return the correct URL for expo-dev-client.
-    bridge.bundleURL ?? bundleURL()
+#if DEBUG
+    // A physical-device launch can provide an explicit USB-tunnel Metro URL.
+    // Prefer it over Expo's pre-populated bridge URL, which may still point at
+    // localhost:8081 and would fail before the tunneled bundle is requested.
+    if AglitAIInitialDevClientURL() != nil {
+      return bundleURL()
+    }
+#endif
+    // Preserve Expo's normal dev-launcher routing when no explicit URL exists.
+    return bridge.bundleURL ?? bundleURL()
   }
 
   override func bundleURL() -> URL? {
 #if DEBUG
+    if let initialURL = AglitAIInitialDevClientURL(),
+       let metroBundleURL = AglitAIMetroBundleURL(from: initialURL) {
+      return metroBundleURL
+    }
     if let embeddedBundleURL = Bundle.main.url(forResource: "main", withExtension: "jsbundle") {
       return embeddedBundleURL
     }
@@ -252,6 +269,24 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
     return Bundle.main.url(forResource: "main", withExtension: "jsbundle")
 #endif
   }
+}
+
+private func AglitAIMetroBundleURL(from serverURL: URL) -> URL? {
+  guard var components = URLComponents(url: serverURL, resolvingAgainstBaseURL: false) else {
+    return nil
+  }
+  components.path = "/.expo/.virtual-metro-entry.bundle"
+  components.queryItems = [
+    URLQueryItem(name: "platform", value: "ios"),
+    URLQueryItem(name: "dev", value: "true"),
+    URLQueryItem(name: "hot", value: "false"),
+    URLQueryItem(name: "lazy", value: "false"),
+    URLQueryItem(name: "transform.engine", value: "hermes"),
+    URLQueryItem(name: "transform.bytecode", value: "1"),
+    URLQueryItem(name: "transform.routerRoot", value: "app"),
+    URLQueryItem(name: "unstable_transformProfile", value: "hermes-stable"),
+  ]
+  return components.url
 }
 
 private func AglitAIInitialDevClientURL() -> URL? {

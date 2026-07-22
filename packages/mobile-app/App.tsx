@@ -95,6 +95,7 @@ import {
   requestMicrophonePermission,
 } from './notifications/mobilePushRegistration';
 import type { RemoteSessionRecord } from './remote-access/deviceSessionSelection';
+import { shouldRequireNativeLoginAfterRemoteRepair } from './remote-access/publicAuthRepairFallback';
 import {
   bootstrapOrRepairAnywhereAccessSession,
   useAnywhereAccessStore,
@@ -693,7 +694,11 @@ function AppContent(): React.JSX.Element {
   const selectedMobileWebChatWorkspaceId = normalizeMobileWebWorkspaceId(selectedWorkspaceId);
   const mobileWebChatWorkspaceId = selectedMobileWebChatWorkspaceId;
   const mobileWebRouteAgentId = selectedMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID;
-  const shouldShowNativeLogin = !hasSession || isPublicLoginRequired;
+  // A partial restore can retain a valid, scoped Anywhere Access session while
+  // public cookie/bearer auth needs repair. Keep that existing remote surface
+  // mounted; treating public-login-required as a full logout discards the
+  // recoverable session and contradicts the bootstrap decision to preserve it.
+  const shouldShowNativeLogin = !hasSession;
 
   useEffect(() => {
     if (!shouldShowNativeLogin) {
@@ -942,6 +947,7 @@ function AppContent(): React.JSX.Element {
 
   const { remoteDevices, remoteDevicesLoading } = useMobileRemoteDevices({
     hasSession,
+    publicAuthReady: !isPublicLoginRequired,
     remoteAuthBootstrapReady,
     refreshKey: accessTokenVersion,
     apiBaseUrl: API_BASE_URL,
@@ -1414,11 +1420,19 @@ function AppContent(): React.JSX.Element {
       });
       if (!repaired && coldRemoteSessionRepairKeyRef.current === repairKey) {
         coldRemoteSessionRepairKeyRef.current = null;
+        if (shouldRequireNativeLoginAfterRemoteRepair(repaired, isPublicLoginRequired)) {
+          console.warn(
+            '[mobile-web-shell] Existing remote session could not be repaired; returning to native sign-in'
+          );
+          setAuthError('Please sign in again.');
+          setHasSession(false);
+        }
       }
     });
   }, [
     effectiveMobileWebChatWorkspaceId,
     hasSession,
+    isPublicLoginRequired,
     mobileWebChatDeviceId,
     remoteAuthBootstrapReady,
     repairMobileWebRemoteSessionAuth,
@@ -1737,7 +1751,10 @@ function AppContent(): React.JSX.Element {
         return false;
       }
 
-      const deepLink = buildMobileNotificationResponseDeepLink(notificationData);
+      const deepLink = buildMobileNotificationResponseDeepLink(
+        notificationData,
+        actionIdentifier
+      );
       const parsedTarget = deepLink ? parseDeepLink(deepLink) : null;
       if (!parsedTarget || parsedTarget.type !== 'session') {
         return false;

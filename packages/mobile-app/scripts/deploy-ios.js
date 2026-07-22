@@ -135,6 +135,22 @@ function shouldCleanIosBuild(args) {
   return !args.includes('--skip-clean');
 }
 
+function requestHeavyDeployLeaseRelease(
+  reason = 'iOS build and upload completed; external review polling remains',
+  env = process.env
+) {
+  const signalPath = String(env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH || '').trim();
+  if (!signalPath) {
+    return false;
+  }
+  const temporary = `${signalPath}.${process.pid}.tmp`;
+  fs.mkdirSync(path.dirname(signalPath), { recursive: true });
+  fs.writeFileSync(temporary, `${reason}\n`);
+  fs.renameSync(temporary, signalPath);
+  log('Released the shared heavy-deploy slot before external App Store processing waits.');
+  return true;
+}
+
 function resolveSubmitForReview(args, env = process.env) {
   if (args.includes('--no-submit-for-review')) {
     return false;
@@ -143,7 +159,9 @@ function resolveSubmitForReview(args, env = process.env) {
     return true;
   }
 
-  const configured = String(env.IOS_SUBMIT_FOR_REVIEW || '').trim().toLowerCase();
+  const configured = String(env.IOS_SUBMIT_FOR_REVIEW || '')
+    .trim()
+    .toLowerCase();
   return configured !== '0' && configured !== 'false';
 }
 
@@ -1474,25 +1492,77 @@ async function findOrCreateAppStoreVersion(token, appId, versionString) {
   }
 
   log(`Creating App Store version ${versionString}...`);
-  const created = await ascRequest(token, '/appStoreVersions', {
-    method: 'POST',
-    body: JSON.stringify({
-      data: {
-        type: 'appStoreVersions',
-        attributes: {
-          platform: 'IOS',
-          versionString,
-        },
-        relationships: {
-          app: {
-            data: { type: 'apps', id: appId },
+  try {
+    const created = await ascRequest(token, '/appStoreVersions', {
+      method: 'POST',
+      body: JSON.stringify({
+        data: {
+          type: 'appStoreVersions',
+          attributes: {
+            platform: 'IOS',
+            versionString,
+          },
+          relationships: {
+            app: {
+              data: { type: 'apps', id: appId },
+            },
           },
         },
-      },
-    }),
-  });
-  success(`Created App Store version ${versionString}`);
-  return created.data;
+      }),
+    });
+    success(`Created App Store version ${versionString}`);
+    return created.data;
+  } catch (err) {
+    const currentVersionConflict =
+      err?.status === 409 &&
+      JSON.stringify(err.payload || err.message || '').includes(
+        'You cannot create a new version of the App in the current state'
+      );
+    if (!currentVersionConflict) {
+      throw err;
+    }
+
+    const editableStates = new Set([
+      'PREPARE_FOR_SUBMISSION',
+      'DEVELOPER_REJECTED',
+      'REJECTED',
+      'METADATA_REJECTED',
+    ]);
+    const editableVersions = await ascRequest(
+      token,
+      appendQuery(`/apps/${appId}/appStoreVersions`, {
+        'filter[platform]': 'IOS',
+        'fields[appStoreVersions]': 'versionString,appStoreState,platform',
+        limit: 200,
+      })
+    );
+    const reusable = (editableVersions.data || []).find(
+      entry =>
+        entry?.attributes?.platform === 'IOS' &&
+        editableStates.has(entry?.attributes?.appStoreState)
+    );
+    if (!reusable?.id) {
+      throw err;
+    }
+
+    const previousVersion = reusable.attributes?.versionString || 'unknown';
+    const previousState = reusable.attributes?.appStoreState || 'unknown';
+    log(
+      `Reusing editable App Store version ${previousVersion} (${reusable.id}, state=${previousState}) for ${versionString}...`
+    );
+    const updated = await ascRequest(token, `/appStoreVersions/${reusable.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: {
+          type: 'appStoreVersions',
+          id: reusable.id,
+          attributes: { versionString },
+        },
+      }),
+    });
+    success(`Retargeted App Store version ${previousVersion} to ${versionString}`);
+    return updated.data;
+  }
 }
 
 async function listCandidateBuilds(token, appId, versionString, buildNumber) {
@@ -2483,10 +2553,7 @@ async function main() {
     log('Preserving existing Xcode intermediates for interrupted-build resume');
   }
 
-  if (
-    buildOnly &&
-    (args.includes('--submit-for-review') || submitToTestFlight || agenticSubmit)
-  ) {
+  if (buildOnly && (args.includes('--submit-for-review') || submitToTestFlight || agenticSubmit)) {
     error(
       '--submit-for-review/--testflight/--agentic-submit cannot be combined with --build-only.'
     );
@@ -2645,6 +2712,9 @@ async function main() {
       if (!submitOnly) {
         uploadToAppStore(ipaPath);
       }
+      if (submitToTestFlight || submitForReview) {
+        requestHeavyDeployLeaseRelease();
+      }
       if (submitToTestFlight) {
         await submitBuildToTestFlight({
           version: newVersion,
@@ -2702,4 +2772,5 @@ module.exports = {
   loadEnvFile,
   shouldCleanIosBuild,
   resolveSubmitForReview,
+  requestHeavyDeployLeaseRelease,
 };

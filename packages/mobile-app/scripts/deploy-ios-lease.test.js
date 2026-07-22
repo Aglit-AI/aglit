@@ -9,6 +9,7 @@ const test = require('node:test');
 const {
   buildHeavyDeployLeaseInvocation,
   loadEnvFile,
+  requestHeavyDeployLeaseRelease,
   resolveSubmitForReview,
   shouldCleanIosBuild,
 } = require('./deploy-ios');
@@ -21,12 +22,7 @@ test('direct iOS deploys re-enter through the shared heavy-deploy lease', () => 
 
   assert.ok(invocation);
   assert.equal(path.basename(invocation.args[0]), 'with-heavy-deploy-lease.js');
-  assert.deepEqual(invocation.args.slice(1, 5), [
-    '--label',
-    'ios-review',
-    '--',
-    process.execPath,
-  ]);
+  assert.deepEqual(invocation.args.slice(1, 5), ['--label', 'ios-review', '--', process.execPath]);
   assert.equal(path.basename(invocation.args[5]), 'deploy-ios.js');
   assert.deepEqual(invocation.args.slice(6), ['--skip-version-bump']);
 });
@@ -43,6 +39,20 @@ test('lease-owned iOS deploy child does not recursively re-enter the lease', () 
 test('interrupted iOS build resume preserves Xcode intermediates with --skip-clean', () => {
   assert.equal(shouldCleanIosBuild(['--skip-version-bump', '--skip-clean']), false);
   assert.equal(shouldCleanIosBuild(['--skip-version-bump']), true);
+});
+
+test('iOS deploy can release the shared heavy slot before external review polling', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ios-lease-release-'));
+  const signalPath = path.join(root, 'release.signal');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  assert.equal(
+    requestHeavyDeployLeaseRelease('upload complete', {
+      AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH: signalPath,
+    }),
+    true
+  );
+  assert.equal(fs.readFileSync(signalPath, 'utf8'), 'upload complete\n');
 });
 
 test('iOS deploy submits for public App Review by default', () => {

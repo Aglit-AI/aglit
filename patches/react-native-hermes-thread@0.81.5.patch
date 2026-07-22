@@ -11,3 +11,16 @@ index 0084af5..a739c3b 100644
  #include <cxxreact/MessageQueueThread.h>
  #include <cxxreact/TraceSection.h>
  #include <hermes/hermes.h>
+diff --git a/React/DevSupport/RCTInspectorDevServerHelper.mm b/React/DevSupport/RCTInspectorDevServerHelper.mm
+index 08c9f4a..65d941b 100644
+--- a/React/DevSupport/RCTInspectorDevServerHelper.mm
++++ b/React/DevSupport/RCTInspectorDevServerHelper.mm
+@@ -27,4 +27,8 @@ static NSString *getServerHost(NSURL *bundleURL)
+   NSString *host = [bundleURL host];
+   if (!host) {
+     host = @"localhost";
++  } else if ([host containsString:@":"] && ![host hasPrefix:@"["]) {
++    // NSURL.host strips brackets from IPv6 literals. Restore them before
++    // interpolating the authority so the optional inspector URL stays valid.
++    host = [NSString stringWithFormat:@"[%@]", host];
+   }

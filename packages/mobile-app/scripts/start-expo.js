@@ -1,14 +1,12 @@
 #!/usr/bin/env node
 /**
- * Starts Expo with a clean slate so we avoid stale simulator/device metadata.
- * - Deletes the Expo devices cache so simctl UDIDs from previous runs do not stick around.
- * - Defaults to Expo Go (no dev client) unless --dev-client is passed.
- * - Unsets EXPO_IOS_DEVICE unless explicitly provided so Xcode chooses the active booted sim.
+ * Starts the Metro bundler without starting an iOS runtime.
+ * - iOS native build/install/launch is owned exclusively by run-ios-device.js.
+ * - The iOS path never queries, boots, opens, installs to, or launches a simulator.
  * - Uses production-shaped API endpoints by default, even in local Metro/dev-client runs.
  * - Pass --local-endpoints to opt into .env.development local API endpoint overrides.
  * - Loads environment from .env.development (default) or .env.production (with --prod flag)
- * - Automatically builds iOS dev client if not installed on simulator
- * - Pass --android to target Android emulator instead of iOS simulator
+ * - Pass --android to opt into the separate Android emulator flow.
  * - Pass --no-metro to boot emulator and build only (skip starting Metro bundler)
  */
 
@@ -196,132 +194,6 @@ function saveNativeDepsHash() {
     fs.writeFileSync(nativeDepsHashFile, computeNativeDepsHash(), 'utf8');
   } catch (err) {
     console.warn('[mobile-app] Failed to save native deps hash:', err.message);
-  }
-}
-
-/**
- * Get the booted iOS simulator UDID
- */
-function getBootedSimulatorUdid() {
-  try {
-    const output = execSync('xcrun simctl list devices booted -j', { encoding: 'utf8' });
-    const data = JSON.parse(output);
-    for (const runtime of Object.values(data.devices)) {
-      for (const device of runtime) {
-        if (device.state === 'Booted') {
-          return { udid: device.udid, name: device.name };
-        }
-      }
-    }
-  } catch {
-    // No booted simulator
-  }
-  return null;
-}
-
-/**
- * Boot the first available iOS simulator if none is booted
- */
-function bootSimulatorIfNeeded() {
-  const booted = getBootedSimulatorUdid();
-  if (booted) {
-    return booted;
-  }
-
-  console.log('[mobile-app] No iOS simulator booted, starting one...');
-  try {
-    // Get available simulators
-    const output = execSync('xcrun simctl list devices available -j', { encoding: 'utf8' });
-    const data = JSON.parse(output);
-
-    // Find an iPhone simulator (prefer "Expo Dev" if it exists, otherwise latest iPhone)
-    let targetDevice = null;
-    for (const [runtime, devices] of Object.entries(data.devices)) {
-      if (!runtime.includes('iOS')) continue;
-      for (const device of devices) {
-        if (device.name === 'Expo Dev') {
-          targetDevice = device;
-          break;
-        }
-        if (device.name.includes('iPhone') && !targetDevice) {
-          targetDevice = device;
-        }
-      }
-      if (targetDevice?.name === 'Expo Dev') break;
-    }
-
-    if (targetDevice) {
-      console.log(`[mobile-app] Booting simulator: ${targetDevice.name}`);
-      execSync(`xcrun simctl boot "${targetDevice.udid}"`, { stdio: 'inherit' });
-      // Open Simulator app
-      execSync('open -a Simulator', { stdio: 'inherit' });
-      return { udid: targetDevice.udid, name: targetDevice.name };
-    }
-  } catch (err) {
-    console.warn('[mobile-app] Failed to boot simulator:', err.message);
-  }
-  return null;
-}
-
-/**
- * Check if the development build is installed on the given simulator
- */
-function isDevBuildInstalled(simulatorUdid) {
-  try {
-    const output = execSync(
-      `xcrun simctl listapps "${simulatorUdid}" 2>/dev/null | grep -c "${bundleId}"`,
-      { encoding: 'utf8' }
-    );
-    return parseInt(output.trim(), 10) > 0;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Build and install the iOS development build
- */
-function buildIosDev(simulatorName, reason = 'not found') {
-  console.log(`[mobile-app] Development build ${reason}, building iOS app...`);
-  console.log('[mobile-app] This may take a few minutes for the first build.\n');
-
-  try {
-    const deviceArg = simulatorName ? `--device "${simulatorName}"` : '';
-    execSync(`npx expo run:ios ${deviceArg} --no-bundler`, {
-      cwd: projectRoot,
-      stdio: 'inherit',
-      env: process.env,
-    });
-    // Save the hash after successful build
-    saveNativeDepsHash();
-    return true;
-  } catch (err) {
-    // expo run:ios can fail during launch even if build succeeded
-    // Check if the app is actually installed on the simulator
-    const simulator = getBootedSimulatorUdid();
-    if (simulator && isDevBuildInstalled(simulator.udid)) {
-      console.warn(
-        '[mobile-app] ⚠️  Build succeeded but app launch timed out (Expo CLI limitation)'
-      );
-      console.log('[mobile-app] ✅ App is installed and will connect to Metro when launched');
-
-      // Try to manually launch the app
-      try {
-        console.log(`[mobile-app] 🚀 Manually launching ${bundleId}...`);
-        execSync(`xcrun simctl launch "${simulator.udid}" "${bundleId}"`, { stdio: 'inherit' });
-        console.log('[mobile-app] ✅ App launched successfully');
-      } catch (launchErr) {
-        console.warn('[mobile-app] ⚠️  Manual launch failed, but app is installed');
-        console.log('[mobile-app] 💡 You can open the app manually from the simulator');
-      }
-
-      // Save the hash since build succeeded
-      saveNativeDepsHash();
-      return true;
-    }
-
-    console.error('[mobile-app] Failed to build iOS app:', err.message);
-    return false;
   }
 }
 
@@ -1336,7 +1208,6 @@ let useLocalEndpoints = false;
 let targetAndroid = false;
 let noMetro = false;
 let skipBuild = false;
-let metroStartedEarly = false;
 
 for (const arg of rawArgs) {
   if (arg === '--expo-go' || arg === '--use-expo-go') {
@@ -1399,14 +1270,12 @@ const managedRemoteVmMode =
   truthyEnv(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) ||
   String(process.env.AGLIT_MANAGED_DEVICE_ID || '').trim().length > 1 ||
   String(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim().length > 1;
-const allowManagedNativeMobile =
-  truthyEnv(process.env.AGLIT_MANAGED_MOBILE_NATIVE) ||
-  truthyEnv(process.env.AGLIT_ALLOW_MANAGED_MOBILE_SIMULATOR);
+const allowManagedNativeMobile = truthyEnv(process.env.AGLIT_MANAGED_MOBILE_NATIVE);
 
 if (managedRemoteVmMode && useDevClient && !skipBuild && !allowManagedNativeMobile) {
   skipBuild = true;
   console.log(
-    '[mobile-app] Managed remote VM detected; starting Metro only. Set AGLIT_MANAGED_MOBILE_NATIVE=1 to boot/build a simulator from this script.'
+    '[mobile-app] Managed remote VM detected; starting Metro only.'
   );
 }
 
@@ -1516,52 +1385,9 @@ async function prepareDevClient() {
         console.log('[mobile-app] Dev build found on emulator (native deps unchanged).');
       }
     }
-  } else if (useDevClient && process.platform === 'darwin') {
-    // ── iOS simulator flow (default on macOS) ──
-    if (skipBuild) {
-      console.log('[mobile-app] --skip-build: Starting Metro immediately without booting iOS.');
-      console.log('[mobile-app] Build iOS manually with: cd packages/mobile-app && pnpm run ios');
-      return;
-    }
-
-    const simulator = bootSimulatorIfNeeded();
-
-    if (simulator) {
-      console.log(`[mobile-app] Using simulator: ${simulator.name} (${simulator.udid})`);
-
-      const isInstalled = isDevBuildInstalled(simulator.udid);
-      const nativeDepsChanged = hasNativeDepsChanged();
-      const needsNativeBuild = !skipBuild && (!isInstalled || nativeDepsChanged);
-
-      if (!noMetro && needsNativeBuild && !metroStartedEarly) {
-        console.log(
-          '[mobile-app] Starting Metro bundler before native iOS rebuild so JS reload stays available sooner.'
-        );
-        await startExpo();
-        metroStartedEarly = true;
-      }
-
-      if (!isInstalled) {
-        console.log(`[mobile-app] App "${bundleId}" not found on simulator.`);
-        const built = buildIosDev(simulator.name, 'not found');
-        if (!built) {
-          console.error('[mobile-app] Failed to build iOS app. Exiting.');
-          process.exit(1);
-        }
-        console.log('\n[mobile-app] Build complete! Starting Metro bundler...\n');
-      } else if (nativeDepsChanged) {
-        console.log('[mobile-app] Native dependencies changed since last build.');
-        console.log('[mobile-app] Detected changes in package.json, app.json, or lockfile.');
-        const built = buildIosDev(simulator.name, 'outdated (native deps changed)');
-        if (!built) {
-          console.error('[mobile-app] Failed to rebuild iOS app. Exiting.');
-          process.exit(1);
-        }
-        console.log('\n[mobile-app] Rebuild complete! Starting Metro bundler...\n');
-      } else {
-        console.log('[mobile-app] Dev build found on simulator (native deps unchanged).');
-      }
-    }
+  } else if (process.platform === 'darwin') {
+    console.log('[mobile-app] Starting Metro only; iOS launch is physical-device-only.');
+    console.log('[mobile-app] Use `pnpm run ios:device` to build/install on the connected iPhone.');
   }
 }
 
@@ -1670,9 +1496,6 @@ async function startExpo() {
       env.ANDROID_HOME = androidHome;
       env.ANDROID_SDK_ROOT = androidHome;
     }
-  } else if (useDevClient) {
-    // Let Expo pick the currently booted simulator automatically.
-    delete env.EXPO_IOS_DEVICE;
   } else if (env.EXPO_IOS_DEVICE && env.EXPO_IOS_DEVICE.trim() === '') {
     delete env.EXPO_IOS_DEVICE;
   }
@@ -1691,7 +1514,9 @@ async function startExpo() {
   const command = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   const child = spawn(command, expoArgs, {
     cwd: projectRoot,
-    stdio: 'inherit',
+    // Expo binds the `i` key to launching Simulator even without an iOS flag.
+    // Disconnect iOS Metro stdin while preserving stdout/HMR file watching.
+    stdio: targetAndroid ? 'inherit' : ['ignore', 'inherit', 'inherit'],
     env,
     shell: false,
   });
@@ -1733,12 +1558,6 @@ prepareDevClient()
       console.log('[mobile-app] --no-metro: emulator setup complete, skipping Metro.');
       console.log('[mobile-app] Metro is expected to run in the iOS pane.');
       return null;
-    }
-    if (metroStartedEarly) {
-      console.log(
-        '[mobile-app] Metro already started during native prep; skipping duplicate startup.'
-      );
-      return new Promise(() => {});
     }
     return startExpo();
   })

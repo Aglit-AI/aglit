@@ -8,8 +8,8 @@ The mobile client wraps the existing Aglit web experience in a lightweight [Reac
 nvm use # aligns with the workspace .nvmrc (Node 20.x)
 cd packages/mobile-app
 npm install
-# First time per simulator: install the native dev client
-npx expo run:ios --simulator "iPhone 17 Pro" --dev-client
+# First time on the connected physical iPhone: build and install the native dev client
+pnpm run ios:device:physical
 
 # Subsequent runs
 pnpm run dev
@@ -23,16 +23,15 @@ For routine React Native/TypeScript iteration on the connected iPhone, run:
 pnpm --dir packages/mobile-app run dev:physical-ios
 ```
 
-This reuses the installed development client, starts Metro with one worker, creates the host bridge proxy that makes Metro reachable from the iPhone, and leaves simulators and Xcode builds off. Keep the command running for Fast Refresh/HMR. If the host bridge is slow to confirm launch, Metro stays running; open the installed Aglit AI dev client on the phone manually.
+This reuses the installed development client, starts Metro with one worker, creates the host bridge proxy that makes Metro reachable from the iPhone, and leaves Xcode builds off. It never starts an iOS Simulator. Keep the command running for Fast Refresh/HMR. If the host bridge is slow to confirm launch, Metro stays running; open the installed Aglit AI dev client on the phone manually.
 
 Use `pnpm --dir packages/mobile-app run ios:device:physical` only when native dependencies or native iOS project files changed and the physical-device app must be rebuilt. Use the workspace-pinned Node 20 for that native build path.
 
 ### Environment Configuration
 
 The app uses production-shaped API endpoints by default, including local
-Metro/dev-client runs. This keeps simulator testing on the same public
-API/device-api path as production instead of silently calling localhost runtime
-routes.
+Metro/dev-client runs. Physical-device testing uses the same public API/device-api
+path as production instead of silently calling localhost runtime routes.
 
 - `.env.development` - Local development support values; API endpoints are overridden to production-shaped defaults unless explicitly requested
 - `.env.production` - Production builds (points to `app.aglit.ai`)
@@ -60,9 +59,9 @@ EXPO_PUBLIC_API_BASE_URL="https://staging.aglit.ai/api" pnpm run dev
 
 ### Notes
 
-- `pnpm run dev` automatically installs Expo Go into the running iOS simulator on macOS. Set `EXPO_SKIP_IOS_CLIENT=1` if you want to skip that bootstrap step.
+- `pnpm run start`, `pnpm run dev`, and `pnpm run dev:client` start Metro only. They never query, boot, open, build for, or launch an iOS Simulator.
 - Development tooling targets Node 18–20 (the repo ships a `.nvmrc` pinned to Node 20.16.0).
-- From the repo root you can run `pnpm run ios:device --prefix packages/mobile-app`; inside the package use `pnpm run ios:device`. This boots Metro in dev-client mode, builds via Xcode, installs with `devicectl`, and launches the app on the connected iPhone. Set `EXPO_DEV_SERVER_HOST=tunnel` if you need a reverse proxy, `EXPO_IOS_DEVICE` to force a specific device name or UDID, or use `pnpm run ios:device:native` for the raw Expo command.
+- From the repo root you can run `pnpm run ios:device --prefix packages/mobile-app`; inside the package use `pnpm run ios:device`. This reuses/starts Metro, builds via Xcode for `iphoneos`, installs with `devicectl`, and launches the app on a connected physical iPhone. `ios`, `build:ios`, and `ios:device:native` deliberately use this same physical-device path. Simulator destinations are unsupported.
 - Tokens and session data from the web experience are bridged into the native layer. Refresh tokens are stored securely with `expo-secure-store`, and the app transparently refreshes Google access tokens before they expire.
 - `App.tsx` keeps navigation inside the main domain and opens external links with the native browser.
-- The package is Expo-managed, so you can use `pnpm run ios`, `pnpm run android`, or `pnpm run web` from the same workspace.
+- The package is Expo-managed. `pnpm run ios` is intentionally wired to the physical-device-only runner; `pnpm run android` and `pnpm run web` retain their platform-specific behavior.

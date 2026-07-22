@@ -260,6 +260,7 @@ const normalizeRemoteDesktopDevices = (
 export function useMobileRemoteDevices(props: any) {
   const {
     hasSession,
+    publicAuthReady = true,
     remoteAuthBootstrapReady = true,
     refreshKey,
     apiBaseUrl,
@@ -290,6 +291,15 @@ export function useMobileRemoteDevices(props: any) {
     const requestGeneration = ++remoteDevicesRequestGenerationRef.current;
     if (!hasSession) {
       setRemoteDevices([]);
+      return;
+    }
+    if (!publicAuthReady || !remoteAuthBootstrapReady) {
+      // Device inventory is user-global and requires public auth. During a
+      // partial restore, preserve the scoped session selected from storage and
+      // wait for the established auth repair path instead of replacing it with
+      // an unauthenticated empty/error result.
+      setRemoteDevicesLoading(false);
+      setRemoteDevicesError(null);
       return;
     }
     setRemoteDevicesLoading(true);
@@ -422,6 +432,7 @@ export function useMobileRemoteDevices(props: any) {
     hasSession,
     persistRemoteSessionMap,
     publicApiClient,
+    publicAuthReady,
     refreshAccessTokenSafely,
     remoteAuthBootstrapReady,
     remoteSessionByDeviceRef,

@@ -241,9 +241,16 @@ export function buildMobileNotificationSessionSnapshot(
 
 export function buildMobileNotificationResponseDeepLink(
   notificationData: NotificationTargetData,
-  _actionIdentifier?: string | null,
+  actionIdentifier?: string | null,
   _userText?: string | null
 ): string | undefined {
+  const notificationType = readNonEmptyString(notificationData, 'type');
+  if (
+    notificationType === 'tool_approval_required' &&
+    actionIdentifier !== 'view_session'
+  ) {
+    return undefined;
+  }
   return buildMobileNotificationDeepLink(notificationData);
 }
 

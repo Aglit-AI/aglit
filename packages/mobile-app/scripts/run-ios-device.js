@@ -194,6 +194,12 @@ const HOST_IOS_DEVICE_CLIENT_PATH = path.join(
   'iphone',
   'host-ios-device-client.js'
 );
+const {
+  deviceName,
+  deviceUdid,
+  listPhysicalIosDevices,
+  selectPhysicalIosDevice,
+} = require('./ios-physical-device-safety');
 
 createSymlinkIfNeeded(
   path.join(WORKSPACE_ROOT, 'node_modules', 'react-native'),
@@ -547,20 +553,6 @@ function buildWithHostCodeSigning(buildArgs, options) {
   }
 }
 
-function parseDeviceSpecifier(value) {
-  if (!value) {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (trimmed.includes('=')) {
-    return trimmed;
-  }
-  if (/^[0-9a-fA-F-]+$/.test(trimmed)) {
-    return `id=${trimmed}`;
-  }
-  return `name=${trimmed}`;
-}
-
 let metroProcess = null;
 let metroStartedExternally = false;
 let hostBridgeDevClientServerUrl = null;
@@ -694,7 +686,16 @@ function buildDevClientServerUrl() {
   }
 
   if (hostBridgeDevClientServerUrl) {
-    return withDevClientDefaults(hostBridgeDevClientServerUrl);
+    const directBundleUrl = new URL(hostBridgeDevClientServerUrl);
+    directBundleUrl.pathname = '/.expo/.virtual-metro-entry.bundle';
+    directBundleUrl.searchParams.set('platform', 'ios');
+    directBundleUrl.searchParams.set('dev', 'true');
+    directBundleUrl.searchParams.set('hot', 'false');
+    directBundleUrl.searchParams.set('transform.engine', 'hermes');
+    directBundleUrl.searchParams.set('transform.bytecode', '1');
+    directBundleUrl.searchParams.set('transform.routerRoot', 'app');
+    directBundleUrl.searchParams.set('unstable_transformProfile', 'hermes-stable');
+    return withDevClientDefaults(directBundleUrl.toString());
   }
 
   const port = getMetroPort();
@@ -758,7 +759,7 @@ async function validateHostBridgeMetroProxy(url) {
   }
 }
 
-async function startHostBridgeMetroProxy() {
+async function startHostBridgeMetroProxy(udid) {
   if (!HOST_IOS_BRIDGE_URL || HOST_IOS_METRO_PROXY_DISABLED) {
     return null;
   }
@@ -797,6 +798,7 @@ async function startHostBridgeMetroProxy() {
         targetHost,
         targetPort,
         listenPort,
+        udid,
         ...(HOST_IOS_METRO_PROXY_BIND || defaultIphoneReachableHost
           ? { listenHost: HOST_IOS_METRO_PROXY_BIND || defaultIphoneReachableHost }
           : {}),
@@ -820,12 +822,12 @@ async function startHostBridgeMetroProxy() {
         if (!response.ok || body?.ok === false || !body?.url) {
           throw new Error(body?.error || response.statusText || 'host bridge Metro proxy failed');
         }
-        if (!(await validateHostBridgeMetroProxy(body.url))) {
+        if (body.validated !== true && !(await validateHostBridgeMetroProxy(body.url))) {
           throw new Error(`host bridge Metro proxy did not pass /status validation at ${body.url}`);
         }
         hostBridgeDevClientServerUrl = body.url;
         console.log(
-          `[mobile-app] Host iOS Metro proxy ready: ${body.url} -> http://${targetHost}:${targetPort}`
+          `[mobile-app] Host iOS Metro proxy ready (${body.transport || 'network'}): ${body.url} -> http://${targetHost}:${targetPort}`
         );
         return body;
       } catch (error) {
@@ -879,12 +881,6 @@ function withTemporaryXcodeEnvUpdates(contents, callback) {
 }
 
 async function resolveTargetDevice() {
-  const overrideSpecifier = parseDeviceSpecifier(EXPLICIT_DEVICE);
-  if (overrideSpecifier) {
-    console.log(`[mobile-app] Using device override: ${overrideSpecifier}`);
-    return overrideSpecifier;
-  }
-
   try {
     const tmpPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-devicectl-'));
     const jsonPath = path.join(tmpPath, 'devices.json');
@@ -894,21 +890,25 @@ async function resolveTargetDevice() {
     if (result.status === 0 && fs.existsSync(jsonPath)) {
       const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
       const devices = data?.result?.devices ?? [];
-      const iosDevices = devices.filter(device => {
-        const platform = device?.hardwareProperties?.platform ?? '';
-        const state = device?.connectionProperties?.pairingState ?? '';
-        return platform === 'iOS' && state !== 'unpaired';
-      });
+      const iosDevices = listPhysicalIosDevices(devices);
 
       fs.rmSync(tmpPath, { recursive: true, force: true });
+
+      if (EXPLICIT_DEVICE) {
+        const device = selectPhysicalIosDevice(devices, EXPLICIT_DEVICE);
+        const udid = deviceUdid(device);
+        const name = deviceName(device);
+        console.log(`[mobile-app] Targeting connected physical iPhone ${name} (${udid}).`);
+        return `id=${udid}`;
+      }
 
       if (iosDevices.length === 0) {
         console.log('[mobile-app] No connected iOS devices found.');
         return null;
       } else if (iosDevices.length === 1) {
         const device = iosDevices[0];
-        const udid = device.hardwareProperties?.udid ?? device.identifier;
-        const name = device.deviceProperties?.name ?? device.hardwareProperties?.marketingName;
+        const udid = deviceUdid(device);
+        const name = deviceName(device);
         console.log(`[mobile-app] Found 1 iOS device: ${name} (${udid})`);
         if (udid) {
           console.log(`[mobile-app] Targeting iOS device ${name ?? 'unknown'} (${udid}).`);
@@ -922,8 +922,8 @@ async function resolveTargetDevice() {
         // Multiple devices connected - prompt user to select
         console.log(`[mobile-app] Found ${iosDevices.length} iOS devices:`);
         iosDevices.forEach((device, index) => {
-          const name = device.deviceProperties?.name ?? device.hardwareProperties?.marketingName;
-          const udid = device.hardwareProperties?.udid ?? device.identifier;
+          const name = deviceName(device);
+          const udid = deviceUdid(device);
           console.log(`  ${index + 1}. ${name} (${udid})`);
         });
 
@@ -939,9 +939,8 @@ async function resolveTargetDevice() {
             const index = parseInt(answer) - 1;
             if (index >= 0 && index < iosDevices.length) {
               const device = iosDevices[index];
-              const udid = device.hardwareProperties?.udid ?? device.identifier;
-              const name =
-                device.deviceProperties?.name ?? device.hardwareProperties?.marketingName;
+              const udid = deviceUdid(device);
+              const name = deviceName(device);
               console.log(`[mobile-app] Targeting iOS device ${name ?? 'unknown'} (${udid}).`);
               resolve(`id=${udid}`);
             } else {
@@ -1159,7 +1158,7 @@ process.on('unhandledRejection', reason => {
       if (IOS_LAUNCH_ONLY) {
         if (!IOS_EMBEDDED_BUNDLE) {
           await ensureMetro();
-          await startHostBridgeMetroProxy();
+          await startHostBridgeMetroProxy(device.udid);
         }
         const initialUrl = IOS_EMBEDDED_BUNDLE ? null : buildDevClientServerUrl();
         console.log(
@@ -1206,7 +1205,7 @@ process.on('unhandledRejection', reason => {
       if (IOS_APP_PATH) {
         if (!IOS_EMBEDDED_BUNDLE) {
           await ensureMetro();
-          await startHostBridgeMetroProxy();
+          await startHostBridgeMetroProxy(device.udid);
         }
         installAndLaunchViaHostBridge(device, resolveHomePath(IOS_APP_PATH));
         console.log('[mobile-app] Installed configured iOS app through the host bridge.');
@@ -1222,7 +1221,7 @@ process.on('unhandledRejection', reason => {
       }
       if (!IOS_EMBEDDED_BUNDLE) {
         await ensureMetro();
-        await startHostBridgeMetroProxy();
+        await startHostBridgeMetroProxy(device.udid);
       }
       const appPath = buildForHostBridge();
       installAndLaunchViaHostBridge(device, appPath);
