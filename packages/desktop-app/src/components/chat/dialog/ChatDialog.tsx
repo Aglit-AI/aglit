@@ -5627,8 +5627,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     hasVisibleChatMessages,
     hasExplicitStreamSelection: hasExplicitPublicStreamExpansion,
   });
+  // Keep an explicit mobile thumbnail selection fullscreen after the native shell rotates the
+  // WebView. Landscape width can cross the desktop breakpoint, but that must not demote the
+  // user-requested fullscreen surface back into the legacy split layout.
+  const shouldRenderMobileFullscreenStreamLayout = shouldUseMobileFullscreenStreamLayout({
+    isCompactPublicViewport,
+    isMobileEmbeddedPublicChat,
+    hasExplicitStreamSelection: hasExplicitPublicStreamExpansion,
+    hasLiveStream: Boolean(livePublicPaneStream),
+  });
   const shouldRenderPublicSplitLayout = Boolean(
     !suppressPublicStreamPaneResolved &&
+    !shouldRenderMobileFullscreenStreamLayout &&
     shouldUseDesktopSplitLayout &&
     (!isRemoteScopedWorkspaceStreamSurface || isRemoteSurfaceChatOpen) &&
     (isTerminalVisibleInPublicPane ||
@@ -5639,12 +5649,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     !suppressPublicStreamPaneResolved &&
     enableInlineRemoteStreamLayout &&
     ((isRemoteScopedWorkspaceStreamSurface && !isRemoteSurfaceChatOpen) ||
-      shouldUseMobileFullscreenStreamLayout({
-        isCompactPublicViewport,
-        isMobileLandscapeSplitViewport,
-        hasExplicitStreamSelection: hasExplicitPublicStreamExpansion,
-        hasLiveStream: Boolean(livePublicPaneStream),
-      }))
+      shouldRenderMobileFullscreenStreamLayout)
   );
   const shouldRenderPublicStackedStreamLayout = Boolean(
     (allowPublicSidebarStreamPane ||
@@ -6572,7 +6577,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     mainPanelMaxHeightClass,
     isWaveActive ? 'chat-dialog-wave' : '',
     containerClassName || '',
-    shouldRenderPublicStreamOnlyLayout && isCompactPublicViewport
+    shouldRenderMobileFullscreenStreamLayout
       ? 'fixed inset-0 z-[80] h-[100dvh] max-h-none w-screen rounded-none bg-black'
       : 'relative',
   ]
@@ -7100,6 +7105,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const mainPanel = (
     <div
+      data-aglit-mobile-stream-surface={isPublicLayout ? 'true' : undefined}
       className={`${mainPanelClasses} ${workspaceThemeActive ? 'workspace-chat-theme-active' : ''}`}
       style={workspaceThemeActive ? workspaceThemeStyle : undefined}
     >

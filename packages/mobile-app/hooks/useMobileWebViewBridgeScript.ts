@@ -1223,16 +1223,14 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       var reportDesktopStreamState = function (force) {
         try {
           var streamPlayer = document.querySelector(
-            '.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"],' +
-              '.aglit-new-chat-remote-desktop-panel [data-testid="webrtc-live-stream-player"]'
+            '[data-aglit-mobile-stream-surface="true"] [data-testid="webrtc-live-stream-player"]'
           );
           var expandedFrame = document.querySelector(
             '.aglit-new-chat-desktop-frame.is-mobile-stream-expanded,' +
               '.aglit-new-chat-desktop-frame.is-remote-launched-desktop'
           );
           var fullscreenPlayer = document.querySelector(
-            '.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"],' +
-              '.aglit-new-chat-remote-desktop-panel [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]'
+            '[data-aglit-mobile-stream-surface="true"] [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]'
           );
           var active = Boolean(streamPlayer);
           var fullscreen = Boolean(expandedFrame || fullscreenPlayer);

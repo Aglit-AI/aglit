@@ -7951,6 +7951,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             </section>
           ) : (
             <section
+              data-aglit-mobile-stream-surface="true"
               className={`aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden rounded-[20px] border-0 bg-white ${
                 rightChatPanelOpen ? 'is-chat-open' : ''
               } ${

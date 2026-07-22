@@ -484,23 +484,23 @@ describe('useLiveStreamUI helper logic', () => {
     expect(
       shouldUseMobileFullscreenStreamLayout({
         isCompactPublicViewport: true,
-        isMobileLandscapeSplitViewport: false,
+        isMobileEmbeddedPublicChat: false,
         hasExplicitStreamSelection: true,
         hasLiveStream: true,
       })
     ).toBe(true);
     expect(
       shouldUseMobileFullscreenStreamLayout({
-        isCompactPublicViewport: true,
-        isMobileLandscapeSplitViewport: true,
+        isCompactPublicViewport: false,
+        isMobileEmbeddedPublicChat: true,
         hasExplicitStreamSelection: true,
         hasLiveStream: true,
       })
-    ).toBe(false);
+    ).toBe(true);
     expect(
       shouldUseMobileFullscreenStreamLayout({
         isCompactPublicViewport: false,
-        isMobileLandscapeSplitViewport: false,
+        isMobileEmbeddedPublicChat: false,
         hasExplicitStreamSelection: true,
         hasLiveStream: true,
       })
