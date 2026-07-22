@@ -143,6 +143,15 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   },
   {
     worker: 'user-management-worker',
+    method: 'GET',
+    path: '/me/session-transfer',
+    authn: 'Session cookie or bearer token via requireAuth.',
+    authz:
+      'Authenticated user only. The transfer payload is derived from the current validated session and effective subject.',
+    coveredBy: ['public-api-worker.e2e.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
     method: 'PUT',
     path: '/me',
     authn: 'Session cookie or bearer token via requireAuth.',

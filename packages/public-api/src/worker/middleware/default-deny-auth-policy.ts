@@ -1,6 +1,6 @@
 import type { Context, Next } from 'hono';
 
-type RouteMatcher = {
+export type RouteMatcher = {
   method: string;
   pattern: RegExp;
 };

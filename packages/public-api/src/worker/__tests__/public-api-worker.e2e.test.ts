@@ -27,6 +27,11 @@ const decodeBase64Url = (value: string): string => {
 
 const createEnv = () => ({
   USER_REGISTRY: createInMemoryKV(),
+  EMAIL_TO_USER_ID: createInMemoryKV(),
+  USER_SESSIONS: createInMemoryKV(),
+  USER_TUNNELS: createInMemoryKV(),
+  PUSH_DEVICES: createInMemoryKV(),
+  SCOPED_REMOTE_DEVICES: createInMemoryKV(),
   SUBDOMAIN_REGISTRY: createInMemoryKV(),
   SUBSCRIPTION_REGISTRY: createInMemoryKV(),
   DEMO_REQUESTS: createInMemoryKV(),
@@ -79,6 +84,93 @@ describe('Public API worker security and CORS', () => {
 
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toBe('https://app.aglit.ai/remote-access');
+    expect(env.ASSETS.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['/api/companies/me/roles', 'mounted company route'],
+    ['/api/companies/me/roles/', 'mounted company route with trailing slash'],
+    ['/api/unknown-auth-boundary-probe', 'unknown API route'],
+    ['/api/users/me/devices', 'user-global device route'],
+    ['/api/users/me/session-transfer', 'mounted user-global session transfer route'],
+    ['/me/session-transfer', 'top-level session transfer route'],
+    [
+      '/remote-access/api/workspaces/workspace-1/devices/device-1/system/health',
+      'device-scoped route',
+    ],
+  ])('denies unauthenticated %s before mounted workers or fallbacks (%s)', async path => {
+    const assetFetch = jest.fn(
+      async () =>
+        new Response('<!doctype html><title>unexpected shell</title>', {
+          headers: { 'Content-Type': 'text/html' },
+        })
+    );
+    const notificationFetch = jest.fn(async () => new Response('unexpected capability worker'));
+    const subscriptionInitializerAccess = jest.fn(() => 'sk_test');
+    const env = {
+      ...createEnv(),
+      ENVIRONMENT: 'production',
+      ASSETS: { fetch: assetFetch },
+      NOTIFICATION_CAPABILITIES: { fetch: notificationFetch },
+    };
+    Object.defineProperty(env, 'STRIPE_SECRET_KEY', {
+      configurable: true,
+      enumerable: true,
+      get: subscriptionInitializerAccess,
+    });
+
+    const response = await app.request(path, { method: 'GET' }, env);
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('content-type')).toContain('application/json');
+    expect(await response.json()).toEqual(
+      expect.objectContaining({
+        error: 'Unauthorized',
+      })
+    );
+    expect(subscriptionInitializerAccess).not.toHaveBeenCalled();
+    expect(notificationFetch).not.toHaveBeenCalled();
+    expect(assetFetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps unknown authenticated API fallthrough metadata-free and outside ASSETS', async () => {
+    const env = {
+      ...createEnv(),
+      ENVIRONMENT: 'production',
+      ASSETS: {
+        fetch: jest.fn(
+          async () =>
+            new Response('<!doctype html><title>unexpected shell</title>', {
+              headers: { 'Content-Type': 'text/html' },
+            })
+        ),
+      },
+    };
+    await env.USER_SESSIONS.put(
+      'session:session-boundary-test',
+      JSON.stringify({
+        sessionId: 'session-boundary-test',
+        userId: 'user-boundary-test',
+        email: 'boundary@example.com',
+        csrfToken: 'csrf-boundary-test',
+        isValid: true,
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      })
+    );
+
+    const response = await app.request(
+      '/api/unknown-authenticated-boundary-probe',
+      {
+        method: 'GET',
+        headers: { Cookie: 'aglit_session_id=session-boundary-test' },
+      },
+      env
+    );
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get('content-type')).toContain('application/json');
+    expect(await response.json()).toEqual({ error: 'Not Found' });
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
 

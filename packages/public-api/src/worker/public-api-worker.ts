@@ -15,8 +15,11 @@ import {
 } from '@aglit-ai/types';
 import { Hono } from 'hono';
 import userManagementApp, {
+  USER_WORKER_PUBLIC_ROUTES,
   createAuthenticatedPublicApiWorkerDependencies,
   createPushNotificationManagementWorkerDependencies,
+  ensureUserManagementAuthServices,
+  requireAuth,
 } from './user-management-worker';
 import companyManagementApp from './company-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
@@ -41,6 +44,10 @@ import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import { createRequestObservabilityMiddleware } from './middleware/request-observability';
 import { getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
 import { getCloudflareRealtimeHealth } from './cloudflare-realtime-sfu';
+import {
+  buildRouteMatcher,
+  createDefaultDenyAuthMiddleware,
+} from './middleware/default-deny-auth-policy';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
@@ -136,6 +143,42 @@ const fetchAssetFromBinding = (
   }
   return env.ASSETS.fetch(request as never) as unknown as Response | Promise<Response>;
 };
+
+const API_NAMESPACE_PREFIXES = [
+  '/api',
+  '/auth',
+  '/oauth',
+  '/users',
+  '/me',
+  '/companies',
+  '/session',
+  '/workspace-branding',
+  '/remote-access/api',
+] as const;
+
+const isApiNamespacePath = (pathname: string): boolean =>
+  API_NAMESPACE_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`));
+
+const metadataFreeNotFoundResponse = (): Response =>
+  Response.json({ error: 'Not Found' }, { status: 404 });
+
+const PARENT_PUBLIC_API_ROUTES = [
+  ...USER_WORKER_PUBLIC_ROUTES,
+  buildRouteMatcher('POST', /^\/api\/demo-requests$/),
+  // These isolated capability routes validate their own signed action/asset
+  // credentials in NOTIFICATION_CAPABILITIES.
+  buildRouteMatcher('POST', /^\/remote-access\/api\/notification-actions$/),
+  buildRouteMatcher('GET', /^\/remote-access\/api\/notification-assets\/[^/]+$/),
+  buildRouteMatcher('HEAD', /^\/remote-access\/api\/notification-assets\/[^/]+$/),
+];
+
+const requireParentApiAuth = createDefaultDenyAuthMiddleware(
+  PARENT_PUBLIC_API_ROUTES,
+  async (c, next) => {
+    ensureUserManagementAuthServices(c as never);
+    return requireAuth(c as never, next);
+  }
+);
 
 // CORS configuration
 const CORS_ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
@@ -268,6 +311,16 @@ app.use(
     logPrefix: '[PublicAPI]',
   })
 );
+
+// Consolidated pre-dispatch boundary. Scoped/API requests initialize the same
+// auth services and execute the same deny-by-default policy as user routes
+// before any dev proxy, mounted worker, tunnel, bootstrap, or asset fallback.
+app.use('*', async (c, next) => {
+  if (!isApiNamespacePath(c.req.path)) {
+    return next();
+  }
+  return requireParentApiAuth(c as never, next);
+});
 
 app.use('*', async (c, next) => {
   const env = c.env;
@@ -800,6 +853,9 @@ app.post('/auth/apple/callback', async c => {
 
 // 404 handler
 app.notFound(c => {
+  if (isApiNamespacePath(c.req.path)) {
+    return metadataFreeNotFoundResponse();
+  }
   if (
     (c.req.method === 'GET' || c.req.method === 'HEAD') &&
     c.env.ASSETS &&
@@ -808,13 +864,7 @@ app.notFound(c => {
     return fetchAssetFromBinding(c.env, c.req.raw) as Response | Promise<Response>;
   }
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
-  return c.json(
-    {
-      error: 'Not Found',
-      message: `Route ${c.req.method} ${c.req.path} not found`,
-    },
-    404
-  );
+  return metadataFreeNotFoundResponse();
 });
 
 // Global error handler

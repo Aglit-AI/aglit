@@ -28,6 +28,16 @@ const extractProtectedRoutes = (filename: string): Array<{ method: string; path:
 };
 
 describe('authz route matrix', () => {
+  it('records the authenticated session-transfer route', () => {
+    expect(AUTHZ_ROUTE_MATRIX).toContainEqual(
+      expect.objectContaining({
+        worker: 'user-management-worker',
+        method: 'GET',
+        path: '/me/session-transfer',
+      })
+    );
+  });
+
   it('covers every protected route in the audited workers exactly once', () => {
     const actualKeys = new Set<string>();
     for (const source of WORKER_ROUTE_SOURCES) {

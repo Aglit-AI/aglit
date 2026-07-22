@@ -187,7 +187,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
 }
 
 // Create Hono app with type safety
-type WorkerContext = Context<{ Bindings: Env; Variables: Variables }>;
+export type WorkerContext = Context<{ Bindings: Env; Variables: Variables }>;
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use('*', async (c, next) => {
@@ -728,8 +728,7 @@ const GENERATED_WORKSPACE_METADATA_BY_ID_OR_SLUG = (() => {
       ...(Array.isArray(workspace.primaryAssistantExamplePhrases)
         ? {
             primaryAssistantExamplePhrases: workspace.primaryAssistantExamplePhrases.filter(
-              (phrase): phrase is string =>
-                typeof phrase === 'string' && phrase.trim().length > 0
+              (phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0
             ),
           }
         : {}),
@@ -1910,7 +1909,10 @@ const loadGlobalRemoteDeviceByDeviceId = async (
     return null;
   }
   try {
-    return normalizeScopedRemoteDeviceListRow(JSON.parse(raw), globalRemoteDeviceKey(normalizedDeviceId));
+    return normalizeScopedRemoteDeviceListRow(
+      JSON.parse(raw),
+      globalRemoteDeviceKey(normalizedDeviceId)
+    );
   } catch {
     return null;
   }
@@ -2746,33 +2748,55 @@ const resolveAssociatedCompanyForUser = async (
 // Note: CORS is handled by the main public-api-worker.ts
 // No need to add CORS middleware here as it will be inherited
 
-// Initialize services middleware
-app.use('*', async (c, next) => {
+// Minimal auth-only services reused by the parent pre-dispatch boundary.
+export const ensureUserManagementAuthServices = (c: WorkerContext): void => {
+  if (c.get('userService') && c.get('authService')) {
+    return;
+  }
   const userService = new UserInformationService(c.env.USER_REGISTRY, c.env.EMAIL_TO_USER_ID);
   const authService = new AuthorizationService(c.env.USER_SESSIONS);
-  let subscriptionService: SubscriptionService | undefined;
-
-  try {
-    subscriptionService = new SubscriptionService(
-      c.env.SUBSCRIPTION_REGISTRY,
-      c.env.STRIPE_SECRET_KEY,
-      c.env,
-      c.env.USER_REGISTRY,
-      c.env.ENTERPRISE_SEATS,
-      c.env.EMAIL_TO_USER_ID
-    );
-  } catch (error) {
-    console.error('[UserManagement] Failed to initialize SubscriptionService:', error);
-  }
-
   c.set('userService', userService);
   c.set('authService', authService);
-  if (subscriptionService) {
-    c.set('subscriptionService', subscriptionService);
-  }
+};
 
+const initializeUserManagementAuthServices: MiddlewareHandler<{
+  Bindings: Env;
+  Variables: Variables;
+}> = async (c, next) => {
+  ensureUserManagementAuthServices(c);
   await next();
-});
+};
+
+// Route services remain mounted-worker scoped. In particular, the parent auth
+// gate never constructs SubscriptionService for protected or public exceptions.
+export const initializeUserManagementServices: MiddlewareHandler<{
+  Bindings: Env;
+  Variables: Variables;
+}> = async (c, next) => {
+  await initializeUserManagementAuthServices(c, async () => {
+    let subscriptionService: SubscriptionService | undefined;
+
+    try {
+      subscriptionService = new SubscriptionService(
+        c.env.SUBSCRIPTION_REGISTRY,
+        c.env.STRIPE_SECRET_KEY,
+        c.env,
+        c.env.USER_REGISTRY,
+        c.env.ENTERPRISE_SEATS,
+        c.env.EMAIL_TO_USER_ID
+      );
+    } catch (error) {
+      console.error('[UserManagement] Failed to initialize SubscriptionService:', error);
+    }
+
+    if (subscriptionService) {
+      c.set('subscriptionService', subscriptionService);
+    }
+    await next();
+  });
+};
+
+app.use('*', initializeUserManagementServices);
 
 app.use('*', async (c, next) => {
   await next();
@@ -2853,7 +2877,7 @@ const resolveStoredUserByEmail = async (
 };
 
 // Authentication middleware (for protected routes)
-const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
+export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   if (c.get('authenticatedUser')) {
     await next();
     return;
@@ -3229,7 +3253,7 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 // USER MANAGEMENT ROUTES
 // =============================================================================
 
-const USER_WORKER_PUBLIC_ROUTES = [
+export const USER_WORKER_PUBLIC_ROUTES = [
   buildRouteMatcher('GET', /^\/oauth\/microsoft\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/request-token$/),
@@ -6784,10 +6808,13 @@ app.get('/me/devices', requireAuth, async c => {
       type: 'text',
       cacheTtlBypass: true,
     } as any).catch(error => {
-      console.warn('[UserManagement] Personal device KV unavailable; continuing with authorized sources', {
-        subjectUserId: acting.subject.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      console.warn(
+        '[UserManagement] Personal device KV unavailable; continuing with authorized sources',
+        {
+          subjectUserId: acting.subject.id,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      );
       return null;
     });
 
@@ -6807,10 +6834,13 @@ app.get('/me/devices', requireAuth, async c => {
       c.env,
       acting.memberships
     ).catch(error => {
-      console.warn('[UserManagement] Scoped device KV unavailable; continuing without shared rows', {
-        actorUserId: acting.actor.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      console.warn(
+        '[UserManagement] Scoped device KV unavailable; continuing without shared rows',
+        {
+          actorUserId: acting.actor.id,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      );
       return [];
     });
     const managedDevices = listManagedRegistryDevicesForUser(acting.subject);
@@ -6959,7 +6989,8 @@ app.get('/me/devices', requireAuth, async c => {
           lastUpdated: lastUpdated ?? existing.lastUpdated,
           lastSeen: lastSeen ?? existing.lastSeen,
           lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId, managedWorkspaceId),
-          lastDesktopFrameUpdatedAt: lastSeen ?? lastUpdated ?? existing.lastSeen ?? existing.lastUpdated,
+          lastDesktopFrameUpdatedAt:
+            lastSeen ?? lastUpdated ?? existing.lastSeen ?? existing.lastUpdated,
           isHealthy: hasHealthTimestamp
             ? isRemoteDeviceHealthy(
                 {
