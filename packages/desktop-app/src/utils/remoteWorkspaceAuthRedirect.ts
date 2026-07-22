@@ -62,7 +62,7 @@ export const normalizeUserFacingRemoteRedirectTarget = (currentUrl: string): str
 
   if (deviceId && workspaceId) {
     if (surface === 'home') {
-      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceWorkspaceHome', {
+      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
         deviceId,
         workspaceId,
       });
@@ -79,15 +79,9 @@ export const normalizeUserFacingRemoteRedirectTarget = (currentUrl: string): str
       });
     }
   } else if (deviceId) {
-    if (surface === 'chat' || surface === 'computer' || surface === 'terminal') {
-      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceChat', {
-        deviceId,
-      });
-    } else {
-      redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceHome', {
-        deviceId,
-      });
-    }
+    redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceChat', {
+      deviceId,
+    });
   } else {
     redirectUrl.pathname = '/';
   }

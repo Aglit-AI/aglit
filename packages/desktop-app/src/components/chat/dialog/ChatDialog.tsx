@@ -591,9 +591,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       : props.initialRemoteSurface;
   const isRemoteScopedWorkspaceChatSurface =
     isRemoteScopedPublicLayout &&
-    (remoteScopedSurface === 'chat' ||
-      remoteScopedSurface === 'new-chat' ||
-      remoteScopedSurface === 'home');
+    (remoteScopedSurface === 'chat' || remoteScopedSurface === 'new-chat');
   const isRemoteScopedWorkspaceComputerSurface =
     isRemoteScopedPublicLayout && remoteScopedSurface === 'computer';
   const isRemoteScopedWorkspaceTerminalSurface =

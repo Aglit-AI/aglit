@@ -34,8 +34,33 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
       'const initialView = (routeFromLocation?.matched ? routeFromLocation.page : routeView) as View'
     );
     expect(source).toContain(
-      "routeFromLocation?.matched\n        ? {\n            view: routeFromLocation.page,\n            sessionId: routeFromLocation.sessionId,"
+      'routeFromLocation?.matched\n        ? {\n            view: routeFromLocation.page,\n            sessionId: routeFromLocation.sessionId,'
     );
+  });
+
+  it('canonicalizes the legacy suffix-less workspace entry to the chats route', () => {
+    expect(source).toContain("routeFromLocation?.routeId !== 'deviceWorkspaceHome'");
+    expect(source).toContain("view: 'new-chat'");
+    expect(source).toContain('workspaceId: routeFromLocation.workspaceId');
+  });
+
+  it('resolves missing device and workspace scope before writing a canonical route', () => {
+    expect(source).toContain('if (!effectiveDeviceId && !localRemoteDevHost) {');
+    expect(source).toContain(
+      'const deviceWorkspaceResult = await routeToFirstAvailableUserWorkspace();'
+    );
+    expect(source).toContain(
+      'if (!workspaceReferenceId && effectiveDeviceId && !isConcreteChatSessionWithoutWorkspace) {'
+    );
+    expect(source).toContain('workspaceId: fallbackWorkspaceId,');
+  });
+
+  it('removes a redundant primary workspace agent from the public URL', () => {
+    expect(source).toContain('explicitRouteAgentId === explicitWorkspaceAssistantAgentId');
+    expect(source).toContain('normalizedSessionInitAgentId === ROOT_AGENT_ID');
+    expect(source).toContain('The backend workspace context is authoritative for its primary');
+    expect(source).toContain('agentId: shouldClearPrimaryAgent ? null : routeAgentId');
+    expect(source).toContain('sessionInitAgentId: null,');
   });
 
   it('keeps explicit device and workspace routes authoritative during recovery', () => {

@@ -36,6 +36,39 @@ route assembler
 device-scoped runtime / Cloudflare Realtime / metadata-free response
 ```
 
+## Browser route canonicalization
+
+The static shell accepts legacy incomplete entry paths so Cloudflare can serve the same SPA asset,
+but those paths are never distinct visual surfaces. The client replaces them with a canonical chat
+path after authenticated scope discovery:
+
+```text
+/ or /devices
+  -> first authorized device
+  -> first authorized workspace
+  -> /devices/:deviceId/workspaces/:workspaceId/chats
+
+/devices/:deviceId
+  -> first authorized workspace on that device
+  -> /devices/:deviceId/workspaces/:workspaceId/chats
+
+/devices/:deviceId/workspaces/:workspaceId
+  -> /devices/:deviceId/workspaces/:workspaceId/chats
+```
+
+The suffix-less device and workspace routes remain OpenAPI-declared static-shell entry points only;
+their page type is `new-chat`, so they cannot mount the retired remote home shell while resolution is
+in progress. Route identifiers still provide routing context and do not bypass authorization.
+
+The Public API worker must route `/` and `/devices` through the same remote handler as
+`/remote-access`; it must never return the raw asset-binding `index.html` for these entry points.
+The handler canonicalizes them to `/remote-access`, applies public authentication, and only then
+mounts the metadata-bearing shell that resolves the first authorized device and workspace.
+
+Workspace primary assistants are also implicit route context. Once the authenticated workspace
+bootstrap resolves its backend-provided primary assistant, the client removes a matching `agentId`
+query parameter. Explicit non-primary employee deep links keep their `agentId` parameter.
+
 ## Regression requirements
 
 Boundary tests must prove deterministic device routing, cookie isolation, static shell rewriting, idempotent-only retries, complete Realtime route registration, and deny-by-default unauthenticated behavior. Production validation uses the stable `app.aglit.ai` alias with explicit `workspaceId` and `deviceId`; direct tunnel hostnames are not acceptance proof.

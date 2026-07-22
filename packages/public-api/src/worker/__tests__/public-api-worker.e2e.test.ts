@@ -43,7 +43,7 @@ const createEnv = () => ({
 });
 
 describe('Public API worker security and CORS', () => {
-  it('serves the app shell at the production app root without redirecting to marketing', async () => {
+  it('routes the production app root through authenticated remote bootstrap', async () => {
     const env = {
       ...createEnv(),
       ENVIRONMENT: 'production',
@@ -61,14 +61,25 @@ describe('Public API worker security and CORS', () => {
 
     const response = await app.request('https://app.aglit.ai/', { method: 'GET' }, env);
 
-    expect(response.status).toBe(200);
-    expect(response.headers.get('location')).toBeNull();
-    expect(response.headers.get('Content-Type')).toContain('text/html');
-    const body = await response.text();
-    expect(body).toContain('workspace-page');
-    expect(body).not.toContain('allen@aglit.ai');
-    expect(body).not.toContain('*@aglit.ai');
-    expect(env.ASSETS.fetch).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('https://app.aglit.ai/remote-access');
+    expect(env.ASSETS.fetch).not.toHaveBeenCalled();
+  });
+
+  it('routes the incomplete devices root through authenticated remote bootstrap', async () => {
+    const env = {
+      ...createEnv(),
+      ENVIRONMENT: 'production',
+      ASSETS: {
+        fetch: jest.fn(async () => new Response('unexpected raw asset')),
+      },
+    };
+
+    const response = await app.request('https://app.aglit.ai/devices', { method: 'GET' }, env);
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('https://app.aglit.ai/remote-access');
+    expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
 
   it('adds security headers on health responses', async () => {
@@ -119,10 +130,10 @@ describe('Public API worker security and CORS', () => {
     expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull();
   });
 
-  it('keeps security headers on 404 responses', async () => {
+  it('denies unauthenticated unknown routes with security headers', async () => {
     const response = await app.request('/missing', { method: 'GET' }, createEnv());
 
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(401);
     expect(response.headers.get('X-Frame-Options')).toBe('DENY');
     expect(response.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
   });
@@ -340,11 +351,11 @@ describe('Public API worker security and CORS', () => {
 
   it('does not expose a public email send route', async () => {
     const response = await app.request('/api/emails/send', { method: 'POST' }, createEnv());
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(401);
   });
 
   it('does not expose an internal email send route', async () => {
     const response = await app.request('/api/internal/email/send', { method: 'POST' }, createEnv());
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(401);
   });
 });

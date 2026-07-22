@@ -1,10 +1,30 @@
 import type { RemoteDesktopDevice } from '@aglit-ai/public-api-client';
+import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 
 import { hasOAuthCallbackParams } from './postLoginRedirect';
 
 export type AppRootWorkspaceRedirectTarget = {
   deviceId: string;
   workspaceId: string;
+};
+
+export const buildAuthenticatedAppRootPath = (options: {
+  deviceId?: string | null;
+  workspaceId?: string | null;
+}): string => {
+  const deviceId = options.deviceId?.trim() ?? '';
+  const workspaceId = options.workspaceId?.trim() ?? '';
+
+  if (deviceId && workspaceId) {
+    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
+      deviceId,
+      workspaceId,
+    });
+  }
+  if (deviceId) {
+    return buildRemoteBrowserRoutePath('deviceChat', { deviceId });
+  }
+  return '/';
 };
 
 export const selectFirstBackendOrderedDeviceWorkspace = (

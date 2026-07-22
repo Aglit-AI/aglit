@@ -11,9 +11,7 @@ describe('remoteWorkspaceAuthRedirect', () => {
       buildRemoteWorkspaceLoginUrl(
         'https://anthropic.aglit.ai/remote-access?workspaceId=workspace123'
       )
-    ).toBe(
-      'https://app.aglit.ai/?redirectTo=https%3A%2F%2Fanthropic.aglit.ai%2F&login=1'
-    );
+    ).toBe('https://app.aglit.ai/?redirectTo=https%3A%2F%2Fanthropic.aglit.ai%2F&login=1');
   });
 
   it('builds a production app login redirect for browser-hosted scoped app routes', () => {
@@ -88,5 +86,18 @@ describe('remoteWorkspaceAuthRedirect', () => {
         routeScope: 'workspace',
       })
     ).toBe(false);
+  });
+
+  it('normalizes legacy home redirects to the canonical chats route', () => {
+    expect(
+      buildRemoteWorkspaceLoginUrl(
+        'http://anthropic.localhost:8788/remote-access?workspaceId=workspace123&deviceId=device123&surface=home',
+        {
+          localAppOrigin: 'http://app.localhost:6173',
+        }
+      )
+    ).toBe(
+      'http://app.localhost:6173/?redirectTo=http%3A%2F%2Fanthropic.localhost%3A8788%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats&login=1'
+    );
   });
 });

@@ -193,7 +193,7 @@ export const buildCanonicalRemoteDevicePath = (deviceId: string): string => {
   if (!normalizedDeviceId) {
     return REMOTE_DEVICE_PATH_PREFIX;
   }
-  return buildRemoteBrowserRoutePath('deviceHome', {
+  return buildRemoteBrowserRoutePath('deviceChat', {
     deviceId: normalizedDeviceId,
   });
 };
@@ -221,7 +221,7 @@ export const buildCanonicalRemoteDeviceViewPath = (
       deviceId: normalizedDeviceId,
     });
   }
-  return buildRemoteBrowserRoutePath('deviceHome', {
+  return buildRemoteBrowserRoutePath('deviceChat', {
     deviceId: normalizedDeviceId,
   });
 };
@@ -292,7 +292,7 @@ export const buildRemoteAccessViewPath = (
   deviceId: string,
   workspaceId: string,
   options?: {
-    page?: RemoteRoutePage | 'container' | 'computer' | 'terminal';
+    page?: RemoteRoutePage | 'home' | 'container' | 'computer' | 'terminal';
     sessionId?: string | null;
   }
 ): string => {
@@ -302,7 +302,7 @@ export const buildRemoteAccessViewPath = (
     return buildRemoteChatPath(normalizedDeviceId);
   }
   if (options?.page === 'home') {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceHome', {
+    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
       deviceId: normalizedDeviceId,
       workspaceId: normalizedWorkspaceId,
     });
@@ -724,8 +724,7 @@ const getDesktopLocalApiBaseUrlInternal = (): string => {
       }
     })();
     const isRendererOrigin = candidate.origin === window.location.origin;
-    const port =
-      candidate.port && !isRendererOrigin ? candidate.port : runtimePort;
+    const port = candidate.port && !isRendererOrigin ? candidate.port : runtimePort;
     return `${candidateProtocol}//${rendererHost}:${port}`;
   } catch {
     try {

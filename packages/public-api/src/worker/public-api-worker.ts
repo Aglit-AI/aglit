@@ -137,9 +137,6 @@ const fetchAssetFromBinding = (
   return env.ASSETS.fetch(request as never) as unknown as Response | Promise<Response>;
 };
 
-const isRemoteDeviceSurfacePath = (pathname: string): boolean =>
-  pathname === '/devices' || pathname.startsWith('/devices/');
-
 // CORS configuration
 const CORS_ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const CORS_ALLOW_HEADERS = Array.from(
@@ -320,6 +317,17 @@ app.all('/remote-access/api/notification-assets/*', c =>
   c.env.NOTIFICATION_CAPABILITIES.fetch(c.req.raw)
 );
 
+const redirectIncompletePrimaryAppEntry = (c: { req: { url: string } }): Response => {
+  const url = new URL(c.req.url);
+  url.pathname = '/remote-access';
+  return Response.redirect(url.toString(), 302);
+};
+
+app.get('/', redirectIncompletePrimaryAppEntry);
+app.on('HEAD', '/', redirectIncompletePrimaryAppEntry);
+app.get('/devices', redirectIncompletePrimaryAppEntry);
+app.on('HEAD', '/devices', redirectIncompletePrimaryAppEntry);
+
 applyRemoteAccessApiRoutes(app);
 
 // Health check endpoint must be registered before mounted service apps so auth middleware
@@ -333,29 +341,6 @@ app.get('/health', c => {
     },
     timestamp: new Date().toISOString(),
   });
-});
-
-app.use('*', async (c, next) => {
-  if ((c.req.method === 'GET' || c.req.method === 'HEAD') && c.req.path === '/') {
-    const assetResponse = fetchAssetFromBinding(c.env, c.req.raw);
-    if (assetResponse) {
-      return assetResponse;
-    }
-  }
-  await next();
-});
-
-app.use('*', async (c, next) => {
-  if (
-    (c.req.method === 'GET' || c.req.method === 'HEAD') &&
-    isRemoteDeviceSurfacePath(c.req.path)
-  ) {
-    const assetResponse = fetchAssetFromBinding(c.env, c.req.raw);
-    if (assetResponse) {
-      return assetResponse;
-    }
-  }
-  await next();
 });
 
 const fetchRemoteAccessAsset = (
@@ -388,10 +373,6 @@ const serveRemoteDeviceSurfaceAsset = (
 
 app.get('/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
-app.get('/devices', c => serveRemoteDeviceSurfaceAsset(c, '/index.html'));
-app.get('/devices/*', c => serveRemoteDeviceSurfaceAsset(c, '/index.html'));
-app.on('HEAD', '/devices', c => serveRemoteDeviceSurfaceAsset(c, '/index.html'));
-app.on('HEAD', '/devices/*', c => serveRemoteDeviceSurfaceAsset(c, '/index.html'));
 app.post('/api/demo-requests', handleDemoRequest);
 
 // Mount service-specific workers with their path prefixes.

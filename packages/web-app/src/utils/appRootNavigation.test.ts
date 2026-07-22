@@ -2,12 +2,29 @@ import { describe, expect, it } from '@jest/globals';
 import type { RemoteDesktopDevice } from '@aglit-ai/public-api-client';
 
 import {
+  buildAuthenticatedAppRootPath,
   clearAuthenticatedLoginIntent,
   selectFirstBackendOrderedDeviceWorkspace,
   shouldAutoNavigateAuthenticatedAppRoot,
 } from './appRootNavigation';
 
 describe('authenticated app-root navigation', () => {
+  it('builds the canonical chats route for the first resolved device and workspace', () => {
+    expect(
+      buildAuthenticatedAppRootPath({
+        deviceId: 'first-device',
+        workspaceId: 'first-workspace',
+      })
+    ).toBe('/devices/first-device/workspaces/first-workspace/chats');
+  });
+
+  it('keeps incomplete root resolution on a chat entry route', () => {
+    expect(buildAuthenticatedAppRootPath({ deviceId: 'first-device' })).toBe(
+      '/devices/first-device/chats'
+    );
+    expect(buildAuthenticatedAppRootPath({})).toBe('/');
+  });
+
   it('selects the first backend-ordered enabled device with a selectable workspace', () => {
     const devices = [
       {

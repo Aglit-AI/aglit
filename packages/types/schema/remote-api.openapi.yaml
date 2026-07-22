@@ -51,10 +51,14 @@ x-aglit-browser-routes:
     page: tasks
   deviceHome:
     path: /devices/{deviceId}
-    page: home
+    # Legacy incomplete entry route. The client resolves the workspace and
+    # replaces this URL with the canonical chats route before rendering.
+    page: new-chat
   deviceWorkspaceHome:
     path: /devices/{deviceId}/workspaces/{workspaceId}
-    page: home
+    # Legacy incomplete entry route. Kept so the static SPA asset can load and
+    # immediately replace the URL with /chats.
+    page: new-chat
   deviceFileEditor:
     path: /devices/{deviceId}/files
     page: file-editor

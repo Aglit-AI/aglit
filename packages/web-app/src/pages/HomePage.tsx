@@ -22,7 +22,6 @@ import {
 } from '@aglit-ai/shared-ui';
 import {
   REMOTE_ACCESS_SESSION_SYNC_PATH,
-  buildRemoteBrowserRoutePath,
   getLocalAppPublicOrigin,
   getLocalDesktopRuntimeOrigin,
 } from '@aglit-ai/types';
@@ -46,6 +45,7 @@ import { useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
 import { trackEvent } from '../utils/analytics';
 import {
+  buildAuthenticatedAppRootPath,
   clearAuthenticatedLoginIntent,
   selectFirstBackendOrderedDeviceWorkspace,
   shouldAutoNavigateAuthenticatedAppRoot,
@@ -2052,17 +2052,10 @@ function MarketingHomePage() {
         : resolvedDeviceId
           ? getRemoteAccessAppOrigin()
           : APP_CHAT_BASE_URL || window.location.origin;
-      const targetPath =
-        resolvedDeviceId && normalizedWorkspaceId
-          ? buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
-              deviceId: resolvedDeviceId,
-              workspaceId: normalizedWorkspaceId,
-            })
-          : resolvedDeviceId
-            ? buildRemoteBrowserRoutePath('deviceChat', {
-                deviceId: resolvedDeviceId,
-              })
-            : '/';
+      const targetPath = buildAuthenticatedAppRootPath({
+        deviceId: resolvedDeviceId,
+        workspaceId: normalizedWorkspaceId,
+      });
       const targetUrl = new URL(targetPath, targetBaseOrigin);
       const isBareChatsRoute = /\/chats\/?$/.test(targetUrl.pathname);
       if (targetPath !== '/' && !isBareChatsRoute) {

@@ -18,11 +18,11 @@ describe('remote route paths', () => {
     });
   });
 
-  it('matches the personal device home route', () => {
+  it('treats the legacy device home route as an incomplete chat entry', () => {
     expect(matchRemoteRoute('/devices/device_123')).toMatchObject({
       matched: true,
       routeId: 'deviceHome',
-      page: 'home',
+      page: 'new-chat',
       sessionId: null,
       deviceId: 'device_123',
       workspaceId: null,
@@ -79,6 +79,13 @@ describe('remote route paths', () => {
       false
     );
     expect(matchRemoteRoute('/devices/device_123/chats').matched).toBe(true);
+    expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456')).toMatchObject({
+      matched: true,
+      routeId: 'deviceWorkspaceHome',
+      page: 'new-chat',
+      deviceId: 'device_123',
+      workspaceId: 'workspace_456',
+    });
     expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456/chats')).toMatchObject({
       matched: true,
       routeId: 'deviceWorkspaceChat',

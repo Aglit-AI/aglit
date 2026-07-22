@@ -1317,6 +1317,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const routeView = useRemoteRouteStore(state => state.view);
   const routeAgentId = useRemoteRouteStore(state => state.agentId);
+  const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
   const requestedSessionId = useRemoteRouteStore(state => state.sessionId);
   const routeFromLocation = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -1324,6 +1325,27 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
     return matchRemoteRoute(window.location.pathname ?? '');
   }, [requestedSessionId, routeDeviceId, routeView, routeWorkspaceId]);
+
+  useEffect(() => {
+    if (
+      routeFromLocation?.routeId !== 'deviceWorkspaceHome' ||
+      !routeFromLocation.deviceId ||
+      !routeFromLocation.workspaceId
+    ) {
+      return;
+    }
+
+    // The suffix-less workspace URL is retained only as a static-SPA entry
+    // route. Canonicalize it before auth/bootstrap can mount the retired home
+    // shell, keeping every hosted workspace surface on the shared chat design.
+    replaceRoute({
+      deviceId: routeFromLocation.deviceId,
+      workspaceId: routeFromLocation.workspaceId,
+      view: 'new-chat',
+      sessionId: null,
+    });
+  }, [replaceRoute, routeFromLocation]);
+
   const effectiveRouteDeviceId = routeDeviceId ?? routeFromLocation?.deviceId ?? null;
   const effectiveRouteWorkspaceId = routeWorkspaceId ?? routeFromLocation?.workspaceId ?? null;
   const hasExplicitScopedRoute = Boolean(
@@ -1359,6 +1381,43 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const explicitWorkspaceAssistantAgentId = normalizeExplicitNonRootAgentId(
     remoteResolvedContext?.resolvedAgentId
   );
+
+  useEffect(() => {
+    const normalizedSessionInitAgentId =
+      typeof window === 'undefined'
+        ? null
+        : firstMeaningfulLabel(
+            new URL(window.location.href).searchParams.get('sessionInitAgentId')
+          );
+    const shouldClearPrimaryAgent = Boolean(
+      explicitRouteAgentId &&
+      explicitWorkspaceAssistantAgentId &&
+      explicitRouteAgentId === explicitWorkspaceAssistantAgentId
+    );
+    const shouldClearImplicitSessionInit = Boolean(
+      normalizedSessionInitAgentId &&
+      (normalizedSessionInitAgentId === ROOT_AGENT_ID ||
+        normalizedSessionInitAgentId === explicitWorkspaceAssistantAgentId)
+    );
+    if (!shouldClearPrimaryAgent && !shouldClearImplicitSessionInit) {
+      return;
+    }
+
+    // The backend workspace context is authoritative for its primary
+    // assistant. Keep explicit non-primary employee deep links, but remove a
+    // redundant primary agent from the public URL once that context resolves.
+    replaceRoute({
+      agentId: shouldClearPrimaryAgent ? null : routeAgentId,
+      sessionInitAgentId: null,
+    });
+  }, [
+    explicitRouteAgentId,
+    explicitWorkspaceAssistantAgentId,
+    replaceRoute,
+    routeAgentId,
+    routeSessionInitAgentId,
+  ]);
+
   const resolvedSessionInitAgentId =
     firstMeaningfulLabel(explicitRouteAgentId, explicitWorkspaceAssistantAgentId) ||
     (workspaceReferenceId ? null : ROOT_AGENT_ID);
