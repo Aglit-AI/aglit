@@ -9,6 +9,7 @@ const test = require('node:test');
 const {
   buildHeavyDeployLeaseInvocation,
   loadEnvFile,
+  resolveSubmitForReview,
   shouldCleanIosBuild,
 } = require('./deploy-ios');
 
@@ -22,7 +23,7 @@ test('direct iOS deploys re-enter through the shared heavy-deploy lease', () => 
   assert.equal(path.basename(invocation.args[0]), 'with-heavy-deploy-lease.js');
   assert.deepEqual(invocation.args.slice(1, 5), [
     '--label',
-    'ios-testflight',
+    'ios-review',
     '--',
     process.execPath,
   ]);
@@ -42,6 +43,17 @@ test('lease-owned iOS deploy child does not recursively re-enter the lease', () 
 test('interrupted iOS build resume preserves Xcode intermediates with --skip-clean', () => {
   assert.equal(shouldCleanIosBuild(['--skip-version-bump', '--skip-clean']), false);
   assert.equal(shouldCleanIosBuild(['--skip-version-bump']), true);
+});
+
+test('iOS deploy submits for public App Review by default', () => {
+  assert.equal(resolveSubmitForReview([], {}), true);
+  assert.equal(resolveSubmitForReview(['--submit-for-review'], {}), true);
+});
+
+test('iOS deploy supports explicit TestFlight-only review opt-out', () => {
+  assert.equal(resolveSubmitForReview(['--no-submit-for-review'], {}), false);
+  assert.equal(resolveSubmitForReview([], { IOS_SUBMIT_FOR_REVIEW: 'false' }), false);
+  assert.equal(resolveSubmitForReview([], { IOS_SUBMIT_FOR_REVIEW: '0' }), false);
 });
 
 test('release env exposes the login-only iOS audience to the Expo bundle', t => {

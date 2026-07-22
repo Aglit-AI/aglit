@@ -104,7 +104,7 @@ function buildHeavyDeployLeaseInvocation(
     args: [
       HEAVY_DEPLOY_LEASE_SCRIPT,
       '--label',
-      'ios-testflight',
+      'ios-review',
       '--',
       process.execPath,
       __filename,
@@ -133,6 +133,18 @@ function rerunUnderHeavyDeployLease(args) {
 
 function shouldCleanIosBuild(args) {
   return !args.includes('--skip-clean');
+}
+
+function resolveSubmitForReview(args, env = process.env) {
+  if (args.includes('--no-submit-for-review')) {
+    return false;
+  }
+  if (args.includes('--submit-for-review')) {
+    return true;
+  }
+
+  const configured = String(env.IOS_SUBMIT_FOR_REVIEW || '').trim().toLowerCase();
+  return configured !== '0' && configured !== 'false';
 }
 
 const HANDSHAKE_TYPE = 'handshake';
@@ -660,7 +672,14 @@ function readProvisioningProfileValue(profileXml, key) {
 }
 
 function isDistributionProvisioningProfile(profileXml) {
-  return !/<key>get-task-allow<\/key>\s*<true\/>/.test(profileXml);
+  // Development, Ad Hoc, and App Store profiles can all have get-task-allow=false.
+  // App Store profiles are the only distribution profiles that do not embed a
+  // device allowlist (or the enterprise ProvisionsAllDevices entitlement).
+  return (
+    !/<key>get-task-allow<\/key>\s*<true\/>/.test(profileXml) &&
+    !/<key>ProvisionedDevices<\/key>\s*<array>/.test(profileXml) &&
+    !/<key>ProvisionsAllDevices<\/key>\s*<true\/>/.test(profileXml)
+  );
 }
 
 function isXcodeManagedProvisioningProfile(profileXml, name) {
@@ -2343,7 +2362,8 @@ Options:
   --upload-only      - Upload latest build without building
   --submit-only      - Submit current version/build without rebuilding or uploading
   --skip-version-bump - Rebuild/upload the current version/build without bumping metadata
-  --submit-for-review - Submit uploaded build for App Review via App Store Connect API
+  --submit-for-review - Submit uploaded build for App Review (default)
+  --no-submit-for-review - Upload to TestFlight without submitting for public App Review
   --testflight       - Add uploaded build to TestFlight groups (default unless --no-testflight)
   --no-testflight    - Skip TestFlight group assignment
   --testflight-groups <names-or-ids> - Comma-separated TestFlight group names or IDs
@@ -2353,11 +2373,11 @@ Options:
   --skip-git         - Skip git commit/tag/push
 
 Examples:
-  pnpm run deploy:ios                 # Build, upload, and add to TestFlight groups
+  pnpm run deploy:ios                 # Build, upload, submit for App Review, and add to TestFlight
   pnpm run deploy:ios minor           # Minor version bump
   pnpm run deploy:ios -- --build-only # Build IPA without uploading
   pnpm run deploy:ios -- --skip-version-bump --skip-clean # Resume interrupted build
-  pnpm run deploy:ios -- --submit-for-review
+  pnpm run deploy:ios -- --no-submit-for-review # TestFlight-only deployment
   pnpm run deploy:ios -- --testflight --testflight-groups "Internal Testers,External Testers"
   pnpm run deploy:ios -- --dry-run    # Test without changes
 
@@ -2403,8 +2423,8 @@ async function main() {
   const skipGit = args.includes('--skip-git');
   const skipVersionBump = args.includes('--skip-version-bump');
   const skipClean = !shouldCleanIosBuild(args);
-  const submitForReview =
-    args.includes('--submit-for-review') || process.env.IOS_SUBMIT_FOR_REVIEW === '1';
+  const submitForReviewRequested = resolveSubmitForReview(args);
+  const submitForReview = !buildOnly && submitForReviewRequested;
   const submitToTestFlight =
     !args.includes('--no-testflight') &&
     !buildOnly &&
@@ -2463,7 +2483,10 @@ async function main() {
     log('Preserving existing Xcode intermediates for interrupted-build resume');
   }
 
-  if (buildOnly && (submitForReview || submitToTestFlight || agenticSubmit)) {
+  if (
+    buildOnly &&
+    (args.includes('--submit-for-review') || submitToTestFlight || agenticSubmit)
+  ) {
     error(
       '--submit-for-review/--testflight/--agentic-submit cannot be combined with --build-only.'
     );
@@ -2678,4 +2701,5 @@ module.exports = {
   buildHeavyDeployLeaseInvocation,
   loadEnvFile,
   shouldCleanIosBuild,
+  resolveSubmitForReview,
 };

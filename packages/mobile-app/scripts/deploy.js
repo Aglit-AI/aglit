@@ -86,6 +86,7 @@ function argsForAndroid(args) {
         ![
           '--',
           '--submit-for-review',
+          '--no-submit-for-review',
           '--agentic-submit',
           '--testflight',
           '--submit-testflight',
