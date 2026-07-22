@@ -1417,8 +1417,33 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     otherDesktopConnectionCount === 1
       ? '1 other stream connection is active'
       : `${otherDesktopConnectionCount} other stream connections are active`;
+  const rotatedDesktopMediaScale =
+    mobileClient &&
+    manualLandscapeRotation &&
+    isFullscreenLike &&
+    tinyLandscapeContentGeometry &&
+    stableDesktopSurfaceContainedSize?.height
+      ? tinyLandscapeContentGeometry.height / stableDesktopSurfaceContainedSize.height
+      : 1;
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
-    ? stableDesktopSurfaceAspectRatio
+    ? mobileClient && manualLandscapeRotation && isFullscreenLike
+      ? stableDesktopSurfaceContainedSize
+        ? {
+            aspectRatio: stableDesktopSurfaceAspectRatio,
+            width: `${stableDesktopSurfaceContainedSize.width}px`,
+            height: `${stableDesktopSurfaceContainedSize.height}px`,
+            maxWidth: 'none',
+            maxHeight: 'none',
+            transform: `scale(${rotatedDesktopMediaScale})`,
+            transformOrigin: 'center center',
+          }
+        : {
+            width: '100%',
+            height: '100%',
+            maxWidth: '100%',
+            maxHeight: '100%',
+          }
+      : stableDesktopSurfaceAspectRatio
       ? stableDesktopSurfaceContainedSize
         ? {
             aspectRatio: stableDesktopSurfaceAspectRatio,
