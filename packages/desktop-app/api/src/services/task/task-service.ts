@@ -28,6 +28,7 @@ import {
   isDelegatedRepairTask,
   recordDelegatedRepairProviderQuota,
 } from './delegated-repair-monitor';
+import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
 
 // Type-safe tool IDs to catch renames at compile time
 const TOOL_IDS = {
@@ -70,39 +71,66 @@ const TASK_LIST_CACHE_TTL_MS = 60_000;
 const TASK_LIST_CACHE_STALE_MS = 60_000;
 const TASK_LIST_CACHE_REFRESH_TIMEOUT_MS = 15_000;
 const TASK_FAST_RUN_STATE_CONCURRENCY = 8;
+const TASK_TRUTH_RECONCILIATION_VERSION = 2;
+const TASK_TRUTH_RECONCILIATION_BATCH_SIZE = 10;
+const TASK_MAINTENANCE_DATABASE = 'task-maintenance';
+const TASK_TRUTH_RECONCILIATION_KEY = `truth-reconciliation:v${TASK_TRUTH_RECONCILIATION_VERSION}`;
 const TASK_RUN_STORAGE_VERSION = 2;
 const TASK_RUN_MAX_LOG_ENTRIES = 100;
 const TASK_RUN_MAX_TEXT_BYTES = 8 * 1024;
 const TASK_RUN_MAX_CONTENT_BLOCKS = 20;
 const TASK_RUN_MAX_METADATA_KEYS = 64;
 
-function appendTaskServiceDebugLog(event: string, details: Record<string, unknown> = {}): void {
-  // This diagnostic runs on hot listTasks paths and uses synchronous file I/O.
-  // Leaving it enabled in normal prod/dev operation can grow the log by tens
-  // of megabytes and block health/WebRTC signaling under VM disk pressure.
-  if (process.env.AGLIT_TASK_SERVICE_DEBUG_LOG !== '1') {
-    return;
-  }
-  try {
+const TASK_DEBUG_LOG_BUFFER_LIMIT = 200;
+const taskDebugLogBuffer: string[] = [];
+let taskDebugLogFlushScheduled = false;
+
+function scheduleTaskServiceDebugLogFlush(): void {
+  if (taskDebugLogFlushScheduled) return;
+  taskDebugLogFlushScheduled = true;
+  queueMicrotask(() => {
     const userDataPath = process.env.AGLIT_USER_DATA_PATH;
-    if (!userDataPath) {
+    const batch = taskDebugLogBuffer.splice(0);
+    if (!userDataPath || batch.length === 0) {
+      taskDebugLogFlushScheduled = false;
       return;
     }
     const logsDir = path.join(userDataPath, 'logs');
-    fs.mkdirSync(logsDir, { recursive: true });
-    fs.appendFileSync(
-      path.join(logsDir, 'task-service-debug.jsonl'),
-      `${JSON.stringify({
-        ts: new Date().toISOString(),
-        event,
-        pid: process.pid,
-        ...details,
-      })}\n`,
-      'utf8'
-    );
-  } catch {
-    // Best-effort diagnostics only.
+    void fs.promises
+      .mkdir(logsDir, { recursive: true })
+      .then(() =>
+        fs.promises.appendFile(
+          path.join(logsDir, 'task-service-debug.jsonl'),
+          batch.join(''),
+          'utf8'
+        )
+      )
+      .catch(() => {
+        // Best-effort diagnostics only.
+      })
+      .finally(() => {
+        taskDebugLogFlushScheduled = false;
+        if (taskDebugLogBuffer.length > 0) scheduleTaskServiceDebugLogFlush();
+      });
+  });
+}
+
+function appendTaskServiceDebugLog(event: string, details: Record<string, unknown> = {}): void {
+  // Disabled by default. When explicitly enabled, hot-path diagnostics are
+  // bounded and flushed asynchronously so listTasks never performs sync disk I/O.
+  if (process.env.AGLIT_TASK_SERVICE_DEBUG_LOG !== '1') return;
+  taskDebugLogBuffer.push(
+    `${JSON.stringify({
+      ts: new Date().toISOString(),
+      event,
+      pid: process.pid,
+      ...details,
+    })}\n`
+  );
+  if (taskDebugLogBuffer.length > TASK_DEBUG_LOG_BUFFER_LIMIT) {
+    taskDebugLogBuffer.splice(0, taskDebugLogBuffer.length - TASK_DEBUG_LOG_BUFFER_LIMIT);
   }
+  scheduleTaskServiceDebugLogFlush();
 }
 type ManagedTaskRuntimeState = {
   nextRunAt?: string;
@@ -151,7 +179,8 @@ type ChatSessionTaskMetadataUpdate = {
 export type ChatSessionTaskLifecycleEvent =
   | 'user_message'
   | 'request_clarification'
-  | 'respond_to_user';
+  | 'respond_to_user'
+  | 'session_stopped';
 
 type TodoFileItem = { id?: string; type?: string; status?: string };
 
@@ -211,35 +240,7 @@ const getTaskRunResultMetadata = (
 
 const metadataHasStructuredFinalMessageHandoff = (
   metadata: Record<string, unknown> | null | undefined
-): boolean => {
-  if (!metadata) {
-    return false;
-  }
-  if (
-    metadata.awaitFinalMessageTimedOut === true ||
-    metadata.await_final_message_timed_out === true ||
-    metadata.awaitFinalMessageBlockedByUnresolvedTodos === true ||
-    metadata.await_final_message_blocked_by_unresolved_todos === true ||
-    metadata.emailRelayFinalResponseMissing === true ||
-    metadata.email_relay_final_response_missing === true
-  ) {
-    return false;
-  }
-  const completionMode = readNonEmptyString(
-    metadata.completionMode ?? metadata.completion_mode
-  )?.toLowerCase();
-  const awaitedFinalMessage =
-    metadata.awaitFinalMessage === true || metadata.await_final_message === true;
-  const finalMessage = readNonEmptyString(metadata.finalMessage ?? metadata.final_message);
-  return Boolean(
-    finalMessage &&
-    (awaitedFinalMessage ||
-      completionMode === 'response' ||
-      completionMode === 'finalized' ||
-      completionMode === 'final_response' ||
-      completionMode === 'respond_to_user')
-  );
-};
+): boolean => isCanonicalTaskFinalMessageMetadata(metadata);
 
 const getTaskRunResultText = (run: TaskRunDetail | null | undefined): string | undefined => {
   const result = getLatestRunToolResult(run);
@@ -340,30 +341,11 @@ const getTaskRunActivityAt = (
 ): string | undefined => run?.finishedAt ?? run?.startedAt;
 
 const getTaskAwareLatestRun = (task: Task, run: TaskRunDetail): TaskRunDetail => {
-  if (task.status !== 'completed' || run.status !== 'running') {
-    return run;
-  }
-
-  const taskRecord = task as Record<string, unknown>;
-  const resolution = toTrimmedString(taskRecord.resolution)?.toLowerCase();
-  const status: TaskRunDetail['status'] =
-    resolution && resolution !== 'completed' && resolution !== 'merged' ? 'cancelled' : 'succeeded';
-  const finishedAt =
-    run.finishedAt ??
-    toTrimmedString(taskRecord.lastRunAt) ??
-    toTrimmedString(taskRecord.updatedAt) ??
-    run.startedAt;
-
-  return {
-    ...run,
-    status,
-    finishedAt,
-    summary:
-      run.summary ??
-      (status === 'succeeded'
-        ? `Task "${task.name || task.id}" completed.`
-        : `Task "${task.name || task.id}" closed.`),
-  };
+  void task;
+  // Persisted run truth is authoritative. A completed task paired with a running run is a
+  // lifecycle inconsistency to repair, not permission for list reads to fabricate a successful
+  // or cancelled run that never happened.
+  return run;
 };
 
 const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unknown> | null => {
@@ -1209,7 +1191,6 @@ export class TaskService {
   }
 
   private async listLocalTasks(): Promise<Task[]> {
-    await this.migrateLegacyBareTaskKeys();
     const entries = await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX);
     return entries.map(([, task]) => normalizeTask(task));
   }
@@ -1584,8 +1565,12 @@ export class TaskService {
       return null;
     }
     const localTasks = await this.listLocalTasks();
-    const match = localTasks.find(task => getTaskChatSessionId(task) === normalizedSessionId);
-    return match ?? null;
+    const matches = localTasks.filter(task => getTaskChatSessionId(task) === normalizedSessionId);
+    // Session ids are not task ids. Long-lived native sessions may legitimately be reused by
+    // several task objectives, so mutating the first match would make lifecycle events from one
+    // task rename, pause, complete, or cancel another task. Ambiguous callers must provide a
+    // task-scoped path instead of guessing ownership from shared chat state.
+    return matches.length === 1 ? matches[0] : null;
   }
 
   private readChatSessionConfigForTask(task: Task): Record<string, unknown> | null {
@@ -1693,7 +1678,7 @@ export class TaskService {
     return title.length > 72 ? `${title.slice(0, 69).trim()}...` : title;
   }
 
-  private async enrichChatSessionTaskFromSessionConfig(task: Task): Promise<Task> {
+  private enrichChatSessionTaskFromSessionConfig(task: Task): Task {
     const sessionConfig = this.readChatSessionConfigForTask(task);
     const remoteAuth = asRecord(sessionConfig?.remoteAuth);
     const title = toTrimmedString(sessionConfig?.title);
@@ -1738,8 +1723,6 @@ export class TaskService {
       ...(requestedByEmail ? { requestedByEmail } : {}),
       updatedAt: new Date().toISOString(),
     } as Task;
-    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), nextTask);
-    this.clearTaskListCache();
     return nextTask;
   }
 
@@ -1772,11 +1755,9 @@ export class TaskService {
       currentName.toLowerCase().startsWith('chat with ');
     const isGenericChatTaskDescription =
       !currentDescription || currentDescription.toLowerCase() === 'chat session task';
-    const nextName = title && (isGenericChatTaskName || currentName !== title) ? title : task.name;
+    const nextName = title && isGenericChatTaskName ? title : task.name;
     const nextDescription =
-      latestUpdate && (isGenericChatTaskDescription || currentDescription !== latestUpdate)
-        ? latestUpdate
-        : task.description;
+      latestUpdate && isGenericChatTaskDescription ? latestUpdate : task.description;
     const nextRequestedByEmail =
       requestedByEmail && requestedByEmail !== currentRequestedByEmail
         ? requestedByEmail
@@ -1840,6 +1821,13 @@ export class TaskService {
       case 'respond_to_user':
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
+        });
+      case 'session_stopped':
+        return this.syncChatSessionTaskMetadata(sessionId, {
+          latestUpdate,
+          status: 'completed',
+          resolution: 'cancelled',
+          resolutionNote: latestUpdate ?? 'Session stopped by user before completion.',
         });
     }
   }
@@ -2097,6 +2085,205 @@ export class TaskService {
     } as Task;
   }
 
+  private omitAmbiguousSharedSessionTodoSummaries(tasks: Task[]): Task[] {
+    const sessionUseCount = new Map<string, number>();
+    for (const task of tasks) {
+      const taskRecord = task as Record<string, unknown>;
+      const sessionId =
+        toTrimmedString(taskRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
+      if (!sessionId) continue;
+      sessionUseCount.set(sessionId, (sessionUseCount.get(sessionId) ?? 0) + 1);
+    }
+
+    return tasks.map(task => {
+      const taskRecord = task as Record<string, unknown>;
+      const sessionId =
+        toTrimmedString(taskRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
+      if (!sessionId || (sessionUseCount.get(sessionId) ?? 0) <= 1 || !taskRecord.todoSummary) {
+        return task;
+      }
+
+      // Todos are stored at session scope. When several tasks reuse one native
+      // Codex/chat session, the file contains work accumulated across every
+      // objective and cannot truthfully represent any individual task.
+      const { todoSummary: _ambiguousTodoSummary, ...withoutTodoSummary } = taskRecord;
+      return withoutTodoSummary as Task;
+    });
+  }
+
+  async runTaskTruthReconciliationMaintenance(options?: { limit?: number }): Promise<{
+    processed: number;
+    reconciled: number;
+    completed: boolean;
+  }> {
+    const limit = Math.max(
+      1,
+      Math.min(options?.limit ?? TASK_TRUTH_RECONCILIATION_BATCH_SIZE, 100)
+    );
+    const checkpoint =
+      (await this.storageManager.get<{
+        version?: number;
+        lastTaskKey?: string;
+        processed?: number;
+        reconciled?: number;
+        runtimePrunedAt?: string;
+        completedAt?: string;
+      }>(TASK_MAINTENANCE_DATABASE, TASK_TRUTH_RECONCILIATION_KEY)) ?? {};
+    if (checkpoint.version === TASK_TRUTH_RECONCILIATION_VERSION && checkpoint.completedAt) {
+      return { processed: 0, reconciled: 0, completed: true };
+    }
+
+    await this.migrateLegacyBareTaskKeys();
+    const entries = (await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX)).sort(
+      ([left], [right]) => left.localeCompare(right)
+    );
+    const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
+    if (!checkpoint.runtimePrunedAt) {
+      const validTaskIds = new Set([
+        ...entries.map(([, task]) => task.id),
+        ...managedSnapshot.tasks.map(entry => entry.task.id),
+      ]);
+      await this.pruneOrphanManagedTaskRuntimeState(validTaskIds);
+      checkpoint.runtimePrunedAt = new Date().toISOString();
+    }
+    const retainedLocalTaskIds = new Set(
+      this.filterLegacyImportedTaskCopies(
+        entries.map(([, task]) => normalizeTask(task)),
+        managedSnapshot.tasks.map(entry => entry.task)
+      ).map(task => task.id)
+    );
+    const dedupedSystemTaskIds = new Set(
+      this.filterDuplicateSystemTasks(entries.map(([, task]) => normalizeTask(task))).map(
+        task => task.id
+      )
+    );
+    const startAfter = checkpoint.lastTaskKey ?? '';
+    const batch = entries.filter(([key]) => key > startAfter).slice(0, limit);
+    const sessionUseCount = new Map<string, number>();
+    for (const [, task] of entries) {
+      const sessionId = getTaskChatSessionId(task);
+      if (sessionId) {
+        sessionUseCount.set(sessionId, (sessionUseCount.get(sessionId) ?? 0) + 1);
+      }
+    }
+
+    let reconciled = 0;
+    let lastTaskKey = startAfter;
+    for (let batchIndex = 0; batchIndex < batch.length; batchIndex += 1) {
+      const [key, rawTask] = batch[batchIndex];
+      lastTaskKey = key;
+      const task = normalizeTask(rawTask);
+      if (
+        isTaskExpired(task) ||
+        !retainedLocalTaskIds.has(task.id) ||
+        !dedupedSystemTaskIds.has(task.id)
+      ) {
+        await this.deleteLocalTaskAndRuns(task.id);
+      } else if (task !== rawTask) {
+        await this.storageManager.put(TASK_DATABASE, key, task);
+      }
+      if (
+        !isTaskExpired(task) &&
+        retainedLocalTaskIds.has(task.id) &&
+        dedupedSystemTaskIds.has(task.id) &&
+        task.status === 'completed'
+      ) {
+        let hydrated = await this.attachLatestRun(task);
+        const hydratedRecord = hydrated as Record<string, unknown>;
+        const sessionId =
+          toTrimmedString(hydratedRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
+        if (sessionId && (sessionUseCount.get(sessionId) ?? 0) > 1) {
+          const { todoSummary: _ambiguousTodoSummary, ...withoutTodoSummary } = hydratedRecord;
+          hydrated = withoutTodoSummary as Task;
+        }
+        const taskRecord = hydrated as Record<string, unknown>;
+        const resolution = toTrimmedString(taskRecord.resolution)?.toLowerCase();
+        // Explicit non-success closure is durable truth, not a task to reopen.
+        if (!resolution || resolution === 'completed' || resolution === 'merged') {
+          const latestRun = asRecord(taskRecord.latestRun) as TaskRunDetail | null;
+          const todoSummary = asRecord(taskRecord.todoSummary);
+          const hasUnresolvedTodos = todoSummary?.allResolved === false;
+          const latestRunStatus = toTrimmedString(
+            latestRun?.status ?? taskRecord.latestRunStatus
+          )?.toLowerCase();
+          const sequenceTool = asRecord(asRecord(taskRecord.sequence)?.tool);
+          const sequenceConfig = asRecord(sequenceTool?.config);
+          const requiresCanonicalFinalHandoff =
+            taskRecord.source === 'chat-session' || sequenceConfig?.toolId === TOOL_IDS.chat;
+          const latestRunContradictsSuccess = Boolean(
+            latestRunStatus &&
+            (latestRunStatus !== 'succeeded' ||
+              (requiresCanonicalFinalHandoff &&
+                latestRun !== null &&
+                !didTaskRunReceiveFinalResponse(latestRun)))
+          );
+          if (hasUnresolvedTodos || latestRunContradictsSuccess) {
+            const persisted = await this.storageManager.get<Task>(TASK_DATABASE, key);
+            if (persisted?.status === 'completed') {
+              const reason = hasUnresolvedTodos
+                ? 'Completed task retained unresolved required todos.'
+                : latestRunStatus === 'succeeded'
+                  ? 'Completed task lacked canonical respond_to_user success evidence.'
+                  : `Completed task conflicted with latest run status ${latestRunStatus ?? 'unknown'}.`;
+              const reconciledAt = new Date().toISOString();
+              const persistedRecord = persisted as Record<string, unknown>;
+              const latestRunId = toTrimmedString(latestRun?.id) ?? null;
+              const priorHistory = Array.isArray(persistedRecord.lifecycleReconciliationHistory)
+                ? persistedRecord.lifecycleReconciliationHistory.slice(-19)
+                : [];
+              await this.storageManager.put(TASK_DATABASE, key, {
+                ...persisted,
+                status: 'active',
+                resolution: undefined,
+                resolutionNote: undefined,
+                updatedAt: reconciledAt,
+                lifecycleReconciliationHistory: [
+                  ...priorHistory,
+                  {
+                    version: TASK_TRUTH_RECONCILIATION_VERSION,
+                    taskId: persisted.id,
+                    latestRunId,
+                    reconciledAt,
+                    reason,
+                    priorStatus: persisted.status,
+                    priorResolution: persisted.resolution,
+                    latestRunStatus: latestRunStatus ?? null,
+                    unresolvedTodoIds: Array.isArray(todoSummary?.unresolvedIds)
+                      ? todoSummary.unresolvedIds.slice(0, 50)
+                      : [],
+                  },
+                ],
+              } as Task);
+              reconciled += 1;
+            }
+          }
+        }
+      }
+
+      await this.storageManager.put(TASK_MAINTENANCE_DATABASE, TASK_TRUTH_RECONCILIATION_KEY, {
+        version: TASK_TRUTH_RECONCILIATION_VERSION,
+        lastTaskKey,
+        processed: (checkpoint.processed ?? 0) + batchIndex + 1,
+        reconciled: (checkpoint.reconciled ?? 0) + reconciled,
+        runtimePrunedAt: checkpoint.runtimePrunedAt,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    const completed = batch.length < limit || lastTaskKey === entries[entries.length - 1]?.[0];
+    await this.storageManager.put(TASK_MAINTENANCE_DATABASE, TASK_TRUTH_RECONCILIATION_KEY, {
+      version: TASK_TRUTH_RECONCILIATION_VERSION,
+      lastTaskKey,
+      processed: (checkpoint.processed ?? 0) + batch.length,
+      reconciled: (checkpoint.reconciled ?? 0) + reconciled,
+      runtimePrunedAt: checkpoint.runtimePrunedAt,
+      updatedAt: new Date().toISOString(),
+      ...(completed ? { completedAt: new Date().toISOString() } : {}),
+    });
+    if (reconciled > 0) this.clearTaskListCache();
+    return { processed: batch.length, reconciled, completed };
+  }
+
   private sortTasks(tasks: Task[]): Task[] {
     return [...tasks].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -2193,10 +2380,7 @@ export class TaskService {
     return [...passthrough, ...Array.from(byOrigin.values())];
   }
 
-  private async pruneLegacyImportedTaskCopies(
-    localTasks: Task[],
-    managedTasks: Task[]
-  ): Promise<Task[]> {
+  private filterLegacyImportedTaskCopies(localTasks: Task[], managedTasks: Task[]): Task[] {
     if (localTasks.length === 0 || managedTasks.length === 0) {
       return localTasks;
     }
@@ -2216,7 +2400,6 @@ export class TaskService {
         isLegacyPackageImportedTask(task) && !!localOrigin && managedOrigins.has(localOrigin);
 
       if (isLocalShadowOfManagedId || isLegacyPackageShadow) {
-        await this.storageManager.delete(TASK_DATABASE, this.getTaskKey(task.id));
         continue;
       }
 
@@ -2226,9 +2409,8 @@ export class TaskService {
     return keptLocalTasks;
   }
 
-  private async pruneDuplicateSystemTasks(tasks: Task[]): Promise<Task[]> {
+  private filterDuplicateSystemTasks(tasks: Task[]): Task[] {
     const byKey = new Map<string, Task>();
-    const duplicatesToDelete: string[] = [];
     const passthrough: Task[] = [];
 
     for (const task of tasks) {
@@ -2247,15 +2429,8 @@ export class TaskService {
       const existingUpdatedAt = parseIsoTime(existing.updatedAt);
       const nextUpdatedAt = parseIsoTime(task.updatedAt);
       if (nextUpdatedAt > existingUpdatedAt) {
-        duplicatesToDelete.push(existing.id);
         byKey.set(systemTaskKey, task);
-      } else {
-        duplicatesToDelete.push(task.id);
       }
-    }
-
-    for (const taskId of duplicatesToDelete) {
-      await this.deleteLocalTaskAndRuns(taskId);
     }
 
     return [...passthrough, ...Array.from(byKey.values())];
@@ -2313,9 +2488,6 @@ export class TaskService {
       includeLatestRuns: options?.includeLatestRuns !== false,
       includeFastRunState: options?.includeFastRunState === true,
     });
-    appendTaskServiceDebugLog('list_tasks.phase.start', { phase: 'migrate_legacy_bare_keys' });
-    await this.migrateLegacyBareTaskKeys();
-    appendTaskServiceDebugLog('list_tasks.phase.end', { phase: 'migrate_legacy_bare_keys' });
     appendTaskServiceDebugLog('list_tasks.phase.start', { phase: 'list_local_task_keys' });
     const localTaskEntries = await this.storageManager.entries<Task>(
       TASK_DATABASE,
@@ -2336,9 +2508,6 @@ export class TaskService {
     const localTaskReads = await Promise.all(
       localTaskEntries.map(async ([key, task]) => {
         const normalizedTask = normalizeTask(task);
-        if (normalizedTask !== task) {
-          await this.storageManager.put(TASK_DATABASE, key, normalizedTask);
-        }
         if (isTaskExpired(normalizedTask, now)) {
           return { task: null, expiredTaskId: normalizedTask.id };
         }
@@ -2346,7 +2515,7 @@ export class TaskService {
           options?.includeSessionMetadata !== false &&
           getTaskChatSessionId(normalizedTask) &&
           asRecord(normalizedTask)?.source === 'chat-session'
-            ? await this.enrichChatSessionTaskFromSessionConfig(normalizedTask)
+            ? this.enrichChatSessionTaskFromSessionConfig(normalizedTask)
             : normalizedTask;
         return { task: enrichedTask, expiredTaskId: null as string | null };
       })
@@ -2359,17 +2528,6 @@ export class TaskService {
     const expiredTaskIds = localTaskReads
       .map(entry => entry.expiredTaskId)
       .filter((taskId): taskId is string => typeof taskId === 'string' && taskId.length > 0);
-    if (expiredTaskIds.length > 0) {
-      appendTaskServiceDebugLog('list_tasks.phase.start', {
-        phase: 'delete_expired_tasks',
-        expiredTaskCount: expiredTaskIds.length,
-      });
-      await Promise.all(expiredTaskIds.map(taskId => this.deleteLocalTaskAndRuns(taskId)));
-      appendTaskServiceDebugLog('list_tasks.phase.end', {
-        phase: 'delete_expired_tasks',
-        expiredTaskCount: expiredTaskIds.length,
-      });
-    }
     const expiredTasksDeletedAt =
       typeof performance !== 'undefined' ? performance.now() : Date.now();
     const tasks = localTaskReads
@@ -2382,7 +2540,7 @@ export class TaskService {
       : tasks;
 
     appendTaskServiceDebugLog('list_tasks.phase.start', { phase: 'prune_duplicate_system_tasks' });
-    const dedupedSystemTasks = await this.pruneDuplicateSystemTasks(scopedLocalTasks);
+    const dedupedSystemTasks = this.filterDuplicateSystemTasks(scopedLocalTasks);
     const dedupedSystemTasksAt =
       typeof performance !== 'undefined' ? performance.now() : Date.now();
     appendTaskServiceDebugLog('list_tasks.phase.end', {
@@ -2409,7 +2567,7 @@ export class TaskService {
       localTaskCount: dedupedSystemTasks.length,
       managedTaskCount: managedTasks.length,
     });
-    const retainedLocalTasks = await this.pruneLegacyImportedTaskCopies(
+    const retainedLocalTasks = this.filterLegacyImportedTaskCopies(
       dedupedSystemTasks,
       managedTasks
     );
@@ -2447,16 +2605,6 @@ export class TaskService {
       this.refreshDelegatedRepairProviderQuota();
     }
     const dedupedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (!scopedWorkspaceId) {
-      appendTaskServiceDebugLog('list_tasks.phase.start', {
-        phase: 'prune_orphan_managed_runtime_state',
-        dedupedTaskCount: deduped.length,
-      });
-      await this.pruneOrphanManagedTaskRuntimeState(new Set(deduped.map(task => task.id)));
-      appendTaskServiceDebugLog('list_tasks.phase.end', {
-        phase: 'prune_orphan_managed_runtime_state',
-      });
-    }
     const includeLatestRuns = options?.includeLatestRuns !== false;
     const includeFastRunState = options?.includeFastRunState === true;
     appendTaskServiceDebugLog('list_tasks.phase.start', {
@@ -2511,12 +2659,45 @@ export class TaskService {
         latestRunMs: Math.round(completedAt - enrichedAt),
       });
     }
-    return this.sortTasks(enriched);
+    return this.sortTasks(this.omitAmbiguousSharedSessionTodoSummaries(enriched));
   }
 
   async getTask(taskId: string): Promise<Task | null> {
     const task = await this.getTaskForExecution(taskId);
-    return task ? this.attachLatestRun(task) : null;
+    if (!task) return null;
+
+    const hydrated = await this.attachLatestRun(task);
+    if (!(hydrated as Record<string, unknown>).todoSummary) {
+      return hydrated;
+    }
+
+    // A detail read must enforce the same provenance boundary as list reads. Session todos are
+    // not task-owned when a native/chat session was reused for multiple objectives, so loading a
+    // single task must not reintroduce the ambiguous aggregate that the board intentionally omits.
+    const ownershipIndex = await this.listTasks({
+      includeLatestRuns: false,
+      includeSessionMetadata: false,
+    });
+    const currentSessionId =
+      toTrimmedString((hydrated as Record<string, unknown>).latestRunChatSessionId) ??
+      getTaskChatSessionId(hydrated);
+    if (!currentSessionId) {
+      return hydrated;
+    }
+    const sharedCount = ownershipIndex.reduce((count, candidate) => {
+      const candidateRecord = candidate as Record<string, unknown>;
+      const candidateSessionId =
+        toTrimmedString(candidateRecord.latestRunChatSessionId) ?? getTaskChatSessionId(candidate);
+      return count + (candidateSessionId === currentSessionId ? 1 : 0);
+    }, 0);
+    if (sharedCount <= 1) {
+      return hydrated;
+    }
+    const { todoSummary: _ambiguousTodoSummary, ...withoutTodoSummary } = hydrated as Record<
+      string,
+      unknown
+    >;
+    return withoutTodoSummary as Task;
   }
 
   /**
@@ -2543,17 +2724,9 @@ export class TaskService {
     );
     if (local) {
       if (isTaskExpired(local)) {
-        await this.deleteLocalTaskAndRuns(canonicalTaskId);
         return null;
       }
       const normalizedTask = normalizeTask(local);
-      if (normalizedTask !== local) {
-        await this.storageManager.put(
-          TASK_DATABASE,
-          this.getTaskKey(canonicalTaskId),
-          normalizedTask
-        );
-      }
       return normalizedTask;
     }
     return null;

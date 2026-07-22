@@ -431,6 +431,8 @@ describe('TaskSchedulerService polling interval', () => {
   it('does not overlap ticks when a previous poll is still running', async () => {
     jest.useFakeTimers();
     delete process.env.AGLIT_TASK_POLL_INTERVAL_MS;
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-overlap-tick-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
 
     const service = createConstructedService() as any;
     let resolveTick: (() => void) | null = null;
@@ -445,15 +447,15 @@ describe('TaskSchedulerService polling interval', () => {
     await (service as any).leaseCheckInFlight;
     expect(tickSpy).toHaveBeenCalledTimes(1);
 
-    jest.advanceTimersByTime(5_000);
-    await Promise.resolve();
+    (service as any).runTickIfIdle('Scheduled');
+    await (service as any).leaseCheckInFlight;
     expect(tickSpy).toHaveBeenCalledTimes(1);
 
+    const firstTickPromise = (service as any).tickInFlight as Promise<void>;
     (resolveTick as (() => void) | null)?.();
-    await Promise.resolve();
-    await Promise.resolve();
+    await firstTickPromise;
 
-    jest.advanceTimersByTime(10_000);
+    (service as any).runTickIfIdle('Scheduled');
     await (service as any).leaseCheckInFlight;
     expect(tickSpy).toHaveBeenCalledTimes(2);
 
@@ -462,9 +464,9 @@ describe('TaskSchedulerService polling interval', () => {
   });
 
   it('recovers when a scheduler tick remains in flight past the stale watchdog', async () => {
-    const service = createConstructedService() as any;
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-stale-tick-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const service = createConstructedService() as any;
     let resolveFirstTick: (() => void) | null = null;
     const tickSpy = jest
       .spyOn(service, 'tick')
@@ -487,6 +489,28 @@ describe('TaskSchedulerService polling interval', () => {
     expect(tickSpy).toHaveBeenCalledTimes(2);
 
     (resolveFirstTick as (() => void) | null)?.();
+  });
+
+  it('runs task truth repair only through the single-flight maintenance path', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-truth-maintenance-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const service = createConstructedService() as any;
+    const maintenance = jest.fn().mockResolvedValue({
+      processed: 1,
+      reconciled: 1,
+      completed: false,
+    });
+    service.taskService.runTaskTruthReconciliationMaintenance = maintenance;
+    jest.spyOn(service, 'tryOwnSchedulerLease').mockResolvedValue(true);
+
+    expect(maintenance).not.toHaveBeenCalled();
+
+    service.runTaskTruthMaintenanceIfIdle();
+    const firstMaintenance = service.taskTruthMaintenanceInFlight as Promise<void>;
+    service.runTaskTruthMaintenanceIfIdle();
+    await firstMaintenance;
+
+    expect(maintenance).toHaveBeenCalledTimes(1);
   });
 
   it('runs due one-time tasks based on trigger lifecycle, not draft status', async () => {
@@ -1614,7 +1638,8 @@ describe('TaskSchedulerService polling interval', () => {
     providerActive = false;
     await (service as any).ensureNextRun(task, new Date(now.getTime() + 61_000));
 
-    expect(service.taskService.listTaskRuns).toHaveBeenCalledTimes(2);
+    // Two lifecycle reads plus the bounded retry-history audit after the provider disappears.
+    expect(service.taskService.listTaskRuns).toHaveBeenCalledTimes(3);
     expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
       task.id,
       expect.objectContaining({ id: runId, status: 'failed' })
@@ -1625,7 +1650,7 @@ describe('TaskSchedulerService polling interval', () => {
     );
   });
 
-  it('reconciles a manually launched paused task without enabling its schedule', async () => {
+  it('does not complete a paused manual run from resolved todos alone', async () => {
     const service = createService();
     const now = new Date();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-paused-run-'));
@@ -1667,14 +1692,11 @@ describe('TaskSchedulerService polling interval', () => {
     await (service as any).tick();
 
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
-    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+    expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
+    expect(service.taskService.updateTask).not.toHaveBeenCalledWith(
       task.id,
-      expect.objectContaining({ id: runId, status: 'succeeded' })
+      expect.objectContaining({ status: 'completed' })
     );
-    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
-      nextRunAt: null,
-      status: 'completed',
-    });
   });
 
   it('cancels a stale durable running run when no scheduler or provider execution owns it', async () => {
@@ -2050,6 +2072,73 @@ describe('TaskSchedulerService polling interval', () => {
     expect((service as any).readTaskRunTodosResolved(run)).toBe(false);
   });
 
+  it('does not treat not-possible todo cancellations as successful resolution', () => {
+    const service = createService();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-not-possible-todo-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const sessionId = 'not-possible-session';
+    const sessionDir = path.join(tempUserData, 'sessions', sessionId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'todo-list.json'),
+      JSON.stringify({
+        items: [
+          {
+            id: 'todo-1',
+            status: 'cancelled',
+            cancelledType: 'not_possible',
+            content: 'Production proof was not completed',
+          },
+        ],
+      })
+    );
+    const run = { id: 'run-wrapper-id', status: 'running', chatSessionId: sessionId } as any;
+
+    expect((service as any).readTaskRunTodosUnresolved(run)).toBe(true);
+    expect((service as any).readTaskRunTodosResolved(run)).toBe(false);
+  });
+
+  it('keeps a respond-to-user handoff active while required todos remain unresolved', async () => {
+    const service = createService();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-unresolved-handoff-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const sessionId = 'unresolved-handoff-session';
+    const sessionDir = path.join(tempUserData, 'sessions', sessionId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'todo-list.json'),
+      JSON.stringify({ items: [{ id: 'todo-1', status: 'pending', content: 'Verify prod UI' }] })
+    );
+    const task = { id: 'task-unresolved-handoff', name: 'Verify prod UI' } as any;
+    const run = {
+      id: 'run-unresolved-handoff',
+      taskId: task.id,
+      status: 'running',
+      chatSessionId: sessionId,
+    } as any;
+    const terminate = jest.spyOn(service as any, 'terminateTaskProviderInvocations');
+
+    await (service as any).recordUserHandoffRunningTaskRun(
+      task,
+      run,
+      { type: 'handoff', action: 'respond_to_user' },
+      new Date('2026-07-22T12:00:00.000Z')
+    );
+
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        status: 'running',
+        summary: 'Task "Verify prod UI" reached a user handoff with unresolved todos.',
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'active',
+    });
+    expect(terminate).not.toHaveBeenCalled();
+  });
+
   it('pauses a task awaiting clarification and releases its running admission slot', async () => {
     const service = createService();
     const task = { id: 'task-needs-login', name: 'Deploy mobile app' } as any;
@@ -2273,6 +2362,11 @@ describe('TaskSchedulerService chat task session routing', () => {
   const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
   const originalEmailTaskTriggersEnabled = process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;
   const originalDisableTaskResumption = process.env.AGLIT_DISABLE_TASK_RESUMPTION;
+
+  beforeEach(() => {
+    delete process.env.AGLIT_MANAGED_DEVICE;
+    delete process.env.AGLIT_EMAIL_TASK_TRIGGERS_ENABLED;
+  });
 
   afterEach(() => {
     if (originalManagedDevice === undefined) {
@@ -3216,7 +3310,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
-  it('treats await_final_message timeout as success when final message evidence is present', async () => {
+  it('does not treat timed-out ordinary assistant text as canonical task completion', async () => {
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-final-message-evidence-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     const service = createService();
@@ -3281,9 +3375,9 @@ describe('TaskSchedulerService chat task session routing', () => {
 
     const result = await (service as any).executeToolNode(task, node, context);
 
-    expect(result.status).toBe('succeeded');
-    expect(context.nodes['node-1']?.status).toBe('succeeded');
-    expect(context.nodes['node-1']?.metadata?.chatAwaitFinalMessageTimedOut).toBe(false);
+    expect(result.status).toBe('failed');
+    expect(context.nodes['node-1']?.status).toBe('failed');
+    expect(context.nodes['node-1']?.metadata?.chatAwaitFinalMessageTimedOut).toBe(true);
   });
 
   it('fails a task chat whose target session has config but no persisted dispatch timeline', async () => {

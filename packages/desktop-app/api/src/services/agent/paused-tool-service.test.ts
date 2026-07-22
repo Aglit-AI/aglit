@@ -265,7 +265,7 @@ describe('PausedToolService pending-approval session sync', () => {
         response: { status: 'pending_approval' },
         metadata: {
           agentId: 'agent-1',
-          requestedAt: '2026-03-25T08:35:13.730Z',
+          requestedAt: new Date().toISOString(),
           status: 'pending',
           presentation: {
             resolvedToolId: 'p1_task',
@@ -297,6 +297,140 @@ describe('PausedToolService pending-approval session sync', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
+  it('reconciles expired tool-use approvals to an explicit terminal state', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-expired-file-'));
+    const toolExecutionId = 'approval-expired';
+    const sessionId = 'session-expired';
+    const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+    const filePath = path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`);
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        request: { toolName: 'p1_task', arguments: { name: 'Expired approval' } },
+        response: { status: 'pending_approval' },
+        metadata: {
+          agentId: 'agent-1',
+          requestedAt: new Date(Date.now() - 73 * 60 * 60 * 1000).toISOString(),
+          status: 'pending',
+          approvalStatus: 'pending',
+          isExecuting: true,
+          presentation: { resolvedToolId: 'p1_task', displayName: 'Task' },
+        },
+      }),
+      'utf8'
+    );
+    const { storage } = createStorageMock();
+    const renameSpy = jest.spyOn(fs.promises, 'rename');
+    const directWriteSpy = jest.spyOn(fs.promises, 'writeFile');
+    const service = new PausedToolService({ ...storage, userDataPath: tempRoot } as any);
+    await service.ensureStorageLoaded();
+
+    const entry = await service.rehydratePendingApproval(toolExecutionId, { sessionId });
+    const persisted = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+
+    expect(entry).toBeNull();
+    expect(service.getPendingApproval(toolExecutionId)).toBeUndefined();
+    expect(persisted.response.status).toBe('expired');
+    expect(persisted.metadata).toEqual(
+      expect.objectContaining({
+        status: 'expired',
+        approvalStatus: 'expired',
+        isExecuting: false,
+      })
+    );
+    expect(renameSpy).toHaveBeenCalledWith(expect.stringMatching(/\.tmp$/), filePath);
+    expect(directWriteSpy).not.toHaveBeenCalled();
+    expect(fs.readdirSync(toolUsePath).filter(name => name.endsWith('.tmp'))).toEqual([]);
+    renameSpy.mockRestore();
+    directWriteSpy.mockRestore();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it('clears expired in-memory and stored approval state when tool-use is already terminal', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-terminal-expired-'));
+    const toolExecutionId = 'approval-already-terminal';
+    const sessionId = 'session-already-terminal';
+    const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`),
+      JSON.stringify({
+        request: { toolName: 'p1_task', arguments: {} },
+        response: { status: 'approved' },
+        metadata: {
+          agentId: 'agent-1',
+          requestedAt: new Date(Date.now() - 73 * 60 * 60 * 1000).toISOString(),
+          status: 'approved',
+          approvalStatus: 'approved',
+          isExecuting: false,
+        },
+      }),
+      'utf8'
+    );
+    const { storage, store } = createStorageMock();
+    const service = new PausedToolService({ ...storage, userDataPath: tempRoot } as any);
+    await service.ensureStorageLoaded();
+    const staleEntry = buildEntry({
+      id: toolExecutionId,
+      sessionId,
+      sessionPath: path.dirname(toolUsePath),
+      requestedAt: new Date(Date.now() - 73 * 60 * 60 * 1000).toISOString(),
+    });
+    (service as any).pendingApprovals.set(toolExecutionId, staleEntry);
+    store.set(toolExecutionId, staleEntry);
+
+    const entry = await service.rehydratePendingApproval(toolExecutionId, { sessionId });
+
+    expect(entry).toBeNull();
+    expect(service.getPendingApproval(toolExecutionId)).toBeUndefined();
+    expect(store.has(toolExecutionId)).toBe(false);
+    expect(storage.delete).toHaveBeenCalledWith('tool-approvals', toolExecutionId);
+    expect(setSessionPendingApprovalMock).toHaveBeenLastCalledWith(
+      sessionId,
+      false,
+      expect.objectContaining({ pausedAction: null })
+    );
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it('preserves canonical approval JSON and cleans temp files when atomic rename fails', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-atomic-failure-'));
+    const toolExecutionId = 'approval-atomic-failure';
+    const sessionId = 'session-atomic-failure';
+    const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+    const filePath = path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`);
+    const original = {
+      request: { toolName: 'p1_task', arguments: {} },
+      response: { status: 'pending_approval' },
+      metadata: {
+        agentId: 'agent-1',
+        requestedAt: new Date(Date.now() - 73 * 60 * 60 * 1000).toISOString(),
+        status: 'pending',
+        approvalStatus: 'pending',
+        isExecuting: true,
+        presentation: { resolvedToolId: 'p1_task', displayName: 'Task' },
+      },
+    };
+    fs.writeFileSync(filePath, JSON.stringify(original), 'utf8');
+    const renameSpy = jest
+      .spyOn(fs.promises, 'rename')
+      .mockRejectedValue(new Error('simulated rename failure'));
+    const { storage } = createStorageMock();
+    const service = new PausedToolService({ ...storage, userDataPath: tempRoot } as any);
+    await service.ensureStorageLoaded();
+
+    await expect(
+      (service as any).atomicWriteToolUseJson(filePath, { response: { status: 'expired' } })
+    ).rejects.toThrow('simulated rename failure');
+
+    expect(JSON.parse(fs.readFileSync(filePath, 'utf8'))).toEqual(original);
+    expect(fs.readdirSync(toolUsePath).filter(name => name.endsWith('.tmp'))).toEqual([]);
+    renameSpy.mockRestore();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
   it('rehydrates session pending approvals from tool-use files when approval storage is empty', async () => {
     const tempRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), 'paused-tool-service-rehydrate-session-')
@@ -316,7 +450,7 @@ describe('PausedToolService pending-approval session sync', () => {
         metadata: {
           id: toolExecutionId,
           agentId: 'agent-1',
-          requestedAt: '2026-03-25T08:35:13.730Z',
+          requestedAt: new Date().toISOString(),
           status: 'pending',
           presentation: {
             resolvedToolId: 'p1_file',
@@ -365,7 +499,7 @@ describe('PausedToolService pending-approval session sync', () => {
         response: { status: 'pending_approval' },
         metadata: {
           agentId: 'agent-2',
-          requestedAt: '2026-03-25T08:35:13.730Z',
+          requestedAt: new Date().toISOString(),
           approvalStatus: 'pending',
           presentation: {
             resolvedToolId: 'p1_system',
@@ -417,7 +551,7 @@ describe('PausedToolService pending-approval session sync', () => {
           },
         },
         response: null,
-        timestamp: '2026-05-18T04:44:32.421Z',
+        timestamp: new Date().toISOString(),
         metadata: {
           provider: 'mcp',
           agentId: 'agent-3',

@@ -194,6 +194,7 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 };
 
 const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
+const DEFAULT_TASK_TRUTH_MAINTENANCE_INTERVAL_MS = 60_000;
 const LIVE_TASK_PROCESS_SCAN_TTL_MS = 30_000;
 const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
@@ -1354,24 +1355,24 @@ function hasFinalMessageCompletionEvidence(result: unknown): boolean {
   if (!meta) {
     return false;
   }
-  const completionMode =
-    typeof meta['completionMode'] === 'string'
-      ? meta['completionMode'].trim().toLowerCase()
-      : typeof meta['completion_mode'] === 'string'
-        ? meta['completion_mode'].trim().toLowerCase()
-        : '';
-  if (
-    completionMode === 'finalized' ||
-    completionMode === 'final_response' ||
-    completionMode === 'respond_to_user'
-  ) {
+  return isCanonicalTaskFinalMessageMetadata(meta);
+}
+
+function isTodoResolvedForTaskCompletion(item: Record<string, unknown>): boolean {
+  const status = typeof item.status === 'string' ? item.status.trim().toLowerCase() : '';
+  if (status === 'completed') {
     return true;
   }
-  const finalMessage = meta['finalMessage'] ?? meta['final_message'];
-  if (typeof finalMessage === 'string' && finalMessage.trim().length > 0) {
-    return true;
+  if (status !== 'cancelled') {
+    return false;
   }
-  return false;
+  const cancelledType =
+    typeof (item.cancelledType ?? item.cancelled_type) === 'string'
+      ? String(item.cancelledType ?? item.cancelled_type)
+          .trim()
+          .toLowerCase()
+      : '';
+  return ['duplicate', 'superseded', 'no_longer_needed'].includes(cancelledType);
 }
 
 const PLACEHOLDER_TASK_PROMPTS = new Set([
@@ -1514,6 +1515,7 @@ export class TaskSchedulerService {
   private readonly leasePath = getTaskSchedulerLeasePath();
   private readonly leaseStaleMs: number;
   private timer: NodeJS.Timeout | null = null;
+  private taskTruthMaintenanceTimer: NodeJS.Timeout | null = null;
   private disposed = false;
   private tickInFlight: Promise<void> | null = null;
   private tickInFlightStartedAt = 0;
@@ -1530,6 +1532,7 @@ export class TaskSchedulerService {
   private liveTaskProcessSessionIds = new Set<string>();
   private liveTaskProcessScanStartedAt = 0;
   private liveTaskProcessScanInFlight: Promise<void> | null = null;
+  private taskTruthMaintenanceInFlight: Promise<void> | null = null;
 
   constructor(
     @inject(TaskService) private readonly taskService: TaskService,
@@ -1566,6 +1569,9 @@ export class TaskSchedulerService {
     this.timer = setInterval(() => {
       this.runTickIfIdle('Scheduled');
     }, this.intervalMs);
+    this.taskTruthMaintenanceTimer = setInterval(() => {
+      this.runTaskTruthMaintenanceIfIdle();
+    }, DEFAULT_TASK_TRUTH_MAINTENANCE_INTERVAL_MS);
     console.log(
       `⏱️ [TaskScheduler] Started with poll interval ${Math.round(this.intervalMs / 1000)}s`
     );
@@ -1760,6 +1766,10 @@ export class TaskSchedulerService {
       clearInterval(this.timer);
       this.timer = null;
     }
+    if (this.taskTruthMaintenanceTimer) {
+      clearInterval(this.taskTruthMaintenanceTimer);
+      this.taskTruthMaintenanceTimer = null;
+    }
     const lease = this.readSchedulerLease();
     if (lease?.pid === process.pid) {
       try {
@@ -1788,6 +1798,46 @@ export class TaskSchedulerService {
       }
     });
     this.leaseCheckInFlight = leaseCheck;
+  }
+
+  private runTaskTruthMaintenanceIfIdle(): void {
+    if (this.disposed || this.taskTruthMaintenanceInFlight) {
+      return;
+    }
+    const reconciliation = (
+      this.taskService as TaskService & {
+        runTaskTruthReconciliationMaintenance?: () => Promise<{
+          processed: number;
+          reconciled: number;
+          completed: boolean;
+        }>;
+      }
+    ).runTaskTruthReconciliationMaintenance;
+    if (typeof reconciliation !== 'function') {
+      return;
+    }
+
+    this.taskTruthMaintenanceInFlight = this.tryOwnSchedulerLease('Scheduled')
+      .then(ownsLease => {
+        if (!ownsLease || this.disposed) {
+          return null;
+        }
+        return reconciliation.call(this.taskService);
+      })
+      .then(result => {
+        if (result && (result.processed > 0 || result.reconciled > 0)) {
+          appendTaskSchedulerDebugLog('task_truth_reconciliation.batch', result);
+        }
+      })
+      .catch(error => {
+        appendTaskSchedulerDebugLog('task_truth_reconciliation.error', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        console.warn('[TaskScheduler] Task truth reconciliation batch failed:', error);
+      })
+      .finally(() => {
+        this.taskTruthMaintenanceInFlight = null;
+      });
   }
 
   private async runTickIfIdleAfterLeaseCheck(source: 'Initial' | 'Scheduled'): Promise<void> {
@@ -4158,15 +4208,9 @@ export class TaskSchedulerService {
         if (todoItems.length === 0) {
           continue;
         }
-        const unresolved = todoItems.filter(item => {
-          const status =
-            typeof (item as Record<string, unknown>).status === 'string'
-              ? String((item as Record<string, unknown>).status)
-                  .trim()
-                  .toLowerCase()
-              : '';
-          return status !== 'completed' && status !== 'cancelled';
-        });
+        const unresolved = todoItems.filter(
+          item => !isTodoResolvedForTaskCompletion(item as Record<string, unknown>)
+        );
         if (unresolved.length === 0) {
           return true;
         }
@@ -4204,15 +4248,9 @@ export class TaskSchedulerService {
         if (todoItems.length === 0) {
           continue;
         }
-        const hasUnresolved = todoItems.some(item => {
-          const status =
-            typeof (item as Record<string, unknown>).status === 'string'
-              ? String((item as Record<string, unknown>).status)
-                  .trim()
-                  .toLowerCase()
-              : '';
-          return status !== 'completed' && status !== 'cancelled';
-        });
+        const hasUnresolved = todoItems.some(
+          item => !isTodoResolvedForTaskCompletion(item as Record<string, unknown>)
+        );
         if (hasUnresolved) {
           return true;
         }
@@ -4353,6 +4391,18 @@ export class TaskSchedulerService {
       // still resume the same chat/session; it does not require this provider process to remain
       // resident while waiting on a human.
       this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
+      return;
+    }
+    if (this.readTaskRunTodosUnresolved(reconciledRun)) {
+      await this.taskService.recordTaskRun(task.id, {
+        ...reconciledRun,
+        status: 'running',
+        summary: `Task "${task.name || task.id}" reached a user handoff with unresolved todos.`,
+      });
+      await this.taskService.updateTask(task.id, {
+        nextRunAt: null,
+        status: 'active',
+      });
       return;
     }
     await this.taskService.recordTaskRun(task.id, {

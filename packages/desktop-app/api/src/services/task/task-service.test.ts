@@ -283,7 +283,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(maxActive).toBe(8);
   });
 
-  it('does not project a completed task as running from a stale durable run', async () => {
+  it('preserves a stale running durable run instead of fabricating successful completion', async () => {
     const runningRun = {
       id: 'stale-completed-run',
       taskId: 'completed-task',
@@ -311,11 +311,11 @@ describe('TaskService email trigger runtime state', () => {
       lastRunAt: '2026-07-16T16:34:05.501Z',
     });
 
-    expect(projected.latestRunStatus).toBe('succeeded');
-    expect(projected.latestRunFinishedAt).toBe('2026-07-16T16:34:05.501Z');
-    expect(fullyHydrated.latestRun.status).toBe('succeeded');
-    expect(fullyHydrated.latestRunStatus).toBe('succeeded');
-    expect(fullyHydrated.latestRunFinishedAt).toBe('2026-07-16T16:34:05.501Z');
+    expect(projected.latestRunStatus).toBe('running');
+    expect(projected.latestRunFinishedAt).toBeUndefined();
+    expect(fullyHydrated.latestRun.status).toBe('running');
+    expect(fullyHydrated.latestRunStatus).toBe('running');
+    expect(fullyHydrated.latestRunFinishedAt).toBeUndefined();
     expect(runningRun.status).toBe('running');
   });
 
@@ -654,11 +654,40 @@ describe('TaskService email trigger runtime state', () => {
     expect(reopened).toEqual(
       expect.objectContaining({
         status: 'active',
-        description: 'Please make one follow-up adjustment.',
+        description: 'The fix is deployed and verified.',
       })
     );
     expect((reopened as any)?.resolution).toBeUndefined();
     expect((reopened as any)?.resolutionNote).toBeUndefined();
+  });
+
+  it('preserves an explicit task objective when chat progress text changes', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Preserve managed rollover safety',
+      description: 'Require healthy main, remote, capture, identity, and public alias gates.',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'explicit-objective-session',
+      agentId: 'aglit-agle-agent',
+      workspaceId: 'ws_aglit',
+      title: 'Temporary provider checkpoint',
+    });
+
+    const updated = await taskService.syncChatSessionTaskMetadata('explicit-objective-session', {
+      title: 'Unrelated chat title',
+      latestUpdate: 'Still waiting for the provider to drain.',
+      status: 'active',
+    });
+
+    expect(updated).toEqual(
+      expect.objectContaining({
+        name: 'Preserve managed rollover safety',
+        description: 'Require healthy main, remote, capture, identity, and public alias gates.',
+      })
+    );
   });
 
   it('records a chat response without treating the reply itself as task completion', async () => {
@@ -689,6 +718,148 @@ describe('TaskService email trigger runtime state', () => {
     );
     expect((updated as any)?.resolution).toBeUndefined();
     expect((updated as any)?.resolutionNote).toBeUndefined();
+  });
+
+  it('closes a manually stopped chat-session task as cancelled instead of leaving it active', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Run bounded native search probe',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'manually-stopped-chat-session',
+      agentId: 'aglit-agle-agent',
+      workspaceId: 'ws_aglit',
+      title: 'Run bounded native search probe',
+    });
+
+    const updated = await taskService.applyChatSessionTaskLifecycleEvent(
+      'manually-stopped-chat-session',
+      'session_stopped',
+      'Session stopped during production incident recovery.'
+    );
+
+    expect(updated).toEqual(
+      expect.objectContaining({
+        status: 'completed',
+        resolution: 'cancelled',
+        resolutionNote: 'Session stopped during production incident recovery.',
+      })
+    );
+  });
+  it('does not apply session lifecycle events when several tasks share the session', async () => {
+    const first = await taskService.createTask({
+      name: 'First shared-session objective',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    const second = await taskService.createTask({
+      name: 'Second shared-session objective',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    for (const task of [first, second]) {
+      await taskService.ensureTaskForChatSession({
+        taskId: task.id,
+        sessionId: 'shared-native-session',
+        agentId: 'aglit-agle-agent',
+        workspaceId: 'ws_aglit',
+        title: task.name,
+      });
+    }
+
+    const updated = await taskService.applyChatSessionTaskLifecycleEvent(
+      'shared-native-session',
+      'session_stopped',
+      'Only one objective was stopped.'
+    );
+
+    expect(updated).toBeNull();
+    expect((await taskService.getTask(first.id))?.status).toBe('active');
+    expect((await taskService.getTask(second.id))?.status).toBe('active');
+  });
+
+  it('keeps ordinary list and get reads free of storage mutations and sync log writes', async () => {
+    const task = await taskService.createTask({
+      name: 'Read-only lifecycle projection',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    const putSpy = jest.spyOn(storageManager, 'put');
+    const deleteSpy = jest.spyOn(storageManager, 'delete');
+    process.env.AGLIT_TASK_SERVICE_DEBUG_LOG = '1';
+    process.env.AGLIT_USER_DATA_PATH = tempRoot;
+    try {
+      const listed = await taskService.listTasks();
+      const detail = await taskService.getTask(task.id);
+      expect(listed.some(candidate => candidate.id === task.id)).toBe(true);
+      expect(detail?.id).toBe(task.id);
+      expect(putSpy).not.toHaveBeenCalled();
+      expect(deleteSpy).not.toHaveBeenCalled();
+      const source = fs.readFileSync(require.resolve('./task-service'), 'utf8');
+      const loggerSource = source.slice(
+        source.indexOf('function appendTaskServiceDebugLog'),
+        source.indexOf('type ManagedTaskRuntimeState')
+      );
+      expect(loggerSource).not.toMatch(/\b(?:mkdirSync|appendFileSync|writeFileSync)\b/);
+    } finally {
+      delete process.env.AGLIT_TASK_SERVICE_DEBUG_LOG;
+      delete process.env.AGLIT_USER_DATA_PATH;
+      putSpy.mockRestore();
+      deleteSpy.mockRestore();
+    }
+  });
+
+  it('reopens completed tasks in explicit checkpointed maintenance', async () => {
+    const task = await taskService.createTask({
+      name: 'Reconcile failed completion',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    await taskService.recordTaskRun(task.id, {
+      id: 'failed-reconciliation-run',
+      status: 'failed',
+      startedAt: '2026-07-22T10:00:00.000Z',
+      finishedAt: '2026-07-22T10:01:00.000Z',
+      errorDetails: 'Every requested tool call failed.',
+    });
+    await taskService.updateTask(task.id, {
+      status: 'completed',
+      resolution: 'completed',
+      resolutionNote: 'Incorrect legacy completion.',
+    } as any);
+
+    const beforeMaintenance = (await taskService.listTasks()).find(
+      candidate => candidate.id === task.id
+    );
+    expect(beforeMaintenance?.status).toBe('completed');
+
+    const maintenance = await taskService.runTaskTruthReconciliationMaintenance();
+    const reconciled = (await taskService.listTasks()).find(candidate => candidate.id === task.id);
+
+    expect(maintenance.reconciled).toBe(1);
+    expect(reconciled).toEqual(
+      expect.objectContaining({
+        status: 'active',
+        latestRunStatus: 'failed',
+      })
+    );
+    expect((reconciled as any)?.resolution).toBeUndefined();
+    expect((reconciled as any)?.lifecycleReconciliationHistory).toEqual([
+      expect.objectContaining({
+        priorStatus: 'completed',
+        priorResolution: 'completed',
+        latestRunStatus: 'failed',
+      }),
+    ]);
+    const persisted = await storageManager.get<any>('tasks', `task:${task.id}`);
+    expect(persisted).toEqual(
+      expect.objectContaining({
+        status: 'active',
+        lifecycleReconciliationHistory: expect.any(Array),
+      })
+    );
   });
 
   it('reissues stale default tickets when a chat task is repaired into a workspace scope', async () => {
@@ -1218,7 +1389,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(storageList).not.toHaveBeenCalledWith(`task-runs/${task.id}`, 'run:');
   });
 
-  it('preserves explicit completion while attaching a failed durable run', async () => {
+  it('does not mutate explicit completion during list reads', async () => {
     const task = await taskService.createTask({
       name: 'Failed latest run normalization',
       status: 'active',
@@ -1267,6 +1438,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(normalized.status).toBe('completed');
     expect(normalized.latestRunStatus).toBe('failed');
     expect(persisted.status).toBe('completed');
+    expect(persisted.lifecycleReconciliationHistory).toBeUndefined();
   });
 
   it('does not complete a succeeded chat task run without user handoff or resolved todos', async () => {
@@ -1611,7 +1783,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(persisted.status).toBe('active');
   });
 
-  it('does not rewrite explicit task status from todo or handoff evidence during list reads', async () => {
+  it('reopens explicit completion when required todos remain unresolved', async () => {
     const task = await taskService.createTask({
       name: 'Succeeded with unfinished todos',
       status: 'active',
@@ -1674,6 +1846,12 @@ describe('TaskService email trigger runtime state', () => {
       'utf8'
     );
 
+    const beforeMaintenance = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    expect(beforeMaintenance.find(candidate => candidate.id === task.id)?.status).toBe('completed');
+    await taskService.runTaskTruthReconciliationMaintenance();
     const tasks = await taskService.listTasks({
       includeLatestRuns: false,
       includeFastRunState: true,
@@ -1681,8 +1859,51 @@ describe('TaskService email trigger runtime state', () => {
     const normalized = tasks.find(candidate => candidate.id === task.id) as any;
     const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
 
-    expect(normalized.status).toBe('completed');
-    expect(persisted.status).toBe('completed');
+    expect(normalized.status).toBe('active');
+    expect(persisted.status).toBe('active');
+    expect(persisted.lifecycleReconciliationHistory).toEqual([
+      expect.objectContaining({
+        priorStatus: 'completed',
+        unresolvedTodoIds: ['todo-2'],
+      }),
+    ]);
+  });
+
+  it('does not attribute one shared native session todo list to multiple tasks', async () => {
+    const sharedSessionId = 'shared-native-codex-session';
+    const first = await taskService.createTask({
+      name: 'First native objective',
+      status: 'completed',
+      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      chatSessionId: sharedSessionId,
+    } as any);
+    const second = await taskService.createTask({
+      name: 'Second native objective',
+      status: 'completed',
+      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      chatSessionId: sharedSessionId,
+    } as any);
+    const sessionDir = path.join(tempRoot, 'sessions', sharedSessionId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'todo-list.json'),
+      JSON.stringify({
+        items: [
+          { id: 'todo-first', type: 'todo', status: 'completed' },
+          { id: 'todo-second', type: 'todo', status: 'pending' },
+        ],
+      }),
+      'utf8'
+    );
+
+    const tasks = await taskService.listTasks({ includeLatestRuns: false });
+    expect((tasks.find(task => task.id === first.id) as any).todoSummary).toBeUndefined();
+    expect((tasks.find(task => task.id === second.id) as any).todoSummary).toBeUndefined();
+
+    const firstDetail = await taskService.getTask(first.id);
+    const secondDetail = await taskService.getTask(second.id);
+    expect((firstDetail as any).todoSummary).toBeUndefined();
+    expect((secondDetail as any).todoSummary).toBeUndefined();
   });
 
   it('migrates legacy processed email ids into the stable default router runtime key', async () => {

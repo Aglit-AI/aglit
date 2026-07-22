@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
@@ -88,6 +89,88 @@ export class PausedToolService {
     }
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : null;
+  }
+  private isPendingApprovalExpired(
+    entry: Pick<PendingApprovalEntry, 'requestedAt'> & { pausedType?: PausedActionType }
+  ): boolean {
+    if (entry.pausedType === 'manual') {
+      return false;
+    }
+    const requestedAtMs = Date.parse(entry.requestedAt || '');
+    return (
+      !Number.isFinite(requestedAtMs) || Date.now() - requestedAtMs > MAX_PENDING_APPROVAL_AGE_MS
+    );
+  }
+  private async atomicWriteToolUseJson(
+    toolUseFilePath: string,
+    value: Record<string, any>
+  ): Promise<void> {
+    const directory = path.dirname(toolUseFilePath);
+    const temporaryPath = path.join(
+      directory,
+      `.${path.basename(toolUseFilePath)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
+    );
+    let handle: fs.promises.FileHandle | null = null;
+    try {
+      handle = await fs.promises.open(temporaryPath, 'wx', 0o600);
+      await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fs.promises.rename(temporaryPath, toolUseFilePath);
+      let directoryHandle: fs.promises.FileHandle | null = null;
+      try {
+        directoryHandle = await fs.promises.open(directory, 'r');
+        await directoryHandle.sync();
+      } finally {
+        await directoryHandle?.close().catch(() => undefined);
+      }
+    } finally {
+      await handle?.close().catch(() => undefined);
+      await fs.promises.unlink(temporaryPath).catch(error => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          console.warn('[PausedToolService] Failed to clean approval temp file:', error);
+        }
+      });
+    }
+  }
+  private async clearExpiredApprovalState(
+    toolExecutionId: string,
+    sessionId?: string
+  ): Promise<void> {
+    const existing = this.pendingApprovals.get(toolExecutionId);
+    this.pendingApprovals.delete(toolExecutionId);
+    await this.deleteFromStorage(toolExecutionId);
+    this.syncSessionPendingApproval(sessionId ?? existing?.sessionId);
+  }
+  private async reconcileExpiredToolUseApproval(
+    toolUseFilePath: string,
+    parsed: Record<string, any>,
+    toolExecutionId: string,
+    sessionId?: string
+  ): Promise<void> {
+    const expiredAt = new Date().toISOString();
+    const metadata =
+      parsed.metadata && typeof parsed.metadata === 'object'
+        ? (parsed.metadata as Record<string, any>)
+        : {};
+    parsed.metadata = {
+      ...metadata,
+      status: 'expired',
+      approvalStatus: 'expired',
+      isExecuting: false,
+      expiredAt,
+    };
+    parsed.response = {
+      status: 'expired',
+      error: 'Approval expired before it was resolved.',
+      expiredAt,
+    };
+    try {
+      await this.atomicWriteToolUseJson(toolUseFilePath, parsed);
+    } finally {
+      await this.clearExpiredApprovalState(toolExecutionId, sessionId);
+    }
   }
 
   private isValidPresentation(value: unknown): value is ToolPresentation {
@@ -354,12 +437,7 @@ export class PausedToolService {
   }
 
   private shouldRestorePendingApproval(entry: PendingApprovalEntry): boolean {
-    const requestedAtMs = Date.parse(entry.requestedAt || '');
-    if (!Number.isFinite(requestedAtMs)) {
-      return false;
-    }
-
-    if (Date.now() - requestedAtMs > MAX_PENDING_APPROVAL_AGE_MS) {
+    if (this.isPendingApprovalExpired(entry)) {
       return false;
     }
 
@@ -740,10 +818,13 @@ export class PausedToolService {
     options?: { sessionId?: string }
   ): Promise<PendingApprovalEntry | null> {
     const existing = this.pendingApprovals.get(toolExecutionId);
-    if (existing?.status === 'pending') {
+    if (existing?.status === 'pending' && !this.isPendingApprovalExpired(existing)) {
       return existing;
     }
 
+    if (existing?.status === 'pending' && this.isPendingApprovalExpired(existing)) {
+      await this.clearExpiredApprovalState(toolExecutionId, existing.sessionId);
+    }
     const toolUseFilePath = this.findPendingApprovalToolUseFile(
       toolExecutionId,
       options?.sessionId
@@ -809,6 +890,17 @@ export class PausedToolService {
       const sessionId = path.basename(sessionPath);
 
       if (!agentId || !toolName || !requestedAt || !sessionId) {
+        return null;
+      }
+      // Manual wait_for_message records represent an unresolved human-input pause, not a tool
+      // approval lease. Expiring them on the approval TTL would silently discard a real blocker.
+      if (!isPersistedManualWait && this.isPendingApprovalExpired({ requestedAt })) {
+        await this.reconcileExpiredToolUseApproval(
+          toolUseFilePath,
+          parsed,
+          toolExecutionId,
+          sessionId
+        );
         return null;
       }
 
