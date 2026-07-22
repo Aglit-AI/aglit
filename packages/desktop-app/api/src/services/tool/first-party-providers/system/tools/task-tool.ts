@@ -180,6 +180,11 @@ const truncateTaskEvidence = (value: unknown, maxLength = 280): string | undefin
   if (!text) return undefined;
   return text.length > maxLength ? `${text.slice(0, maxLength - 1).trim()}…` : text;
 };
+const isTaskQualityReviewText = (value: string | undefined): value is string =>
+  !!value &&
+  value.length >= 200 &&
+  /evidence quality/i.test(value) &&
+  /(incorrectly resolved|blockers and stalls)/i.test(value);
 
 const WORKSPACE_TASK_REVIEW_DATABASE = 'workspace-task-review-artifacts';
 const WORKSPACE_TASK_REVIEW_MAX_MARKDOWN_LENGTH = 16_000;
@@ -1873,7 +1878,7 @@ export class TaskTool extends BaseTool {
       });
     const quickSummaryMarkdown = [
       '# Quick Summary',
-      `Updated ${new Date().toISOString()} from ${taskEvidence.length} canonical task records and their three most recent runs.`,
+      `Updated ${new Date().toISOString()} from ${taskEvidence.length} canonical task records and their latest known run.`,
       '',
       `- ${buckets.running.length} running`,
       `- ${buckets.succeededActive.length} succeeded but still active`,
@@ -1984,7 +1989,35 @@ export class TaskTool extends BaseTool {
           }
         )
         .then(async reviewResult => {
-          const responseText = reviewResult.isError ? undefined : readToolResultText(reviewResult);
+          const resultText = reviewResult.isError ? undefined : readToolResultText(reviewResult);
+          const reviewConversation = await container
+            .resolve(ChatHistoryService)
+            .getConversationById(reviewSessionId, primaryAgentId, {
+              includeMessages: true,
+              includeToolExecutions: false,
+              includeFullToolData: false,
+              messageLimit: 8,
+              messageOffset: 0,
+            })
+            .catch(() => null);
+          const latestAssistantMessage = reviewConversation?.messages
+            ?.slice()
+            .reverse()
+            .find(message => message.role === 'assistant' && typeof message.content === 'string');
+          const historyText =
+            typeof latestAssistantMessage?.content === 'string'
+              ? latestAssistantMessage.content.trim()
+              : undefined;
+          const historyTimestamp = latestAssistantMessage?.timestamp
+            ? new Date(latestAssistantMessage.timestamp).getTime()
+            : Number.NaN;
+          const responseText = isTaskQualityReviewText(resultText)
+            ? resultText
+            : isTaskQualityReviewText(historyText) &&
+                Number.isFinite(historyTimestamp) &&
+                historyTimestamp >= now - 1_000
+              ? historyText
+              : undefined;
           const latest =
             (await storageManager.get<WorkspaceTaskReviewArtifacts>(
               WORKSPACE_TASK_REVIEW_DATABASE,
@@ -2001,10 +2034,21 @@ export class TaskTool extends BaseTool {
                 }
               : {
                   ...latest.agentReview,
-                  status: latest.agentReview.markdown ? 'stale' : 'error',
+                  ...(isTaskQualityReviewText(historyText)
+                    ? {
+                        markdown: historyText.slice(0, WORKSPACE_TASK_REVIEW_MAX_MARKDOWN_LENGTH),
+                        updatedAt: Number.isFinite(historyTimestamp)
+                          ? historyTimestamp
+                          : latest.agentReview.updatedAt,
+                      }
+                    : {}),
+                  status:
+                    isTaskQualityReviewText(historyText) || latest.agentReview.markdown
+                      ? 'stale'
+                      : 'error',
                   error: reviewResult.isError
                     ? (truncateTaskEvidence(reviewResult) ?? 'Agent review failed')
-                    : 'Workspace primary agent returned no review text.',
+                    : 'Workspace primary agent returned no new review text.',
                 },
           });
         })
