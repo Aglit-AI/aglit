@@ -1359,6 +1359,7 @@ class SSESubscriptionManager {
         session.recentStopAt = stoppedAt;
         session.lastActivity = stoppedAt;
         this.clearToolExecutionState(sessionId);
+        this.markSessionEnded(sessionId);
         debugLog(`🛑 [SSEManager] Session ${sessionId} stopped via global event`);
         if (!hasSessionSubscription && session.agentId) {
           void sessionEventsManager.subscribeToSession(sessionId, session.agentId);

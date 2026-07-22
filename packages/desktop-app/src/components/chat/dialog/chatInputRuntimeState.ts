@@ -1,15 +1,9 @@
 import {
   deriveSessionActivityState,
-  type ActiveSessionEntry,
-} from '../../../stores/sessionStreamingStore';
+  type SessionActivityEntry,
+} from '../../../stores/sessionActivityState';
 
-export type SessionRuntimeEntry = {
-  status?: 'active' | 'stopped' | 'ended';
-  isStreaming?: boolean;
-  hasPendingApproval?: boolean;
-  awaitingUserMessage?: boolean;
-  pausedAction?: unknown;
-};
+export type SessionRuntimeEntry = SessionActivityEntry;
 
 export type ChatInputRuntimeStateDerivationParams = {
   loading: boolean;
@@ -41,10 +35,10 @@ export const deriveChatInputRuntimeState = ({
   // reconciliation, so they must never select Send versus Stop.
   const authoritativeSessionEntry = activeSessionEntry ?? streamKeySessionEntry;
   const activity = deriveSessionActivityState(
-    authoritativeSessionEntry as ActiveSessionEntry | undefined
+    authoritativeSessionEntry as SessionActivityEntry | undefined
   );
-  const sessionIsActive = activity.isRunActive;
-  const hasActiveRunSignals = !activity.isAwaitingUserMessage && sessionIsActive;
+  const sessionIsActive = activity.isRunActive || activity.isAwaitingUserMessage;
+  const hasActiveRunSignals = activity.isRunActive && !activity.isAwaitingUserMessage;
   const stopAvailable = hasActiveRunSignals;
   const showQueuePendingButton = Boolean(
     !isVisiblePendingApprovalPending &&
