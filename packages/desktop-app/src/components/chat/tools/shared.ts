@@ -26,6 +26,34 @@ export interface ToolResponseProps {
   sessionId?: string | null;
 }
 
+const FRAME_RECORD_KEYS = ['afterFrame', 'latestFrame', 'frame', 'visualFrame'] as const;
+const FRAME_PATH_KEYS = [
+  'latestFramePath',
+  'framePath',
+  'previewImageUrl',
+  'screenshotPath',
+  'sessionAssetUri',
+] as const;
+
+/** Resolve the authoritative frame path emitted by first-party tool metadata. */
+export function extractToolFramePath(metadata?: Record<string, unknown>): string | undefined {
+  if (!metadata) return undefined;
+
+  for (const key of FRAME_RECORD_KEYS) {
+    const frame = metadata[key];
+    if (!frame || typeof frame !== 'object' || Array.isArray(frame)) continue;
+    const path = (frame as Record<string, unknown>).path;
+    if (typeof path === 'string' && path.trim()) return path.trim();
+  }
+
+  for (const key of FRAME_PATH_KEYS) {
+    const path = metadata[key];
+    if (typeof path === 'string' && path.trim()) return path.trim();
+  }
+
+  return undefined;
+}
+
 /**
  * Extract typed output from execution metadata or MCP result format.
  * The tool data can be in several places depending on how it was captured:

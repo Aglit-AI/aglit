@@ -20,15 +20,9 @@ import {
 import { ToolPillIcon } from '../../../shared/ToolPillIcon';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { KeyValueGrid } from '../../browserPreviewUtils';
-import { ToolResponseProps, extractTypedOutput } from '../../shared';
+import { ToolResponseProps, extractToolFramePath, extractTypedOutput } from '../../shared';
 
 export { BrowserNavigateResponse } from './BrowserNavigateResponse';
-
-interface CapturedFrame {
-  path?: string;
-  timestamp?: number;
-  streamId?: string;
-}
 
 // p1_browser (action=navigate_with_network_logs)
 export const BrowserNavigateWithNetworkLogsResponse = memo(
@@ -65,8 +59,7 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
       browsers,
       count,
     } = result || {};
-    const afterFrame = _meta?.afterFrame as CapturedFrame | undefined;
-    const framePath = afterFrame?.path;
+    const framePath = extractToolFramePath(_meta);
     const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
     return (
       <ScreenshotPreview
@@ -115,8 +108,7 @@ export const BrowserAttachDebuggerResponse = memo(({ isError, _meta }: ToolRespo
     networkRequestsPath?: string | null;
     appIcon?: string | null;
   }>(_meta?.result, _meta);
-  const afterFrame = _meta?.afterFrame as CapturedFrame | undefined;
-  const framePath = afterFrame?.path;
+  const framePath = extractToolFramePath(_meta);
   const appIcon =
     (typeof result?.appIcon === 'string' && result.appIcon.trim().length > 0
       ? result.appIcon.trim()
@@ -367,9 +359,7 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
     typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0
       ? _meta.appIcon.trim()
       : null;
-  const afterFrame = _meta?.afterFrame as CapturedFrame | undefined;
-  const latestFrame = _meta?.latestFrame as CapturedFrame | undefined;
-  const framePath = afterFrame?.path || latestFrame?.path;
+  const framePath = extractToolFramePath(_meta);
   const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
   return (
     <ScreenshotPreview
@@ -790,9 +780,7 @@ export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResp
     typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0
       ? _meta.appIcon.trim()
       : null;
-  const afterFrame = _meta?.afterFrame as CapturedFrame | undefined;
-  const latestFrame = _meta?.latestFrame as CapturedFrame | undefined;
-  const framePath = afterFrame?.path || latestFrame?.path;
+  const framePath = extractToolFramePath(_meta);
   const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
   return (
     <ScreenshotPreview

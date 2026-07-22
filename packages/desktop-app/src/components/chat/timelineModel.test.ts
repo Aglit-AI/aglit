@@ -68,4 +68,37 @@ describe('dedupeTimelineTools', () => {
     });
     expect(merged.toolExecutionContext?.status).toBe('completed');
   });
+
+  it('deep-merges completed result metadata without dropping persisted frames', () => {
+    const authoritative = {
+      id: 'tool-2',
+      toolName: 'p1_browser',
+      result: {
+        _meta: {
+          latestFramePath: '/session-assets/browser/frame.png',
+          appIcon: '/icons/chrome.svg',
+        },
+      },
+    } as unknown as ToolExecutionRecord;
+    const completedSnapshot = {
+      id: 'tool-2',
+      toolName: 'p1_browser',
+      result: {
+        content: [{ type: 'text', text: 'completed' }],
+        _meta: { result: { title: 'Example Domain' } },
+      },
+      metadata: { isExecuting: false },
+    } as unknown as ToolExecutionRecord;
+
+    const [merged] = dedupeTimelineTools([authoritative, completedSnapshot]);
+
+    expect(merged.result).toMatchObject({
+      content: [{ type: 'text', text: 'completed' }],
+      _meta: {
+        latestFramePath: '/session-assets/browser/frame.png',
+        appIcon: '/icons/chrome.svg',
+        result: { title: 'Example Domain' },
+      },
+    });
+  });
 });

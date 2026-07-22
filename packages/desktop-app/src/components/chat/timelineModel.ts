@@ -213,7 +213,15 @@ const mergeToolRecordObject = (
   if (!currentRecord && !incomingRecord) return undefined;
   const merged = { ...(currentRecord ?? {}) };
   for (const [key, value] of Object.entries(incomingRecord ?? {})) {
-    if (hasAuthoritativeValue(value)) merged[key] = value;
+    const nested =
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? mergeToolRecordObject(merged[key], value)
+        : undefined;
+    if (nested) {
+      merged[key] = nested;
+    } else if (hasAuthoritativeValue(value)) {
+      merged[key] = value;
+    }
   }
   return merged;
 };
@@ -233,7 +241,10 @@ export const mergeTimelineToolExecutions = (
     incoming.toolExecutionContext
   ) as ToolExecutionRecord['toolExecutionContext'];
   if (!hasAuthoritativeValue(incoming.arguments)) merged.arguments = current.arguments;
-  if (!hasAuthoritativeValue(incoming.result)) merged.result = current.result;
+  merged.result = (mergeToolRecordObject(current.result, incoming.result) ??
+    (hasAuthoritativeValue(incoming.result)
+      ? incoming.result
+      : current.result)) as typeof merged.result;
   return merged;
 };
 

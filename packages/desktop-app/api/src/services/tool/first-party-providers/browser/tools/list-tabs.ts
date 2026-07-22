@@ -151,11 +151,20 @@ export class ListTabsTool extends BaseBrowserTool {
             ? directExtensionTabs.filter(tab => tab.windowId === parsedBrowserWindowId)
             : directExtensionTabs;
         const activeTabIndex = filteredExtensionTabs.findIndex(tab => tab.isActive);
+        const activeTab =
+          activeTabIndex >= 0 ? filteredExtensionTabs[activeTabIndex] : filteredExtensionTabs[0];
+        const activeWindowId =
+          typeof activeTab?.windowId === 'number' ? String(activeTab.windowId) : undefined;
+        const activeTabId = activeTab?.tabId;
+        const activeSession = this.getSessionForAgent(agentId, activeWindowId ?? '', context);
+        sessionId =
+          activeSession?.sessionId ??
+          this.browserService.resolveSessionIdForAgent(agentId, undefined, activeWindowId);
         const payload: Record<string, unknown> = {
           action: 'list_tabs',
           success: true,
-          sessionId: undefined,
-          windowId: undefined,
+          sessionId,
+          windowId: activeWindowId,
           includeAllWindows,
           totalTabs: filteredExtensionTabs.length,
           activeTabIndex,
@@ -174,9 +183,13 @@ export class ListTabsTool extends BaseBrowserTool {
           ],
           isError: false,
           _meta: {
-            sessionId: undefined,
-            windowId: undefined,
+            agentId,
+            sessionId,
+            windowId: activeWindowId,
             action: 'list',
+            tabId: activeTabId,
+            targetTabId:
+              typeof activeTabId === 'number' ? String(Math.trunc(activeTabId)) : undefined,
             tabs: filteredExtensionTabs,
             totalTabs: filteredExtensionTabs.length,
             activeTabIndex,
@@ -187,7 +200,7 @@ export class ListTabsTool extends BaseBrowserTool {
             runtime: 'extension-direct',
           },
         };
-        return { result, skipAutomaticCapture: true };
+        return { result, sessionId, skipAutomaticCapture: true };
       }
       let windowId: string | undefined;
       try {

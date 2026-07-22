@@ -8,14 +8,7 @@ import { Globe } from 'lucide-react';
 import { openExternalUrl } from '../../../../../utils/externalLinks';
 import { ToolPillIcon } from '../../../shared/ToolPillIcon';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
-import { ToolResponseProps, extractTypedOutput } from '../../shared';
-
-/** Frame captured by the streaming interceptor */
-interface CapturedFrame {
-  path?: string;
-  timestamp?: number;
-  streamId?: string;
-}
+import { ToolResponseProps, extractToolFramePath, extractTypedOutput } from '../../shared';
 
 /** Response preview for p1_browser (action=navigate) */
 export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
@@ -29,10 +22,7 @@ export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolRespo
   const title = (_meta?.title as string | undefined) || result?.title;
   const success = !isError;
 
-  // Get screenshot from afterFrame or latestFrame
-  const afterFrame = _meta?.afterFrame as CapturedFrame | undefined;
-  const latestFrame = _meta?.latestFrame as CapturedFrame | undefined;
-  const framePath = afterFrame?.path || latestFrame?.path;
+  const framePath = extractToolFramePath(_meta);
   const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
   const appIcon =
     typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0
