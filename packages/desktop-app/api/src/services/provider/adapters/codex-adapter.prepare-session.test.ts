@@ -10,6 +10,7 @@ jest.mock('./provider-read-tool-mirror', () => ({
 
 import { PathManager } from '../../../utils/path-manager';
 import { CodexAdapter, redactCodexDiagnostic } from './codex-adapter';
+import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 
 describe('CodexAdapter prepareSession', () => {
   let tempRoot = '';
@@ -342,24 +343,24 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).not.toContain('--aglit-disable-tools');
   });
 
-  it('keeps native apply_patch disabled when requested without the env escape hatch', () => {
+  it('enables native apply_patch when explicitly requested by an authorized session', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--aglit-enable-native-edit-tools'], 'hello');
 
-    expect(sanitized.cliArgs).toContain('include_apply_patch_tool=false');
-    expect(sanitized.cliArgs).toContain('features.apply_patch_freeform=false');
+    expect(sanitized.cliArgs).toContain('include_apply_patch_tool=true');
+    expect(sanitized.cliArgs).toContain('features.apply_patch_freeform=true');
     expect(sanitized.cliArgs).not.toContain('--aglit-enable-native-edit-tools');
   });
 
-  it('enables native apply_patch tool only when explicitly requested with the env escape hatch', () => {
+  it('supports an environment kill switch for native apply_patch', () => {
     const previous = process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS;
-    process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS = '1';
+    process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS = '0';
     try {
       const adapter = new CodexAdapter();
       const sanitized = adapter.sanitizeArgs(['--aglit-enable-native-edit-tools'], 'hello');
 
-      expect(sanitized.cliArgs).toContain('include_apply_patch_tool=true');
-      expect(sanitized.cliArgs).toContain('features.apply_patch_freeform=true');
+      expect(sanitized.cliArgs).toContain('include_apply_patch_tool=false');
+      expect(sanitized.cliArgs).toContain('features.apply_patch_freeform=false');
       expect(sanitized.cliArgs).not.toContain('--aglit-enable-native-edit-tools');
     } finally {
       if (previous === undefined) {
@@ -1102,6 +1103,50 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(adapter.handleProcessExit(context)).toEqual({ assistantResponse: '2+2=4' });
     expect(logAssistantMessage).toHaveBeenCalledWith('2+2=4');
+  });
+
+  it('mirrors completed native Codex file changes into Aglit file previews', () => {
+    (mirrorProviderReadTool as jest.Mock).mockClear();
+    const adapter = new CodexAdapter();
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      sessionPath: tempRoot,
+      toolUseDir: path.join(tempRoot, 'tool-use'),
+      safeWrite: jest.fn(),
+      logAssistantMessage: jest.fn(),
+      appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: jest.fn(),
+      verboseLog: jest.fn(),
+      runtimeState: {},
+    } as any;
+
+    adapter.handleInvocationEvent(
+      {
+        type: 'item.completed',
+        item: {
+          id: 'native-edit-1',
+          type: 'file_change',
+          changes: [
+            { path: '/tmp/edited.ts', kind: 'update' },
+            { path: '/tmp/deleted.ts', kind: 'delete' },
+          ],
+        },
+      },
+      context
+    );
+
+    expect(mirrorProviderReadTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        context,
+        provider: 'codex-native-edit',
+        toolName: 'read_file',
+        toolInput: { path: '/tmp/edited.ts' },
+        toolUseId: 'native-edit-1:0',
+      })
+    );
+    expect(mirrorProviderReadTool).toHaveBeenCalledTimes(1);
   });
 
   it('emits session_finalized immediately for final_answer assistant messages', () => {

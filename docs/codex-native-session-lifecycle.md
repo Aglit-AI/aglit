@@ -33,3 +33,31 @@ sequenceDiagram
 
 Provider subprocess exit after a completed turn does not terminate the native conversation. The
 thread remains resumable until its provider state is removed or becomes unavailable.
+
+## Native file execution with Aglit previews
+
+Codex uses its native `apply_patch` tool when the session has writable `p1_file` access. Set
+`AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS=0` as an emergency kill switch. The edit executes inside Codex
+rather than round-tripping through an MCP file call. Completed Codex `file_change` events are mirrored
+asynchronously through the existing Aglit file-view path so desktop, web, and mobile receive the
+same session file-activity preview. The mirror is presentation/audit work after the native edit; it
+is not fed back into the model as another tool decision.
+
+```mermaid
+sequenceDiagram
+    participant Codex
+    participant Workspace
+    participant Adapter as Codex adapter
+    participant Preview as Aglit file activity
+    Codex->>Workspace: native apply_patch
+    Codex-->>Adapter: completed file_change(path, kind)
+    Adapter->>Preview: asynchronous mirrored file view
+    Preview-->>Adapter: persisted file frame / preview
+```
+
+Native command execution remains disabled. Codex's general command tool is not a read-only search
+primitive: enabling it for `rg` or file discovery would also permit shell-side mutations outside
+the consolidated Aglit tool approval and preview contract. A native-search benchmark therefore
+needs either a provider-level read-only command policy with complete command event interception or
+a distinct provider-native search capability; it must not enable unrestricted shell execution as
+an undocumented substitute.

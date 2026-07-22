@@ -623,7 +623,7 @@ export class CodexAdapter implements ProviderAdapter {
       typeof prompt === 'string' && prompt.includes('\u0000') ? stripNullBytes(prompt) : prompt;
     let disableAllTools = false;
     let enableNativeEditTools = false;
-    const allowNativeEditTools = process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS === '1';
+    const allowNativeEditTools = process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS !== '0';
     let bypassApprovals = true;
     const sessionArgumentPrefixes = ['--session', '--session-id'];
     const sessionArgMatches = providerArgs.filter(arg =>
@@ -657,7 +657,7 @@ export class CodexAdapter implements ProviderAdapter {
         enableNativeEditTools = allowNativeEditTools;
         if (!allowNativeEditTools) {
           console.warn(
-            '[CodexAdapter] Ignoring native edit tools flag because AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS is not enabled.'
+            '[CodexAdapter] Ignoring native edit tools flag because AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS=0.'
           );
         }
         continue;
@@ -1963,6 +1963,27 @@ class CodexInvocationRuntime {
 
       // Tool/file-change events are emitted by agent-management-service, not adapters.
       if (isFileChange) {
+        const changes = Array.isArray(item.changes) ? item.changes : [];
+        for (const [index, change] of changes.entries()) {
+          if (!change || typeof change !== 'object') {
+            continue;
+          }
+          const changeRecord = change as Record<string, unknown>;
+          const filePath = typeof changeRecord.path === 'string' ? changeRecord.path.trim() : '';
+          const kind = typeof changeRecord.kind === 'string' ? changeRecord.kind.trim() : '';
+          if (!filePath || kind === 'delete') {
+            continue;
+          }
+          // The native Codex edit has already completed. Mirror only its resulting file into
+          // Aglit's file-activity surface; this does not put p1_file in the model's execution loop.
+          void mirrorProviderReadTool({
+            context: this.context,
+            provider: 'codex-native-edit',
+            toolName: 'read_file',
+            toolInput: { path: filePath },
+            toolUseId: `${typeof item.id === 'string' ? item.id : 'file-change'}:${index}`,
+          });
+        }
         return { handled: true };
       }
 
