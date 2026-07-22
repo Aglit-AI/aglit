@@ -54,6 +54,48 @@ database.exec(`
     legacy_mtime_ms INTEGER NOT NULL,
     migrated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS task_runtime_runs (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    session_id TEXT,
+    trigger_kind TEXT NOT NULL,
+    trigger_key TEXT NOT NULL UNIQUE,
+    priority INTEGER NOT NULL CHECK(priority IN (0, 1, 2)),
+    state TEXT NOT NULL CHECK(state IN ('waiting', 'starting', 'running', 'paused', 'succeeded', 'failed', 'cancelled')),
+    payload TEXT,
+    owner_id TEXT,
+    lease_expires_at INTEGER,
+    provider_pid INTEGER,
+    available_at INTEGER NOT NULL,
+    enqueued_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER,
+    attempt INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS task_runtime_run_queue
+    ON task_runtime_runs(state, priority, available_at, enqueued_at, id);
+  CREATE TABLE IF NOT EXISTS task_runtime_events (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    payload TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS task_runtime_events_run
+    ON task_runtime_events(run_id, sequence);
+  CREATE TABLE IF NOT EXISTS task_runtime_leases (
+    resource_key TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    run_id TEXT,
+    expires_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS task_runtime_notifications (
+    event_key TEXT PRIMARY KEY,
+    claimed_at INTEGER NOT NULL
+  );
 `);
 
 const selectMigration = database.prepare(
@@ -82,7 +124,8 @@ const importLegacy = runTransaction((namespace, legacyPath, legacyMtimeMs) => {
   }
   const entries = Array.isArray(parsed)
     ? parsed.flatMap(value => {
-        const id = value && typeof value === 'object' && typeof value.id === 'string' ? value.id : '';
+        const id =
+          value && typeof value === 'object' && typeof value.id === 'string' ? value.id : '';
         return id ? [[`run:${id}`, value]] : [];
       })
     : Object.entries(parsed);
@@ -134,10 +177,237 @@ function escapeLike(value) {
   return value.replace(/[\\%_]/g, match => `\\${match}`);
 }
 
+const acquireRuntimeLease = runTransaction((resourceKey, ownerId, runId, now, expiresAt) => {
+  const existing = database
+    .prepare('SELECT owner_id, run_id, expires_at FROM task_runtime_leases WHERE resource_key = ?')
+    .get(resourceKey);
+  if (existing && Number(existing.expires_at) > now && existing.owner_id !== ownerId) return null;
+  database
+    .prepare(
+      `
+      INSERT INTO task_runtime_leases(resource_key, owner_id, run_id, expires_at, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(resource_key) DO UPDATE SET owner_id = excluded.owner_id,
+        run_id = excluded.run_id, expires_at = excluded.expires_at, updated_at = excluded.updated_at
+    `
+    )
+    .run(resourceKey, ownerId, runId || null, expiresAt, now);
+  return { resourceKey, ownerId, runId: runId || null, expiresAt };
+});
+
+const claimRuntimeRun = runTransaction((ownerId, now, expiresAt) => {
+  const row = database
+    .prepare(
+      `
+      SELECT * FROM task_runtime_runs
+      WHERE state = 'waiting' AND available_at <= ?
+      ORDER BY priority ASC, available_at ASC, enqueued_at ASC, rowid ASC
+      LIMIT 1
+    `
+    )
+    .get(now);
+  if (!row) return null;
+  database
+    .prepare(
+      `
+      UPDATE task_runtime_runs SET state = 'starting', owner_id = ?, lease_expires_at = ?,
+        started_at = COALESCE(started_at, ?), attempt = attempt + 1, updated_at = ?
+      WHERE id = ? AND state = 'waiting'
+    `
+    )
+    .run(ownerId, expiresAt, now, now, row.id);
+  return database.prepare('SELECT * FROM task_runtime_runs WHERE id = ?').get(row.id);
+});
+
+function executeTaskRuntime(action, payload) {
+  const now = Number(payload.now || Date.now());
+  if (action === 'lease.acquire') {
+    return acquireRuntimeLease(
+      String(payload.resourceKey),
+      String(payload.ownerId),
+      payload.runId ? String(payload.runId) : null,
+      now,
+      Number(payload.expiresAt)
+    );
+  }
+  if (action === 'lease.release') {
+    const result = database
+      .prepare('DELETE FROM task_runtime_leases WHERE resource_key = ? AND owner_id = ?')
+      .run(String(payload.resourceKey), String(payload.ownerId));
+    return Number(result.changes) > 0;
+  }
+  if (action === 'run.enqueue') {
+    database
+      .prepare(
+        `
+        INSERT INTO task_runtime_runs(
+          id, task_id, session_id, trigger_kind, trigger_key, priority, state, payload,
+          available_at, enqueued_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?)
+        ON CONFLICT(trigger_key) DO NOTHING
+      `
+      )
+      .run(
+        String(payload.id),
+        String(payload.taskId),
+        payload.sessionId || null,
+        String(payload.triggerKind),
+        String(payload.triggerKey),
+        Number(payload.priority),
+        payload.payload == null ? null : JSON.stringify(payload.payload),
+        Number(payload.availableAt || now),
+        now,
+        now
+      );
+    return database
+      .prepare('SELECT * FROM task_runtime_runs WHERE trigger_key = ?')
+      .get(String(payload.triggerKey));
+  }
+  if (action === 'run.claim') {
+    return claimRuntimeRun(String(payload.ownerId), now, Number(payload.expiresAt));
+  }
+  if (action === 'run.claim-id') {
+    return runTransaction(() => {
+      const row = database
+        .prepare("SELECT * FROM task_runtime_runs WHERE id = ? AND state = 'waiting'")
+        .get(String(payload.runId));
+      if (!row) return null;
+      database
+        .prepare(
+          `
+          UPDATE task_runtime_runs SET state = 'starting', owner_id = ?, lease_expires_at = ?,
+            started_at = COALESCE(started_at, ?), attempt = attempt + 1, updated_at = ?
+          WHERE id = ? AND state = 'waiting'
+        `
+        )
+        .run(String(payload.ownerId), Number(payload.expiresAt), now, now, String(payload.runId));
+      return database
+        .prepare('SELECT * FROM task_runtime_runs WHERE id = ?')
+        .get(String(payload.runId));
+    })();
+  }
+  if (action === 'run.heartbeat') {
+    const result = database
+      .prepare(
+        `
+        UPDATE task_runtime_runs SET lease_expires_at = ?, updated_at = ?
+        WHERE id = ? AND state IN ('starting', 'running') AND owner_id = ?
+      `
+      )
+      .run(Number(payload.expiresAt), now, String(payload.runId), String(payload.ownerId));
+    return Number(result.changes) > 0;
+  }
+  if (action === 'run.attach-provider') {
+    const result = database
+      .prepare(
+        `
+        UPDATE task_runtime_runs SET provider_pid = ?, session_id = COALESCE(?, session_id),
+          state = 'running', updated_at = ?
+        WHERE id = ? AND state IN ('starting', 'running') AND owner_id = ?
+      `
+      )
+      .run(
+        Number(payload.providerPid),
+        payload.sessionId || null,
+        now,
+        String(payload.runId),
+        String(payload.ownerId)
+      );
+    return Number(result.changes) > 0;
+  }
+  if (action === 'run.mark-running') {
+    const result = database
+      .prepare(
+        `
+        UPDATE task_runtime_runs SET state = 'running', updated_at = ?
+        WHERE id = ? AND state = 'starting' AND owner_id = ?
+      `
+      )
+      .run(now, String(payload.runId), String(payload.ownerId));
+    return Number(result.changes) > 0;
+  }
+  if (action === 'run.set-state') {
+    const state = String(payload.state);
+    const terminal = state === 'succeeded' || state === 'failed' || state === 'cancelled';
+    const relinquish = terminal || state === 'paused';
+    const result = database
+      .prepare(
+        `
+        UPDATE task_runtime_runs SET state = ?, owner_id = CASE WHEN ? THEN NULL ELSE owner_id END,
+          lease_expires_at = CASE WHEN ? THEN NULL ELSE lease_expires_at END,
+          finished_at = CASE WHEN ? THEN ? ELSE finished_at END, updated_at = ?
+        WHERE id = ? AND (? IS NULL OR owner_id = ?)
+      `
+      )
+      .run(
+        state,
+        relinquish ? 1 : 0,
+        relinquish ? 1 : 0,
+        terminal ? 1 : 0,
+        now,
+        now,
+        String(payload.runId),
+        payload.ownerId || null,
+        payload.ownerId || null
+      );
+    return Number(result.changes) > 0;
+  }
+  if (action === 'run.recover-expired') {
+    const result = database
+      .prepare(
+        `
+        UPDATE task_runtime_runs SET state = 'waiting', owner_id = NULL, lease_expires_at = NULL,
+          available_at = ?, updated_at = ?
+        WHERE state IN ('starting', 'running')
+          AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
+      `
+      )
+      .run(now, now, now);
+    return Number(result.changes);
+  }
+  if (action === 'run.list') {
+    const limit = Math.max(1, Math.min(500, Number(payload.limit || 100)));
+    return database
+      .prepare('SELECT * FROM task_runtime_runs ORDER BY enqueued_at DESC LIMIT ?')
+      .all(limit);
+  }
+  if (action === 'event.append') {
+    database
+      .prepare(
+        `
+        INSERT INTO task_runtime_events(run_id, type, idempotency_key, payload, created_at)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT(idempotency_key) DO NOTHING
+      `
+      )
+      .run(
+        String(payload.runId),
+        String(payload.type),
+        String(payload.idempotencyKey),
+        payload.payload == null ? null : JSON.stringify(payload.payload),
+        now
+      );
+    return database
+      .prepare('SELECT * FROM task_runtime_events WHERE idempotency_key = ?')
+      .get(String(payload.idempotencyKey));
+  }
+  if (action === 'notification.claim') {
+    const result = database
+      .prepare(
+        'INSERT INTO task_runtime_notifications(event_key, claimed_at) VALUES (?, ?) ON CONFLICT(event_key) DO NOTHING'
+      )
+      .run(String(payload.eventKey), now);
+    return Number(result.changes) > 0;
+  }
+  throw new Error(`Unsupported task runtime action: ${action}`);
+}
+
 function execute(message) {
   const { operation, namespace, legacyPath } = message;
   if (operation === 'health') {
     return database.prepare('SELECT 1 AS ok').get().ok === 1;
+  }
+  if (operation === 'task-runtime') {
+    return executeTaskRuntime(message.action, message.payload || {});
   }
   ensureLegacyImported(namespace, legacyPath);
   if (operation === 'get') {

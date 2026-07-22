@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { execFile, execFileSync } from 'child_process';
 import os from 'os';
 import * as fs from 'fs';
@@ -48,6 +48,7 @@ import {
 } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
+import { DurableTaskRuntimeStore } from './durable-task-runtime-store';
 import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
 import {
@@ -411,14 +412,6 @@ function appendRepeatedTaskSchedulerDebugLog(
   appendTaskSchedulerDebugLog(event, payload);
 }
 
-function getTaskSchedulerLeasePath(): string {
-  try {
-    return path.join(PathManager.getUserDataPath(), 'runtime', 'task-scheduler-owner.json');
-  } catch {
-    return path.join('/tmp', 'aglit-task-scheduler-owner.json');
-  }
-}
-
 async function getActiveRuntimeGenerationId(): Promise<string | null> {
   if (process.env.AGLIT_SUPERVISED_GENERATION !== '1') {
     return null;
@@ -469,6 +462,15 @@ export type ActiveHeavyDeployLease = {
 
 const HEAVY_DEPLOY_LEASE_MAX_HEARTBEAT_AGE_MS = 60_000;
 
+const isProcessAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export function readActiveHeavyDeployLease(options?: {
   ownerPath?: string;
   nowMs?: number;
@@ -512,18 +514,6 @@ export function readActiveHeavyDeployLease(options?: {
     };
   } catch {
     return null;
-  }
-}
-
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isFinite(pid) || pid <= 0) {
-    return false;
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -1576,7 +1566,8 @@ function resumeTaskSession(
 export class TaskSchedulerService {
   private readonly intervalMs: number;
   private readonly startupAtMs = Date.now();
-  private readonly leasePath = getTaskSchedulerLeasePath();
+  private readonly leaseKey = 'worker:scheduler';
+  private readonly leaseOwnerId = `${process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local'}:${process.pid}`;
   private readonly leaseStaleMs: number;
   private timer: NodeJS.Timeout | null = null;
   private taskTruthMaintenanceTimer: NodeJS.Timeout | null = null;
@@ -1605,7 +1596,11 @@ export class TaskSchedulerService {
     @inject(PendingUserMessageService)
     private readonly pendingUserMessageService: PendingUserMessageService,
     @inject(TaskSlackRelayService) private readonly slackRelayService: TaskSlackRelayService,
-    @inject(TaskEmailRelayService) private readonly emailRelayService: TaskEmailRelayService
+    @inject(TaskEmailRelayService) private readonly emailRelayService: TaskEmailRelayService,
+    @inject(DurableTaskRuntimeStore)
+    private readonly durableRuntime: DurableTaskRuntimeStore = container.resolve(
+      DurableTaskRuntimeStore
+    )
   ) {
     const intervalOverride = Number.parseInt(process.env.AGLIT_TASK_POLL_INTERVAL_MS ?? '', 10);
     this.intervalMs =
@@ -1627,7 +1622,7 @@ export class TaskSchedulerService {
       intervalMs: this.intervalMs,
       disabledEnv: process.env.AGLIT_DISABLE_TASK_SCHEDULER ?? null,
       supervisedGeneration: process.env.AGLIT_SUPERVISED_GENERATION ?? null,
-      leasePath: this.leasePath,
+      leaseKey: this.leaseKey,
     });
     this.runTickIfIdle('Initial');
     this.timer = setInterval(() => {
@@ -1641,41 +1636,12 @@ export class TaskSchedulerService {
     );
   }
 
-  private readSchedulerLease(): { pid?: number; updatedAt?: string } | null {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.leasePath, 'utf8')) as {
-        pid?: unknown;
-        updatedAt?: unknown;
-      };
-      return {
-        pid: typeof parsed.pid === 'number' ? parsed.pid : undefined,
-        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
-      };
-    } catch {
-      return null;
-    }
-  }
-
   private async tryOwnSchedulerLease(source: string): Promise<boolean> {
-    const nowMs = Date.now();
-    const existing = this.readSchedulerLease();
     const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || null;
     const activeGenerationId = await getActiveRuntimeGenerationId();
     if (currentGenerationId && currentGenerationId !== activeGenerationId) {
-      if (existing?.pid === process.pid) {
-        try {
-          fs.unlinkSync(this.leasePath);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-            appendTaskSchedulerDebugLog('tick.inactive_generation.release_error', {
-              source,
-              currentGenerationId,
-              activeGenerationId,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-        }
-      }
+      await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);
+      const nowMs = Date.now();
       if (nowMs - this.inactiveGenerationLogAt >= DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS) {
         this.inactiveGenerationLogAt = nowMs;
         appendTaskSchedulerDebugLog('tick.skip.inactive_generation', {
@@ -1687,42 +1653,49 @@ export class TaskSchedulerService {
       }
       return false;
     }
-    if (existing?.pid && existing.pid !== process.pid) {
-      const updatedAtMs = existing.updatedAt ? Date.parse(existing.updatedAt) : Number.NaN;
-      const fresh = Number.isFinite(updatedAtMs) && nowMs - updatedAtMs < this.leaseStaleMs;
-      if (fresh && isProcessAlive(existing.pid)) {
-        appendTaskSchedulerDebugLog('tick.skip.lease_owned', {
-          source,
-          ownerPid: existing.pid,
-          ownerUpdatedAt: existing.updatedAt ?? null,
-        });
-        return false;
+    const acquired = await this.durableRuntime.acquireLease(
+      this.leaseKey,
+      this.leaseOwnerId,
+      this.leaseStaleMs
+    );
+    if (acquired) {
+      const recovered = await this.durableRuntime.recoverExpired();
+      if (recovered > 0) {
+        appendTaskSchedulerDebugLog('durable_runtime.recovered_expired', { source, recovered });
+        await this.reconcileRecoveredDurableRuns();
       }
     }
+    return acquired;
+  }
 
-    try {
-      fs.mkdirSync(path.dirname(this.leasePath), { recursive: true });
-      fs.writeFileSync(
-        this.leasePath,
-        JSON.stringify(
-          {
-            pid: process.pid,
-            updatedAt: new Date(nowMs).toISOString(),
-            supervisedGeneration: process.env.AGLIT_SUPERVISED_GENERATION ?? null,
-            generationId: currentGenerationId,
-          },
-          null,
-          2
-        ),
-        'utf8'
+  private async reconcileRecoveredDurableRuns(): Promise<void> {
+    const runs = await this.durableRuntime.list(500);
+    for (const run of runs) {
+      if (run.state !== 'waiting' || run.attempt === 0) continue;
+      const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
+      if (
+        persistedRun?.status === 'succeeded' ||
+        persistedRun?.status === 'failed' ||
+        persistedRun?.status === 'cancelled'
+      ) {
+        await this.durableRuntime.setState(run.id, persistedRun.status);
+        continue;
+      }
+      if (!run.sessionId || !this.isPersistedProviderInvocationAlive(run.sessionId)) continue;
+      const claimed = await this.durableRuntime.claim(
+        run.id,
+        this.leaseOwnerId,
+        Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
       );
-      return true;
-    } catch (error) {
-      appendTaskSchedulerDebugLog('tick.skip.lease_error', {
-        source,
-        error: error instanceof Error ? error.message : String(error),
+      if (!claimed || !(await this.durableRuntime.markRunning(run.id, this.leaseOwnerId))) {
+        continue;
+      }
+      await this.durableRuntime.appendEvent({
+        runId: run.id,
+        type: 'run.recovered',
+        idempotencyKey: `${run.id}:recovered:${claimed.attempt}`,
+        payload: { sessionId: run.sessionId, providerPid: run.providerPid },
       });
-      return false;
     }
   }
 
@@ -1826,6 +1799,11 @@ export class TaskSchedulerService {
 
   stop(): void {
     this.disposed = true;
+    void this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId).catch(error => {
+      appendTaskSchedulerDebugLog('stop.durable_lease_release_error', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -1833,20 +1811,6 @@ export class TaskSchedulerService {
     if (this.taskTruthMaintenanceTimer) {
       clearInterval(this.taskTruthMaintenanceTimer);
       this.taskTruthMaintenanceTimer = null;
-    }
-    const lease = this.readSchedulerLease();
-    if (lease?.pid === process.pid) {
-      try {
-        fs.unlinkSync(this.leasePath);
-        appendTaskSchedulerDebugLog('stop.lease_released', { pid: process.pid });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          appendTaskSchedulerDebugLog('stop.lease_release_error', {
-            pid: process.pid,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
     }
     console.log('🛑 [TaskScheduler] Stopped');
   }
@@ -3750,6 +3714,43 @@ export class TaskSchedulerService {
     const taskSessionId =
       (reusableChatSessionExists ? reusableTaskSessionId : null) ??
       (shouldUseFreshRunSession ? runId : newTaskSessionId);
+    const triggerIdentity = options?.emailInbound?.messageId
+      ? `email:${options.emailInbound.messageId}`
+      : options?.triggerEvent
+        ? `webhook:${createHash('sha256')
+            .update(
+              `${options.triggerEvent.eventType}\n${JSON.stringify(options.triggerEvent.payload)}`
+            )
+            .digest('hex')}`
+        : triggerSource === 'time'
+          ? `time:${task.nextRunAt ?? startedAt.toISOString()}`
+          : `${triggerSource}:${runId}`;
+    const durableRun = await this.durableRuntime.enqueue({
+      taskId: task.id,
+      runId,
+      sessionId: taskSessionId,
+      triggerKind: triggerSource,
+      triggerKey: `${task.id}:${triggerIdentity}`,
+      priority: ((task as Record<string, unknown>).priority === 'p0' ||
+      (task as Record<string, unknown>).priority === 'p1'
+        ? (task as Record<string, unknown>).priority
+        : 'p2') as 'p0' | 'p1' | 'p2',
+      payload: { event: options?.triggerEvent ?? null },
+    });
+    if (durableRun.id !== runId) {
+      throw new Error(`Duplicate trigger already enqueued as durable run ${durableRun.id}`);
+    }
+    const durableLeaseMs = Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000);
+    const claimedRun = await this.durableRuntime.claim(runId, this.leaseOwnerId, durableLeaseMs);
+    if (!claimedRun) {
+      throw new Error(`Durable run ${runId} could not be claimed by ${this.leaseOwnerId}`);
+    }
+    await this.durableRuntime.appendEvent({
+      runId,
+      type: 'run.starting',
+      idempotencyKey: `${runId}:starting`,
+      payload: { taskId: task.id, sessionId: taskSessionId, triggerSource },
+    });
     appendTaskSchedulerDebugLog('task.session.resolve', {
       taskId: task.id,
       ticketId: (task as Record<string, unknown>).ticketId ?? null,
@@ -3846,11 +3847,52 @@ export class TaskSchedulerService {
       console.error('⚠️ [TaskScheduler] Failed to record initial task run state:', error);
     }
 
+    if (!(await this.durableRuntime.markRunning(runId, this.leaseOwnerId))) {
+      throw new Error(`Durable run ${runId} lost its startup claim before execution`);
+    }
+    await this.durableRuntime.appendEvent({
+      runId,
+      type: 'run.running',
+      idempotencyKey: `${runId}:running`,
+    });
+
+    const heartbeat = setInterval(() => {
+      void this.durableRuntime.heartbeat(runId, this.leaseOwnerId, durableLeaseMs);
+    }, 30_000);
+    heartbeat.unref?.();
+    const completion = this.executeTask(task, workflowContext, startedAt, options)
+      .then(async state => {
+        if (state === 'running') {
+          await this.durableRuntime.appendEvent({
+            runId,
+            type: 'run.provider_active',
+            idempotencyKey: `${runId}:provider-active`,
+          });
+          return;
+        }
+        await this.durableRuntime.setState(runId, state, this.leaseOwnerId);
+        await this.durableRuntime.appendEvent({
+          runId,
+          type: `run.${state}`,
+          idempotencyKey: `${runId}:${state}`,
+        });
+      })
+      .catch(async error => {
+        await this.durableRuntime.setState(runId, 'failed', this.leaseOwnerId);
+        await this.durableRuntime.appendEvent({
+          runId,
+          type: 'run.failed',
+          idempotencyKey: `${runId}:failed`,
+          payload: { message: error instanceof Error ? error.message : String(error) },
+        });
+        throw error;
+      })
+      .finally(() => clearInterval(heartbeat));
     return {
       runId,
       sessionId: taskSessionId,
       ...(configuredAgentId ? { agentId: configuredAgentId } : {}),
-      completion: this.executeTask(task, workflowContext, startedAt, options),
+      completion,
     };
   }
 
@@ -4057,6 +4099,7 @@ export class TaskSchedulerService {
         pid?: unknown;
         ownerProcessPid?: unknown;
         status?: unknown;
+        startTime?: unknown;
         lastActivity?: unknown;
         hasPendingApproval?: unknown;
       };
@@ -4065,7 +4108,27 @@ export class TaskSchedulerService {
       }
       const pid = typeof parsed.pid === 'number' && Number.isFinite(parsed.pid) ? parsed.pid : null;
       if (!pid) {
-        this.removeStalePersistedProviderInvocation(invocationPath, sessionId, 'missing_pid');
+        const startupActivity =
+          typeof parsed.lastActivity === 'number'
+            ? parsed.lastActivity
+            : typeof parsed.lastActivity === 'string'
+              ? Date.parse(parsed.lastActivity)
+              : typeof parsed.startTime === 'number'
+                ? parsed.startTime
+                : typeof parsed.startTime === 'string'
+                  ? Date.parse(parsed.startTime)
+                  : fs.statSync(invocationPath).mtimeMs;
+        if (
+          Number.isFinite(startupActivity) &&
+          Date.now() - startupActivity <= DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS
+        ) {
+          appendTaskSchedulerDebugLog('provider_invocation.starting_without_pid', {
+            sessionId,
+            startupActivity,
+          });
+          return true;
+        }
+        this.removeStalePersistedProviderInvocation(invocationPath, sessionId, 'startup_expired');
         return false;
       }
       if (!this.isManagedProviderProcessAlive(pid)) {
@@ -4985,7 +5048,7 @@ export class TaskSchedulerService {
       triggerEvent?: WebhookEvent;
       runtime?: TaskExecutionRuntimeOptions;
     }
-  ): Promise<void> {
+  ): Promise<'running' | 'succeeded' | 'failed' | 'cancelled'> {
     const triggerSource = workflowContext.triggerSource;
     let runStatus: TaskRunDetail['status'] = 'succeeded';
     let failureReason: string | null = null;
@@ -5076,7 +5139,7 @@ export class TaskSchedulerService {
           finishedAt
         );
         this.unregisterSyntheticTaskSession(workflowContext.sessionId);
-        return;
+        return 'running';
       }
       if (this.readTaskRunFinalMessageCompletion(provisionalRun)) {
         await this.recordUserHandoffRunningTaskRun(
@@ -5086,7 +5149,7 @@ export class TaskSchedulerService {
           finishedAt
         );
         this.unregisterSyntheticTaskSession(workflowContext.sessionId);
-        return;
+        return 'running';
       }
     }
 
@@ -5118,7 +5181,7 @@ export class TaskSchedulerService {
       } catch (error) {
         console.error('❌ [TaskScheduler] Failed to preserve active task run:', error);
       }
-      return;
+      return 'running';
     }
 
     if (runStatus === 'succeeded' && isChatSendMessageTask && !isAsyncChatLaunchTask) {
@@ -5221,6 +5284,7 @@ export class TaskSchedulerService {
 
     this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
     this.unregisterSyntheticTaskSession(workflowContext.sessionId);
+    return runStatus;
   }
 
   private async executeNode(

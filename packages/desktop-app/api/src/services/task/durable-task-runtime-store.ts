@@ -1,0 +1,207 @@
+import { randomUUID } from 'node:crypto';
+import { inject, singleton } from 'tsyringe';
+import { FileStorageManager } from '../core/file-storage-manager';
+
+export type DurableTaskPriority = 'p0' | 'p1' | 'p2';
+export type DurableTaskRunState =
+  | 'waiting'
+  | 'starting'
+  | 'running'
+  | 'paused'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled';
+
+export type DurableTaskRun = {
+  id: string;
+  taskId: string;
+  sessionId: string | null;
+  triggerKind: string;
+  triggerKey: string;
+  priority: DurableTaskPriority;
+  state: DurableTaskRunState;
+  payload: Record<string, unknown> | null;
+  ownerId: string | null;
+  leaseExpiresAt: number | null;
+  providerPid: number | null;
+  availableAt: number;
+  enqueuedAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+  attempt: number;
+  updatedAt: number;
+};
+
+type RuntimeRunRow = {
+  id: string;
+  task_id: string;
+  session_id: string | null;
+  trigger_kind: string;
+  trigger_key: string;
+  priority: number;
+  state: DurableTaskRunState;
+  payload: string | null;
+  owner_id: string | null;
+  lease_expires_at: number | null;
+  provider_pid: number | null;
+  available_at: number;
+  enqueued_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+  attempt: number;
+  updated_at: number;
+};
+
+const priorityRank: Record<DurableTaskPriority, number> = { p0: 0, p1: 1, p2: 2 };
+const priorities: DurableTaskPriority[] = ['p0', 'p1', 'p2'];
+
+function mapRun(row: RuntimeRunRow | null): DurableTaskRun | null {
+  if (!row) return null;
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    sessionId: row.session_id,
+    triggerKind: row.trigger_kind,
+    triggerKey: row.trigger_key,
+    priority: priorities[row.priority] ?? 'p2',
+    state: row.state,
+    payload: row.payload ? (JSON.parse(row.payload) as Record<string, unknown>) : null,
+    ownerId: row.owner_id,
+    leaseExpiresAt: row.lease_expires_at,
+    providerPid: row.provider_pid,
+    availableAt: row.available_at,
+    enqueuedAt: row.enqueued_at,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    attempt: row.attempt,
+    updatedAt: row.updated_at,
+  };
+}
+
+/**
+ * Durable task/run/event ownership. Trigger adapters may only call enqueue;
+ * provider execution and completion are owned by the worker that claims a run.
+ */
+@singleton()
+export class DurableTaskRuntimeStore {
+  constructor(@inject(FileStorageManager) private readonly storage: FileStorageManager) {}
+
+  async acquireLease(
+    resourceKey: string,
+    ownerId: string,
+    leaseMs: number,
+    runId?: string
+  ): Promise<boolean> {
+    const now = Date.now();
+    const lease = await this.storage.taskRuntime<unknown>('lease.acquire', {
+      resourceKey,
+      ownerId,
+      runId,
+      now,
+      expiresAt: now + leaseMs,
+    });
+    return lease !== null;
+  }
+
+  releaseLease(resourceKey: string, ownerId: string): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('lease.release', { resourceKey, ownerId });
+  }
+
+  async enqueue(input: {
+    taskId: string;
+    sessionId?: string;
+    triggerKind: string;
+    triggerKey: string;
+    priority?: DurableTaskPriority;
+    availableAt?: number;
+    payload?: Record<string, unknown>;
+    runId?: string;
+  }): Promise<DurableTaskRun> {
+    const row = await this.storage.taskRuntime<RuntimeRunRow>('run.enqueue', {
+      id: input.runId ?? randomUUID(),
+      taskId: input.taskId,
+      sessionId: input.sessionId,
+      triggerKind: input.triggerKind,
+      triggerKey: input.triggerKey,
+      priority: priorityRank[input.priority ?? 'p2'],
+      availableAt: input.availableAt,
+      payload: input.payload,
+    });
+    return mapRun(row)!;
+  }
+
+  async claimNext(ownerId: string, leaseMs: number): Promise<DurableTaskRun | null> {
+    const now = Date.now();
+    const row = await this.storage.taskRuntime<RuntimeRunRow | null>('run.claim', {
+      ownerId,
+      now,
+      expiresAt: now + leaseMs,
+    });
+    return mapRun(row);
+  }
+
+  async claim(runId: string, ownerId: string, leaseMs: number): Promise<DurableTaskRun | null> {
+    const now = Date.now();
+    const row = await this.storage.taskRuntime<RuntimeRunRow | null>('run.claim-id', {
+      runId,
+      ownerId,
+      now,
+      expiresAt: now + leaseMs,
+    });
+    return mapRun(row);
+  }
+
+  heartbeat(runId: string, ownerId: string, leaseMs: number): Promise<boolean> {
+    const now = Date.now();
+    return this.storage.taskRuntime<boolean>('run.heartbeat', {
+      runId,
+      ownerId,
+      now,
+      expiresAt: now + leaseMs,
+    });
+  }
+
+  attachProvider(
+    runId: string,
+    ownerId: string,
+    providerPid: number,
+    sessionId?: string
+  ): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.attach-provider', {
+      runId,
+      ownerId,
+      providerPid,
+      sessionId,
+    });
+  }
+
+  markRunning(runId: string, ownerId: string): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.mark-running', { runId, ownerId });
+  }
+
+  setState(runId: string, state: DurableTaskRunState, ownerId?: string): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.set-state', { runId, state, ownerId });
+  }
+
+  recoverExpired(): Promise<number> {
+    return this.storage.taskRuntime<number>('run.recover-expired');
+  }
+
+  appendEvent(input: {
+    runId: string;
+    type: string;
+    idempotencyKey: string;
+    payload?: Record<string, unknown>;
+  }): Promise<unknown> {
+    return this.storage.taskRuntime('event.append', input);
+  }
+
+  claimNotification(eventKey: string): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('notification.claim', { eventKey });
+  }
+
+  async list(limit = 100): Promise<DurableTaskRun[]> {
+    const rows = await this.storage.taskRuntime<RuntimeRunRow[]>('run.list', { limit });
+    return rows.map(row => mapRun(row)!);
+  }
+}

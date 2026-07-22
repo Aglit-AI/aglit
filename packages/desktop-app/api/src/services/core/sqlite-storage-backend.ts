@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Worker } from 'node:worker_threads';
 
-type StorageOperation = 'get' | 'put' | 'delete' | 'list' | 'entries' | 'health';
+type StorageOperation = 'get' | 'put' | 'delete' | 'list' | 'entries' | 'health' | 'task-runtime';
 
 type PendingRequest = {
   resolve: (value: unknown) => void;
@@ -126,6 +126,11 @@ export class SqliteStorageBackend {
 
   async health(): Promise<boolean> {
     return (await this.request('health', '', {})) === true;
+  }
+
+  /** Execute a purpose-built durable task-runtime transaction in the shared WAL worker. */
+  async taskRuntime<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return (await this.request('task-runtime', '', { action, payload })) as T;
   }
 
   async close(): Promise<void> {

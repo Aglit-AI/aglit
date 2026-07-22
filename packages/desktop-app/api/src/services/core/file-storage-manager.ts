@@ -596,6 +596,11 @@ export class FileStorageManager implements StorageInterface {
     }
   }
 
+  /** Run an atomic durable-task transaction in the shared SQLite worker. */
+  async taskRuntime<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return this.getSqliteBackend().taskRuntime<T>(action, payload);
+  }
+
   /**
    * Resolve a full path inside the user data directory and optionally ensure it exists.
    * Intended for components like Playwright that require filesystem access.
