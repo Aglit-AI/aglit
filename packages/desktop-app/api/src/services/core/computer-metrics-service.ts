@@ -3,10 +3,7 @@ import { execFileSync } from 'child_process';
 import { app } from 'electron';
 import * as fs from 'fs';
 import * as os from 'os';
-import * as path from 'path';
 import { singleton } from 'tsyringe';
-
-import { PathManager } from '../../utils/path-manager';
 
 type CpuSnapshot = {
   idleMs: number;
@@ -181,70 +178,13 @@ const readDiskUsage = (
   }
 };
 
-const computeDirectorySizeBytes = (directoryPath: string, maxEntries = 20_000): number | null => {
-  try {
-    if (!fs.existsSync(directoryPath)) {
-      return null;
-    }
-
-    let totalBytes = 0;
-    let visitedEntries = 0;
-    const queue = [directoryPath];
-
-    while (queue.length > 0) {
-      if (visitedEntries >= maxEntries) {
-        break;
-      }
-
-      const currentPath = queue.pop();
-      if (!currentPath) {
-        continue;
-      }
-
-      let entries: fs.Dirent[];
-      try {
-        entries = fs.readdirSync(currentPath, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-
-      for (const entry of entries) {
-        visitedEntries += 1;
-        const entryPath = path.join(currentPath, entry.name);
-
-        if (entry.isDirectory()) {
-          queue.push(entryPath);
-          continue;
-        }
-
-        if (!entry.isFile()) {
-          continue;
-        }
-
-        try {
-          totalBytes += fs.statSync(entryPath).size;
-        } catch {
-          // Ignore unreadable files.
-        }
-      }
-    }
-
-    return Math.max(0, totalBytes);
-  } catch {
-    return null;
-  }
-};
-
 @singleton()
 export class ComputerMetricsService {
   private previousSystemCpuSnapshot: CpuSnapshot | null = null;
   private previousProcessCpuSnapshot: ProcessCpuSnapshot | null = null;
   private cachedMetrics: ComputerMetricsSnapshot | null = null;
   private cachedMetricsAtMs = 0;
-  private cachedAglitDiskUsageBytes: number | null = null;
-  private cachedAglitDiskUsageAtMs = 0;
   private readonly metricsCacheMs = 5_000;
-  private readonly aglitDiskUsageCacheMs = 60 * 1000;
 
   getMetrics(): ComputerMetricsSnapshot {
     const now = Date.now();
@@ -326,14 +266,6 @@ export class ComputerMetricsService {
       }
     }
 
-    if (
-      this.cachedAglitDiskUsageBytes === null ||
-      now - this.cachedAglitDiskUsageAtMs >= this.aglitDiskUsageCacheMs
-    ) {
-      this.cachedAglitDiskUsageBytes = computeDirectorySizeBytes(PathManager.getUserDataPath());
-      this.cachedAglitDiskUsageAtMs = now;
-    }
-
     const metrics = {
       capturedAt: new Date(now).toISOString(),
       system: {
@@ -353,7 +285,12 @@ export class ComputerMetricsService {
         memoryUsedBytes: aglitMemoryUsedBytes,
         memoryHeapUsedBytes: processMemory.heapUsed,
         memoryHeapTotalBytes: processMemory.heapTotal,
-        diskUsedBytes: this.cachedAglitDiskUsageBytes,
+        // Directory-size scans used to synchronously walk up to 20,000 user-data entries from
+        // this hot path. Under concurrent tool execution that blocked the Electron main thread
+        // for seconds and reported only a truncated, misleading subtotal. Keep filesystem-wide
+        // capacity in `system` and leave app-owned usage unavailable until storage can provide a
+        // durable aggregate without walking session files.
+        diskUsedBytes: null,
         processCount,
         source,
       },
