@@ -71,7 +71,7 @@ const TASK_LIST_CACHE_TTL_MS = 60_000;
 const TASK_LIST_CACHE_STALE_MS = 60_000;
 const TASK_LIST_CACHE_REFRESH_TIMEOUT_MS = 15_000;
 const TASK_FAST_RUN_STATE_CONCURRENCY = 8;
-const TASK_TRUTH_RECONCILIATION_VERSION = 2;
+const TASK_TRUTH_RECONCILIATION_VERSION = 3;
 const TASK_TRUTH_RECONCILIATION_BATCH_SIZE = 10;
 const TASK_MAINTENANCE_DATABASE = 'task-maintenance';
 const TASK_TRUTH_RECONCILIATION_KEY = `truth-reconciliation:v${TASK_TRUTH_RECONCILIATION_VERSION}`;
@@ -970,7 +970,6 @@ export class TaskService {
   private readonly taskListCache = new Map<string, CachedTaskList>();
   private readonly taskListComputations = new Map<string, Promise<Task[]>>();
   private taskListCacheRevision = 0;
-  private legacyBareTaskKeyMigration: Promise<void> | null = null;
   private readonly computerMetricsService: ComputerMetricsService;
   private providerQuotaRefreshPromise: Promise<void> | null = null;
   private providerQuotaRefreshStartedAtMs = 0;
@@ -1090,64 +1089,24 @@ export class TaskService {
     return `${TASK_KEY_PREFIX}${taskId}`;
   }
 
-  private async migrateLegacyBareTaskKeys(): Promise<void> {
-    if (process.env.AGLIT_MANAGED_DEVICE === '1') {
-      return;
-    }
-    if (this.legacyBareTaskKeyMigration) {
-      return this.legacyBareTaskKeyMigration;
-    }
-
-    const migration = (async () => {
-      const keys = await this.storageManager.list(TASK_DATABASE);
-      const bareKeys = keys.filter(
-        key => !key.startsWith(TASK_KEY_PREFIX) && !key.startsWith(TASK_COUNTER_KEY_PREFIX)
-      );
-      if (bareKeys.length === 0) {
-        return;
-      }
-
-      let migratedCount = 0;
-      let removedLegacyContainerCount = 0;
-      for (const key of bareKeys) {
-        const task = await this.storageManager.get<Task>(TASK_DATABASE, key);
-        const taskId = toTrimmedString((task as Record<string, unknown> | null)?.id);
-        if (!task || !taskId || taskId !== key) {
-          if (key === 'tasks') {
-            await this.storageManager.delete(TASK_DATABASE, key);
-            removedLegacyContainerCount += 1;
-          }
-          continue;
-        }
-
-        const canonicalKey = this.getTaskKey(taskId);
-        const existing = await this.storageManager.get<Task>(TASK_DATABASE, canonicalKey);
-        if (!existing) {
-          await this.storageManager.put(TASK_DATABASE, canonicalKey, normalizeTask(task));
-        } else {
-          const existingUpdatedAt = parseIsoTime(existing.updatedAt);
-          const nextUpdatedAt = parseIsoTime(task.updatedAt);
-          if (nextUpdatedAt > existingUpdatedAt) {
-            await this.storageManager.put(TASK_DATABASE, canonicalKey, normalizeTask(task));
-          }
-        }
+  private async migrateLegacyBareTaskKey(key: string): Promise<boolean> {
+    const task = await this.storageManager.get<Task>(TASK_DATABASE, key);
+    const taskId = toTrimmedString((task as Record<string, unknown> | null)?.id);
+    if (!task || !taskId || taskId !== key) {
+      if (key === 'tasks') {
         await this.storageManager.delete(TASK_DATABASE, key);
-        migratedCount += 1;
+        return true;
       }
+      return false;
+    }
 
-      if (migratedCount > 0 || removedLegacyContainerCount > 0) {
-        this.clearTaskListCache();
-        console.warn(
-          `[TaskService] Migrated ${migratedCount} legacy bare task key(s) and removed ${removedLegacyContainerCount} legacy task container(s).`
-        );
-      }
-    })().catch(error => {
-      this.legacyBareTaskKeyMigration = null;
-      throw error;
-    });
-
-    this.legacyBareTaskKeyMigration = migration;
-    return migration;
+    const canonicalKey = this.getTaskKey(taskId);
+    const existing = await this.storageManager.get<Task>(TASK_DATABASE, canonicalKey);
+    if (!existing || parseIsoTime(task.updatedAt) > parseIsoTime(existing.updatedAt)) {
+      await this.storageManager.put(TASK_DATABASE, canonicalKey, normalizeTask(task));
+    }
+    await this.storageManager.delete(TASK_DATABASE, key);
+    return true;
   }
 
   private getTaskCounterKey(workspaceId: string | undefined): string {
@@ -2123,6 +2082,11 @@ export class TaskService {
     const checkpoint =
       (await this.storageManager.get<{
         version?: number;
+        legacyLastKey?: string;
+        legacyProcessed?: number;
+        legacyCompletedAt?: string;
+        runtimeLastKey?: string;
+        runtimeProcessed?: number;
         lastTaskKey?: string;
         processed?: number;
         reconciled?: number;
@@ -2133,19 +2097,98 @@ export class TaskService {
       return { processed: 0, reconciled: 0, completed: true };
     }
 
-    await this.migrateLegacyBareTaskKeys();
+    const persistCheckpoint = async (updates: Record<string, unknown>): Promise<void> => {
+      await this.storageManager.put(TASK_MAINTENANCE_DATABASE, TASK_TRUTH_RECONCILIATION_KEY, {
+        ...checkpoint,
+        version: TASK_TRUTH_RECONCILIATION_VERSION,
+        ...updates,
+        updatedAt: new Date().toISOString(),
+      });
+    };
+
+    // Maintenance phases are deliberately advanced one bounded batch per invocation. Keeping
+    // migration and pruning outside the task-reconciliation batch would otherwise let a single
+    // minute-timer callback perform an unbounded number of storage mutations before yielding.
+    if (!checkpoint.legacyCompletedAt) {
+      if (process.env.AGLIT_MANAGED_DEVICE === '1') {
+        checkpoint.legacyCompletedAt = new Date().toISOString();
+        await persistCheckpoint({ legacyCompletedAt: checkpoint.legacyCompletedAt });
+      } else {
+        const legacyKeys = (await this.storageManager.list(TASK_DATABASE))
+          .filter(
+            key => !key.startsWith(TASK_KEY_PREFIX) && !key.startsWith(TASK_COUNTER_KEY_PREFIX)
+          )
+          .filter(key => key > (checkpoint.legacyLastKey ?? ''))
+          .sort();
+        const legacyBatch = legacyKeys.slice(0, limit);
+        let changed = false;
+        for (let index = 0; index < legacyBatch.length; index += 1) {
+          const key = legacyBatch[index];
+          changed = (await this.migrateLegacyBareTaskKey(key)) || changed;
+          await persistCheckpoint({
+            legacyLastKey: key,
+            legacyProcessed: (checkpoint.legacyProcessed ?? 0) + index + 1,
+          });
+        }
+        const legacyCompleted =
+          legacyBatch.length < limit || legacyBatch.length === legacyKeys.length;
+        const legacyCompletedAt = legacyCompleted ? new Date().toISOString() : undefined;
+        await persistCheckpoint({
+          legacyLastKey: legacyBatch.at(-1) ?? checkpoint.legacyLastKey,
+          legacyProcessed: (checkpoint.legacyProcessed ?? 0) + legacyBatch.length,
+          ...(legacyCompletedAt ? { legacyCompletedAt } : {}),
+        });
+        if (changed) this.clearTaskListCache();
+        if (legacyBatch.length > 0) {
+          return { processed: 0, reconciled: 0, completed: false };
+        }
+        checkpoint.legacyCompletedAt = legacyCompletedAt;
+      }
+    }
+
+    if (!checkpoint.runtimePrunedAt) {
+      const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
+      const managedTaskIds = new Set(managedSnapshot.tasks.map(entry => entry.task.id));
+      const runtimeKeys = (
+        await this.storageManager.list(
+          MANAGED_TASK_RUNTIME_DATABASE,
+          MANAGED_TASK_RUNTIME_KEY_PREFIX
+        )
+      )
+        .filter(key => key > (checkpoint.runtimeLastKey ?? ''))
+        .sort();
+      const runtimeBatch = runtimeKeys.slice(0, limit);
+      for (let index = 0; index < runtimeBatch.length; index += 1) {
+        const key = runtimeBatch[index];
+        const taskId = key.slice(MANAGED_TASK_RUNTIME_KEY_PREFIX.length);
+        const localTask = taskId
+          ? await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId))
+          : null;
+        if (!taskId || (!localTask && !managedTaskIds.has(taskId))) {
+          await this.storageManager.delete(MANAGED_TASK_RUNTIME_DATABASE, key);
+        }
+        await persistCheckpoint({
+          runtimeLastKey: key,
+          runtimeProcessed: (checkpoint.runtimeProcessed ?? 0) + index + 1,
+        });
+      }
+      const runtimeCompleted =
+        runtimeBatch.length < limit || runtimeBatch.length === runtimeKeys.length;
+      await persistCheckpoint({
+        runtimeLastKey: runtimeBatch.at(-1) ?? checkpoint.runtimeLastKey,
+        runtimeProcessed: (checkpoint.runtimeProcessed ?? 0) + runtimeBatch.length,
+        ...(runtimeCompleted ? { runtimePrunedAt: new Date().toISOString() } : {}),
+      });
+      if (runtimeBatch.length > 0) {
+        return { processed: 0, reconciled: 0, completed: false };
+      }
+      checkpoint.runtimePrunedAt = new Date().toISOString();
+    }
+
     const entries = (await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX)).sort(
       ([left], [right]) => left.localeCompare(right)
     );
     const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
-    if (!checkpoint.runtimePrunedAt) {
-      const validTaskIds = new Set([
-        ...entries.map(([, task]) => task.id),
-        ...managedSnapshot.tasks.map(entry => entry.task.id),
-      ]);
-      await this.pruneOrphanManagedTaskRuntimeState(validTaskIds);
-      checkpoint.runtimePrunedAt = new Date().toISOString();
-    }
     const retainedLocalTaskIds = new Set(
       this.filterLegacyImportedTaskCopies(
         entries.map(([, task]) => normalizeTask(task)),
@@ -2434,23 +2477,6 @@ export class TaskService {
     }
 
     return [...passthrough, ...Array.from(byKey.values())];
-  }
-
-  private async pruneOrphanManagedTaskRuntimeState(validTaskIds: Set<string>): Promise<void> {
-    const runtimeKeys = await this.storageManager.list(
-      MANAGED_TASK_RUNTIME_DATABASE,
-      MANAGED_TASK_RUNTIME_KEY_PREFIX
-    );
-
-    for (const key of runtimeKeys) {
-      const taskId = key.startsWith(MANAGED_TASK_RUNTIME_KEY_PREFIX)
-        ? key.slice(MANAGED_TASK_RUNTIME_KEY_PREFIX.length)
-        : '';
-      if (!taskId || validTaskIds.has(taskId)) {
-        continue;
-      }
-      await this.storageManager.delete(MANAGED_TASK_RUNTIME_DATABASE, key);
-    }
   }
 
   private async deleteLocalTaskAndRuns(taskId: string): Promise<void> {

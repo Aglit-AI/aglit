@@ -811,6 +811,76 @@ describe('TaskService email trigger runtime state', () => {
     }
   });
 
+  it('checkpoints legacy task migration in bounded batches', async () => {
+    const now = new Date().toISOString();
+    for (let index = 0; index < 25; index += 1) {
+      const id = `legacy-${String(index).padStart(2, '0')}`;
+      await storageManager.put('tasks', id, {
+        id,
+        name: id,
+        status: 'active',
+        trigger: [],
+        sequence: { tool: { id: 'node', type: 'call-tool', config: { toolId: 'p1_chat' } } },
+        createdAt: now,
+        updatedAt: now,
+      } as any);
+    }
+
+    await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
+    expect((await storageManager.list('tasks', 'task:legacy-')).length).toBe(10);
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+      expect.objectContaining({ legacyProcessed: 10 })
+    );
+
+    await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
+    expect((await storageManager.list('tasks', 'task:legacy-')).length).toBe(20);
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+      expect.objectContaining({ legacyProcessed: 20 })
+    );
+
+    await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
+    expect((await storageManager.list('tasks', 'task:legacy-')).length).toBe(25);
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+      expect.objectContaining({
+        legacyProcessed: 25,
+        legacyCompletedAt: expect.any(String),
+      })
+    );
+  });
+
+  it('checkpoints orphan runtime pruning in bounded batches', async () => {
+    await storageManager.put('task-maintenance', 'truth-reconciliation:v3', {
+      version: 3,
+      legacyCompletedAt: new Date().toISOString(),
+    });
+    for (let index = 0; index < 25; index += 1) {
+      await storageManager.put('managed-task-runtime', `runtime:orphan-${index}`, {
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
+    expect((await storageManager.list('managed-task-runtime', 'runtime:')).length).toBe(15);
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+      expect.objectContaining({ runtimeProcessed: 10 })
+    );
+
+    await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
+    expect((await storageManager.list('managed-task-runtime', 'runtime:')).length).toBe(5);
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+      expect.objectContaining({ runtimeProcessed: 20 })
+    );
+
+    await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
+    expect(await storageManager.list('managed-task-runtime', 'runtime:')).toHaveLength(0);
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+      expect.objectContaining({
+        runtimeProcessed: 25,
+        runtimePrunedAt: expect.any(String),
+      })
+    );
+  });
+
   it('reopens completed tasks in explicit checkpointed maintenance', async () => {
     const task = await taskService.createTask({
       name: 'Reconcile failed completion',
