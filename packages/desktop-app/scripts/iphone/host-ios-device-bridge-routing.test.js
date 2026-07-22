@@ -18,6 +18,36 @@ test('generic CoreDevice button presses tolerate a delivered CLI timeout', () =>
   );
 });
 
+test('Home prefers WDA homescreen on Face ID devices and keeps HID as fallback', () => {
+  assert.match(bridgeSource, /elif action == "homeScreen":/);
+  assert.match(
+    bridgeSource,
+    /f"\/session\/\{session_id\}\/wda\/deactivateApp"[\s\S]*\{"duration": -1\}/
+  );
+  assert.match(
+    bridgeSource,
+    /"POST", f"\/session\/\{session_id\}\/wda\/homescreen", \{\}/
+  );
+  assert.match(
+    bridgeSource,
+    /f"\/session\/\{session_id\}\/wda\/pressButton"[\s\S]*\{"name": "home"\}/
+  );
+  const pressStart = bridgeSource.indexOf("if (action === 'press')");
+  const pressEnd = bridgeSource.indexOf("\n  if (action === 'wda-status')", pressStart);
+  const pressSource = bridgeSource.slice(pressStart, pressEnd);
+  assert.match(pressSource, /if \(button === 'home'\)/);
+  assert.ok(
+    pressSource.indexOf("action: 'homeScreen'") <
+      pressSource.indexOf("pressHidButtonBestEffort(udid, 'home')"),
+    'WDA Home must run before the legacy Home HID fallback'
+  );
+  assert.doesNotMatch(
+    pressSource,
+    /\['developer', 'wda', 'press', 'home'/,
+    'the WDA CLI press command targets an in-app Home element on this physical device'
+  );
+});
+
 test('unlock tries a verified no-passcode swipe before requiring credentials', () => {
   const unlockStart = bridgeSource.indexOf('async function unlockWithPasscode');
   const unlockEnd = bridgeSource.indexOf('\nasync function typeWithHidKeyboard', unlockStart);
@@ -44,9 +74,52 @@ test('Metro proxy preserves the phone-visible port for HTTP and WebSocket URLs',
   assert.equal(forwardedPortHeaders?.length, 2);
 });
 
+test('Metro proxy prefers and validates the device-specific USB developer tunnel', () => {
+  assert.match(bridgeSource, /getUsbTunnelHostAddress\(payload\.udid\)/);
+  assert.match(bridgeSource, /async function getUsbTunnelHostAddress\(udid, attempts = 3\)/);
+  assert.match(bridgeSource, /if \(attempt < boundedAttempts\) await sleep\(250\)/);
+  assert.match(bridgeSource, /const usbTunnelRequested = Boolean\(payload\.udid && !listenHost\)/);
+  assert.match(bridgeSource, /if \(usbTunnelRequested && !usbTunnelHost\)/);
+  assert.match(bridgeSource, /refusing an implicit unvalidated network fallback/);
+  assert.match(bridgeSource, /usb-developer-tunnel/);
+  assert.match(bridgeSource, /formatHttpHost\(advertisedHost\)/);
+  assert.match(bridgeSource, /validateMetroProxyFromHost\(url\)/);
+  assert.match(bridgeSource, /validateMetroUpstreamFromHost\(targetHost, targetPort\)/);
+  assert.match(bridgeSource, /proxyServer\.on\('clientError'/);
+});
+
 test('Expo dev-client fallback verifies the URL before tapping Connect', () => {
   assert.match(bridgeSource, /elif action == "openExpoDevClient":/);
   assert.match(bridgeSource, /if actual_value != url:/);
   assert.match(bridgeSource, /"accessibility id", "Connect", session_id=session_id/);
   assert.match(bridgeSource, /pymobiledevice3-wda-expo-dev-client/);
+  assert.match(bridgeSource, /coreDeviceAttempt: resultPayload\(coreDeviceResult\)/);
+  assert.match(bridgeSource, /keepSession: initialUrl\.length > 0/);
+});
+
+test('screenshot capture preserves time for the working tunneled DVT fallback', () => {
+  assert.match(bridgeSource, /timeoutMs: Math\.min\(deadline\.remaining\(\), 3000\)/);
+  assert.match(bridgeSource, /timeoutMs: Math\.min\(deadline\.remaining\(\), 4000\)/);
+  assert.match(
+    bridgeSource,
+    /\['developer', 'dvt', 'screenshot', '--tunnel', udid, outputPath\]/
+  );
+  assert.doesNotMatch(
+    bridgeSource,
+    /\['developer', 'dvt', 'screenshot', outputPath, '--udid', udid\]/
+  );
+});
+
+test('physical app launch closes stale SpringBoard WDA focus first', () => {
+  const launchStart = bridgeSource.indexOf('async function launchAppUnlocked');
+  const launchEnd = bridgeSource.indexOf('\nasync function launchApp(', launchStart);
+  const launchSource = bridgeSource.slice(launchStart, launchEnd);
+
+  assert.match(launchSource, /const staleWdaRunner = wdaRunnerByUdid\.get\(udid\)/);
+  assert.match(launchSource, /stopWdaRunner\(udid, staleWdaRunner\)/);
+  assert.ok(
+    launchSource.indexOf('stopWdaRunner(udid, staleWdaRunner)') <
+      launchSource.indexOf("if (payloadUrl)"),
+    'stale WDA focus must be released before either launch backend runs'
+  );
 });

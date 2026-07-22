@@ -482,6 +482,90 @@ function getAdvertisableIPv4Address() {
   );
 }
 
+function formatHttpHost(address) {
+  const normalized = String(address || '').trim();
+  return normalized.includes(':') && !normalized.startsWith('[') ? `[${normalized}]` : normalized;
+}
+
+async function readPymobiledeviceTunnelMap() {
+  return new Promise(resolve => {
+    const request = http.get(
+      {
+        host: '127.0.0.1',
+        port: Number.parseInt(process.env.AGLIT_IOS_TUNNELD_PORT || '49151', 10),
+        path: '/',
+        timeout: 1500,
+      },
+      response => {
+        let body = '';
+        response.setEncoding('utf8');
+        response.on('data', chunk => {
+          body += chunk;
+        });
+        response.on('end', () => {
+          try {
+            resolve(JSON.parse(body));
+          } catch {
+            resolve(null);
+          }
+        });
+      }
+    );
+    request.on('timeout', () => request.destroy());
+    request.on('error', () => resolve(null));
+  });
+}
+
+async function getUsbTunnelHostAddress(udid, attempts = 3) {
+  const normalizedUdid = String(udid || '').trim();
+  if (!normalizedUdid) return null;
+  const boundedAttempts = Math.max(1, Math.min(Number(attempts) || 1, 5));
+  for (let attempt = 1; attempt <= boundedAttempts; attempt += 1) {
+    const tunnelMap = await readPymobiledeviceTunnelMap();
+    const deviceTunnelAddress = String(
+      tunnelMap?.[normalizedUdid]?.[0]?.['tunnel-address'] || ''
+    ).trim();
+    const tunnelPrefix = deviceTunnelAddress.split('::')[0];
+    if (tunnelPrefix) {
+      for (const entries of Object.values(os.networkInterfaces())) {
+        for (const entry of entries || []) {
+          const address = String(entry.address || '').split('%')[0];
+          if (
+            entry.family === 'IPv6' &&
+            !entry.internal &&
+            address.startsWith(`${tunnelPrefix}::`)
+          ) {
+            return address;
+          }
+        }
+      }
+    }
+    if (attempt < boundedAttempts) await sleep(250);
+  }
+  return null;
+}
+
+async function validateMetroProxyFromHost(url) {
+  return new Promise(resolve => {
+    const request = http.get(`${url.replace(/\/$/, '')}/status`, { timeout: 3000 }, response => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => {
+        body += chunk;
+      });
+      response.on('end', () =>
+        resolve(response.statusCode === 200 && body.includes('packager-status:running'))
+      );
+    });
+    request.on('timeout', () => request.destroy());
+    request.on('error', () => resolve(false));
+  });
+}
+
+async function validateMetroUpstreamFromHost(targetHost, targetPort) {
+  return validateMetroProxyFromHost(`http://${formatHttpHost(targetHost)}:${targetPort}`);
+}
+
 function getProxyUpstreamLocalAddress(targetHost) {
   if (process.env.AGLIT_IOS_METRO_PROXY_UPSTREAM_LOCAL_ADDRESS) {
     return process.env.AGLIT_IOS_METRO_PROXY_UPSTREAM_LOCAL_ADDRESS;
@@ -569,7 +653,14 @@ async function startMetroProxy(payload) {
     payload.listenHost || process.env.AGLIT_IOS_METRO_PROXY_BIND || ''
   ).trim();
   const listenPort = Number.parseInt(String(payload.listenPort || METRO_PROXY_DEFAULT_PORT), 10);
-  const bindAddress = listenHost || getAdvertisableIPv4Address();
+  const usbTunnelRequested = Boolean(payload.udid && !listenHost);
+  const usbTunnelHost = listenHost ? null : await getUsbTunnelHostAddress(payload.udid);
+  if (usbTunnelRequested && !usbTunnelHost) {
+    throw new Error(
+      `USB developer tunnel is unavailable for ${String(payload.udid).trim()}; refusing an implicit unvalidated network fallback. Retry after tunneld is ready, or provide listenHost explicitly to request network transport.`
+    );
+  }
+  const bindAddress = listenHost || usbTunnelHost || getAdvertisableIPv4Address();
   const advertisedHost = String(
     payload.advertisedHost ||
       (bindAddress && bindAddress !== '0.0.0.0' && bindAddress !== '::'
@@ -592,7 +683,7 @@ async function startMetroProxy(payload) {
   if (existingState) {
     const retargeted =
       existingState.targetHost !== targetHost || existingState.targetPort !== targetPort;
-    const url = `http://${advertisedHost}:${listenPort}`;
+    const url = `http://${formatHttpHost(advertisedHost)}:${listenPort}`;
     existingState.targetHost = targetHost;
     existingState.targetPort = targetPort;
     existingState.advertisedHost = advertisedHost;
@@ -610,6 +701,10 @@ async function startMetroProxy(payload) {
       startedAt: existingState.startedAt,
       activeProxyCount: metroProxyStates.size,
       maxProxyCount: MAX_METRO_PROXY_LISTENERS,
+      validated: usbTunnelHost
+        ? await validateMetroUpstreamFromHost(targetHost, targetPort)
+        : await validateMetroProxyFromHost(url),
+      transport: usbTunnelHost ? 'usb-developer-tunnel' : 'network',
     };
   }
 
@@ -627,7 +722,7 @@ async function startMetroProxy(payload) {
     listenHost: bindAddress,
     listenPort,
     advertisedHost,
-    url: `http://${advertisedHost}:${listenPort}`,
+    url: `http://${formatHttpHost(advertisedHost)}:${listenPort}`,
     startedAt: new Date().toISOString(),
   };
   const proxyServer = http.createServer((req, res) =>
@@ -636,6 +731,14 @@ async function startMetroProxy(payload) {
   proxyServer.on('upgrade', (req, socket, head) =>
     proxyUpgrade(req, socket, head, state.targetHost, state.targetPort)
   );
+  proxyServer.on('connection', socket => {
+    socket.on('error', () => {
+      if (!socket.destroyed) socket.destroy();
+    });
+  });
+  proxyServer.on('clientError', (_error, socket) => {
+    if (!socket.destroyed) socket.destroy();
+  });
 
   await new Promise((resolve, reject) => {
     proxyServer.once('error', reject);
@@ -664,6 +767,10 @@ async function startMetroProxy(payload) {
     advertisedHost,
     activeProxyCount: metroProxyStates.size,
     maxProxyCount: MAX_METRO_PROXY_LISTENERS,
+    validated: usbTunnelHost
+      ? await validateMetroUpstreamFromHost(targetHost, targetPort)
+      : await validateMetroProxyFromHost(url),
+    transport: usbTunnelHost ? 'usb-developer-tunnel' : 'network',
   };
 }
 
@@ -1655,6 +1762,30 @@ async def main():
             if not url:
                 raise ValueError("openUrl requires url")
             await client._request_json("POST", f"/session/{session_id}/url", {"url": url})
+        elif action == "homeScreen":
+            # CoreDevice's legacy Home HID command can report success while doing
+            # nothing on Face ID iPhones. WDA's homescreen endpoint performs the
+            # real system gesture and keeps this session reusable for the next
+            # Notification Center action.
+            try:
+                await client._request_json(
+                    "POST",
+                    f"/session/{session_id}/wda/deactivateApp",
+                    {"duration": -1},
+                )
+            except Exception:
+                try:
+                    await client._request_json(
+                        "POST", f"/session/{session_id}/wda/homescreen", {}
+                    )
+                except Exception:
+                    # Older WDA builds expose the same operation through
+                    # pressButton rather than homescreen.
+                    await client._request_json(
+                        "POST",
+                        f"/session/{session_id}/wda/pressButton",
+                        {"name": "home"},
+                    )
         elif action == "openExpoDevClient":
             url = unicodedata.normalize("NFC", str(payload.get("url", "")))
             payload_url = str(payload.get("payloadUrl", ""))
@@ -1689,12 +1820,24 @@ async def main():
 
             field_id = await find_url_field()
             if not field_id:
-                expand_id = await client.find_element(
-                    "accessibility id", "Enter URL manually", session_id=session_id
-                )
-                await client.click(expand_id, session_id=session_id)
-                await asyncio.sleep(0.4)
-                field_id = await find_url_field()
+                try:
+                    expand_id = await client.find_element(
+                        "accessibility id", "Enter URL manually", session_id=session_id
+                    )
+                    await client.click(expand_id, session_id=session_id)
+                    await asyncio.sleep(0.4)
+                    field_id = await find_url_field()
+                except Exception:
+                    # CoreDevice launch arguments can transition away from the
+                    # launcher before WDA attaches. Keep the session alive and
+                    # let the caller verify the resulting app content.
+                    print(json.dumps({
+                        "ok": True,
+                        "sessionId": session_id,
+                        "launchArgumentsApplied": True,
+                        "launcherAutomationSkipped": True,
+                    }))
+                    return True
             if not field_id:
                 raise RuntimeError("Expo development client URL field was not available")
 
@@ -2074,7 +2217,7 @@ async function screenshot(payload) {
     // the proof surface needed for lock-screen notification validation.
     if (!passwordProtected && commandExists(screenshotBin)) {
       const result = await run(screenshotBin, ['-u', udid, outputPath], {
-        timeoutMs: Math.min(deadline.remaining(), 30000),
+        timeoutMs: Math.min(deadline.remaining(), 3000),
       });
       attempts.push({
         backend: 'idevicescreenshot',
@@ -2107,7 +2250,7 @@ async function screenshot(payload) {
               udid,
               outputPath,
             ],
-            { timeoutMs: Math.min(deadline.remaining(), 30000) }
+            { timeoutMs: Math.min(deadline.remaining(), 4000) }
           );
       attempts.push({
         backend: 'pymobiledevice3-core-device-screen-capture',
@@ -2134,14 +2277,12 @@ async function screenshot(payload) {
           attempts,
         };
       }
-      if (!passwordProtected) {
-        await mountDeveloperImage(udid, deadline.remaining());
-      }
       const pmdResult = passwordProtected
         ? { code: 1, stdout: '', stderr: 'Skipped DVT capture while device is locked' }
-        : await runPymobiledevice3(['developer', 'dvt', 'screenshot', outputPath, '--udid', udid], {
-            timeoutMs: deadline.remaining(),
-          });
+        : await runPymobiledevice3(
+            ['developer', 'dvt', 'screenshot', '--tunnel', udid, outputPath],
+            { timeoutMs: deadline.remaining() }
+          );
       attempts.push({
         backend: 'pymobiledevice3-dvt-screenshot',
         code: pmdResult.code,
@@ -2620,6 +2761,13 @@ async function launchAppUnlocked(payload, deadline) {
       : [];
   if (!udid) throw new Error('Missing udid');
   if (!bundleId) throw new Error('Missing bundleId');
+  // A reusable SpringBoard WDA session can reclaim focus after CoreDevice
+  // reports a successful app launch. Close it first so the physical app owns
+  // the foreground; a later control action can start a fresh WDA runner.
+  const staleWdaRunner = wdaRunnerByUdid.get(udid);
+  if (staleWdaRunner) {
+    stopWdaRunner(udid, staleWdaRunner);
+  }
   if (payloadUrl) {
     const result = await run(
       '/usr/bin/xcrun',
@@ -2662,6 +2810,26 @@ async function launchAppUnlocked(payload, deadline) {
         payload.env && typeof payload.env === 'object'
           ? String(payload.env.AGLIT_EXPO_INITIAL_URL || '')
           : '';
+      const coreDeviceArgs = ['developer', 'core-device', 'launch-application'];
+      for (const envValue of launchEnv) {
+        coreDeviceArgs.push('--env', envValue);
+      }
+      coreDeviceArgs.push(
+        '--tunnel',
+        udid,
+        bundleId,
+        ...(launchArguments.length ? launchArguments : [''])
+      );
+      const coreDeviceResult = await runPymobiledevice3(coreDeviceArgs, {
+        timeoutMs: deadline.remaining(),
+      });
+      if (coreDeviceResult.code === 0 && initialUrl) {
+        return {
+          ...resultPayload(coreDeviceResult),
+          backend: 'pymobiledevice3-core-device-expo-dev-client',
+          launchArgumentsApplied: true,
+        };
+      }
       const wdaResult = await runWdaAction(udid, {
         action: initialUrl ? 'openExpoDevClient' : 'openUrl',
         url: initialUrl || payloadUrl,
@@ -2670,6 +2838,7 @@ async function launchAppUnlocked(payload, deadline) {
         authorizeXCTest: payload.authorizeXCTest,
         passcode: payload.passcode,
         timeoutMs: Math.min(deadline.remaining(), WDA_TIMEOUT_MS),
+        keepSession: initialUrl.length > 0,
       });
       if (wdaResult.ok) {
         return {
@@ -2678,6 +2847,7 @@ async function launchAppUnlocked(payload, deadline) {
             ? 'pymobiledevice3-wda-expo-dev-client'
             : 'pymobiledevice3-wda-open-url',
           devicectlAttempt: resultPayload(result),
+          coreDeviceAttempt: resultPayload(coreDeviceResult),
         };
       }
       return {
@@ -2689,6 +2859,7 @@ async function launchAppUnlocked(payload, deadline) {
           result.stderr.trim() ||
           'Unable to open the requested iPhone URL',
         devicectlAttempt: resultPayload(result),
+        coreDeviceAttempt: resultPayload(coreDeviceResult),
         wdaAttempt: wdaResult,
       };
     }
@@ -2977,8 +3148,27 @@ async function mobileActionUnlocked(payload) {
     const button = String(payload.button || 'home')
       .trim()
       .toLowerCase();
+    if (button === 'home') {
+      const wdaHomeResult = await runWdaAction(udid, {
+        action: 'homeScreen',
+        authorizeXCTest: payload.authorizeXCTest,
+        passcode: payload.passcode,
+      });
+      if (wdaHomeResult.ok) {
+        return {
+          ...wdaHomeResult,
+          backend: 'pymobiledevice3-wda-homescreen',
+        };
+      }
+      const hidFallback = await pressHidButtonBestEffort(udid, 'home');
+      return {
+        ...hidFallback,
+        wdaHomeError:
+          wdaHomeResult.error || wdaHomeResult.stderr || 'WDA homescreen failed',
+        backend: hidFallback.backend || 'core-device-hid-home-fallback',
+      };
+    }
     const coreDeviceButtonMap = {
-      home: 'home',
       lock: 'lock',
       power: 'lock',
       sleep: 'lock',

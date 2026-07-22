@@ -91,6 +91,70 @@ function launchctl(args, options = {}) {
   });
 }
 
+function requiredRuntimeSources() {
+  return [bridgeSource, watchdogSource, reliabilitySource];
+}
+
+function installRuntimeFiles() {
+  for (const source of requiredRuntimeSources()) {
+    if (!fs.existsSync(source)) {
+      throw new Error(`Missing bridge runtime source: ${source}`);
+    }
+  }
+  fs.mkdirSync(supportDir, { recursive: true });
+  fs.copyFileSync(bridgeSource, bridgeTarget);
+  fs.chmodSync(bridgeTarget, 0o755);
+  fs.copyFileSync(watchdogSource, watchdogTarget);
+  fs.chmodSync(watchdogTarget, 0o755);
+  fs.copyFileSync(reliabilitySource, reliabilityTarget);
+  fs.chmodSync(reliabilityTarget, 0o644);
+}
+
+function updateRuntimeOnly() {
+  if (!fs.existsSync(plistPath)) {
+    throw new Error(`Existing host bridge LaunchAgent is missing: ${plistPath}`);
+  }
+  installRuntimeFiles();
+  const kickstart = launchctl(['kickstart', '-k', `gui/${process.getuid()}/${label}`], {
+    quiet: true,
+  });
+  if (kickstart.status !== 0) {
+    throw new Error(kickstart.stderr || kickstart.stdout || 'host bridge kickstart failed');
+  }
+  console.log(`[host-ios-device-bridge] Updated runtime for ${label}; LaunchAgent settings preserved`);
+}
+
+function argumentValue(name) {
+  const index = process.argv.indexOf(name);
+  return index >= 0 ? process.argv[index + 1] || '' : '';
+}
+
+function updateRemoteHost(targetHost) {
+  const remoteDir = `/tmp/aglit-host-ios-bridge-update-${Date.now()}`;
+  const sources = [__filename, ...requiredRuntimeSources()];
+  const run = (command, args) => {
+    const result = spawnSync(command, args, { encoding: 'utf8', stdio: 'inherit' });
+    if (result.status !== 0) {
+      throw new Error(`${command} failed while updating ${targetHost}`);
+    }
+  };
+  run('/usr/bin/ssh', [targetHost, '/bin/mkdir', '-p', remoteDir]);
+  try {
+    run('/usr/bin/scp', [...sources, `${targetHost}:${remoteDir}/`]);
+    run('/usr/bin/ssh', [
+      targetHost,
+      '/opt/homebrew/bin/node',
+      `${remoteDir}/${path.basename(__filename)}`,
+      '--update-runtime-only',
+    ]);
+  } finally {
+    spawnSync('/usr/bin/ssh', [targetHost, '/bin/rm', '-rf', remoteDir], {
+      encoding: 'utf8',
+      stdio: 'ignore',
+    });
+  }
+}
+
 function buildTunneldLaunchDaemonPlist({
   label: daemonLabel = tunneldLabel,
   host = tunneldHost,
@@ -182,6 +246,15 @@ function main() {
     installTunneldLaunchDaemon();
     return;
   }
+  const targetHost = argumentValue('--target-host');
+  if (targetHost) {
+    updateRemoteHost(targetHost);
+    return;
+  }
+  if (process.argv.includes('--update-runtime-only')) {
+    updateRuntimeOnly();
+    return;
+  }
   if (!fs.existsSync(bridgeSource)) {
     throw new Error(`Missing bridge source: ${bridgeSource}`);
   }
@@ -195,12 +268,7 @@ function main() {
   fs.mkdirSync(supportDir, { recursive: true });
   fs.mkdirSync(launchAgentsDir, { recursive: true });
   fs.mkdirSync(logsDir, { recursive: true });
-  fs.copyFileSync(bridgeSource, bridgeTarget);
-  fs.chmodSync(bridgeTarget, 0o755);
-  fs.copyFileSync(watchdogSource, watchdogTarget);
-  fs.chmodSync(watchdogTarget, 0o755);
-  fs.copyFileSync(reliabilitySource, reliabilityTarget);
-  fs.chmodSync(reliabilityTarget, 0o644);
+  installRuntimeFiles();
 
   const tokenEntry = bridgeToken
     ? `

@@ -263,7 +263,9 @@ export class IphoneTool extends BaseTool {
     }
 
     if (action === 'start_metro_proxy') {
+      const udid = await this.resolveUdid(bridgeUrl, args.udid);
       const payload: Record<string, unknown> = {
+        udid,
         targetHost: this.requiredString(args.targetHost, 'targetHost'),
         targetPort: args.targetPort ?? 8081,
       };
@@ -405,7 +407,15 @@ export class IphoneTool extends BaseTool {
         bridgeUrl,
         'POST',
         '/mobile-action',
-        { action: 'source', udid, bundleId },
+        {
+          action: 'source',
+          udid,
+          bundleId,
+          keepSession: true,
+          ...(typeof launch.sessionId === 'string' && launch.sessionId
+            ? { sessionId: launch.sessionId }
+            : {}),
+        },
         { timeoutMs: INTERACTIVE_REQUEST_TIMEOUT_MS }
       );
       lastSource = typeof sourceResult.source === 'string' ? sourceResult.source : '';

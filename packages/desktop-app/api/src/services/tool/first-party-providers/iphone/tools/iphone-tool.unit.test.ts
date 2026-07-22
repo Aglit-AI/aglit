@@ -385,6 +385,12 @@ describe('IphoneTool device access', () => {
     expect(body.env.AGLIT_EXPO_INITIAL_URL).toContain('disableOnboarding=1');
     expect(body.env.AGLIT_EXPO_INITIAL_URL).toContain('lazy=false');
     expect(body.payloadUrl).toContain('expo-development-client');
+    const verificationBody = JSON.parse(String((global.fetch as jest.Mock).mock.calls[2][1]?.body));
+    expect(verificationBody).toMatchObject({
+      action: 'source',
+      bundleId: 'ai.aglit.mobile',
+      keepSession: true,
+    });
     expect((result._meta as any)?.result).toMatchObject({
       launchVerified: true,
       requestedUrlObserved: true,
@@ -594,6 +600,12 @@ describe('IphoneTool device access', () => {
   it('starts a host Metro proxy through p1_iphone', async () => {
     global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({
+          ok: true,
+          devices: [{ udid: 'connected-udid', name: 'Aglit iPhone' }],
+        });
+      }
       if (rawUrl.endsWith('/metro-proxy/start')) {
         return textResponse({
           ok: true,
@@ -606,6 +618,7 @@ describe('IphoneTool device access', () => {
 
     const result = await new IphoneTool().execute({
       action: 'start_metro_proxy',
+      udid: 'connected-udid',
       targetHost: 'TAILNET_IP',
       targetPort: 8081,
       listenHost: '0.0.0.0',
@@ -614,8 +627,9 @@ describe('IphoneTool device access', () => {
     });
 
     expect(result.isError).toBe(false);
-    const body = JSON.parse(String((global.fetch as jest.Mock).mock.calls[0][1]?.body));
+    const body = JSON.parse(String((global.fetch as jest.Mock).mock.calls[1][1]?.body));
     expect(body).toMatchObject({
+      udid: 'connected-udid',
       targetHost: 'TAILNET_IP',
       targetPort: 8081,
       listenHost: '0.0.0.0',
