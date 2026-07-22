@@ -6,6 +6,7 @@ import {
   buildMobileNotificationResponseDeepLink,
   buildMobileNotificationResponseKey,
   buildMobileNotificationSessionSnapshot,
+  isNativeHandledNotificationAction,
   resolveMobileNotificationReplyText,
 } from './mobileNotificationTarget';
 
@@ -111,6 +112,22 @@ test('uses notification request and action identity to deduplicate tap replay', 
     }),
     'notification-1:view_session'
   );
+});
+
+test('short-circuits duplicate iOS background actions before React Native navigation', () => {
+  for (const action of [
+    'reply',
+    'approve',
+    'reject',
+    'add_todo',
+    'reopen_todo',
+    'send_clarification',
+  ]) {
+    assert.equal(isNativeHandledNotificationAction('ios', action), true, action);
+    assert.equal(isNativeHandledNotificationAction('android', action), false, action);
+  }
+  assert.equal(isNativeHandledNotificationAction('ios', 'view_session'), false);
+  assert.equal(isNativeHandledNotificationAction('ios', 'default'), false);
 });
 
 test('resolves typed native replies without treating notification taps as messages', () => {

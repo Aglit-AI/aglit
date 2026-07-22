@@ -1304,6 +1304,7 @@ export class AgentManagementService {
     taskId?: string;
     taskName?: string;
     taskTicketId?: string;
+    workspaceId?: string;
     assignedAgentId?: string;
     isRecurring?: boolean;
   }> {
@@ -1328,6 +1329,8 @@ export class AgentManagementService {
           typeof taskRecord.ticketId === 'string'
             ? taskRecord.ticketId.trim() || undefined
             : undefined,
+        workspaceId:
+          typeof task.workspaceId === 'string' ? task.workspaceId.trim() || undefined : undefined,
         assignedAgentId,
         isRecurring,
       };
@@ -9940,7 +9943,11 @@ export class AgentManagementService {
       const notificationAgentName = await this.resolveNotificationAgentName(
         notificationAgentId,
         fallbackNotificationAgentName,
-        { sessionId }
+        { sessionId, workspaceId: taskContext.workspaceId }
+      );
+      const notificationScope = this.resolveNotificationSessionScope(
+        notificationAgentId,
+        sessionId
       );
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
@@ -9955,7 +9962,8 @@ export class AgentManagementService {
           taskTicketId: taskContext.taskTicketId,
           taskName: taskContext.taskName,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
-          ...this.resolveNotificationSessionScope(notificationAgentId, sessionId),
+          ...notificationScope,
+          workspaceId: notificationScope.workspaceId || taskContext.workspaceId,
         }
       );
 

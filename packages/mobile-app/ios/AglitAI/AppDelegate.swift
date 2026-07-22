@@ -19,6 +19,7 @@ public class AppDelegate: ExpoAppDelegate {
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     FirebaseApp.configure()
+    registerNativeNotificationCategories()
     NotificationCenterManager.shared.addDelegate(AglitNotificationActionExecutor.shared)
 
     let delegate = ReactNativeDelegate()
@@ -49,6 +50,69 @@ public class AppDelegate: ExpoAppDelegate {
     }
 
     return didFinishLaunching
+  }
+
+  private func registerNativeNotificationCategories() {
+    let backgroundOptions: UNNotificationActionOptions = []
+    let approve = UNNotificationAction(
+      identifier: "approve",
+      title: "Approve",
+      options: backgroundOptions)
+    let reject = UNNotificationAction(
+      identifier: "reject",
+      title: "Reject",
+      options: [.destructive])
+    let viewSession = UNNotificationAction(
+      identifier: "view_session",
+      title: "View Session",
+      options: [.foreground])
+    let reply = UNTextInputNotificationAction(
+      identifier: "reply",
+      title: "Reply",
+      options: backgroundOptions,
+      textInputButtonTitle: "Send",
+      textInputPlaceholder: "Type your reply...")
+    let addTodo = UNTextInputNotificationAction(
+      identifier: "add_todo",
+      title: "Add Todo",
+      options: backgroundOptions,
+      textInputButtonTitle: "Add",
+      textInputPlaceholder: "Add one or more todos…")
+    let reopenTodo = UNTextInputNotificationAction(
+      identifier: "reopen_todo",
+      title: "Reopen Todo",
+      options: backgroundOptions,
+      textInputButtonTitle: "Reopen",
+      textInputPlaceholder: "Reason required…")
+    let sendClarification = UNTextInputNotificationAction(
+      identifier: "send_clarification",
+      title: "Send Clarification",
+      options: backgroundOptions,
+      textInputButtonTitle: "Send",
+      textInputPlaceholder: "Clarify what the agent should do…")
+
+    UNUserNotificationCenter.current().setNotificationCategories([
+      UNNotificationCategory(
+        identifier: "tool_approval",
+        actions: [approve, reject, viewSession],
+        intentIdentifiers: [],
+        options: []),
+      UNNotificationCategory(
+        identifier: "session_reply",
+        actions: [reply, viewSession],
+        intentIdentifiers: [],
+        options: []),
+      UNNotificationCategory(
+        identifier: "task_actions",
+        actions: [addTodo, sendClarification, viewSession],
+        intentIdentifiers: [],
+        options: []),
+      UNNotificationCategory(
+        identifier: "todo_actions",
+        actions: [reopenTodo, addTodo, sendClarification, viewSession],
+        intentIdentifiers: [],
+        options: []),
+    ])
   }
 
   // Linking API

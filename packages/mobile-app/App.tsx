@@ -87,6 +87,7 @@ import {
   buildMobileNotificationResponseDeepLink,
   buildMobileNotificationResponseKey,
   buildMobileNotificationSessionSnapshot,
+  isNativeHandledNotificationAction,
   resolveMobileNotificationReplyText,
 } from './notifications/mobileNotificationTarget';
 import {
@@ -1485,6 +1486,17 @@ function AppContent(): React.JSX.Element {
         handledNotificationResponsesRef.current.set(responseKey, Date.now());
       }
 
+      const actionIdentifier = response.actionIdentifier;
+      if (isNativeHandledNotificationAction(Platform.OS, actionIdentifier)) {
+        if (responseKey) {
+          await SecureStore.setItemAsync(
+            'aglit_last_handled_notification_response',
+            JSON.stringify({ key: responseKey, handledAt: Date.now() })
+          );
+        }
+        return false;
+      }
+
       const trigger = response.notification.request.trigger as
         | { payload?: Record<string, unknown> }
         | undefined;
@@ -1513,7 +1525,6 @@ function AppContent(): React.JSX.Element {
       }
 
       const notificationData = decryptedData ? { ...rawData, ...decryptedData } : rawData;
-      const actionIdentifier = response.actionIdentifier;
       const isDefaultTap = actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER;
       const notificationAgentId =
         typeof notificationData.agentId === 'string' ? notificationData.agentId.trim() : '';

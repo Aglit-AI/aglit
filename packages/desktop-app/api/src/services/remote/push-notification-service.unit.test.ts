@@ -385,6 +385,7 @@ describe('PushNotificationService tool approval notifications', () => {
       type: 'tool_approval_required',
       title: '⚠️ AGLE-900: Ship reliable approval notifications',
       body: 'Needs your approval',
+      actionable: true,
       category: 'tool_approval',
       autoDismiss: false,
       data: {
@@ -1026,7 +1027,7 @@ describe('PushNotificationService session completed notifications', () => {
     expect(sendRequestBody?.perDevicePayloads).toHaveLength(1);
     const nativePayload = sendRequestBody.perDevicePayloads[0].payload;
     expect(nativePayload.imageUrl).toMatch(
-      /^https:\/\/device\.example\/notification-assets\/[^?]+\?token=/
+      /^https:\/\/app\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
     );
     expect(nativePayload.imageUrl).not.toContain('/session-assets/');
     expect(nativePayload.data.encryptedPayload).toBeDefined();

@@ -1588,7 +1588,7 @@ export class PushNotificationService {
       type: 'tool_approval_required',
       title: genericTitle,
       body: genericBody,
-      actionable: false,
+      actionable: true,
       category: 'tool_approval',
       autoDismiss: false,
       data: {

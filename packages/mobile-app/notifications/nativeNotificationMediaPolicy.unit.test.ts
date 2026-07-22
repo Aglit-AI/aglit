@@ -48,6 +48,11 @@ test('approval notifications keep decisions background-only and expose explicit 
 
   assert.match(setupSource, /setNotificationCategoryAsync\('tool_approval'/);
   assert.match(entrySource, /configureMobileNotificationSetup\(\)/);
+  assert.match(iosSource, /registerNativeNotificationCategories\(\)/);
+  assert.match(
+    iosSource,
+    /identifier: "tool_approval"[\s\S]*actions: \[approve, reject, viewSession\]/
+  );
   const approvalCategorySource = setupSource.match(
     /setNotificationCategoryAsync\('tool_approval', \[([\s\S]*?)\]\);/
   )?.[1];
@@ -74,6 +79,15 @@ test('approval notifications keep decisions background-only and expose explicit 
   );
   assert.match(iosSource, /removeResolvedNotification/);
   assert.match(androidSource, /\.cancel\(notificationId\)/);
+  assert.match(
+    responseSource,
+    /isNativeHandledNotificationAction\(Platform\.OS, actionIdentifier\)/
+  );
+  assert.ok(
+    responseSource.indexOf('isNativeHandledNotificationAction(Platform.OS, actionIdentifier)') <
+      responseSource.indexOf('setActiveRemoteDeviceId(envelopeDeviceId)'),
+    'iOS background actions must exit before notification routing mutates active device state'
+  );
   assert.doesNotMatch(iosSource, /"Approved"|"Approving…"/);
   assert.doesNotMatch(androidSource, /"Approved"|"Approving…"/);
   assert.match(responseSource, /RuntimeApiEndpoint\.APPROVE_TOOL_PUBLIC/);
