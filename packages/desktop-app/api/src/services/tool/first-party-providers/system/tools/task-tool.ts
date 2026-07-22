@@ -1973,6 +1973,9 @@ export class TaskTool extends BaseTool {
             completion_mode: 'finalized',
             hidden: true,
             focus: false,
+            // The bounded evidence is embedded above. Giving the reviewer p1_task lets it call
+            // summarize_workspace recursively, producing nested reviews and unbounded Tasks.
+            tool_ids: ['p1_system'],
             workspace_id: workspaceId,
             context: {
               timeoutMs: 120_000,
@@ -1986,6 +1989,10 @@ export class TaskTool extends BaseTool {
             id: context?.id ?? `task-quality-review-${workspaceId}`,
             agentId: primaryAgentId,
             sessionId: reviewSessionId,
+            metadata: {
+              ...context?.metadata,
+              workspaceTaskQualityReview: true,
+            },
           }
         )
         .then(async reviewResult => {

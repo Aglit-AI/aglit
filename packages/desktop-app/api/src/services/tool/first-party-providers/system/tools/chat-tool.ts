@@ -47,6 +47,8 @@ type DispatchTimelineBaseline = {
 };
 type ChatCompletionMode = 'queued' | 'response' | 'finalized';
 const AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT = 'Timed out waiting for final response.';
+const FINAL_MESSAGE_TIMELINE_POLL_INTERVAL_MS = 2_000;
+const FINAL_MESSAGE_TIMELINE_FORCED_READ_INTERVAL_MS = 10_000;
 
 const normalizeEmailRelayFallbackText = (value: string): string =>
   value
@@ -1924,6 +1926,24 @@ export class ChatTool extends ChatInvocationTool {
     // bounded timeline cursor before invoking the provider so polling cannot reuse an old
     // assistant checkpoint when there is temporarily no active provider owner.
     const dispatchTimelineBaseline = this.captureDispatchTimelineBaseline(options.sessionPath);
+    const timelineManifestPath = options.sessionPath
+      ? path.join(options.sessionPath, 'timeline', 'manifest.json')
+      : null;
+    const getTimelineManifestFingerprint = async (): Promise<string | null> => {
+      if (!timelineManifestPath) {
+        return null;
+      }
+      try {
+        const stat = await fs.promises.stat(timelineManifestPath);
+        const mtimeMs =
+          typeof stat.mtimeMs === 'number' ? stat.mtimeMs : (stat.mtime?.getTime?.() ?? -1);
+        return `${mtimeMs}:${typeof stat.size === 'number' ? stat.size : -1}`;
+      } catch {
+        return null;
+      }
+    };
+    let lastTimelineManifestFingerprint = await getTimelineManifestFingerprint();
+    let lastTimelineReadAtMs = Date.now();
     const partials: FinalMessagePartial[] = [];
     let finalMessage: string | undefined;
     let lastAssistantMessage: string | undefined;
@@ -2017,13 +2037,25 @@ export class ChatTool extends ChatInvocationTool {
       return true;
     };
 
-    const tryResolveFromTimeline = async () => {
+    const tryResolveFromTimeline = async (forceRead = false) => {
       if (finalMessage || !options.sessionPath) {
         return false;
       }
       if (this.hasActiveProviderInvocation(options.sessionId)) {
         return false;
       }
+      const now = Date.now();
+      const manifestFingerprint = await getTimelineManifestFingerprint();
+      const manifestChanged = manifestFingerprint !== lastTimelineManifestFingerprint;
+      if (
+        !forceRead &&
+        !manifestChanged &&
+        now - lastTimelineReadAtMs < FINAL_MESSAGE_TIMELINE_FORCED_READ_INTERVAL_MS
+      ) {
+        return false;
+      }
+      lastTimelineManifestFingerprint = manifestFingerprint;
+      lastTimelineReadAtMs = now;
       let timelineAssistantMessage = this.getLatestAssistantMessage(
         options.sessionPath,
         dispatchTimelineBaseline
@@ -2072,7 +2104,7 @@ export class ChatTool extends ChatInvocationTool {
         if (await tryResolveFromAssistantMessage()) {
           return;
         }
-        if (await tryResolveFromTimeline()) {
+        if (await tryResolveFromTimeline(true)) {
           return;
         }
         if (lastAssistantMessage && deferredStopMessage && !unresolvedTodosPreventedFinalization) {
@@ -2102,7 +2134,7 @@ export class ChatTool extends ChatInvocationTool {
           }
           await tryResolveFromTimeline();
         })();
-      }, 250);
+      }, FINAL_MESSAGE_TIMELINE_POLL_INTERVAL_MS);
     };
 
     const subscriber = (
@@ -2221,7 +2253,7 @@ export class ChatTool extends ChatInvocationTool {
         if (await tryResolveFromAssistantMessage()) {
           return;
         }
-        if (await tryResolveFromTimeline()) {
+        if (await tryResolveFromTimeline(true)) {
           return;
         }
         if (!(await canResolveVisibleAssistantMessage())) {
@@ -2272,6 +2304,11 @@ export class ChatTool extends ChatInvocationTool {
         dispatchTimelineBaseline,
       };
     }
+
+    // The provider may persist its response synchronously during startup without emitting a
+    // process-local session event. Read once after startup, then rely on events/manifest changes
+    // and the bounded fallback poll instead of repeatedly reopening unchanged timeline chunks.
+    await tryResolveFromTimeline(true);
 
     await finalPromise;
 
@@ -2808,6 +2845,14 @@ export class ChatTool extends ChatInvocationTool {
     workspaceId?: string | null;
     context?: ToolExecutionContext;
   }): Promise<ChatSessionTaskMetadata | null> {
+    // Internal workspace-quality reviews summarize existing task records. Creating a Task for the
+    // review chat changes the review fingerprint, which schedules another review and creates an
+    // unbounded task-review feedback loop. The caller must mark this system-only invocation
+    // explicitly; hidden/user chats retain their existing task-linking behavior.
+    if (params.context?.metadata?.workspaceTaskQualityReview === true) {
+      return null;
+    }
+
     const taskService = this.resolveTaskService();
     if (!taskService) {
       return null;

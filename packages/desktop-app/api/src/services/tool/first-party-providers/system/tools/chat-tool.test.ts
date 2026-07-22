@@ -166,6 +166,10 @@ jest.mock('fs', () => {
   const actualFs = jest.requireActual('fs') as typeof import('fs');
   return {
     ...actualFs,
+    promises: {
+      ...actualFs.promises,
+      stat: jest.fn().mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })),
+    },
     existsSync: jest.fn().mockReturnValue(false),
     mkdirSync: jest.fn(),
     writeFileSync: jest.fn(),
@@ -1991,6 +1995,76 @@ describe('ChatTool', () => {
         jest.useRealTimers();
       }
     });
+
+    it('does not reread unchanged timeline chunks while waiting and reacts to a manifest change', async () => {
+      const { readRecentSessionTimelineEntries } =
+        await import('../../../../chat/session-timeline-log');
+      const readRecentMock = readRecentSessionTimelineEntries as jest.Mock;
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const statMock = fsModule.promises.stat as jest.Mock;
+      const previousStatImpl = statMock.getMockImplementation();
+      let manifestMtimeMs = 1;
+      let latestEntry = {
+        role: 'assistant',
+        content: 'Historical checkpoint.',
+        timestamp: '2026-07-22T09:00:00.000Z',
+        sequence: 41,
+      };
+      mockHasSessionTimelineEntries.mockReturnValue(true);
+      readRecentMock.mockImplementation(() => [latestEntry]);
+      statMock.mockImplementation(async (target: string) => {
+        if (target.endsWith(path.join('timeline', 'manifest.json'))) {
+          return {
+            isDirectory: () => false,
+            mtime: new Date(manifestMtimeMs),
+            mtimeMs: manifestMtimeMs,
+            size: 128,
+          };
+        }
+        if (previousStatImpl) {
+          return previousStatImpl(target);
+        }
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      });
+
+      try {
+        const finalizationPromise = (chatTool as any).awaitFinalizedMessage({
+          sessionId: 'manifest-aware-timeline-wait',
+          agentId: 'test-agent',
+          sessionPath: path.join(TEST_SESSIONS_PATH, 'manifest-aware-timeline-wait'),
+          timeoutMs: 5_000,
+          start: jest.fn().mockResolvedValue(true),
+        });
+
+        // Exercise the real process timer: the old 250 ms loop would have reopened the chunks
+        // four times during this window. Only baseline capture and post-start recovery read now.
+        await new Promise(resolve => setTimeout(resolve, 1_100));
+        expect(readRecentMock).toHaveBeenCalledTimes(2);
+
+        latestEntry = {
+          role: 'assistant',
+          content: 'New provider response after manifest update.',
+          timestamp: new Date().toISOString(),
+          sequence: 42,
+        };
+        manifestMtimeMs = 2;
+
+        const result = await finalizationPromise;
+        expect(readRecentMock).toHaveBeenCalledTimes(3);
+        expect(result.finalMessage).toBe('New provider response after manifest update.');
+        expect(result.timedOut).toBe(false);
+      } finally {
+        statMock.mockImplementation(
+          previousStatImpl ??
+            (async () => {
+              throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+            })
+        );
+        readRecentMock.mockReset();
+        readRecentMock.mockReturnValue([]);
+        mockHasSessionTimelineEntries.mockReturnValue(false);
+      }
+    }, 10_000);
 
     it('keeps canonical respond_to_user finalization authoritative after dispatch', async () => {
       const finalizationPromise = (chatTool as any).awaitFinalizedMessage({
