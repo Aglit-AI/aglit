@@ -38,14 +38,12 @@ import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
 } from '../components/tasks/taskPresentation';
-import { withTaskProgressReviewTimeout } from '../components/tasks/taskProgressUpdate';
 import { resolveTaskRecordProofPath } from '../components/tasks/taskProofPreview';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
-  isUnfinishedTaskSummary,
 } from '../components/tasks/taskStatus';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
@@ -82,8 +80,6 @@ import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigati
 import {
   extractWorkspaceTaskReviewTitle,
   formatWorkspaceTaskReviewUpdatedAgo,
-  persistWorkspaceTaskReviewUpdate,
-  readWorkspaceTaskReviewUpdate,
 } from '../utils/workspaceTaskReviewStorage';
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
@@ -862,78 +858,6 @@ type TaskSummarySnapshot = {
   active: TaskSummarySnapshotItem[];
   needsReview: TaskSummarySnapshotItem[];
   completed: TaskSummarySnapshotItem[];
-};
-
-const getTaskReviewTransportStatusReason = (value: string): string | null => {
-  const normalized = value.trim().toLowerCase();
-  if (normalized.includes('quota') || normalized.includes('rate limit')) {
-    return 'quota or rate limit interrupted the review chat';
-  }
-  if (normalized.includes('pending_execution') || normalized.includes('pending execution')) {
-    return 'tool execution is still pending';
-  }
-  if (
-    normalized.startsWith('tool chat did not finish') ||
-    normalized.startsWith('tool p1_chat did not finish')
-  ) {
-    return 'review chat did not finish';
-  }
-  if (normalized.includes('no output captured yet')) {
-    return 'no review output has been captured yet';
-  }
-  if (normalized.includes('process status: running')) {
-    return 'review process is still running';
-  }
-  return null;
-};
-
-const TASK_REVIEW_STREAMING_TODOS = [
-  'Inspecting in-progress tasks',
-  'Checking needs-attention runs',
-  'Reviewing completed handoffs',
-  'Looking for flaky tools or quota blockers',
-];
-
-const readTaskReviewTextCandidate = (value: unknown): string | null => {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-  const record = value as Record<string, unknown>;
-  for (const key of [
-    'responseText',
-    'finalMessage',
-    'lastAssistantMessage',
-    'message',
-    'text',
-    'content',
-    'response',
-    'result',
-  ]) {
-    const nested = readTaskReviewTextCandidate(record[key]);
-    if (nested) {
-      return nested;
-    }
-  }
-  if (Array.isArray(record.content)) {
-    for (const item of record.content) {
-      const nested = readTaskReviewTextCandidate(item);
-      if (nested) {
-        return nested;
-      }
-    }
-  }
-  const meta = record._meta;
-  if (meta && typeof meta === 'object') {
-    const nested = readTaskReviewTextCandidate(meta);
-    if (nested) {
-      return nested;
-    }
-  }
-  return null;
 };
 
 const formatTaskSummaryMarkdownList = (
@@ -2098,7 +2022,13 @@ export const TasksPage = React.memo(function TasksPage() {
   >([]);
   const [notificationRecipientsLoading, setNotificationRecipientsLoading] = React.useState(false);
   const [taskSummaryOpen, setTaskSummaryOpen] = React.useState(false);
-  const [refreshingTaskSummary, setRefreshingTaskSummary] = React.useState(false);
+  const [taskSummaryTab, setTaskSummaryTab] = React.useState<'quick' | 'review'>('quick');
+  const [taskQuickSummaryMarkdown, setTaskQuickSummaryMarkdown] = React.useState<string | null>(
+    null
+  );
+  const [taskReviewArtifactStatus, setTaskReviewArtifactStatus] = React.useState<
+    'loading' | 'ready' | 'stale' | 'error'
+  >('loading');
   const [taskReviewUpdateText, setTaskReviewUpdateText] = React.useState<string | null>(null);
   const [taskReviewMarkdown, setTaskReviewMarkdown] = React.useState<string | null>(null);
   const [taskReviewUpdatedAt, setTaskReviewUpdatedAt] = React.useState<number | null>(null);
@@ -2207,17 +2137,6 @@ export const TasksPage = React.memo(function TasksPage() {
     selectedWorkspace.organizationId,
     selectedWorkspace.teamId,
   ]);
-
-  React.useEffect(() => {
-    const persisted = readWorkspaceTaskReviewUpdate({
-      workspaceId: selectedWorkspaceTaskScopeId,
-      agentId: taskAgentId,
-      legacyRangeStartMs: selectedWeekStartMs,
-    });
-    setTaskReviewUpdateText(persisted?.text ?? null);
-    setTaskReviewMarkdown(persisted?.markdown ?? null);
-    setTaskReviewUpdatedAt(persisted?.updatedAt ?? null);
-  }, [selectedWeekStartMs, selectedWorkspaceTaskScopeId, taskAgentId]);
 
   React.useEffect(() => {
     if (typeof window === 'undefined') {
@@ -2672,151 +2591,6 @@ export const TasksPage = React.memo(function TasksPage() {
       updateTaskMutation,
     ]
   );
-  const handleRefreshTaskSummary = React.useCallback(async () => {
-    if (refreshingTaskSummary) {
-      return;
-    }
-    setRefreshingTaskSummary(true);
-    setTaskReviewUpdateText('Auditing task progress and blockers...');
-    setTaskReviewMarkdown(
-      [
-        'Status: Auditing task progress and blockers...',
-        'Todos:',
-        ...TASK_REVIEW_STREAMING_TODOS.map(
-          (todo, index) => `- [${index === 0 ? 'x' : ' '}] ${todo}`
-        ),
-        'Blockers: Waiting for the live audit to finish.',
-      ].join('\n')
-    );
-    const rangeEndMs = addWeeks(new Date(selectedWeekStartMs), 1).getTime();
-    const rangeSummaries = combinedTaskSummaries.filter(summary => {
-      const activityMs = getSummaryActivityMs(summary);
-      return activityMs >= selectedWeekStartMs && activityMs < rangeEndMs;
-    });
-    const applyLocalProgressSnapshot = (reason?: string) => {
-      const counts = new Map<TaskStatusBucket, number>(
-        TASK_STATUS_COLUMN_OPTIONS.map(option => [option.id, 0])
-      );
-      const rows = rangeSummaries.map(summary => {
-        const bucket = getTaskStatusBucket(summary, {
-          summaries: combinedTaskSummaries,
-          issueKeyBySummaryId,
-        });
-        counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
-        return { summary, bucket };
-      });
-      const active = rows.filter(row => row.bucket !== 'completed');
-      const blocked = rows.filter(row => row.bucket === 'paused');
-      const done = rows.filter(row => row.bucket === 'completed');
-      const status = `${active.length} active, ${blocked.length} blocked, and ${done.length} completed across ${rows.length} tasks in ${formatWeekRange(selectedWeekStartMs)}.`;
-      const markdown = [
-        `Status: ${status}`,
-        'Todos:',
-        ...active.map(row => {
-          const issueKey = issueKeyBySummaryId.get(row.summary.id) ?? row.summary.id;
-          const preview = row.summary.preview?.trim();
-          return `- [ ] ${issueKey}: ${row.summary.title || row.summary.id}${preview ? ` — ${preview}` : ''}`;
-        }),
-        ...(active.length === 0 ? ['- [x] No tasks currently in progress'] : []),
-        `Blockers: ${
-          blocked.length > 0
-            ? blocked.map(row => row.summary.title || row.summary.id).join(', ')
-            : 'None'
-        }.`,
-        ...(reason ? [`Audit note: ${reason}. Showing the current persisted task snapshot.`] : []),
-      ].join('\n');
-      const updatedAt = Date.now();
-      setTaskReviewUpdateText(status);
-      setTaskReviewMarkdown(markdown);
-      setTaskReviewUpdatedAt(updatedAt);
-      persistWorkspaceTaskReviewUpdate(
-        {
-          workspaceId: selectedWorkspaceTaskScopeId?.trim(),
-          agentId: taskAgentId,
-        },
-        {
-          text: status,
-          markdown,
-          updatedAt,
-          rangeStartMs: selectedWeekStartMs,
-        }
-      );
-    };
-    // Always publish useful, auditable progress immediately. The richer hidden
-    // review may be delayed by provider/tool transport, but it must never leave
-    // the header at "No update yet" or keep the action disabled indefinitely.
-    applyLocalProgressSnapshot();
-    try {
-      const workspaceId = selectedWorkspaceTaskScopeId?.trim();
-      if (!workspaceId) {
-        throw new Error('Select a canonical workspace before requesting a task summary.');
-      }
-      const result = await withTaskProgressReviewTimeout(
-        executeTool({
-          toolName: 'p1_task',
-          workspaceId,
-          args: {
-            action: 'summarize_workspace',
-            workspaceId,
-            rangeStartMs: selectedWeekStartMs,
-            rangeEndMs,
-            rangeLabel: formatWeekRange(selectedWeekStartMs),
-            focus: false,
-          } as any,
-          userHidden: true,
-          hiddenFromConversation: true,
-          source: 'system',
-          x_aglit_ai_tool_reason: 'UI: Diagnose workspace task stalls',
-          x_aglit_ai_risk_score: 25,
-        })
-      );
-      if (!result.success || result.isError) {
-        throw new Error(result.error || 'Failed to get task update');
-      }
-      const nextText =
-        readTaskReviewTextCandidate(result.data) ?? readTaskReviewTextCandidate(result.raw);
-      if (!nextText) {
-        throw new Error('The task update returned no text.');
-      }
-      const transportStatusReason = getTaskReviewTransportStatusReason(nextText);
-      if (transportStatusReason) {
-        applyLocalProgressSnapshot(transportStatusReason);
-        await handleTasksChanged();
-        return;
-      }
-      const nextUpdatedAt = Date.now();
-      const nextHeaderText = extractWorkspaceTaskReviewTitle(nextText);
-      setTaskReviewUpdateText(nextHeaderText);
-      setTaskReviewMarkdown(nextText);
-      setTaskReviewUpdatedAt(nextUpdatedAt);
-      persistWorkspaceTaskReviewUpdate(
-        { workspaceId, agentId: taskAgentId },
-        {
-          text: nextHeaderText,
-          markdown: nextText,
-          updatedAt: nextUpdatedAt,
-          rangeStartMs: selectedWeekStartMs,
-        }
-      );
-      await handleTasksChanged();
-    } catch (error) {
-      console.error('[TasksPage] Failed to refresh task update:', error);
-      applyLocalProgressSnapshot(error instanceof Error ? error.message : 'Live audit unavailable');
-      showError('Live audit unavailable; showing current task progress');
-    } finally {
-      setRefreshingTaskSummary(false);
-    }
-  }, [
-    combinedTaskSummaries,
-    handleTasksChanged,
-    issueKeyBySummaryId,
-    refreshingTaskSummary,
-    selectedWorkspaceTaskScopeId,
-    selectedWeekStartMs,
-    showError,
-    showSuccess,
-    taskAgentId,
-  ]);
   const handleRunTask = React.useCallback(
     async (summary: P1ChatConversationSummary) => {
       const taskId = getSummaryTaskId(summary);
@@ -3051,15 +2825,13 @@ export const TasksPage = React.memo(function TasksPage() {
       return `- **${option.label}:** ${count}`;
     }).join('\n');
     return [
-      '# Task updates',
+      '# Quick Summary',
       '',
-      taskReviewMarkdown
-        ? ['## Latest workspace audit', taskReviewMarkdown].join('\n\n')
-        : `${tasksAgentName} has ${taskSummarySnapshot.active.length} active task${
-            taskSummarySnapshot.active.length === 1 ? '' : 's'
-          }, ${taskSummarySnapshot.needsReview.length} needing attention, and ${
-            taskSummarySnapshot.completed.length
-          } recently completed in this view.`,
+      `${taskSummarySnapshot.active.length} active task${
+        taskSummarySnapshot.active.length === 1 ? '' : 's'
+      }, ${taskSummarySnapshot.needsReview.length} needing attention, and ${
+        taskSummarySnapshot.completed.length
+      } recently completed in this view.`,
       '',
       '## Local snapshot',
       `**Workspace:** ${selectedWorkspace.label || 'Current workspace'}`,
@@ -3085,9 +2857,83 @@ export const TasksPage = React.memo(function TasksPage() {
     taskSummarySnapshot.needsReview,
     taskSummarySnapshot.total,
     taskSummarySnapshot.visible,
-    taskReviewMarkdown,
-    tasksAgentName,
   ]);
+  const taskArtifactSourceKey = React.useMemo(
+    () =>
+      JSON.stringify(
+        combinedTaskSummaries.map(summary => ({
+          id: summary.id,
+          status: summary.status,
+          lastActivity: summary.lastActivity,
+          preview: summary.preview,
+        }))
+      ),
+    [combinedTaskSummaries]
+  );
+  React.useEffect(() => {
+    const workspaceId = selectedWorkspaceTaskScopeId?.trim();
+    if (!workspaceId) return;
+    let disposed = false;
+    const maintainArtifacts = async () => {
+      try {
+        const result = await executeTool({
+          toolName: 'p1_task',
+          workspaceId,
+          args: {
+            action: 'summarize_workspace',
+            workspaceId,
+            rangeLabel: formatWeekRange(selectedWeekStartMs),
+            focus: false,
+          } as any,
+          userHidden: true,
+          hiddenFromConversation: true,
+          source: 'system',
+          x_aglit_ai_tool_reason: 'UI: Maintain bounded task review artifacts',
+          x_aglit_ai_risk_score: 20,
+        });
+        if (disposed || !result.success || result.isError) return;
+        const payload = result.data as Record<string, unknown> | undefined;
+        const nested = payload?.data as Record<string, unknown> | undefined;
+        const artifacts = (payload?.artifacts ?? nested?.artifacts) as
+          | {
+              quickSummary?: { markdown?: string; updatedAt?: number };
+              agentReview?: {
+                status?: 'loading' | 'ready' | 'stale' | 'error';
+                markdown?: string;
+                updatedAt?: number;
+              };
+            }
+          | undefined;
+        if (!artifacts) return;
+        if (artifacts.quickSummary?.markdown) {
+          setTaskQuickSummaryMarkdown(artifacts.quickSummary.markdown);
+        }
+        const review = artifacts.agentReview;
+        setTaskReviewArtifactStatus(review?.status ?? 'loading');
+        if (review?.markdown) {
+          setTaskReviewMarkdown(review.markdown);
+          setTaskReviewUpdateText(extractWorkspaceTaskReviewTitle(review.markdown));
+        }
+        setTaskReviewUpdatedAt(review?.updatedAt ?? artifacts.quickSummary?.updatedAt ?? null);
+      } catch (error) {
+        if (!disposed) {
+          console.warn('[TasksPage] Failed to maintain task review artifacts:', error);
+        }
+      }
+    };
+    const debounce = window.setTimeout(() => void maintainArtifacts(), 600);
+    const followUps = [
+      window.setTimeout(() => void maintainArtifacts(), 10_000),
+      window.setTimeout(() => void maintainArtifacts(), 30_000),
+    ];
+    const schedule = window.setInterval(() => void maintainArtifacts(), 5 * 60 * 1000);
+    return () => {
+      disposed = true;
+      window.clearTimeout(debounce);
+      followUps.forEach(timeout => window.clearTimeout(timeout));
+      window.clearInterval(schedule);
+    };
+  }, [selectedWeekStartMs, selectedWorkspaceTaskScopeId, taskArtifactSourceKey]);
   const taskReviewHeaderText = taskReviewUpdateText;
   const taskReviewUpdatedLabel = formatWorkspaceTaskReviewUpdatedAgo(taskReviewUpdatedAt);
   const previousTaskWeekStart = React.useMemo(() => {
@@ -3216,9 +3062,10 @@ export const TasksPage = React.memo(function TasksPage() {
     <WorkspaceTaskReviewSummary
       text={taskReviewHeaderText}
       updatedLabel={taskReviewUpdatedLabel}
-      refreshing={refreshingTaskSummary}
-      onOpen={() => setTaskSummaryOpen(true)}
-      onRefresh={handleRefreshTaskSummary}
+      onOpen={() => {
+        setTaskSummaryTab('quick');
+        setTaskSummaryOpen(true);
+      }}
     />
   );
   return (
@@ -3424,10 +3271,10 @@ export const TasksPage = React.memo(function TasksPage() {
             <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
               <div className="min-w-0">
                 <h2 id="task-summary-dialog-title" className="text-lg font-semibold leading-6">
-                  Task snapshot
+                  Task summaries
                 </h2>
                 <p className="mt-1 text-sm font-medium leading-5 text-neutral-500">
-                  Local counts only. Use Get status update to ask {tasksAgentName} for an audit.
+                  Precomputed workspace artifacts. Opening this dialog never starts a review.
                 </p>
               </div>
               <button
@@ -3439,9 +3286,49 @@ export const TasksPage = React.memo(function TasksPage() {
                 <X className="h-4 w-4" />
               </button>
             </div>
+            <div className="flex gap-1 border-b border-neutral-100 px-5 pt-3" role="tablist">
+              {(
+                [
+                  ['quick', 'Quick Summary'],
+                  ['review', 'Agent Review'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={taskSummaryTab === id}
+                  onClick={() => setTaskSummaryTab(id)}
+                  className={`rounded-t-lg px-3 py-2 text-sm font-semibold transition ${
+                    taskSummaryTab === id
+                      ? 'border-b-2 border-neutral-950 text-neutral-950'
+                      : 'text-neutral-500 hover:text-neutral-800'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+              {taskSummaryTab === 'review' && taskReviewArtifactStatus !== 'ready' ? (
+                <div
+                  className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900"
+                  data-task-review-artifact-status={taskReviewArtifactStatus}
+                >
+                  {taskReviewArtifactStatus === 'loading'
+                    ? 'Agent Review is being prepared in the background. Quick Summary is available now.'
+                    : taskReviewArtifactStatus === 'stale'
+                      ? 'Showing the previous Agent Review while a newer review is prepared.'
+                      : 'Agent Review is temporarily unavailable. Quick Summary remains current.'}
+                </div>
+              ) : null}
               <MarkdownRenderer
-                content={taskSnapshotMarkdown}
+                content={
+                  taskSummaryTab === 'quick'
+                    ? (taskQuickSummaryMarkdown ?? taskSnapshotMarkdown)
+                    : (taskReviewMarkdown ??
+                      '# Agent Review\n\nThe workspace primary agent review has not completed yet.')
+                }
                 className="prose prose-neutral prose-sm max-w-none"
               />
             </div>

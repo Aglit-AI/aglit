@@ -10,7 +10,7 @@ $defs:
         type: string
         enum:
           - summarize_workspace
-        description: Ask the workspace primary agent to diagnose the canonical task inventory and recent run/session evidence.
+        description: Maintain and return bounded workspace task artifacts. Quick Summary is deterministic; Agent Review refreshes asynchronously from canonical task and recent-run evidence.
       workspaceId:
         type: string
         description: Canonical workspace/reference id whose tasks should be summarized.
@@ -35,8 +35,7 @@ $defs:
       - action
       - workspaceId
       - primaryAgentId
-      - responseText
-      - taskCount
+      - artifacts
     properties:
       success:
         type: boolean
@@ -48,11 +47,7 @@ $defs:
         type: string
       primaryAgentId:
         type: string
-      responseText:
-        type: string
-      taskCount:
-        type: integer
-      sessionEvidenceCount:
-        type: integer
-      reviewSessionId:
-        type: string
+      artifacts:
+        type: object
+        additionalProperties: true
+        description: Atomic workspace-scoped Quick Summary and asynchronous Agent Review artifacts.

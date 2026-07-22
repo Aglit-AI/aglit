@@ -35,6 +35,7 @@ import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { createHash } from 'node:crypto';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { enrichTasksWithRecentPreviews } from '../../../../task/task-preview-enrichment';
 import {
@@ -178,6 +179,33 @@ const truncateTaskEvidence = (value: unknown, maxLength = 280): string | undefin
   const text = parseOptionalNonEmptyString(value);
   if (!text) return undefined;
   return text.length > maxLength ? `${text.slice(0, maxLength - 1).trim()}…` : text;
+};
+
+const WORKSPACE_TASK_REVIEW_DATABASE = 'workspace-task-review-artifacts';
+const WORKSPACE_TASK_REVIEW_MAX_AGE_MS = 15 * 60 * 1000;
+const WORKSPACE_TASK_REVIEW_MAX_MARKDOWN_LENGTH = 16_000;
+const activeWorkspaceTaskReviews = new Map<string, Promise<void>>();
+
+type WorkspaceTaskReviewArtifact = {
+  status: 'loading' | 'ready' | 'stale' | 'error';
+  markdown?: string;
+  updatedAt?: number;
+  requestedAt?: number;
+  sourceFingerprint?: string;
+  error?: string;
+};
+
+type WorkspaceTaskReviewArtifacts = {
+  version: 1;
+  workspaceId: string;
+  primaryAgentId: string;
+  fingerprint: string;
+  quickSummary: {
+    markdown: string;
+    updatedAt: number;
+    taskCount: number;
+  };
+  agentReview: WorkspaceTaskReviewArtifact;
 };
 
 const looksLikeTaskTicketId = (value: string): boolean =>
@@ -656,7 +684,7 @@ export class TaskTool extends BaseTool {
           ? { _publicApiAccessToken: context.publicApiAccessToken }
           : {}),
       };
-      const typedAction = action as TaskAction;
+      const typedAction = action as TaskAction | 'summarize_workspace';
 
       // Exhaustive switch ensures all actions are handled
       switch (typedAction) {
@@ -1787,31 +1815,6 @@ export class TaskTool extends BaseTool {
         }
       })
     );
-    const chatHistory = container.resolve(ChatHistoryService);
-    const recentConversations = await chatHistory
-      .getRecentConversations({
-        workspaceId,
-        limit: 60,
-        sortBy: 'lastActivity',
-        sortOrder: 'desc',
-        includeMessages: false,
-        includeToolExecutions: false,
-        includeHidden: true,
-      })
-      .catch(() => null);
-    const sessionEvidence = (recentConversations?.conversations ?? []).map(conversation => {
-      const record = conversation as unknown as Record<string, unknown>;
-      return {
-        id: record.id ?? record.sessionId,
-        agentId: record.agentId,
-        title: truncateTaskEvidence(record.title, 140),
-        status: record.status,
-        lastActivity: record.lastActivity,
-        preview: truncateTaskEvidence(record.preview ?? record.lastMessage, 220),
-        hasErrors: record.hasErrors,
-        hasPendingApproval: record.hasPendingApproval,
-      };
-    });
     const taskEvidence = tasks.map((task, index) => {
       const record = task as unknown as Record<string, unknown>;
       return {
@@ -1830,55 +1833,169 @@ export class TaskTool extends BaseTool {
         recentRuns: runEvidence[index],
       };
     });
-    const rangeLabel = parseOptionalNonEmptyString(args.rangeLabel) ?? 'the selected Tasks view';
-    const reviewSessionId = `workspace-task-summary-${workspaceId}-${Date.now()}`;
+    const fingerprint = createHash('sha256').update(JSON.stringify(taskEvidence)).digest('hex');
+    const classify = (task: (typeof taskEvidence)[number]) => {
+      const status = String(task.status ?? '').toLowerCase();
+      const latestRun = task.recentRuns[0];
+      const runStatus = String(latestRun?.status ?? '').toLowerCase();
+      if (status === 'completed' || task.resolution) return 'completed';
+      if (['failed', 'error', 'cancelled', 'timed_out'].includes(runStatus)) return 'blocked';
+      if (['paused', 'blocked'].includes(status)) return 'blocked';
+      if (['running', 'pending', 'queued', 'processing'].includes(runStatus)) return 'running';
+      if (['completed', 'succeeded', 'success'].includes(runStatus)) return 'succeeded-active';
+      return 'runnable';
+    };
+    const buckets = {
+      completed: taskEvidence.filter(task => classify(task) === 'completed'),
+      blocked: taskEvidence.filter(task => classify(task) === 'blocked'),
+      running: taskEvidence.filter(task => classify(task) === 'running'),
+      succeededActive: taskEvidence.filter(task => classify(task) === 'succeeded-active'),
+      runnable: taskEvidence.filter(task => classify(task) === 'runnable'),
+    };
+    const formatRows = (rows: typeof taskEvidence) =>
+      rows.slice(0, 12).map(task => {
+        const latestRun = task.recentRuns[0];
+        const detail =
+          latestRun?.errorDetails ??
+          (latestRun && 'summary' in latestRun ? latestRun.summary : undefined) ??
+          task.resolutionNote;
+        return `- ${task.ticketId ?? task.id}: ${task.name}${detail ? ` — ${detail}` : ''}`;
+      });
+    const quickSummaryMarkdown = [
+      '# Quick Summary',
+      `Updated ${new Date().toISOString()} from ${taskEvidence.length} canonical task records and their three most recent runs.`,
+      '',
+      `- ${buckets.running.length} running`,
+      `- ${buckets.succeededActive.length} succeeded but still active`,
+      `- ${buckets.blocked.length} blocked or failed`,
+      `- ${buckets.runnable.length} runnable or idle`,
+      `- ${buckets.completed.length} completed`,
+      '',
+      '## Succeeded but still active',
+      ...(formatRows(buckets.succeededActive).length
+        ? formatRows(buckets.succeededActive)
+        : ['- None']),
+      '',
+      '## Blocked or failed',
+      ...(formatRows(buckets.blocked).length ? formatRows(buckets.blocked) : ['- None']),
+      '',
+      '## Running',
+      ...(formatRows(buckets.running).length ? formatRows(buckets.running) : ['- None']),
+      '',
+      '## Runnable or idle',
+      ...(formatRows(buckets.runnable).length ? formatRows(buckets.runnable) : ['- None']),
+    ]
+      .join('\n')
+      .slice(0, WORKSPACE_TASK_REVIEW_MAX_MARKDOWN_LENGTH);
+    const now = Date.now();
+    const existing = await storageManager.get<WorkspaceTaskReviewArtifacts>(
+      WORKSPACE_TASK_REVIEW_DATABASE,
+      workspaceId
+    );
+    const reviewIsFresh =
+      existing?.agentReview.status === 'ready' &&
+      existing.agentReview.sourceFingerprint === fingerprint &&
+      now - (existing.agentReview.updatedAt ?? 0) < WORKSPACE_TASK_REVIEW_MAX_AGE_MS;
+    const artifacts: WorkspaceTaskReviewArtifacts = {
+      version: 1,
+      workspaceId,
+      primaryAgentId,
+      fingerprint,
+      quickSummary: {
+        markdown: quickSummaryMarkdown,
+        updatedAt: now,
+        taskCount: taskEvidence.length,
+      },
+      agentReview: reviewIsFresh
+        ? existing.agentReview
+        : {
+            status: existing?.agentReview.markdown ? 'stale' : 'loading',
+            ...(existing?.agentReview.markdown ? { markdown: existing.agentReview.markdown } : {}),
+            ...(existing?.agentReview.updatedAt
+              ? { updatedAt: existing.agentReview.updatedAt }
+              : {}),
+            requestedAt: now,
+            sourceFingerprint: fingerprint,
+          },
+    };
+    await storageManager.put(WORKSPACE_TASK_REVIEW_DATABASE, workspaceId, artifacts);
+    const rangeLabel = parseOptionalNonEmptyString(args.rangeLabel) ?? 'the current Tasks view';
+    const reviewSessionId = `workspace-task-quality-review-${workspaceId}`;
     const prompt = [
       'You are the canonical workspace primary agent performing an operator-facing task-system audit.',
-      'Inspect every canonical task record below plus the bounded recent run/session evidence. Do not create a summary task or duplicate any run.',
-      'Classify unfinished work as: already completed but still active, duplicate, blocked, currently running, or safely runnable.',
-      'For every active task that is not finishing, name the concrete stall cause from evidence (for example succeeded run without task finalization, failed run error, pending provider/tool execution, missing handoff/proof, dependency, idle chat, or duplicate work).',
-      'Recommend the smallest safe continuation. You may use p1_task action=continue only when an exact existing task/session is identified and continuation is safe; never create a replacement task or launch a second run.',
+      'Use only the canonical task records and bounded recent run evidence below. Do not hydrate or scan full sessions.',
+      'Audit evidence quality, acceptance criteria, stale or paused work, incorrectly completed work, duplicates, blockers, running work, and safely runnable work.',
+      'For every task that is not finishing, name the concrete evidence-backed stall cause. Distinguish succeeded-but-active, failed, running, idle, blocked, duplicate, and genuinely complete work.',
+      'Follow up only in an identified original task session. Never create a replacement task, duplicate a run, or create a new recovery session.',
+      'When evidence proves a task or todo was incorrectly resolved, reopen it using the canonical task/todo action if supported. Otherwise recommend the exact correction.',
+      'Request clarification only for a genuine user blocker; repair and continue recoverable runtime, tooling, authentication, or deployment failures autonomously.',
       'If evidence is insufficient, say exactly what evidence is missing instead of guessing.',
-      'Return Markdown using exactly these top-level labels: Status:, Completed or duplicate:, Blocked or stalled:, Runnable:, Continuations:. Keep issue keys/task ids and concrete causes visible.',
+      'Return concise Markdown with sections: Evidence quality, Incorrectly resolved, Duplicates, Blockers and stalls, Runnable, Continuations. Keep issue keys/task ids and concrete causes visible.',
       `Workspace: ${workspaceId}`,
       `UI range context: ${rangeLabel}`,
       `All canonical task records (${taskEvidence.length}):`,
       JSON.stringify(taskEvidence),
-      `Bounded recent session summaries (${sessionEvidence.length} of ${recentConversations?.totalCount ?? sessionEvidence.length}):`,
-      JSON.stringify(sessionEvidence),
     ].join('\n');
-    const toolsProvider = container.resolve(ToolsProviderService);
-    const reviewResult = await toolsProvider.executeTool(
-      'p1_chat',
-      {
-        action: 'send_message',
-        agent_id: primaryAgentId,
-        create_session_id: reviewSessionId,
-        message: prompt,
-        await_response: true,
-        completion_mode: 'response',
-        focus: args.focus === true,
-        workspace_id: workspaceId,
-        context: {
-          timeoutMs: 120_000,
-          workspaceTaskSummary: true,
-          taskCount: taskEvidence.length,
-          sessionEvidenceCount: sessionEvidence.length,
-        },
-      },
-      {
-        ...context,
-        id: context?.id ?? `task-summary-${workspaceId}`,
-        agentId: primaryAgentId,
-        sessionId: reviewSessionId,
-      }
-    );
-    if (reviewResult.isError) {
-      return reviewResult;
-    }
-    const responseText = readToolResultText(reviewResult);
-    if (!responseText) {
-      return this.createErrorResult('Workspace primary agent returned no task summary text.');
+    if (!reviewIsFresh && !activeWorkspaceTaskReviews.has(workspaceId)) {
+      const toolsProvider = container.resolve(ToolsProviderService);
+      const reviewPromise = toolsProvider
+        .executeTool(
+          'p1_chat',
+          {
+            action: 'send_message',
+            agent_id: primaryAgentId,
+            create_session_id: reviewSessionId,
+            message: prompt,
+            await_response: true,
+            completion_mode: 'response',
+            focus: false,
+            workspace_id: workspaceId,
+            context: {
+              timeoutMs: 120_000,
+              workspaceTaskQualityReview: true,
+              taskCount: taskEvidence.length,
+              sourceFingerprint: fingerprint,
+            },
+          },
+          {
+            ...context,
+            id: context?.id ?? `task-quality-review-${workspaceId}`,
+            agentId: primaryAgentId,
+            sessionId: reviewSessionId,
+          }
+        )
+        .then(async reviewResult => {
+          const responseText = reviewResult.isError ? undefined : readToolResultText(reviewResult);
+          const latest =
+            (await storageManager.get<WorkspaceTaskReviewArtifacts>(
+              WORKSPACE_TASK_REVIEW_DATABASE,
+              workspaceId
+            )) ?? artifacts;
+          await storageManager.put(WORKSPACE_TASK_REVIEW_DATABASE, workspaceId, {
+            ...latest,
+            agentReview: responseText
+              ? {
+                  status: 'ready',
+                  markdown: responseText.slice(0, WORKSPACE_TASK_REVIEW_MAX_MARKDOWN_LENGTH),
+                  updatedAt: Date.now(),
+                  sourceFingerprint: fingerprint,
+                }
+              : {
+                  ...latest.agentReview,
+                  status: latest.agentReview.markdown ? 'stale' : 'error',
+                  error: reviewResult.isError
+                    ? (truncateTaskEvidence(reviewResult) ?? 'Agent review failed')
+                    : 'Workspace primary agent returned no review text.',
+                },
+          });
+        })
+        .catch(error => {
+          console.warn('[TaskTool] Failed to refresh workspace task quality review:', error);
+        })
+        .finally(() => {
+          activeWorkspaceTaskReviews.delete(workspaceId);
+        });
+      activeWorkspaceTaskReviews.set(workspaceId, reviewPromise);
     }
     return this.createSuccessResult(
       {
@@ -1886,12 +2003,9 @@ export class TaskTool extends BaseTool {
         action: 'summarize_workspace',
         workspaceId,
         primaryAgentId,
-        responseText,
-        taskCount: taskEvidence.length,
-        sessionEvidenceCount: sessionEvidence.length,
-        reviewSessionId,
+        artifacts,
       },
-      responseText
+      quickSummaryMarkdown
     );
   }
   // ─────────────────────────────────────────────────────────────

@@ -1,19 +1,15 @@
-import { Loader2, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 
 type WorkspaceTaskReviewSummaryProps = {
   text?: string | null;
   updatedLabel: string;
-  refreshing?: boolean;
   onOpen?: () => void;
-  onRefresh?: () => void;
 };
 
 export function WorkspaceTaskReviewSummary({
   text,
   updatedLabel,
-  refreshing = false,
   onOpen,
-  onRefresh,
 }: WorkspaceTaskReviewSummaryProps) {
   const content = (
     <>
@@ -24,10 +20,10 @@ export function WorkspaceTaskReviewSummary({
           data-workspace-task-review-text="true"
           aria-live="polite"
         >
-          {text || 'Get a task progress update'}
+          {text || 'Open task summaries'}
         </span>
         <span className="mt-0.5 block truncate text-[10.5px] font-medium leading-3 text-slate-500">
-          {refreshing ? 'Refreshing workspace audit…' : updatedLabel}
+          {updatedLabel}
         </span>
       </span>
     </>
@@ -50,23 +46,6 @@ export function WorkspaceTaskReviewSummary({
       ) : (
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">{content}</div>
       )}
-      {onRefresh ? (
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={refreshing}
-          className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-neutral-950 bg-neutral-950 px-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400"
-          aria-label="Get task status update"
-          title="Get task status update"
-        >
-          {refreshing ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Sparkles className="h-3.5 w-3.5" />
-          )}
-          <span className="hidden xl:inline">Get Update</span>
-        </button>
-      ) : null}
     </div>
   );
 }
