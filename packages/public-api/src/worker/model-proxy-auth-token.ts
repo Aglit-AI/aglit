@@ -120,3 +120,16 @@ export const verifyModelProxyAuthToken = async (
     ...(payload.deviceId ? { deviceId: payload.deviceId } : {}),
   };
 };
+
+export const resolveModelProxyAuthenticatedEmail = (identity: {
+  email?: string | null;
+  deviceId?: string | null;
+}): string | null => {
+  const email = identity.email?.trim().toLowerCase();
+  if (email) {
+    return email;
+  }
+
+  const deviceId = identity.deviceId?.trim().toLowerCase();
+  return deviceId ? `device-${deviceId}@devices.aglit.ai` : null;
+};

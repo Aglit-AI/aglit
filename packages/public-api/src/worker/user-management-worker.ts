@@ -48,7 +48,10 @@ import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.jso
 import managedDeviceRegistryRaw from './managed-device-registry.json';
 import { normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries } from './managed-device-registry-types';
 import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes';
-import { verifyModelProxyAuthToken } from './model-proxy-auth-token';
+import {
+  resolveModelProxyAuthenticatedEmail,
+  verifyModelProxyAuthToken,
+} from './model-proxy-auth-token';
 import {
   buildRouteMatcher,
   createDefaultDenyAuthMiddleware,
@@ -2931,8 +2934,16 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
       );
     }
 
-    const modelProxySubject =
-      modelProxyIdentity.email ?? `model-proxy-device:${modelProxyIdentity.deviceId}`;
+    const modelProxySubject = resolveModelProxyAuthenticatedEmail(modelProxyIdentity);
+    if (!modelProxySubject) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Model proxy identity is missing an email or device ID',
+        },
+        401
+      );
+    }
     const authenticatedUser = {
       id:
         modelProxyIdentity.userId ||
