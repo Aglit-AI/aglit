@@ -216,7 +216,9 @@ export function WebRtcLiveStreamHeaderControls({
   const lastPointerActivationRef = useRef(0);
   const rootDockClass =
     panelPlacement === 'dock-left'
-      ? 'relative flex w-full min-w-0 justify-center'
+      ? isStreamRotated
+        ? 'relative flex h-full min-w-0 justify-center'
+        : 'relative flex w-full min-w-0 justify-center'
       : 'relative min-w-0 pr-1';
   const stopControlEvent = (event: React.SyntheticEvent<HTMLElement>) => {
     event.stopPropagation();
@@ -268,7 +270,12 @@ export function WebRtcLiveStreamHeaderControls({
   const actionItems: React.ReactNode[] = [];
   const pushAction = (key: string, node: React.ReactNode) => {
     actionItems.push(
-      <div key={key} className="flex h-9 w-9 shrink-0 items-center justify-center leading-none">
+      <div
+        key={key}
+        className={`flex h-9 w-9 shrink-0 items-center justify-center leading-none ${
+          panelPlacement === 'dock-left' && isStreamRotated ? 'rotate-90' : ''
+        }`}
+      >
         {node}
       </div>
     );
@@ -499,9 +506,11 @@ export function WebRtcLiveStreamHeaderControls({
     >
       <div
         data-testid="webrtc-live-stream-header-control-list"
-        className={
-          'flex w-full max-h-[calc(100vh-2rem)] min-w-0 flex-col items-center gap-2 overflow-y-auto py-0.5 scrollbar-none'
-        }
+        className={`flex min-w-0 items-center gap-2 py-0.5 scrollbar-none ${
+          panelPlacement === 'dock-left' && isStreamRotated
+            ? 'h-full max-w-[calc(100vw-1rem)] flex-row overflow-x-auto px-1'
+            : 'w-full max-h-[calc(100vh-2rem)] flex-col overflow-y-auto'
+        }`}
       >
         {actionItems}
       </div>

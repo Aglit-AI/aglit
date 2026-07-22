@@ -8,9 +8,11 @@ import { type ReactNode } from 'react';
 export function MobileDraggableActionRail({
   children,
   fullscreen = false,
+  rotated = false,
 }: {
   children: ReactNode;
   fullscreen?: boolean;
+  rotated?: boolean;
 }) {
   if (!fullscreen) {
     return (
@@ -19,6 +21,27 @@ export function MobileDraggableActionRail({
         data-testid="webrtc-live-stream-action-rail"
         data-aglit-fixed-inline-action-rail="true"
         className="pointer-events-auto fixed right-3 top-[max(3.5rem,var(--aglit-native-safe-area-top,env(safe-area-inset-top,0px)))] z-[80] flex max-h-[calc(100dvh-5rem)] w-12 touch-manipulation flex-col items-center overflow-y-auto rounded-2xl border border-white/25 bg-black py-1 text-white shadow-xl"
+      >
+        {children}
+      </div>
+    );
+  }
+
+  if (rotated) {
+    return (
+      <div
+        data-dock-action="true"
+        data-testid="webrtc-live-stream-action-rail"
+        data-aglit-fixed-safe-area-action-rail="true"
+        data-aglit-rotated-action-rail="true"
+        className="pointer-events-auto fixed left-0 right-0 top-0 z-[80] flex h-12 touch-manipulation flex-row items-center overflow-x-auto overflow-y-hidden border-b border-white/25 bg-black px-1 text-white shadow-xl"
+        style={{
+          paddingLeft:
+            'max(0.25rem, var(--aglit-native-safe-area-top, env(safe-area-inset-top, 0px)))',
+          paddingRight:
+            'max(0.25rem, var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px)))',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.24)',
+        }}
       >
         {children}
       </div>

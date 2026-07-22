@@ -5,9 +5,20 @@ export type StreamViewportSize = {
 
 export const resolveTinyLandscapeContentGeometry = (
   viewportSize: StreamViewportSize,
-  actionRailWidth: number
+  actionRailSize: number,
+  actionRailPlacement: 'vertical' | 'horizontal' = 'vertical'
 ) => {
-  const usableWidth = Math.max(0, viewportSize.width - actionRailWidth);
+  if (actionRailPlacement === 'horizontal') {
+    const usableHeight = Math.max(0, viewportSize.height - actionRailSize);
+    return {
+      width: usableHeight,
+      height: viewportSize.width,
+      left: viewportSize.width / 2,
+      top: actionRailSize + usableHeight / 2,
+    };
+  }
+
+  const usableWidth = Math.max(0, viewportSize.width - actionRailSize);
   return {
     width: viewportSize.height,
     height: usableWidth,

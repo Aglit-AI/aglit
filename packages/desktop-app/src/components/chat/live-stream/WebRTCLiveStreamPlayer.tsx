@@ -975,11 +975,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     useStableDesktopMediaSurface && renderSurfaceAspectRatio
       ? resolveStableDesktopSurfaceAspectRatio(renderSurfaceAspectRatio, effectiveRenderSurfaceSize)
       : undefined;
-  const stableDesktopSurfaceGeometry =
-    useStableDesktopMediaSurface && stableDesktopSurfaceAspectRatio && effectiveRenderSurfaceSize
-      ? resolveContainedDesktopVideoGeometry(effectiveRenderSurfaceSize, surfaceViewportSize)
-      : null;
-  const stableDesktopSurfaceContainedSize = stableDesktopSurfaceGeometry?.renderedBox ?? null;
   const isFullscreenLike = isFullscreen || isFullscreenOverride;
   useEffect(() => {
     if (!isFullscreenLike || typeof document === 'undefined') {
@@ -1013,11 +1008,26 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     streamType,
     viewportSize,
   });
+  const shouldRotateMobileFullscreenLayout =
+    mobileClient && shouldUseTinyLandscapeStreamLayout && isFullscreenLike;
   const fullscreenActionRailWidth = floatingRightContent ? (mobileClient ? 48 : 92) : 0;
   const mobileFullscreenActionRailWidth =
     'max(3rem, var(--aglit-native-safe-area-left, env(safe-area-inset-left, 0px)))';
   const fullscreenMediaViewportStyle = isFullscreenLike
-    ? usesViewportFullscreen
+    ? shouldRotateMobileFullscreenLayout
+      ? usesViewportFullscreen
+        ? {
+            height: '100dvh',
+            minHeight: '100dvh',
+            width: '100dvw',
+          }
+        : {
+            height: '100%',
+            minHeight: '100%',
+            width: '100%',
+            maxWidth: '100%',
+          }
+      : usesViewportFullscreen
       ? mobileClient && floatingRightContent
         ? {
             height: '100dvh',
@@ -1046,8 +1056,30 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           }
     : null;
   const tinyLandscapeContentGeometry = viewportSize
-    ? resolveTinyLandscapeContentGeometry(viewportSize, fullscreenActionRailWidth)
+    ? resolveTinyLandscapeContentGeometry(
+        viewportSize,
+        fullscreenActionRailWidth,
+        shouldRotateMobileFullscreenLayout ? 'horizontal' : 'vertical'
+      )
     : null;
+  // getBoundingClientRect() reports the post-transform dimensions of the interactive
+  // surface. Contain sizing happens inside its unrotated coordinate space, so using
+  // that measurement after a quarter-turn swaps the axes and shrinks the desktop.
+  const stableDesktopSurfaceViewportSize =
+    shouldUseTinyLandscapeStreamLayout && tinyLandscapeContentGeometry
+      ? {
+          width: tinyLandscapeContentGeometry.width,
+          height: tinyLandscapeContentGeometry.height,
+        }
+      : surfaceViewportSize;
+  const stableDesktopSurfaceGeometry =
+    useStableDesktopMediaSurface && stableDesktopSurfaceAspectRatio && effectiveRenderSurfaceSize
+      ? resolveContainedDesktopVideoGeometry(
+          effectiveRenderSurfaceSize,
+          stableDesktopSurfaceViewportSize
+        )
+      : null;
+  const stableDesktopSurfaceContainedSize = stableDesktopSurfaceGeometry?.renderedBox ?? null;
   const tinyLandscapeContentStyle =
     shouldUseTinyLandscapeStreamLayout && tinyLandscapeContentGeometry
       ? {
@@ -1168,8 +1200,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               <span className="text-3xl leading-none">‹</span>
             </button>
           ) : null}
-          <MobileDraggableActionRail fullscreen={isFullscreenLike}>
-            <div className="pointer-events-auto flex w-full flex-col items-center">
+          <MobileDraggableActionRail
+            fullscreen={isFullscreenLike}
+            rotated={shouldRotateMobileFullscreenLayout}
+          >
+            <div
+              className={`pointer-events-auto flex items-center ${
+                shouldRotateMobileFullscreenLayout
+                  ? 'h-full flex-row'
+                  : 'w-full flex-col'
+              }`}
+            >
               {controlsContent}
             </div>
           </MobileDraggableActionRail>

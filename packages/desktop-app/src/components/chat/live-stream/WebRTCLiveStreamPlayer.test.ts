@@ -103,6 +103,7 @@ describe('resolveTinyLandscapeContentGeometry', () => {
       top: 426,
     });
   });
+
 });
 
 describe('shouldUseEmbeddedDesktopFullscreenActivation', () => {
