@@ -33,6 +33,8 @@ const { container } = require('tsyringe');
 const { BrowserService } = require('../browser/browser-automation-service');
 const { DesktopService } = require('../desktop-automation-service');
 const { dispatchMacWebRtcInput } = require('./macos-webrtc-input-worker');
+const { resetGlobalPointerLeaseForTests } =
+  require('./remote-desktop-global-pointer-arbiter') as typeof import('./remote-desktop-global-pointer-arbiter');
 const { dispatchWebRtcInput, tryDispatchDirectDesktopWebRtcInput } =
   require('./remote-desktop-webrtc-input-dispatch') as typeof import('./remote-desktop-webrtc-input-dispatch');
 
@@ -48,6 +50,7 @@ const setProcessPlatform = (platform: NodeJS.Platform): void => {
 describe('remote-desktop-webrtc-input-dispatch', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetGlobalPointerLeaseForTests();
     setProcessPlatform(originalPlatform);
   });
 
@@ -204,6 +207,9 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       type: 'click',
       target: {
         streamType: 'desktop',
+        chatSessionId: 'session-1',
+        streamId: 'display-1',
+        webrtcSessionId: 'webrtc-click-1',
         displayId: 1,
       },
       x: 10,
@@ -283,6 +289,9 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       type: 'drag',
       target: {
         streamType: 'desktop',
+        chatSessionId: 'session-1',
+        streamId: 'display-1',
+        webrtcSessionId: 'webrtc-drag-1',
         displayId: 1,
       },
       fromX: 10,
