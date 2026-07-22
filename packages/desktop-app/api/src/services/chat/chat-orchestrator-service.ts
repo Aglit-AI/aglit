@@ -1966,10 +1966,21 @@ export const hasLiveInvocationForSession = (sessionId: string): boolean => {
  * session must still have exactly one provider owner.
  */
 export const hasProviderInvocationOwnerForSession = (sessionId: string): boolean => {
-  if (hasLiveInvocationForSession(sessionId)) return true;
+  pruneDeadActiveProviderInvocations();
+  if (
+    Array.from(activeProviderInvocations.values()).some(
+      entry =>
+        entry.sessionId === sessionId &&
+        entry.status === 'active' &&
+        entry.provider !== 'task'
+    )
+  ) {
+    return true;
+  }
   return readPersistedInvocationRecords().some(record => {
     if (
       record.sessionId !== sessionId ||
+      record.provider === 'task' ||
       (record.status && record.status !== 'active' && record.status !== 'releasing')
     ) {
       return false;

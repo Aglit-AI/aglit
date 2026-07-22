@@ -137,6 +137,19 @@ describe('provider lifecycle real-process integration', () => {
     });
     expect(fs.existsSync(path.join(tempRoot, 'storage-v2.sqlite'))).toBe(true);
 
+    const taskWrapperSessionId = `${sessionId}-task-wrapper`;
+    lifecycle.registerProviderInvocation('task-wrapper-owner', {
+      agentId: 'root-agent',
+      sessionId: taskWrapperSessionId,
+      sessionPath,
+      startTime: Date.now(),
+      lastActivity: Date.now(),
+      provider: 'task',
+      status: 'active',
+    });
+    expect(lifecycle.hasLiveInvocationForSession(taskWrapperSessionId)).toBe(true);
+    expect(lifecycle.hasProviderInvocationOwnerForSession(taskWrapperSessionId)).toBe(false);
+
     const generationA = await spawnProviderTree();
     spawnedPids.add(generationA.rootPid);
     spawnedPids.add(generationA.childPid);
