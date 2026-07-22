@@ -453,18 +453,6 @@ install_host_ios_bridge_for_guest_targets() {
     return 0
   fi
 
-  local tunneld_label="${AGLIT_HOST_IOS_TUNNELD_LABEL:-ai.aglit.ios-tunneld}"
-  local tunneld_host="${AGLIT_HOST_IOS_TUNNELD_HOST:-127.0.0.1}"
-  local tunneld_port="${AGLIT_HOST_IOS_TUNNELD_PORT:-49151}"
-  local tunneld_check="launchctl print 'system/$tunneld_label' >/dev/null 2>&1 && nc -z '$tunneld_host' '$tunneld_port' >/dev/null 2>&1"
-  if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
-    local existing_bridge_url="http://${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}:${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}"
-    if run_host_shell "curl -fsS -m 3 $(shell_quote "$existing_bridge_url/health") >/dev/null"; then
-      echo "Host iOS bridge is already healthy; preserving it during desktop runtime-only rollout."
-      return 0
-    fi
-  fi
-
   local source_dir="$ROOT_DIR/packages/desktop-app/scripts/iphone"
   local installer="$source_dir/install-host-ios-device-bridge.js"
   local bridge="$source_dir/host-ios-device-bridge.js"
@@ -473,6 +461,29 @@ install_host_ios_bridge_for_guest_targets() {
   if [[ ! -f "$installer" || ! -f "$bridge" || ! -f "$watchdog" || ! -f "$reliability" ]]; then
     echo "Host iOS bridge source files are missing under $source_dir" >&2
     exit 1
+  fi
+  local bridge_runtime_fingerprint
+  bridge_runtime_fingerprint="$(cat "$bridge" "$watchdog" "$reliability" | shasum -a 256 | awk '{print $1}')"
+  local installed_bridge_dir='${HOME}/Library/Application Support/Aglit AI/host-ios-bridge'
+  local installed_bridge_fingerprint_check
+  installed_bridge_fingerprint_check="test -f \"$installed_bridge_dir/host-ios-device-bridge.js\" && test -f \"$installed_bridge_dir/host-ios-device-watchdog.js\" && test -f \"$installed_bridge_dir/iphone-bridge-reliability.js\" && test \"\$(cat \"$installed_bridge_dir/host-ios-device-bridge.js\" \"$installed_bridge_dir/host-ios-device-watchdog.js\" \"$installed_bridge_dir/iphone-bridge-reliability.js\" | shasum -a 256 | awk '{print \$1}')\" = '$bridge_runtime_fingerprint'"
+
+  local tunneld_label="${AGLIT_HOST_IOS_TUNNELD_LABEL:-ai.aglit.ios-tunneld}"
+  local tunneld_host="${AGLIT_HOST_IOS_TUNNELD_HOST:-127.0.0.1}"
+  local tunneld_port="${AGLIT_HOST_IOS_TUNNELD_PORT:-49151}"
+  # The bridge only requires a reachable tunneld endpoint. Developers may already run
+  # tunneld outside the canonical LaunchDaemon (for example from pymobiledevice3), and
+  # requiring the exact launchd label turns an otherwise healthy physical-device setup
+  # into a sudo-gated failure for unrelated desktop runtime-only rollouts.
+  local tunneld_check="nc -z '$tunneld_host' '$tunneld_port' >/dev/null 2>&1"
+  if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
+    local existing_bridge_url="http://${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}:${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}"
+    if run_host_shell "curl -fsS -m 3 $(shell_quote "$existing_bridge_url/health") >/dev/null" && \
+      run_host_shell "$installed_bridge_fingerprint_check"; then
+      echo "Host iOS bridge is healthy and matches source fingerprint $bridge_runtime_fingerprint; preserving it during desktop runtime-only rollout."
+      return 0
+    fi
+    echo "Host iOS bridge is missing, unhealthy, or stale; refreshing it during desktop runtime-only rollout."
   fi
 
   echo "Installing host iOS bridge for $GUEST_IOS_DEVICE_TARGET_COUNT managed guest target(s) with physical iOS devices..."

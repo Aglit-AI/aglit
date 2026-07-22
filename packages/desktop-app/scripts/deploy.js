@@ -5,7 +5,7 @@
  * Builds installers and creates draft GitHub releases
  */
 
-const { execSync, spawn, spawnSync } = require('child_process');
+const { execFileSync, execSync, spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const https = require('https');
 const asar = require('@electron/asar');
@@ -2521,22 +2521,23 @@ function hasTrackedWorkingTreeChanges() {
   }
 }
 
-function getTrackedWorkingTreeChanges() {
+function getTrackedWorkingTreeChanges({ repoRoot = REPO_ROOT } = {}) {
   try {
-    const status = execSync('git status --porcelain', {
-      cwd: REPO_ROOT,
+    const trackedChanges = execSync(
+      'git diff --name-only --diff-filter=ACDMRTUXB HEAD',
+      {
+        cwd: repoRoot,
+        encoding: 'utf8',
+      }
+    );
+    const untrackedChanges = execSync('git ls-files --others --exclude-standard', {
+      cwd: repoRoot,
       encoding: 'utf8',
     });
-    if (!status.trim()) {
-      return [];
-    }
-    return status
-      .split('\n')
+    return [...new Set(`${trackedChanges}\n${untrackedChanges}`.split('\n'))]
       .map(line => line.trim())
       .filter(Boolean)
-      .filter(line => !line.startsWith('??'))
-      .map(line => line.replace(/^[A-Z? ]{1,2}\s+/, '').trim())
-      .filter(Boolean);
+      .sort();
   } catch {
     return null;
   }
@@ -4969,22 +4970,49 @@ function resolveManagedFastBuildOutputMarkers({ changedFiles, skipInterfaceSync 
   return markers;
 }
 
-function computeManagedFastBuildSignature({ changedFiles, skipInterfaceSync }) {
+function computeManagedFastBuildSignature({
+  changedFiles,
+  skipInterfaceSync,
+  repoRoot = REPO_ROOT,
+}) {
   if (!Array.isArray(changedFiles)) {
     return null;
   }
   const hash = crypto.createHash('sha256');
-  hash.update('managed-fast-build-v3\0');
+  hash.update('managed-fast-build-v4\0');
   hash.update(`skipInterfaceSync=${skipInterfaceSync ? '1' : '0'}\0`);
   try {
     const pathspecs = MANAGED_FAST_PATH_ALLOWED_PREFIXES.map(prefix =>
       prefix.endsWith('.') ? `${prefix}*` : prefix
     );
-    const trackedRuntimeTree = execSync(
-      `git ls-tree -r HEAD -- ${pathspecs.map(pathspec => quote(pathspec)).join(' ')}`,
-      { cwd: REPO_ROOT, encoding: 'utf8' }
-    );
-    hash.update(trackedRuntimeTree);
+    const eligibleFiles = execFileSync(
+      'git',
+      ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...pathspecs],
+      { cwd: repoRoot, maxBuffer: 64 * 1024 * 1024 }
+    )
+      .toString('utf8')
+      .split('\0')
+      .map(filePath => filePath.trim())
+      .filter(Boolean)
+      .filter(isManagedFastRelevantFile)
+      .sort();
+
+    for (const filePath of [...new Set(eligibleFiles)]) {
+      const absolutePath = path.join(repoRoot, filePath);
+      hash.update(`path=${filePath}\0`);
+      if (!fs.existsSync(absolutePath)) {
+        hash.update('deleted\0');
+        continue;
+      }
+      const stat = fs.lstatSync(absolutePath);
+      hash.update(`mode=${stat.mode}\0`);
+      if (stat.isSymbolicLink()) {
+        hash.update(`symlink=${fs.readlinkSync(absolutePath)}\0`);
+      } else if (stat.isFile()) {
+        hash.update(fs.readFileSync(absolutePath));
+        hash.update('\0');
+      }
+    }
   } catch {
     return null;
   }
@@ -9392,4 +9420,6 @@ module.exports = {
   uploadR2AssetObject,
   uploadR2Object,
   uploadR2ObjectAsync,
+  getTrackedWorkingTreeChanges,
+  computeManagedFastBuildSignature,
 };

@@ -69,7 +69,7 @@ test('managed fast deploys use low priority without enabling the SIGSTOP guard b
   );
   assert.match(
     deployScript,
-    /AGLIT_DEPLOY_NODE_OLD_SPACE_MB\s*=\s*\n\s*process\.env\.AGLIT_DEPLOY_NODE_OLD_SPACE_MB \|\| '2048'/
+    /AGLIT_DEPLOY_NODE_OLD_SPACE_MB\s*=\s*(?:\n\s*)?process\.env\.AGLIT_DEPLOY_NODE_OLD_SPACE_MB \|\| '2048'/
   );
   assert.match(deployScript, /return `taskpolicy -b sh -c/);
   assert.doesNotMatch(deployScript, /taskpolicy -b nice -n 10 sh -c/);
@@ -441,10 +441,26 @@ test('runtime-only rollout skips recursive cache pruning on its critical path', 
   }
 });
 
-test('runtime-only desktop rollout preserves an already healthy host iOS bridge', () => {
+test('runtime-only desktop rollout preserves only a healthy source-matching host iOS bridge', () => {
   assert.match(
     macDeployScript,
-    /if \[\[ "\$DELTA_UNPACKED_RUNTIME_ONLY" == "1" \]\]; then[\s\S]*existing_bridge_url[\s\S]*preserving it during desktop runtime-only rollout/
+    /bridge_runtime_fingerprint="\$\(cat "\$bridge" "\$watchdog" "\$reliability" \| shasum -a 256/
+  );
+  assert.match(
+    macDeployScript,
+    /if \[\[ "\$DELTA_UNPACKED_RUNTIME_ONLY" == "1" \]\]; then[\s\S]*existing_bridge_url[\s\S]*installed_bridge_fingerprint_check[\s\S]*matches source fingerprint[\s\S]*preserving it during desktop runtime-only rollout/
+  );
+  assert.match(
+    macDeployScript,
+    /Host iOS bridge is missing, unhealthy, or stale; refreshing it during desktop runtime-only rollout/
+  );
+  assert.match(
+    macDeployScript,
+    /local tunneld_check="nc -z '\$tunneld_host' '\$tunneld_port' >\/dev\/null 2>&1"/
+  );
+  assert.doesNotMatch(
+    macDeployScript,
+    /local tunneld_check="launchctl print 'system\/\$tunneld_label'/
   );
 });
 
@@ -454,7 +470,10 @@ test('runtime-only rollout can recover a loaded but unhealthy canonical supervis
   );
   assert.equal(preflights?.length, 2);
   for (const preflight of preflights) {
-    assert.match(preflight, /delta_unpacked_runtime_only and launch_agent\.returncode == 0/);
+    assert.match(
+      preflight,
+      /launch_agent\.returncode == 0 and \(delta_unpacked_runtime_only or not sign_staged_app\)/
+    );
     assert.match(preflight, /return False/);
   }
   const recoveries = macDeployScript.match(
@@ -609,6 +628,25 @@ test('managed build identity fingerprints the complete packaged API and Electron
   assert.match(buildInfoScript, /entry\.isDirectory\(\)/);
   assert.match(buildInfoScript, /const runtimeFiles = collectRuntimeBuildFiles\(\)/);
   assert.doesNotMatch(buildInfoScript, /const trackedRuntimeFiles = \[/);
+});
+
+test('managed fast-build reuse fingerprints dirty and untracked working-tree inputs', () => {
+  assert.match(
+    deployScript,
+    /git diff --name-only --diff-filter=ACDMRTUXB HEAD/
+  );
+  assert.match(deployScript, /git ls-files --others --exclude-standard/);
+  assert.match(deployScript, /managed-fast-build-v4/);
+  assert.match(
+    deployScript,
+    /\['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', \.\.\.pathspecs\]/
+  );
+  assert.match(deployScript, /hash\.update\(fs\.readFileSync\(absolutePath\)\)/);
+  assert.match(deployScript, /hash\.update\('deleted\\0'\)/);
+  assert.doesNotMatch(
+    deployScript,
+    /git ls-tree -r HEAD -- .*MANAGED_FAST_PATH_ALLOWED_PREFIXES/
+  );
 });
 
 test('replacement supervisor restores the publisher from the active immutable generation', () => {

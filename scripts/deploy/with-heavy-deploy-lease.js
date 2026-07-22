@@ -9,7 +9,9 @@ const path = require('path');
 const argv = process.argv.slice(2);
 const separator = argv.indexOf('--');
 if (separator < 0 || separator === argv.length - 1) {
-  console.error('Usage: with-heavy-deploy-lease.js [--label name] [--wait-ms ms] -- command [args]');
+  console.error(
+    'Usage: with-heavy-deploy-lease.js [--label name] [--wait-ms ms] -- command [args]'
+  );
   process.exit(2);
 }
 
@@ -33,6 +35,8 @@ const ownerPath = path.join(leaseDir, 'owner.json');
 let ownsLease = false;
 let child;
 let heartbeat;
+let releaseMonitor;
+let releaseSignalPath;
 
 function processExists(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -62,9 +66,13 @@ function release() {
   if (!ownsLease) return;
   ownsLease = false;
   clearInterval(heartbeat);
+  clearInterval(releaseMonitor);
   const owner = readOwner();
   if (!owner || owner.pid === process.pid) {
     fs.rmSync(leaseDir, { recursive: true, force: true });
+  }
+  if (releaseSignalPath) {
+    fs.rmSync(releaseSignalPath, { force: true });
   }
   console.log(`[HeavyDeployLease] Released ${label}.`);
 }
@@ -75,7 +83,9 @@ function removeStaleLease() {
   const heartbeatAt = Date.parse(owner.heartbeatAt || owner.startedAt || '');
   const expired = !Number.isFinite(heartbeatAt) || Date.now() - heartbeatAt > staleMs;
   if (!processExists(Number(owner.pid)) || expired) {
-    console.warn(`[HeavyDeployLease] Removing stale ${owner.label || 'unknown'} lease (pid=${owner.pid}).`);
+    console.warn(
+      `[HeavyDeployLease] Removing stale ${owner.label || 'unknown'} lease (pid=${owner.pid}).`
+    );
     fs.rmSync(leaseDir, { recursive: true, force: true });
   }
 }
@@ -101,8 +111,20 @@ async function acquire() {
     try {
       fs.mkdirSync(leaseDir);
       const now = new Date().toISOString();
-      writeOwner({ pid: process.pid, label, hostname: os.hostname(), cwd: process.cwd(), startedAt: now, heartbeatAt: now });
+      writeOwner({
+        pid: process.pid,
+        label,
+        hostname: os.hostname(),
+        cwd: process.cwd(),
+        startedAt: now,
+        heartbeatAt: now,
+      });
       ownsLease = true;
+      releaseSignalPath = path.join(
+        path.dirname(leaseDir),
+        `heavy-deploy-release-${process.pid}.signal`
+      );
+      fs.rmSync(releaseSignalPath, { force: true });
       heartbeat = setInterval(() => {
         const owner = readOwner();
         if (ownsLease && owner?.pid === process.pid) {
@@ -110,6 +132,16 @@ async function acquire() {
         }
       }, heartbeatMs);
       heartbeat.unref?.();
+      releaseMonitor = setInterval(
+        () => {
+          if (ownsLease && releaseSignalPath && fs.existsSync(releaseSignalPath)) {
+            console.log(`[HeavyDeployLease] ${label} requested release after local heavy work.`);
+            release();
+          }
+        },
+        Math.min(500, pollMs)
+      );
+      releaseMonitor.unref?.();
       console.log(`[HeavyDeployLease] Acquired ${label}: ${leaseDir}`);
       return;
     } catch (error) {
@@ -117,7 +149,9 @@ async function acquire() {
       removeStaleLease();
       if (!fs.existsSync(leaseDir)) continue;
       const owner = readOwner();
-      const summary = owner ? `${owner.label || 'unknown'} pid=${owner.pid || 'unknown'}` : 'initializing deploy';
+      const summary = owner
+        ? `${owner.label || 'unknown'} pid=${owner.pid || 'unknown'}`
+        : 'initializing deploy';
       if (summary !== reportedOwner) {
         console.log(`[HeavyDeployLease] ${label} queued behind ${summary}.`);
         reportedOwner = summary;
@@ -130,7 +164,13 @@ async function acquire() {
 
 function terminate(signal) {
   if (child?.pid) {
-    try { process.kill(-child.pid, signal); } catch { try { child.kill(signal); } catch {} }
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      try {
+        child.kill(signal);
+      } catch {}
+    }
   }
   release();
   process.exit(signal === 'SIGINT' ? 130 : 143);
@@ -148,9 +188,13 @@ async function main() {
       ...process.env,
       AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID:
         process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID || String(process.pid),
+      ...(ownsLease && releaseSignalPath
+        ? { AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH: releaseSignalPath }
+        : {}),
     },
     stdio: 'inherit',
-    detached: process.platform !== 'win32', shell: process.platform === 'win32',
+    detached: process.platform !== 'win32',
+    shell: process.platform === 'win32',
   });
   child.once('error', error => {
     console.error(`[HeavyDeployLease] Failed to start ${label}: ${error.message}`);
