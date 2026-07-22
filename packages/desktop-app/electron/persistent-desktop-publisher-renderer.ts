@@ -267,25 +267,46 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
         disconnectDiagnostic: diagnostic,
       });
     },
+    onPublished: source => {
+      // connectInternal() also runs after an ICE/peer failure. The original
+      // bootstrap result is therefore not a durable publisher identity: every
+      // successful republish must replace the session advertised to the
+      // supervisor and viewer-source discovery.
+      const currentRequest = active ?? request;
+      startHeartbeat(currentRequest, source.publisherSessionId);
+      window.persistentDesktopPublisher.reportStatus({
+        state: 'ready',
+        publisherSessionId: source.publisherSessionId,
+        sessionId: currentRequest.sessionId,
+      });
+      logPublisherEvent('publisher-ready', {
+        ...publisherScopeDetails(currentRequest),
+        publisherSessionId: source.publisherSessionId,
+        sessionId: currentRequest.sessionId,
+      });
+    },
     onStateChange: state => {
       logPublisherEvent('publisher-state', { ...publisherScopeDetails(request), state });
+      if (state === 'connected') {
+        // onPublished is the stronger readiness boundary and runs before the
+        // connected notification. Do not downgrade the newly published session.
+        return;
+      }
+      if (state === 'reconnecting') {
+        stopHeartbeat('publisher-reconnecting');
+      }
       window.persistentDesktopPublisher.reportStatus({
         state: state === 'reconnecting' ? 'reconnecting' : 'publishing',
         sessionId: request.sessionId,
       });
     },
   });
-  window.persistentDesktopPublisher.reportStatus({
-    state: 'ready',
-    publisherSessionId: ready.publisherSessionId,
-    sessionId: request.sessionId,
-  });
-  startHeartbeat(request, ready.publisherSessionId);
-  logPublisherEvent('publisher-ready', {
-    ...publisherScopeDetails(request),
-    publisherSessionId: ready.publisherSessionId,
-    sessionId: request.sessionId,
-  });
+  // onPublished owns the ready transition for both initial publication and all
+  // later reconnects. Keep the bootstrap result referenced so a malformed
+  // implementation cannot silently complete without a publisher identity.
+  if (!ready.publisherSessionId || publisherSessionId !== ready.publisherSessionId) {
+    throw new Error('Persistent publisher bootstrap completed without publishing its session');
+  }
   void pollOrchestration();
 };
 

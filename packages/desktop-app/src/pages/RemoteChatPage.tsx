@@ -83,6 +83,10 @@ import { useSessionConversationStore } from '../stores/sessionConversationStore'
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
+import {
+  conflictsWithConcreteRemoteChatSession,
+  resolveRemoteChatSessionId,
+} from '../utils/remoteChatRouteSession';
 import { getRemoteNewChatLaunchRetryDelay } from '../utils/remoteNewChatLaunchRetry';
 import {
   notifyRemoteChatSessionChanged,
@@ -1309,16 +1313,13 @@ export function RemoteChatPage({
   const initialRouteSessionId = (() => {
     const storeSessionId =
       typeof remoteRouteSessionId === 'string' ? remoteRouteSessionId.trim() : '';
-    if (storeSessionId) {
-      return storeSessionId;
-    }
     if (typeof window === 'undefined') {
-      return null;
+      return storeSessionId || null;
     }
-    const route = matchRemoteRoute(window.location.pathname);
-    return route.page === 'chat' && typeof route.sessionId === 'string' && route.sessionId.trim()
-      ? route.sessionId.trim()
-      : null;
+    return resolveRemoteChatSessionId({
+      pathname: window.location.pathname,
+      storedSessionId: storeSessionId,
+    });
   })();
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(initialRouteSessionId);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
@@ -1338,7 +1339,10 @@ export function RemoteChatPage({
   const missingDeviceVerificationRecoveryRef = useRef(false);
   const auditRefreshTriggeredRef = useRef(false);
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
-    () => readEmbeddedInitialSessionSnapshot()
+    () => {
+      const snapshot = readEmbeddedInitialSessionSnapshot();
+      return initialRouteSessionId && snapshot?.id !== initialRouteSessionId ? null : snapshot;
+    }
   );
   const [isInitialSessionSnapshotLoading, setIsInitialSessionSnapshotLoading] = useState(false);
   const [isInitialSessionSnapshotReady, setIsInitialSessionSnapshotReady] = useState(true);
@@ -2354,7 +2358,11 @@ export function RemoteChatPage({
     const normalizedSessionParam =
       sessionParam && sessionParam.trim().length > 0
         ? sessionParam.trim()
-        : routeSessionId || pathParams.sessionId;
+        : resolveRemoteChatSessionId({
+            pathname: window.location.pathname,
+            storedSessionId: routeSessionId,
+            querySessionId: pathParams.sessionId,
+          });
     if (normalizedSessionParam) {
       explicitSessionIdsRef.current.add(normalizedSessionParam);
     }
@@ -4396,6 +4404,18 @@ export function RemoteChatPage({
         }
 
         notifyRemoteChatSessionChanged(null, agent?.id || agentId || null);
+        return;
+      }
+
+      if (
+        typeof window !== 'undefined' &&
+        conflictsWithConcreteRemoteChatSession(window.location.pathname, trimmed)
+      ) {
+        console.log('[RemoteChatPage] Ignoring stale session update that conflicts with route', {
+          pathname: window.location.pathname,
+          nextSessionId: trimmed,
+          currentSessionId: sessionIdParamRef.current,
+        });
         return;
       }
 

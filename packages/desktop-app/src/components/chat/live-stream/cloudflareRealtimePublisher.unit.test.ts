@@ -129,4 +129,61 @@ describe('CloudflareRealtimePublisher', () => {
       })
     );
   });
+
+  it('reports the replacement publisher session after reconnecting', async () => {
+    const published: string[] = [];
+    const offer = { type: 'offer' as const, sdp: 'offer-sdp' };
+    const answer = { type: 'answer' as const, sdp: 'answer-sdp' };
+    const makePeer = () => ({
+      iceGatheringState: 'complete',
+      connectionState: 'new',
+      localDescription: offer,
+      addEventListener: jest.fn(),
+      addTransceiver: jest.fn(() => ({ mid: '0' })),
+      createOffer: jest.fn(async () => offer),
+      createAnswer: jest.fn(async () => answer),
+      setLocalDescription: jest.fn(async () => undefined),
+      setRemoteDescription: jest.fn(async () => undefined),
+      createDataChannel: jest.fn(() => ({
+        addEventListener: jest.fn(),
+        close: jest.fn(),
+      })),
+      close: jest.fn(),
+      getSenders: jest.fn(() => []),
+    });
+    const api = {
+      createSession: jest
+        .fn()
+        .mockResolvedValueOnce({ sessionId: 'publisher-session-1' })
+        .mockResolvedValueOnce({ sessionId: 'publisher-control-session' })
+        .mockResolvedValueOnce({ sessionId: 'publisher-session-2' }),
+      closeSession: jest.fn(async () => undefined),
+      addTracks: jest.fn(async () => ({ sessionDescription: answer, tracks: [] })),
+      establishDataChannelTransport: jest.fn(async () => ({
+        requiresImmediateRenegotiation: true,
+        sessionDescription: offer,
+      })),
+      addDataChannels: jest.fn(async () => ({ dataChannels: [] })),
+      renegotiate: jest.fn(async () => undefined),
+    };
+    const publisher = new CloudflareRealtimePublisher({
+      api: api as any,
+      correlationId: 'publisher:device-1:display-1',
+      createPeer: jest.fn(() => makePeer() as any),
+      onInput: async () => undefined,
+      onPublished: source => published.push(source.publisherSessionId),
+    });
+    const videoTrack = { kind: 'video' };
+    const mediaStream = {
+      getVideoTracks: () => [videoTrack],
+      getTracks: () => [videoTrack],
+    } as any;
+
+    await publisher.connect(mediaStream);
+    await Promise.resolve();
+    await (publisher as any).connectInternal(true);
+
+    expect(published).toEqual(['publisher-session-1', 'publisher-session-2']);
+    expect(api.closeSession).toHaveBeenCalledWith('publisher-session-1');
+  });
 });

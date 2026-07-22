@@ -150,10 +150,11 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
       this.booted = true;
       if (this.desired) this.window.webContents.send(channels.orchestrate, this.desired);
     }
-    // A connected peer is not yet a usable publisher. Only the final bootstrap
-    // status carries the Cloudflare publisher session whose local video track
-    // has been added and persisted for viewer discovery.
-    if (isPersistentDesktopPublisherReadyStatus(status)) this.published = true;
+    // Readiness is leased by the currently published Cloudflare session. A peer
+    // reconnect invalidates the previous session immediately; retaining `true`
+    // here made the supervisor reuse a session which Cloudflare had already
+    // removed from viewer discovery.
+    this.published = isPersistentDesktopPublisherReadyStatus(status);
     if (status.state === 'failed') {
       const error = new Error(status.message || 'Persistent publisher failed');
       for (const waiter of this.waiters) waiter.reject(error);

@@ -6,6 +6,7 @@ import {
 describe('persistent desktop publisher process readiness', () => {
   it('does not treat an intermediate connected/ready state without a publisher session as published', () => {
     expect(isPersistentDesktopPublisherReadyStatus({ state: 'publishing' })).toBe(false);
+    expect(isPersistentDesktopPublisherReadyStatus({ state: 'reconnecting' })).toBe(false);
     expect(isPersistentDesktopPublisherReadyStatus({ state: 'ready' })).toBe(false);
     expect(
       isPersistentDesktopPublisherReadyStatus({ state: 'ready', publisherSessionId: '   ' })
