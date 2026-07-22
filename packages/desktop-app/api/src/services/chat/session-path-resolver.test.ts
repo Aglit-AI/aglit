@@ -64,4 +64,33 @@ describe('session-path-resolver', () => {
     expect(resolveSessionPath(storageManager, { sessionId })).toBe(legacySessionPath);
     expect(readSessionAgentIdFromPath(legacySessionPath)).toBe('aglit-agle-agent');
   });
+
+  it('uses the owning agent path when both agent-scoped and global trees exist', () => {
+    const storageManager = createStorageManager();
+    const sessionId = 'split-session';
+    const agentSessionPath = path.join(tmpRoot, 'agents', 'agent-one', 'sessions', sessionId);
+    const globalSessionPath = path.join(tmpRoot, 'sessions', sessionId);
+    fs.mkdirSync(agentSessionPath, { recursive: true });
+    fs.mkdirSync(globalSessionPath, { recursive: true });
+
+    expect(resolveSessionPath(storageManager, { agentId: 'agent-one', sessionId })).toBe(
+      agentSessionPath
+    );
+    expect(resolveSessionPath(storageManager, { sessionId })).toBe(globalSessionPath);
+  });
+
+  it('creates a new owned session directly without scanning unrelated agents', () => {
+    const storageManager = createStorageManager();
+    const sessionId = 'new-owned-session';
+    fs.mkdirSync(path.join(tmpRoot, 'agents', 'unrelated', 'sessions'), { recursive: true });
+
+    const resolved = resolveSessionPath(storageManager, {
+      agentId: 'agent-one',
+      sessionId,
+      ensureDirectory: true,
+    });
+
+    expect(resolved).toBe(path.join(tmpRoot, 'agents', 'agent-one', 'sessions', sessionId));
+    expect(fs.statSync(resolved).isDirectory()).toBe(true);
+  });
 });

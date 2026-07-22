@@ -2,7 +2,7 @@ import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
 import * as fs from 'fs';
 import * as path from 'path';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { getAgentSessionPath, resolveSessionPath } from '../chat/session-path-resolver';
 
 export interface SessionInitializationOptions {
   agentId: string;
@@ -21,8 +21,12 @@ export class SessionManager {
   /**
    * Get the full session path for a given agent and session ID
    */
-  getSessionPath(_agentId: string, sessionId: string): string {
-    return resolveSessionPath(this.storageManager, { sessionId, ensureDirectory: true });
+  getSessionPath(agentId: string, sessionId: string): string {
+    return resolveSessionPath(this.storageManager, {
+      agentId,
+      sessionId,
+      ensureDirectory: true,
+    });
   }
 
   /**
@@ -32,8 +36,12 @@ export class SessionManager {
   async initializeSession(options: SessionInitializationOptions): Promise<string> {
     const { agentId, sessionId, agentName, agentDescription, tools } = options;
 
-    // Get session path
-    const sessionPath = this.getSessionPath(agentId, sessionId);
+    // New sessions always use canonical storage. Do not scan every legacy agent directory for an
+    // identifier that the caller has just generated; that turns session creation into unbounded
+    // filesystem discovery as the device accumulates agents and old sessions.
+    const sessionPath = getAgentSessionPath(this.storageManager, agentId, sessionId, {
+      ensureParent: true,
+    });
 
     console.log(`📁 [SessionManager] Initializing session at: ${sessionPath}`);
 

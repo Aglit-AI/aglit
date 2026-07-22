@@ -37,6 +37,14 @@ export const getCanonicalSessionPath = (
   options?: { ensureDirectory?: boolean; ensureParent?: boolean }
 ): string => storageManager.getFullFilePath(['sessions', sessionId], options);
 
+export const getAgentSessionPath = (
+  storageManager: FileStorageManager,
+  agentId: string,
+  sessionId: string,
+  options?: { ensureDirectory?: boolean; ensureParent?: boolean }
+): string =>
+  storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], options);
+
 export const readSessionAgentIdFromPath = (sessionPath: string): string | null => {
   const config = readJsonObject(path.join(sessionPath, 'session-config.json'));
   const agentId = config && typeof config.agentId === 'string' ? config.agentId.trim() : '';
@@ -56,11 +64,16 @@ export const readSessionAgentIdFromPath = (sessionPath: string): string | null =
 
 export const resolveSessionPath = (
   storageManager: FileStorageManager,
-  params: { sessionId: string; ensureDirectory?: boolean }
+  params: { sessionId: string; agentId?: string; ensureDirectory?: boolean }
 ): string => {
-  const canonicalPath = getCanonicalSessionPath(storageManager, params.sessionId, {
-    ensureParent: params.ensureDirectory,
-  });
+  const normalizedAgentId = params.agentId?.trim();
+  const canonicalPath = normalizedAgentId
+    ? getAgentSessionPath(storageManager, normalizedAgentId, params.sessionId, {
+        ensureParent: params.ensureDirectory,
+      })
+    : getCanonicalSessionPath(storageManager, params.sessionId, {
+        ensureParent: params.ensureDirectory,
+      });
   if (fs.existsSync(canonicalPath)) {
     rememberSessionPath(params.sessionId, {
       path: canonicalPath,
@@ -70,21 +83,45 @@ export const resolveSessionPath = (
     return canonicalPath;
   }
 
+  // Global session storage predates agent-scoped storage. When the owning agent is known, prefer
+  // its direct path and use the global location only as a compatibility fallback. This keeps the
+  // provider, MCP sidecar, tools, todos, and timeline on one tree instead of creating two live
+  // histories for the same session ID.
+  const legacyGlobalPath = getCanonicalSessionPath(storageManager, params.sessionId, {
+    ensureParent: params.ensureDirectory,
+  });
+  if (normalizedAgentId && fs.existsSync(legacyGlobalPath)) {
+    rememberSessionPath(params.sessionId, {
+      path: legacyGlobalPath,
+      found: true,
+      expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+    });
+    return legacyGlobalPath;
+  }
+
   const cached = sessionPathCache.get(params.sessionId);
   if (cached && cached.expiresAt > Date.now()) {
     if (!cached.found || fs.existsSync(cached.path)) {
       if (params.ensureDirectory && !cached.found) {
-        fs.mkdirSync(canonicalPath, { recursive: true });
-        rememberSessionPath(params.sessionId, {
-          path: canonicalPath,
-          found: true,
-          expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
-        });
-        return canonicalPath;
+        if (!normalizedAgentId) {
+          fs.mkdirSync(canonicalPath, { recursive: true });
+          rememberSessionPath(params.sessionId, {
+            path: canonicalPath,
+            found: true,
+            expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+          });
+          return canonicalPath;
+        }
+        // An earlier ownership-agnostic miss must not create or return global storage once the
+        // caller supplies the owning agent. Continue to the direct agent path below.
+        sessionPathCache.delete(params.sessionId);
+      } else {
+        return cached.path;
       }
-      return cached.path;
     }
-    sessionPathCache.delete(params.sessionId);
+    if (sessionPathCache.get(params.sessionId) === cached) {
+      sessionPathCache.delete(params.sessionId);
+    }
   }
 
   try {
@@ -94,12 +131,11 @@ export const resolveSessionPath = (
       if (!agentEntry.isDirectory() || agentEntry.name.startsWith('.')) {
         continue;
       }
-      const legacyPath = storageManager.getFullFilePath([
-        'agents',
+      const legacyPath = getAgentSessionPath(
+        storageManager,
         agentEntry.name,
-        'sessions',
-        params.sessionId,
-      ]);
+        params.sessionId
+      );
       if (fs.existsSync(legacyPath)) {
         rememberSessionPath(params.sessionId, {
           path: legacyPath,
