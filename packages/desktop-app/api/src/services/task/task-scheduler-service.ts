@@ -2504,9 +2504,9 @@ export class TaskSchedulerService {
   private hasUnresolvedTodosForSession(sessionId: string): boolean {
     for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(path.join(sessionPath, 'todo-list.json'), 'utf8')) as
-          | { items?: unknown; todos?: unknown }
-          | unknown[];
+        const parsed = JSON.parse(
+          fs.readFileSync(path.join(sessionPath, 'todo-list.json'), 'utf8')
+        ) as { items?: unknown; todos?: unknown } | unknown[];
         const items = Array.isArray(parsed)
           ? parsed
           : Array.isArray(parsed.items)
@@ -2533,14 +2533,11 @@ export class TaskSchedulerService {
     return false;
   }
 
-  private async reclaimCapacityForP0(task: Task): Promise<
-    | {
-        taskId: string;
-        sessionId: string;
-        priority: 'p1' | 'p2';
-      }
-    | null
-  > {
+  private async reclaimCapacityForP0(task: Task): Promise<{
+    taskId: string;
+    sessionId: string;
+    priority: 'p1' | 'p2';
+  } | null> {
     if (getTaskPriority(task) !== 'p0') {
       return null;
     }
@@ -4988,9 +4985,14 @@ export class TaskSchedulerService {
     // its last todo while it is still composing the terminal response. Marking the task complete
     // at that instant leaves visible background execution attached to a completed task and keeps
     // its retired runtime generation alive without an auditable task owner.
+    const recentProviderSessionActivityMs = this.getRecentTaskRunSessionActivityMs(provisionalRun);
+    const providerSessionRecentlyActive =
+      recentProviderSessionActivityMs > 0 &&
+      finishedAt.getTime() - recentProviderSessionActivityMs <
+        DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS;
     const providerStillActive =
       (runStatus === 'failed' || (runStatus === 'succeeded' && isChatSendMessageTask)) &&
-      this.isTaskRunProviderActive(provisionalRun);
+      (this.isTaskRunProviderActive(provisionalRun) || providerSessionRecentlyActive);
 
     // Runtime task overrides may ask p1_chat to await the final assistant response even when the
     // stored task sequence omits await_final_message and therefore looks asynchronous. Canonical
@@ -5045,7 +5047,7 @@ export class TaskSchedulerService {
           actionSnapshot,
           logs: workflowContext.logs,
         });
-        await this.taskService.updateTask(task.id, { nextRunAt: null });
+        await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
       } catch (error) {
         console.error('❌ [TaskScheduler] Failed to preserve active task run:', error);
       }
@@ -5390,7 +5392,10 @@ export class TaskSchedulerService {
         typeof toolArgs.await_response === 'boolean' ||
         typeof toolArgs.awaitResponse === 'boolean';
       if (!hasExplicitCompletionMode) {
-        toolArgs.completion_mode = 'finalized';
+        // Task providers own their lifecycle independently of the scheduler generation. Launch
+        // the durable session and let task reconciliation observe its terminal handoff instead of
+        // holding this workflow open on an observation timeout.
+        toolArgs.completion_mode = 'queued';
       }
       if (taskExecution.autoApproveTools) {
         toolArgs.enable_agent_mode = true;
