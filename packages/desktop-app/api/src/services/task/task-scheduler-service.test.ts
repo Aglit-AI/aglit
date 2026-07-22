@@ -4535,6 +4535,81 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt: null });
   });
 
+  it('finalizes an async-looking chat task when runtime execution returns a canonical final message', async () => {
+    const service = createService();
+    const now = new Date();
+    const task = {
+      id: 'task-runtime-awaited-chat',
+      name: 'Runtime awaited chat task',
+      nextRunAt: now.toISOString(),
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-runtime-awaited-chat',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Finish this task.',
+              create_session_id: '{{workflow.runId}}',
+            },
+          },
+        },
+      },
+    } as any;
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-runtime-awaited-chat',
+      sessionId: 'run-runtime-awaited-chat',
+      triggeredAt: now.toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    (service as any).executeNode = jest.fn(async () => {
+      context.nodes['node-runtime-awaited-chat'] = {
+        id: 'node-runtime-awaited-chat',
+        type: 'call-tool',
+        status: 'succeeded',
+        result: {
+          isError: false,
+          _meta: {
+            sessionId: 'run-runtime-awaited-chat',
+            agentId: 'aglit-agle-agent',
+            finalMessage: 'Finished.',
+            finalMessageSource: 'respond_to_user',
+            awaitFinalMessage: true,
+            awaitFinalMessageTimedOut: false,
+          },
+        },
+      };
+      return { status: 'succeeded' };
+    });
+
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+
+    await (service as any).executeTask(task, context, now, { triggerSource: 'manual' });
+
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        id: context.runId,
+        status: 'succeeded',
+        summary: `Task "${task.name}" received a final assistant response.`,
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'completed',
+    });
+  });
+
   it('fails email-triggered chat sends when no final email response was delivered', async () => {
     const service = createService();
     service.emailRelayService.parseInboundMessage.mockReturnValue({
@@ -6343,5 +6418,66 @@ describe('TaskSchedulerService chat task session routing', () => {
       new Date()
     );
     expect(terminateSpy).toHaveBeenCalledWith(task, { markSessionCancelled: false });
+  });
+
+  it('reconciles a timed-out chat node when its live provider later hands off canonically', async () => {
+    const service = createService();
+    const task = { id: 'task-late-handoff', name: 'Late handoff task' } as any;
+    const run = {
+      id: 'run-late-handoff',
+      taskId: task.id,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+      actionSnapshot: {
+        workflowContext: {
+          nodes: {
+            chat: {
+              id: 'chat',
+              status: 'failed',
+              metadata: { chatAwaitFinalMessageTimedOut: true },
+              result: {
+                isError: true,
+                _meta: { awaitFinalMessageTimedOut: true },
+              },
+            },
+          },
+        },
+      },
+    } as any;
+    jest.spyOn(service as any, 'terminateTaskProviderInvocations').mockReturnValue(true);
+
+    await (service as any).recordUserHandoffRunningTaskRun(
+      task,
+      run,
+      { type: 'handoff', action: 'respond_to_user' },
+      new Date()
+    );
+
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        status: 'succeeded',
+        actionSnapshot: expect.objectContaining({
+          workflowContext: expect.objectContaining({
+            nodes: expect.objectContaining({
+              chat: expect.objectContaining({
+                status: 'succeeded',
+                metadata: expect.objectContaining({
+                  chatAwaitFinalMessageTimedOut: false,
+                  lateTerminalHandoffAction: 'respond_to_user',
+                }),
+                result: expect.objectContaining({
+                  isError: false,
+                  _meta: expect.objectContaining({
+                    awaitFinalMessageTimedOut: false,
+                    lateTerminalHandoffAction: 'respond_to_user',
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      })
+    );
   });
 });

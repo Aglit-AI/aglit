@@ -48,6 +48,7 @@ import {
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
 import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
+import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
 import {
   readTaskProviderLimitCooldown,
   recordTaskProviderLimitCooldown,
@@ -441,9 +442,7 @@ export function readActiveHeavyDeployLease(options?: {
     return {
       pid,
       label:
-        typeof owner.label === 'string' && owner.label.trim()
-          ? owner.label.trim()
-          : 'heavy-deploy',
+        typeof owner.label === 'string' && owner.label.trim() ? owner.label.trim() : 'heavy-deploy',
       heartbeatAt,
     };
   } catch {
@@ -4245,35 +4244,80 @@ export class TaskSchedulerService {
       if (!meta) {
         return false;
       }
-      if (
-        meta['awaitFinalMessageTimedOut'] === true ||
-        meta['await_final_message_timed_out'] === true ||
-        meta['awaitFinalMessageBlockedByUnresolvedTodos'] === true ||
-        meta['await_final_message_blocked_by_unresolved_todos'] === true ||
-        meta['emailRelayFinalResponseMissing'] === true ||
-        meta['email_relay_final_response_missing'] === true
-      ) {
-        return false;
-      }
-      const finalMessage = meta['finalMessage'] ?? meta['final_message'];
-      if (typeof finalMessage !== 'string' || finalMessage.trim().length === 0) {
-        return false;
-      }
-      const completionMode =
-        typeof meta['completionMode'] === 'string'
-          ? meta['completionMode'].trim().toLowerCase()
-          : typeof meta['completion_mode'] === 'string'
-            ? meta['completion_mode'].trim().toLowerCase()
-            : '';
-      return (
-        meta['awaitFinalMessage'] === true ||
-        meta['await_final_message'] === true ||
-        completionMode === 'response' ||
-        completionMode === 'finalized' ||
-        completionMode === 'final_response' ||
-        completionMode === 'respond_to_user'
-      );
+      // Waiting for any assistant message proves transport completion, not task success. Only
+      // the canonical respond_to_user handoff may complete a task from tool-result metadata;
+      // blocked/error prose from an ordinary assistant message remains non-terminal evidence.
+      return isCanonicalTaskFinalMessageMetadata(meta);
     });
+  }
+
+  private reconcileLateChatHandoff(run: TaskRunDetail, action: string): TaskRunDetail {
+    const actionSnapshot = isRecord(run.actionSnapshot) ? run.actionSnapshot : null;
+    const workflowContext = isRecord(actionSnapshot?.workflowContext)
+      ? actionSnapshot.workflowContext
+      : null;
+    const nodes = isRecord(workflowContext?.nodes) ? workflowContext.nodes : null;
+    if (!actionSnapshot || !workflowContext || !nodes) {
+      return run;
+    }
+
+    let changed = false;
+    const reconciledNodes = Object.fromEntries(
+      Object.entries(nodes).map(([nodeId, rawNode]) => {
+        if (!isRecord(rawNode)) {
+          return [nodeId, rawNode];
+        }
+        const metadata = isRecord(rawNode.metadata) ? rawNode.metadata : null;
+        if (rawNode.status !== 'failed' || metadata?.chatAwaitFinalMessageTimedOut !== true) {
+          return [nodeId, rawNode];
+        }
+        changed = true;
+        const result = isRecord(rawNode.result) ? rawNode.result : null;
+        const resultMeta = isRecord(result?.['_meta']) ? result['_meta'] : null;
+        return [
+          nodeId,
+          {
+            ...rawNode,
+            status: 'succeeded',
+            metadata: {
+              ...metadata,
+              chatAwaitFinalMessageTimedOut: false,
+              lateTerminalHandoffAction: action,
+            },
+            ...(result
+              ? {
+                  result: {
+                    ...result,
+                    isError: false,
+                    ...(resultMeta
+                      ? {
+                          _meta: {
+                            ...resultMeta,
+                            awaitFinalMessageTimedOut: false,
+                            lateTerminalHandoffAction: action,
+                          },
+                        }
+                      : {}),
+                  },
+                }
+              : {}),
+          },
+        ];
+      })
+    );
+    if (!changed) {
+      return run;
+    }
+    return {
+      ...run,
+      actionSnapshot: {
+        ...actionSnapshot,
+        workflowContext: {
+          ...workflowContext,
+          nodes: reconciledNodes,
+        },
+      },
+    };
   }
 
   private async recordUserHandoffRunningTaskRun(
@@ -4284,13 +4328,17 @@ export class TaskSchedulerService {
       | { type: 'final_message' },
     now: Date
   ): Promise<void> {
+    const reconciledRun = this.reconcileLateChatHandoff(
+      run,
+      terminalReason.type === 'handoff' ? terminalReason.action : 'final_message'
+    );
     const finishedAt =
       terminalReason.type === 'handoff' && terminalReason.timestamp
         ? terminalReason.timestamp
         : now.toISOString();
     if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
       await this.taskService.recordTaskRun(task.id, {
-        ...run,
+        ...reconciledRun,
         status: 'succeeded',
         finishedAt,
         summary: `Task "${task.name || task.id}" is awaiting user clarification.`,
@@ -4308,7 +4356,7 @@ export class TaskSchedulerService {
       return;
     }
     await this.taskService.recordTaskRun(task.id, {
-      ...run,
+      ...reconciledRun,
       status: 'succeeded',
       finishedAt,
       summary:
@@ -4669,7 +4717,12 @@ export class TaskSchedulerService {
       (runStatus === 'failed' || (runStatus === 'succeeded' && isChatSendMessageTask)) &&
       this.isTaskRunProviderActive(provisionalRun);
 
-    if (runStatus === 'succeeded' && isChatSendMessageTask && !isAsyncChatLaunchTask) {
+    // Runtime task overrides may ask p1_chat to await the final assistant response even when the
+    // stored task sequence omits await_final_message and therefore looks asynchronous. Canonical
+    // handoff metadata is stronger evidence than the pre-execution configuration: finalize it
+    // before preserving a queued chat as running. A truly asynchronous launch has no such
+    // metadata and continues through queuedChatAwaitingAssistant below.
+    if (runStatus === 'succeeded' && isChatSendMessageTask) {
       const handoff = this.readTaskRunUserHandoff(provisionalRun);
       if (handoff) {
         await this.recordUserHandoffRunningTaskRun(

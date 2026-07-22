@@ -49,6 +49,12 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('NEVER mention tool IDs like p1_browser');
     expect(prompt).toContain('phrased as a direct permission question aligned with the action');
     expect(prompt).toContain('omit x_aglit_ai_approval_request');
+    expect(prompt).toContain(
+      'respond_to_user is a terminal completion signal for the current task, not a way to hand unfinished acceptance criteria to the root agent'
+    );
+    expect(prompt).toContain(
+      'If any required implementation, deploy, validation, proof, notification, or cleanup remains, continue in the same task/session'
+    );
   });
 
   it('instructs agents not to use execute_tools while batching is disabled', () => {
