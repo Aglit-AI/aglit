@@ -173,6 +173,8 @@ type ActiveWebRtcHostConnection = {
   lastCursorMetadataMessage: WebRtcHostCursorMessage | null;
   cursorMetadataFailureCount: number;
   reliableInputQueue: Promise<void>;
+  reliableInputPendingCount: number;
+  inputQueueClosed: boolean;
   lastMoveInputPerfLogAt: number;
   moveInputPerfBucket: HostWebRtcInputPerfBucket;
 };
@@ -260,6 +262,10 @@ const isIpcFrameWebRtcFallbackEnabled = (): boolean =>
   (window as any).__AGLIT_ENABLE_DESKTOP_WEBRTC_IPC_FRAME_FALLBACK__ === true;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
 const WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS = 8;
+const WEBRTC_SLOW_INPUT_LOG_THRESHOLD_MS = 250;
+const WEBRTC_RELIABLE_INPUT_DISPATCH_TIMEOUT_MS = 3_000;
+const WEBRTC_RELIABLE_INPUT_MAX_PENDING = 32;
+const WEBRTC_RELIABLE_INPUT_MAX_AGE_MS = 3_000;
 const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = 1_000;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 20_000;
 const WEBRTC_FANOUT_PUBLISHER_IDLE_TTL_MS = 10 * 60 * 1000;
@@ -1430,9 +1436,6 @@ const logWebRtcInputPerf = (
     receivedAgeMs?: number;
   }
 ): void => {
-  if (!shouldLogInputDebug()) {
-    return;
-  }
   const now = Date.now();
   const inputAgeMs = getInputAgeMs(message, now);
   const basePayload = {
@@ -1447,8 +1450,20 @@ const logWebRtcInputPerf = (
     inputAgeMs,
     receivedAgeMs: details.receivedAgeMs,
     queueMs: details.queueMs,
+    queueDepth: connection.reliableInputPendingCount,
     dispatchMs: roundNumber(details.dispatchMs, 1),
   };
+
+  const slowQueueOrDispatch =
+    (details.queueMs ?? 0) >= WEBRTC_SLOW_INPUT_LOG_THRESHOLD_MS ||
+    details.dispatchMs >= WEBRTC_SLOW_INPUT_LOG_THRESHOLD_MS ||
+    (inputAgeMs ?? 0) >= WEBRTC_SLOW_INPUT_LOG_THRESHOLD_MS;
+  if (!shouldLogInputDebug()) {
+    if (slowQueueOrDispatch && message.type !== 'move') {
+      console.warn('[RemoteDesktopWebRtcHost][InputPerf] Slow reliable input', basePayload);
+    }
+    return;
+  }
 
   if (message.type === 'move') {
     const bucket = connection.moveInputPerfBucket;
@@ -1896,6 +1911,10 @@ export function RemoteDesktopWebRtcHostProvider({
       // ignore cleanup races
     }
     connection.cursorMetadataChannel = null;
+    connection.inputQueueClosed = true;
+    connection.pendingMoveMessage = null;
+    connection.pendingTypeInputBatch = null;
+    connection.pendingScrollInputBatch = null;
     try {
       if (connection.mediaCleanup) {
         connection.mediaCleanup();
@@ -2337,18 +2356,64 @@ export function RemoteDesktopWebRtcHostProvider({
       receivedAt?: number
     ) => {
       const queuedAt = Date.now();
+      const initialAgeMs = getInputAgeMs(message, queuedAt);
+      if (
+        connection.inputQueueClosed ||
+        (initialAgeMs != null && initialAgeMs > WEBRTC_RELIABLE_INPUT_MAX_AGE_MS)
+      ) {
+        return Promise.resolve();
+      }
+      if (connection.reliableInputPendingCount >= WEBRTC_RELIABLE_INPUT_MAX_PENDING) {
+        if (shouldLogInputDebug()) {
+          logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Dropped reliable input at queue bound', {
+            type: message.type,
+            seq: message.seq,
+            inputDebugId: message.inputDebugId,
+            queueDepth: connection.reliableInputPendingCount,
+            streamId: connection.request.streamId,
+            webrtcSessionId: connection.request.webrtcSessionId,
+          });
+        }
+        return Promise.resolve();
+      }
+      connection.reliableInputPendingCount += 1;
       connection.reliableInputQueue = connection.reliableInputQueue
         .catch(() => {
           // Keep the queue alive after a prior failure.
         })
         .then(async () => {
+          if (connection.inputQueueClosed) {
+            return;
+          }
           const dispatchStartedAt = Date.now();
-          await dispatchWebRtcInputMessage(
-            message,
-            currentSessionId,
-            connection.agentId,
-            connection.request
-          );
+          const inputAgeMs = getInputAgeMs(message, dispatchStartedAt);
+          if (inputAgeMs != null && inputAgeMs > WEBRTC_RELIABLE_INPUT_MAX_AGE_MS) {
+            return;
+          }
+          let timeoutId: number | null = null;
+          try {
+            await Promise.race([
+              dispatchWebRtcInputMessage(
+                message,
+                currentSessionId,
+                connection.agentId,
+                connection.request
+              ),
+              new Promise<never>((_, reject) => {
+                timeoutId = window.setTimeout(() => {
+                  reject(
+                    new Error(
+                      `Reliable WebRTC input dispatch timed out after ${WEBRTC_RELIABLE_INPUT_DISPATCH_TIMEOUT_MS}ms`
+                    )
+                  );
+                }, WEBRTC_RELIABLE_INPUT_DISPATCH_TIMEOUT_MS);
+              }),
+            ]);
+          } finally {
+            if (timeoutId != null) {
+              window.clearTimeout(timeoutId);
+            }
+          }
           logWebRtcInputPerf(connection, message, {
             transport: 'reliable',
             sessionId: currentSessionId,
@@ -2356,6 +2421,12 @@ export function RemoteDesktopWebRtcHostProvider({
             dispatchMs: Date.now() - dispatchStartedAt,
             receivedAgeMs: receivedAt ? Math.max(0, dispatchStartedAt - receivedAt) : undefined,
           });
+        })
+        .finally(() => {
+          connection.reliableInputPendingCount = Math.max(
+            0,
+            connection.reliableInputPendingCount - 1
+          );
         });
       return connection.reliableInputQueue;
     },
@@ -3278,6 +3349,8 @@ export function RemoteDesktopWebRtcHostProvider({
           lastCursorMetadataMessage: null,
           cursorMetadataFailureCount: 0,
           reliableInputQueue: Promise.resolve(),
+          reliableInputPendingCount: 0,
+          inputQueueClosed: false,
           lastMoveInputPerfLogAt: 0,
           moveInputPerfBucket: {
             count: 0,

@@ -1492,6 +1492,15 @@ export const resolvePersistentPublisherRelease = (
   return fingerprint ? { appPath, fingerprint } : null;
 };
 
+const PERSISTENT_PUBLISHER_VOLATILE_INPUT_TIMEOUT_MS = 750;
+const PERSISTENT_PUBLISHER_RELIABLE_INPUT_TIMEOUT_MS = 3_000;
+const PERSISTENT_PUBLISHER_SLOW_INPUT_MS = 250;
+
+export const getPersistentPublisherInputTimeoutMs = (packet: Record<string, unknown>): number =>
+  packet.type === 'move' || packet.type === 'mouseDrag' || packet.type === 'scroll'
+    ? PERSISTENT_PUBLISHER_VOLATILE_INPUT_TIMEOUT_MS
+    : PERSISTENT_PUBLISHER_RELIABLE_INPUT_TIMEOUT_MS;
+
 type CloudflareTunnelSupervisorState = {
   pid: number | null;
   processAlive: boolean;
@@ -1582,6 +1591,15 @@ export class RuntimeGenerationSupervisor {
     }
     const body = Buffer.from(JSON.stringify({ ...packet, agentId: request.agentId }), 'utf8');
     const route = `/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/webrtc/input`;
+    const startedAt = Date.now();
+    const timeoutMs = getPersistentPublisherInputTimeoutMs(packet);
+    const inputType = typeof packet.type === 'string' ? packet.type : 'unknown';
+    const inputDebugId =
+      typeof packet.inputDebugId === 'string' && packet.inputDebugId.trim()
+        ? packet.inputDebugId.trim()
+        : undefined;
+    const seq =
+      typeof packet.seq === 'number' && Number.isFinite(packet.seq) ? packet.seq : undefined;
     await new Promise<void>((resolve, reject) => {
       const upstream = http.request(
         {
@@ -1600,6 +1618,18 @@ export class RuntimeGenerationSupervisor {
           response.on('end', () => {
             const status = response.statusCode ?? 500;
             if (status >= 200 && status < 300) {
+              const elapsedMs = Date.now() - startedAt;
+              if (elapsedMs >= PERSISTENT_PUBLISHER_SLOW_INPUT_MS) {
+                console.warn('[DeploySupervisor] Slow desktop input dispatch', {
+                  generationId: generation.id,
+                  remotePort: generation.remotePort,
+                  sessionId: request.sessionId,
+                  inputType,
+                  inputDebugId,
+                  seq,
+                  elapsedMs,
+                });
+              }
               resolve();
               return;
             }
@@ -1607,8 +1637,13 @@ export class RuntimeGenerationSupervisor {
           });
         }
       );
-      upstream.setTimeout(5_000, () => {
-        upstream.destroy(new Error('Desktop input dispatch timed out'));
+      upstream.setTimeout(timeoutMs, () => {
+        const elapsedMs = Date.now() - startedAt;
+        upstream.destroy(
+          new Error(
+            `Desktop input dispatch timed out (type=${inputType}, inputDebugId=${inputDebugId ?? 'missing'}, seq=${seq ?? 'missing'}, elapsedMs=${elapsedMs}, timeoutMs=${timeoutMs})`
+          )
+        );
       });
       upstream.on('error', reject);
       upstream.end(body);

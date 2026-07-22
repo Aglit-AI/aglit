@@ -24,11 +24,13 @@ an unknown field is rejected and would silently strand input on the HTTP fallbac
 coalesces input for at most another 8 ms. macOS type and key packets are written to the
 persistent native helper without waiting for an acknowledgement; stdin ordering preserves key/type
 order while preventing a delayed helper acknowledgement from blocking the reliable-input queue for
-seconds. A desktop click resolves the selected window once and binds the explicit chat, stream, and
-WebRTC session identity to that app PID. Type and key packets reuse the captured binding and post
-directly to the PID; they must not enumerate or refocus the frontmost window on the keyboard hot
-path. A later accepted click replaces or clears the binding, so keyboard input cannot drift to an
-unrelated newly-frontmost application.
+seconds. A desktop click clears the prior keyboard binding before injection, acknowledges the click
+without waiting for frontmost-window discovery, and captures the selected window asynchronously.
+Capture generations prevent a slow older lookup from overwriting a newer click. The first type or
+key packet waits at most 1.5 seconds for an in-progress capture; later packets reuse the captured
+binding and post directly to the PID without enumerating or refocusing the frontmost window on the
+keyboard hot path. A failed or superseded capture leaves no binding, so keyboard input cannot drift
+to an unrelated or previously selected application.
 
 ```mermaid
 sequenceDiagram
@@ -58,6 +60,53 @@ Persisted input actions include `clientSentAtEpochMs`, `viewerToHostDispatchMs`,
 `inputDebugId`. Those fields let an investigation separate viewer/network delay from host-to-frame
 delay without adding another input transport. A healthy run should pair the persisted action with
 the first decoded video frame containing the same unique marker.
+
+The authenticated HTTP fallback preserves `seq`, `sentAt`, `clientSentAtEpochMs`, and
+`inputDebugId` when it validates and reconstructs the input packet. Unknown fields remain rejected.
+Supervisor forwarding logs correlation-safe metadata for dispatches slower than 250 ms without
+logging typed text. Stale volatile pointer/scroll forwarding is bounded to 750 ms, while reliable
+click/key/type forwarding is bounded to 3 seconds; this prevents dead fallback requests from
+holding the ordered input queue for the former 5-second timeout while keeping reliable input a
+larger recovery window. The host also emits a slow reliable-input warning when queue time, dispatch
+time, or end-to-end input age reaches 250 ms, even when verbose input debugging is disabled. The
+warning includes current queue depth. A host dispatch that has not settled after 3 seconds releases
+the ordered queue, and stream teardown marks the queue closed and discards buffered input so a
+refresh-equivalent remount is not required to recover from one stalled call.
+
+An `open` DataChannel is not sufficient health evidence because an SFU path can remain nominally
+open while buffering ordered messages. The viewer first sends `inputControlHello` and enables the
+versioned health protocol only after the publisher replies `inputControlReady`; this keeps mixed
+viewer/publisher releases compatible. It then sends an ordered `inputPing` every second, and the
+publisher answers with `inputPong` on the same channel. Each reliable action also requires a
+correlated `inputAck`. If neither the expected pong nor action acknowledgement returns within three
+seconds, the viewer closes and recreates only the dedicated control peer/session while preserving
+the live video peer. Input uses the authenticated HTTP fallback during that bounded rebuild.
+Publisher and runtime dispatch boundaries independently reject pointer state older than two seconds
+and reliable actions older than three seconds before side effects, ensuring a delayed click can
+never execute after the recovery boundary.
+
+```mermaid
+sequenceDiagram
+  participant V as Viewer
+  participant SFU as Cloudflare control channel
+  participant P as Persistent publisher
+  participant API as Runtime input dispatch
+  V->>SFU: inputControlHello(protocolVersion=2)
+  SFU->>P: capability request
+  P-->>V: inputControlReady(protocolVersion=2)
+  V->>SFU: inputPing(nonce, sentAt)
+  SFU->>P: ordered heartbeat
+  P-->>SFU: inputPong(nonce, hostReceivedAt)
+  SFU-->>V: matching pong
+  alt pong or reliable action ack missing for 3 seconds
+    V->>V: close stale control peer/session
+    V->>API: authenticated HTTP input fallback
+    V->>SFU: create replacement control peer/session
+  end
+  P->>P: reject stale packet before forwarding
+  P->>API: current input only
+  API->>API: reject stale packet again before side effects
+```
 
 Every printable batch receives one monotonically increasing client `seq` and one `inputDebugId`.
 Viewer rerenders may preserve a batch only while the explicit chat, stream, and WebRTC session

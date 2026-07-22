@@ -364,7 +364,20 @@ const parseWebRtcInputTarget = (value: unknown): WebRtcInputTarget | null => {
   };
 };
 
-const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
+const parseWebRtcInputTelemetry = (record: Record<string, unknown>) => {
+  const seq = toFiniteNumber(record.seq);
+  const sentAt = toFiniteNumber(record.sentAt);
+  const clientSentAtEpochMs = toFiniteNumber(record.clientSentAtEpochMs);
+  const inputDebugId = toTrimmedString(record.inputDebugId);
+  return {
+    ...(seq !== null ? { seq: Math.trunc(seq) } : {}),
+    ...(sentAt !== null ? { sentAt } : {}),
+    ...(clientSentAtEpochMs !== null ? { clientSentAtEpochMs } : {}),
+    ...(inputDebugId ? { inputDebugId } : {}),
+  };
+};
+
+export const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
   if (!body || typeof body !== 'object') {
     return null;
   }
@@ -372,18 +385,26 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
   const type = toTrimmedString(record.type);
   const target = parseWebRtcInputTarget(record.target);
   const coordinateSystem = parseCoordinateSystem(record.coordinateSystem);
+  const telemetry = parseWebRtcInputTelemetry(record);
   if (!type || !target) {
     return null;
   }
   switch (type) {
     case 'focus':
-      return { type: 'focus', target };
+      return { type: 'focus', target, ...telemetry };
     case 'move': {
       const x = toFiniteNumber(record.x);
       const y = toFiniteNumber(record.y);
       return x === null || y === null
         ? null
-        : { type: 'move', target, x, y, ...(coordinateSystem ? { coordinateSystem } : {}) };
+        : {
+            type: 'move',
+            target,
+            x,
+            y,
+            ...(coordinateSystem ? { coordinateSystem } : {}),
+            ...telemetry,
+          };
     }
     case 'mouseDown':
     case 'mouseDrag':
@@ -399,6 +420,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
             y,
             clickType: record.clickType === 'right' ? 'right' : 'left',
             ...(coordinateSystem ? { coordinateSystem } : {}),
+            ...telemetry,
           };
     }
     case 'click': {
@@ -416,6 +438,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
                 ? record.clickType
                 : 'left',
             ...(coordinateSystem ? { coordinateSystem } : {}),
+            ...telemetry,
           };
     }
     case 'drag': {
@@ -433,6 +456,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
             toX,
             toY,
             ...(coordinateSystem ? { coordinateSystem } : {}),
+            ...telemetry,
           };
     }
     case 'scroll':
@@ -448,6 +472,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
         ...(toFiniteNumber(record.x) !== null ? { x: toFiniteNumber(record.x) ?? 0 } : {}),
         ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
         ...(coordinateSystem ? { coordinateSystem } : {}),
+        ...telemetry,
       };
     case 'gesture': {
       const gestureType =
@@ -464,6 +489,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
         ...(toFiniteNumber(record.x) !== null ? { x: toFiniteNumber(record.x) ?? 0 } : {}),
         ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
         ...(coordinateSystem ? { coordinateSystem } : {}),
+        ...telemetry,
       };
     }
     case 'type':
@@ -473,6 +499,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
             target,
             text: record.text,
             ...(record.sensitive === true ? { sensitive: true } : {}),
+            ...telemetry,
           }
         : null;
     case 'clipboard':
@@ -482,6 +509,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
             target,
             text: record.text,
             ...(record.sensitive === true ? { sensitive: true } : {}),
+            ...telemetry,
           }
         : null;
     case 'key':
@@ -493,6 +521,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
             ...(record.modifiers && typeof record.modifiers === 'object'
               ? { modifiers: record.modifiers }
               : {}),
+            ...telemetry,
           }
         : null;
     default:

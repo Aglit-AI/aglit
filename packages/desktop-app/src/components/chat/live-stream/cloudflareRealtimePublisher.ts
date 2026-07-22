@@ -12,6 +12,11 @@ import {
   type CloudflareRealtimeState,
   type CloudflareRealtimeDisconnectDiagnostic,
   type RemoteDesktopInputPacket,
+  type RemoteDesktopInputAck,
+  type RemoteDesktopInputHeartbeat,
+  type RemoteDesktopInputHeartbeatReply,
+  type RemoteDesktopInputControlReady,
+  type RemoteDesktopInputControlHello,
 } from './cloudflareRealtimeProtocol';
 import {
   collectCloudflareRealtimePeerStats,
@@ -19,6 +24,23 @@ import {
 } from './cloudflareRealtimeDiagnostics';
 
 const RECONNECT_DELAY_MS = 1_500;
+const VOLATILE_INPUT_MAX_AGE_MS = 2_000;
+const RELIABLE_INPUT_MAX_AGE_MS = 3_000;
+
+const getPacketAgeMs = (packet: RemoteDesktopInputPacket, now = Date.now()): number | null => {
+  const sentAt =
+    typeof packet.clientSentAtEpochMs === 'number'
+      ? packet.clientSentAtEpochMs
+      : typeof packet.sentAt === 'number'
+        ? packet.sentAt
+        : null;
+  return sentAt === null || !Number.isFinite(sentAt) ? null : Math.max(0, now - sentAt);
+};
+
+const getPacketMaxAgeMs = (packet: RemoteDesktopInputPacket): number =>
+  packet.type === 'move' || packet.type === 'mouseDrag' || packet.type === 'scroll'
+    ? VOLATILE_INPUT_MAX_AGE_MS
+    : RELIABLE_INPUT_MAX_AGE_MS;
 
 export type CloudflareRealtimePublisherOptions = {
   api: CloudflareRealtimeSessionApi;
@@ -248,6 +270,13 @@ export class CloudflareRealtimePublisher {
     const acknowledgeChannel = (): void => {
       if (channel.readyState === 'open') {
         channel.send('ack');
+        const ready: RemoteDesktopInputControlReady = {
+          type: 'inputControlReady',
+          protocolVersion: 2,
+          heartbeatIntervalMs: 1_000,
+          heartbeatTimeoutMs: 3_000,
+        };
+        channel.send(JSON.stringify(ready));
       }
     };
     if (channel.readyState === 'open') {
@@ -257,9 +286,95 @@ export class CloudflareRealtimePublisher {
     }
     channel.addEventListener('message', event => {
       try {
-        void this.options.onInput(JSON.parse(String(event.data)), viewerSessionId);
+        const packet = JSON.parse(String(event.data)) as RemoteDesktopInputPacket;
+        if (
+          packet.type === 'inputControlHello' &&
+          (packet as RemoteDesktopInputControlHello).protocolVersion >= 2
+        ) {
+          const ready: RemoteDesktopInputControlReady = {
+            type: 'inputControlReady',
+            protocolVersion: 2,
+            heartbeatIntervalMs: 1_000,
+            heartbeatTimeoutMs: 3_000,
+          };
+          if (channel.readyState === 'open') {
+            channel.send(JSON.stringify(ready));
+          }
+          return;
+        }
+        if (
+          packet.type === 'inputPing' &&
+          typeof (packet as RemoteDesktopInputHeartbeat).nonce === 'string' &&
+          typeof (packet as RemoteDesktopInputHeartbeat).sentAt === 'number'
+        ) {
+          const heartbeat = packet as RemoteDesktopInputHeartbeat;
+          const reply: RemoteDesktopInputHeartbeatReply = {
+            type: 'inputPong',
+            nonce: heartbeat.nonce,
+            sentAt: heartbeat.sentAt,
+            hostReceivedAt: Date.now(),
+          };
+          if (channel.readyState === 'open') {
+            channel.send(JSON.stringify(reply));
+          }
+          return;
+        }
+        const hostReceivedAt = Date.now();
+        const packetAgeMs = getPacketAgeMs(packet, hostReceivedAt);
+        if (packetAgeMs !== null && packetAgeMs > getPacketMaxAgeMs(packet)) {
+          console.warn('[CloudflareRealtimePublisher] Dropping stale remote desktop input', {
+            viewerSessionId,
+            type: packet.type,
+            seq: packet.seq,
+            inputDebugId: packet.inputDebugId,
+            packetAgeMs,
+          });
+          const ack: RemoteDesktopInputAck = {
+            type: 'inputAck',
+            status: 'dropped-stale',
+            hostReceivedAt,
+            ...(typeof packet.inputDebugId === 'string'
+              ? { inputDebugId: packet.inputDebugId }
+              : {}),
+            ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
+          };
+          if (channel.readyState === 'open') {
+            channel.send(JSON.stringify(ack));
+          }
+          return;
+        }
+        void this.options.onInput(packet, viewerSessionId).then(
+          () => {
+            const ack: RemoteDesktopInputAck = {
+              type: 'inputAck',
+              status: 'accepted',
+              hostReceivedAt,
+              ...(typeof packet.inputDebugId === 'string'
+                ? { inputDebugId: packet.inputDebugId }
+                : {}),
+              ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
+            };
+            if (channel.readyState === 'open') {
+              channel.send(JSON.stringify(ack));
+            }
+          },
+          error => {
+            console.warn('[CloudflareRealtimePublisher] Input dispatch failed', {
+              viewerSessionId,
+              type: packet.type,
+              seq: packet.seq,
+              inputDebugId: packet.inputDebugId,
+              error,
+            });
+          }
+        );
       } catch (error) {
         console.warn('[CloudflareRealtimePublisher] Invalid input packet', error);
+      }
+    });
+    channel.addEventListener('close', () => {
+      if (this.inputChannels.get(viewerSessionId) === channel) {
+        this.inputChannels.delete(viewerSessionId);
       }
     });
     this.inputChannels.set(viewerSessionId, channel);

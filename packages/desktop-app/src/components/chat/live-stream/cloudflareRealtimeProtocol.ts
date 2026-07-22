@@ -125,6 +125,40 @@ export type CloudflareRealtimeClientBindings = {
 
 export type RemoteDesktopInputPacket = { type: string; [key: string]: unknown };
 
+export type RemoteDesktopInputHeartbeat = {
+  type: 'inputPing';
+  nonce: string;
+  sentAt: number;
+};
+
+export type RemoteDesktopInputControlHello = {
+  type: 'inputControlHello';
+  protocolVersion: 2;
+  sentAt: number;
+};
+
+export type RemoteDesktopInputControlReady = {
+  type: 'inputControlReady';
+  protocolVersion: 2;
+  heartbeatIntervalMs: number;
+  heartbeatTimeoutMs: number;
+};
+
+export type RemoteDesktopInputHeartbeatReply = {
+  type: 'inputPong';
+  nonce: string;
+  sentAt: number;
+  hostReceivedAt: number;
+};
+
+export type RemoteDesktopInputAck = {
+  type: 'inputAck';
+  inputDebugId?: string;
+  seq?: number;
+  status: 'accepted' | 'dropped-stale' | 'failed';
+  hostReceivedAt: number;
+};
+
 export interface RemoteDesktopInputTransport {
   readonly readyState: RTCDataChannelState;
   readonly bufferedAmount: number;

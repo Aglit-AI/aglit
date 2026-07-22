@@ -30,6 +30,7 @@ let requiresLocalSdkAuthorization: RuntimeGenerationSupervisorModule['requiresLo
 let shouldInstallManagedAppViaCanonicalPath: RuntimeGenerationSupervisorModule['shouldInstallManagedAppViaCanonicalPath'];
 let selectAvailableRuntimeGenerationPortPair: RuntimeGenerationSupervisorModule['selectAvailableRuntimeGenerationPortPair'];
 let isAglitAppRootCommand: RuntimeGenerationSupervisorModule['isAglitAppRootCommand'];
+let getPersistentPublisherInputTimeoutMs: RuntimeGenerationSupervisorModule['getPersistentPublisherInputTimeoutMs'];
 let tempSdkRoot = '';
 
 beforeEach(async () => {
@@ -50,6 +51,7 @@ beforeEach(async () => {
     shouldInstallManagedAppViaCanonicalPath,
     selectAvailableRuntimeGenerationPortPair,
     isAglitAppRootCommand,
+    getPersistentPublisherInputTimeoutMs,
   } = await import('./runtime-generation-supervisor'));
 });
 
@@ -63,6 +65,13 @@ afterEach(() => {
 });
 
 describe('RuntimeGenerationSupervisor managed app paths', () => {
+  it('bounds stale pointer fallback more aggressively than reliable input', () => {
+    expect(getPersistentPublisherInputTimeoutMs({ type: 'move' })).toBe(750);
+    expect(getPersistentPublisherInputTimeoutMs({ type: 'scroll' })).toBe(750);
+    expect(getPersistentPublisherInputTimeoutMs({ type: 'type' })).toBe(3_000);
+    expect(getPersistentPublisherInputTimeoutMs({ type: 'click' })).toBe(3_000);
+  });
+
   it('skips an externally occupied recovery port pair', () => {
     const occupied = new Set([49217, 49218]);
 

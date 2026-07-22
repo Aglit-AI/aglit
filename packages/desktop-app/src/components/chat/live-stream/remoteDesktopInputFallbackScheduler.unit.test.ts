@@ -1,8 +1,9 @@
 import { createRemoteDesktopInputFallbackScheduler } from './remoteDesktopInputFallbackScheduler';
 
 const flushMicrotasks = async (): Promise<void> => {
-  await Promise.resolve();
-  await Promise.resolve();
+  for (let index = 0; index < 6; index += 1) {
+    await Promise.resolve();
+  }
 };
 
 describe('remoteDesktopInputFallbackScheduler', () => {
@@ -117,5 +118,80 @@ describe('remoteDesktopInputFallbackScheduler', () => {
       expect.objectContaining({ kind: 'reliable', seq: 41, inputDebugId: 'type-debug-41' }),
       expect.objectContaining({ kind: 'reliable', seq: 42, inputDebugId: 'click-debug-42' }),
     ]);
+  });
+
+  it('bounds the reliable fallback queue instead of accumulating an input tail', async () => {
+    let releaseFirst: (() => void) | undefined;
+    const firstBlocked = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    let dispatchCount = 0;
+    const telemetry: Array<Record<string, unknown>> = [];
+    const scheduler = createRemoteDesktopInputFallbackScheduler(event => telemetry.push(event));
+    scheduler.update(
+      async () => {
+        dispatchCount += 1;
+        if (dispatchCount === 1) await firstBlocked;
+      },
+      payload => payload
+    );
+
+    const first = scheduler.sendReliable({ type: 'click', x: 0, y: 0 });
+    const queued = Array.from({ length: 32 }, (_, index) =>
+      scheduler.sendReliable({ type: 'click', x: index + 1, y: index + 1 })
+    );
+    const overflow = scheduler.sendReliable({ type: 'click', x: 99, y: 99 });
+
+    await expect(overflow).resolves.toBe(false);
+    expect(telemetry).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ event: 'dropped', kind: 'reliable', reliableQueueDepth: 32 }),
+      ])
+    );
+
+    releaseFirst?.();
+    await expect(Promise.all([first, ...queued])).resolves.toEqual([
+      true,
+      ...Array.from({ length: 32 }, () => true),
+    ]);
+  });
+
+  it('drops reliable fallback input that became stale while queued', async () => {
+    jest.useFakeTimers();
+    try {
+      let releaseFirst: (() => void) | undefined;
+      const firstBlocked = new Promise<void>(resolve => {
+        releaseFirst = resolve;
+      });
+      let dispatchCount = 0;
+      const telemetry: Array<Record<string, unknown>> = [];
+      const scheduler = createRemoteDesktopInputFallbackScheduler(event => telemetry.push(event));
+      scheduler.update(
+        async () => {
+          dispatchCount += 1;
+          if (dispatchCount === 1) await firstBlocked;
+        },
+        payload => payload
+      );
+
+      const first = scheduler.sendReliable({ type: 'click', x: 1, y: 1 });
+      const stale = scheduler.sendReliable({ type: 'key', key: 'Enter' });
+      await jest.advanceTimersByTimeAsync(3_001);
+      releaseFirst?.();
+      await expect(first).resolves.toBe(false);
+      await expect(stale).resolves.toBe(false);
+      expect(dispatchCount).toBe(1);
+      expect(telemetry).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            event: 'dropped',
+            kind: 'reliable',
+            queuedAgeMs: expect.any(Number),
+          }),
+        ])
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

@@ -149,8 +149,60 @@ describe('Cloudflare Realtime remote desktop client', () => {
     const viewerOneChannel = peer.channels.find(channel => channel.label.endsWith('viewer-1'))!;
     viewerOneChannel.emit('open');
     viewerOneChannel.emit('message', { data: JSON.stringify({ type: 'click', x: 10, y: 20 }) });
-    expect(viewerOneChannel.sent).toEqual(['ack']);
+    expect(viewerOneChannel.sent).toEqual([
+      'ack',
+      JSON.stringify({
+        type: 'inputControlReady',
+        protocolVersion: 2,
+        heartbeatIntervalMs: 1_000,
+        heartbeatTimeoutMs: 3_000,
+      }),
+    ]);
     expect(onInput).toHaveBeenCalledWith({ type: 'click', x: 10, y: 20 }, 'viewer-1');
+  });
+
+  it('answers control heartbeats and drops stale input before dispatch', async () => {
+    const api = makeApi();
+    const peer = new FakePeer();
+    const onInput = jest.fn().mockResolvedValue(undefined);
+    const publisher = new CloudflareRealtimePublisher({
+      api,
+      correlationId: 'publisher-device-1',
+      createPeer: () => peer as unknown as RTCPeerConnection,
+      onInput,
+    });
+    await publisher.connect(makeMediaStream());
+    await publisher.attachViewerInput('viewer-stale');
+    const channel = peer.channels.find(item => item.label.endsWith('viewer-stale'))!;
+
+    channel.emit('message', {
+      data: JSON.stringify({ type: 'inputPing', nonce: 'heartbeat-1', sentAt: Date.now() }),
+    });
+    channel.emit('message', {
+      data: JSON.stringify({
+        type: 'click',
+        seq: 9,
+        inputDebugId: 'stale-click-9',
+        sentAt: Date.now() - 75_000,
+        x: 10,
+        y: 20,
+      }),
+    });
+    await Promise.resolve();
+
+    const messages = channel.sent.filter(value => value !== 'ack').map(value => JSON.parse(value));
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'inputPong', nonce: 'heartbeat-1' }),
+        expect.objectContaining({
+          type: 'inputAck',
+          status: 'dropped-stale',
+          inputDebugId: 'stale-click-9',
+          seq: 9,
+        }),
+      ])
+    );
+    expect(onInput).not.toHaveBeenCalled();
   });
 
   it('keeps media independent while the Cloudflare control plane connects', async () => {

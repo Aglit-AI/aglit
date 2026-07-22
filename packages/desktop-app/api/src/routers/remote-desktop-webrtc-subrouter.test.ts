@@ -9,6 +9,7 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 const {
   buildRemoteDesktopWebRtcRoutePath,
   getCloudflareStreamFanout,
+  parseWebRtcInputMessage,
   resolveWebRtcRequestAgentId,
 } =
   require('./remote-desktop-webrtc-subrouter') as typeof import('./remote-desktop-webrtc-subrouter');
@@ -98,8 +99,54 @@ describe('buildRemoteDesktopWebRtcRoutePath', () => {
   });
 
   it('supports mounting the same handlers inside the chats router', () => {
-    expect(buildRemoteDesktopWebRtcRoutePath('', '/:sessionId/remote-desktop/webrtc/sessions')).toBe(
-      '/:sessionId/remote-desktop/webrtc/sessions'
-    );
+    expect(
+      buildRemoteDesktopWebRtcRoutePath('', '/:sessionId/remote-desktop/webrtc/sessions')
+    ).toBe('/:sessionId/remote-desktop/webrtc/sessions');
+  });
+});
+
+describe('parseWebRtcInputMessage', () => {
+  it('preserves correlation and timing fields on authenticated HTTP fallback input', () => {
+    const message = parseWebRtcInputMessage({
+      type: 'type',
+      text: 'hello',
+      seq: 42,
+      sentAt: 1_784_657_000_000,
+      clientSentAtEpochMs: 1_784_657_000_010,
+      inputDebugId: 'type-debug-42',
+      target: {
+        streamType: 'desktop',
+        chatSessionId: 'chat-1',
+        streamId: 'display-1',
+        webrtcSessionId: 'webrtc-1',
+        displayId: 1,
+      },
+    }) as any;
+
+    expect(message).toMatchObject({
+      type: 'type',
+      text: 'hello',
+      seq: 42,
+      sentAt: 1_784_657_000_000,
+      clientSentAtEpochMs: 1_784_657_000_010,
+      inputDebugId: 'type-debug-42',
+    });
+  });
+
+  it('does not copy unknown input fields', () => {
+    const message = parseWebRtcInputMessage({
+      type: 'focus',
+      seq: 7,
+      unknownRoutingField: 'must-not-cross',
+      target: {
+        streamType: 'desktop',
+        chatSessionId: 'chat-1',
+        streamId: 'display-1',
+        webrtcSessionId: 'webrtc-1',
+      },
+    }) as any;
+
+    expect(message.seq).toBe(7);
+    expect(message.unknownRoutingField).toBeUndefined();
   });
 });

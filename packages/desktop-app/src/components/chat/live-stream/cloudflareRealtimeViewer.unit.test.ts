@@ -7,7 +7,15 @@ class TestDataChannel {
     this.readyState = 'closed';
   });
   send = jest.fn();
-  addEventListener = jest.fn();
+  private readonly listeners = new Map<string, Array<(event: any) => void>>();
+  addEventListener = jest.fn((type: string, listener: (event: any) => void) => {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  });
+  emit(type: string, event: any = {}): void {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
 }
 
 const makePeer = () => {
@@ -86,6 +94,12 @@ describe('CloudflareRealtimeViewer control plane', () => {
       await Promise.resolve();
     }
     expect(viewer.inputTransport.readyState).toBe('open');
+    expect(controlPeer.channels[0]?.channel.send).toHaveBeenCalledWith(
+      expect.stringContaining('"type":"inputControlHello"')
+    );
+    expect(controlPeer.channels[0]?.channel.send).not.toHaveBeenCalledWith(
+      expect.stringContaining('"type":"inputPing"')
+    );
     await viewer.close();
 
     expect(mediaPeer.createDataChannel).not.toHaveBeenCalled();
@@ -100,5 +114,118 @@ describe('CloudflareRealtimeViewer control plane', () => {
     );
     expect(api.closeSession).toHaveBeenCalledWith('viewer-media');
     expect(api.closeSession).toHaveBeenCalledWith('viewer-control');
+  });
+
+  it('rebuilds only the control peer when reliable input acknowledgements stop', async () => {
+    jest.useFakeTimers();
+    try {
+      const mediaPeer = makePeer();
+      const firstControlPeer = makePeer();
+      const replacementControlPeer = makePeer();
+      let sessionSequence = 0;
+      const api = {
+        createSession: jest.fn(async () => ({
+          sessionId: ['viewer-media', 'viewer-control-1', 'viewer-control-2'][sessionSequence++],
+        })),
+        addTracks: jest.fn(async () => ({
+          requiresImmediateRenegotiation: true,
+          sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
+          tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
+        })),
+        renegotiate: jest.fn(async () => undefined),
+        establishDataChannelTransport: jest.fn(async () => ({
+          requiresImmediateRenegotiation: true,
+          sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
+        })),
+        addDataChannels: jest.fn(async () => ({
+          dataChannels: [
+            {
+              dataChannelName: 'aglit-remote-desktop-input-v1',
+              id: 7,
+              location: 'local' as const,
+            },
+          ],
+        })),
+        closeSession: jest.fn(async () => undefined),
+      };
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:heartbeat-recovery',
+        createPeer: jest
+          .fn()
+          .mockReturnValueOnce(mediaPeer as unknown as RTCPeerConnection)
+          .mockReturnValueOnce(firstControlPeer as unknown as RTCPeerConnection)
+          .mockReturnValueOnce(replacementControlPeer as unknown as RTCPeerConnection),
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+
+      await viewer.connect();
+      for (let attempt = 0; attempt < 10 && firstControlPeer.channels.length === 0; attempt += 1) {
+        await Promise.resolve();
+      }
+      firstControlPeer.channels[0]?.channel.emit('message', {
+        data: JSON.stringify({
+          type: 'inputControlReady',
+          protocolVersion: 2,
+          heartbeatIntervalMs: 1_000,
+          heartbeatTimeoutMs: 3_000,
+        }),
+      });
+      expect(firstControlPeer.channels[0]?.channel.send).toHaveBeenCalledWith(
+        expect.stringContaining('"type":"inputPing"')
+      );
+      const firstChannel = firstControlPeer.channels[0]!.channel;
+      const answerLatestHeartbeat = () => {
+        const payloads = firstChannel.send.mock.calls
+          .map(([value]) => {
+            try {
+              return JSON.parse(String(value));
+            } catch {
+              return null;
+            }
+          })
+          .filter(value => value?.type === 'inputPing');
+        const heartbeat = payloads.at(-1);
+        if (heartbeat) {
+          firstChannel.emit('message', {
+            data: JSON.stringify({
+              type: 'inputPong',
+              nonce: heartbeat.nonce,
+              sentAt: heartbeat.sentAt,
+              hostReceivedAt: Date.now(),
+            }),
+          });
+        }
+      };
+      answerLatestHeartbeat();
+      viewer.inputTransport.send(
+        JSON.stringify({ type: 'click', inputDebugId: 'missing-ack-click', seq: 1 })
+      );
+
+      await jest.advanceTimersByTimeAsync(1_000);
+      answerLatestHeartbeat();
+      await jest.advanceTimersByTimeAsync(1_000);
+      answerLatestHeartbeat();
+      await jest.advanceTimersByTimeAsync(1_000);
+      for (
+        let attempt = 0;
+        attempt < 10 && replacementControlPeer.channels.length === 0;
+        attempt += 1
+      ) {
+        await Promise.resolve();
+      }
+
+      expect(api.closeSession).toHaveBeenCalledWith('viewer-control-1');
+      expect(firstControlPeer.close).toHaveBeenCalled();
+      expect(replacementControlPeer.channels).toHaveLength(1);
+      expect(mediaPeer.close).not.toHaveBeenCalled();
+      expect(viewer.inputTransport.readyState).toBe('open');
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

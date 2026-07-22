@@ -31,6 +31,10 @@ export type RemoteDesktopInputFallbackTelemetry = {
 
 type TelemetryHandler = (event: RemoteDesktopInputFallbackTelemetry) => void;
 
+const RELIABLE_FALLBACK_MAX_QUEUE_DEPTH = 32;
+const RELIABLE_FALLBACK_MAX_AGE_MS = 3_000;
+const FALLBACK_DISPATCH_TIMEOUT_MS = 3_000;
+
 export type RemoteDesktopInputFallbackScheduler = {
   update(fallback: FallbackInput | undefined, buildPayload: BuildPayload): void;
   sendReliable(payload: Record<string, unknown>): Promise<boolean>;
@@ -84,8 +88,17 @@ export const createRemoteDesktopInputFallbackScheduler = (
       seq: typeof enrichedPayload.seq === 'number' ? enrichedPayload.seq : undefined,
     };
     emit('dispatch-start', job, telemetry);
+    let timeout: ReturnType<typeof setTimeout> | null = null;
     try {
-      await fallback(enrichedPayload);
+      await Promise.race([
+        fallback(enrichedPayload),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => {
+            reject(new Error(`Remote input fallback timed out after ${FALLBACK_DISPATCH_TIMEOUT_MS}ms`));
+          }, FALLBACK_DISPATCH_TIMEOUT_MS);
+          timeout.unref?.();
+        }),
+      ]);
       job.resolves.forEach(resolve => resolve(true));
       emit('dispatch-complete', job, telemetry);
       return true;
@@ -97,6 +110,10 @@ export const createRemoteDesktopInputFallbackScheduler = (
       job.resolves.forEach(resolve => resolve(false));
       emit('dispatch-failed', job, telemetry);
       return false;
+    } finally {
+      if (timeout) {
+        clearTimeout(timeout);
+      }
     }
   };
 
@@ -106,7 +123,14 @@ export const createRemoteDesktopInputFallbackScheduler = (
     try {
       while (reliableQueue.length > 0) {
         const job = reliableQueue.shift();
-        if (job) await dispatch(job);
+        if (!job) continue;
+        const queuedAgeMs = Math.max(0, Date.now() - job.queuedAt);
+        if (queuedAgeMs >= RELIABLE_FALLBACK_MAX_AGE_MS) {
+          job.resolves.forEach(resolve => resolve(false));
+          emit('dropped', job, { queuedAgeMs });
+          continue;
+        }
+        await dispatch(job);
       }
     } finally {
       reliableInFlight = false;
@@ -156,6 +180,11 @@ export const createRemoteDesktopInputFallbackScheduler = (
             queuedAt: Date.now(),
             resolves: [resolve],
           };
+          if (reliableQueue.length >= RELIABLE_FALLBACK_MAX_QUEUE_DEPTH) {
+            resolve(false);
+            emit('dropped', job, { queuedAgeMs: 0 });
+            return;
+          }
           reliableQueue.push(job);
           emit('queued', job);
         }

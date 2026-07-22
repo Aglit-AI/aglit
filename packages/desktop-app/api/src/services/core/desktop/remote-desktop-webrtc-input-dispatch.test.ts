@@ -221,6 +221,42 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     });
   });
 
+  it('drops stale reliable desktop input before any native side effect', async () => {
+    setProcessPlatform('darwin');
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 100, y: 50, width: 1440, height: 900 } },
+      ]),
+      getFrontmostWindow: jest.fn(),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'click',
+      target: {
+        streamType: 'desktop',
+        chatSessionId: 'session-1',
+        streamId: 'display-1',
+        webrtcSessionId: 'webrtc-stale-click',
+        displayId: 1,
+      },
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+      clientSentAtEpochMs: Date.now() - 75_000,
+      inputDebugId: 'stale-click-proof',
+    } as any);
+
+    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
+    expect(desktopService.getDisplays).not.toHaveBeenCalled();
+    expect(desktopService.getFrontmostWindow).not.toHaveBeenCalled();
+  });
+
   it('routes macOS desktop WebRTC drags through the direct worker during dispatch', async () => {
     setProcessPlatform('darwin');
     const browserService = {};
@@ -397,6 +433,142 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       { waitForResponse: false }
     );
     expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not hold click completion behind slow desktop binding discovery', async () => {
+    setProcessPlatform('darwin');
+    let resolveWindow: ((window: Record<string, unknown>) => void) | undefined;
+    const windowLookup = new Promise<Record<string, unknown>>(resolve => {
+      resolveWindow = resolve;
+    });
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+      ]),
+      getFrontmostWindow: jest.fn(() => windowLookup),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const target = {
+      streamType: 'desktop' as const,
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-slow-binding',
+      displayId: 1,
+    };
+    let clickCompleted = false;
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'click',
+      target,
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    }).then(() => {
+      clickCompleted = true;
+    });
+    expect(clickCompleted).toBe(true);
+
+    let typeCompleted = false;
+    const typeDispatch = dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target,
+      text: 'after click',
+    }).then(() => {
+      typeCompleted = true;
+    });
+    await Promise.resolve();
+    expect(typeCompleted).toBe(false);
+
+    resolveWindow?.({
+      id: 78,
+      title: 'Delayed routing target',
+      appId: 'com.apple.TextEdit',
+      ownerName: 'TextEdit',
+      ownerProcessId: 4848,
+      bounds: { x: 0, y: 0, width: 800, height: 600 },
+      isFrontmost: true,
+    });
+    await typeDispatch;
+    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith(
+      { type: 'type', text: 'after click', pid: 4848 },
+      undefined,
+      { waitForResponse: false }
+    );
+  });
+
+  it('does not let an older slow click capture overwrite a newer binding', async () => {
+    setProcessPlatform('darwin');
+    let resolveFirst: ((window: Record<string, unknown>) => void) | undefined;
+    let resolveSecond: ((window: Record<string, unknown>) => void) | undefined;
+    const firstLookup = new Promise<Record<string, unknown>>(resolve => {
+      resolveFirst = resolve;
+    });
+    const secondLookup = new Promise<Record<string, unknown>>(resolve => {
+      resolveSecond = resolve;
+    });
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+      ]),
+      getFrontmostWindow: jest
+        .fn()
+        .mockImplementationOnce(() => firstLookup)
+        .mockImplementationOnce(() => secondLookup),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const target = {
+      streamType: 'desktop' as const,
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-capture-generation',
+      displayId: 1,
+    };
+    const click = {
+      type: 'click' as const,
+      target,
+      x: 10,
+      y: 20,
+      clickType: 'left' as const,
+      coordinateSystem: 'display' as const,
+    };
+    await dispatchWebRtcInput('agent-1', 'session-1', click);
+    await dispatchWebRtcInput('agent-1', 'session-1', { ...click, x: 30 });
+
+    resolveSecond?.({
+      id: 80,
+      appId: 'com.apple.TextEdit',
+      ownerName: 'TextEdit',
+      ownerProcessId: 5050,
+    });
+    await Promise.resolve();
+    resolveFirst?.({
+      id: 79,
+      appId: 'com.apple.Notes',
+      ownerName: 'Notes',
+      ownerProcessId: 4949,
+    });
+    await Promise.resolve();
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target,
+      text: 'newest target',
+    });
+
+    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith(
+      { type: 'type', text: 'newest target', pid: 5050 },
+      undefined,
+      { waitForResponse: false }
+    );
   });
 
   it('keeps desktop typing pinned to the clicked PID without looking up the frontmost window', async () => {
@@ -965,6 +1137,53 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     } finally {
       process.env.AGLIT_USER_DATA_PATH = priorUserDataPath;
       jest.useRealTimers();
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('caps persisted user actions so input audit IO stays bounded over time', async () => {
+    jest.useRealTimers();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-webrtc-user-actions-cap-'));
+    const priorUserDataPath = process.env.AGLIT_USER_DATA_PATH;
+    process.env.AGLIT_USER_DATA_PATH = tempRoot;
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-1');
+    const userActionsPath = path.join(sessionPath, 'user-actions.json');
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      userActionsPath,
+      JSON.stringify({
+        sessionId: 'session-1',
+        agentId: 'agent-1',
+        actions: Array.from({ length: 510 }, (_, index) => ({ type: 'key', index })),
+      })
+    );
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return {
+          hasSession: jest.fn(() => true),
+          clickAtCoordinates: jest.fn(async () => undefined),
+        };
+      }
+      if (token === DesktopService) return {};
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    try {
+      await dispatchWebRtcInput('agent-1', 'session-1', {
+        type: 'click',
+        target: { streamType: 'browser', tabId: 42, windowId: 'window-1' },
+        x: 10,
+        y: 20,
+      });
+      await new Promise(resolve => setTimeout(resolve, 1_800));
+
+      const payload = JSON.parse(fs.readFileSync(userActionsPath, 'utf8'));
+      expect(payload.actions).toHaveLength(500);
+      expect(payload.actions[0]).toMatchObject({ type: 'key', index: 11 });
+      expect(payload.actions.at(-1)).toMatchObject({ type: 'click' });
+    } finally {
+      process.env.AGLIT_USER_DATA_PATH = priorUserDataPath;
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
   });
