@@ -247,7 +247,7 @@ const taskSchedulerRepeatedDebugLogStates = new Map<
   string,
   { signature: string; loggedAt: number }
 >();
-const DEFAULT_TASK_LAUNCH_RESERVATION_TTL_MS = 30_000;
+const DEFAULT_TASK_LAUNCH_RESERVATION_TTL_MS = DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS;
 const DEFAULT_TASK_TICK_STALE_TIMEOUT_MS = 2 * 60_000;
 // Bound automatic scheduling by available provider capacity so restart recovery can fill
 // the intended parallel task slots without oversubscribing the model proxy. Explicit
@@ -2766,7 +2766,8 @@ export class TaskSchedulerService {
       this.decrementActiveRun(task.id);
       throw error;
     }
-    void execution.completion.finally(() => {
+    void execution.completion.finally(async () => {
+      await this.waitForProviderStartupOrTerminalRun(task, execution.runId);
       admission.reservation.release();
       this.decrementActiveRun(task.id);
     });
@@ -3016,6 +3017,7 @@ export class TaskSchedulerService {
         throw error;
       }
       void execution.completion.finally(async () => {
+        await this.waitForProviderStartupOrTerminalRun(task, execution.runId);
         if (emailInbound) {
           try {
             await this.markWebhookEmailEventProcessed(task, emailInbound);
@@ -3260,6 +3262,7 @@ export class TaskSchedulerService {
             throw error;
           }
           void execution.completion.finally(async () => {
+            await this.waitForProviderStartupOrTerminalRun(task, execution.runId);
             try {
               await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
               if (trigger.consumeMessage && mailboxIdentity !== 'default') {
@@ -3549,7 +3552,8 @@ export class TaskSchedulerService {
         agentId: execution.agentId ?? null,
       });
       execution.completion
-        .finally(() => {
+        .finally(async () => {
+          await this.waitForProviderStartupOrTerminalRun(task, execution.runId);
           admission.reservation.release();
           this.decrementActiveRun(task.id);
         })
@@ -3869,6 +3873,24 @@ export class TaskSchedulerService {
       coerceOptionalString(args.create_session_id) !== undefined ||
       coerceOptionalString(args.createSessionId) !== undefined
     );
+  }
+
+  private async waitForProviderStartupOrTerminalRun(task: Task, runId: string): Promise<void> {
+    const toolId = task.sequence?.tool?.config?.toolId;
+    if (toolId !== TOOL_IDS.chat && toolId !== 'p1_system_chat') return;
+    const deadline = Date.now() + DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS;
+    while (Date.now() < deadline) {
+      if (this.hasActiveProviderForTask(task)) return;
+      const run = await this.taskService.getTaskRun(task.id, runId).catch(() => null);
+      if (run && run.status !== 'running') return;
+      await new Promise(resolve => setTimeout(resolve, 1_000));
+    }
+    appendTaskSchedulerDebugLog('task.provider_startup_reservation_expired', {
+      taskId: task.id,
+      ticketId: task.ticketId,
+      runId,
+      graceMs: DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS,
+    });
   }
 
   private async getLatestTaskRun(taskId: string): Promise<TaskRunDetail | null> {
