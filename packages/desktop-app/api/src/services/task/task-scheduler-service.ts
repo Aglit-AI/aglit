@@ -3636,9 +3636,10 @@ export class TaskSchedulerService {
         continue;
       }
 
-      const admission = reserveAutomaticProviderStart({
+      const reservationId = `task-scheduler:${task.id}:time:${now.getTime()}`;
+      let admission = reserveAutomaticProviderStart({
         source: 'task-scheduler',
-        reservationId: `task-scheduler:${task.id}:time:${now.getTime()}`,
+        reservationId,
         sessionIds: [this.getExistingTaskSessionId(task)].filter(
           (value): value is string => typeof value === 'string' && value.length > 0
         ),
@@ -3648,6 +3649,40 @@ export class TaskSchedulerService {
         priority: getTaskPriority(task),
         p0TaskIds,
       });
+      let admissionDecision: TaskAdmissionDecision = {
+        outcome: 'accepted',
+        priority: getTaskPriority(task),
+        reason: 'capacity_available',
+      };
+      if (
+        !admission.accepted &&
+        admission.reason === 'max_concurrency' &&
+        getTaskPriority(task) === 'p0'
+      ) {
+        const reclaimed = await this.reclaimCapacityForP0(task);
+        if (reclaimed) {
+          admission = reserveAutomaticProviderStart({
+            source: 'task-scheduler',
+            reservationId,
+            sessionIds: [this.getExistingTaskSessionId(task)].filter(
+              (value): value is string => typeof value === 'string' && value.length > 0
+            ),
+            taskIds: [task.id, task.ticketId].filter(
+              (value): value is string => typeof value === 'string' && value.length > 0
+            ),
+            priority: 'p0',
+            p0TaskIds,
+          });
+          admissionDecision = {
+            outcome: 'priority_reclaimed',
+            priority: 'p0',
+            reason: 'max_concurrency_reclaimed',
+            reclaimedTaskId: reclaimed.taskId,
+            reclaimedSessionId: reclaimed.sessionId,
+            reclaimedPriority: reclaimed.priority,
+          };
+        }
+      }
       if (!admission.accepted) {
         dueCandidates[dueCandidates.length - 1].reason = admission.reason;
         continue;
@@ -3661,13 +3696,7 @@ export class TaskSchedulerService {
           triggerSource: 'time',
           ...(getTaskPriority(task) === 'p0'
             ? {
-                runtime: {
-                  admission: {
-                    outcome: 'accepted',
-                    priority: 'p0',
-                    reason: 'capacity_available',
-                  },
-                },
+                runtime: { admission: admissionDecision },
               }
             : {}),
         });
