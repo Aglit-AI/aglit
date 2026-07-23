@@ -3486,16 +3486,7 @@ export class TaskSchedulerService {
       return;
     }
 
-    const activeHeavyDeployLease = readActiveHeavyDeployLease();
-    if (activeHeavyDeployLease) {
-      appendRepeatedTaskSchedulerDebugLog('tick.heavy_deploy_hold', {
-        label: activeHeavyDeployLease.label,
-        pid: activeHeavyDeployLease.pid,
-        heartbeatAt: activeHeavyDeployLease.heartbeatAt,
-      });
-    } else {
-      this.runEmailTriggersIfIdle(tasks);
-    }
+    this.runEmailTriggersIfIdle(tasks);
 
     const now = new Date();
     const providerLimitCooldownActive = (await readTaskProviderLimitCooldown()).active;
@@ -3622,31 +3613,24 @@ export class TaskSchedulerService {
         reason: 'due',
       });
 
-      if (isTaskResumptionDisabled()) {
+      const isP0 = getTaskPriority(task) === 'p0';
+
+      if (isTaskResumptionDisabled() && !isP0) {
         dueCandidates[dueCandidates.length - 1].reason = 'task_resumption_disabled';
         continue;
       }
 
-      if (providerLimitCooldownActive) {
+      if (providerLimitCooldownActive && !isP0) {
         dueCandidates[dueCandidates.length - 1].reason = 'provider_limit_cooldown';
-        continue;
-      }
-
-      // Managed builds, signing, and bundle transfer are deliberately I/O and CPU intensive.
-      // Starting a background provider during that window makes its startup look orphaned and
-      // consumes retry limits even though the task itself is healthy. Preserve nextRunAt and let
-      // the first post-deploy tick launch the exact same canonical task.
-      if (activeHeavyDeployLease) {
-        dueCandidates[dueCandidates.length - 1].reason = 'heavy_deploy_in_progress';
         continue;
       }
 
       const activeScheduledRunCount =
         activeScheduledRunsAtTickStart + scheduledStartsReservedThisTick;
       if (
-        (getTaskPriority(task) !== 'p0' &&
-          activeScheduledRunCount >= this.getMaxScheduledTaskRuns()) ||
-        scheduledStartsReservedThisTick >= maxStartsThisTick
+        !isP0 &&
+        (activeScheduledRunCount >= this.getMaxScheduledTaskRuns() ||
+          scheduledStartsReservedThisTick >= maxStartsThisTick)
       ) {
         dueCandidates[dueCandidates.length - 1].reason = 'max_concurrency';
         continue;

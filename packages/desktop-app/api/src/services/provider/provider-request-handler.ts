@@ -1,7 +1,6 @@
 ﻿import * as crypto from 'crypto';
 import type { Request, Response } from 'express';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
@@ -70,8 +69,11 @@ import type { AdapterInvocationContext, ProviderEventPayload } from './adapters/
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
-import { PathManager } from '../../utils/path-manager';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../../utils/chat-session-focus';
+import {
+  resolveAglitWorkspaceRoot,
+  resolveProviderWorkingDirectory,
+} from '../../utils/workspace-root';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
@@ -1103,67 +1105,10 @@ const readSessionProviderLockFromConversation = (
   return undefined;
 };
 
-const isAppBundleExecutableDirectory = (directory: string): boolean => {
-  const normalized = path.normalize(directory);
-  const marker = `${path.sep}Contents${path.sep}MacOS`;
-  return normalized.includes(`.app${marker}`) || normalized.endsWith(marker);
-};
+export const resolveWorkspaceRootForTest = resolveAglitWorkspaceRoot;
 
-export const resolveWorkspaceRootForTest = (homeDirectory = os.homedir()): string | null => {
-  const envWorkspaceRoot = process.env.AGLIT_WORKSPACE_ROOT?.trim();
-  if (envWorkspaceRoot) {
-    const resolvedEnvRoot = path.resolve(envWorkspaceRoot);
-    if (fs.existsSync(resolvedEnvRoot) && !isAppBundleExecutableDirectory(resolvedEnvRoot)) {
-      return resolvedEnvRoot;
-    }
-  }
-
-  const detectedWorkspaceRoot = PathManager.findWorkspaceRoot();
-  if (detectedWorkspaceRoot) {
-    const resolvedDetectedRoot = path.resolve(detectedWorkspaceRoot);
-    if (
-      fs.existsSync(resolvedDetectedRoot) &&
-      !isAppBundleExecutableDirectory(resolvedDetectedRoot)
-    ) {
-      return resolvedDetectedRoot;
-    }
-  }
-
-  for (const projectsDirectory of ['Projects', 'Developer', 'Code', 'src']) {
-    const baseDirectory = path.join(homeDirectory, projectsDirectory);
-    if (!fs.existsSync(baseDirectory)) continue;
-    let entries: fs.Dirent[] = [];
-    try {
-      entries = fs.readdirSync(baseDirectory, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const candidate = path.join(baseDirectory, entry.name);
-      const packageJsonPath = path.join(candidate, 'package.json');
-      if (!fs.existsSync(path.join(candidate, 'packages')) || !fs.existsSync(packageJsonPath)) {
-        continue;
-      }
-      try {
-        const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as {
-          name?: string;
-          workspaces?: unknown;
-        };
-        if (packageJson.name === 'aglit-ai-monorepo' && packageJson.workspaces) {
-          return fs.realpathSync(candidate);
-        }
-      } catch {
-        // Continue searching conventional project directories.
-      }
-    }
-  }
-
-  const cwd = path.resolve(process.cwd());
-  return fs.existsSync(cwd) && !isAppBundleExecutableDirectory(cwd) ? cwd : null;
-};
-
-const resolveWorkspaceRoot = resolveWorkspaceRootForTest;
+const resolveCodingWorkspace = (): string =>
+  resolveAglitWorkspaceRoot() ?? resolveProviderWorkingDirectory();
 
 export const resolveNativeSearchWorkspacePathForTest = (
   sessionWorkingDirectory: string | undefined
@@ -4893,7 +4838,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             updatedConfig.autoApproveTools = sessionAutoApproveTools;
           }
           if (sessionAutoApproveTools === true) {
-            const workspaceRoot = resolveWorkspaceRoot();
+            const workspaceRoot = resolveCodingWorkspace();
             if (workspaceRoot) {
               updatedConfig.project = workspaceRoot;
               updatedConfig.workingDirectory = workspaceRoot;
@@ -5536,17 +5481,22 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             hasAglitModelProxyToken,
             hasAdditionalModelProxyEnv: hasAdditionalModelProxyToken,
           });
+          const defaultWorkingDirectory = resolveProviderWorkingDirectory();
+          const codingWorkingDirectory = resolveCodingWorkspace();
           const nativeSearchWorkspacePath =
             resolveNativeSearchWorkspacePathForTest(
-              sessionConfigWorkingDirectory ?? resolveWorkspaceRoot() ?? undefined
+              sessionConfigWorkingDirectory ??
+                (sessionAutoApproveTools === true
+                  ? codingWorkingDirectory
+                  : defaultWorkingDirectory)
             ) ?? undefined;
           const invocationWorkingDirectory = sessionConfigWorkingDirectory
             ? sessionConfigWorkingDirectory
             : invocationProvider === 'codex'
               ? nativeSearchWorkspacePath
               : sessionAutoApproveTools === true
-                ? (resolveWorkspaceRoot() ?? sessionPath)
-                : sessionPath;
+                ? codingWorkingDirectory
+                : defaultWorkingDirectory;
           sessionOrchestratorService
             .startInvocation({
               provider: invocationProvider,

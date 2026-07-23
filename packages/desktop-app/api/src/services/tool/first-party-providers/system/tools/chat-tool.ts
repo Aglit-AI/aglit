@@ -221,6 +221,10 @@ import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { writeWavFile } from '../../../../voice/voice-stt-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import {
+  resolveAglitWorkspaceRoot,
+  resolveProviderWorkingDirectory,
+} from '../../../../../utils/workspace-root';
+import {
   openChatSessionDeepLink,
   parseSessionFocusFlag,
 } from '../../../../../utils/chat-session-focus';
@@ -3550,21 +3554,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private resolvePreferredProjectPath(): string | null {
-    const envWorkspace = process.env.AGLIT_WORKSPACE_ROOT?.trim();
-    if (envWorkspace) {
-      const resolvedEnv = path.resolve(envWorkspace);
-      if (fs.existsSync(resolvedEnv)) {
-        return resolvedEnv;
-      }
-    }
-
-    const workspaceRoot = PathManager.findWorkspaceRoot();
-    if (workspaceRoot && fs.existsSync(workspaceRoot)) {
-      return path.resolve(workspaceRoot);
-    }
-
-    const cwd = path.resolve(process.cwd());
-    return fs.existsSync(cwd) ? cwd : null;
+    return resolveAglitWorkspaceRoot() ?? resolveProviderWorkingDirectory();
   }
 
   private async persistSessionProjectPath(sessionPath: string): Promise<void> {
