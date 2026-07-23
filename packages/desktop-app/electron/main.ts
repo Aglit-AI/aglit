@@ -7095,22 +7095,19 @@ const scheduleStaleCodexRecoveryPasses = (): void => {
     return;
   }
   staleCodexRecoveryScheduled = true;
-  void recoverStaleCodexProviderInvocations()
-    .then(result => {
-      console.log('[Startup] Codex native recovery result:', result);
-    })
-    .catch(error => {
-      console.warn('⚠️ [Startup] Codex native recovery failed:', error);
-    });
-  setTimeout(() => {
+  const runRecovery = (label: string): void => {
     void recoverStaleCodexProviderInvocations()
       .then(result => {
-        console.log('[Startup] Delayed Codex native recovery result:', result);
+        console.log(`[Startup] ${label} Codex native recovery result:`, result);
       })
       .catch(error => {
-        console.warn('⚠️ [Startup] Delayed Codex native recovery failed:', error);
+        console.warn(`⚠️ [Startup] ${label} Codex native recovery failed:`, error);
       });
-  }, 10_000).unref?.();
+  };
+  // Recovery performs bounded synchronous filesystem reads. Keep those off the critical startup
+  // path so the API health listener is available before preserved sessions are inspected.
+  setTimeout(() => runRecovery('Initial delayed'), 30_000).unref?.();
+  setTimeout(() => runRecovery('Follow-up delayed'), 90_000).unref?.();
 };
 
 const scheduleStaleCodexRecoveryWhenActive = (): void => {

@@ -752,6 +752,14 @@ const INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS,
   60 * 1000
 ); // default 1 minute
+const INACTIVE_CODEX_RECOVERY_SCAN_LIMIT = parsePositiveIntOrFallback(
+  process.env.AGLIT_INACTIVE_CODEX_RECOVERY_SCAN_LIMIT,
+  100
+);
+const CODEX_RECOVERY_LOG_TAIL_MAX_BYTES = parsePositiveIntOrFallback(
+  process.env.AGLIT_CODEX_RECOVERY_LOG_TAIL_MAX_BYTES,
+  512 * 1024
+);
 const ACTIVE_INVOCATION_ACTIVITY_PERSIST_INTERVAL_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_ACTIVE_INVOCATION_ACTIVITY_PERSIST_INTERVAL_MS,
   5 * 1000
@@ -2025,7 +2033,7 @@ export const extractLatestCodexSessionIdFromLog = (logPath: string): string | nu
     if (!stats.isFile() || stats.size <= 0) {
       return null;
     }
-    const maxBytes = 16 * 1024 * 1024;
+    const maxBytes = CODEX_RECOVERY_LOG_TAIL_MAX_BYTES;
     const fd = fs.openSync(logPath, 'r');
     try {
       const bytesToRead = Math.min(stats.size, maxBytes);
@@ -2361,7 +2369,11 @@ const discoverRecoverableInactiveCodexSessions = (
       continue;
     }
 
-    for (const entry of entries) {
+    // Session roots can contain thousands of historical runs. APFS returns directory entries in
+    // insertion order in practice, so inspect the newest bounded tail first and let later sweeps
+    // handle additional work instead of blocking API readiness with unbounded synchronous I/O.
+    const boundedEntries = entries.slice(-INACTIVE_CODEX_RECOVERY_SCAN_LIMIT).reverse();
+    for (const entry of boundedEntries) {
       if (!entry.isDirectory()) {
         continue;
       }
