@@ -61,6 +61,7 @@ export class CloudflareRealtimeViewer {
   private reconnectAttempt = 0;
   private closed = false;
   private inputHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+  private inputControlReadyTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingInputHeartbeat: { nonce: string; sentAt: number } | null = null;
   private controlRestartPromise: Promise<void> | null = null;
   private inputHeartbeatSequence = 0;
@@ -110,7 +111,7 @@ export class CloudflareRealtimeViewer {
       get readyState() {
         return viewer.closed
           ? 'closed'
-          : viewer.inputChannel?.readyState === 'open'
+          : viewer.inputChannel?.readyState === 'open' && viewer.inputControlProtocolEnabled
             ? 'open'
             : 'connecting';
       },
@@ -345,6 +346,19 @@ export class CloudflareRealtimeViewer {
           sentAt: Date.now(),
         };
         inputChannel.send(JSON.stringify(hello));
+        if (this.inputControlReadyTimer != null) {
+          globalThis.clearTimeout(this.inputControlReadyTimer);
+        }
+        this.inputControlReadyTimer = globalThis.setTimeout(() => {
+          if (
+            !this.closed &&
+            inputChannel === this.inputChannel &&
+            inputChannel.readyState === 'open' &&
+            !this.inputControlProtocolEnabled
+          ) {
+            void this.restartControlPlane('input-control-ready-timeout');
+          }
+        }, INPUT_HEARTBEAT_TIMEOUT_MS);
       };
       if (inputChannel.readyState === 'open') {
         sendControlHello();
@@ -468,6 +482,10 @@ export class CloudflareRealtimeViewer {
       (message as RemoteDesktopInputControlReady).protocolVersion >= 2 &&
       channel.readyState === 'open'
     ) {
+      if (this.inputControlReadyTimer != null) {
+        globalThis.clearTimeout(this.inputControlReadyTimer);
+        this.inputControlReadyTimer = null;
+      }
       this.inputControlProtocolEnabled = true;
       console.info('[CloudflareRealtimeViewer] Input heartbeat protocol enabled', {
         correlationId: this.options.correlationId,
@@ -572,6 +590,10 @@ export class CloudflareRealtimeViewer {
   }
 
   private disposeControlPlane(): void {
+    if (this.inputControlReadyTimer != null) {
+      globalThis.clearTimeout(this.inputControlReadyTimer);
+      this.inputControlReadyTimer = null;
+    }
     this.clearInputHeartbeat();
     this.inputControlProtocolEnabled = false;
     this.pendingReliableInputAcks.clear();
