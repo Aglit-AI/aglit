@@ -1173,10 +1173,7 @@ export abstract class BaseBrowserTool extends BaseTool {
 
       const baseMeta = (result._meta as Record<string, unknown> | undefined) ?? {};
 
-      // Use existing toolReason if tool already set one, otherwise resolve it
-      const existingToolReason = (baseMeta as any).toolReason;
-      const toolReason =
-        existingToolReason || this.resolveToolReason(actionType, args, { ...args, ...baseMeta });
+      const toolReason = this.resolveToolReason(actionType, args, { ...args, ...baseMeta });
 
       const annotatedResult: CallToolResult = {
         ...result,

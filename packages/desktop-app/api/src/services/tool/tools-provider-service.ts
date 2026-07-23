@@ -14,6 +14,7 @@ import {
 } from './tool-provider-types';
 import { normalizeSampleUtterances } from './sample-utterance-matching-service';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from './tool-response-size';
+import { buildDefaultToolReason } from './tool-reason';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
@@ -24,6 +25,11 @@ import { PendingUserMessageService } from '../chat/pending-user-message-service'
 import { SessionTodoService } from '../chat/session-todo-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { SemanticMatchingService } from './semantic-matching-service';
+import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
+import {
+  buildTaskProgressHint,
+  resolveTaskProgressCheckpoint,
+} from '../task/task-progress-update-contract';
 import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
 import {
   appendTodoProgressHint,
@@ -218,7 +224,9 @@ export class ToolsProviderService {
     @inject(SemanticMatchingService)
     private readonly semanticService?: SemanticMatchingService,
     @inject(delay(() => SessionTodoService))
-    private readonly sessionTodoService?: SessionTodoService
+    private readonly sessionTodoService?: SessionTodoService,
+    @inject(delay(() => DurableTaskRuntimeStore))
+    private readonly durableTaskRuntimeStore?: DurableTaskRuntimeStore
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
@@ -689,9 +697,13 @@ export class ToolsProviderService {
             }
           }
         }
+        const taskProgressCheckpoint = this.durableTaskRuntimeStore
+          ? await resolveTaskProgressCheckpoint(this.durableTaskRuntimeStore, enrichedContext)
+          : null;
         const todoProgressHint = [
           appendTodoProgressHint(finalResult._meta?.x_aglit_ai_hint),
           requiredTodoStateHint,
+          taskProgressCheckpoint ? buildTaskProgressHint(taskProgressCheckpoint) : null,
         ]
           .filter((hint): hint is string => Boolean(hint))
           .join('\n\n');
@@ -709,6 +721,33 @@ export class ToolsProviderService {
           };
         }
       }
+
+      // Tool implementations may retain the model-supplied reason for approvals and internal
+      // audit data, but completed user-facing presentation must be bounded and deterministic.
+      // Apply this at the shared return boundary so individual providers cannot leak internal
+      // implementation detail by writing their own `_meta.toolReason`.
+      const presentationToolReason = buildDefaultToolReason(
+        typeof args?.action === 'string' && args.action.trim().length > 0
+          ? args.action
+          : toolNameForMetrics,
+        {
+          displayName: resolvedDisplayName,
+          toolName: toolNameForMetrics,
+        }
+      );
+      finalResult = {
+        ...finalResult,
+        metadata: {
+          ...(finalResult.metadata && typeof finalResult.metadata === 'object'
+            ? (finalResult.metadata as Record<string, unknown>)
+            : {}),
+          toolReason: presentationToolReason,
+        },
+        _meta: {
+          ...finalResult._meta,
+          toolReason: presentationToolReason,
+        },
+      };
 
       const durationMs = performance.now() - executionStart;
       this.recordToolExecutionMetric(
