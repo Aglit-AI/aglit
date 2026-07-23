@@ -26,6 +26,8 @@ A 30-minute production capture after the realtime index deployment still showed 
 
 A follow-up capture on 2026-07-23 showed that an isolate-local one-second cache was insufficient: the last-24-hour rate reached 41.6 reads/s, 3.5 writes/s, and 0.2 lists/s. Isolate churn and concurrent authenticated polling repeatedly missed the local cache. The validation layer therefore uses the Worker Cache API as a POP-shared, one-second positive cache in front of the canonical KV record.
 
+The first 30-minute window after deploying that auth cache still measured 70.2 reads/s, 2.6 writes/s, and 0.7 lists/s. Sampled events showed `authorization-session-validate` requests completing with zero KV reads, so the remaining read amplification was attributed to `realtime-session-load` for `remote-desktop-realtime-session:` records. Read-only scope enumeration and source-track validation now use the same bounded POP-shared caching pattern; mutation and deletion paths deliberately bypass it.
+
 ## Realtime storage contract
 
 Realtime records remain inside the existing authenticated `USER_SESSIONS` boundary and retain a 24-hour TTL.
@@ -50,9 +52,24 @@ Operation budgets per logical call:
 | publisher mutation | 0 | 2 | 0 |
 | indexed publisher lookup | 1 | 0 | 0 |
 | legacy publisher fallback | 1 + members | 0 | pages |
-| exact-scope orchestration query | members | 0 | pages |
+| exact-scope orchestration query | at most 1/member/POP/s | 0 | pages |
+| source-track validation | at most 1/session/POP/s | 0 | 0 |
 
 This reduces mutation writes by 67% for viewers and 50% for publishers. Indexed publisher reads replace an unbounded list-plus-N-read lookup with one bounded read after the new publisher record exists.
+
+### Realtime read-cache contract
+
+Read-only realtime consumers may use a one-second Worker Cache API entry in front of the canonical session record:
+
+- the cache key contains a SHA-256 digest of the realtime session ID and no user, workspace, chat, agent, device, token, or unhashed session identifier;
+- create and mutation writes refresh the cache only after scheduling the canonical storage writes, and delete evicts it;
+- cache entries expire after one second and are accepted only when the embedded realtime session ID matches the requested ID;
+- scope-member enumeration uses caller `realtime-scope-member-load`, source-member migration fallback uses `realtime-source-member-load`, and source-track authorization uses `realtime-source-track-validation`;
+- cached records are permitted only for read-only filtering and source-scope comparison after route authentication and device authorization have succeeded;
+- any operation that mutates or deletes a realtime session must load the canonical KV record. This rule prevents stale read-modify-write updates, lost track/data-channel changes, and authorization decisions based on a prior record version;
+- cache lookup, population, and eviction failures fail open to canonical KV without weakening authorization or changing storage correctness.
+
+During repeated reads of one realtime session, the billed-read target is at most one canonical read per active POP per second. The cache does not change the 24-hour canonical TTL or the existing scope indexes.
 
 ## Authorization validation cache contract
 
@@ -89,6 +106,9 @@ Create Cloudflare notifications or the equivalent billing alerts for:
 - `authorization-session-validate` cache hit rate below 80% for 15 minutes during normal authenticated traffic;
 - shared `cache: edge` hits below 50% of non-isolate validations for 15 minutes, indicating Cache API bypass or POP churn;
 - more than two auth validation misses per active session per second, indicating isolate churn or a bypass regression;
+- realtime read-cache hit rate below 80% for `realtime-scope-member-load`, `realtime-source-member-load`, or `realtime-source-track-validation` during repeated traffic;
+- more than two canonical `remote-desktop-realtime-session:` reads per active realtime session per second in one POP;
+- any cached realtime record used by a mutation or deletion caller; treat this as a correctness incident and roll back immediately;
 - any caller whose sampled weighted operation count grows by more than 50% week over week;
 - more than two production Worker deployments in one hour, to catch deploy/retry loops.
 

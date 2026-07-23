@@ -9,6 +9,72 @@ const REALTIME_SESSION_TTL_SECONDS = 86_400;
 const DEFAULT_REALTIME_STREAM_ID = 'display-1';
 const CLOUDFLARE_REALTIME_REQUEST_TIMEOUT_MS = 15_000;
 const REALTIME_KV_METRIC_SAMPLE_RATE = 0.01;
+const REALTIME_READ_CACHE_TTL_SECONDS = 1;
+
+type RealtimeReadCache = {
+  match(request: Request): Promise<Response | undefined>;
+  put(request: Request, response: Response): Promise<void>;
+  delete(request: Request): Promise<boolean>;
+};
+
+const getRealtimeReadCache = (): RealtimeReadCache | null => {
+  const cacheStorage = (
+    globalThis as typeof globalThis & {
+      caches?: { default?: RealtimeReadCache };
+    }
+  ).caches;
+  return cacheStorage?.default ?? null;
+};
+
+const realtimeReadCacheRequest = (realtimeSessionId: string): Request => {
+  const digest = createHash('sha256').update(realtimeSessionId).digest('hex');
+  return new Request(`https://realtime-session.internal/${digest}`);
+};
+
+const readCachedRealtimeSession = async (
+  realtimeSessionId: string
+): Promise<CloudflareRealtimeSessionRecord | null> => {
+  const cache = getRealtimeReadCache();
+  if (!cache) return null;
+  try {
+    const response = await cache.match(realtimeReadCacheRequest(realtimeSessionId));
+    if (!response) return null;
+    const record = (await response.json()) as CloudflareRealtimeSessionRecord;
+    if (record.realtimeSessionId === realtimeSessionId) return record;
+    await cache.delete(realtimeReadCacheRequest(realtimeSessionId));
+  } catch (error) {
+    console.warn('[CloudflareRealtime] Read cache lookup failed:', error);
+  }
+  return null;
+};
+
+const cacheRealtimeSession = async (record: CloudflareRealtimeSessionRecord): Promise<void> => {
+  const cache = getRealtimeReadCache();
+  if (!cache) return;
+  try {
+    await cache.put(
+      realtimeReadCacheRequest(record.realtimeSessionId),
+      new Response(JSON.stringify(record), {
+        headers: {
+          'Cache-Control': `public, max-age=${REALTIME_READ_CACHE_TTL_SECONDS}`,
+          'Content-Type': 'application/json',
+        },
+      })
+    );
+  } catch (error) {
+    console.warn('[CloudflareRealtime] Read cache write failed:', error);
+  }
+};
+
+const evictCachedRealtimeSession = async (realtimeSessionId: string): Promise<void> => {
+  const cache = getRealtimeReadCache();
+  if (!cache) return;
+  try {
+    await cache.delete(realtimeReadCacheRequest(realtimeSessionId));
+  } catch (error) {
+    console.warn('[CloudflareRealtime] Read cache eviction failed:', error);
+  }
+};
 
 type RealtimeKvMetric = {
   caller: string;
@@ -229,7 +295,7 @@ export const storeCloudflareRealtimeSession = async (
       })
     );
   }
-  await Promise.all(writes);
+  await Promise.all([...writes, cacheRealtimeSession(record)]);
   logRealtimeKvMetric({
     caller: 'realtime-session-update',
     flow: record.participantRole,
@@ -264,7 +330,7 @@ export const createCloudflareRealtimeSession = async (
   // Creating an SFU publisher session does not make it viewable. The active source index is
   // promoted only by storeCloudflareRealtimeSession after a local video track is registered, so
   // a half-started replacement can never hide the last ready publisher during a deploy.
-  await Promise.all(writes);
+  await Promise.all([...writes, cacheRealtimeSession(record)]);
   logRealtimeKvMetric({
     caller: 'realtime-session-create',
     flow: record.participantRole,
@@ -276,11 +342,25 @@ export const createCloudflareRealtimeSession = async (
 
 export const loadCloudflareRealtimeSession = async (
   env: CloudflareRealtimeEnv,
-  realtimeSessionId: string
+  realtimeSessionId: string,
+  options: { readOnlyCache?: boolean; caller?: string } = {}
 ): Promise<CloudflareRealtimeSessionRecord | null> => {
+  if (options.readOnlyCache) {
+    const cached = await readCachedRealtimeSession(realtimeSessionId);
+    if (cached) {
+      logRealtimeKvMetric({
+        caller: options.caller ?? 'realtime-session-load',
+        flow: 'shared',
+        keyPrefix: REALTIME_SESSION_KEY_PREFIX,
+        reads: 0,
+        cache: 'hit',
+      });
+      return cached;
+    }
+  }
   const value = await env.USER_SESSIONS.get(sessionKey(realtimeSessionId), 'text');
   logRealtimeKvMetric({
-    caller: 'realtime-session-load',
+    caller: options.caller ?? 'realtime-session-load',
     flow: 'shared',
     keyPrefix: REALTIME_SESSION_KEY_PREFIX,
     reads: 1,
@@ -288,7 +368,11 @@ export const loadCloudflareRealtimeSession = async (
   });
   if (!value) return null;
   try {
-    return JSON.parse(value) as CloudflareRealtimeSessionRecord;
+    const record = JSON.parse(value) as CloudflareRealtimeSessionRecord;
+    if (options.readOnlyCache && record.realtimeSessionId === realtimeSessionId) {
+      await cacheRealtimeSession(record);
+    }
+    return record;
   } catch {
     return null;
   }
@@ -316,7 +400,7 @@ export const deleteCloudflareRealtimeSession = async (
       }
     }
   }
-  await Promise.all(deletes);
+  await Promise.all([...deletes, evictCachedRealtimeSession(realtimeSessionId)]);
   logRealtimeKvMetric({
     caller: 'realtime-session-delete',
     flow: record?.participantRole ?? 'shared',
@@ -346,7 +430,10 @@ export const listCloudflareRealtimeSessionsForScope = async (
       listed.keys.map(async key => {
         const realtimeSessionId = key.name.slice(prefix.length);
         const record = realtimeSessionId
-          ? await loadCloudflareRealtimeSession(env, realtimeSessionId)
+          ? await loadCloudflareRealtimeSession(env, realtimeSessionId, {
+              readOnlyCache: true,
+              caller: 'realtime-scope-member-load',
+            })
           : null;
         if (!record || !scopeMatches(record, scope)) {
           await env.USER_SESSIONS.delete(key.name);
@@ -401,7 +488,10 @@ export const listCloudflareRealtimeSessionsForSourceScope = async (
       listed.keys.map(async key => {
         const realtimeSessionId = key.name.slice(prefix.length);
         const record = realtimeSessionId
-          ? await loadCloudflareRealtimeSession(env, realtimeSessionId)
+          ? await loadCloudflareRealtimeSession(env, realtimeSessionId, {
+              readOnlyCache: true,
+              caller: 'realtime-source-member-load',
+            })
           : null;
         if (
           !record ||

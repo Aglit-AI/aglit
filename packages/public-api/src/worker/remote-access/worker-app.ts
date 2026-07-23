@@ -11833,7 +11833,10 @@ const handleAddRemoteDesktopRealtimeTracks = async (c: HonoRequestContext) => {
           403
         );
       }
-      const source = await loadCloudflareRealtimeSession(getRemoteEnv(c), sourceSessionId);
+      const source = await loadCloudflareRealtimeSession(getRemoteEnv(c), sourceSessionId, {
+        readOnlyCache: true,
+        caller: 'realtime-source-track-validation',
+      });
       if (!source || !samePublisherSourceScope(source, authorized.record)) {
         return respond(
           { error: 'source_track_forbidden', message: 'Remote track source scope mismatch.' },
