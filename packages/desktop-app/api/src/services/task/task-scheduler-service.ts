@@ -46,8 +46,9 @@ import {
 } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
-import { DurableTaskRuntimeStore } from './durable-task-runtime-store';
+import { DurableTaskRuntimeStore, type DurableTaskRun } from './durable-task-runtime-store';
 import { TaskRunEnqueueService } from './task-run-enqueue-service';
+import { getTaskProgressIntervalMs } from './task-progress-update-contract';
 import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
 import {
@@ -1762,6 +1763,81 @@ export class TaskSchedulerService {
         sessionId: run.sessionId,
         providerPid,
         renewed,
+      });
+      if (renewed) {
+        await this.nudgeOverdueTaskProgress(run, source);
+      }
+    }
+  }
+
+  private async nudgeOverdueTaskProgress(run: DurableTaskRun, source: string): Promise<void> {
+    if (!run.sessionId || typeof run.startedAt !== 'number') return;
+
+    const intervalMs = getTaskProgressIntervalMs();
+    const interval = Math.floor((Date.now() - run.startedAt) / intervalMs);
+    if (interval < 1) return;
+
+    const progressEventKey = `task-progress:${run.taskId}:${run.id}:${interval}`;
+    if (await this.durableRuntime.getEvent(progressEventKey)) return;
+
+    const nudgeEventKey = `task-progress-nudge:${run.taskId}:${run.id}:${interval}`;
+    if (await this.durableRuntime.getEvent(nudgeEventKey)) return;
+
+    const task = await this.taskService.getTaskForExecution(run.taskId);
+    const agentId = task ? getConfiguredTaskAgentId(task) : undefined;
+    if (!task || !agentId) return;
+
+    // Claim before dispatch so scheduler restarts or overlapping ticks cannot spam the session.
+    // The actual notification remains independently claimed by p1_avatar after the agent supplies
+    // a useful status sentence.
+    await this.durableRuntime.appendEvent({
+      runId: run.id,
+      type: 'task.progress_nudge',
+      idempotencyKey: nudgeEventKey,
+      payload: { taskId: run.taskId, interval, sessionId: run.sessionId },
+    });
+
+    try {
+      await this.toolsProviderService.executeTool(
+        TOOL_IDS.chat,
+        {
+          action: 'send_message',
+          agent_id: agentId,
+          session_id: run.sessionId,
+          message:
+            'A scheduled task progress update is due. First call p1_avatar action="speak" with one concise, useful sentence covering completed work, the current blocker (if any), and the next step. Then continue the existing task without creating another task or session.',
+          completion_mode: 'queued',
+          hidden: true,
+          focus: false,
+        },
+        {
+          id: nudgeEventKey,
+          agentId,
+          sessionId: run.sessionId,
+          metadata: {
+            taskId: run.taskId,
+            taskRunId: run.id,
+            taskName: task.name,
+            taskProgressInterval: interval,
+            hiddenFromConversation: true,
+          },
+        }
+      );
+      appendTaskSchedulerDebugLog('task.progress_nudge.queued', {
+        source,
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        interval,
+      });
+    } catch (error) {
+      appendTaskSchedulerDebugLog('task.progress_nudge.failed', {
+        source,
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        interval,
+        error: error instanceof Error ? error.message : String(error),
       });
     }
   }
