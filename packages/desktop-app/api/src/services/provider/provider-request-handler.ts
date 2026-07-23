@@ -3119,7 +3119,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Guard: Prevent duplicate providers if session already active (e.g., CF worker retry)
       if (sessionId && !isRecoverySession) {
         const existing = getActiveProviderInvocations().find(
-          i => i.sessionId === sessionId && i.status === 'active'
+          i => i.sessionId === sessionId && i.status === 'active' && i.provider !== 'task'
         );
         if (existing) {
           const existingEntry = getProviderInvocationEntry(existing.streamId);
