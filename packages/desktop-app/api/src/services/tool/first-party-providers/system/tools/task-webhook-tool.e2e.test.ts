@@ -111,7 +111,11 @@ describe('Webhook task triggers', () => {
       throw new Error('Task creation did not return task id.');
     }
 
-    const enableResult = await harness.executeTool('p1_task', { action: 'enable' }, 'root-agent');
+    const enableResult = await harness.executeTool(
+      'p1_task',
+      { action: 'enable_webhook' },
+      'root-agent'
+    );
     if (!enableResult.success) {
       throw new Error(`Failed to configure webhook access: ${enableResult.error}`);
     }
@@ -176,7 +180,11 @@ describe('Webhook task triggers', () => {
     expect(echoReason).toContain(webhookPayloadInput.message);
     expect(results?.webhook?.payload?.ticketId).toBe(webhookPayloadInput.ticketId);
 
-    const disableResult = await harness.executeTool('p1_task', { action: 'disable' }, 'root-agent');
+    const disableResult = await harness.executeTool(
+      'p1_task',
+      { action: 'disable_webhook' },
+      'root-agent'
+    );
     if (!disableResult.success) {
       throw new Error(`Failed to disable webhook: ${disableResult.error}`);
     }

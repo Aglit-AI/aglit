@@ -1,0 +1,37 @@
+$defs:
+  P1TaskGetWebhookConfigInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: get_webhook_config
+        description: Read the inbound task-webhook listener configuration. This does not report scheduler or task-execution status.
+      workspaceId:
+        type: string
+        description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
+  P1TaskGetWebhookConfigOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: get_webhook_config
+        description: Inbound task-webhook configuration action.
+      success:
+        type: boolean
+        const: true
+        description: Whether the webhook configuration was read successfully.
+      enabled:
+        type: boolean
+        description: Whether inbound task webhooks are enabled.
+      webhookUrl:
+        type:
+          - string
+          - 'null'
+        description: Inbound task-webhook URL when enabled.
+    additionalProperties: false

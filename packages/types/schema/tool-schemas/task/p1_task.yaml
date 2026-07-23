@@ -241,9 +241,9 @@ p1_task:
       - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsInput
       - $ref: ./get_run.yaml#/$defs/P1TaskGetRunInput
       - $ref: ./record_run.yaml#/$defs/P1TaskRecordRunInput
-      - $ref: ./get_config.yaml#/$defs/P1TaskGetConfigInput
-      - $ref: ./enable.yaml#/$defs/P1TaskEnableInput
-      - $ref: ./disable.yaml#/$defs/P1TaskDisableInput
+      - $ref: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigInput
+      - $ref: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookInput
+      - $ref: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookInput
       - $ref: ./list_api_keys.yaml#/$defs/P1TaskListApiKeysInput
       - $ref: ./create_api_key.yaml#/$defs/P1TaskCreateApiKeyInput
       - $ref: ./rename_api_key.yaml#/$defs/P1TaskRenameApiKeyInput
@@ -268,9 +268,9 @@ p1_task:
         list_runs: ./list_runs.yaml#/$defs/P1TaskListRunsInput
         get_run: ./get_run.yaml#/$defs/P1TaskGetRunInput
         record_run: ./record_run.yaml#/$defs/P1TaskRecordRunInput
-        get_config: ./get_config.yaml#/$defs/P1TaskGetConfigInput
-        enable: ./enable.yaml#/$defs/P1TaskEnableInput
-        disable: ./disable.yaml#/$defs/P1TaskDisableInput
+        get_webhook_config: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigInput
+        enable_webhook: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookInput
+        disable_webhook: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookInput
         list_api_keys: ./list_api_keys.yaml#/$defs/P1TaskListApiKeysInput
         create_api_key: ./create_api_key.yaml#/$defs/P1TaskCreateApiKeyInput
         rename_api_key: ./rename_api_key.yaml#/$defs/P1TaskRenameApiKeyInput
@@ -422,9 +422,9 @@ p1_task:
       - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsOutput
       - $ref: ./get_run.yaml#/$defs/P1TaskGetRunOutput
       - $ref: ./record_run.yaml#/$defs/P1TaskRecordRunOutput
-      - $ref: ./get_config.yaml#/$defs/P1TaskGetConfigOutput
-      - $ref: ./enable.yaml#/$defs/P1TaskEnableOutput
-      - $ref: ./disable.yaml#/$defs/P1TaskDisableOutput
+      - $ref: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigOutput
+      - $ref: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookOutput
+      - $ref: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookOutput
       - $ref: ./list_api_keys.yaml#/$defs/P1TaskListApiKeysOutput
       - $ref: ./create_api_key.yaml#/$defs/P1TaskCreateApiKeyOutput
       - $ref: ./rename_api_key.yaml#/$defs/P1TaskRenameApiKeyOutput

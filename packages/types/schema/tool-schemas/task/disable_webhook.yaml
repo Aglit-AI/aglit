@@ -1,5 +1,5 @@
 $defs:
-  P1TaskEnableInput:
+  P1TaskDisableWebhookInput:
     type: object
     additionalProperties: false
     required:
@@ -7,12 +7,12 @@ $defs:
     properties:
       action:
         type: string
-        const: enable
-        description: Action to perform.
+        const: disable_webhook
+        description: Disable the inbound task-webhook listener. This does not pause the scheduler or stop running tasks.
       workspaceId:
         type: string
         description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
-  P1TaskEnableOutput:
+  P1TaskDisableWebhookOutput:
     type: object
     required:
       - success
@@ -20,16 +20,13 @@ $defs:
     properties:
       action:
         type: string
-        const: enable
-        description: Action to perform.
+        const: disable_webhook
+        description: Inbound task-webhook disable action.
       success:
         type: boolean
         const: true
-        description: Success.
+        description: Whether the webhook listener was disabled successfully.
       enabled:
         type: boolean
-        description: Enabled.
-      webhookUrl:
-        type: string
-        description: Webhook URL.
+        description: Whether inbound task webhooks are enabled.
     additionalProperties: false

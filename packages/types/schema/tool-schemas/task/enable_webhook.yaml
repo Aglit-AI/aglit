@@ -1,5 +1,5 @@
 $defs:
-  P1TaskGetConfigInput:
+  P1TaskEnableWebhookInput:
     type: object
     additionalProperties: false
     required:
@@ -7,12 +7,12 @@ $defs:
     properties:
       action:
         type: string
-        const: get_config
-        description: Action to perform.
+        const: enable_webhook
+        description: Enable the inbound task-webhook listener. This does not enable the scheduler or start queued tasks.
       workspaceId:
         type: string
         description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
-  P1TaskGetConfigOutput:
+  P1TaskEnableWebhookOutput:
     type: object
     required:
       - success
@@ -20,16 +20,18 @@ $defs:
     properties:
       action:
         type: string
-        const: get_config
-        description: Action to perform.
+        const: enable_webhook
+        description: Inbound task-webhook enable action.
       success:
         type: boolean
         const: true
-        description: Success.
+        description: Whether the webhook listener was enabled successfully.
       enabled:
         type: boolean
-        description: Enabled.
+        description: Whether inbound task webhooks are enabled.
       webhookUrl:
-        type: string
-        description: Webhook URL.
+        type:
+          - string
+          - 'null'
+        description: Inbound task-webhook URL.
     additionalProperties: false

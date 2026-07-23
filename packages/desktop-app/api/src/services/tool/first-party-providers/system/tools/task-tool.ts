@@ -30,7 +30,6 @@ import {
   getConfiguredTaskAgentId,
   TaskSchedulerService,
 } from '../../../../task/task-scheduler-service';
-import { TaskSlackSocketModeService } from '../../../../task/task-slack-socket-mode-service';
 import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { BaseTool } from '../../base-tool';
@@ -61,28 +60,9 @@ type FlattenGeneratedInput<T> = {
 type TaskAction = P1TaskInput['action'];
 
 type TaskToolRuntimeArgs = {
-  // Aliases supported by runtime for weather-style ephemeral links.
-  weatherLocation?: string;
-  location?: string;
-  weatherQuery?: string;
-  query?: string;
-  weatherCondition?: string;
-  condition?: string;
-  weatherTemperature?: string;
-  temperature?: string;
-  weatherHigh?: string;
-  weatherLow?: string;
-  weatherDate?: string;
-  dateLabel?: string;
-  weatherSummary?: string;
-  mode?: string;
   rangeStartMs?: number;
   rangeEndMs?: number;
   rangeLabel?: string;
-  slackSocketMode?: boolean;
-  slackSocketModeEnabled?: boolean;
-  slackAppToken?: string;
-  slackBotToken?: string;
 };
 
 type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
@@ -712,11 +692,11 @@ export class TaskTool extends BaseTool {
           return await this.getTaskRun(scopedArgs);
         case 'record_run':
           return await this.recordTaskRun(scopedArgs);
-        case 'get_config':
+        case 'get_webhook_config':
           return await this.getWebhookConfig();
-        case 'enable':
+        case 'enable_webhook':
           return await this.enableWebhook(scopedArgs);
-        case 'disable':
+        case 'disable_webhook':
           return await this.disableWebhook(scopedArgs);
         case 'list_api_keys':
           return await this.listWebhookApiKeys();
@@ -1086,24 +1066,6 @@ export class TaskTool extends BaseTool {
     const openNow = args.openNow === true;
     const topicRaw = typeof args.topic === 'string' ? args.topic.trim().toLowerCase() : '';
     const expiresAt = this.resolveEphemeralExpiry(args);
-    const weatherLocation =
-      parseOptionalNonEmptyString(args.weatherLocation) ??
-      parseOptionalNonEmptyString(args.location) ??
-      parseOptionalNonEmptyString(args.weatherQuery) ??
-      parseOptionalNonEmptyString(args.query);
-    const weatherCondition =
-      parseOptionalNonEmptyString(args.weatherCondition) ??
-      parseOptionalNonEmptyString(args.condition);
-    const weatherTemperature =
-      parseOptionalNonEmptyString(args.weatherTemperature) ??
-      parseOptionalNonEmptyString(args.temperature);
-    const weatherHigh = parseOptionalNonEmptyString(args.weatherHigh);
-    const weatherLow = parseOptionalNonEmptyString(args.weatherLow);
-    const weatherDate =
-      parseOptionalNonEmptyString(args.weatherDate) ??
-      parseOptionalNonEmptyString(args.dateLabel) ??
-      'Today';
-    const weatherSummary = parseOptionalNonEmptyString(args.weatherSummary);
 
     const hostname = (() => {
       try {
@@ -1113,33 +1075,8 @@ export class TaskTool extends BaseTool {
       }
     })();
 
-    const isWeatherTask =
-      topicRaw === 'weather' ||
-      /weather/i.test(hostname) ||
-      /weather/i.test(sourceRaw) ||
-      /weather/i.test(normalizedUrl);
-    const weatherPrimary = weatherSummary
-      ? weatherSummary
-      : [weatherTemperature, weatherCondition].filter(Boolean).join(', ');
-    const weatherRange = [
-      weatherHigh ? `H ${weatherHigh}` : '',
-      weatherLow ? `L ${weatherLow}` : '',
-    ]
-      .filter(Boolean)
-      .join(' / ');
-    const weatherDetail = [weatherPrimary, weatherRange].filter(Boolean).join(' • ');
-    const weatherLocationLabel = weatherLocation || 'Local';
-    const weatherTitleFallback = weatherDetail
-      ? `${weatherLocationLabel} ${weatherDate}: ${weatherDetail}`
-      : `${weatherLocationLabel} ${weatherDate} Weather`;
-    const weatherSubtitleFallback = weatherDetail
-      ? `${weatherDate} • ${weatherDetail}`
-      : `${weatherDate} weather details`;
-
-    const name =
-      titleRaw || (isWeatherTask ? truncateLabel(weatherTitleFallback, 96) : `Open ${hostname}`);
-    const description =
-      descriptionRaw || (isWeatherTask ? weatherSubtitleFallback : `Open ${normalizedUrl}`);
+    const name = titleRaw || `Open ${hostname}`;
+    const description = descriptionRaw || `Open ${normalizedUrl}`;
     const categories = [
       'ephemeral',
       options.openMode === 'native-browser' ? 'native-link' : 'browser-link',
@@ -2498,42 +2435,29 @@ export class TaskTool extends BaseTool {
 
   private async getWebhookConfig(): Promise<CallToolResult> {
     const config = await this.taskWebhookService.getConfig();
-    const slackSocketMode = await this.taskWebhookService.getSlackSocketModeStatus();
-    return this.createSuccessResult({ success: true, ...config, slackSocketMode });
+    return this.createSuccessResult({
+      success: true,
+      action: 'get_webhook_config',
+      ...config,
+    });
   }
 
-  private async enableWebhook(args: TaskToolArgs): Promise<CallToolResult> {
-    if (this.isSlackSocketModeAction(args)) {
-      const status = await this.taskWebhookService.upsertSlackSocketModeConfig({
-        enabled: this.resolveSlackSocketModeEnabled(args, true),
-        appToken: parseOptionalNonEmptyString(args.slackAppToken),
-        botToken: parseOptionalNonEmptyString(args.slackBotToken),
-      });
-      await this.reloadSlackSocketModeBridge();
-      return this.createSuccessResult({
-        success: true,
-        mode: 'slack_socket_mode',
-        slackSocketMode: status,
-      });
-    }
-
+  private async enableWebhook(_args: TaskToolArgs): Promise<CallToolResult> {
     const config = await this.taskWebhookService.enable();
-    return this.createSuccessResult({ success: true, ...config });
+    return this.createSuccessResult({
+      success: true,
+      action: 'enable_webhook',
+      ...config,
+    });
   }
 
-  private async disableWebhook(args: TaskToolArgs): Promise<CallToolResult> {
-    if (this.isSlackSocketModeAction(args)) {
-      const status = await this.taskWebhookService.disableSlackSocketMode();
-      await this.reloadSlackSocketModeBridge();
-      return this.createSuccessResult({
-        success: true,
-        mode: 'slack_socket_mode',
-        slackSocketMode: status,
-      });
-    }
-
+  private async disableWebhook(_args: TaskToolArgs): Promise<CallToolResult> {
     const config = await this.taskWebhookService.disable();
-    return this.createSuccessResult({ success: true, ...config });
+    return this.createSuccessResult({
+      success: true,
+      action: 'disable_webhook',
+      ...config,
+    });
   }
 
   private async listWebhookApiKeys(): Promise<CallToolResult> {
@@ -2644,35 +2568,5 @@ export class TaskTool extends BaseTool {
       }
     }
     return lines.join('\n');
-  }
-
-  private isSlackSocketModeAction(args: TaskToolArgs): boolean {
-    const mode = parseOptionalNonEmptyString(args.mode)?.toLowerCase();
-    return (
-      mode === 'slack_socket_mode' ||
-      mode === 'socket_mode' ||
-      args.slackSocketMode === true ||
-      parseOptionalNonEmptyString(args.slackAppToken) !== undefined ||
-      parseOptionalNonEmptyString(args.slackBotToken) !== undefined
-    );
-  }
-
-  private resolveSlackSocketModeEnabled(args: TaskToolArgs, fallback: boolean): boolean {
-    if (typeof args.slackSocketModeEnabled === 'boolean') {
-      return args.slackSocketModeEnabled;
-    }
-    if (typeof args.slackSocketMode === 'boolean') {
-      return args.slackSocketMode;
-    }
-    return fallback;
-  }
-
-  private async reloadSlackSocketModeBridge(): Promise<void> {
-    try {
-      const service = container.resolve(TaskSlackSocketModeService);
-      await service.reload();
-    } catch (error) {
-      console.warn('[TaskTool] Failed to reload Slack Socket Mode bridge:', error);
-    }
   }
 }

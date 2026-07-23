@@ -38,6 +38,84 @@ export interface SpoofTokenRecord {
   expiresAt: string;
 }
 
+type SessionValidationCacheEntry = {
+  session: AuthSession;
+  cachedAt: number;
+};
+
+const SESSION_VALIDATION_CACHE_TTL_MS = 1_000;
+const SESSION_VALIDATION_CACHE_MAX_ENTRIES = 256;
+const AUTHORIZATION_KV_METRIC_SAMPLE_RATE = 0.01;
+const sessionValidationCaches = new WeakMap<object, Map<string, SessionValidationCacheEntry>>();
+
+const getSessionValidationCache = (
+  sessions: KVNamespace
+): Map<string, SessionValidationCacheEntry> => {
+  const namespace = sessions as object;
+  let cache = sessionValidationCaches.get(namespace);
+  if (!cache) {
+    cache = new Map();
+    sessionValidationCaches.set(namespace, cache);
+  }
+  return cache;
+};
+
+const readCachedSessionValidation = (
+  sessions: KVNamespace,
+  sessionId: string,
+  now: number
+): AuthSession | null => {
+  const cache = getSessionValidationCache(sessions);
+  const entry = cache.get(sessionId);
+  if (!entry) return null;
+  const recordExpiresAt = Date.parse(entry.session.expiresAt);
+  if (
+    now - entry.cachedAt > SESSION_VALIDATION_CACHE_TTL_MS ||
+    !entry.session.isValid ||
+    !Number.isFinite(recordExpiresAt) ||
+    recordExpiresAt <= now
+  ) {
+    cache.delete(sessionId);
+    return null;
+  }
+  // Refresh insertion order so bounded eviction retains actively polled sessions.
+  cache.delete(sessionId);
+  cache.set(sessionId, entry);
+  return entry.session;
+};
+
+const cacheSessionValidation = (sessions: KVNamespace, session: AuthSession): void => {
+  const cache = getSessionValidationCache(sessions);
+  cache.delete(session.sessionId);
+  cache.set(session.sessionId, { session, cachedAt: Date.now() });
+  while (cache.size > SESSION_VALIDATION_CACHE_MAX_ENTRIES) {
+    const oldestKey = cache.keys().next().value as string | undefined;
+    if (!oldestKey) break;
+    cache.delete(oldestKey);
+  }
+};
+
+const evictSessionValidation = (sessions: KVNamespace, sessionId: string): void => {
+  getSessionValidationCache(sessions).delete(sessionId);
+};
+
+const logAuthorizationKvMetric = (cache: 'hit' | 'miss'): void => {
+  if (Math.random() >= AUTHORIZATION_KV_METRIC_SAMPLE_RATE) return;
+  console.info(
+    '[CloudflareKVOperation]',
+    JSON.stringify({
+      namespace: 'USER_SESSIONS',
+      sampleRate: AUTHORIZATION_KV_METRIC_SAMPLE_RATE,
+      estimatedMultiplier: 1 / AUTHORIZATION_KV_METRIC_SAMPLE_RATE,
+      caller: 'authorization-session-validate',
+      flow: 'auth',
+      keyPrefix: 'session:',
+      reads: cache === 'hit' ? 0 : 1,
+      cache,
+    })
+  );
+};
+
 interface GoogleUserInfo {
   id: string;
   email: string;
@@ -1250,13 +1328,21 @@ export class AuthorizationService {
       return null;
     }
 
+    const cachedSession = readCachedSessionValidation(this.sessions, sessionId, Date.now());
+    if (cachedSession) {
+      logAuthorizationKvMetric('hit');
+      return cachedSession;
+    }
+
     try {
       const sessionData = await this.sessions.get(`session:${sessionId}`, {
         type: 'text',
         cacheTtlBypass: true,
       } as any);
+      logAuthorizationKvMetric('miss');
 
       if (!sessionData) {
+        evictSessionValidation(this.sessions, sessionId);
         console.log('❌ [AuthService] Session not found:', sessionId.substring(0, 8) + '...');
         return null;
       }
@@ -1265,6 +1351,7 @@ export class AuthorizationService {
       try {
         sessionRecord = JSON.parse(sessionData) as AuthSession;
       } catch (error) {
+        evictSessionValidation(this.sessions, sessionId);
         console.error('❌ [AuthService] Failed to parse session JSON:', error);
         await this.sessions.delete(`session:${sessionId}`);
         return null;
@@ -1285,6 +1372,7 @@ export class AuthorizationService {
       }
 
       if (now > expiresAt || !sessionRecord.isValid) {
+        evictSessionValidation(this.sessions, sessionId);
         console.log('❌ [AuthService] Session expired or invalid:', {
           sessionId: sessionId.substring(0, 8) + '...',
           expired: now > expiresAt,
@@ -1301,6 +1389,7 @@ export class AuthorizationService {
         userId: sessionRecord.userId,
       });
 
+      cacheSessionValidation(this.sessions, sessionRecord);
       return sessionRecord;
     } catch (error) {
       if (error instanceof Error) {
@@ -1324,6 +1413,7 @@ export class AuthorizationService {
     }
 
     try {
+      evictSessionValidation(this.sessions, sessionId);
       await this.sessions.delete(`session:${sessionId}`);
       await this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${sessionId}`);
       console.log('✅ [AuthService] Session invalidated:', sessionId.substring(0, 8) + '...');
