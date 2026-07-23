@@ -5619,6 +5619,38 @@ export class AgentManagementService {
           }
         }
 
+        // MCP stdio requests use a short-lived local SDK HTTP transport. The persisted
+        // approval must outlive that transport so a native action can execute it later.
+        if ((_meta as Record<string, unknown> | undefined)?.source === 'mcp_stdio') {
+          const pendingResult: CallToolResult = {
+            content: [
+              {
+                type: 'text',
+                text: `PENDING_APPROVAL: ${toolDisplayName} is awaiting user approval. Resolve approval ${pendingEntry.id} before running additional tools.`,
+              },
+            ],
+            isError: false,
+            _meta: {
+              approvalRequired: true,
+              approvalStatus: 'pending',
+              pendingApprovalId: pendingEntry.id,
+              pendingApprovalCount: 1,
+              result: {
+                status: 'pending_approval',
+                pendingApprovalId: pendingEntry.id,
+                pendingApprovalCount: 1,
+              },
+            },
+          };
+          const pendingResponse: JSONRPCResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            result: pendingResult,
+          };
+          res.status(200).json(pendingResponse);
+          return;
+        }
+
         verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
           toolName,
           agentId,
