@@ -532,6 +532,20 @@ function executeTaskRuntime(action, payload) {
       .prepare('SELECT * FROM task_runtime_runs ORDER BY enqueued_at DESC LIMIT ?')
       .all(limit);
   }
+  if (action === 'run.get') {
+    return database
+      .prepare('SELECT * FROM task_runtime_runs WHERE id = ?')
+      .get(String(payload.runId));
+  }
+  if (action === 'run.get-active-session') {
+    return database
+      .prepare(
+        `SELECT * FROM task_runtime_runs
+         WHERE session_id = ? AND state IN ('starting', 'running')
+         ORDER BY started_at DESC, updated_at DESC LIMIT 1`
+      )
+      .get(String(payload.sessionId));
+  }
   if (action === 'run.list-owned-providers') {
     return database
       .prepare(
@@ -560,6 +574,11 @@ function executeTaskRuntime(action, payload) {
       .prepare('SELECT * FROM task_runtime_events WHERE idempotency_key = ?')
       .get(String(payload.idempotencyKey));
   }
+  if (action === 'event.get') {
+    return database
+      .prepare('SELECT * FROM task_runtime_events WHERE idempotency_key = ?')
+      .get(String(payload.idempotencyKey));
+  }
   if (action === 'notification.claim') {
     const result = database
       .prepare(
@@ -567,6 +586,28 @@ function executeTaskRuntime(action, payload) {
       )
       .run(String(payload.eventKey), now);
     return Number(result.changes) > 0;
+  }
+  if (action === 'progress.claim') {
+    return database.transaction(() => {
+      const notification = database
+        .prepare(
+          'INSERT INTO task_runtime_notifications(event_key, claimed_at) VALUES (?, ?) ON CONFLICT(event_key) DO NOTHING'
+        )
+        .run(String(payload.eventKey), now);
+      if (Number(notification.changes) === 0) return false;
+      database
+        .prepare(
+          `INSERT INTO task_runtime_events(run_id, type, idempotency_key, payload, created_at)
+           VALUES (?, 'task_progress_update', ?, ?, ?)`
+        )
+        .run(
+          String(payload.runId),
+          String(payload.eventKey),
+          JSON.stringify(payload.payload || {}),
+          now
+        );
+      return true;
+    })();
   }
   throw new Error(`Unsupported task runtime action: ${action}`);
 }

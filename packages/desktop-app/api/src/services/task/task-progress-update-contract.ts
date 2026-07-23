@@ -1,0 +1,81 @@
+import type { ToolExecutionContext } from '../tool/tool-provider-types';
+import { DurableTaskRuntimeStore } from './durable-task-runtime-store';
+
+const DEFAULT_TASK_PROGRESS_INTERVAL_MS = 15 * 60 * 1000;
+const MIN_TASK_PROGRESS_INTERVAL_MS = 1_000;
+
+export type TaskProgressCheckpoint = {
+  taskId: string;
+  runId: string;
+  interval: number;
+  intervalMs: number;
+  startedAt: number;
+  dueAt: number;
+  eventKey: string;
+};
+
+const readContextId = (
+  context: ToolExecutionContext | undefined,
+  key: 'taskId' | 'taskRunId'
+): string => {
+  const value = context?.metadata?.[key];
+  return typeof value === 'string' ? value.trim() : '';
+};
+
+export const getTaskProgressIntervalMs = (): number => {
+  const configured = Number(process.env.AGLIT_TASK_PROGRESS_UPDATE_INTERVAL_MS);
+  if (Number.isFinite(configured) && configured >= MIN_TASK_PROGRESS_INTERVAL_MS) {
+    return Math.floor(configured);
+  }
+  return DEFAULT_TASK_PROGRESS_INTERVAL_MS;
+};
+
+export const resolveTaskProgressCheckpoint = async (
+  runtime: DurableTaskRuntimeStore,
+  context: ToolExecutionContext | undefined,
+  now = Date.now()
+): Promise<TaskProgressCheckpoint | null> => {
+  const contextTaskId = readContextId(context, 'taskId');
+  const contextRunId = readContextId(context, 'taskRunId');
+  const sessionId = context?.sessionId?.trim();
+  const run = contextRunId
+    ? await runtime.get(contextRunId)
+    : sessionId
+      ? await runtime.getActiveBySessionId(sessionId)
+      : null;
+  if (
+    !run ||
+    (contextTaskId && run.taskId !== contextTaskId) ||
+    (run.state !== 'starting' && run.state !== 'running') ||
+    typeof run.startedAt !== 'number'
+  ) {
+    return null;
+  }
+  const taskId = run.taskId;
+  const runId = run.id;
+
+  const intervalMs = getTaskProgressIntervalMs();
+  const interval = Math.floor((now - run.startedAt) / intervalMs);
+  if (interval < 1) return null;
+
+  const eventKey = `task-progress:${taskId}:${runId}:${interval}`;
+  if (await runtime.getEvent(eventKey)) return null;
+
+  return {
+    taskId,
+    runId,
+    interval,
+    intervalMs,
+    startedAt: run.startedAt,
+    dueAt: run.startedAt + interval * intervalMs,
+    eventKey,
+  };
+};
+
+export const buildTaskProgressHint = (checkpoint: TaskProgressCheckpoint): string =>
+  [
+    '[TASK PROGRESS UPDATE DUE]',
+    'Use p1_avatar action="speak" once with one concise, useful status sentence.',
+    `taskId=${checkpoint.taskId} runId=${checkpoint.runId} interval=${checkpoint.interval}`,
+    `startedAt=${checkpoint.startedAt} dueAt=${checkpoint.dueAt} cadenceMs=${checkpoint.intervalMs}`,
+  ].join('\n');

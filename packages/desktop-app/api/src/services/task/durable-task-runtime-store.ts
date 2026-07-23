@@ -37,6 +37,15 @@ export type DurableTaskFinishResult = {
   row: RuntimeRunRow;
 };
 
+export type DurableTaskRuntimeEvent = {
+  sequence: number;
+  runId: string;
+  type: string;
+  idempotencyKey: string;
+  payload: Record<string, unknown> | null;
+  createdAt: number;
+};
+
 type RuntimeRunRow = {
   id: string;
   task_id: string;
@@ -80,6 +89,27 @@ function mapRun(row: RuntimeRunRow | null): DurableTaskRun | null {
     finishedAt: row.finished_at,
     attempt: row.attempt,
     updatedAt: row.updated_at,
+  };
+}
+
+function mapEvent(
+  row: {
+    sequence: number;
+    run_id: string;
+    type: string;
+    idempotency_key: string;
+    payload: string | null;
+    created_at: number;
+  } | null
+): DurableTaskRuntimeEvent | null {
+  if (!row) return null;
+  return {
+    sequence: row.sequence,
+    runId: row.run_id,
+    type: row.type,
+    idempotencyKey: row.idempotency_key,
+    payload: row.payload ? (JSON.parse(row.payload) as Record<string, unknown>) : null,
+    createdAt: row.created_at,
   };
 }
 
@@ -239,9 +269,41 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime<boolean>('notification.claim', { eventKey });
   }
 
+  claimProgressUpdate(input: {
+    runId: string;
+    eventKey: string;
+    payload: Record<string, unknown>;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('progress.claim', input);
+  }
+
   async list(limit = 100): Promise<DurableTaskRun[]> {
     const rows = await this.storage.taskRuntime<RuntimeRunRow[]>('run.list', { limit });
     return rows.map(row => mapRun(row)!);
+  }
+
+  async get(runId: string): Promise<DurableTaskRun | null> {
+    const row = await this.storage.taskRuntime<RuntimeRunRow | null>('run.get', { runId });
+    return mapRun(row);
+  }
+
+  async getActiveBySessionId(sessionId: string): Promise<DurableTaskRun | null> {
+    const row = await this.storage.taskRuntime<RuntimeRunRow | null>('run.get-active-session', {
+      sessionId,
+    });
+    return mapRun(row);
+  }
+
+  async getEvent(idempotencyKey: string): Promise<DurableTaskRuntimeEvent | null> {
+    const row = await this.storage.taskRuntime<{
+      sequence: number;
+      run_id: string;
+      type: string;
+      idempotency_key: string;
+      payload: string | null;
+      created_at: number;
+    } | null>('event.get', { idempotencyKey });
+    return mapEvent(row);
   }
 
   async listOwnedProviderRuns(ownerId: string): Promise<DurableTaskRun[]> {

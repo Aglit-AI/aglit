@@ -37,6 +37,7 @@ const SESSION_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const NOTIFICATION_AUDIT_LOG_MAX_BYTES = 1024 * 1024;
 const NOTIFICATION_AUDIT_TEXT_MAX_LENGTH = 500;
+const NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH = 768;
 
 // Bundle ID for the mobile app (must match app.json)
 // Loaded from env (set in root .env.shared), falls back to production value
@@ -180,7 +181,9 @@ function notificationFallbackBody(message: string | undefined, fallback: string)
   if (!trimmed) {
     return fallback;
   }
-  const maxLength = 220;
+  // Keep enough text for an expanded mobile notification while leaving headroom for
+  // routing metadata and the encrypted payload inside APNs' 4 KB payload limit.
+  const maxLength = NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH;
   if (trimmed.length <= maxLength) {
     return trimmed;
   }
@@ -1852,6 +1855,9 @@ export class PushNotificationService {
       imageUrl?: string;
       finalMessage?: string;
       isRecurring?: boolean;
+      progressMessage?: string;
+      taskRunId?: string;
+      taskUpdateInterval?: number;
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
@@ -1871,10 +1877,16 @@ export class PushNotificationService {
       : 'taskUpdates';
     const taskIdentity = notificationTaskIdentity(options.ticketId, options.taskName);
     const taskPublicId = options.ticketId?.trim();
+    const taskTitle = notificationFallbackBody(options.taskName, 'Task');
+    const progressMessage = notificationFallbackBody(options.progressMessage, '');
     const title = isCompleted
       ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskPublicId ? ` (${taskPublicId})` : ''}`
-      : taskLabel;
-    const body = isCompleted ? completionMessage : `${agentLabel} updated this task`;
+      : progressMessage
+        ? `Task update${taskPublicId ? ` (${taskPublicId})` : ''}: ${taskTitle}`
+        : taskLabel;
+    const body = isCompleted
+      ? completionMessage
+      : notificationFallbackBody(progressMessage, `${agentLabel} updated this task`);
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options.deviceId,
       options.workspaceId
@@ -1906,6 +1918,8 @@ export class PushNotificationService {
       sessionId: options.sessionId,
       deepLink,
       preferenceCategory,
+      taskRunId: options.taskRunId,
+      taskUpdateInterval: options.taskUpdateInterval,
       ...notificationProofImagePayload(options.imageUrl),
     };
     return this.sendToUser(

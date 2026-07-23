@@ -134,12 +134,126 @@ const buildLatestNotificationRecord = (payload: PushNotificationPayload) => ({
 const isAPNsEnvironment = (value: unknown): value is APNsEnvironment =>
   value === 'development' || value === 'production';
 
-const getPushInstallationIdentity = (device: RegisteredPushDevice): string => {
-  const stableIdentity =
-    device.installationId || device.deviceFingerprint || device.encryptionPublicKey;
-  return stableIdentity
-    ? `${device.platform}:${device.service}:installation:${stableIdentity}`
-    : `${device.platform}:${device.service}:token:${device.pushToken.replace(/[<>\s]/g, '')}`;
+type PushInstallationIdentitySource =
+  | 'installation_id'
+  | 'device_fingerprint'
+  | 'encryption_key'
+  | 'push_token';
+
+type APNsDeliveryDecision = {
+  selected: boolean;
+  reason: 'selected_only_registration' | 'selected_latest_registration' | 'duplicate_installation';
+  selectedDeviceId: string;
+  identitySources: PushInstallationIdentitySource[];
+};
+
+const getPushInstallationIdentityKeys = (
+  device: RegisteredPushDevice
+): Array<{ key: string; source: PushInstallationIdentitySource }> => {
+  const prefix = `${device.platform}:${device.service}`;
+  const keys: Array<{ key: string; source: PushInstallationIdentitySource }> = [];
+  if (device.installationId) {
+    keys.push({
+      key: `${prefix}:installation:${device.installationId}`,
+      source: 'installation_id',
+    });
+  }
+  if (device.deviceFingerprint) {
+    keys.push({
+      key: `${prefix}:fingerprint:${device.deviceFingerprint}`,
+      source: 'device_fingerprint',
+    });
+  }
+  if (device.encryptionPublicKey) {
+    keys.push({
+      key: `${prefix}:encryption:${device.encryptionPublicKey}`,
+      source: 'encryption_key',
+    });
+  }
+  // The token is used only as an in-memory identity key. It is never included in audit output.
+  keys.push({
+    key: `${prefix}:token:${device.pushToken.replace(/[<>\s]/g, '')}`,
+    source: 'push_token',
+  });
+  return keys;
+};
+
+const resolveAPNsDeliveryDecisions = (
+  deviceEntries: PushDeviceEntry[]
+): Map<string, APNsDeliveryDecision> => {
+  const entries = deviceEntries.filter(
+    ({ device }) =>
+      device.status === 'active' && device.platform === 'ios' && device.service === 'apns'
+  );
+  const parent = entries.map((_, index) => index);
+  const find = (index: number): number => {
+    while (parent[index] !== index) {
+      parent[index] = parent[parent[index]];
+      index = parent[index];
+    }
+    return index;
+  };
+  const union = (left: number, right: number) => {
+    const leftRoot = find(left);
+    const rightRoot = find(right);
+    if (leftRoot !== rightRoot) {
+      parent[rightRoot] = leftRoot;
+    }
+  };
+  const keyOwners = new Map<string, number>();
+  entries.forEach(({ device }, index) => {
+    for (const { key } of getPushInstallationIdentityKeys(device)) {
+      const owner = keyOwners.get(key);
+      if (owner === undefined) {
+        keyOwners.set(key, index);
+      } else {
+        union(index, owner);
+      }
+    }
+  });
+
+  const groups = new Map<number, number[]>();
+  entries.forEach((_, index) => {
+    const root = find(index);
+    const group = groups.get(root) ?? [];
+    group.push(index);
+    groups.set(root, group);
+  });
+
+  const decisions = new Map<string, APNsDeliveryDecision>();
+  for (const indexes of groups.values()) {
+    const ordered = indexes.slice().sort((left, right) => {
+      const leftDevice = entries[left].device;
+      const rightDevice = entries[right].device;
+      const updatedDelta =
+        (Date.parse(rightDevice.updatedAt || rightDevice.createdAt) || 0) -
+        (Date.parse(leftDevice.updatedAt || leftDevice.createdAt) || 0);
+      return updatedDelta || rightDevice.deviceId.localeCompare(leftDevice.deviceId);
+    });
+    const selectedDeviceId = entries[ordered[0]].device.deviceId;
+    const identitySources = Array.from(
+      new Set(
+        indexes.flatMap(index =>
+          getPushInstallationIdentityKeys(entries[index].device).map(identity => identity.source)
+        )
+      )
+    );
+    for (const index of indexes) {
+      const deviceId = entries[index].device.deviceId;
+      const selected = deviceId === selectedDeviceId;
+      decisions.set(deviceId, {
+        selected,
+        reason: selected
+          ? indexes.length === 1
+            ? 'selected_only_registration'
+            : 'selected_latest_registration'
+          : 'duplicate_installation',
+        selectedDeviceId,
+        identitySources,
+      });
+    }
+  }
+  return decisions;
 };
 
 const shouldExpireAPNsDevice = (result: { statusCode?: number; error?: string }): boolean =>
@@ -559,6 +673,10 @@ export const createPushNotificationManagementWorker = (
         success: boolean;
         error?: string;
         suppressed?: boolean;
+        selected?: boolean;
+        reason?: string;
+        selectedDeviceId?: string;
+        identitySources?: PushInstallationIdentitySource[];
       }> = [];
       let successCount = 0;
       const perDevicePayloadMap = new Map<string, PushNotificationPayload>();
@@ -583,24 +701,7 @@ export const createPushNotificationManagementWorker = (
         return preferences;
       };
 
-      const preferredAPNsDeviceByInstallation = new Map<
-        string,
-        { deviceId: string; updatedAt: number }
-      >();
-      for (const { device } of deviceEntries) {
-        if (device.status !== 'active' || device.platform !== 'ios' || device.service !== 'apns') {
-          continue;
-        }
-        const identity = getPushInstallationIdentity(device);
-        const updatedAt = Date.parse(device.updatedAt || device.createdAt) || 0;
-        const preferred = preferredAPNsDeviceByInstallation.get(identity);
-        if (!preferred || updatedAt >= preferred.updatedAt) {
-          preferredAPNsDeviceByInstallation.set(identity, {
-            deviceId: device.deviceId,
-            updatedAt,
-          });
-        }
-      }
+      const apnsDeliveryDecisions = resolveAPNsDeliveryDecisions(deviceEntries);
 
       const persistLatestNotification = async (
         recipientUserId: string,
@@ -631,6 +732,36 @@ export const createPushNotificationManagementWorker = (
         }
       };
 
+      const logDeliveryAudit = (
+        recipientUserId: string,
+        device: RegisteredPushDevice,
+        payload: PushNotificationPayload,
+        decision: 'selected' | 'suppressed',
+        reason: string,
+        details: {
+          selectedDeviceId?: string;
+          identitySources?: PushInstallationIdentitySource[];
+        } = {}
+      ) => {
+        console.info(
+          '🔔 [Push Delivery Audit]',
+          JSON.stringify({
+            notificationType: payload.type,
+            taskId: payload.data?.taskId ?? null,
+            ticketId: payload.data?.ticketId ?? null,
+            recipientUserId,
+            deviceId: device.deviceId,
+            deviceLabel: device.deviceLabel,
+            platform: device.platform,
+            service: device.service,
+            apnsEnvironment: device.apnsEnvironment ?? null,
+            decision,
+            reason,
+            selectedDeviceId: details.selectedDeviceId ?? null,
+            identitySources: details.identitySources ?? [],
+          })
+        );
+      };
       for (const { userId: recipientUserId, device } of deviceEntries) {
         const deviceId = device.deviceId;
         const deviceKey = `${deps.pushDevicePrefix}${recipientUserId}:${deviceId}`;
@@ -642,16 +773,48 @@ export const createPushNotificationManagementWorker = (
         const preferences = await getPreferences(recipientUserId);
         const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
         if (!preferences[preferenceCategory]) {
-          results.push({ deviceId, success: true, suppressed: true });
+          const reason = `preference_disabled:${preferenceCategory}`;
+          results.push({
+            deviceId,
+            success: true,
+            suppressed: true,
+            selected: false,
+            reason,
+          });
+          logDeliveryAudit(recipientUserId, device, payloadForDevice, 'suppressed', reason);
           continue;
         }
 
         if (device.platform === 'ios' && device.service === 'apns') {
-          const installationIdentity = getPushInstallationIdentity(device);
-          if (preferredAPNsDeviceByInstallation.get(installationIdentity)?.deviceId !== deviceId) {
-            results.push({ deviceId, success: false, error: 'Duplicate installation skipped' });
+          const deliveryDecision = apnsDeliveryDecisions.get(deviceId);
+          if (!deliveryDecision?.selected) {
+            results.push({
+              deviceId,
+              success: true,
+              suppressed: true,
+              selected: false,
+              reason: 'duplicate_installation',
+              selectedDeviceId: deliveryDecision?.selectedDeviceId,
+              identitySources: deliveryDecision?.identitySources,
+            });
+            logDeliveryAudit(
+              recipientUserId,
+              device,
+              payloadForDevice,
+              'suppressed',
+              'duplicate_installation',
+              deliveryDecision
+            );
             continue;
           }
+          logDeliveryAudit(
+            recipientUserId,
+            device,
+            payloadForDevice,
+            'selected',
+            deliveryDecision.reason,
+            deliveryDecision
+          );
 
           if (!hasApnsConfig) {
             results.push({ deviceId, success: false, error: 'APNs not configured on server' });

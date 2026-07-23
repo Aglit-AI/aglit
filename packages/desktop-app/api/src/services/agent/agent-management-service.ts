@@ -10123,6 +10123,9 @@ export class AgentManagementService {
       imageUrl?: string;
       isRecurring?: boolean;
       accessToken?: string;
+      progressMessage?: string;
+      taskRunId?: string;
+      taskUpdateInterval?: number;
     }
   ): Promise<void> {
     if (!this.pushNotificationService) return;
@@ -10143,6 +10146,9 @@ export class AgentManagementService {
         status: options?.status,
         imageUrl: options?.imageUrl,
         isRecurring: options?.isRecurring,
+        progressMessage: options?.progressMessage,
+        taskRunId: options?.taskRunId,
+        taskUpdateInterval: options?.taskUpdateInterval,
         deviceId: sessionScope.deviceId,
         workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
         sessionId: options?.sessionId,

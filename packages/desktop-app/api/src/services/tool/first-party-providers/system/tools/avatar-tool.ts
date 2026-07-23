@@ -28,6 +28,9 @@ import {
 import { getCanonicalSessionPath } from '../../../../chat/session-path-resolver';
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
+import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
+import { TaskService } from '../../../../task/task-service';
+import { resolveTaskProgressCheckpoint } from '../../../../task/task-progress-update-contract';
 
 /**
  * User info for variable substitution in avatar speak text
@@ -46,6 +49,67 @@ interface UserInfoVariables {
 
 const SUBSTITUTE_DEBUG = process.env.AGLIT_SUBSTITUTE_DEBUG === '1';
 const KNOWLEDGE_VAR_RE = /\$\{\s*knowledge:/i;
+
+const emitTaskProgressNotification = async (
+  context: ToolExecutionContext | undefined,
+  statusText: string
+): Promise<void> => {
+  const agentId = context?.agentId?.trim();
+  const sessionId = context?.sessionId?.trim();
+  const body = statusText.trim();
+  if (!agentId || !sessionId || !body || !container.isRegistered(DurableTaskRuntimeStore)) return;
+
+  try {
+    const runtime = container.resolve(DurableTaskRuntimeStore);
+    const checkpoint = await resolveTaskProgressCheckpoint(runtime, context);
+    if (!checkpoint) return;
+
+    const taskService = container.resolve(TaskService);
+    const task = await taskService.getTaskForExecution(checkpoint.taskId);
+    if (!task) return;
+    const taskRecord = task as typeof task & { ticketId?: string };
+    const ticketId = taskRecord.ticketId?.trim() || undefined;
+    const claimed = await runtime.claimProgressUpdate({
+      runId: checkpoint.runId,
+      eventKey: checkpoint.eventKey,
+      payload: {
+        taskId: checkpoint.taskId,
+        runId: checkpoint.runId,
+        interval: checkpoint.interval,
+        taskName: task.name,
+        ticketId,
+        body,
+      },
+    });
+    if (!claimed) return;
+
+    const agentManagement = container.resolve(AgentManagementService);
+    await agentManagement.sendTaskUpdatedPushNotification(
+      agentId,
+      '',
+      checkpoint.taskId,
+      task.name,
+      {
+        ticketId,
+        sessionId,
+        status: 'progress',
+        progressMessage: body,
+        taskRunId: checkpoint.runId,
+        taskUpdateInterval: checkpoint.interval,
+      }
+    );
+    console.log('[AvatarTool] Task progress notification recorded', {
+      taskId: checkpoint.taskId,
+      runId: checkpoint.runId,
+      interval: checkpoint.interval,
+      ticketId,
+      taskName: task.name,
+      content: body,
+    });
+  } catch (error) {
+    console.warn('[AvatarTool] Failed to emit task progress notification:', error);
+  }
+};
 
 /**
  * Get user info for variable substitution.
@@ -1599,6 +1663,9 @@ export class AvatarTool extends BaseTool {
 
       // Debug: log resultData before returning to trace animation flow
       if (action === 'speak') {
+        if (typeof resultData.text === 'string') {
+          await emitTaskProgressNotification(context, resultData.text);
+        }
         console.log('[AvatarTool] 📦 Returning resultData:', {
           action,
           hasAnimations: !!resultData.animations,
@@ -2435,6 +2502,4 @@ export class AvatarTool extends BaseTool {
       sessionId
     )}/artifacts/captures/${encodeURIComponent(fileName)}`;
   }
-
-
 }

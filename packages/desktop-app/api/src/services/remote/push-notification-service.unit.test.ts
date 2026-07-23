@@ -659,6 +659,31 @@ describe('PushNotificationService clarification notifications', () => {
 });
 
 describe('PushNotificationService session completed notifications', () => {
+  it('preserves expanded notification bodies beyond the old 220-character preview limit', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-long-body-'));
+    const storageManager = createMockStorageManager(userDataRoot);
+    const service = new PushNotificationService(storageManager as any);
+    const sendToUser = jest.fn<SendToUserMock>(async () => []);
+    (service as any).sendToUser = sendToUser;
+    const finalMessage = `Completed notification repair. ${'Full delivery details remain visible. '.repeat(12)}`;
+
+    await service.sendSessionCompletedNotification(
+      'access-token',
+      'aglit-agle-agent',
+      'session-long-body',
+      { agentName: 'Agle', finalMessage }
+    );
+
+    const [, payload, sensitivePayload] = sendToUser.mock.calls[0] as [
+      string,
+      any,
+      Record<string, unknown>,
+    ];
+    expect(finalMessage.length).toBeGreaterThan(220);
+    expect(payload.body).toBe(finalMessage);
+    expect(sensitivePayload.body).toBe(finalMessage);
+  });
+
   it('uses the final message and routing metadata in the APNs fallback payload', async () => {
     await withNotificationDeviceEnv(
       { remoteAccessDeviceId: null, managedDeviceId: null },
@@ -1592,6 +1617,38 @@ describe('PushNotificationService todo completed notifications', () => {
       'Verify desktop stream reconnects\nReason: Cancelled without a concrete reason'
     );
     expect(sensitivePayload.cancelledReason).toBe('Cancelled without a concrete reason');
+  });
+
+  it('formats task progress notifications with one public ticket id and durable interval data', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-task-progress-'));
+    const storageManager = createMockStorageManager(userDataRoot);
+    const service = new PushNotificationService(storageManager as any);
+    const sendToUser = jest.fn<SendToUserMock>(async () => []);
+    (service as any).sendToUser = sendToUser;
+
+    await service.sendTaskUpdatedNotification('access-token', 'aglit-agle-agent', 'task-1', {
+      agentName: 'Agle',
+      taskName: 'Send Periodic Task Status Notifications',
+      ticketId: 'AGLE-1534',
+      status: 'progress',
+      progressMessage:
+        'The notification contract is deployed and physical-device validation is running.',
+      taskRunId: 'run-1',
+      taskUpdateInterval: 2,
+    });
+
+    const [, payload, sensitivePayload] = sendToUser.mock.calls[0] as [
+      string,
+      any,
+      Record<string, unknown>,
+    ];
+    expect(payload.title).toBe('Task update (AGLE-1534): Send Periodic Task Status Notifications');
+    expect(payload.title.match(/AGLE-1534/g)).toHaveLength(1);
+    expect(payload.body).toBe(
+      'The notification contract is deployed and physical-device validation is running.'
+    );
+    expect(payload.data).toMatchObject({ taskRunId: 'run-1', taskUpdateInterval: 2 });
+    expect(sensitivePayload).toMatchObject({ taskRunId: 'run-1', taskUpdateInterval: 2 });
   });
 
   it('records recipient, device, and content audit details for each delivery', async () => {

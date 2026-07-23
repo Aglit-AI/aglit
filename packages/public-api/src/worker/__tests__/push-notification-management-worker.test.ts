@@ -347,11 +347,12 @@ describe('createPushNotificationManagementWorker', () => {
     });
   });
 
-  it('sends only once for duplicate records with the same stable installation identity', async () => {
+  it('sends once across stale records and APNs environment transitions', async () => {
     const sendAPNsNotification = jest.fn<SendAPNsNotification>(async () => ({
       success: true,
       statusCode: 200,
     }));
+    const auditLog = jest.spyOn(console, 'info').mockImplementation(() => undefined);
     const app = createTestApp(sendAPNsNotification);
     await env.PUSH_DEVICES.put(
       'push-user-devices:user-1',
@@ -367,8 +368,9 @@ describe('createPushNotificationManagementWorker', () => {
           platform: 'ios',
           service: 'apns',
           deviceLabel: 'iPhone',
-          installationId: 'stable-installation-id',
-          apnsEnvironment: 'development',
+          installationId: deviceId === 'device-current' ? 'stable-installation-id' : null,
+          encryptionPublicKey: 'shared-encryption-key',
+          apnsEnvironment: deviceId === 'device-current' ? 'production' : 'development',
           createdAt: new Date().toISOString(),
           updatedAt:
             deviceId === 'device-current' ? '2026-07-09T12:00:00.000Z' : '2026-07-08T12:00:00.000Z',
@@ -389,13 +391,39 @@ describe('createPushNotificationManagementWorker', () => {
 
     expect(sendAPNsNotification).toHaveBeenCalledTimes(1);
     expect(sendAPNsNotification.mock.calls[0]?.[1]).toBe('token-device-current');
+    expect(sendAPNsNotification.mock.calls[0]?.[3]).toBe('production');
+    const auditEntries = auditLog.mock.calls
+      .filter(call => call[0] === '🔔 [Push Delivery Audit]')
+      .map(call => JSON.parse(String(call[1])));
+    expect(auditEntries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          deviceId: 'device-current',
+          decision: 'selected',
+          reason: 'selected_latest_registration',
+          apnsEnvironment: 'production',
+        }),
+        expect.objectContaining({
+          deviceId: 'device-duplicate',
+          decision: 'suppressed',
+          reason: 'duplicate_installation',
+          selectedDeviceId: 'device-current',
+        }),
+      ])
+    );
+    expect(JSON.stringify(auditEntries)).not.toContain('token-device');
+    expect(JSON.stringify(auditEntries)).not.toContain('shared-encryption-key');
+    auditLog.mockRestore();
     await expect(response.json()).resolves.toMatchObject({
       sent: 1,
       results: [
         {
           deviceId: 'device-duplicate',
-          success: false,
-          error: 'Duplicate installation skipped',
+          success: true,
+          suppressed: true,
+          selected: false,
+          reason: 'duplicate_installation',
+          selectedDeviceId: 'device-current',
         },
         { deviceId: 'device-current', success: true },
       ],
