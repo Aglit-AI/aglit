@@ -2213,6 +2213,14 @@ export class TaskSchedulerService {
       }
     }
 
+    // The persisted invocation registry is shared across supervised generations. A newly
+    // promoted scheduler can briefly have a cold/incomplete resident cache while a provider pinned
+    // to a draining generation is still healthy. Consult the exact canonical task session on disk
+    // before launching another run so deploy handoff cannot create duplicate durable rows.
+    if (linkedChatSessionId && this.isPersistedProviderInvocationAlive(linkedChatSessionId)) {
+      return true;
+    }
+
     for (const sessionId of this.getLiveTaskProcessSessionIds()) {
       const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
       for (const key of sessionKeys) {
