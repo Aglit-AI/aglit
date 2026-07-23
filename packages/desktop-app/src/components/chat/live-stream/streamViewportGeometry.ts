@@ -6,15 +6,16 @@ export type StreamViewportSize = {
 export const resolveTinyLandscapeContentGeometry = (
   viewportSize: StreamViewportSize,
   actionRailSize: number,
-  actionRailPlacement: 'vertical' | 'horizontal' = 'vertical'
+  actionRailPlacement: 'vertical' | 'overlay-bottom' = 'vertical'
 ) => {
-  if (actionRailPlacement === 'horizontal') {
-    const usableHeight = Math.max(0, viewportSize.height - actionRailSize);
+  if (actionRailPlacement === 'overlay-bottom') {
+    // The rotated mobile action rail overlays the bottom safe-area strip. Do not
+    // shrink the media around it: the desktop should still use the full viewport.
     return {
-      width: usableHeight,
+      width: viewportSize.height,
       height: viewportSize.width,
       left: viewportSize.width / 2,
-      top: actionRailSize + usableHeight / 2,
+      top: viewportSize.height / 2,
     };
   }
 

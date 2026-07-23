@@ -1028,38 +1028,38 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             maxWidth: '100%',
           }
       : usesViewportFullscreen
-      ? mobileClient && floatingRightContent
-        ? {
-            height: '100dvh',
-            minHeight: '100dvh',
-            width: `calc(100dvw - ${mobileFullscreenActionRailWidth})`,
-            marginLeft: mobileFullscreenActionRailWidth,
-          }
-        : {
-            height: '100dvh',
-            minHeight: '100dvh',
-            width: `calc(100dvw - ${fullscreenActionRailWidth}px)`,
-          }
-      : mobileClient && floatingRightContent
-        ? {
-            height: '100%',
-            minHeight: '100%',
-            width: `calc(100% - ${mobileFullscreenActionRailWidth})`,
-            maxWidth: `calc(100% - ${mobileFullscreenActionRailWidth})`,
-            marginLeft: mobileFullscreenActionRailWidth,
-          }
-        : {
-            height: '100%',
-            minHeight: '100%',
-            width: `calc(100% - ${fullscreenActionRailWidth}px)`,
-            maxWidth: `calc(100% - ${fullscreenActionRailWidth}px)`,
-          }
+        ? mobileClient && floatingRightContent
+          ? {
+              height: '100dvh',
+              minHeight: '100dvh',
+              width: `calc(100dvw - ${mobileFullscreenActionRailWidth})`,
+              marginLeft: mobileFullscreenActionRailWidth,
+            }
+          : {
+              height: '100dvh',
+              minHeight: '100dvh',
+              width: `calc(100dvw - ${fullscreenActionRailWidth}px)`,
+            }
+        : mobileClient && floatingRightContent
+          ? {
+              height: '100%',
+              minHeight: '100%',
+              width: `calc(100% - ${mobileFullscreenActionRailWidth})`,
+              maxWidth: `calc(100% - ${mobileFullscreenActionRailWidth})`,
+              marginLeft: mobileFullscreenActionRailWidth,
+            }
+          : {
+              height: '100%',
+              minHeight: '100%',
+              width: `calc(100% - ${fullscreenActionRailWidth}px)`,
+              maxWidth: `calc(100% - ${fullscreenActionRailWidth}px)`,
+            }
     : null;
   const tinyLandscapeContentGeometry = viewportSize
     ? resolveTinyLandscapeContentGeometry(
         viewportSize,
         fullscreenActionRailWidth,
-        shouldRotateMobileFullscreenLayout ? 'horizontal' : 'vertical'
+        shouldRotateMobileFullscreenLayout ? 'overlay-bottom' : 'vertical'
       )
     : null;
   // getBoundingClientRect() reports the post-transform dimensions of the interactive
@@ -1206,9 +1206,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           >
             <div
               className={`pointer-events-auto flex items-center ${
-                shouldRotateMobileFullscreenLayout
-                  ? 'h-full flex-row'
-                  : 'w-full flex-col'
+                shouldRotateMobileFullscreenLayout ? 'h-full flex-row' : 'w-full flex-col'
               }`}
             >
               {controlsContent}
@@ -1417,14 +1415,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     otherDesktopConnectionCount === 1
       ? '1 other stream connection is active'
       : `${otherDesktopConnectionCount} other stream connections are active`;
-  const rotatedDesktopMediaScale =
-    mobileClient &&
-    manualLandscapeRotation &&
-    isFullscreenLike &&
-    tinyLandscapeContentGeometry &&
-    stableDesktopSurfaceContainedSize?.height
-      ? tinyLandscapeContentGeometry.height / stableDesktopSurfaceContainedSize.height
-      : 1;
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && manualLandscapeRotation && isFullscreenLike
       ? stableDesktopSurfaceContainedSize
@@ -1434,8 +1424,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             height: `${stableDesktopSurfaceContainedSize.height}px`,
             maxWidth: 'none',
             maxHeight: 'none',
-            transform: `scale(${rotatedDesktopMediaScale})`,
-            transformOrigin: 'center center',
           }
         : {
             width: '100%',
@@ -1444,22 +1432,22 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             maxHeight: '100%',
           }
       : stableDesktopSurfaceAspectRatio
-      ? stableDesktopSurfaceContainedSize
-        ? {
-            aspectRatio: stableDesktopSurfaceAspectRatio,
-            width: `${stableDesktopSurfaceContainedSize.width}px`,
-            height: `${stableDesktopSurfaceContainedSize.height}px`,
-            maxWidth: '100%',
-            maxHeight: '100%',
-          }
-        : {
-            aspectRatio: stableDesktopSurfaceAspectRatio,
-            width: '100%',
-            height: 'auto',
-            maxWidth: '100%',
-            maxHeight: '100%',
-          }
-      : { height: '100%', width: '100%' }
+        ? stableDesktopSurfaceContainedSize
+          ? {
+              aspectRatio: stableDesktopSurfaceAspectRatio,
+              width: `${stableDesktopSurfaceContainedSize.width}px`,
+              height: `${stableDesktopSurfaceContainedSize.height}px`,
+              maxWidth: '100%',
+              maxHeight: '100%',
+            }
+          : {
+              aspectRatio: stableDesktopSurfaceAspectRatio,
+              width: '100%',
+              height: 'auto',
+              maxWidth: '100%',
+              maxHeight: '100%',
+            }
+        : { height: '100%', width: '100%' }
     : null;
 
   return (
