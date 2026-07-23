@@ -1942,7 +1942,15 @@ export class TaskTool extends BaseTool {
     };
     await storageManager.put(WORKSPACE_TASK_REVIEW_DATABASE, workspaceId, artifacts);
     const rangeLabel = parseOptionalNonEmptyString(args.rangeLabel) ?? 'the current Tasks view';
-    const reviewSessionId = `workspace-task-quality-review-${workspaceId}`;
+    // A fixed review session grows without bound and p1_chat treats subsequent prompts as a bare
+    // continuation of the old conversation. Keep each rate-limited review attempt isolated so it
+    // receives the current bounded evidence and never hydrates the historical audit transcript.
+    const reviewSessionId = [
+      'workspace-task-quality-review',
+      workspaceId,
+      fingerprint.slice(0, 12),
+      Math.floor(now / WORKSPACE_TASK_REVIEW_MIN_REFRESH_INTERVAL_MS),
+    ].join('-');
     const prompt = [
       'You are the canonical workspace primary agent performing an operator-facing task-system audit.',
       'Use only the canonical task records and bounded recent run evidence below. Do not hydrate or scan full sessions.',
