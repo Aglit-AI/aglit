@@ -1085,8 +1085,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ? shouldRotateMobileFullscreenLayout
         ? {
             position: 'fixed' as const,
+            flex: 'none',
             width: '100dvh',
+            minWidth: '100dvh',
+            maxWidth: '100dvh',
             height: '100dvw',
+            minHeight: '100dvw',
+            maxHeight: '100dvw',
             left: '50dvw',
             top: '50dvh',
             transform: 'translate(-50%, -50%) rotate(90deg)',
