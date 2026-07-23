@@ -3907,7 +3907,12 @@ export class TaskSchedulerService {
     const startedAt = new Date();
     let runId: string = randomUUID();
     const triggerSource = options?.triggerSource ?? 'time';
-    if (isTaskResumptionDisabled() && triggerSource !== 'manual' && triggerSource !== 'scenario') {
+    if (
+      isTaskResumptionDisabled() &&
+      getTaskPriority(task) !== 'p0' &&
+      triggerSource !== 'manual' &&
+      triggerSource !== 'scenario'
+    ) {
       throw new Error(
         `Automatic task execution is disabled by AGLIT_DISABLE_TASK_RESUMPTION for task ${task.id}`
       );
@@ -3946,11 +3951,17 @@ export class TaskSchedulerService {
         ? null
         : this.getTaskRunResumeSessionId(latestRun));
     const isChatTask = task.sequence?.tool?.config?.toolId === TOOL_IDS.chat;
+    const reusableChatSessionEvidence =
+      reusableTaskSessionId && isChatTask && configuredAgentId
+        ? readPersistedChatDispatchEvidence(configuredAgentId, reusableTaskSessionId)
+        : null;
     const reusableChatSessionExists =
       !reusableTaskSessionId ||
       !isChatTask ||
       !configuredAgentId ||
-      readPersistedChatDispatchEvidence(configuredAgentId, reusableTaskSessionId).sessionPresent;
+      (reusableChatSessionEvidence?.sessionPresent === true &&
+        reusableChatSessionEvidence.hasUserTurn &&
+        reusableChatSessionEvidence.hasAgentTurn);
     let taskSessionId =
       options?.runtime?.sessionId ??
       (reusableChatSessionExists ? reusableTaskSessionId : null) ??
@@ -4009,8 +4020,9 @@ export class TaskSchedulerService {
       ticketId: (task as Record<string, unknown>).ticketId ?? null,
       runId,
       sessionId: taskSessionId,
-      resumedExisting: taskSessionId !== runId,
+      resumedExisting: Boolean(reusableTaskSessionId) && taskSessionId === reusableTaskSessionId,
       discardedMissingChatSession: Boolean(reusableTaskSessionId) && !reusableChatSessionExists,
+      discardedChatSessionEvidence: reusableChatSessionEvidence,
     });
     const workflowContext: WorkflowContext = {
       taskId: task.id,
