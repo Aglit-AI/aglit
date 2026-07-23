@@ -147,6 +147,7 @@ import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 import { readTaskProviderLimitCooldown } from '../task/task-provider-limit-cooldown';
+import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
 import { EvaluationStorageService } from '../agent/evaluation-storage-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type {
@@ -2505,6 +2506,24 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     if (!fs.existsSync(sessionPath)) {
       cleanupMissingSessionProviderInvocation(record);
       continue;
+    }
+
+    const sessionConfig = readJsonObjectFile(path.join(sessionPath, 'session-config.json'));
+    const taskRunId =
+      typeof sessionConfig?.taskRunId === 'string' ? sessionConfig.taskRunId.trim() : '';
+    if (taskRunId) {
+      const durableRun = await container.resolve(DurableTaskRuntimeStore).get(taskRunId);
+      const durableRunIsRecoverable =
+        durableRun !== null &&
+        durableRun.sessionId === recordSessionId &&
+        (durableRun.state === 'starting' || durableRun.state === 'running');
+      if (!durableRunIsRecoverable) {
+        removePersistedInvocationRecord(record.streamId);
+        console.log(
+          `[ProviderInvocationRegistry] Skipping provider recovery for terminal or unowned task run session=${recordSessionId} run=${taskRunId} state=${durableRun?.state ?? 'missing'}`
+        );
+        continue;
+      }
     }
 
     codexSessionId =
