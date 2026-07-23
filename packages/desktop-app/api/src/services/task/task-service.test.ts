@@ -828,19 +828,19 @@ describe('TaskService email trigger runtime state', () => {
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect((await storageManager.list('tasks', 'task:legacy-')).length).toBe(10);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
       expect.objectContaining({ legacyProcessed: 10 })
     );
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect((await storageManager.list('tasks', 'task:legacy-')).length).toBe(20);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
       expect.objectContaining({ legacyProcessed: 20 })
     );
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect((await storageManager.list('tasks', 'task:legacy-')).length).toBe(25);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
       expect.objectContaining({
         legacyProcessed: 25,
         legacyCompletedAt: expect.any(String),
@@ -849,7 +849,7 @@ describe('TaskService email trigger runtime state', () => {
   });
 
   it('checkpoints orphan runtime pruning in bounded batches', async () => {
-    await storageManager.put('task-maintenance', 'truth-reconciliation:v3', {
+    await storageManager.put('task-maintenance', 'truth-reconciliation:v4', {
       version: 3,
       legacyCompletedAt: new Date().toISOString(),
     });
@@ -861,24 +861,79 @@ describe('TaskService email trigger runtime state', () => {
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect((await storageManager.list('managed-task-runtime', 'runtime:')).length).toBe(15);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
       expect.objectContaining({ runtimeProcessed: 10 })
     );
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect((await storageManager.list('managed-task-runtime', 'runtime:')).length).toBe(5);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
       expect.objectContaining({ runtimeProcessed: 20 })
     );
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect(await storageManager.list('managed-task-runtime', 'runtime:')).toHaveLength(0);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v3')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
       expect.objectContaining({
         runtimeProcessed: 25,
         runtimePrunedAt: expect.any(String),
       })
     );
+  });
+
+  it('backfills every running run whose workflow already ended in failure', async () => {
+    const task = await taskService.createTask({
+      name: 'Reconcile terminal workflow failures',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    for (const [index, finishedAt] of [
+      '2026-07-23T02:35:07.229Z',
+      '2026-07-23T04:25:20.765Z',
+    ].entries()) {
+      await taskService.recordTaskRun(task.id, {
+        id: `terminal-failure-run-${index}`,
+        status: 'running',
+        startedAt: '2026-07-23T02:23:05.661Z',
+        actionSnapshot: {
+          workflowContext: {
+            nodes: {
+              chat: {
+                id: 'chat',
+                status: 'failed',
+                finishedAt,
+                metadata: {
+                  chatAwaitFinalMessageTimedOut: true,
+                },
+              },
+            },
+          },
+        },
+      } as any);
+    }
+
+    const firstPass = await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
+    const runs = await taskService.listTaskRuns(task.id);
+
+    expect(firstPass.reconciled).toBe(2);
+    expect(runs).toHaveLength(2);
+    expect(runs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'terminal-failure-run-0',
+          status: 'failed',
+          finishedAt: '2026-07-23T02:35:07.229Z',
+        }),
+        expect.objectContaining({
+          id: 'terminal-failure-run-1',
+          status: 'failed',
+          finishedAt: '2026-07-23T04:25:20.765Z',
+        }),
+      ])
+    );
+
+    const secondPass = await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
+    expect(secondPass.reconciled).toBe(0);
   });
 
   it('reopens completed tasks in explicit checkpointed maintenance', async () => {

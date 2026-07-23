@@ -1,4 +1,7 @@
-import { filterDrainBlockingToolExecutions } from './runtime-drain-accounting';
+import {
+  countDrainBlockingToolExecutions,
+  filterDrainBlockingToolExecutions,
+} from './runtime-drain-accounting';
 
 const execution = (action: string, toolName = 'p1_system') => ({
   toolExecutionId: `${toolName}:${action}`,
@@ -9,13 +12,44 @@ const execution = (action: string, toolName = 'p1_system') => ({
 });
 
 describe('runtime drain accounting', () => {
-  it.each(['request_clarification', 'respond_to_user', 'wait_for_message', 'release_provider'])(
+  it.each(['respond_to_user', 'wait_for_message', 'release_provider'])(
     'keeps system handoff action %s blocking until its execution unregisters',
     action => {
       const activeExecution = execution(action);
       expect(filterDrainBlockingToolExecutions([activeExecution])).toEqual([activeExecution]);
     }
   );
+
+  it('does not retain a generation for a durable clarification handoff', () => {
+    expect(filterDrainBlockingToolExecutions([execution('request_clarification')])).toEqual([]);
+  });
+
+  it('reconciles legacy aggregate counts from execution details', () => {
+    const terminal = execution('type', 'p1_terminal');
+    expect(
+      countDrainBlockingToolExecutions({
+        activeToolExecutions: 5,
+        activeToolExecutionDetails: [
+          execution('request_clarification'),
+          execution('request_clarification'),
+          terminal,
+        ],
+      })
+    ).toBe(1);
+  });
+
+  it('preserves the aggregate count when a legacy runtime omits details', () => {
+    expect(countDrainBlockingToolExecutions({ activeToolExecutions: 3 })).toBe(3);
+  });
+
+  it('preserves the aggregate count when reported details are incomplete', () => {
+    expect(
+      countDrainBlockingToolExecutions({
+        activeToolExecutions: 1,
+        activeToolExecutionDetails: [],
+      })
+    ).toBe(1);
+  });
 
   it('keeps ordinary in-flight tools drain-blocking', () => {
     const terminal = execution('type', 'p1_terminal');

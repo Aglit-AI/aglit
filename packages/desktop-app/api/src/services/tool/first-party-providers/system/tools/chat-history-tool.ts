@@ -867,7 +867,7 @@ export class ChatHistoryTool extends BaseTool {
     for (const session of activeSessions) {
       if (session.sessionId) {
         activeSessionMap.set(session.sessionId, {
-          status: session.status ?? 'active',
+          status: session.status === 'starting' ? 'active' : (session.status ?? 'active'),
           hasPendingApproval: session.hasPendingApproval ?? false,
         });
       }

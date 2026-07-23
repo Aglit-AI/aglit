@@ -342,31 +342,49 @@ function executeTaskRuntime(action, payload) {
     return Number(result.changes) > 0;
   }
   if (action === 'run.enqueue') {
-    database
-      .prepare(
+    return runTransaction(() => {
+      const taskId = String(payload.taskId);
+      const sessionId = payload.sessionId ? String(payload.sessionId) : null;
+      if (sessionId) {
+        const activeSessionRun = database
+          .prepare(
+            `
+            SELECT * FROM task_runtime_runs
+            WHERE task_id = ? AND session_id = ?
+              AND state IN ('waiting', 'starting', 'running', 'paused')
+            ORDER BY enqueued_at DESC, id DESC
+            LIMIT 1
+          `
+          )
+          .get(taskId, sessionId);
+        if (activeSessionRun) return activeSessionRun;
+      }
+      database
+        .prepare(
+          `
+          INSERT INTO task_runtime_runs(
+            id, task_id, session_id, trigger_kind, trigger_key, priority, state, payload,
+            available_at, enqueued_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?)
+          ON CONFLICT(trigger_key) DO NOTHING
         `
-        INSERT INTO task_runtime_runs(
-          id, task_id, session_id, trigger_kind, trigger_key, priority, state, payload,
-          available_at, enqueued_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?)
-        ON CONFLICT(trigger_key) DO NOTHING
-      `
-      )
-      .run(
-        String(payload.id),
-        String(payload.taskId),
-        payload.sessionId || null,
-        String(payload.triggerKind),
-        String(payload.triggerKey),
-        Number(payload.priority),
-        payload.payload == null ? null : JSON.stringify(payload.payload),
-        Number(payload.availableAt || now),
-        now,
-        now
-      );
-    return database
-      .prepare('SELECT * FROM task_runtime_runs WHERE trigger_key = ?')
-      .get(String(payload.triggerKey));
+        )
+        .run(
+          String(payload.id),
+          taskId,
+          sessionId,
+          String(payload.triggerKind),
+          String(payload.triggerKey),
+          Number(payload.priority),
+          payload.payload == null ? null : JSON.stringify(payload.payload),
+          Number(payload.availableAt || now),
+          now,
+          now
+        );
+      return database
+        .prepare('SELECT * FROM task_runtime_runs WHERE trigger_key = ?')
+        .get(String(payload.triggerKey));
+    })();
   }
   if (action === 'run.claim') {
     return claimRuntimeRun(String(payload.ownerId), now, Number(payload.expiresAt));

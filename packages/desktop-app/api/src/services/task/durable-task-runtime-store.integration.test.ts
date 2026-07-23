@@ -195,6 +195,32 @@ describe('durable task runtime SQLite worker integration', () => {
     expect(claims.filter(Boolean)).toHaveLength(1);
   });
 
+  it('deduplicates active runs by task and session across distinct trigger keys', async () => {
+    const backend = await createBackend();
+    const first = await backend.taskRuntime<RunRow>('run.enqueue', {
+      id: 'same-session-first',
+      taskId: 'task:same-session',
+      sessionId: 'session:same-session',
+      triggerKind: 'manual',
+      triggerKey: 'manual:first',
+      priority: 0,
+      now: 1_000,
+    });
+    const duplicate = await backend.taskRuntime<RunRow>('run.enqueue', {
+      id: 'same-session-second',
+      taskId: 'task:same-session',
+      sessionId: 'session:same-session',
+      triggerKind: 'manual',
+      triggerKey: 'manual:second',
+      priority: 0,
+      now: 2_000,
+    });
+
+    expect(duplicate.id).toBe(first.id);
+    const runs = await backend.taskRuntime<RunRow[]>('run.list', { limit: 10 });
+    expect(runs.filter(run => run.task_id === 'task:same-session')).toHaveLength(1);
+  });
+
   it('lets a replacement generation claim the existing waiting run returned by trigger dedupe', async () => {
     const backend = await createBackend();
     const original = await enqueue(backend, 'generation-a', 0, 'time:scheduled-once');
@@ -406,6 +432,10 @@ describe('durable task runtime SQLite worker integration', () => {
     ]);
     expect(finishResults.filter(result => result.changed)).toHaveLength(1);
     const finishedRuns = await first.request<RunRow[]>('run.list', { limit: 10 });
-    expect(finishedRuns[0]).toMatchObject({ id: 'process-run', state: 'succeeded', owner_id: null });
+    expect(finishedRuns[0]).toMatchObject({
+      id: 'process-run',
+      state: 'succeeded',
+      owner_id: null,
+    });
   });
 });

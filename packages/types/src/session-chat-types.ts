@@ -134,7 +134,7 @@ export interface ActiveSessionSnapshot {
   agentId: string;
   sessionId?: string;
   startTime: number;
-  status?: 'active' | 'stopped' | 'ended';
+  status?: 'starting' | 'active' | 'stopped' | 'ended';
   lastActivity?: number;
   agentName?: string;
   title?: string;

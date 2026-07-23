@@ -5731,7 +5731,9 @@ export class SystemToolsProvider {
     });
     if (!release.success) {
       return {
-        content: [{ type: 'text', text: JSON.stringify({ action: 'release_provider', ...release }) }],
+        content: [
+          { type: 'text', text: JSON.stringify({ action: 'release_provider', ...release }) },
+        ],
         isError: true,
         _meta: { result: { action: 'release_provider', ...release } },
       };
@@ -7778,7 +7780,7 @@ export class SystemToolsProvider {
       questions
     );
 
-    await this.taskService
+    const linkedTask = await this.taskService
       .applyChatSessionTaskLifecycleEvent(
         sessionId,
         'request_clarification',
@@ -7833,6 +7835,33 @@ export class SystemToolsProvider {
       } catch (error) {
         console.warn('[SystemTools] Failed to persist clarification prompt:', error);
       }
+    }
+
+    if (linkedTask) {
+      // A task pause is durable. Do not retain this provider generation for up to
+      // 24 days waiting inside the tool: the next user reply reactivates the same
+      // task/session through applyChatSessionTaskLifecycleEvent('user_message').
+      // Keeping the promise open caused deploy generations to accumulate, counted
+      // paused tasks as active work, and replayed clarification notifications after
+      // recovery. Return a terminal handoff after task state and the prompt are
+      // persisted so the scheduler can release provider ownership immediately.
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'Clarification requested. The task is paused until the user replies.',
+          },
+        ],
+        isError: false,
+        _meta: {
+          result: {
+            action: 'request_clarification',
+            success: true,
+            awaitingUserInput: true,
+            taskId: linkedTask.id,
+          },
+        },
+      };
     }
 
     const keepAliveTimer = setInterval(() => {

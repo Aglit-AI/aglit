@@ -71,7 +71,7 @@ const TASK_LIST_CACHE_TTL_MS = 60_000;
 const TASK_LIST_CACHE_STALE_MS = 60_000;
 const TASK_LIST_CACHE_REFRESH_TIMEOUT_MS = 15_000;
 const TASK_FAST_RUN_STATE_CONCURRENCY = 8;
-const TASK_TRUTH_RECONCILIATION_VERSION = 3;
+const TASK_TRUTH_RECONCILIATION_VERSION = 4;
 const TASK_TRUTH_RECONCILIATION_BATCH_SIZE = 10;
 const TASK_MAINTENANCE_DATABASE = 'task-maintenance';
 const TASK_TRUTH_RECONCILIATION_KEY = `truth-reconciliation:v${TASK_TRUTH_RECONCILIATION_VERSION}`;
@@ -283,6 +283,48 @@ const didTaskRunReceiveFinalResponse = (run: TaskRunDetail | null | undefined): 
     return true;
   }
   return false;
+};
+
+const getFailedTerminalTaskRun = (
+  run: TaskRunDetail | null | undefined
+): { finishedAt: string; errorDetails: string } | null => {
+  if (!run || run.status !== 'running') {
+    return null;
+  }
+  const actionSnapshot = asRecord(run.actionSnapshot);
+  const workflowContext = asRecord(actionSnapshot?.workflowContext);
+  const nodes = asRecord(workflowContext?.nodes);
+  if (!nodes) {
+    return null;
+  }
+  const nodeRecords = Object.values(nodes)
+    .map(asRecord)
+    .filter((node): node is Record<string, unknown> => Boolean(node));
+  if (nodeRecords.length === 0 || nodeRecords.some(node => node.status === 'pending')) {
+    return null;
+  }
+  const failedNodes = nodeRecords.filter(node => node.status === 'failed');
+  if (failedNodes.length === 0) {
+    return null;
+  }
+  const finishedAtCandidates = failedNodes
+    .map(node => readNonEmptyString(node.finishedAt))
+    .filter((value): value is string => Boolean(value))
+    .sort();
+  const timedOut = failedNodes.some(node => {
+    const metadata = asRecord(node.metadata);
+    const resultMetadata = asRecord(asRecord(node.result)?._meta);
+    return (
+      metadata?.chatAwaitFinalMessageTimedOut === true ||
+      resultMetadata?.awaitFinalMessageTimedOut === true
+    );
+  });
+  return {
+    finishedAt: finishedAtCandidates.at(-1) ?? new Date().toISOString(),
+    errorDetails: timedOut
+      ? 'Task run timed out waiting for its terminal provider handoff.'
+      : 'Task run contains a failed terminal workflow node.',
+  };
 };
 
 const getLatestRunSessionId = (run: TaskRunDetail | null | undefined): string | undefined => {
@@ -2234,6 +2276,28 @@ export class TaskService {
         await this.deleteLocalTaskAndRuns(task.id);
       } else if (task !== rawTask) {
         await this.storageManager.put(TASK_DATABASE, key, task);
+      }
+      if (
+        !isTaskExpired(task) &&
+        retainedLocalTaskIds.has(task.id) &&
+        dedupedSystemTaskIds.has(task.id)
+      ) {
+        const runs = await this.listTaskRunsForCanonicalTaskId(task.id).catch(() => []);
+        for (const candidate of runs) {
+          const run = candidate as TaskRunDetail;
+          const terminalFailure = getFailedTerminalTaskRun(run);
+          if (!terminalFailure) {
+            continue;
+          }
+          await this.recordTaskRun(task.id, {
+            ...run,
+            status: 'failed',
+            finishedAt: terminalFailure.finishedAt,
+            summary: `Task "${task.name || task.id}" ended with a failed workflow node.`,
+            errorDetails: terminalFailure.errorDetails,
+          });
+          reconciled += 1;
+        }
       }
       if (
         !isTaskExpired(task) &&

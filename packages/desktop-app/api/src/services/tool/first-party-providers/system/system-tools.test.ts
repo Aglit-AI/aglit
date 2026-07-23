@@ -1661,6 +1661,55 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
+  it('returns immediately after persisting clarification for a linked task', async () => {
+    const getSummary = jest.fn().mockResolvedValue({
+      unresolvedItems: [
+        {
+          id: 'todo-linked-clarify',
+          content: 'Wait for the user to choose the rollout target',
+          status: 'pending',
+          type: 'todo',
+        },
+      ],
+    });
+    const applyChatSessionTaskLifecycleEvent = jest.fn().mockResolvedValue({
+      id: 'task-linked-clarify',
+    });
+    const provider = createProviderWithStubs({
+      sessionTodoService: { getSummary },
+      taskService: { applyChatSessionTaskLifecycleEvent },
+    });
+    const sessionId = `session-linked-clarify-${Date.now()}`;
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'request_clarification',
+        inputType: 'external_approval',
+        summary: 'Choose the rollout target.',
+      },
+      {
+        id: 'exec-request-clarification-linked',
+        sessionId,
+        agentId: 'agent-linked-clarify',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(toolText(result)).toContain('task is paused until the user replies');
+    expect(toolMetaResult<Record<string, unknown>>(result)).toMatchObject({
+      action: 'request_clarification',
+      success: true,
+      awaitingUserInput: true,
+      taskId: 'task-linked-clarify',
+    });
+    expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalledWith(
+      sessionId,
+      'request_clarification',
+      'Choose the rollout target.'
+    );
+  });
+
   it('speaks a concise local acknowledgement for email-backed request_clarification', async () => {
     const getSummary = jest.fn().mockResolvedValue({
       unresolvedItems: [

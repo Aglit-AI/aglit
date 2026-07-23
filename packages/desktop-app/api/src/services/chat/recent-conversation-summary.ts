@@ -1,7 +1,7 @@
 import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
 
 type ActiveSessionState = {
-  status?: 'active' | 'stopped' | 'ended';
+  status?: 'starting' | 'active' | 'stopped' | 'ended';
   hasPendingApproval?: boolean;
   awaitingUserMessage?: boolean;
 };
@@ -41,7 +41,7 @@ const toIsoIfDate = (value: unknown): string | Date => {
 export const buildActiveSessionStateMap = (
   activeSessions: Array<{
     sessionId?: string | null;
-    status?: 'active' | 'stopped' | 'ended';
+    status?: 'starting' | 'active' | 'stopped' | 'ended';
     hasPendingApproval?: boolean;
     awaitingUserMessage?: boolean;
   }>
@@ -53,7 +53,7 @@ export const buildActiveSessionStateMap = (
       continue;
     }
     activeSessionMap.set(session.sessionId, {
-      status: session.status ?? 'active',
+      status: session.status === 'starting' ? 'active' : (session.status ?? 'active'),
       hasPendingApproval: session.hasPendingApproval ?? false,
       awaitingUserMessage: session.awaitingUserMessage ?? false,
     });
@@ -72,7 +72,8 @@ export const serializeRecentConversationSummary = (
       ? (fullConversation.sessionContext as Record<string, unknown>)
       : undefined;
   const workspaceId =
-    typeof fullConversation.workspaceId === 'string' && fullConversation.workspaceId.trim().length > 0
+    typeof fullConversation.workspaceId === 'string' &&
+    fullConversation.workspaceId.trim().length > 0
       ? fullConversation.workspaceId.trim()
       : typeof sessionContext?.workspaceId === 'string' &&
           sessionContext.workspaceId.trim().length > 0
@@ -90,7 +91,7 @@ export const serializeRecentConversationSummary = (
           : undefined;
 
   let status: 'active' | 'paused' | 'completed' = 'completed';
-  if (activeEntry?.status === 'active') {
+  if (activeEntry?.status === 'active' || activeEntry?.status === 'starting') {
     status = activeEntry.hasPendingApproval ? 'paused' : 'active';
   } else if (sessionContext?.awaitingUserMessage === true) {
     status = 'paused';
@@ -124,9 +125,7 @@ export const serializeRecentConversationSummary = (
     hasErrors: fullConversation.hasErrors === true,
     hasPendingApproval: activeEntry?.hasPendingApproval ?? false,
     ...(fullConversation.pausedAction ? { pausedAction: fullConversation.pausedAction } : {}),
-    ...(typeof fullConversation.preview === 'string'
-      ? { preview: fullConversation.preview }
-      : {}),
+    ...(typeof fullConversation.preview === 'string' ? { preview: fullConversation.preview } : {}),
     status,
     ...(sessionContext ? { sessionContext } : {}),
   };

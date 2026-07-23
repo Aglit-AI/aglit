@@ -6,11 +6,34 @@ export interface ActiveToolExecutionSummary {
   startedAt: number;
 }
 
+export interface RuntimeToolDrainSummary {
+  activeToolExecutions?: number;
+  activeToolExecutionDetails?: readonly ActiveToolExecutionSummary[];
+}
+
+const isDurableUserInputHandoff = (execution: ActiveToolExecutionSummary): boolean =>
+  execution.toolName === 'p1_system' && execution.action === 'request_clarification';
+
 /**
- * Every in-flight tool blocks generation retirement. Even nominally durable system actions can
- * still be persisting their handoff, approval, or input state while they are registered. The
- * supervisor may reconsider the generation after the execution unregisters.
+ * A clarification request stops blocking once its durable pause/prompt has been persisted. The
+ * user reply resumes the task/session through lifecycle reconciliation, so retaining the provider
+ * generation only duplicates ownership and can strand old generations indefinitely. All other
+ * in-flight tools remain drain-blocking until they unregister.
  */
 export const filterDrainBlockingToolExecutions = <T extends ActiveToolExecutionSummary>(
   executions: readonly T[]
-): T[] => [...executions];
+): T[] => executions.filter(execution => !isDurableUserInputHandoff(execution));
+
+/**
+ * Prefer detailed execution records when a generation reports them. This lets a promoted
+ * supervisor retire older runtimes that predate clarification handoff cleanup while preserving
+ * the conservative aggregate count for runtimes that do not expose details.
+ */
+export const countDrainBlockingToolExecutions = (summary: RuntimeToolDrainSummary): number => {
+  const reportedCount = Math.max(0, summary.activeToolExecutions ?? 0);
+  const details = summary.activeToolExecutionDetails;
+  if (details && (details.length > 0 || reportedCount === 0)) {
+    return filterDrainBlockingToolExecutions(details).length;
+  }
+  return reportedCount;
+};

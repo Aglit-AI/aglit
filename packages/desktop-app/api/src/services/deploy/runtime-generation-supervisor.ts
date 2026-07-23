@@ -24,6 +24,7 @@ import {
   MANAGED_CHROME_EXTENSION_UPDATE_PORT,
   type ManagedChromeExtensionMetadata,
 } from './managed-chrome-extension';
+import { countDrainBlockingToolExecutions } from './runtime-drain-accounting';
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 
@@ -45,6 +46,15 @@ type RuntimeDrainStatus = {
   activeSessionIds?: string[];
   activeWebRtcSessions?: number;
   activeWebRtcSessionIds?: string[];
+};
+
+const countRuntimeActiveWork = (status: RuntimeDrainStatus): number => {
+  const reportedToolExecutions = Math.max(0, status.activeToolExecutions ?? 0);
+  const normalizedToolExecutions = countDrainBlockingToolExecutions(status);
+  const reportedTotal =
+    status.activeWorkCount ??
+    (status.activeProviderInvocations || 0) + (status.activeTaskRuns || 0) + reportedToolExecutions;
+  return Math.max(0, reportedTotal - reportedToolExecutions + normalizedToolExecutions);
 };
 
 type RuntimeGeneration = {
@@ -2756,14 +2766,7 @@ export class RuntimeGenerationSupervisor {
       );
       const unreadable = drainStatuses.find(item => !item.status);
       const activeWorkCount = drainStatuses.reduce(
-        (total, item) =>
-          total +
-          (item.status
-            ? (item.status.activeWorkCount ??
-              (item.status.activeProviderInvocations || 0) +
-                (item.status.activeTaskRuns || 0) +
-                (item.status.activeToolExecutions || 0))
-            : 0),
+        (total, item) => total + (item.status ? countRuntimeActiveWork(item.status) : 0),
         0
       );
       if (activeWorkCount > 0 || unreadable) {
@@ -5155,7 +5158,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           : 0;
         const reportedTaskRuns = drainStatus?.activeTaskRuns ?? 0;
         const activeTaskRuns = drainStatus ? reportedTaskRuns : 0;
-        const activeToolExecutions = drainStatus?.activeToolExecutions ?? 0;
+        const activeToolExecutions = drainStatus
+          ? countDrainBlockingToolExecutions(drainStatus)
+          : 0;
         const activeWorkCount = drainStatus
           ? activeProviderInvocations + activeTaskRuns + activeToolExecutions
           : null;
