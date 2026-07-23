@@ -169,6 +169,9 @@ const metadataFreeNotFoundResponse = (): Response =>
 
 const PARENT_PUBLIC_API_ROUTES = [
   ...USER_WORKER_PUBLIC_ROUTES,
+  // Google redirects here before a public app session exists. Keep this one
+  // callback shell explicit; every other /oauth path remains default-deny.
+  buildRouteMatcher('GET', /^\/oauth\/callback$/),
   buildRouteMatcher('POST', /^\/api\/demo-requests$/),
   // These isolated capability routes validate their own signed action/asset
   // credentials in NOTIFICATION_CAPABILITIES.
@@ -493,6 +496,7 @@ const serveRemoteDeviceSurfaceAsset = (
 
 app.get('/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
+app.get('/oauth/callback', c => serveRemoteDeviceSurfaceAsset(c));
 app.post('/api/demo-requests', handleDemoRequest);
 
 // Mount service-specific workers with their path prefixes.
