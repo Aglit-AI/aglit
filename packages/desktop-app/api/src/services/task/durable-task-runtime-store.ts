@@ -220,6 +220,26 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime<boolean>('run.attach-provider-for-run', input);
   }
 
+  adoptProviderOwner(input: {
+    runId: string;
+    taskId: string;
+    sessionId: string;
+    providerPid: number;
+    priorOwnerId: string;
+    ownerId: string;
+    leaseMs: number;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.adopt-provider-owner', input);
+  }
+
+  requeueOwnedProviderRun(input: {
+    runId: string;
+    ownerId: string;
+    providerPid: number;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.requeue-owned-provider', input);
+  }
+
   markRunning(runId: string, ownerId: string): Promise<boolean> {
     return this.storage.taskRuntime<boolean>('run.mark-running', { runId, ownerId });
   }

@@ -136,6 +136,14 @@ export const requiresLocalSdkAuthorization = (pathname: string): boolean =>
   pathname.startsWith('/system/') ||
   pathname.startsWith('/user/');
 
+const isRemoteDesktopInputRequest = (req: http.IncomingMessage): boolean => {
+  if ((req.method || 'GET').toUpperCase() !== 'POST') {
+    return false;
+  }
+  const pathname = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`).pathname;
+  return /\/chats\/[^/]+\/remote-desktop\/webrtc\/input\/?$/.test(pathname);
+};
+
 const readLocalSdkAuthorizationToken = (): string | null => {
   try {
     const ipcDir =
@@ -1527,6 +1535,7 @@ export class RuntimeGenerationSupervisor {
   private reapPromise: Promise<void> | null = null;
   private managedGenerationPriorityTimer: NodeJS.Timeout | null = null;
   private activeRecoveryPromise: Promise<void> | null = null;
+  private promotionInFlightGenerationId: string | null = null;
   private readonly generationHealthChecks = new Map<string, Promise<RuntimeHealth>>();
   private readonly unreadableDrainSince = new Map<string, number>();
   private activeShortProxyRequests = 0;
@@ -1598,6 +1607,12 @@ export class RuntimeGenerationSupervisor {
     }
     const body = Buffer.from(JSON.stringify({ ...packet, agentId: request.agentId }), 'utf8');
     const route = `/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/webrtc/input`;
+    if (!pinnedGeneration) {
+      for (const key of buildRoutingPinKeysForId(request.sessionId)) {
+        this.state.sessionPins[key] = generation.id;
+      }
+      this.persistState();
+    }
     const startedAt = Date.now();
     const timeoutMs = getPersistentPublisherInputTimeoutMs(packet);
     const inputType = typeof packet.type === 'string' ? packet.type : 'unknown';
@@ -2152,6 +2167,17 @@ export class RuntimeGenerationSupervisor {
     }
 
     const beforePruneCount = Object.keys(this.state.generations).length;
+    for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
+      const pinnedGeneration = this.state.generations[generationId];
+      if (
+        !pinnedGeneration ||
+        pinnedGeneration.status === 'failed' ||
+        pinnedGeneration.status === 'stopped'
+      ) {
+        delete this.state.sessionPins[key];
+        changed = true;
+      }
+    }
     this.pruneTerminalGenerations();
     return changed || Object.keys(this.state.generations).length !== beforePruneCount;
   }
@@ -4281,6 +4307,27 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     // Native provider ownership stays with the generation that launched the process. A
     // supervisor handoff may occur after promotion, so persisted pins alone are insufficient:
     // rediscover ownership from each draining generation's loopback-only drain status and cache
+    if (isRemoteDesktopInputRequest(req)) {
+      // Cloudflare Realtime viewers and their control sessions rotate independently of the
+      // persistent publisher. A refresh can therefore leave the chat pin pointing at a reaped
+      // generation even though the publisher is still alive. Preserve a valid draining pin for
+      // an established direct peer above, but never rediscover stale provider ownership for an
+      // input request: bind it to the promoted runtime that owns native dispatch instead.
+      const active = this.getActiveGeneration();
+      if (active && this.isGenerationRoutable(active)) {
+        if (!(await this.isActiveGenerationHealthyForRouting(active))) {
+          console.warn(
+            `[DeploySupervisor] Refusing to route desktop input to unhealthy active generation ${active.id}`
+          );
+          return null;
+        }
+        for (const key of resolveRoutingPinKeys(req)) {
+          this.state.sessionPins[key] = active.id;
+        }
+        this.persistState();
+        return active;
+      }
+    }
     // the resulting routing hints. Authentication remains enforced by the selected generation.
     const routeIds = extractRuntimeRouteIds(req);
     if (routeIds.length > 0) {
@@ -4480,6 +4527,40 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         typeof body.appPath === 'string' && body.appPath.trim()
           ? body.appPath.trim()
           : this.appPath;
+      const generationId =
+        typeof body.generationId === 'string' && body.generationId.trim()
+          ? body.generationId.trim()
+          : `gen-${Date.now().toString(36)}`;
+      if (this.promotionInFlightGenerationId) {
+        jsonResponse(res, 409, {
+          success: false,
+          error: 'generation_promotion_in_progress',
+          requestedGenerationId: generationId,
+          promotionInFlightGenerationId: this.promotionInFlightGenerationId,
+          activeGenerationId: this.state.activeGenerationId,
+        });
+        return;
+      }
+      const newestDeployGenerationId = Object.keys(this.state.generations)
+        .filter(id => /^deploy-\d{8}-\d{6}(?:-|$)/.test(id))
+        .sort()
+        .at(-1);
+      if (
+        /^deploy-\d{8}-\d{6}(?:-|$)/.test(generationId) &&
+        newestDeployGenerationId &&
+        generationId < newestDeployGenerationId
+      ) {
+        jsonResponse(res, 409, {
+          success: false,
+          error: 'stale_generation_promotion',
+          requestedGenerationId: generationId,
+          newestDeployGenerationId,
+          activeGenerationId: this.state.activeGenerationId,
+          message: 'Use the explicit rollback endpoint to reactivate an older generation.',
+        });
+        return;
+      }
+      this.promotionInFlightGenerationId = generationId;
       let generation: RuntimeGeneration | null = null;
       let preparedApp: PreparedGenerationApp | null = null;
       let persistentPublisherSuspended = false;
@@ -4489,10 +4570,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         now() + PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS
       );
       try {
-        const generationId =
-          typeof body.generationId === 'string' && body.generationId.trim()
-            ? body.generationId.trim()
-            : `gen-${Date.now().toString(36)}`;
         let promotionOutcome: PromotionOutcome | null = null;
         const previousActive = this.getActiveGeneration();
         const preserveCanonicalApp = Boolean(
@@ -4612,6 +4689,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           message: error instanceof Error ? error.message : String(error),
         });
       } finally {
+        if (this.promotionInFlightGenerationId === generationId) {
+          this.promotionInFlightGenerationId = null;
+        }
         this.suppressActiveHealthRecoveryUntil = previousActiveRecoverySuppressionUntil;
       }
       return;

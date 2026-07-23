@@ -275,7 +275,8 @@ const claimRuntimeRun = runTransaction((ownerId, now, expiresAt) => {
     .prepare(
       `
       UPDATE task_runtime_runs SET state = 'starting', owner_id = ?, lease_expires_at = ?,
-        started_at = COALESCE(started_at, ?), attempt = attempt + 1, updated_at = ?
+        provider_pid = NULL, started_at = COALESCE(started_at, ?),
+        attempt = attempt + 1, updated_at = ?
       WHERE id = ? AND state = 'waiting'
     `
     )
@@ -296,7 +297,7 @@ const finishRuntimeRun = runTransaction(
         `
         UPDATE task_runtime_runs SET state = ?, owner_id = NULL, lease_expires_at = NULL,
           provider_pid = NULL, finished_at = ?, updated_at = ?
-        WHERE id = ? AND state IN ('starting', 'running', 'paused')
+        WHERE id = ? AND state IN ('waiting', 'starting', 'running', 'paused')
       `
       )
       .run(state, now, now, runId);
@@ -457,6 +458,39 @@ function executeTaskRuntime(action, payload) {
       );
     return Number(result.changes) > 0;
   }
+  if (action === 'run.adopt-provider-owner') {
+    const result = database
+      .prepare(
+        `
+        UPDATE task_runtime_runs SET owner_id = ?, lease_expires_at = ?, updated_at = ?
+        WHERE id = ? AND task_id = ? AND session_id = ? AND provider_pid = ?
+          AND owner_id = ? AND state = 'running'
+      `
+      )
+      .run(
+        String(payload.ownerId),
+        now + Number(payload.leaseMs),
+        now,
+        String(payload.runId),
+        String(payload.taskId),
+        String(payload.sessionId),
+        Number(payload.providerPid),
+        String(payload.priorOwnerId)
+      );
+    return Number(result.changes) > 0;
+  }
+  if (action === 'run.requeue-owned-provider') {
+    const result = database
+      .prepare(
+        `
+        UPDATE task_runtime_runs SET state = 'waiting', owner_id = NULL,
+          lease_expires_at = NULL, provider_pid = NULL, available_at = ?, updated_at = ?
+        WHERE id = ? AND state IN ('starting', 'running') AND owner_id = ? AND provider_pid = ?
+      `
+      )
+      .run(now, now, String(payload.runId), String(payload.ownerId), Number(payload.providerPid));
+    return Number(result.changes) > 0;
+  }
   if (action === 'run.mark-running') {
     const result = database
       .prepare(
@@ -536,7 +570,7 @@ function executeTaskRuntime(action, payload) {
       .prepare(
         `
         UPDATE task_runtime_runs SET state = 'waiting', owner_id = NULL, lease_expires_at = NULL,
-          available_at = ?, updated_at = ?
+          provider_pid = NULL, available_at = ?, updated_at = ?
         WHERE state IN ('starting', 'running')
           AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
       `

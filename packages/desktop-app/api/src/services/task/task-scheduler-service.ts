@@ -24,11 +24,9 @@ import {
   getResidentProviderInvocations,
   isResidentProviderCapacityBlocking,
   recordSessionActivity,
-  registerProviderInvocation,
   reserveAutomaticProviderStart,
   resumePausedSession,
   setSessionAutoApproveTools,
-  unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
 import { getAutomaticProviderConcurrencyLimit } from '../chat/automatic-provider-admission';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
@@ -1699,12 +1697,9 @@ export class TaskSchedulerService {
     for (const run of runs) {
       let providerPid = run.providerPid;
       let providerAlive =
-        Boolean(run.sessionId && providerPid) &&
-        this.isPersistedProviderInvocationAlive(
-          run.sessionId,
-          run.taskId,
-          providerPid ?? undefined
-        );
+        run.sessionId && providerPid
+          ? this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, providerPid)
+          : false;
       if (run.sessionId && !providerAlive) {
         const replacementPid = this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
         const priorProviderIsDead =
@@ -1732,6 +1727,24 @@ export class TaskSchedulerService {
         }
       }
       if (!run.sessionId || !providerPid || !providerAlive) {
+        if (
+          providerPid &&
+          !this.isManagedProviderProcessAlive(providerPid) &&
+          (await this.durableRuntime.requeueOwnedProviderRun({
+            runId: run.id,
+            ownerId: this.leaseOwnerId,
+            providerPid,
+          }))
+        ) {
+          appendTaskSchedulerDebugLog('durable_runtime.dead_provider_requeued', {
+            source,
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+            providerPid,
+          });
+          continue;
+        }
         appendTaskSchedulerDebugLog('durable_runtime.provider_heartbeat_stopped', {
           source,
           taskId: run.taskId,
@@ -1800,9 +1813,60 @@ export class TaskSchedulerService {
       if (!current || run.enqueuedAt > current.enqueuedAt) {
         liveRunsByTaskSession.set(key, run);
       }
+      if (run.ownerId && run.ownerId !== this.leaseOwnerId) {
+        const adopted = await this.durableRuntime.adoptProviderOwner({
+          runId: run.id,
+          taskId: run.taskId,
+          sessionId: run.sessionId,
+          providerPid: run.providerPid,
+          priorOwnerId: run.ownerId,
+          ownerId: this.leaseOwnerId,
+          leaseMs: Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000),
+        });
+        if (adopted) {
+          appendTaskSchedulerDebugLog('durable_runtime.provider_owner_adopted', {
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+            providerPid: run.providerPid,
+            priorOwnerId: run.ownerId,
+            ownerId: this.leaseOwnerId,
+          });
+        }
+      }
     }
     for (const run of runs) {
       if (run.state !== 'waiting' || run.attempt === 0) continue;
+      const task = await this.taskService.getTask(run.taskId).catch(() => null);
+      if (task?.status === 'paused') {
+        await this.durableRuntime.setState(run.id, 'paused');
+        appendTaskSchedulerDebugLog('durable_runtime.paused_task_run_reconciled', {
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+        });
+        continue;
+      }
+      if (task && isTaskTerminalForAutomaticScheduling(task)) {
+        await this.durableRuntime.finish({
+          runId: run.id,
+          state: 'cancelled',
+          eventType: 'run.cancelled',
+          eventKey: `${run.id}:task-terminal:${task.status}`,
+          payload: {
+            taskId: run.taskId,
+            sessionId: run.sessionId,
+            taskStatus: task.status,
+          },
+        });
+        appendTaskSchedulerDebugLog('durable_runtime.terminal_task_run_cancelled', {
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          taskStatus: task.status,
+        });
+        continue;
+      }
       const liveRun = run.sessionId
         ? liveRunsByTaskSession.get(`${run.taskId}\u0000${run.sessionId}`)
         : null;
@@ -1835,26 +1899,53 @@ export class TaskSchedulerService {
         await this.durableRuntime.setState(run.id, persistedRun.status);
         continue;
       }
-      if (
-        !run.sessionId ||
-        !run.providerPid ||
-        !this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
-      ) {
+      if (!run.sessionId) {
         continue;
       }
+      // recoverExpired() deliberately clears provider_pid when it relinquishes an expired lease.
+      // The provider process itself may still be alive and connected through the stable supervisor,
+      // so recover its exact task/session identity from the persisted invocation before allowing the
+      // waiting row to become eligible for a new launch.
+      const recoveredProviderPid = this.readPersistedProviderInvocationPid(
+        run.sessionId,
+        run.taskId
+      );
+      if (!recoveredProviderPid) continue;
       const claimed = await this.durableRuntime.claim(
         run.id,
         this.leaseOwnerId,
         Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
       );
-      if (!claimed || !(await this.durableRuntime.markRunning(run.id, this.leaseOwnerId))) {
+      if (!claimed) {
         continue;
       }
+      const attached = await this.durableRuntime.attachProviderForRun({
+        runId: run.id,
+        taskId: run.taskId,
+        sessionId: run.sessionId,
+        ownerId: this.leaseOwnerId,
+        providerPid: recoveredProviderPid,
+      });
+      if (!attached) {
+        continue;
+      }
+      await this.durableRuntime.heartbeat(
+        run.id,
+        this.leaseOwnerId,
+        Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
+      );
       await this.durableRuntime.appendEvent({
         runId: run.id,
         type: 'run.recovered',
         idempotencyKey: `${run.id}:recovered:${claimed.attempt}`,
-        payload: { sessionId: run.sessionId, providerPid: run.providerPid },
+        payload: { sessionId: run.sessionId, providerPid: recoveredProviderPid },
+      });
+      appendTaskSchedulerDebugLog('durable_runtime.expired_provider_adopted', {
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        providerPid: recoveredProviderPid,
+        ownerId: this.leaseOwnerId,
       });
     }
   }
@@ -2286,6 +2377,13 @@ export class TaskSchedulerService {
     );
 
     for (const invocation of getResidentProviderInvocations()) {
+      if (
+        typeof invocation.pid === 'number' &&
+        Number.isFinite(invocation.pid) &&
+        !this.isManagedProviderProcessAlive(invocation.pid)
+      ) {
+        continue;
+      }
       const invocationTaskId =
         typeof invocation.taskId === 'string' ? invocation.taskId.trim() : '';
       if (invocationTaskId) {
@@ -2359,9 +2457,17 @@ export class TaskSchedulerService {
       }
     }
     const activeProviderSessionIds: string[] = [];
-    for (const invocation of getResidentProviderInvocations().filter(
-      isResidentProviderCapacityBlocking
-    )) {
+    for (const invocation of getResidentProviderInvocations()) {
+      if (!isResidentProviderCapacityBlocking(invocation)) {
+        continue;
+      }
+      if (
+        typeof invocation.pid === 'number' &&
+        Number.isFinite(invocation.pid) &&
+        !this.isManagedProviderProcessAlive(invocation.pid)
+      ) {
+        continue;
+      }
       const sessionId =
         typeof invocation.sessionId === 'string' && invocation.sessionId.trim().length > 0
           ? invocation.sessionId.trim()
@@ -4122,14 +4228,19 @@ export class TaskSchedulerService {
       console.error('⚠️ [TaskScheduler] Failed to record initial task run state:', error);
     }
 
-    if (!(await this.durableRuntime.markRunning(runId, this.leaseOwnerId))) {
-      throw new Error(`Durable run ${runId} lost its startup claim before execution`);
+    const waitsForProviderAttachment =
+      task.sequence?.tool?.config?.toolId === TOOL_IDS.chat ||
+      task.sequence?.tool?.config?.toolId === 'p1_system_chat';
+    if (!waitsForProviderAttachment) {
+      if (!(await this.durableRuntime.markRunning(runId, this.leaseOwnerId))) {
+        throw new Error(`Durable run ${runId} lost its startup claim before execution`);
+      }
+      await this.durableRuntime.appendEvent({
+        runId,
+        type: 'run.running',
+        idempotencyKey: `${runId}:running`,
+      });
     }
-    await this.durableRuntime.appendEvent({
-      runId,
-      type: 'run.running',
-      idempotencyKey: `${runId}:running`,
-    });
 
     const completion = this.executeTask(task, workflowContext, startedAt, options)
       .then(async state => {
@@ -5453,7 +5564,6 @@ export class TaskSchedulerService {
           { type: 'handoff', ...handoff },
           finishedAt
         );
-        this.unregisterSyntheticTaskSession(workflowContext.sessionId);
         // recordUserHandoffRunningTaskRun closes this exact provider turn and terminates its PID.
         // Finish the matching durable row too; returning "running" leaves a dead PID attached to
         // an active runtime row until lease recovery converts it into a misleading waiting run.
@@ -5466,7 +5576,6 @@ export class TaskSchedulerService {
           { type: 'final_message' },
           finishedAt
         );
-        this.unregisterSyntheticTaskSession(workflowContext.sessionId);
         return 'succeeded';
       }
     }
@@ -5601,7 +5710,6 @@ export class TaskSchedulerService {
     }
 
     this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
-    this.unregisterSyntheticTaskSession(workflowContext.sessionId);
     return runStatus;
   }
 
@@ -6452,30 +6560,6 @@ export class TaskSchedulerService {
       throw new Error(`Task ${task.id} is missing sequence.tool.config.agentId`);
     }
 
-    const existing = getActiveProviderInvocations(true).find(
-      entry => entry.sessionId === sessionId
-    );
-    if (existing && existing.streamId !== sessionId) {
-      return;
-    }
-
-    const startTime = Date.parse(context.triggeredAt);
-    registerProviderInvocation(
-      sessionId,
-      {
-        agentId,
-        sessionId,
-        startTime: Number.isFinite(startTime) ? startTime : Date.now(),
-        lastActivity: Date.now(),
-        title: task.name,
-        provider: 'task',
-        autoApproveTools:
-          typeof options?.autoApproveTools === 'boolean' ? options.autoApproveTools : undefined,
-        status: 'active',
-      },
-      { persist: false }
-    );
-
     if (typeof options?.autoApproveTools === 'boolean') {
       const sessionPath = path.join(
         PathManager.getUserDataPath(),
@@ -6488,18 +6572,5 @@ export class TaskSchedulerService {
         autoApproveTools: options.autoApproveTools,
       });
     }
-  }
-
-  private unregisterSyntheticTaskSession(sessionId: string): void {
-    if (!sessionId) {
-      return;
-    }
-    const existing = getActiveProviderInvocations(true).find(
-      entry => entry.sessionId === sessionId
-    );
-    if (!existing || existing.streamId !== sessionId) {
-      return;
-    }
-    unregisterProviderInvocation(sessionId, { persist: false });
   }
 }

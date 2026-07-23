@@ -5756,6 +5756,62 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               // The session was already registered before startInvocation() to avoid race conditions
               // where the provider makes tool calls before the .then() callback runs.
               const providerPid = invocationHandle.pid;
+              // Task dispatch persists durable ownership immediately before invoking the provider.
+              // Re-read it after process creation so a request that entered while the session file was
+              // being updated cannot launch an unowned provider with stale or missing run identity.
+              try {
+                const latestSessionConfig = JSON.parse(
+                  fs.readFileSync(sessionConfigPath, 'utf8')
+                ) as {
+                  taskId?: unknown;
+                  taskRunId?: unknown;
+                  taskRunOwnerId?: unknown;
+                };
+                sessionConfigTaskId =
+                  typeof latestSessionConfig.taskId === 'string' &&
+                  latestSessionConfig.taskId.trim()
+                    ? latestSessionConfig.taskId.trim()
+                    : sessionConfigTaskId;
+                sessionConfigTaskRunId =
+                  typeof latestSessionConfig.taskRunId === 'string' &&
+                  latestSessionConfig.taskRunId.trim()
+                    ? latestSessionConfig.taskRunId.trim()
+                    : sessionConfigTaskRunId;
+                sessionConfigTaskRunOwnerId =
+                  typeof latestSessionConfig.taskRunOwnerId === 'string' &&
+                  latestSessionConfig.taskRunOwnerId.trim()
+                    ? latestSessionConfig.taskRunOwnerId.trim()
+                    : sessionConfigTaskRunOwnerId;
+              } catch (error) {
+                appendSessionProviderDebugLog(
+                  sessionPath,
+                  'provider_task_identity_refresh_failed',
+                  {
+                    error: error instanceof Error ? error.message : String(error),
+                  }
+                );
+              }
+              if (sessionConfigTaskRunOwnerId) {
+                const localTaskRunOwnerId = `${process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local'}:${process.pid}`;
+                if (sessionConfigTaskRunOwnerId !== localTaskRunOwnerId) {
+                  appendSessionProviderDebugLog(
+                    sessionPath,
+                    'provider_task_owner_generation_mismatch',
+                    {
+                      taskId: sessionConfigTaskId ?? null,
+                      runId: sessionConfigTaskRunId ?? null,
+                      configuredOwnerId: sessionConfigTaskRunOwnerId,
+                      localOwnerId: localTaskRunOwnerId,
+                      providerPid,
+                    }
+                  );
+                  terminateChild('SIGTERM');
+                  cleanupResources();
+                  throw new Error(
+                    `Task run ${sessionConfigTaskRunId ?? '(unknown)'} belongs to ${sessionConfigTaskRunOwnerId}, not ${localTaskRunOwnerId}`
+                  );
+                }
+              }
               registerProviderInvocation(registryStreamId, {
                 process: { kill: invocationHandle.kill },
                 agentId,
@@ -5786,6 +5842,17 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               });
               if (
                 sessionConfigTaskId &&
+                (!sessionConfigTaskRunId || !sessionConfigTaskRunOwnerId)
+              ) {
+                appendSessionProviderDebugLog(sessionPath, 'provider_task_identity_incomplete', {
+                  taskId: sessionConfigTaskId,
+                  hasRunId: Boolean(sessionConfigTaskRunId),
+                  hasOwnerId: Boolean(sessionConfigTaskRunOwnerId),
+                  providerPid,
+                });
+              }
+              if (
+                sessionConfigTaskId &&
                 sessionConfigTaskRunId &&
                 sessionConfigTaskRunOwnerId &&
                 typeof providerPid === 'number' &&
@@ -5808,10 +5875,36 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     attached,
                   });
                   if (!attached) {
+                    const currentRun = await durableRuntime.get(sessionConfigTaskRunId);
+                    appendSessionProviderDebugLog(
+                      sessionPath,
+                      'provider_durable_owner_attach_rejected',
+                      {
+                        taskId: sessionConfigTaskId,
+                        runId: sessionConfigTaskRunId,
+                        sessionId: actualSessionId,
+                        providerPid,
+                        runFound: Boolean(currentRun),
+                        runTaskId: currentRun?.taskId ?? null,
+                        runSessionId: currentRun?.sessionId ?? null,
+                        runOwnerId: currentRun?.ownerId ?? null,
+                        runState: currentRun?.state ?? null,
+                      }
+                    );
                     throw new Error(
                       `Durable task run ${sessionConfigTaskRunId} is no longer owned by this provider launch`
                     );
                   }
+                  await durableRuntime.appendEvent({
+                    runId: sessionConfigTaskRunId,
+                    type: 'run.running',
+                    idempotencyKey: `${sessionConfigTaskRunId}:running`,
+                    payload: {
+                      taskId: sessionConfigTaskId,
+                      sessionId: actualSessionId,
+                      providerPid,
+                    },
+                  });
                 } catch (error) {
                   appendSessionProviderDebugLog(
                     sessionPath,
