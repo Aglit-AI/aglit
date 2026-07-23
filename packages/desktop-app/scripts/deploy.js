@@ -2523,13 +2523,10 @@ function hasTrackedWorkingTreeChanges() {
 
 function getTrackedWorkingTreeChanges({ repoRoot = REPO_ROOT } = {}) {
   try {
-    const trackedChanges = execSync(
-      'git diff --name-only --diff-filter=ACDMRTUXB HEAD',
-      {
-        cwd: repoRoot,
-        encoding: 'utf8',
-      }
-    );
+    const trackedChanges = execSync('git diff --name-only --diff-filter=ACDMRTUXB HEAD', {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
     const untrackedChanges = execSync('git ls-files --others --exclude-standard', {
       cwd: repoRoot,
       encoding: 'utf8',
@@ -4342,8 +4339,8 @@ function buildManagedFastPathArtifacts({
   skipInterfaceSync = false,
 }) {
   const currentSignature = computeManagedFastBuildSignature({ changedFiles, skipInterfaceSync });
-  const signatureMatches =
-    Boolean(currentSignature) && readManagedFastBuildSignature() === currentSignature;
+  const previousSignature = readManagedFastBuildSignature();
+  const signatureMatches = Boolean(currentSignature) && previousSignature === currentSignature;
   if (
     signatureMatches &&
     canReuseManagedFastPathArtifacts({
@@ -4357,10 +4354,14 @@ function buildManagedFastPathArtifacts({
   }
 
   log('Building managed fast-path artifacts...');
-  // If the content stamp is missing or mismatched, git-diff metadata cannot prove which source
-  // produced the existing outputs. Rebuild the complete runtime once so old API/Electron bytes
-  // can never be relabeled with the current commit.
-  const targetChangedFiles = forceRebuild || !signatureMatches ? null : changedFiles;
+  // A prior content stamp proves the baseline outputs were produced by this managed builder. The
+  // changed-file set is intentionally a conservative superset (deployed baseline..HEAD plus dirty
+  // tracked files), so it is safe to retain target-level pruning when the source signature changes.
+  // Falling back to a complete rebuild on every signature change defeated the build graph and made
+  // an API-only fast deploy rebuild the UI, Electron main, and workspace packages. Only an absent
+  // baseline stamp or an explicit force rebuild requires rebuilding every target.
+  const hasStampedBuildBaseline = Boolean(previousSignature);
+  const targetChangedFiles = forceRebuild || !hasStampedBuildBaseline ? null : changedFiles;
   const useUnpackedRuntimeOnly =
     preferUnpackedRuntimeOnly && isManagedUnpackedRuntimeOnlyEligible(changedFiles);
 
@@ -4441,29 +4442,31 @@ function buildManagedFastPathArtifacts({
     'Skipping smart-rebuild for managed fast path; JS/runtime delta mode reuses the baseline native bundle.'
   );
 
-  log(
-    'Building screen capture helper for managed fast path so native helper bundles survive clean:dist and TCC identities stay current.'
-  );
-  const skipManagedHelperCodesign = process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN === '1';
-  const managedMacSigning = skipManagedHelperCodesign
-    ? { keychainPath: '' }
-    : ensureManagedMacSigningPrivateKeyReady();
-  const helperBuildEnv = {
-    ...env,
-    CSC_NAME: process.env.CSC_NAME,
-    APPLE_ID: process.env.APPLE_ID,
-    APPLE_APP_SPECIFIC_PASSWORD: process.env.APPLE_APP_SPECIFIC_PASSWORD,
-    APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
-    CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
-    CSC_KEYCHAIN: managedMacSigning.keychainPath || process.env.CSC_KEYCHAIN,
-  };
-  if (!skipManagedHelperCodesign) {
-    delete helperBuildEnv.SKIP_CODE_SIGNING;
+  if (shouldRunManagedDesktopTarget('build-screen-capture-helper', targetChangedFiles)) {
+    log('Building screen capture helper for managed fast path because its native sources changed.');
+    const skipManagedHelperCodesign = process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN === '1';
+    const managedMacSigning = skipManagedHelperCodesign
+      ? { keychainPath: '' }
+      : ensureManagedMacSigningPrivateKeyReady();
+    const helperBuildEnv = {
+      ...env,
+      CSC_NAME: process.env.CSC_NAME,
+      APPLE_ID: process.env.APPLE_ID,
+      APPLE_APP_SPECIFIC_PASSWORD: process.env.APPLE_APP_SPECIFIC_PASSWORD,
+      APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
+      CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
+      CSC_KEYCHAIN: managedMacSigning.keychainPath || process.env.CSC_KEYCHAIN,
+    };
+    if (!skipManagedHelperCodesign) {
+      delete helperBuildEnv.SKIP_CODE_SIGNING;
+    } else {
+      helperBuildEnv.SKIP_CODE_SIGNING = '1';
+    }
+    delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
+    run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
   } else {
-    helperBuildEnv.SKIP_CODE_SIGNING = '1';
+    log('Skipping screen capture helper build; native helper inputs did not change.');
   }
-  delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
-  run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
 
   if (cleanedDist || shouldRunManagedDesktopTarget('prepare-runtime', targetChangedFiles)) {
     if (cleanedDist && !shouldRunManagedDesktopTarget('prepare-runtime', targetChangedFiles)) {
