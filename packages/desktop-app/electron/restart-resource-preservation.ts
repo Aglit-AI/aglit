@@ -70,7 +70,15 @@ export const shouldPreserveRestartResourcesOnAppRestart = (): boolean => {
 
 export const isProviderProcessCommand = (command: string): boolean => {
   const normalized = normalizeProcessCommand(command);
-  return PROVIDER_PROCESS_PATTERNS.some(pattern => normalized.includes(pattern));
+  if (PROVIDER_PROCESS_PATTERNS.some(pattern => normalized.includes(pattern))) {
+    return true;
+  }
+
+  // Codex uses a small Node launcher which then execs the platform-native binary. MCP stdio is
+  // parented by that native process, not by the launcher. Treat the native `codex exec` process as
+  // a provider owner so the periodic stale-resource reaper never kills a live task's MCP child.
+  // Keep this command-shaped: a path that merely contains "codex" is not sufficient.
+  return /(?:^|[\s/\\])codex(?:\.exe)?\s+exec(?:\s|$)/i.test(command);
 };
 
 export const isRestartResourceProcessCommand = (command: string): boolean => {
