@@ -2864,7 +2864,6 @@ export const TasksPage = React.memo(function TasksPage() {
         combinedTaskSummaries.map(summary => ({
           id: summary.id,
           status: summary.status,
-          lastActivity: summary.lastActivity,
           preview: summary.preview,
         }))
       ),

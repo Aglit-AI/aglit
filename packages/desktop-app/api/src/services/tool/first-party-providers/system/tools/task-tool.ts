@@ -188,6 +188,7 @@ const isTaskQualityReviewText = (value: string | undefined): value is string =>
 
 const WORKSPACE_TASK_REVIEW_DATABASE = 'workspace-task-review-artifacts';
 const WORKSPACE_TASK_REVIEW_MAX_MARKDOWN_LENGTH = 16_000;
+const WORKSPACE_TASK_REVIEW_MIN_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 const activeWorkspaceTaskReviews = new Map<string, Promise<void>>();
 
 type WorkspaceTaskReviewArtifact = {
@@ -1811,7 +1812,27 @@ export class TaskTool extends BaseTool {
         recentRuns,
       };
     });
-    const fingerprint = createHash('sha256').update(JSON.stringify(taskEvidence)).digest('hex');
+    // Scheduling timestamps change on every scheduler reconciliation and are not review content.
+    // Hash only operator-visible task state so a mounted Tasks page cannot continuously restart the
+    // hidden quality-review agent while the underlying task evidence is unchanged.
+    const reviewFingerprintEvidence = taskEvidence.map(task => ({
+      id: task.id,
+      ticketId: task.ticketId,
+      name: task.name,
+      status: task.status,
+      resolution: task.resolution,
+      resolutionNote: task.resolutionNote,
+      blockedByTaskIds: task.blockedByTaskIds,
+      description: task.description,
+      recentRuns: task.recentRuns.map(run => ({
+        status: run.status,
+        summary: run.summary,
+        errorDetails: run.errorDetails,
+      })),
+    }));
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify(reviewFingerprintEvidence))
+      .digest('hex');
     const classify = (task: (typeof taskEvidence)[number]) => {
       const status = String(task.status ?? '').toLowerCase();
       const latestRun = task.recentRuns[0];
@@ -1892,6 +1913,11 @@ export class TaskTool extends BaseTool {
     const reviewIsFresh =
       existing?.agentReview.status === 'ready' &&
       existing.agentReview.sourceFingerprint === fingerprint;
+    const previousReviewRequestedAt = existing?.agentReview.requestedAt;
+    const reviewRefreshDue =
+      !reviewIsFresh &&
+      (!previousReviewRequestedAt ||
+        now - previousReviewRequestedAt >= WORKSPACE_TASK_REVIEW_MIN_REFRESH_INTERVAL_MS);
     const artifacts: WorkspaceTaskReviewArtifacts = {
       version: 1,
       workspaceId,
@@ -1910,7 +1936,7 @@ export class TaskTool extends BaseTool {
             ...(existing?.agentReview.updatedAt
               ? { updatedAt: existing.agentReview.updatedAt }
               : {}),
-            requestedAt: now,
+            requestedAt: reviewRefreshDue ? now : previousReviewRequestedAt,
             sourceFingerprint: fingerprint,
           },
     };
@@ -1940,7 +1966,7 @@ export class TaskTool extends BaseTool {
       `Deterministic high-signal sample (${reviewEvidence.length} of ${taskEvidence.length} canonical tasks):`,
       JSON.stringify(reviewEvidence),
     ].join('\n');
-    if (!reviewIsFresh && !activeWorkspaceTaskReviews.has(workspaceId)) {
+    if (reviewRefreshDue && !activeWorkspaceTaskReviews.has(workspaceId)) {
       const toolsProvider = container.resolve(ToolsProviderService);
       const reviewPromise = toolsProvider
         .executeTool(
@@ -2019,6 +2045,7 @@ export class TaskTool extends BaseTool {
                   status: 'ready',
                   markdown: responseText.slice(0, WORKSPACE_TASK_REVIEW_MAX_MARKDOWN_LENGTH),
                   updatedAt: Date.now(),
+                  requestedAt: latest.agentReview.requestedAt,
                   sourceFingerprint: fingerprint,
                 }
               : {
