@@ -1417,20 +1417,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : `${otherDesktopConnectionCount} other stream connections are active`;
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && manualLandscapeRotation && isFullscreenLike
-      ? stableDesktopSurfaceContainedSize
-        ? {
-            aspectRatio: stableDesktopSurfaceAspectRatio,
-            width: `${stableDesktopSurfaceContainedSize.width}px`,
-            height: `${stableDesktopSurfaceContainedSize.height}px`,
-            maxWidth: 'none',
-            maxHeight: 'none',
-          }
-        : {
-            width: '100%',
-            height: '100%',
-            maxWidth: '100%',
-            maxHeight: '100%',
-          }
+      ? {
+          // The interactive container already owns the quarter-turn geometry. Let
+          // the media surface fill that box and let object-contain preserve the
+          // desktop aspect ratio. Re-applying a measured contained size here uses
+          // the pre-fullscreen pane measurement on mobile WebViews and shrinks the
+          // rotated desktop to roughly half the available phone width.
+          width: '100%',
+          height: '100%',
+          maxWidth: '100%',
+          maxHeight: '100%',
+        }
       : stableDesktopSurfaceAspectRatio
         ? stableDesktopSurfaceContainedSize
           ? {
