@@ -8,11 +8,11 @@ import { type ReactNode } from 'react';
 export function MobileDraggableActionRail({
   children,
   fullscreen = false,
-  rotated = false,
+  landscape = false,
 }: {
   children: ReactNode;
   fullscreen?: boolean;
-  rotated?: boolean;
+  landscape?: boolean;
 }) {
   if (!fullscreen) {
     return (
@@ -27,17 +27,17 @@ export function MobileDraggableActionRail({
     );
   }
 
-  if (rotated) {
+  if (!landscape) {
     return (
       <div
         data-dock-action="true"
         data-testid="webrtc-live-stream-action-rail"
         data-aglit-fixed-safe-area-action-rail="true"
-        data-aglit-rotated-action-rail="true"
+        data-aglit-portrait-action-rail="true"
         className="pointer-events-auto fixed bottom-0 left-0 right-0 z-[80] box-border flex touch-manipulation flex-row items-center overflow-x-auto overflow-y-hidden border-t border-white/25 bg-black px-1 text-white shadow-xl"
         style={{
           height:
-            'calc(3rem + max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px)))',
+            'calc(3.5rem + max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px)))',
           paddingBottom:
             'max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px))',
           paddingLeft:
@@ -57,15 +57,16 @@ export function MobileDraggableActionRail({
       data-dock-action="true"
       data-testid="webrtc-live-stream-action-rail"
       data-aglit-fixed-safe-area-action-rail="true"
-      className="pointer-events-auto fixed bottom-0 left-0 top-0 z-[80] flex touch-manipulation flex-col items-center overflow-y-auto overflow-x-hidden bg-black py-1 text-white"
+      data-aglit-landscape-action-rail="true"
+      className="pointer-events-auto fixed bottom-0 right-0 top-0 z-[80] flex touch-manipulation flex-col items-center overflow-y-auto overflow-x-hidden bg-black py-1 text-white"
       style={{
-        width: 'max(3rem, var(--aglit-native-safe-area-left, env(safe-area-inset-left, 0px)))',
+        width: '3rem',
         paddingTop:
           'max(0.25rem, var(--aglit-native-safe-area-top, env(safe-area-inset-top, 0px)))',
         paddingBottom:
           'max(0.25rem, var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px)))',
-        borderRight: '1px solid rgba(255, 255, 255, 0.24)',
-        boxShadow: '8px 0 24px rgba(0, 0, 0, 0.24)',
+        borderLeft: '1px solid rgba(255, 255, 255, 0.24)',
+        boxShadow: '-8px 0 24px rgba(0, 0, 0, 0.24)',
       }}
     >
       {children}

@@ -1010,9 +1010,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   });
   const shouldRotateMobileFullscreenLayout =
     mobileClient && shouldUseTinyLandscapeStreamLayout && isFullscreenLike;
+  const isPhysicalLandscapeViewport =
+    mobileClient && Boolean(viewportSize && viewportSize.width > viewportSize.height);
   const fullscreenActionRailWidth = floatingRightContent ? (mobileClient ? 48 : 92) : 0;
-  const mobileFullscreenActionRailWidth =
-    'max(3rem, var(--aglit-native-safe-area-left, env(safe-area-inset-left, 0px)))';
+  const mobilePortraitActionRailHeight =
+    'calc(3.5rem + max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px)))';
   const fullscreenMediaViewportStyle = isFullscreenLike
     ? shouldRotateMobileFullscreenLayout
       ? usesViewportFullscreen
@@ -1030,10 +1032,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : usesViewportFullscreen
         ? mobileClient && floatingRightContent
           ? {
-              height: '100dvh',
-              minHeight: '100dvh',
-              width: `calc(100dvw - ${mobileFullscreenActionRailWidth})`,
-              marginLeft: mobileFullscreenActionRailWidth,
+              height: isPhysicalLandscapeViewport
+                ? '100dvh'
+                : `calc(100dvh - ${mobilePortraitActionRailHeight})`,
+              minHeight: 0,
+              width: isPhysicalLandscapeViewport ? 'calc(100dvw - 48px)' : '100dvw',
             }
           : {
               height: '100dvh',
@@ -1042,11 +1045,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             }
         : mobileClient && floatingRightContent
           ? {
-              height: '100%',
-              minHeight: '100%',
-              width: `calc(100% - ${mobileFullscreenActionRailWidth})`,
-              maxWidth: `calc(100% - ${mobileFullscreenActionRailWidth})`,
-              marginLeft: mobileFullscreenActionRailWidth,
+              height: isPhysicalLandscapeViewport
+                ? '100%'
+                : `calc(100% - ${mobilePortraitActionRailHeight})`,
+              minHeight: 0,
+              width: isPhysicalLandscapeViewport ? 'calc(100% - 48px)' : '100%',
+              maxWidth: isPhysicalLandscapeViewport ? 'calc(100% - 48px)' : '100%',
             }
           : {
               height: '100%',
@@ -1217,11 +1221,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           ) : null}
           <MobileDraggableActionRail
             fullscreen={isFullscreenLike}
-            rotated={shouldRotateMobileFullscreenLayout}
+            landscape={isPhysicalLandscapeViewport}
           >
             <div
               className={`pointer-events-auto flex items-center ${
-                shouldRotateMobileFullscreenLayout ? 'h-full flex-row' : 'w-full flex-col'
+                isPhysicalLandscapeViewport ? 'w-full flex-col' : 'h-full flex-row'
               }`}
             >
               {controlsContent}
@@ -1329,6 +1333,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     rightContent,
     showControls,
     shouldUseTinyLandscapeStreamLayout,
+    isPhysicalLandscapeViewport,
     t,
   ]);
 
@@ -1431,7 +1436,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ? '1 other stream connection is active'
       : `${otherDesktopConnectionCount} other stream connections are active`;
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
-    ? mobileClient && manualLandscapeRotation && isFullscreenLike
+    ? mobileClient && isFullscreenLike
       ? {
           // The interactive container already owns the quarter-turn geometry. Let
           // the media surface fill that box and let object-contain preserve the

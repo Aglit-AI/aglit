@@ -17,7 +17,6 @@ import {
   Mouse,
   RotateCw,
   Terminal,
-  Type,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -106,6 +105,7 @@ export function WebRtcLiveStreamHeaderControls({
 }: WebRtcLiveStreamHeaderControlsProps) {
   const { t } = useTypedTranslation();
   const [showQuickTypePanel, setShowQuickTypePanel] = useState(false);
+  const nativeKeyboardInputRef = useRef<HTMLInputElement | null>(null);
   const isWindowsLike = modifierPanelRows.some(item => item.key === 'alt');
   const isTouchLayout = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -122,6 +122,31 @@ export function WebRtcLiveStreamHeaderControls({
         : 0;
     return coarsePointer || noHover || touchPoints > 0;
   }, []);
+  const [isPhysicalLandscapeViewport, setIsPhysicalLandscapeViewport] = useState(() =>
+    typeof window === 'undefined' ? false : window.innerWidth > window.innerHeight
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const updateOrientation = () => {
+      setIsPhysicalLandscapeViewport(window.innerWidth > window.innerHeight);
+    };
+    updateOrientation();
+    window.addEventListener('resize', updateOrientation);
+    window.addEventListener('orientationchange', updateOrientation);
+    return () => {
+      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
+    };
+  }, []);
+  const useHorizontalDockLayout =
+    panelPlacement === 'dock-left' &&
+    (isTouchLayout ? !isPhysicalLandscapeViewport : isStreamRotated);
+  const rotateDockItems =
+    panelPlacement === 'dock-left' && !isTouchLayout && isStreamRotated;
+  const useLargePortraitTouchActions =
+    panelPlacement === 'dock-left' && isTouchLayout && !isPhysicalLandscapeViewport;
   const panelActionButtonClass = isTouchLayout
     ? 'min-w-0 rounded-md border border-white/25 bg-black px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-zinc-900'
     : 'stream-window-control-button rounded px-2 py-1 text-xs';
@@ -205,7 +230,7 @@ export function WebRtcLiveStreamHeaderControls({
 
   const actionButtonClass = (isActive = false) =>
     [
-      'group flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-full border text-white',
+      `group flex ${useLargePortraitTouchActions ? 'h-11 w-11 [&_svg]:h-5 [&_svg]:w-5' : 'h-9 w-9'} shrink-0 select-none items-center justify-center rounded-full border text-white`,
       'bg-black/60 shadow-[0_10px_30px_rgba(0,0,0,0.28)] backdrop-blur-md transition',
       'hover:scale-[1.04] hover:border-white/25 hover:bg-black/80 hover:text-white',
       'focus:outline-none focus:ring-2 focus:ring-white/55 focus:ring-offset-2 focus:ring-offset-transparent',
@@ -216,8 +241,8 @@ export function WebRtcLiveStreamHeaderControls({
   const lastPointerActivationRef = useRef(0);
   const rootDockClass =
     panelPlacement === 'dock-left'
-      ? isStreamRotated
-        ? 'relative flex h-full min-w-0 justify-center'
+      ? useHorizontalDockLayout
+        ? 'relative flex h-full w-full min-w-0 justify-center'
         : 'relative flex w-full min-w-0 justify-center'
       : 'relative min-w-0 pr-1';
   const stopControlEvent = (event: React.SyntheticEvent<HTMLElement>) => {
@@ -272,8 +297,8 @@ export function WebRtcLiveStreamHeaderControls({
     actionItems.push(
       <div
         key={key}
-        className={`flex h-9 w-9 shrink-0 items-center justify-center leading-none ${
-          panelPlacement === 'dock-left' && isStreamRotated ? 'rotate-90' : ''
+        className={`flex ${useLargePortraitTouchActions ? 'h-11 w-11' : 'h-9 w-9'} shrink-0 items-center justify-center leading-none ${
+          rotateDockItems ? 'rotate-90' : ''
         }`}
       >
         {node}
@@ -338,31 +363,19 @@ export function WebRtcLiveStreamHeaderControls({
   }
   if (showDesktopActionControls && !isPreview) {
     pushAction(
-      'quick-type',
-      <button
-        type="button"
-        disabled={!isInteractive}
-        {...buildActionButtonHandlers(() => {
-          setShowTypePanel(false);
-          setShowQuickTypePanel(false);
-          typeInputRef.current?.focus({ preventScroll: true });
-        })}
-        className={interactiveActionButtonClass(false)}
-        title="Type with native keyboard"
-        aria-label="Type with native keyboard"
-      >
-        {renderActionContent('Type', <Type className="h-4 w-4" aria-hidden="true" />)}
-      </button>
-    );
-    pushAction(
       'keyboard',
       <button
         type="button"
         disabled={!isInteractive}
-        {...buildActionButtonHandlers(() => {
+        onClick={event => {
+          event.stopPropagation();
+          const opening = !showTypePanel;
           setShowQuickTypePanel(false);
-          setShowTypePanel(value => !value);
-        })}
+          setShowTypePanel(opening);
+          if (opening) {
+            nativeKeyboardInputRef.current?.focus({ preventScroll: true });
+          }
+        }}
         className={interactiveActionButtonClass(showTypePanel)}
         title={t('liveStream.visualWindow.typeAndKeysTitle')}
         aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
@@ -415,7 +428,7 @@ export function WebRtcLiveStreamHeaderControls({
       </button>
     );
   }
-  if (showDesktopActionControls && onOpenTerminal) {
+  if (showDesktopActionControls && onOpenTerminal && !isTouchLayout) {
     pushAction(
       'terminal',
       <button
@@ -507,16 +520,16 @@ export function WebRtcLiveStreamHeaderControls({
       <div
         data-testid="webrtc-live-stream-header-control-list"
         className={`flex min-w-0 items-center gap-2 py-0.5 scrollbar-none ${
-          panelPlacement === 'dock-left' && isStreamRotated
-            ? 'h-full max-w-[calc(100vw-1rem)] flex-row overflow-x-auto px-1'
+          useHorizontalDockLayout
+            ? 'h-full w-full max-w-[calc(100vw-1rem)] flex-row overflow-x-auto px-1 [justify-content:safe_center]'
             : 'w-full max-h-[calc(100vh-2rem)] flex-col overflow-y-auto'
         }`}
       >
         {actionItems}
       </div>
-      {isTouchLayout && !showTypePanel ? (
+      {isTouchLayout ? (
         <input
-          ref={typeInputRef}
+          ref={nativeKeyboardInputRef}
           value={typeInput}
           onChange={event => setTypeInput(event.target.value)}
           onKeyDown={event => {
@@ -539,7 +552,7 @@ export function WebRtcLiveStreamHeaderControls({
         <div
           data-testid={showQuickTypePanel ? 'webrtc-quick-type-panel' : 'webrtc-keyboard-panel'}
           className={`stream-window-panel z-40 rounded-2xl p-2 shadow-2xl ${
-            showQuickTypePanel && isTouchLayout
+            isTouchLayout
               ? 'fixed left-1/2 top-[max(0.75rem,env(safe-area-inset-top))] w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
               : `absolute ${panelPositionClass} ${typePanelWidthClass}`
           } ${isTouchLayout ? 'border-white/20 bg-black text-white' : ''}`}

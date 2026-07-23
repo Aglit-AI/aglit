@@ -46,7 +46,16 @@ const ideviceinstallerBin =
 // Keep interactive WDA requests below the tool foreground soft-timeout. XCTest
 // startup has its own larger budget; a wedged tap must not hold the per-phone
 // action gate for tens of seconds.
-const WDA_TIMEOUT_MS = Number.parseInt(process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '12000', 10);
+const configuredWdaTimeoutMs = Number.parseInt(
+  process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '5000',
+  10
+);
+const WDA_TIMEOUT_MS = Math.min(
+  Number.isFinite(configuredWdaTimeoutMs) && configuredWdaTimeoutMs > 0
+    ? configuredWdaTimeoutMs
+    : 5000,
+  5000
+);
 const WDA_RUNNER_TIMEOUT_MS = Number.parseInt(
   process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '900000',
   10
@@ -1505,9 +1514,17 @@ async function withWdaRunner(udid, fn, passcode) {
   state.lastUsedAt = Date.now();
 
   try {
-    const ready = await state.readyPromise;
+    const ready = await Promise.race([
+      state.readyPromise,
+      sleep(WDA_TIMEOUT_MS).then(() => ({
+        ok: false,
+        pending: true,
+        retryable: true,
+        error: `WebDriverAgent startup is still in progress after ${WDA_TIMEOUT_MS}ms; retry shortly`,
+      })),
+    ]);
     if (!ready.ok) {
-      stopWdaRunner(udid, state);
+      if (!ready.pending) stopWdaRunner(udid, state);
       return { ...ready, stdout: state.stdout, stderr: state.stderr, outputLog: state.outputLog };
     }
     const result = await fn(state);
@@ -1605,11 +1622,26 @@ async def main():
             pass
     async def run_action(session_id):
         if action == "tap":
-            if "selector" in payload and payload["selector"]:
-                element_id = await client.find_element(payload.get("using", "accessibility id"), payload["selector"], session_id=session_id)
-                await client.click(element_id, session_id=session_id)
-            else:
-                await client._request_json("POST", f"/session/{session_id}/wda/tap", {"x": int(payload["x"]), "y": int(payload["y"])})
+            try:
+                if "selector" in payload and payload["selector"]:
+                    element_id = await client.find_element(payload.get("using", "accessibility id"), payload["selector"], session_id=session_id)
+                    await client.click(element_id, session_id=session_id)
+                else:
+                    await client._request_json("POST", f"/session/{session_id}/wda/tap", {"x": int(payload["x"]), "y": int(payload["y"])})
+            except Exception as error:
+                # Physical iOS 26 can apply a tap and then close the WDA HTTP
+                # response while the target WebView changes focus/navigation.
+                # Preserve the reusable session: relaunching the app for the next
+                # action destroys the UI state that the successful tap created.
+                if "headers terminator" not in str(error).lower():
+                    raise
+                print(json.dumps({
+                    "ok": True,
+                    "sessionId": session_id,
+                    "actionMayHaveCompleted": True,
+                    "transportWarning": str(error),
+                }))
+                return True
         elif action == "longPress":
             x = int(payload["x"])
             y = int(payload["y"])
@@ -1662,18 +1694,24 @@ async def main():
                     return await client.find_element(using, selector, session_id=session_id)
                 target_index = payload.get("targetIndex")
                 if target_index is not None:
-                    values = []
-                    for class_name in [
-                        "XCUIElementTypeTextField",
-                        "XCUIElementTypeSecureTextField",
-                        "XCUIElementTypeTextView",
-                    ]:
-                        elements = await client._request_json(
-                            "POST",
-                            f"/session/{session_id}/elements",
-                            {"using": "class name", "value": class_name},
-                        )
-                        values.extend(elements.get("value", []))
+                    await client._request_json(
+                        "POST",
+                        f"/session/{session_id}/appium/settings",
+                        {"settings": {"boundElementsByIndex": True}},
+                    )
+                    # A class-by-class query groups all regular fields before secure
+                    # fields, so targetIndex can select the wrong visual input (for
+                    # example, an OTP field after an email field). A single XPath union
+                    # preserves the accessibility tree's document order.
+                    elements = await client._request_json(
+                        "POST",
+                        f"/session/{session_id}/elements",
+                        {
+                            "using": "xpath",
+                            "value": "//XCUIElementTypeTextField | //XCUIElementTypeSecureTextField | //XCUIElementTypeTextView",
+                        },
+                    )
+                    values = elements.get("value", [])
                     index = int(target_index)
                     if index < 0 or index >= len(values):
                         raise IndexError(f"text input index {index} out of range; found {len(values)}")
@@ -1716,8 +1754,19 @@ async def main():
                 return None
 
             async def clear_value():
-                await client.click(element_id, session_id=session_id)
+                nonlocal element_id
                 try:
+                    await client._request_json(
+                        "POST", f"/session/{session_id}/element/{element_id}/clear", {}
+                    )
+                    element_id = await find_target()
+                    return
+                except Exception:
+                    pass
+                # Rebind before retrying. Do not focus here: focusing Safari's compact
+                # address field replaces its element before WDA can bind the click.
+                try:
+                    element_id = await find_target()
                     await client._request_json(
                         "POST", f"/session/{session_id}/element/{element_id}/clear", {}
                     )

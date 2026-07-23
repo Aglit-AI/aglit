@@ -889,13 +889,11 @@ export const useWebRtcLiveStreamInteractions = ({
           ? window.getComputedStyle(media).objectFit
           : '';
       if (objectFit === 'fill') {
-        return clipDesktopMediaContentRectToVisibleSurface(media, rawRect, streamType);
+        return rawRect;
       }
-      const fittedRect =
-        objectFit === 'cover'
-          ? getCoveredMediaContentRect(rawRect, getMediaContentNaturalSize(media))
-          : getContainedMediaContentRect(rawRect, getMediaContentNaturalSize(media));
-      return clipDesktopMediaContentRectToVisibleSurface(media, fittedRect, streamType);
+      return objectFit === 'cover'
+        ? getCoveredMediaContentRect(rawRect, getMediaContentNaturalSize(media))
+        : getContainedMediaContentRect(rawRect, getMediaContentNaturalSize(media));
     },
     [getMediaContentNaturalSize, streamType]
   );
@@ -1006,7 +1004,11 @@ export const useWebRtcLiveStreamInteractions = ({
         : isElementVisiblyMeasurable(fallbackMedia)
           ? fallbackMedia
           : (video ?? fallbackMedia ?? interactiveContainerRef.current?.querySelector('img'));
-      const mediaRect = media ? getMediaContentRect(media) : null;
+      const fullMediaRect = media ? getMediaContentRect(media) : null;
+      const mediaRect =
+        media && fullMediaRect
+          ? clipDesktopMediaContentRectToVisibleSurface(media, fullMediaRect, streamType)
+          : fullMediaRect;
       if (!containerRect || !media || !mediaRect || mediaRect.width <= 0 || mediaRect.height <= 0) {
         return;
       }
