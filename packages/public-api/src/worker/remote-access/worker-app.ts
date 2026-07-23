@@ -56,6 +56,7 @@ import {
   loadCloudflareRealtimeSession,
   deleteCloudflareRealtimeSession,
   mergeCloudflareRealtimeDataChannels,
+  createCloudflareRealtimeSession,
   storeCloudflareRealtimeSession,
   type CloudflareRealtimeParticipantRole,
   type CloudflareRealtimeSessionRecord,
@@ -11435,7 +11436,7 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
     if (!realtimeSessionId) {
       throw new CloudflareRealtimeApiError(502, 'missing_session_id');
     }
-    await storeCloudflareRealtimeSession(env, {
+    await createCloudflareRealtimeSession(env, {
       realtimeSessionId,
       participantId,
       participantRole,

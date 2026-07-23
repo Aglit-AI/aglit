@@ -4,9 +4,35 @@ const CLOUDFLARE_REALTIME_API_ORIGIN = 'https://rtc.live.cloudflare.com/v1';
 const REALTIME_SESSION_KEY_PREFIX = 'remote-desktop-realtime-session:';
 const REALTIME_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-scope:';
 const REALTIME_SOURCE_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-source-scope:';
+const REALTIME_SOURCE_ACTIVE_KEY_PREFIX = 'remote-desktop-realtime-source-active:';
 const REALTIME_SESSION_TTL_SECONDS = 86_400;
 const DEFAULT_REALTIME_STREAM_ID = 'display-1';
 const CLOUDFLARE_REALTIME_REQUEST_TIMEOUT_MS = 15_000;
+const REALTIME_KV_METRIC_SAMPLE_RATE = 0.01;
+
+type RealtimeKvMetric = {
+  caller: string;
+  flow: CloudflareRealtimeParticipantRole | 'shared';
+  keyPrefix: string;
+  reads?: number;
+  writes?: number;
+  lists?: number;
+  deletes?: number;
+  cache?: 'hit' | 'miss' | 'not_applicable';
+};
+
+const logRealtimeKvMetric = (metric: RealtimeKvMetric): void => {
+  if (Math.random() >= REALTIME_KV_METRIC_SAMPLE_RATE) return;
+  console.info(
+    '[CloudflareKVOperation]',
+    JSON.stringify({
+      namespace: 'USER_SESSIONS',
+      sampleRate: REALTIME_KV_METRIC_SAMPLE_RATE,
+      estimatedMultiplier: 1 / REALTIME_KV_METRIC_SAMPLE_RATE,
+      ...metric,
+    })
+  );
+};
 
 export type CloudflareRealtimeParticipantRole = 'publisher' | 'viewer';
 
@@ -47,9 +73,7 @@ export type CloudflareRealtimeScope = Pick<
   CloudflareRealtimeSessionRecord,
   'deviceId' | 'streamId'
 > &
-  Partial<
-    Pick<CloudflareRealtimeSessionRecord, 'agentId' | 'chatSessionId' | 'workspaceId'>
-  >;
+  Partial<Pick<CloudflareRealtimeSessionRecord, 'agentId' | 'chatSessionId' | 'workspaceId'>>;
 
 export type CloudflareRealtimeSourceScope = Pick<
   CloudflareRealtimeSessionRecord,
@@ -163,6 +187,13 @@ export const buildCloudflareRealtimeSourceScopePrefix = (
   return `${REALTIME_SOURCE_SCOPE_KEY_PREFIX}${digest}:`;
 };
 
+const buildCloudflareRealtimeSourceActiveKey = (scope: CloudflareRealtimeSourceScope): string => {
+  const digest = createHash('sha256')
+    .update([scope.deviceId, scope.streamId || DEFAULT_REALTIME_STREAM_ID].join('\u001f'))
+    .digest('hex');
+  return `${REALTIME_SOURCE_ACTIVE_KEY_PREFIX}${digest}`;
+};
+
 const scopeMembershipKey = (scope: CloudflareRealtimeScope, realtimeSessionId: string): string =>
   `${buildCloudflareRealtimeScopePrefix(scope)}${realtimeSessionId}`;
 
@@ -175,8 +206,36 @@ export const storeCloudflareRealtimeSession = async (
   env: CloudflareRealtimeEnv,
   record: CloudflareRealtimeSessionRecord
 ): Promise<void> => {
+  const serialized = JSON.stringify(record);
   const writes = [
-    env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), JSON.stringify(record), {
+    env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), serialized, {
+      expirationTtl: REALTIME_SESSION_TTL_SECONDS,
+    }),
+  ];
+  if (record.participantRole === 'publisher') {
+    writes.push(
+      env.USER_SESSIONS.put(buildCloudflareRealtimeSourceActiveKey(record), serialized, {
+        expirationTtl: REALTIME_SESSION_TTL_SECONDS,
+      })
+    );
+  }
+  await Promise.all(writes);
+  logRealtimeKvMetric({
+    caller: 'realtime-session-update',
+    flow: record.participantRole,
+    keyPrefix: REALTIME_SESSION_KEY_PREFIX,
+    writes: writes.length,
+    cache: 'not_applicable',
+  });
+};
+
+export const createCloudflareRealtimeSession = async (
+  env: CloudflareRealtimeEnv,
+  record: CloudflareRealtimeSessionRecord
+): Promise<void> => {
+  const serialized = JSON.stringify(record);
+  const writes = [
+    env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), serialized, {
       expirationTtl: REALTIME_SESSION_TTL_SECONDS,
     }),
     env.USER_SESSIONS.put(
@@ -194,14 +253,19 @@ export const storeCloudflareRealtimeSession = async (
   ];
   if (record.participantRole === 'publisher') {
     writes.push(
-      env.USER_SESSIONS.put(
-        sourceScopeMembershipKey(record, record.realtimeSessionId),
-        record.realtimeSessionId,
-        { expirationTtl: REALTIME_SESSION_TTL_SECONDS }
-      )
+      env.USER_SESSIONS.put(buildCloudflareRealtimeSourceActiveKey(record), serialized, {
+        expirationTtl: REALTIME_SESSION_TTL_SECONDS,
+      })
     );
   }
   await Promise.all(writes);
+  logRealtimeKvMetric({
+    caller: 'realtime-session-create',
+    flow: record.participantRole,
+    keyPrefix: REALTIME_SESSION_KEY_PREFIX,
+    writes: writes.length,
+    cache: 'not_applicable',
+  });
 };
 
 export const loadCloudflareRealtimeSession = async (
@@ -209,6 +273,13 @@ export const loadCloudflareRealtimeSession = async (
   realtimeSessionId: string
 ): Promise<CloudflareRealtimeSessionRecord | null> => {
   const value = await env.USER_SESSIONS.get(sessionKey(realtimeSessionId), 'text');
+  logRealtimeKvMetric({
+    caller: 'realtime-session-load',
+    flow: 'shared',
+    keyPrefix: REALTIME_SESSION_KEY_PREFIX,
+    reads: 1,
+    cache: value ? 'hit' : 'miss',
+  });
   if (!value) return null;
   try {
     return JSON.parse(value) as CloudflareRealtimeSessionRecord;
@@ -232,9 +303,22 @@ export const deleteCloudflareRealtimeSession = async (
     );
     if (record.participantRole === 'publisher') {
       deletes.push(env.USER_SESSIONS.delete(sourceScopeMembershipKey(record, realtimeSessionId)));
+      const activeKey = buildCloudflareRealtimeSourceActiveKey(record);
+      const activeRecord = await loadCloudflareRealtimeSourceActiveSession(env, record);
+      if (activeRecord?.realtimeSessionId === realtimeSessionId) {
+        deletes.push(env.USER_SESSIONS.delete(activeKey));
+      }
     }
   }
   await Promise.all(deletes);
+  logRealtimeKvMetric({
+    caller: 'realtime-session-delete',
+    flow: record?.participantRole ?? 'shared',
+    keyPrefix: REALTIME_SESSION_KEY_PREFIX,
+    reads: record ? 2 : 1,
+    deletes: deletes.length,
+    cache: record ? 'hit' : 'miss',
+  });
 };
 
 export const listCloudflareRealtimeSessionsForScope = async (
@@ -244,7 +328,9 @@ export const listCloudflareRealtimeSessionsForScope = async (
   const prefix = buildCloudflareRealtimeScopePrefix(scope);
   const records: CloudflareRealtimeSessionRecord[] = [];
   let cursor: string | undefined;
+  let listCount = 0;
   do {
+    listCount += 1;
     const listed = await env.USER_SESSIONS.list({
       prefix,
       limit: 1000,
@@ -268,6 +354,14 @@ export const listCloudflareRealtimeSessionsForScope = async (
     );
     cursor = listed.list_complete === false ? listed.cursor : undefined;
   } while (cursor);
+  logRealtimeKvMetric({
+    caller: 'realtime-scope-query',
+    flow: 'shared',
+    keyPrefix: REALTIME_SCOPE_KEY_PREFIX,
+    reads: records.length,
+    lists: listCount,
+    cache: 'not_applicable',
+  });
   return records;
 };
 
@@ -275,10 +369,23 @@ export const listCloudflareRealtimeSessionsForSourceScope = async (
   env: CloudflareRealtimeEnv,
   scope: CloudflareRealtimeSourceScope
 ): Promise<CloudflareRealtimeSessionRecord[]> => {
+  const activeRecord = await loadCloudflareRealtimeSourceActiveSession(env, scope);
+  if (activeRecord) {
+    logRealtimeKvMetric({
+      caller: 'realtime-source-query',
+      flow: 'publisher',
+      keyPrefix: REALTIME_SOURCE_ACTIVE_KEY_PREFIX,
+      reads: 1,
+      cache: 'hit',
+    });
+    return [activeRecord];
+  }
   const prefix = buildCloudflareRealtimeSourceScopePrefix(scope);
   const records: CloudflareRealtimeSessionRecord[] = [];
   let cursor: string | undefined;
+  let listCount = 0;
   do {
+    listCount += 1;
     const listed = await env.USER_SESSIONS.list({
       prefix,
       limit: 1000,
@@ -306,7 +413,34 @@ export const listCloudflareRealtimeSessionsForSourceScope = async (
     );
     cursor = listed.list_complete === false ? listed.cursor : undefined;
   } while (cursor);
+  logRealtimeKvMetric({
+    caller: 'realtime-source-query-legacy',
+    flow: 'publisher',
+    keyPrefix: REALTIME_SOURCE_SCOPE_KEY_PREFIX,
+    reads: records.length + 1,
+    lists: listCount,
+    cache: 'miss',
+  });
   return records;
+};
+
+const loadCloudflareRealtimeSourceActiveSession = async (
+  env: CloudflareRealtimeEnv,
+  scope: CloudflareRealtimeSourceScope
+): Promise<CloudflareRealtimeSessionRecord | null> => {
+  const key = buildCloudflareRealtimeSourceActiveKey(scope);
+  const value = await env.USER_SESSIONS.get(key, 'text');
+  if (!value) return null;
+  try {
+    const record = JSON.parse(value) as CloudflareRealtimeSessionRecord;
+    if (record.participantRole === 'publisher' && sourceScopeMatches(record, scope)) {
+      return record;
+    }
+  } catch {
+    // Invalid indexes are removed below and the legacy scoped lookup remains available.
+  }
+  await env.USER_SESSIONS.delete(key);
+  return null;
 };
 
 const dataChannelSourceKey = (channel: Record<string, unknown>): string | null => {
@@ -434,10 +568,7 @@ export const callCloudflareRealtime = async (
             ? Boolean(operation.body.sessionDescription)
             : undefined,
       });
-      throw new CloudflareRealtimeApiError(
-        response.status,
-        providerCode
-      );
+      throw new CloudflareRealtimeApiError(response.status, providerCode);
     }
     return payload;
   } finally {

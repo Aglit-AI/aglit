@@ -4,10 +4,12 @@ import {
   buildCloudflareRealtimeScopePrefix,
   buildCloudflareRealtimeParticipantId,
   callCloudflareRealtime,
+  createCloudflareRealtimeSession,
   deleteCloudflareRealtimeSession,
   getCloudflareRealtimeHealth,
   loadCloudflareRealtimeSession,
   listCloudflareRealtimeSessionsForScope,
+  listCloudflareRealtimeSessionsForSourceScope,
   mergeCloudflareRealtimeDataChannels,
   storeCloudflareRealtimeSession,
 } from '../cloudflare-realtime-sfu';
@@ -168,7 +170,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
       agentId: 'agent-id',
       createdAt: new Date().toISOString(),
     };
-    await storeCloudflareRealtimeSession(env, record);
+    await createCloudflareRealtimeSession(env, record);
     await expect(loadCloudflareRealtimeSession(env, 'session-id')).resolves.toEqual(record);
     expect(
       buildCloudflareRealtimeParticipantId({
@@ -183,9 +185,55 @@ describe('Cloudflare Realtime SFU adapter', () => {
     );
   });
 
+  it('keeps hot-path mutations to one viewer write and two publisher writes', async () => {
+    const env = createEnv();
+    const putSpy = jest.spyOn(env.USER_SESSIONS, 'put');
+    const listSpy = jest.spyOn(env.USER_SESSIONS, 'list');
+    const baseRecord = {
+      participantId: 'participant-id',
+      participantSubject: 'subject-id',
+      deviceId: 'device-id',
+      workspaceId: 'workspace-id',
+      chatSessionId: 'chat-id',
+      agentId: 'agent-id',
+      streamId: 'display-1',
+      createdAt: new Date().toISOString(),
+    };
+
+    await storeCloudflareRealtimeSession(env, {
+      ...baseRecord,
+      realtimeSessionId: 'viewer-session',
+      participantRole: 'viewer',
+    });
+    expect(putSpy).toHaveBeenCalledTimes(1);
+
+    putSpy.mockClear();
+    await storeCloudflareRealtimeSession(env, {
+      ...baseRecord,
+      realtimeSessionId: 'publisher-session',
+      participantRole: 'publisher',
+      participantSubject: 'device-id',
+      tracks: [{ trackName: 'desktop' }],
+    });
+    expect(putSpy).toHaveBeenCalledTimes(2);
+
+    await expect(
+      listCloudflareRealtimeSessionsForSourceScope(env, {
+        deviceId: 'device-id',
+        streamId: 'display-1',
+      })
+    ).resolves.toEqual([
+      expect.objectContaining({
+        realtimeSessionId: 'publisher-session',
+        tracks: [{ trackName: 'desktop' }],
+      }),
+    ]);
+    expect(listSpy).not.toHaveBeenCalled();
+  });
+
   it('deletes publisher records and both scope indexes atomically', async () => {
     const env = createEnv();
-    await storeCloudflareRealtimeSession(env, {
+    await createCloudflareRealtimeSession(env, {
       realtimeSessionId: 'publisher-session',
       participantId: 'publisher-id',
       participantRole: 'publisher',
@@ -221,7 +269,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
       agentId: 'agent-a',
     };
     const otherScope = { ...scope, chatSessionId: 'chat-b' };
-    await storeCloudflareRealtimeSession(env, {
+    await createCloudflareRealtimeSession(env, {
       ...scope,
       realtimeSessionId: 'scope-session',
       participantId: 'scope-participant',
@@ -229,7 +277,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
       participantSubject: 'viewer-a',
       createdAt: new Date().toISOString(),
     });
-    await storeCloudflareRealtimeSession(env, {
+    await createCloudflareRealtimeSession(env, {
       ...otherScope,
       realtimeSessionId: 'other-session',
       participantId: 'other-participant',
