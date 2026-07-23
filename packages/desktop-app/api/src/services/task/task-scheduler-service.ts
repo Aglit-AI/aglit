@@ -1785,8 +1785,47 @@ export class TaskSchedulerService {
 
   private async reconcileRecoveredDurableRuns(): Promise<void> {
     const runs = await this.durableRuntime.list(500);
+    const liveRunsByTaskSession = new Map<string, (typeof runs)[number]>();
+    for (const run of runs) {
+      if (
+        !run.sessionId ||
+        !run.providerPid ||
+        (run.state !== 'starting' && run.state !== 'running') ||
+        !this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
+      ) {
+        continue;
+      }
+      const key = `${run.taskId}\u0000${run.sessionId}`;
+      const current = liveRunsByTaskSession.get(key);
+      if (!current || run.enqueuedAt > current.enqueuedAt) {
+        liveRunsByTaskSession.set(key, run);
+      }
+    }
     for (const run of runs) {
       if (run.state !== 'waiting' || run.attempt === 0) continue;
+      const liveRun = run.sessionId
+        ? liveRunsByTaskSession.get(`${run.taskId}\u0000${run.sessionId}`)
+        : null;
+      if (liveRun && liveRun.id !== run.id && liveRun.enqueuedAt > run.enqueuedAt) {
+        await this.durableRuntime.finish({
+          runId: run.id,
+          state: 'cancelled',
+          eventType: 'run.superseded',
+          eventKey: `${run.id}:superseded:${liveRun.id}`,
+          payload: {
+            taskId: run.taskId,
+            sessionId: run.sessionId,
+            supersededByRunId: liveRun.id,
+          },
+        });
+        appendTaskSchedulerDebugLog('durable_runtime.superseded_waiting_cancelled', {
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          supersededByRunId: liveRun.id,
+        });
+        continue;
+      }
       const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
       if (
         persistedRun?.status === 'succeeded' ||
