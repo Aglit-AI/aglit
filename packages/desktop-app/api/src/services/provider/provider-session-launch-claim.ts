@@ -27,13 +27,17 @@ const isProcessAlive = (pid: unknown): boolean => {
   }
 };
 
-const removeStaleClaim = (claimPath: string): boolean => {
+const removeStaleClaim = (claimPath: string, now: number): boolean => {
   try {
     const record = JSON.parse(fs.readFileSync(claimPath, 'utf8')) as {
       ownerPid?: number;
       claimedAt?: number;
     };
-    if (isProcessAlive(record.ownerPid)) {
+    const claimedAt =
+      typeof record.claimedAt === 'number' && Number.isFinite(record.claimedAt)
+        ? record.claimedAt
+        : 0;
+    if (now - claimedAt < CLAIM_TTL_MS && isProcessAlive(record.ownerPid)) {
       return false;
     }
   } catch (error) {
@@ -72,7 +76,7 @@ export const claimProviderSessionLaunch = (sessionId: string, now = Date.now()):
       return token;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (attempt > 0 || !removeStaleClaim(claimPath)) return null;
+      if (attempt > 0 || !removeStaleClaim(claimPath, now)) return null;
     }
   }
   return null;

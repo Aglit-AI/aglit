@@ -5354,10 +5354,10 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
         const launchClaim = claimProviderSessionLaunch(actualSessionId);
         if (!launchClaim) {
           safeWrite({
-            type: 'provider_invocation_in_progress',
+            type: 'provider_invocation_launch_deferred',
             sessionId: actualSessionId,
             streamId: registryStreamId,
-            status: 'running',
+            status: 'waiting_for_launch_claim',
           });
           if (!res.writableEnded) res.end();
           resolve();

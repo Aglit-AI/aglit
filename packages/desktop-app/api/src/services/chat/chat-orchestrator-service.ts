@@ -5110,6 +5110,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     ];
 
     let firstEventResolve: (() => void) | null = null;
+    let launchDeferred = false;
     const firstEventPromise = new Promise<void>(resolve => {
       firstEventResolve = resolve;
     });
@@ -5120,7 +5121,10 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     const drainPromise = drainSseStream(reader, {
       stopOnEventTypes: ['session_stop', 'session_finalized'],
       stopOnSystemToolActions,
-      onEvent: () => {
+      onEvent: event => {
+        if (event.type === 'provider_invocation_launch_deferred') {
+          launchDeferred = true;
+        }
         firstEventResolve?.();
         firstEventResolve = null;
       },
@@ -5131,6 +5135,13 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       firstEventTimeoutPromise,
     ]);
     if (firstEventTimeout) clearTimeout(firstEventTimeout);
+    if (launchDeferred) {
+      console.warn(
+        `[invokeSession] Provider launch was deferred because another launch claim is active for session ${sessionId}`
+      );
+      void drainPromise.catch(() => undefined);
+      return false;
+    }
     if (startupResult !== 'event') {
       console.error(
         `[invokeSession] Provider stream ${startupResult === 'timeout' ? `emitted no event within ${INVOCATION_FIRST_EVENT_TIMEOUT_MS}ms` : 'ended before its first event'} for session ${sessionId}`
