@@ -193,7 +193,7 @@ import {
   emitEventToSession,
   extractLatestCodexSessionIdFromLog,
   getActiveProviderInvocations,
-  hasLiveInvocationForSession,
+  hasProviderInvocationOwnerForSession,
   isSessionActive,
   invokeSession,
   markSessionAsFinalized,
@@ -416,7 +416,11 @@ export class ChatTool extends ChatInvocationTool {
         try {
           const { invokeSession, wasSessionUserCancelled } =
             await import('../../../../chat/chat-orchestrator-service');
-          const hasRunningInvocation = hasLiveInvocationForSession(sessionId);
+          // A task run registers a synthetic `provider: task` invocation so the run remains
+          // auditable while its chat provider starts. That record is not a provider owner and can
+          // survive a generation handoff. Treating it as a running chat invocation leaves the
+          // follow-up queued forever instead of restarting Codex for the existing session.
+          const hasRunningInvocation = hasProviderInvocationOwnerForSession(sessionId);
           const manuallyStopped = wasSessionUserCancelled(sessionId);
           const explicitInactiveResume =
             (args as { resume_inactive_session?: boolean; resumeInactiveSession?: boolean })

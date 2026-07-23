@@ -3659,6 +3659,16 @@ export class TaskSchedulerService {
         continue;
       }
 
+      // Dependency-blocked tasks are waiting, not failed launches. Check after the cheap
+      // single-flight/capacity gates but before reserving provider capacity so an overdue
+      // dependent does not throw and append the same launch error every scheduler tick. The task
+      // remains due and is reconsidered automatically after its prerequisite run succeeds.
+      const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
+      if (incompleteDependencyIds.length > 0) {
+        dueCandidates[dueCandidates.length - 1].reason = 'dependency_blocked';
+        continue;
+      }
+
       const reservationId = `task-scheduler:${task.id}:time:${now.getTime()}`;
       let admission = reserveAutomaticProviderStart({
         source: 'task-scheduler',
