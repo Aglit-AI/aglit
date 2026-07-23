@@ -124,7 +124,6 @@ import {
   automaticProviderAdmissionController,
   deduplicateAutomaticProviderOwnerships,
   getAutomaticProviderConcurrencyLimit,
-  getP0AutomaticProviderConcurrencyLimit,
   type AutomaticProviderAdmissionResult,
   type AutomaticProviderOwnership,
 } from './automatic-provider-admission';
@@ -656,11 +655,10 @@ export const reserveAutomaticProviderStart = (options: {
     },
     activeOwnerships: getActiveAutomaticProviderOwnerships(p0TaskIds),
     maxConcurrent: getAutomaticProviderConcurrencyLimit(),
-    maxP0Concurrent: getP0AutomaticProviderConcurrencyLimit(),
   });
   if (!result.accepted) {
     console.log(
-      `[AutomaticProviderAdmission] Skipping ${options.source} reservation=${options.reservationId} reason=${result.reason} active=${result.activeCount} max=${getAutomaticProviderConcurrencyLimit()} p0Max=${getP0AutomaticProviderConcurrencyLimit()}`
+      `[AutomaticProviderAdmission] Skipping ${options.source} reservation=${options.reservationId} reason=${result.reason} active=${result.activeCount} max=${getAutomaticProviderConcurrencyLimit()}`
     );
   }
   return result;

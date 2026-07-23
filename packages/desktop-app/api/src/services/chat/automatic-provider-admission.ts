@@ -27,7 +27,6 @@ interface StoredAutomaticProviderReservation {
 }
 
 const DEFAULT_MAX_AUTOMATIC_PROVIDER_RUNS = 3;
-const DEFAULT_MAX_P0_AUTOMATIC_PROVIDER_RUNS = 6;
 const DEFAULT_RESERVATION_TTL_MS = 4 * 60 * 60 * 1000;
 
 const normalizeIdentity = (value: string): string => value.trim().toLowerCase();
@@ -90,13 +89,6 @@ export const getAutomaticProviderConcurrencyLimit = (
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_AUTOMATIC_PROVIDER_RUNS;
 };
 
-export const getP0AutomaticProviderConcurrencyLimit = (
-  env: NodeJS.ProcessEnv = process.env
-): number => {
-  const parsed = Number.parseInt(env.AGLIT_MAX_P0_AUTOMATIC_PROVIDER_RUNS ?? '', 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_P0_AUTOMATIC_PROVIDER_RUNS;
-};
-
 export class AutomaticProviderAdmissionController {
   constructor(
     private readonly reservations = new Map<string, StoredAutomaticProviderReservation>()
@@ -107,7 +99,6 @@ export class AutomaticProviderAdmissionController {
     ownership: AutomaticProviderOwnership;
     activeOwnerships: readonly AutomaticProviderOwnership[];
     maxConcurrent?: number;
-    maxP0Concurrent?: number;
     now?: number;
     reservationTtlMs?: number;
   }): AutomaticProviderAdmissionResult {
@@ -136,16 +127,11 @@ export class AutomaticProviderAdmissionController {
       return { accepted: false, activeCount, reason: 'already_active' };
     }
     const maxConcurrent = options.maxConcurrent ?? getAutomaticProviderConcurrencyLimit();
-    const maxP0Concurrent = options.maxP0Concurrent ?? getP0AutomaticProviderConcurrencyLimit();
     const isP0 = options.ownership.priority === 'p0';
-    // P0 may bypass the ordinary pool, but the P0 ceiling is a hard total-provider ceiling rather
-    // than an additive P0-only allowance. With defaults this permits growth from 3 to 6 resident
-    // trees, never 3 ordinary plus 6 P0 trees.
-    if (isP0 && activeCount >= maxP0Concurrent) {
-      return { accepted: false, activeCount, reason: 'max_concurrency' };
-    }
-    const canUseP0Overflow = isP0;
-    if (activeCount >= maxConcurrent && !canUseP0Overflow) {
+    // P0 is an explicit instruction to start despite ordinary provider capacity. Exact task and
+    // session single-flight checks above still prevent duplicate ownership, while deploy/quota
+    // holds remain enforced by their respective callers.
+    if (activeCount >= maxConcurrent && !isP0) {
       return { accepted: false, activeCount, reason: 'max_concurrency' };
     }
     this.reservations.set(options.reservationId, {
