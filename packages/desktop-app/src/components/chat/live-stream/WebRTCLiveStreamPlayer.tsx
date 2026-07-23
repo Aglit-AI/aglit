@@ -1082,15 +1082,25 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const stableDesktopSurfaceContainedSize = stableDesktopSurfaceGeometry?.renderedBox ?? null;
   const tinyLandscapeContentStyle =
     shouldUseTinyLandscapeStreamLayout && tinyLandscapeContentGeometry
-      ? {
-          position: 'absolute' as const,
-          width: `${tinyLandscapeContentGeometry.width}px`,
-          height: `${tinyLandscapeContentGeometry.height}px`,
-          left: `${tinyLandscapeContentGeometry.left}px`,
-          top: `${tinyLandscapeContentGeometry.top}px`,
-          transform: 'translate(-50%, -50%) rotate(90deg)',
-          transformOrigin: 'center center',
-        }
+      ? shouldRotateMobileFullscreenLayout
+        ? {
+            position: 'fixed' as const,
+            width: '100dvh',
+            height: '100dvw',
+            left: '50dvw',
+            top: '50dvh',
+            transform: 'translate(-50%, -50%) rotate(90deg)',
+            transformOrigin: 'center center',
+          }
+        : {
+            position: 'absolute' as const,
+            width: `${tinyLandscapeContentGeometry.width}px`,
+            height: `${tinyLandscapeContentGeometry.height}px`,
+            left: `${tinyLandscapeContentGeometry.left}px`,
+            top: `${tinyLandscapeContentGeometry.top}px`,
+            transform: 'translate(-50%, -50%) rotate(90deg)',
+            transformOrigin: 'center center',
+          }
       : null;
   const suppressSnapshotFallbackStatus = shouldSuppressSnapshotFallbackStatus({
     showFallbackFrame,
@@ -1464,7 +1474,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       className={`${containerClasses} ${className ?? ''}`}
       style={{
         ...(isFullscreenLike
-          ? usesViewportFullscreen
+          ? usesViewportFullscreen || shouldRotateMobileFullscreenLayout
             ? {
                 position: 'fixed' as const,
                 inset: 0,
