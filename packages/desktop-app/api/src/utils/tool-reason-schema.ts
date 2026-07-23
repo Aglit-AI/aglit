@@ -1,6 +1,7 @@
 import { ExtendedJSONSchema } from '@aglit-ai/types';
 
-const DEFAULT_REASON_DESCRIPTION = 'Brief reason for this action (spoken in voice mode)';
+const DEFAULT_REASON_DESCRIPTION =
+  'Short generic user-facing activity label (2-4 words), such as "Searching files" or "Checking tasks". Describe only the visible action. Never include model reasoning, implementation details, internal architecture, file paths, identifiers, or debugging strategy.';
 const DEFAULT_APPROVAL_REQUEST_DESCRIPTION =
   'Short user-facing approval request aligned with x_aglit_ai_tool_reason. Write it as a direct permission question (for example, "Can I search Google for OpenClaw feedback?"). Avoid tool IDs (e.g., p1_browser); use a human action or display name instead.';
 const DEFAULT_CHAT_TITLE_DESCRIPTION =

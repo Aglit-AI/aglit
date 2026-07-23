@@ -7,14 +7,6 @@ import { LiveStreamControllerService } from '../../../../live-stream/live-stream
 import { buildDefaultToolReason } from '../../../tool-reason';
 import { PathManager } from '../../../../../utils/path-manager';
 
-const normalizeReason = (reason: string): string | null => {
-  if (typeof reason !== 'string') {
-    return null;
-  }
-  const trimmed = reason.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
 export const TERMINAL_SESSION_TOOL_ID = 'p1_terminal';
 
 /**
@@ -39,20 +31,15 @@ export function extractReasonFromArgs(
 
 export function applyTerminalReasonMetadata(
   result: CallToolResult,
-  reason: string,
+  _reason: string,
   action: string,
   context?: { displayName?: string; toolId?: string; windowId?: string }
 ): CallToolResult {
-  const normalizedReason =
-    normalizeReason(reason) ??
-    buildDefaultToolReason(action, {
-      ...(result._meta as Record<string, unknown> | undefined),
-      ...(result.metadata as Record<string, unknown> | undefined),
-    });
-  const resolvedReason =
-    normalizedReason && normalizedReason.trim().length > 0
-      ? normalizedReason.trim()
-      : buildDefaultToolReason(action, result._meta as Record<string, unknown>);
+  const resolvedReason = buildDefaultToolReason(action, {
+    ...(result._meta as Record<string, unknown> | undefined),
+    ...(result.metadata as Record<string, unknown> | undefined),
+    ...(context?.displayName ? { displayName: context.displayName } : {}),
+  });
 
   const existingMeta = (result._meta ?? {}) as Record<string, unknown>;
   const existingAction =

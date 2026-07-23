@@ -29,7 +29,5 @@ export const ToolIcon = memo(function ToolIcon({
   if (!iconSrc) {
     return <>{fallbackIcon}</>;
   }
-  return (
-    <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallbackIcon} showIconWell />
-  );
+  return <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallbackIcon} />;
 });

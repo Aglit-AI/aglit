@@ -1567,30 +1567,11 @@ export abstract class BaseBrowserTool extends BaseTool {
     return result;
   }
 
-  private normalizeToolReason(value: unknown): string | null {
-    if (typeof value !== 'string') {
-      return null;
-    }
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-
   private resolveToolReason(
     actionType: string,
-    args: Record<string, any>,
+    _args: Record<string, any>,
     meta: Record<string, unknown>
   ): string {
-    const candidates: Array<string | null> = [
-      this.normalizeToolReason((meta as any).toolReason),
-      this.normalizeToolReason((meta as any).reason),
-      this.normalizeToolReason(args?.reason),
-      this.normalizeToolReason(args?.reason),
-    ];
-    for (const candidate of candidates) {
-      if (candidate) {
-        return candidate;
-      }
-    }
     return buildDefaultToolReason(actionType, meta);
   }
 

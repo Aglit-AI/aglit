@@ -6,7 +6,6 @@ interface ToolPillIconProps {
   className?: string;
   fallback?: React.ReactNode;
   forceWhite?: boolean;
-  showIconWell?: boolean;
 }
 
 const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -92,7 +91,6 @@ export const ToolPillIcon = memo(function ToolPillIcon({
   className = '',
   fallback = null,
   forceWhite = false,
-  showIconWell = false,
 }: ToolPillIconProps) {
   const [didFail, setDidFail] = useState(false);
   const safeSrc = resolveToolPillIconSrc(src);
@@ -143,13 +141,5 @@ export const ToolPillIcon = memo(function ToolPillIcon({
     />
   );
 
-  if (!showIconWell || forceWhite) {
-    return image;
-  }
-
-  return (
-    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-slate-900/10 bg-slate-900/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
-      {image}
-    </span>
-  );
+  return image;
 });

@@ -857,25 +857,7 @@ export class DesktopProvider {
     return resolved;
   }
 
-  private normalizeToolReason(value: unknown): string | null {
-    if (typeof value !== 'string') {
-      return null;
-    }
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-
   private resolveToolReason(actionType: string, meta: Record<string, unknown>): string {
-    const candidates: Array<string | null> = [
-      this.normalizeToolReason((meta as any).toolReason),
-      this.normalizeToolReason((meta as any).reason),
-      this.normalizeToolReason((meta as any).reason),
-    ];
-    for (const candidate of candidates) {
-      if (candidate) {
-        return candidate;
-      }
-    }
     return buildDefaultToolReason(actionType, meta);
   }
 

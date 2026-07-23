@@ -1,11 +1,35 @@
-/**
- * Fallback for tool reason - return toolReason or reason if provided.
- * Each tool is responsible for its own annotation.
- */
-export function buildDefaultToolReason(
-  actionType: string,
-  meta: Record<string, any> = {}
-): string {
+const GENERIC_ACTION_REASONS: Record<string, string> = {
+  attach_debugger: 'Connecting to browser',
+  click: 'Clicking',
+  close_tab: 'Closing a tab',
+  create: 'Creating an item',
+  delete: 'Deleting an item',
+  execute: 'Running an action',
+  execute_javascript: 'Checking the page',
+  find: 'Searching',
+  get: 'Checking details',
+  list: 'Checking items',
+  list_browsers: 'Checking browsers',
+  list_history: 'Checking browser history',
+  list_tabs: 'Checking browser tabs',
+  list_windows: 'Checking windows',
+  navigate: 'Opening a page',
+  open_tab: 'Opening a tab',
+  query: 'Searching',
+  read: 'Reading',
+  run: 'Running a task',
+  search: 'Searching',
+  search_content: 'Searching files',
+  search_paths: 'Searching files',
+  scroll: 'Scrolling',
+  switch_tab: 'Switching tabs',
+  type: 'Typing',
+  update: 'Updating an item',
+  view: 'Viewing',
+};
+
+/** Build a bounded presentation label from the canonical action only. */
+export function buildDefaultToolReason(actionType: string, meta: Record<string, any> = {}): string {
   const pickString = (...candidates: Array<unknown>): string | null => {
     for (const candidate of candidates) {
       if (typeof candidate === 'string') {
@@ -18,28 +42,20 @@ export function buildDefaultToolReason(
     return null;
   };
 
-  // Prefer explicit tool reason fields first
-  const explicitReason = pickString(
-    meta?.toolReason,
-    meta?.reason,
-    meta?.reason,
-    meta?.justification,
-    meta?.description,
-    meta?.note
-  );
-  if (explicitReason) {
-    return explicitReason;
-  }
-
-  // Fall back to display names / tool identifiers if available
-  const labelReason = pickString(meta?.displayName, meta?.toolName, meta?.actionLabel);
-  if (labelReason) {
-    return labelReason;
-  }
-
-  // Final fallback: humanize the action type so annotations still render
   if (typeof actionType === 'string' && actionType.trim().length > 0) {
-    const normalized = actionType
+    const actionKey = actionType
+      .trim()
+      .toLowerCase()
+      .replace(/[-\s]+/g, '_');
+    const genericReason = GENERIC_ACTION_REASONS[actionKey];
+    if (genericReason) {
+      if (genericReason === 'Searching') {
+        const resource = pickString(meta?.displayName, meta?.toolName)?.toLowerCase() ?? '';
+        if (resource.includes('file')) return 'Searching files';
+      }
+      return genericReason;
+    }
+    const normalized = actionKey
       .trim()
       .replace(/[_-]+/g, ' ')
       .replace(/\s+/g, ' ')
@@ -49,5 +65,5 @@ export function buildDefaultToolReason(
     }
   }
 
-  return 'Tool action';
+  return 'Working';
 }

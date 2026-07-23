@@ -107,16 +107,6 @@ const gatherExecutionReasonSources = (
 ): Array<Record<string, unknown>> => {
   const sources: Array<Record<string, unknown>> = [];
 
-  const args = execution.arguments;
-  if (args && typeof args === 'object' && !Array.isArray(args)) {
-    sources.push(args as Record<string, unknown>);
-  }
-
-  const metadata = execution.metadata;
-  if (metadata && typeof metadata === 'object') {
-    sources.push(metadata as Record<string, unknown>);
-  }
-
   const resultMeta = (execution.result as any)?._meta;
   if (resultMeta && typeof resultMeta === 'object') {
     sources.push(resultMeta as Record<string, unknown>);
@@ -133,13 +123,20 @@ const gatherExecutionReasonSources = (
     }
   }
 
+  const metadata = execution.metadata;
+  if (metadata && typeof metadata === 'object') {
+    sources.push(metadata as Record<string, unknown>);
+  }
+
   return sources;
 };
 
 export const resolveToolReason = (execution: ToolExecutionRecord): string | null => {
   const sources = gatherExecutionReasonSources(execution);
   for (const source of sources) {
-    const reason = extractReasonFromRecord(source);
+    // Completed tool presentation consumes backend-owned metadata only. Raw model arguments may
+    // contain chain-of-thought-like implementation detail and must never become UI copy.
+    const reason = extractReasonString(source.toolReason);
     if (reason) {
       return reason;
     }
