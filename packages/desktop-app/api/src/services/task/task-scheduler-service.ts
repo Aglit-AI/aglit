@@ -4248,15 +4248,23 @@ export class TaskSchedulerService {
         return false;
       }
       const pid = typeof parsed.pid === 'number' && Number.isFinite(parsed.pid) ? parsed.pid : null;
+      const persistedTaskId =
+        typeof parsed.taskId === 'string' && parsed.taskId.trim().length > 0
+          ? parsed.taskId.trim()
+          : null;
+      const taskIdentityMatches =
+        !expectedTaskId ||
+        persistedTaskId === expectedTaskId ||
+        (!persistedTaskId && this.readActiveTaskSessionIdentityKeys(sessionId).has(expectedTaskId));
       if (
-        (expectedTaskId && parsed.taskId !== expectedTaskId) ||
+        !taskIdentityMatches ||
         (parsed.sessionId !== undefined && parsed.sessionId !== sessionId) ||
         (expectedProviderPid !== undefined && pid !== expectedProviderPid)
       ) {
         appendTaskSchedulerDebugLog('provider_invocation.identity_mismatch', {
           sessionId,
           expectedTaskId,
-          persistedTaskId: parsed.taskId,
+          persistedTaskId,
           expectedProviderPid,
           persistedProviderPid: pid,
           persistedSessionId: parsed.sessionId,
