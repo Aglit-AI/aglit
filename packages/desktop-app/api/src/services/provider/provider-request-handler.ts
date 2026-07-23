@@ -5268,7 +5268,10 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
       // If there's already an active invocation for this session, skip starting a new one.
       const existingInvocations = getActiveProviderInvocations();
       const existingForSession = existingInvocations.find(
-        inv => inv.sessionId === actualSessionId && inv.status === 'active'
+        inv =>
+          inv.sessionId === actualSessionId &&
+          inv.status === 'active' &&
+          inv.provider !== 'task'
       );
       if (existingForSession && !isRecoverySession) {
         console.warn(
@@ -5418,7 +5421,10 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
         }
         {
           const existingLaunch = getActiveProviderInvocations(true).find(
-            invocation => invocation.sessionId === actualSessionId && invocation.status === 'active'
+            invocation =>
+              invocation.sessionId === actualSessionId &&
+              invocation.status === 'active' &&
+              invocation.provider !== 'task'
           );
           if (existingLaunch) {
             releaseProviderSessionLaunch(actualSessionId, launchClaim);
