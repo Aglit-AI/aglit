@@ -11,6 +11,11 @@ type PersistedToolExecutionRecord = {
   metadata?: { isExecuting?: unknown };
 };
 
+type PersistedToolExecutionState = {
+  response: Record<string, unknown> | null;
+  isExecuting: boolean;
+};
+
 type ExecuteToolWithPersistedResultRecoveryOptions = {
   executeOnce: () => Promise<{ data: McpToolExecutionResponse }>;
   sessionPath: string;
@@ -21,10 +26,10 @@ type ExecuteToolWithPersistedResultRecoveryOptions = {
   log?: (message: string) => void;
 };
 
-const readPersistedToolResult = async (
+const readPersistedToolExecutionState = async (
   sessionPath: string,
   toolExecutionId: string
-): Promise<Record<string, unknown> | null> => {
+): Promise<PersistedToolExecutionState | null> => {
   const toolUseDir = path.join(sessionPath, 'tool-use');
   let entries: string[];
   try {
@@ -47,8 +52,15 @@ const readPersistedToolResult = async (
         record.response !== null &&
         typeof record.response === 'object'
       ) {
-        return record.response as Record<string, unknown>;
+        return {
+          response: record.response as Record<string, unknown>,
+          isExecuting: false,
+        };
       }
+      return {
+        response: null,
+        isExecuting: record.metadata?.isExecuting === true,
+      };
     } catch (error: any) {
       if (error?.code !== 'ENOENT' && !(error instanceof SyntaxError)) {
         throw error;
@@ -57,6 +69,12 @@ const readPersistedToolResult = async (
   }
   return null;
 };
+
+const readPersistedToolResult = async (
+  sessionPath: string,
+  toolExecutionId: string
+): Promise<Record<string, unknown> | null> =>
+  (await readPersistedToolExecutionState(sessionPath, toolExecutionId))?.response ?? null;
 
 const waitForPersistedToolResult = async (
   sessionPath: string,
@@ -132,7 +150,14 @@ export const executeToolWithPersistedResultRecovery = async ({
         }),
       ]);
       if (outcome.source === 'transport-error') {
-        throw outcome.error;
+        const persistedState = await readPersistedToolExecutionState(sessionPath, toolExecutionId);
+        if (!persistedState?.isExecuting) {
+          throw outcome.error;
+        }
+        log(
+          `Transport disconnected from persisted in-progress tool; awaiting completion: ${toolExecutionId}`
+        );
+        outcome = await Promise.race([persistedResult, timedOut]);
       }
     }
     if (outcome.source === 'persistence') {
