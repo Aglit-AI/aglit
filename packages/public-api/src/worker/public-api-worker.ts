@@ -183,11 +183,31 @@ const authenticateManagedDeviceRealtimeRequest = async (
   const method = c.req.method.toUpperCase();
   const pathname = new URL(c.req.url).pathname;
   const routeMatch = matchManagedDeviceRealtimeAuthRoute(method, pathname);
-  if (!routeMatch || !c.req.header('x-aglit-request-signature')?.trim()) {
+  const isDeviceConnectorRegistration =
+    method === 'POST' && pathname === '/api/subdomains/register-device';
+  if (
+    (!routeMatch && !isDeviceConnectorRegistration) ||
+    !c.req.header('x-aglit-request-signature')?.trim()
+  ) {
     return false;
   }
 
   const rawBody = method === 'GET' || method === 'HEAD' ? '' : await c.req.raw.clone().text();
+  let expectedDeviceId = routeMatch?.deviceId ?? null;
+  if (isDeviceConnectorRegistration) {
+    try {
+      const body = JSON.parse(rawBody) as { deviceTunnel?: { deviceId?: unknown } };
+      expectedDeviceId =
+        typeof body.deviceTunnel?.deviceId === 'string' && body.deviceTunnel.deviceId.trim()
+          ? body.deviceTunnel.deviceId.trim()
+          : null;
+    } catch {
+      expectedDeviceId = null;
+    }
+    if (!expectedDeviceId) {
+      return c.json({ error: 'invalid_device_scope', message: 'Device scope is required.' }, 400);
+    }
+  }
   const deviceAuth = await verifyThirdPartyDeviceRequest({
     request: c.req.raw,
     bodySha256: createHash('sha256').update(rawBody).digest('hex'),
@@ -201,7 +221,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
     );
   }
 
-  if (deviceAuth.deviceId !== routeMatch.deviceId) {
+  if (deviceAuth.deviceId !== expectedDeviceId) {
     return c.json(
       { error: 'device_signature_mismatch', message: 'Signed device scope mismatch.' },
       403

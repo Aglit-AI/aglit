@@ -11,6 +11,7 @@ import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
+import { signedManagedDeviceRequest } from '../../../../electron/persistent-desktop-publisher-signing';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
 import { getDesktopBuildInfo } from '../../build-info';
@@ -3917,47 +3918,45 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       keypair.privateKey
     ).signature;
     const config = getRemoteInfraConfig();
-    const fetch = await getFetch();
-    const response = await fetch(`${config.managementApiUrl}/subdomains/register-device`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'aglit-ai-desktop/1.0.0',
+    const body = {
+      publicKey: keypair.publicKey,
+      fingerprint: keypair.fingerprint,
+      allowedAgents: [],
+      signature,
+      timestamp,
+      deviceTunnel: {
+        deviceId,
+        deviceName,
+        localPort: this.stableRemotePort,
+        runtimeMode: 'production',
+        isPackaged: process.env.AGLIT_IS_PACKAGED === '1',
+        managedDevice: process.env.AGLIT_MANAGED_DEVICE === '1',
+        runtimeInstanceId: `supervisor-${process.pid}`,
+        ...(process.env.AGLIT_APP_VERSION ? { appVersion: process.env.AGLIT_APP_VERSION } : {}),
       },
-      body: JSON.stringify({
-        publicKey: keypair.publicKey,
-        fingerprint: keypair.fingerprint,
-        allowedAgents: [],
-        signature,
-        timestamp,
-        deviceTunnel: {
-          deviceId,
-          deviceName,
-          localPort: this.stableRemotePort,
-          runtimeMode: 'production',
-          isPackaged: process.env.AGLIT_IS_PACKAGED === '1',
-          managedDevice: process.env.AGLIT_MANAGED_DEVICE === '1',
-          runtimeInstanceId: `supervisor-${process.pid}`,
-          ...(process.env.AGLIT_APP_VERSION ? { appVersion: process.env.AGLIT_APP_VERSION } : {}),
-        },
-        mcpServerInfo: {
-          localPort: this.stableRemotePort,
-          tunnelUrl: '',
-          tunnelStartedAt: new Date().toISOString(),
-          tunnelStatus: 'active',
-        },
-      }),
-      signal: AbortSignal.timeout(30000),
-    });
-    const parsed = (await response.json().catch(() => null)) as DeviceTunnelTokenApiResponse | null;
-    if (!response.ok || !parsed?.success) {
-      const message =
-        parsed && 'message' in parsed && parsed.message
-          ? parsed.message
-          : parsed && 'error' in parsed
-            ? parsed.error
-            : `management API returned ${response.status}`;
-      throw new Error(`Cloudflare connector token request failed: ${message}`);
+      mcpServerInfo: {
+        localPort: this.stableRemotePort,
+        tunnelUrl: '',
+        tunnelStartedAt: new Date().toISOString(),
+        tunnelStatus: 'active',
+      },
+    };
+    const targetUrl = new URL(
+      'subdomains/register-device',
+      `${config.managementApiUrl.replace(/\/+$/, '')}/`
+    );
+    const parsed = (await signedManagedDeviceRequest({
+      baseUrl: targetUrl.origin,
+      body,
+      deviceId,
+      fetchImpl: (await getFetch()) as typeof fetch,
+      method: 'POST',
+      path: targetUrl.pathname,
+      privateKey: keypair.privateKey,
+      timeoutMs: 30_000,
+    })) as DeviceTunnelTokenApiResponse;
+    if (!parsed.success || !parsed.connectorToken) {
+      throw new Error('Cloudflare connector token request failed: connector token missing');
     }
     return parsed.connectorToken;
   }
