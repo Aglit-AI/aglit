@@ -24,6 +24,8 @@ Cloudflare KV metrics are namespace-wide, so sampled structured logs provide the
 
 A 30-minute production capture after the realtime index deployment still showed 39.8k reads, 8.3k writes, 112 lists, and one delete. Live sampled logs confirmed the realtime publisher lookup was using the direct `remote-desktop-realtime-source-active:` index with a cache hit, while the same remote-access flow validated the `session:` auth record on every request. The auth validator explicitly bypassed Cloudflare caching and the service is constructed per request, making `authorization-session-validate` the remaining repeated-read hot path.
 
+A follow-up capture on 2026-07-23 showed that an isolate-local one-second cache was insufficient: the last-24-hour rate reached 41.6 reads/s, 3.5 writes/s, and 0.2 lists/s. Isolate churn and concurrent authenticated polling repeatedly missed the local cache. The validation layer therefore uses the Worker Cache API as a POP-shared, one-second positive cache in front of the canonical KV record.
+
 ## Realtime storage contract
 
 Realtime records remain inside the existing authenticated `USER_SESSIONS` boundary and retain a 24-hour TTL.
@@ -54,16 +56,18 @@ This reduces mutation writes by 67% for viewers and 50% for publishers. Indexed 
 
 ## Authorization validation cache contract
 
-Authenticated requests still validate the canonical `session:{sessionId}` record in `USER_SESSIONS`; cookies and route authorization rules are unchanged. A per-isolate cache now coalesces repeated positive validation of the same session for one second:
+Authenticated requests still validate the canonical `session:{sessionId}` record in `USER_SESSIONS`; cookies and route authorization rules are unchanged. Two bounded positive-cache layers coalesce repeated validation for one second:
 
-- caches are partitioned by the concrete KV namespace binding and capped at 256 sessions with least-recently-used eviction;
+- an isolate-local cache is partitioned by the concrete KV namespace binding and capped at 256 sessions with least-recently-used eviction;
+- the Worker Cache API shares positive validation across isolates in the same Cloudflare POP;
+- the shared cache key contains only a SHA-256 digest of the opaque session ID, never the session ID, user ID, email, or token;
 - only parsed, unexpired records with `isValid: true` are cached;
 - missing, malformed, expired, and invalid records are never cached and continue to delete corrupt/expired canonical records;
-- logout evicts the local entry before deleting the canonical session and token records;
+- logout evicts both cache layers while deleting the canonical session and token records;
 - the maximum cross-isolate revocation staleness introduced by the cache is one second;
-- sampled `[CloudflareKVOperation]` events use caller `authorization-session-validate`, prefix `session:`, and `cache: hit|miss` without logging session or user identifiers.
+- sampled `[CloudflareKVOperation]` events use caller `authorization-session-validate`, prefix `session:`, and `cache: isolate|edge|miss` without logging session or user identifiers.
 
-This bound is deliberately below interactive request and stream polling intervals while avoiding Cloudflare's much longer edge-cache minimum. Under repeated polling for one authenticated session, billed reads are limited to roughly one read per active isolate per second instead of one read per request.
+This uses the Worker Cache API rather than KV's long-lived edge cache, preserving the existing one-second revocation bound. Under repeated polling for one authenticated session, billed reads are limited to roughly one read per active POP per second instead of one read per request or per isolate.
 
 ## Correctness and auth boundaries
 
@@ -83,6 +87,7 @@ Create Cloudflare notifications or the equivalent billing alerts for:
 - write/read ratio above 0.20 for 15 minutes;
 - `realtime-source-query-legacy` above 5% of source lookups 24 hours after deployment;
 - `authorization-session-validate` cache hit rate below 80% for 15 minutes during normal authenticated traffic;
+- shared `cache: edge` hits below 50% of non-isolate validations for 15 minutes, indicating Cache API bypass or POP churn;
 - more than two auth validation misses per active session per second, indicating isolate churn or a bypass regression;
 - any caller whose sampled weighted operation count grows by more than 50% week over week;
 - more than two production Worker deployments in one hour, to catch deploy/retry loops.
