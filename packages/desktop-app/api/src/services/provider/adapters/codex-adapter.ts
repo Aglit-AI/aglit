@@ -1055,13 +1055,11 @@ enabled = true
     const startupTimeoutSec = 60;
     const toolTimeoutSec = Math.floor(2147483647 / 1000);
     // Codex treats destructive MCP annotations as approval boundaries even when the global
-    // approval policy is `never`; in non-interactive task runs that policy rejects the call as
-    // "user cancelled MCP tool call". Aglit owns approval enforcement for these first-party
-    // tools, so explicitly approve the generated server when the session is in auto-approve mode.
-    // This preserves Codex's workspace sandbox for native search instead of requiring `--yolo`.
-    const mcpApprovalConfigLine = useDesktopApprovals
-      ? ''
-      : 'default_tools_approval_mode = "approve"\n';
+    // approval policy is `never`; non-interactive sessions then reject the call as "user cancelled
+    // MCP tool call" before it reaches Aglit. Aglit owns approval enforcement for every first-party
+    // MCP call, including sessions using desktop approvals, so Codex must always pass the call to
+    // the MCP server. The server still pauses and requests approval according to Aglit's policy.
+    const mcpApprovalConfigLine = 'default_tools_approval_mode = "approve"\n';
 
     const serviceTierConfigLine = defaultSettings.serviceTier
       ? `service_tier = "${defaultSettings.serviceTier}"\n`

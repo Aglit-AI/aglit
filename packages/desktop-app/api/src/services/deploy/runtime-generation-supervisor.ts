@@ -262,6 +262,7 @@ const PROMOTE_TIMEOUT_MS = 180_000;
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
 const PUBLIC_CANARY_VERIFY_TIMEOUT_MS = 120_000;
+const MCP_CANARY_VERIFY_TIMEOUT_MS = 30_000;
 const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
 const GENERATION_SWAP_GRACE_MS = 15_000;
 const PROVIDER_IDLE_HANDOFF_GRACE_MS = 15_000;
@@ -3445,10 +3446,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   private async promoteGenerationWithRollback(id: string): Promise<PromotionOutcome> {
     const previousId = this.state.activeGenerationId;
     await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
+    await this.verifyCandidateMcp(id);
     await this.verifyPublicCandidateCanary(id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
     await this.verifyDesktopCaptureReadyBeforePromotion(id, previousId);
     await this.promoteGeneration(id);
     try {
+      await this.verifyCandidateMcp(id, this.stableRemotePort, 'post-promotion');
       // Promotion is only complete after the canonical runtime proves that a newly spawned
       // helper can capture a real frame. A helper warmed before the bundle swap can otherwise
       // leave the generation marked ready even though its next capture fails TCC.
@@ -3498,6 +3501,173 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         );
       }
       throw error;
+    }
+  }
+
+  private async verifyCandidateMcp(
+    id: string,
+    targetPort?: number,
+    phase: 'candidate' | 'post-promotion' = 'candidate'
+  ): Promise<void> {
+    const generation = this.state.generations[id];
+    if (!generation) {
+      throw new Error(`Generation not found: ${id}`);
+    }
+    const resourcesRoot = path.join(
+      generation.appPath,
+      'Contents',
+      'Resources',
+      'app.asar.unpacked'
+    );
+    const nodePath = path.join(resourcesRoot, 'dist-electron', 'runtime', 'node');
+    const mcpServerPath = path.join(
+      resourcesRoot,
+      'dist-electron',
+      'desktop-app',
+      'standalone',
+      'mcp-stdio-server.js'
+    );
+    if (!fs.existsSync(nodePath) || !fs.existsSync(mcpServerPath)) {
+      throw new Error(`Generation ${id} is missing its packaged MCP runtime`);
+    }
+    const mcpTargetPort = targetPort ?? generation.mainPort;
+
+    const child = spawn(
+      nodePath,
+      [mcpServerPath, '--agent-id', 'root-agent', '--session-id', `deploy-mcp-canary-${id}`],
+      {
+        env: {
+          ...process.env,
+          AGLIT_AGENT_CONFIG: JSON.stringify({
+            displayName: 'Deploy MCP Canary',
+            toolIds: ['p1_system'],
+          }),
+          AGLIT_ENABLE_MCP_FILE_LOG: '0',
+          AGLIT_RUNTIME_SUPERVISOR_PORT: String(mcpTargetPort),
+          AGLIT_SDK_HTTP_BASE_URL: `http://127.0.0.1:${mcpTargetPort}`,
+          AGLIT_SDK_TRANSPORT: 'http',
+          AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
+          NODE_ENV: 'production',
+          NODE_PATH: [
+            path.join(resourcesRoot, 'node_modules'),
+            path.join(defaultAppPath(), 'Contents', 'Resources', 'app', 'node_modules'),
+            process.env.NODE_PATH,
+          ]
+            .filter((entry): entry is string => Boolean(entry))
+            .join(path.delimiter),
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      }
+    );
+    const pending = new Map<
+      number,
+      { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }
+    >();
+    let stdoutBuffer = '';
+    let stderr = '';
+    const rejectPending = (error: Error): void => {
+      for (const request of pending.values()) request.reject(error);
+      pending.clear();
+    };
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      stdoutBuffer += String(chunk);
+      const lines = stdoutBuffer.split('\n');
+      stdoutBuffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const message = JSON.parse(line) as Record<string, unknown>;
+          const responseId = typeof message.id === 'number' ? message.id : null;
+          if (responseId === null) continue;
+          const request = pending.get(responseId);
+          if (!request) continue;
+          pending.delete(responseId);
+          request.resolve(message);
+        } catch {
+          // Ignore non-protocol stdout. The packaged server is expected to keep diagnostics on stderr.
+        }
+      }
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => {
+      stderr = `${stderr}${String(chunk)}`.slice(-4_000);
+    });
+    child.once('error', error => rejectPending(error));
+    child.once('exit', (code, signal) => {
+      rejectPending(
+        new Error(`Candidate MCP exited before verification (code=${code}, signal=${signal})`)
+      );
+    });
+
+    let nextId = 1;
+    const request = (method: string, params: Record<string, unknown> = {}) => {
+      const requestId = nextId++;
+      return new Promise<Record<string, unknown>>((resolve, reject) => {
+        pending.set(requestId, { resolve, reject });
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params })}\n`);
+      });
+    };
+    const withMcpTimeout = <T>(promise: Promise<T>, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<T>((_, reject) => {
+          const timer = setTimeout(
+            () => reject(new Error(`${label} timed out after ${MCP_CANARY_VERIFY_TIMEOUT_MS}ms`)),
+            MCP_CANARY_VERIFY_TIMEOUT_MS
+          );
+          timer.unref?.();
+        }),
+      ]);
+
+    try {
+      const initialized = await withMcpTimeout(
+        request('initialize', {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'aglit-deploy-mcp-canary', version: '1.0.0' },
+        }),
+        'Candidate MCP initialize'
+      );
+      if (initialized.error) {
+        throw new Error(`Candidate MCP initialize failed: ${JSON.stringify(initialized.error)}`);
+      }
+      child.stdin.write(
+        `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`
+      );
+      const listed = await withMcpTimeout(request('tools/list'), 'Candidate MCP tools/list');
+      const tools =
+        (listed.result as { tools?: Array<{ name?: string }> } | undefined)?.tools ?? [];
+      if (!tools.some(tool => tool.name === 'p1_system')) {
+        throw new Error('Candidate MCP tools/list did not expose p1_system');
+      }
+      const called = await withMcpTimeout(
+        request('tools/call', {
+          name: 'p1_system',
+          arguments: {
+            action: 'computer_metrics',
+            x_aglit_ai_tool_reason: 'Verifying candidate MCP before deploy promotion',
+          },
+        }),
+        'Candidate MCP read-only tool call'
+      );
+      const callResult = called.result as { isError?: boolean } | undefined;
+      if (called.error || callResult?.isError) {
+        throw new Error(
+          `Candidate MCP read-only tool call failed: ${JSON.stringify(called.error ?? called.result)}`
+        );
+      }
+      console.log(`[DeploySupervisor] MCP verified for ${id} (${phase})`);
+    } catch (error) {
+      const detail = stderr.trim().split('\n').slice(-8).join(' | ');
+      throw new Error(
+        `MCP verification failed for ${id} (${phase}): ${
+          error instanceof Error ? error.message : String(error)
+        }${detail ? ` (${detail})` : ''}`
+      );
+    } finally {
+      child.stdin.destroy();
+      child.kill('SIGTERM');
     }
   }
 
