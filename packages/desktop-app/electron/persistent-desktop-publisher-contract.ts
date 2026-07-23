@@ -10,6 +10,7 @@ export type PersistentDesktopPublisherStatus = {
   message?: string;
   publisherSessionId?: string;
   sessionId?: string;
+  viewerSessionId?: string;
   disconnectDiagnostic?: CloudflareRealtimeDisconnectDiagnostic;
 };
 
@@ -25,7 +26,11 @@ export type PersistentDesktopPublisherBridge = {
     sessions: Array<{
       sessionId: string;
       participantRole: 'publisher' | 'viewer';
-      dataChannels?: Array<{ dataChannelName?: string; location?: 'local' | 'remote' }>;
+      dataChannels?: Array<{
+        dataChannelName?: string;
+        id?: number;
+        location?: 'local' | 'remote';
+      }>;
     }>;
   }>;
   dispatchInput(
