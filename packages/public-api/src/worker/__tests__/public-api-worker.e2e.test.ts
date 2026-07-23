@@ -186,6 +186,32 @@ describe('Public API worker security and CORS', () => {
     expect(await response.json()).not.toEqual(expect.objectContaining({ error: 'Unauthorized' }));
   });
 
+  it('allows canonical session sync to validate its form payload in the handler', async () => {
+    const response = await app.request(
+      'https://app.aglit.ai/remote-access/api/session/sync',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Origin: 'https://app.aglit.ai',
+        },
+        body: new URLSearchParams({
+          sessionId: 'missing-session',
+          csrfToken: 'submitted-csrf-token',
+        }).toString(),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('content-type')).toContain('application/json');
+    expect(await response.json()).toEqual(
+      expect.objectContaining({
+        error: 'session_invalid',
+      })
+    );
+  });
+
   it.each([
     ['/api/companies/me/roles', 'mounted company route'],
     ['/api/companies/me/roles/', 'mounted company route with trailing slash'],

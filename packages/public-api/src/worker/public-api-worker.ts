@@ -169,6 +169,12 @@ const metadataFreeNotFoundResponse = (): Response =>
 
 const PARENT_PUBLIC_API_ROUTES = [
   ...USER_WORKER_PUBLIC_ROUTES,
+  // Session sync is a bootstrap endpoint: the handler validates the submitted
+  // session ID and CSRF token before setting host-scoped cookies. Keep the
+  // canonical mounted path explicit so exact route matching does not force a
+  // header-only CSRF check before HTML form payloads can be validated.
+  buildRouteMatcher('OPTIONS', /^\/remote-access\/api\/session\/sync$/),
+  buildRouteMatcher('POST', /^\/remote-access\/api\/session\/sync$/),
   buildRouteMatcher('POST', /^\/api\/demo-requests$/),
   // These isolated capability routes validate their own signed action/asset
   // credentials in NOTIFICATION_CAPABILITIES.
