@@ -2293,9 +2293,17 @@ export class TaskTool extends BaseTool {
         throw error;
       }
       const queuedAt = new Date().toISOString();
+      const queuedTrigger = Array.isArray(task.trigger)
+        ? task.trigger.map(trigger =>
+            trigger?.type === 'time' && trigger.frequency === 'once'
+              ? { ...trigger, runOnNextAvailability: true }
+              : trigger
+          )
+        : task.trigger;
       await this.taskService.updateTask(task.id, {
         status: 'active',
         nextRunAt: queuedAt,
+        ...(queuedTrigger ? { trigger: queuedTrigger } : {}),
       });
       return this.createSuccessResult({
         success: true,
