@@ -971,6 +971,11 @@ function FormattedToolRequestAndResponseComponent({
         url={args.url || ''}
         fileName={(meta?.fileName as string | undefined) || args.file_name}
         reason={args.x_aglit_ai_tool_reason}
+        screenshotUrl={
+          previewFrame && typeof previewFrame.path === 'string'
+            ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+            : undefined
+        }
         streamId={meta?.streamId as string | undefined}
         filePath={meta?.filePath as string | undefined}
         isError={isError}

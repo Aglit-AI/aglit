@@ -373,6 +373,7 @@ interface BrowserDownloadPreviewProps {
   url: string;
   fileName?: string;
   reason?: string;
+  screenshotUrl?: string;
   streamId?: string;
   filePath?: string;
   isError?: boolean;
@@ -384,6 +385,7 @@ export const BrowserDownloadPreview = memo(
     url,
     fileName,
     reason,
+    screenshotUrl,
     streamId,
     filePath,
     isError,
@@ -393,6 +395,7 @@ export const BrowserDownloadPreview = memo(
       url={url}
       fileName={fileName}
       reason={reason}
+      screenshotUrl={screenshotUrl}
       streamId={streamId}
       filePath={filePath}
       isError={isError}
@@ -406,6 +409,7 @@ const BrowserDownloadPreviewInner = ({
   url,
   fileName,
   reason,
+  screenshotUrl,
   streamId,
   filePath,
   isError,
@@ -413,20 +417,22 @@ const BrowserDownloadPreviewInner = ({
 }: BrowserDownloadPreviewProps) => {
   const { t } = useTypedTranslation();
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        <Download size={16} />
-        <span className="font-medium">{t('toolPreviews.browser.downloadFile')}</span>
-      </div>
-      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-3">
+    <ScreenshotPreview
+      title={t('toolPreviews.browser.downloadFile')}
+      icon={<Download size={12} />}
+      reason={reason}
+      screenshotUrl={screenshotUrl}
+    >
+      <div className="space-y-3 rounded-lg border border-border bg-background/60 px-4 py-3">
         <div className="flex items-start gap-2 text-sm">
-          <span className="text-slate-500 shrink-0">{t('toolPreviews.browser.urlLabel')}</span>
+          <span className="shrink-0 text-muted-foreground">
+            {t('toolPreviews.browser.urlLabel')}
+          </span>
           <a
             href={url}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-mono text-blue-300 hover:text-blue-200 underline break-all"
+            className="break-all font-mono text-primary underline hover:opacity-80"
             onClick={event => {
               if (openExternalUrl(url)) {
                 event.preventDefault();
@@ -438,39 +444,39 @@ const BrowserDownloadPreviewInner = ({
         </div>
         {fileName && (
           <div className="flex items-center gap-2 text-sm">
-            <File size={14} className="text-slate-500 shrink-0" />
-            <span className="text-slate-500">{t('toolPreviews.browser.fileLabel')}</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+            <File size={14} className="shrink-0 text-muted-foreground" />
+            <span className="text-muted-foreground">{t('toolPreviews.browser.fileLabel')}</span>
+            <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
               {fileName}
             </code>
           </div>
         )}
         {filePath && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">{t('toolPreviews.browser.pathLabel')}</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs break-all">
+            <span className="text-muted-foreground">{t('toolPreviews.browser.pathLabel')}</span>
+            <code className="break-all rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
               {filePath}
             </code>
           </div>
         )}
         {streamId && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">{t('toolPreviews.browser.streamIdLabel')}</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
+            <span className="text-muted-foreground">{t('toolPreviews.browser.streamIdLabel')}</span>
+            <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
               {streamId}
             </code>
           </div>
         )}
-      </div>
-      {isError && errorMessage && (
-        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3">
-          <div className="flex items-center gap-2 text-rose-300 text-sm">
-            <XCircle size={14} />
-            <span>{errorMessage}</span>
+        {isError && errorMessage && (
+          <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3">
+            <div className="flex items-center gap-2 text-sm text-destructive">
+              <XCircle size={14} />
+              <span>{errorMessage}</span>
+            </div>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </ScreenshotPreview>
   );
 };
 
