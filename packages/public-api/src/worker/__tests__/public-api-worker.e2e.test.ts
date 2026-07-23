@@ -186,27 +186,6 @@ describe('Public API worker security and CORS', () => {
     expect(await response.json()).not.toEqual(expect.objectContaining({ error: 'Unauthorized' }));
   });
 
-  it('serves only the explicit unauthenticated OAuth callback shell', async () => {
-    const assetFetch = jest.fn(
-      async () =>
-        new Response('<!doctype html><title>OAuth callback</title>', {
-          headers: { 'Content-Type': 'text/html; charset=utf-8' },
-        })
-    );
-    const env = { ...createEnv(), ASSETS: { fetch: assetFetch } };
-
-    const response = await app.request(
-      'https://app.aglit.ai/oauth/callback?state=probe&code=probe',
-      { method: 'GET' },
-      env
-    );
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get('content-type')).toContain('text/html');
-    expect(await response.text()).toContain('OAuth callback');
-    expect(assetFetch).toHaveBeenCalledTimes(1);
-  });
-
   it.each([
     ['/api/companies/me/roles', 'mounted company route'],
     ['/api/companies/me/roles/', 'mounted company route with trailing slash'],
@@ -214,7 +193,6 @@ describe('Public API worker security and CORS', () => {
     ['/api/users/me/devices', 'user-global device route'],
     ['/api/users/me/session-transfer', 'mounted user-global session transfer route'],
     ['/me/session-transfer', 'top-level session transfer route'],
-    ['/oauth/unknown-auth-boundary-probe', 'unknown OAuth route'],
     [
       '/remote-access/api/workspaces/workspace-1/devices/device-1/system/health',
       'device-scoped route',

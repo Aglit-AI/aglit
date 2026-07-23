@@ -16,7 +16,6 @@ routes = [
   # to the Pages application shell before authentication runs.
   { pattern = "app.aglit.ai/api/*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/auth/*", zone_name = "aglit.ai" },
-  { pattern = "app.aglit.ai/oauth/*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/users/*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/me/*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/companies/*", zone_name = "aglit.ai" },
@@ -39,7 +38,6 @@ run_worker_first = [
   "/",
   "/api/*",
   "/auth/*",
-  "/oauth/*",
   "/users/*",
   "/me/*",
   "/companies/*",
