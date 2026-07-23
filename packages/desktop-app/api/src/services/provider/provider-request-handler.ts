@@ -5472,7 +5472,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 ? { codexSessionId: effectiveCodexResumeSessionId }
                 : {}),
               ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true, prewarm: true } : {}),
-              // Status left undefined until process details are available
+              status: 'starting',
             },
             { persist: false } // Don't persist until we have the full entry with process details
           );
@@ -5873,6 +5873,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 terminate: terminateChild,
                 stdinWrite: invocationHandle.write,
                 pid: invocationHandle.pid,
+                status: typeof providerPid === 'number' ? 'active' : 'starting',
                 lastActivity: Date.now(),
                 agentName: agentConfig?.name,
                 // For recovery sessions, use agent name (not the recovery prompt) as title
@@ -5885,7 +5886,6 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 ...(effectiveCodexResumeSessionId
                   ? { codexSessionId: effectiveCodexResumeSessionId }
                   : {}),
-                status: 'active', // Mark as fully active now that we have process details
                 // Do not re-apply prewarm hidden flags here: the entry may have already been
                 // claimed/unhidden by an incoming user message while the invocation was starting.
               });

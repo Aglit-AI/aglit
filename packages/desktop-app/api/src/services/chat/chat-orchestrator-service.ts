@@ -238,7 +238,7 @@ interface ProviderInvocationRegistryEntry {
   terminate?: (signal?: NodeJS.Signals) => void;
   stdinWrite?: (chunk: string) => void;
   pid?: number;
-  status?: 'active' | 'releasing' | 'released' | 'stopped' | 'ended';
+  status?: 'starting' | 'active' | 'releasing' | 'released' | 'stopped' | 'ended';
   lastActivity?: number;
   agentName?: string;
   title?: string;
@@ -592,7 +592,7 @@ export interface ResidentProviderInvocation {
   sessionPath?: string;
   pid: number;
   provider?: string;
-  status?: 'active' | 'releasing' | 'released' | 'stopped' | 'ended';
+  status?: 'starting' | 'active' | 'releasing' | 'released' | 'stopped' | 'ended';
   prewarm?: boolean;
   hiddenUntilUserMessage?: boolean;
   awaitingUserMessage?: boolean;
@@ -1310,7 +1310,7 @@ interface PersistedInvocationEntry {
   startTime: number;
   pid?: number;
   ownerProcessPid?: number;
-  status?: 'active' | 'releasing' | 'released' | 'stopped' | 'ended';
+  status?: 'starting' | 'active' | 'releasing' | 'released' | 'stopped' | 'ended';
   provider?: string;
   model?: string;
   codexSessionId?: string;
