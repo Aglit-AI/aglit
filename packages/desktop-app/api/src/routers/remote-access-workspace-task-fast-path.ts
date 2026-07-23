@@ -601,18 +601,58 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
         },
       };
 
-      const runResult = await scheduler.runTaskNow(task.id, {
-        triggerSource,
-        ...(args.eventPayload !== undefined || args.eventType !== undefined
-          ? {
-              triggerEvent: {
-                eventType: typeof args.eventType === 'string' ? args.eventType : undefined,
-                payload: args.eventPayload,
+      let runResult: Awaited<ReturnType<TaskSchedulerService['runTaskNow']>>;
+      try {
+        runResult = await scheduler.runTaskNow(task.id, {
+          triggerSource,
+          ...(args.eventPayload !== undefined || args.eventType !== undefined
+            ? {
+                triggerEvent: {
+                  eventType: typeof args.eventType === 'string' ? args.eventType : undefined,
+                  payload: args.eventPayload,
+                },
+              }
+            : {}),
+          runtime,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!message.endsWith('cannot start: max_concurrency')) {
+          throw error;
+        }
+
+        const queuedAt = new Date().toISOString();
+        const queuedTrigger = Array.isArray(task.trigger)
+          ? task.trigger.map(trigger =>
+              trigger?.type === 'time' && trigger.frequency === 'once'
+                ? { ...trigger, runOnNextAvailability: true }
+                : trigger
+            )
+          : task.trigger;
+        await taskService.updateTask(task.id, {
+          status: 'active',
+          nextRunAt: queuedAt,
+          ...(queuedTrigger ? { trigger: queuedTrigger } : {}),
+        });
+        res.status(200).json(
+          buildDirectJsonRpcResponse(
+            requestBody,
+            createDirectToolSuccessResult(
+              {
+                success: true,
+                action: 'run',
+                status: 'queued',
+                completionPending: true,
+                taskId: task.id,
+                queuedAt,
+                reason: 'max_concurrency',
               },
-            }
-          : {}),
-        runtime,
-      });
+              'Queued task for the next available provider slot'
+            )
+          )
+        );
+        return true;
+      }
       const taskAgentId = runResult.agentId ?? getConfiguredTaskAgentId(task);
 
       res.status(200).json(
