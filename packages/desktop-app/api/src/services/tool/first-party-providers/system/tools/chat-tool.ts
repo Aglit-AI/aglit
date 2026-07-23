@@ -233,6 +233,7 @@ import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task-service';
 import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
+import { shouldResumeInactiveChatSession } from './chat-inactive-resume-policy';
 
 const getTaskDispatchVisibilityMetadata = (
   context?: ToolExecutionContext
@@ -418,8 +419,14 @@ export class ChatTool extends ChatInvocationTool {
               .resume_inactive_session === true ||
             (args as { resumeInactiveSession?: boolean }).resumeInactiveSession === true;
           const allowInactiveResume = explicitInactiveResume || Boolean(resolvedSession);
+          const shouldResumeInactiveSession = shouldResumeInactiveChatSession({
+            explicitInactiveResume,
+            resolvedSessionExists: Boolean(resolvedSession),
+            hasRunningInvocation,
+            manuallyStopped,
+          });
 
-          if (allowInactiveResume && !hasRunningInvocation && !manuallyStopped) {
+          if (shouldResumeInactiveSession) {
             const agentConfig = await this.agentService.getAgent(agentId);
             const sessionPath =
               resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId);

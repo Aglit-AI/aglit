@@ -2263,26 +2263,50 @@ export class TaskTool extends BaseTool {
     const hasRuntimeContext = Object.keys(runtime.toolExecutionContext).length > 0;
     const hasTaskExecutionOverride = true;
 
-    const runResult = await scheduler.runTaskNow(task.id, {
-      triggerSource,
-      ...(args.eventPayload !== undefined || args.eventType !== undefined
-        ? {
-            triggerEvent: {
-              eventType: typeof args.eventType === 'string' ? args.eventType : undefined,
-              payload: args.eventPayload,
-            },
-          }
-        : {}),
-      ...(hasToolArguments || hasRuntimeContext || hasTaskExecutionOverride
-        ? {
-            runtime: {
-              ...(hasToolArguments ? { toolArguments } : {}),
-              ...(hasTaskExecutionOverride ? { taskExecution: runtime.taskExecution } : {}),
-              ...(hasRuntimeContext ? { toolExecutionContext: runtime.toolExecutionContext } : {}),
-            },
-          }
-        : {}),
-    });
+    let runResult: Awaited<ReturnType<TaskSchedulerService['runTaskNow']>>;
+    try {
+      runResult = await scheduler.runTaskNow(task.id, {
+        triggerSource,
+        ...(args.eventPayload !== undefined || args.eventType !== undefined
+          ? {
+              triggerEvent: {
+                eventType: typeof args.eventType === 'string' ? args.eventType : undefined,
+                payload: args.eventPayload,
+              },
+            }
+          : {}),
+        ...(hasToolArguments || hasRuntimeContext || hasTaskExecutionOverride
+          ? {
+              runtime: {
+                ...(hasToolArguments ? { toolArguments } : {}),
+                ...(hasTaskExecutionOverride ? { taskExecution: runtime.taskExecution } : {}),
+                ...(hasRuntimeContext
+                  ? { toolExecutionContext: runtime.toolExecutionContext }
+                  : {}),
+              },
+            }
+          : {}),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!message.endsWith('cannot start: max_concurrency')) {
+        throw error;
+      }
+      const queuedAt = new Date().toISOString();
+      await this.taskService.updateTask(task.id, {
+        status: 'active',
+        nextRunAt: queuedAt,
+      });
+      return this.createSuccessResult({
+        success: true,
+        action: 'run',
+        status: 'queued',
+        completionPending: true,
+        taskId: task.id,
+        queuedAt,
+        reason: 'max_concurrency',
+      });
+    }
 
     const taskAgentId = runResult.agentId ?? getConfiguredTaskAgentId(task);
 
