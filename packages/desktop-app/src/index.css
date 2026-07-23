@@ -3024,38 +3024,13 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     z-index: 95;
   }
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid='webrtc-live-stream-player'],
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-interactive-container']:not(
-      [data-tiny-landscape-rotation='true']
-    ) {
+    [data-testid='webrtc-live-stream-player'] {
     inset: 0 !important;
     height: 100dvh !important;
     min-height: 100dvh !important;
     width: 100dvw !important;
     max-width: 100dvw !important;
-    padding-top: 0 !important;
-  }
-
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-player'][data-aglit-fixed-action-rail='true']
-    [data-testid='webrtc-live-stream-interactive-container'] {
-    height: calc(
-      100dvh - 3.5rem - max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px))
-    ) !important;
-    min-height: 0 !important;
-    width: 100dvw !important;
-    max-width: 100dvw !important;
-  }
-
-  @media (orientation: landscape) {
-    .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-      [data-testid='webrtc-live-stream-player'][data-aglit-fixed-action-rail='true']
-      [data-testid='webrtc-live-stream-interactive-container'] {
-      height: 100dvh !important;
-      width: calc(100dvw - 48px) !important;
-      max-width: calc(100dvw - 48px) !important;
-    }
   }
 
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
