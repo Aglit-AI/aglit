@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
+import { pipeline } from 'stream';
 
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
@@ -366,6 +367,19 @@ const isAddressInUseError = (error: unknown): boolean =>
   error !== null &&
   'code' in error &&
   (error as { code?: unknown }).code === 'EADDRINUSE';
+
+const isExpectedProxyDisconnectError = (error: unknown): boolean => {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  return (
+    code === 'ERR_STREAM_PREMATURE_CLOSE' ||
+    code === 'ERR_STREAM_WRITE_AFTER_END' ||
+    code === 'ECONNRESET' ||
+    code === 'EPIPE'
+  );
+};
 
 const getCommandForPid = (pid: number): string => {
   if (!Number.isFinite(pid) || pid <= 0) {
@@ -4928,8 +4942,33 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         headers,
       },
       upstreamRes => {
-        res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
-        upstreamRes.pipe(res);
+        if (clientClosed || res.destroyed || res.writableEnded) {
+          upstreamRes.destroy();
+          return;
+        }
+        try {
+          res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+        } catch (error) {
+          upstreamRes.destroy();
+          if (!isExpectedProxyDisconnectError(error)) {
+            console.warn(
+              '[DeploySupervisor] Failed to forward generation response headers:',
+              error
+            );
+          }
+          return;
+        }
+        // stream.pipe() can emit ERR_STREAM_WRITE_AFTER_END on ServerResponse after a client
+        // disconnects between the upstream response and the next chunk. Without a pipeline error
+        // handler Electron treats that as an uncaught main-process exception and opens a modal
+        // NSAlert, which blocks the supervisor event loop and makes every tool unavailable while
+        // the listening socket misleadingly remains open.
+        pipeline(upstreamRes, res, error => {
+          releaseAdmission();
+          if (error && !clientClosed && !isExpectedProxyDisconnectError(error)) {
+            console.warn('[DeploySupervisor] Generation response stream failed:', error);
+          }
+        });
       }
     );
     let responded = false;
@@ -4996,6 +5035,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       headers: { ...req.headers, host: `127.0.0.1:${generation.remotePort}` },
     });
     upstream.on('upgrade', (upstreamRes, upstreamSocket, upstreamHead) => {
+      const closeBoth = (): void => {
+        upstreamSocket.destroy();
+        socket.destroy?.();
+      };
+      upstreamSocket.on('error', closeBoth);
+      socket.on('error', closeBoth);
       socket.write(
         `HTTP/${upstreamRes.httpVersion} ${upstreamRes.statusCode} ${upstreamRes.statusMessage}\r\n`
       );
