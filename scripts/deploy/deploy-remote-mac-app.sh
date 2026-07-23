@@ -5661,8 +5661,8 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     vm_name, supervisor_port
                 )
                 promotion_app_path = stage_app
-                if supervisor_lacks_safe_promotion:
-                    if not supervisor_fingerprint_changed:
+                if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:
+                    if supervisor_lacks_safe_promotion and not supervisor_fingerprint_changed:
                         raise RuntimeError(
                             'running supervisor lacks safe-promotion support and the staged build '
                             'does not provide a newer controller'
@@ -5671,7 +5671,7 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
                     print(
-                        'bootstrapping safe-promotion support from the staged supervisor '
+                        'activating the staged supervisor through the durable handoff contract '
                         f'({previous_fingerprint} -> {candidate_fingerprint})'
                     )
                     install_staged_app_for_supervised_promotion(
@@ -9688,8 +9688,8 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     vm_name, supervisor_port
                 )
                 promotion_app_path = stage_app
-                if supervisor_lacks_safe_promotion:
-                    if not supervisor_fingerprint_changed:
+                if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:
+                    if supervisor_lacks_safe_promotion and not supervisor_fingerprint_changed:
                         raise RuntimeError(
                             'running supervisor lacks safe-promotion support and the staged build '
                             'does not provide a newer controller'
@@ -9698,7 +9698,7 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
                     print(
-                        'bootstrapping safe-promotion support from the staged supervisor '
+                        'activating the staged supervisor through the durable handoff contract '
                         f'({previous_fingerprint} -> {candidate_fingerprint})'
                     )
                     install_staged_app_for_supervised_promotion(
