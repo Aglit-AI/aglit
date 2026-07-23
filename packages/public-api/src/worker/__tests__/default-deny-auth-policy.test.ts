@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import {
   buildRouteMatcher,
   createDefaultDenyAuthMiddleware,
+  mountRouteMatchers,
 } from '../middleware/default-deny-auth-policy';
 
 describe('default deny auth policy', () => {
@@ -19,7 +20,10 @@ describe('default deny auth policy', () => {
     subApp.use(
       '*',
       createDefaultDenyAuthMiddleware(
-        [buildRouteMatcher('POST', /^\/create-with-oauth$/)],
+        [
+          buildRouteMatcher('POST', /^\/create-with-oauth$/),
+          ...mountRouteMatchers('/api/users', [buildRouteMatcher('POST', /^\/create-with-oauth$/)]),
+        ],
         authMiddleware
       )
     );
@@ -42,5 +46,30 @@ describe('default deny auth policy', () => {
       },
     });
     expect(protectedAllowed.status).toBe(200);
+  });
+
+  it('does not make unrelated suffix routes public', async () => {
+    const authMiddleware = async (c: any, next: any) => {
+      if (c.req.header('Authorization') === 'Bearer [REDACTED]') {
+        return next();
+      }
+      return c.json({ error: 'Unauthorized' }, 401);
+    };
+    const app = new Hono();
+    app.use(
+      '*',
+      createDefaultDenyAuthMiddleware(
+        mountRouteMatchers('/api/users', [buildRouteMatcher('POST', /^\/create-with-oauth$/)]),
+        authMiddleware
+      )
+    );
+    app.post('*', c => c.json({ success: true }));
+
+    expect((await app.request('/api/users/create-with-oauth', { method: 'POST' })).status).toBe(
+      200
+    );
+    expect((await app.request('/api/admin/create-with-oauth', { method: 'POST' })).status).toBe(
+      401
+    );
   });
 });

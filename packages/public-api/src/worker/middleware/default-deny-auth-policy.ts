@@ -14,27 +14,36 @@ export const buildRouteMatcher = (method: string, pattern: RegExp): RouteMatcher
   pattern,
 });
 
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export const mountRouteMatchers = (
+  mountPath: string,
+  routeMatchers: readonly RouteMatcher[]
+): RouteMatcher[] => {
+  const normalizedMountPath = `/${mountPath.trim().replace(/^\/+|\/+$/g, '')}`;
+  if (normalizedMountPath === '/') {
+    return routeMatchers.map(route => buildRouteMatcher(route.method, route.pattern));
+  }
+
+  return routeMatchers.map(route => {
+    const source = route.pattern.source;
+    if (!source.startsWith('^\\/') || !source.endsWith('$')) {
+      throw new Error('Mounted auth route matchers must be absolute and fully anchored');
+    }
+    return buildRouteMatcher(
+      route.method,
+      new RegExp(`^${escapeRegExp(normalizedMountPath)}${source.slice(1)}`, route.pattern.flags)
+    );
+  });
+};
+
 const matchesRoute = (method: string, pathname: string, matcher: RouteMatcher): boolean => {
   if (matcher.method !== normalizeMethod(method)) {
     return false;
   }
 
-  const candidates = new Set<string>([pathname]);
-  for (
-    let index = pathname.indexOf('/', 1);
-    index !== -1;
-    index = pathname.indexOf('/', index + 1)
-  ) {
-    candidates.add(pathname.slice(index));
-  }
-
-  for (const candidate of candidates) {
-    if (matcher.pattern.test(candidate)) {
-      return true;
-    }
-  }
-
-  return false;
+  matcher.pattern.lastIndex = 0;
+  return matcher.pattern.test(pathname);
 };
 
 export const createDefaultDenyAuthMiddleware = (

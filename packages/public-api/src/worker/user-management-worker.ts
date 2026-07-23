@@ -55,6 +55,7 @@ import {
 import {
   buildRouteMatcher,
   createDefaultDenyAuthMiddleware,
+  mountRouteMatchers,
 } from './middleware/default-deny-auth-policy';
 import {
   createPushNotificationManagementWorker,
@@ -3253,7 +3254,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
 // USER MANAGEMENT ROUTES
 // =============================================================================
 
-export const USER_WORKER_PUBLIC_ROUTES = [
+const USER_WORKER_ROOT_PUBLIC_ROUTES = [
   buildRouteMatcher('GET', /^\/oauth\/microsoft\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/request-token$/),
@@ -3277,6 +3278,10 @@ export const USER_WORKER_PUBLIC_ROUTES = [
   // signed system-update requests without a browser session.
   buildRouteMatcher('GET', /^\/me\/desktop\/releases\/(?:mac|win|linux)(?:\/.*)?$/),
   buildRouteMatcher('HEAD', /^\/me\/desktop\/releases\/(?:mac|win|linux)(?:\/.*)?$/),
+];
+export const USER_WORKER_PUBLIC_ROUTES = [
+  ...USER_WORKER_ROOT_PUBLIC_ROUTES,
+  ...mountRouteMatchers('/api/users', USER_WORKER_ROOT_PUBLIC_ROUTES),
 ];
 
 const ALLOWED_OAUTH_REDIRECT_ORIGINS = new Set([
