@@ -1,6 +1,7 @@
 import {
   attachPersistentCloudflareRealtimeViewerInput,
   bootstrapPersistentCloudflareRealtimePublisher,
+  hasPersistentCloudflareRealtimeViewerInput,
   replacePersistentCloudflareRealtimeCapture,
   stopPersistentCloudflareRealtimePublisher,
 } from '../src/components/chat/live-stream/persistentCloudflareRealtimePublisher';
@@ -121,6 +122,16 @@ const pollOrchestration = async () => {
   if (!CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) return;
   if (orchestrationScopes.size === 0) return;
   try {
+    for (const viewerSessionId of [...attachedViewers]) {
+      if (hasPersistentCloudflareRealtimeViewerInput(viewerSessionId)) continue;
+      attachedViewers.delete(viewerSessionId);
+      const viewerScope = attachedViewerScopes.get(viewerSessionId);
+      attachedViewerScopes.delete(viewerSessionId);
+      if (viewerScope) {
+        pendingExactViewers.set(viewerSessionId, viewerScope);
+      }
+      logPublisherEvent('viewer-input-detached', { viewerSessionId });
+    }
     // Viewer creation already knows the exact Cloudflare control session. Attach
     // it directly so input readiness never waits for an eventually-consistent
     // KV prefix listing. Creation and DataChannel establishment are separate

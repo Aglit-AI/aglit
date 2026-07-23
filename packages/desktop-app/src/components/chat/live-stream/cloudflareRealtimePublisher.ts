@@ -241,8 +241,13 @@ export class CloudflareRealtimePublisher {
   }
 
   async attachViewerInput(viewerSessionId: string): Promise<void> {
-    if (this.inputChannels.has(viewerSessionId)) {
+    const existingChannel = this.inputChannels.get(viewerSessionId);
+    if (existingChannel?.readyState === 'open') {
       return;
+    }
+    if (existingChannel) {
+      existingChannel.close();
+      this.inputChannels.delete(viewerSessionId);
     }
     await this.ensureControlPlane();
     const peer = this.controlPeer;
@@ -267,6 +272,7 @@ export class CloudflareRealtimePublisher {
       `${CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL}-${viewerSessionId}`,
       { negotiated: true, id: descriptor.id, ordered: true }
     );
+    this.inputChannels.set(viewerSessionId, channel);
     const acknowledgeChannel = (): void => {
       if (channel.readyState === 'open') {
         channel.send('ack');
@@ -377,7 +383,45 @@ export class CloudflareRealtimePublisher {
         this.inputChannels.delete(viewerSessionId);
       }
     });
-    this.inputChannels.set(viewerSessionId, channel);
+    await new Promise<void>((resolve, reject) => {
+      if (channel.readyState === 'open') {
+        resolve();
+        return;
+      }
+      const timeout = globalThis.setTimeout(() => {
+        cleanup();
+        if (this.inputChannels.get(viewerSessionId) === channel) {
+          this.inputChannels.delete(viewerSessionId);
+        }
+        channel.close();
+        reject(new Error('Cloudflare Realtime viewer input channel did not open'));
+      }, 5_000);
+      const cleanup = () => {
+        globalThis.clearTimeout(timeout);
+        channel.removeEventListener('open', handleOpen);
+        channel.removeEventListener('close', handleClose);
+        channel.removeEventListener('error', handleError);
+      };
+      const handleOpen = () => {
+        cleanup();
+        resolve();
+      };
+      const handleClose = () => {
+        cleanup();
+        reject(new Error('Cloudflare Realtime viewer input channel closed before opening'));
+      };
+      const handleError = () => {
+        cleanup();
+        reject(new Error('Cloudflare Realtime viewer input channel failed before opening'));
+      };
+      channel.addEventListener('open', handleOpen, { once: true });
+      channel.addEventListener('close', handleClose, { once: true });
+      channel.addEventListener('error', handleError, { once: true });
+    });
+  }
+
+  hasViewerInput(viewerSessionId: string): boolean {
+    return this.inputChannels.get(viewerSessionId)?.readyState === 'open';
   }
 
   async replaceCapture(mediaStream: MediaStream): Promise<void> {
