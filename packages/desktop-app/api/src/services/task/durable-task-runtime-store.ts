@@ -180,6 +180,16 @@ export class DurableTaskRuntimeStore {
     });
   }
 
+  attachProviderForRun(input: {
+    runId: string;
+    taskId: string;
+    sessionId: string;
+    ownerId: string;
+    providerPid: number;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.attach-provider-for-run', input);
+  }
+
   markRunning(runId: string, ownerId: string): Promise<boolean> {
     return this.storage.taskRuntime<boolean>('run.mark-running', { runId, ownerId });
   }
@@ -231,6 +241,13 @@ export class DurableTaskRuntimeStore {
 
   async list(limit = 100): Promise<DurableTaskRun[]> {
     const rows = await this.storage.taskRuntime<RuntimeRunRow[]>('run.list', { limit });
+    return rows.map(row => mapRun(row)!);
+  }
+
+  async listOwnedProviderRuns(ownerId: string): Promise<DurableTaskRun[]> {
+    const rows = await this.storage.taskRuntime<RuntimeRunRow[]>('run.list-owned-providers', {
+      ownerId,
+    });
     return rows.map(row => mapRun(row)!);
   }
 }

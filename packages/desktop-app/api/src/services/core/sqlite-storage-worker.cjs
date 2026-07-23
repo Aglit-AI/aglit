@@ -285,9 +285,7 @@ const claimRuntimeRun = runTransaction((ownerId, now, expiresAt) => {
 
 const finishRuntimeRun = runTransaction(
   (runId, ownerId, state, eventType, eventKey, notificationKey, eventPayload, now) => {
-    const row = database
-      .prepare('SELECT * FROM task_runtime_runs WHERE id = ?')
-      .get(runId);
+    const row = database.prepare('SELECT * FROM task_runtime_runs WHERE id = ?').get(runId);
     if (!row) return null;
     if (['succeeded', 'failed', 'cancelled'].includes(row.state)) {
       return { changed: false, row };
@@ -297,7 +295,7 @@ const finishRuntimeRun = runTransaction(
       .prepare(
         `
         UPDATE task_runtime_runs SET state = ?, owner_id = NULL, lease_expires_at = NULL,
-          finished_at = ?, updated_at = ?
+          provider_pid = NULL, finished_at = ?, updated_at = ?
         WHERE id = ? AND state IN ('starting', 'running', 'paused')
       `
       )
@@ -422,6 +420,25 @@ function executeTaskRuntime(action, payload) {
       );
     return Number(result.changes) > 0;
   }
+  if (action === 'run.attach-provider-for-run') {
+    const result = database
+      .prepare(
+        `
+        UPDATE task_runtime_runs SET provider_pid = ?, state = 'running', updated_at = ?
+        WHERE id = ? AND task_id = ? AND session_id = ?
+          AND state IN ('starting', 'running') AND owner_id = ?
+      `
+      )
+      .run(
+        Number(payload.providerPid),
+        now,
+        String(payload.runId),
+        String(payload.taskId),
+        String(payload.sessionId),
+        String(payload.ownerId)
+      );
+    return Number(result.changes) > 0;
+  }
   if (action === 'run.mark-running') {
     const result = database
       .prepare(
@@ -477,6 +494,7 @@ function executeTaskRuntime(action, payload) {
         `
         UPDATE task_runtime_runs SET state = ?, owner_id = CASE WHEN ? THEN NULL ELSE owner_id END,
           lease_expires_at = CASE WHEN ? THEN NULL ELSE lease_expires_at END,
+          provider_pid = CASE WHEN ? THEN NULL ELSE provider_pid END,
           finished_at = CASE WHEN ? THEN ? ELSE finished_at END, updated_at = ?
         WHERE id = ? AND (? IS NULL OR owner_id = ?)
       `
@@ -485,6 +503,7 @@ function executeTaskRuntime(action, payload) {
         state,
         relinquish ? 1 : 0,
         relinquish ? 1 : 0,
+        terminal ? 1 : 0,
         terminal ? 1 : 0,
         now,
         now,
@@ -512,6 +531,15 @@ function executeTaskRuntime(action, payload) {
     return database
       .prepare('SELECT * FROM task_runtime_runs ORDER BY enqueued_at DESC LIMIT ?')
       .all(limit);
+  }
+  if (action === 'run.list-owned-providers') {
+    return database
+      .prepare(
+        `SELECT * FROM task_runtime_runs
+         WHERE owner_id = ? AND state IN ('starting', 'running') AND provider_pid IS NOT NULL
+         ORDER BY updated_at ASC`
+      )
+      .all(String(payload.ownerId));
   }
   if (action === 'event.append') {
     database

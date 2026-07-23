@@ -827,6 +827,7 @@ export class ChatTool extends ChatInvocationTool {
         visionModelForSession,
         agentConfig.version ?? null
       );
+      await this.persistTaskRuntimeIdentity(sessionPath, context);
       const workspaceId = await this.resolveNewChatWorkspaceId(
         args as unknown as Record<string, unknown>,
         context,
@@ -1005,6 +1006,7 @@ export class ChatTool extends ChatInvocationTool {
       normalizeExplicitToolIds(agentConfig.toolIds),
       reasoningEffortForSession
     );
+    await this.persistTaskRuntimeIdentity(sessionPath, context);
     await this.persistTaskRequesterIdentity(sessionPath, context);
     const workspaceId = await this.resolveNewChatWorkspaceId(
       args as unknown as Record<string, unknown>,
@@ -1310,6 +1312,7 @@ export class ChatTool extends ChatInvocationTool {
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionPath = this.assertSessionExists(agentId, sessionId);
+    await this.persistTaskRuntimeIdentity(sessionPath, context);
     if (this.isAutopilotEnabled(args)) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
@@ -2778,6 +2781,41 @@ export class ChatTool extends ChatInvocationTool {
         ? { blockedByTaskIds: taskMetadata.blockedByTaskIds }
         : {}),
       ...(requestedByEmail ? { requestedByEmail } : {}),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  private async persistTaskRuntimeIdentity(
+    sessionPath: string,
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    const taskId =
+      typeof context?.metadata?.taskId === 'string' ? context.metadata.taskId.trim() : '';
+    const taskRunId =
+      typeof context?.metadata?.taskRunId === 'string' ? context.metadata.taskRunId.trim() : '';
+    const taskRunOwnerId =
+      typeof context?.metadata?.taskRunOwnerId === 'string'
+        ? context.metadata.taskRunOwnerId.trim()
+        : '';
+    if (!taskId || !taskRunId || !taskRunOwnerId) {
+      return;
+    }
+
+    const configPath = path.join(sessionPath, 'session-config.json');
+    let existing: Record<string, unknown> = {};
+    if (fs.existsSync(configPath)) {
+      try {
+        existing = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
+      } catch (error) {
+        console.warn('[ChatTool] Failed to parse session config while mapping task run:', error);
+      }
+    }
+
+    await writeSessionConfigFile(configPath, {
+      ...existing,
+      taskId,
+      taskRunId,
+      taskRunOwnerId,
       updatedAt: new Date().toISOString(),
     });
   }

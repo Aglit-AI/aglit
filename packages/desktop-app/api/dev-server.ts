@@ -27,11 +27,7 @@ import {
   type LocalSdkServerHandle,
 } from './src/services/sdk/local-sdk-server';
 import { PathManager } from './src/utils/path-manager';
-import {
-  clearApiCache,
-  clearApiCacheForPaths,
-  clearApiCacheForProviderDirs,
-} from './hmr-cache';
+import { clearApiCache, clearApiCacheForPaths, clearApiCacheForProviderDirs } from './hmr-cache';
 
 const SERVER_PORT = Number(process.env.SERVER_PORT || 49117);
 // Default to 0.0.0.0 in dev to avoid IPv4/IPv6 issues.
@@ -522,9 +518,12 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
     )}`
   );
 
-  if (cachedServices?.taskScheduler) {
-    cachedServices.taskScheduler.stop();
-  }
+  // Keep the current scheduler alive until the replacement service graph is fully bootstrapped.
+  // Stopping it before clearing the module/container caches creates a permanent scheduling gap
+  // whenever service HMR fails partway through: the dev-server process remains healthy, but the
+  // only scheduler timer has already been disposed.
+  const previousTaskScheduler = cachedServices?.taskScheduler;
+  let replacementTaskScheduler: any = null;
 
   const cleared = clearApiCache();
   console.log(`[HMR] Cleared ${cleared} cached modules for service reload`);
@@ -532,10 +531,21 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
   try {
     resetHmrBootstrapState('service reload');
     const { bootstrapServices } = require('./src/bootstrap');
-    cachedServices = await bootstrapServices({ skipWarmup });
+    const nextServices = await bootstrapServices({ skipWarmup });
+    replacementTaskScheduler = nextServices.taskScheduler;
 
     const { createApp } = require('./src/server');
-    innerApp = await createApp(cachedServices, { hotSwap: routerHotSwap });
+    const nextApp = await createApp(nextServices, { hotSwap: routerHotSwap });
+
+    // bootstrapServices({ skipWarmup: true }) schedules start() ten seconds later. Start the
+    // replacement explicitly once its app graph is ready, before retiring the current scheduler,
+    // so service HMR never leaves the healthy dev-server process without a ticking scheduler.
+    replacementTaskScheduler?.start();
+    cachedServices = nextServices;
+    innerApp = nextApp;
+    if (previousTaskScheduler && previousTaskScheduler !== nextServices.taskScheduler) {
+      previousTaskScheduler.stop('service_handoff');
+    }
 
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
@@ -547,6 +557,9 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
     console.log(`[HMR] ✅ Services reloaded in ${duration}ms`);
     return true;
   } catch (error) {
+    if (replacementTaskScheduler && replacementTaskScheduler !== previousTaskScheduler) {
+      replacementTaskScheduler.stop('service_handoff_failed');
+    }
     console.error('[HMR] ❌ Service reload failed:', error);
     return false;
   }

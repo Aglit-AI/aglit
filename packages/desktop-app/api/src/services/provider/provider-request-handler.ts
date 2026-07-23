@@ -143,6 +143,7 @@ import {
 
 import type { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
+import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
 import type { BrowserService } from '../core/browser/browser-automation-service';
 import type { DesktopService } from '../core/desktop-automation-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -4010,6 +4011,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionConfigWorkingDirectory: string | undefined;
       let sessionAglitReferenceId: string | undefined;
       let sessionConfigTaskId: string | undefined;
+      let sessionConfigTaskRunId: string | undefined;
+      let sessionConfigTaskRunOwnerId: string | undefined;
       let sessionConfigParentTaskId: string | undefined;
       if (fs.existsSync(sessionConfigPath)) {
         try {
@@ -4025,6 +4028,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             workingDirectory?: string;
             workspaceId?: string;
             taskId?: string;
+            taskRunId?: string;
+            taskRunOwnerId?: string;
             parentTaskId?: string;
             securitySnapshot?: {
               terminalProfile?: {
@@ -4068,6 +4073,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }
           if (typeof parsed.taskId === 'string' && parsed.taskId.trim().length > 0) {
             sessionConfigTaskId = parsed.taskId.trim();
+          }
+          if (typeof parsed.taskRunId === 'string' && parsed.taskRunId.trim().length > 0) {
+            sessionConfigTaskRunId = parsed.taskRunId.trim();
+          }
+          if (
+            typeof parsed.taskRunOwnerId === 'string' &&
+            parsed.taskRunOwnerId.trim().length > 0
+          ) {
+            sessionConfigTaskRunOwnerId = parsed.taskRunOwnerId.trim();
           }
           if (typeof parsed.parentTaskId === 'string' && parsed.parentTaskId.trim().length > 0) {
             sessionConfigParentTaskId = parsed.parentTaskId.trim();
@@ -5269,9 +5283,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
       const existingInvocations = getActiveProviderInvocations();
       const existingForSession = existingInvocations.find(
         inv =>
-          inv.sessionId === actualSessionId &&
-          inv.status === 'active' &&
-          inv.provider !== 'task'
+          inv.sessionId === actualSessionId && inv.status === 'active' && inv.provider !== 'task'
       );
       if (existingForSession && !isRecoverySession) {
         console.warn(
@@ -5552,7 +5564,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               codexResumeSessionId: effectiveCodexResumeSessionId,
               additionalEnv: additionalEnvForAttempt,
             })
-            .then((invocationHandle: ProviderInvocationHandle) => {
+            .then(async (invocationHandle: ProviderInvocationHandle) => {
               const adapter = sessionOrchestratorService.getAdapter(invocationProvider);
               const toolUseDir = path.join(sessionPath, 'tool-use');
               let attemptHandled = false;
@@ -5848,9 +5860,11 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               // Update the pre-registered session entry with process details now that we have the handle.
               // The session was already registered before startInvocation() to avoid race conditions
               // where the provider makes tool calls before the .then() callback runs.
+              const providerPid = invocationHandle.pid;
               registerProviderInvocation(registryStreamId, {
                 process: { kill: invocationHandle.kill },
                 agentId,
+                taskId: sessionConfigTaskId,
                 startTime,
                 lastUserMessageAt: userMessageTimestamp,
                 sessionId: actualSessionId,
@@ -5875,6 +5889,51 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 // Do not re-apply prewarm hidden flags here: the entry may have already been
                 // claimed/unhidden by an incoming user message while the invocation was starting.
               });
+              if (
+                sessionConfigTaskId &&
+                sessionConfigTaskRunId &&
+                sessionConfigTaskRunOwnerId &&
+                typeof providerPid === 'number' &&
+                Number.isFinite(providerPid)
+              ) {
+                try {
+                  const durableRuntime = container.resolve(DurableTaskRuntimeStore);
+                  const attached = await durableRuntime.attachProviderForRun({
+                    runId: sessionConfigTaskRunId,
+                    taskId: sessionConfigTaskId,
+                    sessionId: actualSessionId,
+                    ownerId: sessionConfigTaskRunOwnerId,
+                    providerPid,
+                  });
+                  appendSessionProviderDebugLog(sessionPath, 'provider_durable_owner_attached', {
+                    taskId: sessionConfigTaskId,
+                    runId: sessionConfigTaskRunId,
+                    sessionId: actualSessionId,
+                    providerPid,
+                    attached,
+                  });
+                  if (!attached) {
+                    throw new Error(
+                      `Durable task run ${sessionConfigTaskRunId} is no longer owned by this provider launch`
+                    );
+                  }
+                } catch (error) {
+                  appendSessionProviderDebugLog(
+                    sessionPath,
+                    'provider_durable_owner_attach_failed',
+                    {
+                      taskId: sessionConfigTaskId,
+                      runId: sessionConfigTaskRunId,
+                      sessionId: actualSessionId,
+                      providerPid,
+                      error: error instanceof Error ? error.message : String(error),
+                    }
+                  );
+                  terminateChild('SIGTERM');
+                  cleanupResources();
+                  throw error;
+                }
+              }
               let jsonLineBuffer = '';
               let firstParsedEventLogged = false;
               let firstContentEventLogged = false;

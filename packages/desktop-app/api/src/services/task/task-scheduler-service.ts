@@ -95,6 +95,7 @@ type WebhookEvent = {
 
 export type TaskExecutionRuntimeOptions = {
   admission?: TaskAdmissionDecision;
+  sessionId?: string;
   parameters?: Record<string, unknown>;
   toolArguments?: Record<string, unknown>;
   taskExecution?: Partial<TaskExecutionMetadata>;
@@ -127,6 +128,16 @@ const getTaskPriority = (task: Task): 'p0' | 'p1' | 'p2' => {
   const priority = (task as Task & { priority?: unknown }).priority;
   return priority === 'p0' || priority === 'p1' || priority === 'p2' ? priority : 'p2';
 };
+
+const getP0TaskIds = (tasks: readonly Task[]): string[] =>
+  Array.from(
+    new Set(
+      tasks
+        .filter(task => getTaskPriority(task) === 'p0')
+        .flatMap(task => [task.id, task.ticketId])
+        .filter((value): value is string => typeof value === 'string' && value.length > 0)
+    )
+  );
 
 const getTaskPriorityRank = (task: Task): number => {
   switch (getTaskPriority(task)) {
@@ -1608,8 +1619,13 @@ export class TaskSchedulerService {
     )
   ) {
     const intervalOverride = Number.parseInt(process.env.AGLIT_TASK_POLL_INTERVAL_MS ?? '', 10);
+    // A scheduler tick currently evaluates the persisted task catalogue. Allowing a five-second
+    // override turns that bounded scan into continuous background I/O on larger workspaces and can
+    // starve the providers the scheduler is meant to supervise. Thirty seconds is already much
+    // faster than the user-visible task/status cadence and keeps an accidental stale dev override
+    // from becoming a permanent CPU and memory drain.
     this.intervalMs =
-      Number.isFinite(intervalOverride) && intervalOverride >= 5_000
+      Number.isFinite(intervalOverride) && intervalOverride >= DEFAULT_TASK_POLL_INTERVAL_MS
         ? intervalOverride
         : DEFAULT_TASK_POLL_INTERVAL_MS;
     this.leaseStaleMs = Math.max(this.intervalMs * 2, 120_000);
@@ -1667,10 +1683,44 @@ export class TaskSchedulerService {
       const recovered = await this.durableRuntime.recoverExpired();
       if (recovered > 0) {
         appendTaskSchedulerDebugLog('durable_runtime.recovered_expired', { source, recovered });
-        await this.reconcileRecoveredDurableRuns();
       }
+      // A prior tick may have recovered the row and then exited before reconciliation. Inspect all
+      // waiting rows on every lease acquisition so an exact live task/session/PID owner cannot be
+      // stranded in waiting or mistaken for permission to launch a duplicate provider.
+      await this.reconcileRecoveredDurableRuns();
+      await this.renewOwnedProviderRunLeases(source);
     }
     return acquired;
+  }
+
+  private async renewOwnedProviderRunLeases(source: string): Promise<void> {
+    const leaseMs = Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000);
+    const runs = await this.durableRuntime.listOwnedProviderRuns(this.leaseOwnerId);
+    for (const run of runs) {
+      if (
+        !run.sessionId ||
+        !run.providerPid ||
+        !this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
+      ) {
+        appendTaskSchedulerDebugLog('durable_runtime.provider_heartbeat_stopped', {
+          source,
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          providerPid: run.providerPid,
+        });
+        continue;
+      }
+      const renewed = await this.durableRuntime.heartbeat(run.id, this.leaseOwnerId, leaseMs);
+      appendTaskSchedulerDebugLog('durable_runtime.provider_heartbeat', {
+        source,
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        providerPid: run.providerPid,
+        renewed,
+      });
+    }
   }
 
   private async reconcileRecoveredDurableRuns(): Promise<void> {
@@ -1686,7 +1736,13 @@ export class TaskSchedulerService {
         await this.durableRuntime.setState(run.id, persistedRun.status);
         continue;
       }
-      if (!run.sessionId || !this.isPersistedProviderInvocationAlive(run.sessionId)) continue;
+      if (
+        !run.sessionId ||
+        !run.providerPid ||
+        !this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
+      ) {
+        continue;
+      }
       const claimed = await this.durableRuntime.claim(
         run.id,
         this.leaseOwnerId,
@@ -1802,7 +1858,13 @@ export class TaskSchedulerService {
     }
   }
 
-  stop(): void {
+  stop(reason = 'shutdown'): void {
+    appendTaskSchedulerDebugLog('stop', {
+      reason,
+      hadTimer: Boolean(this.timer),
+      leaseCheckInFlight: Boolean(this.leaseCheckInFlight),
+      taskTruthMaintenanceInFlight: Boolean(this.taskTruthMaintenanceInFlight),
+    });
     this.disposed = true;
     void this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId).catch(error => {
       appendTaskSchedulerDebugLog('stop.durable_lease_release_error', {
@@ -2125,6 +2187,16 @@ export class TaskSchedulerService {
     );
 
     for (const invocation of getResidentProviderInvocations()) {
+      const invocationTaskId =
+        typeof invocation.taskId === 'string' ? invocation.taskId.trim() : '';
+      if (invocationTaskId) {
+        if (taskKeys.has(invocationTaskId)) {
+          return true;
+        }
+        // A persisted provider task id is authoritative. Do not let a reused session id or a
+        // subsequently rewritten session config make this provider block a different task.
+        continue;
+      }
       const sessionIds = [invocation.sessionId, invocation.streamId]
         .map(value => (typeof value === 'string' ? value.trim() : ''))
         .filter(value => value.length > 0);
@@ -2286,8 +2358,14 @@ export class TaskSchedulerService {
       const streamId = typeof invocation.streamId === 'string' ? invocation.streamId.trim() : '';
       const sessionId = typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
       if (!streamId || !sessionId) continue;
-      const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
-      if (![...sessionKeys].some(key => taskKeys.has(key))) continue;
+      const invocationTaskId =
+        typeof invocation.taskId === 'string' ? invocation.taskId.trim() : '';
+      if (invocationTaskId) {
+        if (!taskKeys.has(invocationTaskId)) continue;
+      } else {
+        const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
+        if (![...sessionKeys].some(key => taskKeys.has(key))) continue;
+      }
       terminated = coldStopPersistedProviderInvocation(streamId, options) || terminated;
     }
     return terminated;
@@ -2458,6 +2536,11 @@ export class TaskSchedulerService {
       const streamId = typeof invocation.streamId === 'string' ? invocation.streamId.trim() : '';
       const sessionId = typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
       if (!candidateIds.has(streamId) && !candidateIds.has(sessionId)) {
+        continue;
+      }
+      const invocationTaskId =
+        typeof invocation.taskId === 'string' ? invocation.taskId.trim() : '';
+      if (invocationTaskId && invocationTaskId !== run.taskId) {
         continue;
       }
       if (coldStopPersistedProviderInvocation(streamId || sessionId)) {
@@ -2677,6 +2760,13 @@ export class TaskSchedulerService {
       : undefined;
 
     const reservationId = `task-scheduler:${task.id}:manual:${randomUUID()}`;
+    const p0TaskIds = getP0TaskIds(
+      await this.taskService.listTasks({
+        includeLatestRuns: false,
+        includeFastRunState: false,
+        includeSessionMetadata: false,
+      })
+    );
     let admission = reserveAutomaticProviderStart({
       source: 'task-scheduler',
       reservationId,
@@ -2686,6 +2776,8 @@ export class TaskSchedulerService {
       taskIds: [task.id, task.ticketId].filter(
         (value): value is string => typeof value === 'string' && value.length > 0
       ),
+      priority: getTaskPriority(task),
+      p0TaskIds,
     });
     let admissionDecision: TaskAdmissionDecision = {
       outcome: 'accepted',
@@ -2704,6 +2796,8 @@ export class TaskSchedulerService {
           taskIds: [task.id, task.ticketId].filter(
             (value): value is string => typeof value === 'string' && value.length > 0
           ),
+          priority: getTaskPriority(task),
+          p0TaskIds,
         });
         admissionDecision = {
           outcome: 'priority_reclaimed',
@@ -2917,6 +3011,7 @@ export class TaskSchedulerService {
     const matchingTasks = tasks.filter(
       task => !isTaskSchedulingDisabled(task) && matchesWebhookTrigger(task.trigger, event)
     );
+    const p0TaskIds = getP0TaskIds(tasks);
 
     if (isTaskResumptionDisabled() && matchingTasks.length > 0) {
       appendTaskSchedulerDebugLog('webhook_tasks.skipped', {
@@ -2957,6 +3052,8 @@ export class TaskSchedulerService {
         taskIds: [task.id, task.ticketId].filter(
           (value): value is string => typeof value === 'string' && value.length > 0
         ),
+        priority: getTaskPriority(task),
+        p0TaskIds,
       });
       if (!admission.accepted) {
         continue;
@@ -3036,6 +3133,7 @@ export class TaskSchedulerService {
         task.systemTaskKey !== 'default-email-router' &&
         getEmailTriggers(task.trigger).length > 0
     );
+    const p0TaskIds = getP0TaskIds(tasks);
     const processedMappedEmailMessageIds = new Set(
       await this.taskService.getProcessedEmailMessageIds(MAPPED_EMAIL_FOLLOWUP_RUNTIME_TASK_ID)
     );
@@ -3204,6 +3302,8 @@ export class TaskSchedulerService {
             taskIds: [task.id, task.ticketId].filter(
               (value): value is string => typeof value === 'string' && value.length > 0
             ),
+            priority: getTaskPriority(task),
+            p0TaskIds,
           });
           if (!admission.accepted) {
             continue;
@@ -3302,6 +3402,7 @@ export class TaskSchedulerService {
       nextRunAt?: string | null;
       reason: string;
     }> = [];
+    const p0TaskIds = getP0TaskIds(tasks);
 
     for (const task of this.sortTasksForScheduling(tasks, now)) {
       if (isTaskTerminalForAutomaticScheduling(task)) {
@@ -3371,6 +3472,11 @@ export class TaskSchedulerService {
           });
           await this.taskService.updateTask(task.id, { nextRunAt: null });
           continue;
+        } else if (getTaskPriority(task) === 'p0') {
+          // P0 is itself an explicit admission request. Requiring a time trigger or a separately
+          // persisted nextRunAt leaves triggerless recovery work invisible after a clean restart,
+          // even though the canonical task is active and no durable/provider owner exists.
+          nextRun = now;
         } else {
           continue;
         }
@@ -3425,7 +3531,8 @@ export class TaskSchedulerService {
 
       const activeScheduledRunCount = this.getActiveRunCount() + scheduledStartsReservedThisTick;
       if (
-        activeScheduledRunCount >= this.getMaxScheduledTaskRuns() ||
+        (getTaskPriority(task) !== 'p0' &&
+          activeScheduledRunCount >= this.getMaxScheduledTaskRuns()) ||
         scheduledStartsReservedThisTick >= maxStartsThisTick
       ) {
         dueCandidates[dueCandidates.length - 1].reason = 'max_concurrency';
@@ -3464,6 +3571,8 @@ export class TaskSchedulerService {
         taskIds: [task.id, task.ticketId].filter(
           (value): value is string => typeof value === 'string' && value.length > 0
         ),
+        priority: getTaskPriority(task),
+        p0TaskIds,
       });
       if (!admission.accepted) {
         dueCandidates[dueCandidates.length - 1].reason = admission.reason;
@@ -3670,7 +3779,7 @@ export class TaskSchedulerService {
       );
     }
     const startedAt = new Date();
-    let runId = randomUUID();
+    let runId: string = randomUUID();
     const triggerSource = options?.triggerSource ?? 'time';
     if (isTaskResumptionDisabled() && triggerSource !== 'manual' && triggerSource !== 'scenario') {
       throw new Error(
@@ -3717,6 +3826,7 @@ export class TaskSchedulerService {
       !configuredAgentId ||
       readPersistedChatDispatchEvidence(configuredAgentId, reusableTaskSessionId).sessionPresent;
     let taskSessionId =
+      options?.runtime?.sessionId ??
       (reusableChatSessionExists ? reusableTaskSessionId : null) ??
       (shouldUseFreshRunSession ? runId : newTaskSessionId);
     const triggerIdentity = options?.emailInbound?.messageId
@@ -3873,10 +3983,6 @@ export class TaskSchedulerService {
       idempotencyKey: `${runId}:running`,
     });
 
-    const heartbeat = setInterval(() => {
-      void this.durableRuntime.heartbeat(runId, this.leaseOwnerId, durableLeaseMs);
-    }, 30_000);
-    heartbeat.unref?.();
     const completion = this.executeTask(task, workflowContext, startedAt, options)
       .then(async state => {
         if (state === 'running') {
@@ -3908,8 +4014,7 @@ export class TaskSchedulerService {
           payload: { message: error instanceof Error ? error.message : String(error) },
         });
         throw error;
-      })
-      .finally(() => clearInterval(heartbeat));
+      });
     return {
       runId,
       sessionId: taskSessionId,
@@ -4111,7 +4216,11 @@ export class TaskSchedulerService {
     return { hold: false };
   }
 
-  private isPersistedProviderInvocationAlive(sessionId: string | undefined): boolean {
+  private isPersistedProviderInvocationAlive(
+    sessionId: string | undefined,
+    expectedTaskId?: string,
+    expectedProviderPid?: number
+  ): boolean {
     if (!sessionId) {
       return false;
     }
@@ -4119,6 +4228,8 @@ export class TaskSchedulerService {
     try {
       const parsed = JSON.parse(fs.readFileSync(invocationPath, 'utf8')) as {
         pid?: unknown;
+        taskId?: unknown;
+        sessionId?: unknown;
         ownerProcessPid?: unknown;
         status?: unknown;
         startTime?: unknown;
@@ -4129,6 +4240,21 @@ export class TaskSchedulerService {
         return false;
       }
       const pid = typeof parsed.pid === 'number' && Number.isFinite(parsed.pid) ? parsed.pid : null;
+      if (
+        (expectedTaskId && parsed.taskId !== expectedTaskId) ||
+        (parsed.sessionId !== undefined && parsed.sessionId !== sessionId) ||
+        (expectedProviderPid !== undefined && pid !== expectedProviderPid)
+      ) {
+        appendTaskSchedulerDebugLog('provider_invocation.identity_mismatch', {
+          sessionId,
+          expectedTaskId,
+          persistedTaskId: parsed.taskId,
+          expectedProviderPid,
+          persistedProviderPid: pid,
+          persistedSessionId: parsed.sessionId,
+        });
+        return false;
+      }
       if (!pid) {
         const startupActivity =
           typeof parsed.lastActivity === 'number'
@@ -4376,11 +4502,16 @@ export class TaskSchedulerService {
     if (candidateIds.size === 0) {
       return false;
     }
-    const hasResidentInvocation = getResidentProviderInvocations().some(invocation =>
-      [invocation.sessionId, invocation.streamId].some(
+    const hasResidentInvocation = getResidentProviderInvocations().some(invocation => {
+      const invocationTaskId =
+        typeof invocation.taskId === 'string' ? invocation.taskId.trim() : '';
+      if (invocationTaskId && invocationTaskId !== run.taskId) {
+        return false;
+      }
+      return [invocation.sessionId, invocation.streamId].some(
         value => typeof value === 'string' && candidateIds.has(value)
-      )
-    );
+      );
+    });
     if (hasResidentInvocation) {
       return true;
     }
@@ -4389,7 +4520,7 @@ export class TaskSchedulerService {
       return true;
     }
     return Array.from(candidateIds).some(sessionId =>
-      this.isPersistedProviderInvocationAlive(sessionId)
+      this.isPersistedProviderInvocationAlive(sessionId, run.taskId)
     );
   }
 
@@ -4748,53 +4879,59 @@ export class TaskSchedulerService {
       terminalReason.type === 'handoff' && terminalReason.timestamp
         ? terminalReason.timestamp
         : now.toISOString();
-    if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
+    try {
+      if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
+        await this.taskService.recordTaskRun(task.id, {
+          ...reconciledRun,
+          status: 'succeeded',
+          finishedAt,
+          summary: `Task "${task.name || task.id}" is awaiting user clarification.`,
+        });
+        await this.taskService.updateTask(task.id, {
+          nextRunAt: null,
+          status: 'paused',
+        });
+        return;
+      }
+      if (this.readTaskRunTodosUnresolved(reconciledRun)) {
+        // A canonical terminal handoff closes this provider turn even when the session still has
+        // work to resume. Persist the run as finished so durable admission and dependency checks
+        // do not treat a dead provider as a logical running owner; keep the task active so the
+        // same task/session can continue its unresolved todos later.
+        await this.taskService.recordTaskRun(task.id, {
+          ...reconciledRun,
+          status: 'succeeded',
+          finishedAt,
+          summary: `Task "${task.name || task.id}" closed its provider turn with unresolved todos.`,
+        });
+        await this.taskService.updateTask(task.id, {
+          nextRunAt: null,
+          status: 'active',
+        });
+        return;
+      }
       await this.taskService.recordTaskRun(task.id, {
         ...reconciledRun,
         status: 'succeeded',
         finishedAt,
-        summary: `Task "${task.name || task.id}" is awaiting user clarification.`,
+        summary:
+          terminalReason.type === 'final_message'
+            ? `Task "${task.name || task.id}" received a final assistant response.`
+            : terminalReason.action === 'respond_to_user'
+              ? `Task "${task.name || task.id}" reached respond_to_user.`
+              : `Task "${task.name || task.id}" requested clarification.`,
       });
       await this.taskService.updateTask(task.id, {
         nextRunAt: null,
-        status: 'paused',
+        status: 'completed',
       });
-      // A clarification is a terminal handoff for this provider turn. Keeping the durable run
-      // marked running (and its provider resident) makes admission accounting treat a paused task
-      // as active work, which prevents the next queued task from starting. A later user reply can
-      // still resume the same chat/session; it does not require this provider process to remain
-      // resident while waiting on a human.
+    } finally {
+      // Provider ownership ends at the terminal handoff boundary even if persistence fails.
+      // Durable timeline evidence can be reconciled on the next supervisor pass; retaining the
+      // process cannot repair storage and only leaks admission capacity. Cleanup stays scoped to
+      // this task's provider invocation, preserving deploy and tunnel process independence.
       this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
-      return;
     }
-    if (this.readTaskRunTodosUnresolved(reconciledRun)) {
-      await this.taskService.recordTaskRun(task.id, {
-        ...reconciledRun,
-        status: 'running',
-        summary: `Task "${task.name || task.id}" reached a user handoff with unresolved todos.`,
-      });
-      await this.taskService.updateTask(task.id, {
-        nextRunAt: null,
-        status: 'active',
-      });
-      return;
-    }
-    await this.taskService.recordTaskRun(task.id, {
-      ...reconciledRun,
-      status: 'succeeded',
-      finishedAt,
-      summary:
-        terminalReason.type === 'final_message'
-          ? `Task "${task.name || task.id}" received a final assistant response.`
-          : terminalReason.action === 'respond_to_user'
-            ? `Task "${task.name || task.id}" reached respond_to_user.`
-            : `Task "${task.name || task.id}" requested clarification.`,
-    });
-    await this.taskService.updateTask(task.id, {
-      nextRunAt: null,
-      status: 'completed',
-    });
-    this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
   }
 
   private async recordRunningTaskProgress(
@@ -5161,7 +5298,10 @@ export class TaskSchedulerService {
           finishedAt
         );
         this.unregisterSyntheticTaskSession(workflowContext.sessionId);
-        return 'running';
+        // recordUserHandoffRunningTaskRun closes this exact provider turn and terminates its PID.
+        // Finish the matching durable row too; returning "running" leaves a dead PID attached to
+        // an active runtime row until lease recovery converts it into a misleading waiting run.
+        return 'succeeded';
       }
       if (this.readTaskRunFinalMessageCompletion(provisionalRun)) {
         await this.recordUserHandoffRunningTaskRun(
@@ -5171,7 +5311,7 @@ export class TaskSchedulerService {
           finishedAt
         );
         this.unregisterSyntheticTaskSession(workflowContext.sessionId);
-        return 'running';
+        return 'succeeded';
       }
     }
 
@@ -5594,6 +5734,7 @@ export class TaskSchedulerService {
           : {}),
         taskId: task.id,
         taskRunId: context.runId,
+        taskRunOwnerId: this.leaseOwnerId,
       },
       ...(typeof node.config.timeoutMs === 'number' &&
       Number.isFinite(node.config.timeoutMs) &&

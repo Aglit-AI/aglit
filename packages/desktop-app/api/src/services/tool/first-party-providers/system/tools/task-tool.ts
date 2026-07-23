@@ -522,21 +522,6 @@ type TaskContinuationCandidate = {
   updatedAt?: string;
 };
 
-const getTaskContinuationProviderSettings = (
-  task: Task
-): { provider?: string; chatModel?: string } => {
-  const sequence = readRecord(task.sequence);
-  const tool = readRecord(sequence?.tool);
-  const config = readRecord(tool?.config);
-  const argumentsRecord = readRecord(config?.arguments);
-  const provider = parseOptionalNonEmptyString(argumentsRecord?.provider);
-  const chatModel = parseOptionalNonEmptyString(argumentsRecord?.chatModel);
-  return {
-    ...(provider ? { provider } : {}),
-    ...(chatModel ? { chatModel } : {}),
-  };
-};
-
 const getTaskRecordString = (task: Task, key: string): string | undefined =>
   parseOptionalNonEmptyString((task as Record<string, unknown>)[key]);
 
@@ -857,7 +842,10 @@ export class TaskTool extends BaseTool {
       if (!sessionMatches) {
         continue;
       }
-      const selectedSessionId = sessionId ?? recoverableSessionIds[0];
+      // The task's canonical chat binding is the exact continuation target. Historical runs are
+      // only a fallback when the task record has no binding; otherwise a successful older run can
+      // silently redirect a task-id-only continuation into the wrong session.
+      const selectedSessionId = sessionId ?? candidate.chatSessionId ?? recoverableSessionIds[0];
       if (selectedSessionId) candidate.chatSessionId = selectedSessionId;
       candidates.push(candidate);
       if (candidates.length >= maxCandidates) break;
@@ -1630,7 +1618,7 @@ export class TaskTool extends BaseTool {
 
   private async continueTask(
     args: TaskToolArgs,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const objective = parseOptionalNonEmptyString((args as Record<string, unknown>).objective);
     if (!objective) {
@@ -1673,7 +1661,7 @@ export class TaskTool extends BaseTool {
     let decision: 'continued' | 'create_new' | 'needs_review' = 'create_new';
     let rationale = 'No sufficiently similar unfinished task was found.';
     let followUpQueued = false;
-    let followUpResult: CallToolResult | null = null;
+    let continuationRun: { runId: string; sessionId: string; agentId?: string } | null = null;
 
     if (top) {
       const candidateIdentifiers = new Set(
@@ -1694,50 +1682,34 @@ export class TaskTool extends BaseTool {
         'No accessible unfinished task matches every explicit task and chat session identifier; refusing to create a replacement task.';
     }
 
-    const continuedTask =
-      decision === 'continued' && top && sendFollowUp
-        ? await this.resolveAccessibleTask(top.taskId, args)
-        : null;
-    if (continuedTask && top?.chatSessionId) {
-      await this.taskService.updateTask(continuedTask.id, {
-        status: 'active',
-        nextRunAt: null,
-        chatSessionId: top.chatSessionId,
-      } as UpdateTaskRequest);
-    }
-    const continuationProviderSettings = continuedTask
-      ? getTaskContinuationProviderSettings(continuedTask)
-      : {};
-
     if (decision === 'continued' && sendFollowUp && top?.chatSessionId && top.agentId) {
-      const toolsProvider = container.resolve(ToolsProviderService);
-      followUpResult = await toolsProvider.executeTool(
-        'p1_chat',
-        {
-          action: 'send_message',
-          agent_id: top.agentId,
-          session_id: top.chatSessionId,
-          message: followUpMessage,
-          completion_mode: 'queued',
-          focus,
-          ...(continuationProviderSettings.provider
-            ? { provider: continuationProviderSettings.provider }
-            : {}),
-          ...(continuationProviderSettings.chatModel
-            ? { chat_model: continuationProviderSettings.chatModel }
-            : {}),
-        },
-        {
-          ...context,
-          id: context?.id ?? `task-continue-${top.taskId}`,
-          agentId: context?.agentId ?? top.agentId,
-          sessionId: context?.sessionId ?? top.chatSessionId,
-        }
-      );
-      followUpQueued = followUpResult.isError !== true;
-      if (!followUpQueued) {
-        rationale = `Matched ${top.ticketId || top.taskId}, but the follow-up could not be queued.`;
+      const continuedTask = await this.resolveAccessibleTask(top.taskId, args);
+      if (!continuedTask) {
+        return this.createErrorResult(`Task not found or inaccessible: ${top.taskId}`);
       }
+      const scheduler = container.resolve(TaskSchedulerService);
+      continuationRun = await scheduler.runTaskNow(continuedTask.id, {
+        triggerSource: 'manual',
+        runtime: {
+          sessionId: top.chatSessionId,
+          toolArguments: {
+            action: 'send_message',
+            session_id: top.chatSessionId,
+            message: followUpMessage,
+            completion_mode: 'queued',
+            resume_inactive_session: true,
+            focus,
+          },
+          toolExecutionContext: {
+            sessionId: top.chatSessionId,
+            metadata: {
+              continuationTaskId: continuedTask.id,
+              continuationTicketId: top.ticketId,
+            },
+          },
+        },
+      });
+      followUpQueued = true;
     } else if (decision === 'continued' && sendFollowUp && top && !top.chatSessionId) {
       rationale = `Matched ${top.ticketId || top.taskId}, but it has no chat session to receive a follow-up.`;
     } else if (decision === 'continued' && sendFollowUp && top && !top.agentId) {
@@ -1757,11 +1729,21 @@ export class TaskTool extends BaseTool {
             }
           : {}),
         followUpQueued,
+        ...(continuationRun
+          ? {
+              durableRunId: continuationRun.runId,
+              execution: {
+                taskId: top?.taskId,
+                runId: continuationRun.runId,
+                sessionId: continuationRun.sessionId,
+                ...(continuationRun.agentId ? { agentId: continuationRun.agentId } : {}),
+              },
+            }
+          : {}),
         candidates,
         rationale,
         ...(relatedCompletedTasks.length > 0 ? { relatedCompletedTasks } : {}),
         ...(scopeGuidance ? { scopeGuidance } : {}),
-        ...(followUpResult?._meta ? { followUp: followUpResult._meta } : {}),
       },
       `${this.formatContinuationSummary(decision, candidates, rationale)}${
         scopeGuidance ? `\n${scopeGuidance}` : ''

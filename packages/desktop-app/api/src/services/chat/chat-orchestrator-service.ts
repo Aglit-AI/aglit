@@ -124,6 +124,7 @@ import {
   automaticProviderAdmissionController,
   deduplicateAutomaticProviderOwnerships,
   getAutomaticProviderConcurrencyLimit,
+  getP0AutomaticProviderConcurrencyLimit,
   type AutomaticProviderAdmissionResult,
   type AutomaticProviderOwnership,
 } from './automatic-provider-admission';
@@ -231,6 +232,7 @@ interface ProviderInvocationRegistryEntry {
   startTime: number;
   lastUserMessageAt?: number;
   sessionId?: string;
+  taskId?: string;
   sessionPath?: string;
   writeEvent?: (event: Record<string, unknown>) => void;
   subscribers?: Set<(event: Record<string, unknown>) => void>;
@@ -587,6 +589,7 @@ const readAutomaticProviderTaskIds = (
 export interface ResidentProviderInvocation {
   streamId: string;
   sessionId?: string;
+  taskId?: string;
   sessionPath?: string;
   pid: number;
   provider?: string;
@@ -612,7 +615,9 @@ export const isResidentProviderCapacityBlocking = (
   invocation.finalized !== true &&
   invocation.hasPendingApproval !== true;
 
-const getActiveAutomaticProviderOwnerships = (): AutomaticProviderOwnership[] => {
+const getActiveAutomaticProviderOwnerships = (
+  p0TaskIds: ReadonlySet<string>
+): AutomaticProviderOwnership[] => {
   const ownerships: AutomaticProviderOwnership[] = [];
   for (const invocation of getResidentProviderInvocations().filter(
     isResidentProviderCapacityBlocking
@@ -622,7 +627,11 @@ const getActiveAutomaticProviderOwnerships = (): AutomaticProviderOwnership[] =>
       .map(value => (typeof value === 'string' ? value.trim() : ''))
       .filter(Boolean);
     const taskIds = readAutomaticProviderTaskIds(sessionIds, invocation.sessionPath);
-    ownerships.push({ sessionIds, taskIds });
+    ownerships.push({
+      sessionIds,
+      taskIds,
+      priority: taskIds.some(taskId => p0TaskIds.has(taskId.toLowerCase())) ? 'p0' : undefined,
+    });
   }
   return ownerships;
 };
@@ -632,16 +641,26 @@ export const reserveAutomaticProviderStart = (options: {
   reservationId: string;
   sessionIds?: readonly string[];
   taskIds?: readonly string[];
+  priority?: 'p0' | 'p1' | 'p2';
+  p0TaskIds?: readonly string[];
 }): AutomaticProviderAdmissionResult => {
+  const p0TaskIds = new Set(
+    (options.p0TaskIds ?? []).map(taskId => taskId.trim().toLowerCase()).filter(Boolean)
+  );
   const result = automaticProviderAdmissionController.reserve({
     reservationId: options.reservationId,
-    ownership: { sessionIds: options.sessionIds, taskIds: options.taskIds },
-    activeOwnerships: getActiveAutomaticProviderOwnerships(),
+    ownership: {
+      sessionIds: options.sessionIds,
+      taskIds: options.taskIds,
+      priority: options.priority,
+    },
+    activeOwnerships: getActiveAutomaticProviderOwnerships(p0TaskIds),
     maxConcurrent: getAutomaticProviderConcurrencyLimit(),
+    maxP0Concurrent: getP0AutomaticProviderConcurrencyLimit(),
   });
   if (!result.accepted) {
     console.log(
-      `[AutomaticProviderAdmission] Skipping ${options.source} reservation=${options.reservationId} reason=${result.reason} active=${result.activeCount} max=${getAutomaticProviderConcurrencyLimit()}`
+      `[AutomaticProviderAdmission] Skipping ${options.source} reservation=${options.reservationId} reason=${result.reason} active=${result.activeCount} max=${getAutomaticProviderConcurrencyLimit()} p0Max=${getP0AutomaticProviderConcurrencyLimit()}`
     );
   }
   return result;
@@ -1288,6 +1307,7 @@ interface PersistedInvocationEntry {
   streamId: string;
   agentId: string;
   sessionId?: string;
+  taskId?: string;
   sessionPath?: string;
   startTime: number;
   pid?: number;
@@ -1397,6 +1417,7 @@ const persistActiveInvocationRecord = (
       streamId,
       agentId: entry.agentId,
       sessionId: entry.sessionId,
+      taskId: entry.taskId,
       sessionPath: entry.sessionPath,
       startTime: entry.startTime,
       pid: entry.pid,
@@ -1606,6 +1627,7 @@ export const getResidentProviderInvocations = (): ResidentProviderInvocation[] =
     residentByPid.set(entry.pid, {
       streamId,
       sessionId: entry.sessionId,
+      taskId: entry.taskId,
       sessionPath: entry.sessionPath,
       pid: entry.pid,
       provider: entry.provider,
@@ -1623,6 +1645,7 @@ export const getResidentProviderInvocations = (): ResidentProviderInvocation[] =
     residentByPid.set(record.pid, {
       streamId: record.streamId,
       sessionId: record.sessionId,
+      taskId: record.taskId,
       sessionPath: record.sessionPath,
       pid: record.pid,
       provider: record.provider,
@@ -1801,10 +1824,7 @@ export const releaseProviderInvocationsForSession = async (
   for (const pid of pids) terminatePersistedInvocationPid(pid, 'SIGTERM');
   let remainingPids = await waitForProviderTreesToExit(pids, options.gracefulTimeoutMs ?? 1_500);
   for (const pid of remainingPids) terminatePersistedInvocationPid(pid, 'SIGKILL');
-  remainingPids = await waitForProviderTreesToExit(
-    remainingPids,
-    options.forceTimeoutMs ?? 1_500
-  );
+  remainingPids = await waitForProviderTreesToExit(remainingPids, options.forceTimeoutMs ?? 1_500);
   if (remainingPids.length > 0) {
     errors.push(`Provider process trees did not exit: ${remainingPids.join(', ')}`);
     return {
@@ -1970,9 +1990,7 @@ export const hasProviderInvocationOwnerForSession = (sessionId: string): boolean
   if (
     Array.from(activeProviderInvocations.values()).some(
       entry =>
-        entry.sessionId === sessionId &&
-        entry.status === 'active' &&
-        entry.provider !== 'task'
+        entry.sessionId === sessionId && entry.status === 'active' && entry.provider !== 'task'
     )
   ) {
     return true;
@@ -2330,7 +2348,7 @@ const discoverRecoverableInactiveCodexSessions = (
   const now = Date.now();
   const candidates: RecoverableInactiveCodexSession[] = [];
   const seenSessionIds = new Set(skippedSessionIds);
-  const selectedOwnerships = getActiveAutomaticProviderOwnerships();
+  const selectedOwnerships = getActiveAutomaticProviderOwnerships(new Set());
   for (const root of listInactiveCodexSessionRoots()) {
     let entries: fs.Dirent[];
     try {
