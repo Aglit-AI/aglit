@@ -17,6 +17,15 @@ returned only when no provider tree remains; otherwise a structured failure is r
 `releasing` lease remains admission-blocking. Released leases retain native resume ownership and
 session/todo metadata across generations.
 
+The provider process owns its MCP stdio bridge. The bridge may reconnect its HTTP client to the
+stable localhost supervisor while its provider remains alive, but its stdin cannot be transferred
+to a replacement provider. After a provider exits, the periodic restart-resource reaper removes
+any bridge whose parent is no longer that live provider. The promoted generation then uses the
+persisted native Codex resume id to spawn a new provider process, which creates a fresh MCP stdio
+bridge and binds it to the stable localhost HTTP supervisor. Automatic Codex recovery runs in
+managed generations, but only the currently promoted generation may dispatch it; draining
+generations fail closed and leave recovery to the promoted owner.
+
 ## Retirement invariants
 
 A draining generation is eligible for retirement only when its loopback drain report is readable,
@@ -65,6 +74,10 @@ sequenceDiagram
         Supervisor->>Supervisor: verify captured PIDs exited
         Supervisor->>Supervisor: clear generation pins
     end
+    Runtime->>Runtime: reap bridge after provider-parent exit
+    Supervisor->>Runtime: promoted-generation recovery sweep
+    Runtime->>Provider: resume native Codex session
+    Provider->>Runtime: spawn fresh MCP stdio bridge
 ```
 
 A later user message clears the in-memory natural-yield marker and starts a normal provider turn

@@ -2733,6 +2733,12 @@ const runInactiveCodexRecoverySweep = async (): Promise<void> => {
   if (hmrState.inactiveCodexRecoveryRunning) {
     return;
   }
+  // During a managed handoff the draining generation still owns the live provider tree. Only the
+  // promoted generation may recover it after that owner exits; otherwise both runtimes can race
+  // to resume the same native Codex thread and bind competing MCP stdio transports.
+  if (process.env.AGLIT_SUPERVISED_GENERATION === '1' && !isCurrentManagedGenerationProcess()) {
+    return;
+  }
   hmrState.inactiveCodexRecoveryRunning = true;
   try {
     const result = await recoverStaleCodexProviderInvocations();
@@ -2752,7 +2758,6 @@ if (hmrState.inactiveCodexRecoveryTimer) {
 }
 if (
   process.env.NODE_ENV !== 'test' &&
-  process.env.AGLIT_SUPERVISED_GENERATION !== '1' &&
   process.env.AGLIT_DISABLE_INACTIVE_CODEX_RECOVERY_LOOP !== '1'
 ) {
   hmrState.inactiveCodexRecoveryTimer = setInterval(

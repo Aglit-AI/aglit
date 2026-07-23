@@ -99,6 +99,7 @@ describe('restart resource preservation', () => {
       },
       {
         pid: 102,
+        ppid: 101,
         stat: 'S',
         command: '/Applications/Aglit AI.app/Contents/Resources/standalone/mcp-stdio-server.js',
       },
@@ -113,7 +114,7 @@ describe('restart resource preservation', () => {
     expect(staleCandidates).toEqual([]);
   });
 
-  it('never reaps MCP stdio and selects only orphanable bridge resources', () => {
+  it('reaps orphaned MCP stdio and other orphanable bridge resources', () => {
     const staleCandidates = selectStaleBridgeResourcePids([
       {
         pid: 201,
@@ -138,6 +139,29 @@ describe('restart resource preservation', () => {
       },
     ]);
 
-    expect(staleCandidates).toEqual([202]);
+    expect(staleCandidates).toEqual([201, 202]);
+  });
+  it('reaps MCP stdio when its own provider parent was replaced', () => {
+    const staleCandidates = selectStaleBridgeResourcePids([
+      {
+        pid: 301,
+        stat: 'S',
+        command:
+          '/Applications/Aglit AI.app/Contents/Resources/node_modules/.bin/codex --session-id replacement',
+      },
+      {
+        pid: 302,
+        ppid: 299,
+        stat: 'S',
+        command: '/Applications/Aglit AI.app/Contents/Resources/standalone/mcp-stdio-server.js',
+      },
+      {
+        pid: 303,
+        ppid: 301,
+        stat: 'S',
+        command: '/Applications/Aglit AI.app/Contents/Resources/standalone/mcp-stdio-server.js',
+      },
+    ]);
+    expect(staleCandidates).toEqual([302]);
   });
 });

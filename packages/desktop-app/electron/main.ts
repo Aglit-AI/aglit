@@ -1024,7 +1024,7 @@ const reapStaleRestartResourceProcesses = async (): Promise<number> => {
   if (process.platform === 'win32') {
     try {
       const psCommand =
-        'Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress';
+        'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress';
       const stdout = await execWindowsStartupProcessCommand(
         `powershell -NoProfile -Command "${psCommand}"`
       );
@@ -1037,6 +1037,7 @@ const reapStaleRestartResourceProcesses = async (): Promise<number> => {
       const entries = (Array.isArray(parsed) ? parsed : [parsed])
         .map(entry => ({
           pid: Number.parseInt(String(entry?.ProcessId ?? ''), 10),
+          ppid: Number.parseInt(String(entry?.ParentProcessId ?? ''), 10),
           command: String(entry?.CommandLine ?? ''),
         }))
         .filter(entry => Number.isFinite(entry.pid) && entry.pid > 0 && entry.pid !== process.pid)
@@ -1074,7 +1075,7 @@ const reapStaleRestartResourceProcesses = async (): Promise<number> => {
 
   try {
     const { stdout } = await execAsync(
-      '/bin/ps -ax -o pid=,stat=,command= | /usr/bin/cut -c 1-360',
+      '/bin/ps -ax -o pid=,ppid=,stat=,command= | /usr/bin/cut -c 1-360',
       {
         maxBuffer: ORPHAN_PROCESS_LIST_MAX_BUFFER_BYTES,
       }
@@ -1084,19 +1085,20 @@ const reapStaleRestartResourceProcesses = async (): Promise<number> => {
       .map(line => line.trim())
       .filter(Boolean)
       .map(line => {
-        const match = line.match(/^(\d+)\s+(\S+)\s+(.*)$/);
+        const match = line.match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
         if (!match) {
           return null;
         }
-        const [, pidStr, stat, command] = match;
+        const [, pidStr, ppidStr, stat, command] = match;
         return {
           pid: Number.parseInt(pidStr, 10),
+          ppid: Number.parseInt(ppidStr, 10),
           stat,
           command,
         };
       })
       .filter(
-        (entry): entry is { pid: number; stat: string; command: string } =>
+        (entry): entry is { pid: number; ppid: number; stat: string; command: string } =>
           entry !== null &&
           Number.isFinite(entry.pid) &&
           entry.pid > 0 &&

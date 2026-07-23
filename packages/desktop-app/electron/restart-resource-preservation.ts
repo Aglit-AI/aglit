@@ -34,6 +34,7 @@ export const ORPHAN_PROCESS_PATTERNS = RESTART_RESOURCE_PROCESS_PATTERNS;
 
 export type RestartResourceProcessEntry = {
   pid: number;
+  ppid?: number;
   command: string;
   stat?: string;
 };
@@ -60,8 +61,7 @@ const parseEarlyBoolEnv = (value: string | undefined, defaultValue = false): boo
 
 export const shouldPreserveRestartResourcesOnAppRestart = (): boolean => {
   const managedDefault =
-    process.env.AGLIT_MANAGED_DEVICE === '1' ||
-    process.env.AGLIT_SUPERVISED_GENERATION === '1';
+    process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_SUPERVISED_GENERATION === '1';
   return parseEarlyBoolEnv(
     process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART,
     managedDefault
@@ -86,8 +86,7 @@ export const isBridgeResourceProcessCommand = (command: string): boolean => {
 export const isMcpStdioProcessCommand = (command: string): boolean => {
   const normalized = normalizeProcessCommand(command);
   return (
-    normalized.includes('mcp-stdio-server') ||
-    normalized.includes('standalone/mcp-stdio-server.js')
+    normalized.includes('mcp-stdio-server') || normalized.includes('standalone/mcp-stdio-server.js')
   );
 };
 
@@ -106,15 +105,23 @@ export const hasLiveProviderProcess = (entries: RestartResourceProcessEntry[]): 
   entries.some(entry => isProviderProcessCommand(entry.command) && isLiveProcessStat(entry.stat));
 
 export const selectStaleBridgeResourcePids = (entries: RestartResourceProcessEntry[]): number[] => {
-  if (hasLiveProviderProcess(entries)) {
-    return [];
-  }
+  const liveProviderPids = new Set(
+    entries
+      .filter(entry => isProviderProcessCommand(entry.command) && isLiveProcessStat(entry.stat))
+      .map(entry => entry.pid)
+  );
 
   return entries
     .filter(entry => isLiveProcessStat(entry.stat))
     .filter(entry => isBridgeResourceProcessCommand(entry.command))
-    // MCP stdio lifetime belongs to its CLI parent. It exits when stdin closes and must
-    // remain alive across desktop generation changes even when no provider CLI is visible.
-    .filter(entry => !isMcpStdioProcessCommand(entry.command))
+    .filter(entry => {
+      if (isMcpStdioProcessCommand(entry.command)) {
+        // The stdio bridge belongs to exactly one provider process. Preserve it only while that
+        // parent is still a live provider; after provider replacement its inherited stdin can
+        // never be rebound, so retaining it only leaves a dead "Transport closed" endpoint.
+        return entry.ppid === undefined || !liveProviderPids.has(entry.ppid);
+      }
+      return liveProviderPids.size === 0;
+    })
     .map(entry => entry.pid);
 };
