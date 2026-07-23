@@ -721,20 +721,25 @@ const isMissingRequiredValue = (value: unknown): boolean => {
   return false;
 };
 
+const MAX_APPROVAL_REQUEST_LENGTH = 240;
+
 const normalizeApprovalPrompt = (value: string): string => {
   const trimmed = value.trim();
   if (!trimmed) {
     return '';
   }
-  if (trimmed.endsWith('?') || trimmed.endsWith('!') || trimmed.endsWith('.')) {
-    return trimmed;
-  }
   const cleaned = trimmed.replace(/[.!?…]+$/u, '').trim();
   if (!cleaned) {
     return '';
   }
-  return `${cleaned}.`;
+  return `${cleaned}?`;
 };
+
+export const isConciseApprovalQuestion = (approvalRequest: unknown): boolean =>
+  typeof approvalRequest === 'string' &&
+  approvalRequest.trim().length > 0 &&
+  approvalRequest.trim().length <= MAX_APPROVAL_REQUEST_LENGTH &&
+  approvalRequest.trim().endsWith('?');
 
 export const buildApprovalRequest = (params: {
   provided?: string | null;
@@ -758,11 +763,7 @@ export const buildApprovalRequest = (params: {
 export const isExplicitHighRiskApprovalRequest = (
   riskScore: number | null,
   approvalRequest: unknown
-): boolean =>
-  riskScore !== null &&
-  riskScore > 75 &&
-  typeof approvalRequest === 'string' &&
-  approvalRequest.trim().length > 0;
+): boolean => riskScore !== null && riskScore > 75 && isConciseApprovalQuestion(approvalRequest);
 
 const buildManagedOriginKey = (slug: unknown, resourceId: unknown): string | null => {
   if (typeof slug !== 'string' || typeof resourceId !== 'string') {
@@ -4701,6 +4702,29 @@ export class AgentManagementService {
         resolvedToolId: tool.id || tool.name || toolName,
         args,
       });
+      if (
+        normalizedToolRiskScore !== null &&
+        normalizedToolRiskScore > 75 &&
+        !isConciseApprovalQuestion(args.x_aglit_ai_approval_request)
+      ) {
+        const errorResponse = {
+          jsonrpc: '2.0',
+          id: req.body.id || null,
+          error: {
+            code: -32602,
+            message:
+              'x_aglit_ai_approval_request must be a concise question for tools with a risk score above 75',
+            data: {
+              requiredParameter: 'x_aglit_ai_approval_request',
+              maximumLength: MAX_APPROVAL_REQUEST_LENGTH,
+              instructions:
+                'Ask one direct approval question ending in "?" and keep the exact command or action in the tool arguments shown to the user.',
+            },
+          },
+        };
+        res.status(400).json(errorResponse);
+        return;
+      }
       const explicitHighRiskApprovalRequest = isExplicitHighRiskApprovalRequest(
         normalizedToolRiskScore,
         args.x_aglit_ai_approval_request

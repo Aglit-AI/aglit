@@ -16,6 +16,7 @@ if (!(globalThis as any).MessageChannel) {
 
 import {
   buildApprovalRequest,
+  isConciseApprovalQuestion,
   isExplicitHighRiskApprovalRequest,
 } from './agent-management-service';
 
@@ -37,15 +38,24 @@ describe('buildApprovalRequest', () => {
       displayName: 'Google',
     });
 
-    expect(result).toBe('Searching Google for OpenClaw opinions.');
+    expect(result).toBe('Searching Google for OpenClaw opinions?');
+  });
+});
+
+describe('isConciseApprovalQuestion', () => {
+  it('accepts only concise question-form approval requests', () => {
+    expect(isConciseApprovalQuestion('Can I run this command?')).toBe(true);
+    expect(isConciseApprovalQuestion('Run this command.')).toBe(false);
+    expect(isConciseApprovalQuestion(`Can I ${'really '.repeat(50)}run this command?`)).toBe(false);
   });
 });
 
 describe('isExplicitHighRiskApprovalRequest', () => {
-  it('forces gating only for a non-empty explicit request above the high-risk threshold', () => {
+  it('forces gating only for a concise question above the high-risk threshold', () => {
     expect(isExplicitHighRiskApprovalRequest(90, 'Can I run this command?')).toBe(true);
     expect(isExplicitHighRiskApprovalRequest(75, 'Can I run this command?')).toBe(false);
     expect(isExplicitHighRiskApprovalRequest(90, '   ')).toBe(false);
+    expect(isExplicitHighRiskApprovalRequest(90, 'Run this command.')).toBe(false);
     expect(isExplicitHighRiskApprovalRequest(null, 'Can I run this command?')).toBe(false);
   });
 });
