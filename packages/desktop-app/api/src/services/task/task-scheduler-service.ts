@@ -3411,6 +3411,11 @@ export class TaskSchedulerService {
       reason: string;
     }> = [];
     const p0TaskIds = getP0TaskIds(tasks);
+    // Capacity discovery walks the cross-generation provider registry and the bounded live-process
+    // cache. It is a snapshot for this scheduler pass, so compute it once rather than repeating the
+    // same filesystem/process work for every due task. Global admission still performs the
+    // authoritative reservation immediately before each launch.
+    const activeScheduledRunsAtTickStart = this.getActiveRunCount();
 
     for (const task of this.sortTasksForScheduling(tasks, now)) {
       if (isTaskTerminalForAutomaticScheduling(task)) {
@@ -3537,7 +3542,8 @@ export class TaskSchedulerService {
         continue;
       }
 
-      const activeScheduledRunCount = this.getActiveRunCount() + scheduledStartsReservedThisTick;
+      const activeScheduledRunCount =
+        activeScheduledRunsAtTickStart + scheduledStartsReservedThisTick;
       if (
         (getTaskPriority(task) !== 'p0' &&
           activeScheduledRunCount >= this.getMaxScheduledTaskRuns()) ||
@@ -3654,7 +3660,7 @@ export class TaskSchedulerService {
       taskCount: tasks.length,
       dueCount: dueCandidates.length,
       due: dueCandidates.slice(0, 25),
-      activeRuns: this.getActiveRunCount(),
+      activeRuns: activeScheduledRunsAtTickStart + scheduledStartsReservedThisTick,
       reserved: scheduledStartsReservedThisTick,
       maxRuns: this.getMaxScheduledTaskRuns(),
       maxStartsThisTick,
