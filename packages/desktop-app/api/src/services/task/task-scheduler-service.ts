@@ -1697,17 +1697,47 @@ export class TaskSchedulerService {
     const leaseMs = Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000);
     const runs = await this.durableRuntime.listOwnedProviderRuns(this.leaseOwnerId);
     for (const run of runs) {
-      if (
-        !run.sessionId ||
-        !run.providerPid ||
-        !this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
-      ) {
+      let providerPid = run.providerPid;
+      let providerAlive =
+        Boolean(run.sessionId && providerPid) &&
+        this.isPersistedProviderInvocationAlive(
+          run.sessionId,
+          run.taskId,
+          providerPid ?? undefined
+        );
+      if (run.sessionId && !providerAlive) {
+        const replacementPid = this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
+        const priorProviderIsDead =
+          !providerPid || !this.isManagedProviderProcessAlive(providerPid);
+        if (replacementPid && replacementPid !== providerPid && priorProviderIsDead) {
+          const adopted = await this.durableRuntime.attachProviderForRun({
+            runId: run.id,
+            taskId: run.taskId,
+            sessionId: run.sessionId,
+            ownerId: this.leaseOwnerId,
+            providerPid: replacementPid,
+          });
+          if (adopted) {
+            appendTaskSchedulerDebugLog('durable_runtime.provider_replacement_adopted', {
+              source,
+              taskId: run.taskId,
+              runId: run.id,
+              sessionId: run.sessionId,
+              priorProviderPid: providerPid,
+              providerPid: replacementPid,
+            });
+            providerPid = replacementPid;
+            providerAlive = true;
+          }
+        }
+      }
+      if (!run.sessionId || !providerPid || !providerAlive) {
         appendTaskSchedulerDebugLog('durable_runtime.provider_heartbeat_stopped', {
           source,
           taskId: run.taskId,
           runId: run.id,
           sessionId: run.sessionId,
-          providerPid: run.providerPid,
+          providerPid,
         });
         continue;
       }
@@ -1717,9 +1747,39 @@ export class TaskSchedulerService {
         taskId: run.taskId,
         runId: run.id,
         sessionId: run.sessionId,
-        providerPid: run.providerPid,
+        providerPid,
         renewed,
       });
+    }
+  }
+
+  private readPersistedProviderInvocationPid(
+    sessionId: string,
+    expectedTaskId: string
+  ): number | null {
+    try {
+      const parsed = JSON.parse(
+        fs.readFileSync(this.getPersistedProviderInvocationPath(sessionId), 'utf8')
+      ) as {
+        pid?: unknown;
+        taskId?: unknown;
+        sessionId?: unknown;
+        status?: unknown;
+      };
+      if (parsed.status && parsed.status !== 'active') return null;
+      if (parsed.sessionId !== undefined && parsed.sessionId !== sessionId) return null;
+      const persistedTaskId =
+        typeof parsed.taskId === 'string' && parsed.taskId.trim().length > 0
+          ? parsed.taskId.trim()
+          : null;
+      const taskIdentityMatches =
+        persistedTaskId === expectedTaskId ||
+        (!persistedTaskId && this.readActiveTaskSessionIdentityKeys(sessionId).has(expectedTaskId));
+      if (!taskIdentityMatches) return null;
+      const pid = typeof parsed.pid === 'number' && Number.isFinite(parsed.pid) ? parsed.pid : null;
+      return pid && this.isManagedProviderProcessAlive(pid) ? pid : null;
+    } catch {
+      return null;
     }
   }
 
