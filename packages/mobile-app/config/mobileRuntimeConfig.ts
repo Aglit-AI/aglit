@@ -233,23 +233,17 @@ export const REMOTE_SURFACE_HOST_URL = resolveRemoteSurfaceHostUrl(
   APP_HOST_URL
 );
 
-export const buildRemoteDeviceApiOrigin = (
-  deviceId: string | null | undefined
-): string | null => {
+export const buildRemoteDeviceApiOrigin = (deviceId: string | null | undefined): string | null => {
   void deviceId;
   return null;
 };
 
-export const buildRemoteDeviceApiUrl = (
-  deviceId: string | null | undefined
-): string | null => {
+export const buildRemoteDeviceApiUrl = (deviceId: string | null | undefined): string | null => {
   void deviceId;
   return null;
 };
 
-export const resolveRemoteAccessApiUrlForDevice = (
-  deviceId: string | null | undefined
-): string => {
+export const resolveRemoteAccessApiUrlForDevice = (deviceId: string | null | undefined): string => {
   void deviceId;
   return REMOTE_ACCESS_API_URL;
 };
@@ -268,20 +262,18 @@ export const resolveRemoteRuntimeBaseUrlForDevice = (
 export const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
-export const GOOGLE_LOGIN_WEB_CLIENT_ID =
-  process.env.EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID || GOOGLE_WEB_CLIENT_ID;
+export const GOOGLE_LOGIN_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID || '';
 export const GOOGLE_IOS_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ||
   '457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com';
-export const GOOGLE_LOGIN_IOS_CLIENT_ID =
-  process.env.EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID || GOOGLE_IOS_CLIENT_ID;
+export const GOOGLE_LOGIN_IOS_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID || '';
 export const GOOGLE_ANDROID_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || GOOGLE_WEB_CLIENT_ID;
 export const GOOGLE_ANDROID_NATIVE_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_ANDROID_NATIVE_CLIENT_ID ||
   '457287340016-3omr0jf3lfoeja2164ismgq2974531dg.apps.googleusercontent.com';
 export const GOOGLE_LOGIN_ANDROID_CLIENT_ID =
-  process.env.EXPO_PUBLIC_GOOGLE_LOGIN_ANDROID_CLIENT_ID || GOOGLE_ANDROID_NATIVE_CLIENT_ID;
+  process.env.EXPO_PUBLIC_GOOGLE_LOGIN_ANDROID_CLIENT_ID || '';
 export const GOOGLE_STRICT_ANDROID_NATIVE_AUTH =
   process.env.EXPO_PUBLIC_GOOGLE_STRICT_ANDROID_NATIVE_AUTH !== '0';
 export const WEB_GA_MEASUREMENT_ID =

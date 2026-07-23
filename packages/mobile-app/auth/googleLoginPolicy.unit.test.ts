@@ -34,35 +34,30 @@ test('native Google login disables offline access and uses dedicated platform cl
   assert.equal(android.configure.webClientId, clients.loginWebClientId);
 });
 
-test('mobile Google login falls back to configured native clients when dedicated clients are absent', () => {
-  const fallbackClients = {
-    ...clients,
-    loginWebClientId: '',
-    loginIosClientId: '',
-    loginAndroidClientId: '',
-  };
-
-  const ios = resolveGoogleLoginPolicy('ios', fallbackClients);
-  assert.equal(ios.loginClientId, clients.workspaceIosClientId);
-  assert.equal(ios.configure.iosClientId, clients.workspaceIosClientId);
-
-  const android = resolveGoogleLoginPolicy('android', fallbackClients);
-  assert.equal(android.loginClientId, clients.workspaceAndroidClientId);
-  assert.equal(android.configure.webClientId, clients.workspaceWebClientId);
-  assert.deepEqual(android.configure.scopes, []);
-  assert.equal(android.configure.offlineAccess, false);
+test('mobile Google login fails closed when dedicated clients are absent', () => {
+  assert.throws(
+    () => resolveGoogleLoginPolicy('ios', { ...clients, loginIosClientId: '' }),
+    /missing an explicit iOS login OAuth client ID/
+  );
+  assert.throws(
+    () => resolveGoogleLoginPolicy('android', { ...clients, loginAndroidClientId: '' }),
+    /missing an explicit Android login OAuth client ID/
+  );
+  assert.throws(
+    () => resolveGoogleLoginPolicy('android', { ...clients, loginWebClientId: '' }),
+    /missing an explicit web login OAuth client ID/
+  );
 });
 
-test('mobile Google login accepts a platform client supplied through the optional login override', () => {
-  const ios = resolveGoogleLoginPolicy('ios', {
-    ...clients,
-    loginIosClientId: clients.workspaceIosClientId,
-  });
-
-  assert.equal(ios.loginClientId, clients.workspaceIosClientId);
-  assert.equal(ios.configure.iosClientId, clients.workspaceIosClientId);
-  assert.deepEqual(ios.configure.scopes, []);
-  assert.equal(ios.configure.offlineAccess, false);
+test('mobile Google login rejects Workspace OAuth clients', () => {
+  assert.throws(
+    () =>
+      resolveGoogleLoginPolicy('ios', {
+        ...clients,
+        loginIosClientId: clients.workspaceIosClientId,
+      }),
+    /dedicated login-only OAuth client ID, not a Workspace tools client/
+  );
 });
 
 test('mobile Google login still fails when neither an override nor a platform client exists', () => {
@@ -71,8 +66,7 @@ test('mobile Google login still fails when neither an override nor a platform cl
       resolveGoogleLoginPolicy('ios', {
         ...clients,
         loginIosClientId: '',
-        workspaceIosClientId: '',
       }),
-    /missing an iOS OAuth client ID/
+    /missing an explicit iOS login OAuth client ID/
   );
 });
