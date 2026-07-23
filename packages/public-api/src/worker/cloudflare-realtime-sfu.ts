@@ -153,6 +153,16 @@ const sourceScopeMatches = (
   (record.streamId || DEFAULT_REALTIME_STREAM_ID) ===
     (scope.streamId || DEFAULT_REALTIME_STREAM_ID);
 
+const hasReadyLocalPublisherTrack = (record: CloudflareRealtimeSessionRecord): boolean =>
+  record.participantRole === 'publisher' &&
+  (record.tracks ?? []).some(
+    track =>
+      track.location === 'local' &&
+      typeof track.trackName === 'string' &&
+      track.trackName.trim().length > 0 &&
+      (track.kind === undefined || track.kind === 'video')
+  );
+
 const buildLegacyCloudflareRealtimeScopePrefix = (scope: CloudflareRealtimeScope): string => {
   const digest = createHash('sha256')
     .update([scope.deviceId, scope.streamId || DEFAULT_REALTIME_STREAM_ID].join('\u001f'))
@@ -212,7 +222,7 @@ export const storeCloudflareRealtimeSession = async (
       expirationTtl: REALTIME_SESSION_TTL_SECONDS,
     }),
   ];
-  if (record.participantRole === 'publisher') {
+  if (hasReadyLocalPublisherTrack(record)) {
     writes.push(
       env.USER_SESSIONS.put(buildCloudflareRealtimeSourceActiveKey(record), serialized, {
         expirationTtl: REALTIME_SESSION_TTL_SECONDS,
@@ -251,13 +261,9 @@ export const createCloudflareRealtimeSession = async (
       { expirationTtl: REALTIME_SESSION_TTL_SECONDS }
     ),
   ];
-  if (record.participantRole === 'publisher') {
-    writes.push(
-      env.USER_SESSIONS.put(buildCloudflareRealtimeSourceActiveKey(record), serialized, {
-        expirationTtl: REALTIME_SESSION_TTL_SECONDS,
-      })
-    );
-  }
+  // Creating an SFU publisher session does not make it viewable. The active source index is
+  // promoted only by storeCloudflareRealtimeSession after a local video track is registered, so
+  // a half-started replacement can never hide the last ready publisher during a deploy.
   await Promise.all(writes);
   logRealtimeKvMetric({
     caller: 'realtime-session-create',
@@ -413,6 +419,16 @@ export const listCloudflareRealtimeSessionsForSourceScope = async (
     );
     cursor = listed.list_complete === false ? listed.cursor : undefined;
   } while (cursor);
+  const readyPublisher = records
+    .filter(hasReadyLocalPublisherTrack)
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
+  if (readyPublisher) {
+    await env.USER_SESSIONS.put(
+      buildCloudflareRealtimeSourceActiveKey(scope),
+      JSON.stringify(readyPublisher),
+      { expirationTtl: REALTIME_SESSION_TTL_SECONDS }
+    );
+  }
   logRealtimeKvMetric({
     caller: 'realtime-source-query-legacy',
     flow: 'publisher',
@@ -433,7 +449,11 @@ const loadCloudflareRealtimeSourceActiveSession = async (
   if (!value) return null;
   try {
     const record = JSON.parse(value) as CloudflareRealtimeSessionRecord;
-    if (record.participantRole === 'publisher' && sourceScopeMatches(record, scope)) {
+    if (
+      record.participantRole === 'publisher' &&
+      sourceScopeMatches(record, scope) &&
+      hasReadyLocalPublisherTrack(record)
+    ) {
       return record;
     }
   } catch {
