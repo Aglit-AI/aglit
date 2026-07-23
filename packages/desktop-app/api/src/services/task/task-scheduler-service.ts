@@ -19,6 +19,7 @@ import {
 
 import {
   coldStopPersistedProviderInvocation,
+  clearUserCancelledFlag,
   getActiveProviderInvocations,
   getActiveToolCount,
   getResidentProviderInvocations,
@@ -30,7 +31,10 @@ import {
 } from '../chat/chat-orchestrator-service';
 import { getAutomaticProviderConcurrencyLimit } from '../chat/automatic-provider-admission';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
-import { persistSessionPausedByUser } from '../chat/session-pause-state-service';
+import {
+  clearSessionPausedByUser,
+  persistSessionPausedByUser,
+} from '../chat/session-pause-state-service';
 import {
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
@@ -2658,6 +2662,65 @@ export class TaskSchedulerService {
       terminated = coldStopPersistedProviderInvocation(streamId, options) || terminated;
     }
     return terminated;
+  }
+
+  /**
+   * Reopen the exact durable owner for an explicitly continued task.
+   *
+   * A user pause is persisted in three places: the task record, the durable run row, and the
+   * chat/provider stop gates. Re-activating only the task leaves the other two gates closed, so
+   * runTaskNow deduplicates onto a paused row while every provider launch is rejected as a
+   * non-user resume. Clear those gates together before claiming the existing run; do not create a
+   * replacement run or session.
+   */
+  public async prepareTaskForContinuation(
+    task: Task,
+    options: { sessionId?: string | null } = {}
+  ): Promise<{ resumedRunId: string | null; clearedSessionIds: string[] }> {
+    const configuredAgentId = getConfiguredTaskAgentId(task);
+    const latestRun = (await this.taskService.listTaskRuns(task.id))[0] as
+      | TaskRunDetail
+      | undefined;
+    const taskRecord = task as Task & {
+      chatSessionId?: string;
+      latestRunChatSessionId?: string;
+    };
+    const sessionIds = new Set(
+      [
+        coerceNativeSessionId(options.sessionId),
+        coerceNativeSessionId(taskRecord.chatSessionId),
+        coerceNativeSessionId(taskRecord.latestRunChatSessionId),
+        ...(latestRun ? this.getTaskRunProviderSessionIds(latestRun) : []),
+      ].filter((value): value is string => Boolean(value))
+    );
+
+    for (const sessionId of sessionIds) {
+      clearUserCancelledFlag(sessionId);
+      resumePausedSession(sessionId);
+      await clearSessionPausedByUser(sessionId, configuredAgentId);
+    }
+
+    const durableRuns = await this.durableRuntime.list(500);
+    const pausedRun = durableRuns
+      .filter(
+        run =>
+          run.taskId === task.id &&
+          run.state === 'paused' &&
+          (sessionIds.size === 0 || !run.sessionId || sessionIds.has(run.sessionId))
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const resumed = pausedRun ? await this.durableRuntime.resume(pausedRun.id) : false;
+    appendTaskSchedulerDebugLog('task.continuation.prepared', {
+      taskId: task.id,
+      ticketId: task.ticketId,
+      sessionIds: [...sessionIds],
+      pausedRunId: pausedRun?.id ?? null,
+      resumed,
+    });
+    return {
+      resumedRunId: resumed && pausedRun ? pausedRun.id : null,
+      clearedSessionIds: [...sessionIds],
+    };
   }
 
   public async stopTaskForTerminalStatus(

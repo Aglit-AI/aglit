@@ -1450,6 +1450,14 @@ export class TaskTool extends BaseTool {
     const task = materializeTaskForOutput(
       await this.taskService.updateTask(existingTask.id, updateRequest)
     );
+    if (existingTask.status === 'paused' && task.status === 'active') {
+      const scheduler = container.resolve(TaskSchedulerService);
+      await scheduler.prepareTaskForContinuation(task, {
+        sessionId:
+          parseOptionalNonEmptyString((task as unknown as Record<string, unknown>).chatSessionId) ??
+          null,
+      });
+    }
     if (task.status === 'completed' || task.status === 'paused') {
       const scheduler = container.resolve(TaskSchedulerService);
       await scheduler.stopTaskForTerminalStatus(task, {
@@ -1626,6 +1634,9 @@ export class TaskTool extends BaseTool {
         return this.createErrorResult(`Task not found or inaccessible: ${top.taskId}`);
       }
       const scheduler = container.resolve(TaskSchedulerService);
+      await scheduler.prepareTaskForContinuation(continuedTask, {
+        sessionId: top.chatSessionId,
+      });
       continuationRun = await scheduler.runTaskNow(continuedTask.id, {
         triggerSource: 'manual',
         runtime: {
