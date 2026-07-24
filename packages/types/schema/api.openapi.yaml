@@ -5356,6 +5356,32 @@ components:
           description: Task or ticket identifiers that must complete before this task should run.
           items:
             type: string
+        requiredResources:
+          type: array
+          description: Exclusive resources that must be acquired before provider launch.
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, id]
+            properties:
+              kind:
+                type: string
+                enum: [physical_iphone]
+              id:
+                type: string
+        waitingReason:
+          type: string
+          nullable: true
+          description: User-readable explanation shown while a paused task waits to resume.
+        waitingResourceKey:
+          type: string
+          nullable: true
+          description: Canonical exclusive resource key currently blocking the task.
+        waitingCondition:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: Durable condition that must be satisfied before the original run resumes.
         trigger:
           type: array
           items:

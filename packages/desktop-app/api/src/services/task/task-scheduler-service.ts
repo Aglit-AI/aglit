@@ -98,6 +98,7 @@ type WebhookEvent = {
 
 export type TaskExecutionRuntimeOptions = {
   admission?: TaskAdmissionDecision;
+  runId?: string;
   sessionId?: string;
   parameters?: Record<string, unknown>;
   toolArguments?: Record<string, unknown>;
@@ -246,6 +247,9 @@ const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS = 2 * 60_000;
 const DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS = 60_000;
+const DEFAULT_TASK_PROVIDER_RESTART_RETRY_MS = 15 * 60_000;
+const P0_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
+const DEFAULT_TASK_PROVIDER_REATTACH_WAIT_MS = 20_000;
 const RUNNING_ONE_TIME_TASK_RECONCILE_INTERVAL_MS = 30_000;
 const DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS = 60_000;
 const TASK_SCHEDULER_DEBUG_LOG_MAX_BYTES = 8 * 1024 * 1024;
@@ -1219,7 +1223,7 @@ function isToolError(result: unknown): boolean {
 }
 
 function isTaskSchedulingDisabled(task: Task): boolean {
-  return task.status === 'paused';
+  return task.status === 'paused' || task.status === 'draft';
 }
 
 function isTaskTerminalForAutomaticScheduling(task: Task): boolean {
@@ -1603,6 +1607,8 @@ export class TaskSchedulerService {
   private liveTaskProcessScanStartedAt = 0;
   private liveTaskProcessScanInFlight: Promise<void> | null = null;
   private taskTruthMaintenanceInFlight: Promise<void> | null = null;
+  private backfillRequested = false;
+  private backfillTimer: NodeJS.Timeout | null = null;
 
   constructor(
     @inject(TaskService) private readonly taskService: TaskService,
@@ -1876,9 +1882,101 @@ export class TaskSchedulerService {
     }
   }
 
+  private async restartRecoveredTaskProvider(
+    task: Task,
+    run: DurableTaskRun
+  ): Promise<number | null> {
+    if (!run.sessionId || isTaskSchedulingDisabled(task)) return null;
+    const agentId = getConfiguredTaskAgentId(task);
+    if (!agentId) return null;
+
+    const eventKey = this.getRecoveredTaskProviderRestartEventKey(task, run);
+    if (await this.durableRuntime.getEvent(eventKey)) return null;
+    await this.durableRuntime.appendEvent({
+      runId: run.id,
+      type: 'run.provider_restart_requested',
+      idempotencyKey: eventKey,
+      payload: { taskId: run.taskId, sessionId: run.sessionId },
+    });
+
+    try {
+      await this.toolsProviderService.executeTool(
+        TOOL_IDS.chat,
+        {
+          action: 'queue_message',
+          agent_id: agentId,
+          session_id: run.sessionId,
+          message:
+            'The task provider was interrupted. Continue the existing task and unresolved todos in this exact session; do not create a replacement task, run, or session.',
+          resume_inactive_session: true,
+          hidden: true,
+          focus: false,
+        },
+        {
+          id: eventKey,
+          agentId,
+          sessionId: run.sessionId,
+          hiddenFromConversation: true,
+          metadata: {
+            taskId: run.taskId,
+            taskRunId: run.id,
+            taskRunOwnerId: this.leaseOwnerId,
+            recoveredProviderRestart: true,
+          },
+        }
+      );
+    } catch (error) {
+      appendTaskSchedulerDebugLog('durable_runtime.provider_restart_failed', {
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
+
+    const deadline = Date.now() + DEFAULT_TASK_PROVIDER_REATTACH_WAIT_MS;
+    let providerPid: number | null = null;
+    while (Date.now() < deadline) {
+      const currentRun = await this.durableRuntime.get(run.id);
+      if (
+        !currentRun ||
+        currentRun.ownerId !== this.leaseOwnerId ||
+        (currentRun.state !== 'starting' && currentRun.state !== 'running')
+      ) {
+        break;
+      }
+      const attachedPid = currentRun.providerPid;
+      const persistedPid = this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
+      providerPid = attachedPid ?? persistedPid;
+      if (providerPid && this.isManagedProviderProcessAlive(providerPid)) {
+        break;
+      }
+      providerPid = null;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    appendTaskSchedulerDebugLog('durable_runtime.provider_restart_requested', {
+      taskId: run.taskId,
+      runId: run.id,
+      sessionId: run.sessionId,
+      providerPid,
+    });
+    return providerPid;
+  }
+
+  private getRecoveredTaskProviderRestartEventKey(task: Task, run: DurableTaskRun): string {
+    const restartRetryMs =
+      getTaskPriority(task) === 'p0'
+        ? P0_TASK_PROVIDER_RESTART_RETRY_MS
+        : DEFAULT_TASK_PROVIDER_RESTART_RETRY_MS;
+    const retryBucket = Math.floor(Date.now() / restartRetryMs);
+    return `${run.id}:provider-restart-requested:${getTaskPriority(task)}:${retryBucket}`;
+  }
+
   private async reconcileRecoveredDurableRuns(): Promise<void> {
     const runs = await this.durableRuntime.list(500);
     const liveRunsByTaskSession = new Map<string, (typeof runs)[number]>();
+    const liveRunsByTask = new Map<string, (typeof runs)[number]>();
     for (const run of runs) {
       if (
         !run.sessionId ||
@@ -1892,6 +1990,10 @@ export class TaskSchedulerService {
       const current = liveRunsByTaskSession.get(key);
       if (!current || run.enqueuedAt > current.enqueuedAt) {
         liveRunsByTaskSession.set(key, run);
+      }
+      const currentForTask = liveRunsByTask.get(run.taskId);
+      if (!currentForTask || run.enqueuedAt > currentForTask.enqueuedAt) {
+        liveRunsByTask.set(run.taskId, run);
       }
       if (run.ownerId && run.ownerId !== this.leaseOwnerId) {
         const adopted = await this.durableRuntime.adoptProviderOwner({
@@ -1916,8 +2018,30 @@ export class TaskSchedulerService {
       }
     }
     for (const run of runs) {
-      if (run.state !== 'waiting' || run.attempt === 0) continue;
-      const task = await this.taskService.getTask(run.taskId).catch(() => null);
+      if (run.attempt === 0) continue;
+      let task: Task | null = null;
+      if (run.state === 'failed' && run.sessionId) {
+        task = await this.taskService.getTask(run.taskId).catch(() => null);
+        const latestRun = task ? await this.getLatestTaskRun(run.taskId) : null;
+        if (
+          task?.status === 'active' &&
+          latestRun?.id === run.id &&
+          latestRun.status === 'failed' &&
+          this.isRuntimeInterruptionFailure(latestRun)
+        ) {
+          const resumed = await this.durableRuntime.resume(run.id);
+          appendTaskSchedulerDebugLog('durable_runtime.interrupted_run_requeued', {
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+            resumed,
+          });
+          if (resumed) this.requestBackfillTick();
+        }
+        continue;
+      }
+      if (run.state !== 'waiting') continue;
+      task ??= await this.taskService.getTask(run.taskId).catch(() => null);
       if (task?.status === 'paused') {
         await this.durableRuntime.setState(run.id, 'paused');
         appendTaskSchedulerDebugLog('durable_runtime.paused_task_run_reconciled', {
@@ -1950,30 +2074,36 @@ export class TaskSchedulerService {
       const liveRun = run.sessionId
         ? liveRunsByTaskSession.get(`${run.taskId}\u0000${run.sessionId}`)
         : null;
-      if (liveRun && liveRun.id !== run.id && liveRun.enqueuedAt > run.enqueuedAt) {
+      const newerLiveRun = liveRun ?? liveRunsByTask.get(run.taskId);
+      if (newerLiveRun && newerLiveRun.id !== run.id && newerLiveRun.enqueuedAt > run.enqueuedAt) {
         await this.durableRuntime.finish({
           runId: run.id,
           state: 'cancelled',
           eventType: 'run.superseded',
-          eventKey: `${run.id}:superseded:${liveRun.id}`,
+          eventKey: `${run.id}:superseded:${newerLiveRun.id}`,
           payload: {
             taskId: run.taskId,
             sessionId: run.sessionId,
-            supersededByRunId: liveRun.id,
+            supersededByRunId: newerLiveRun.id,
           },
         });
         appendTaskSchedulerDebugLog('durable_runtime.superseded_waiting_cancelled', {
           taskId: run.taskId,
           runId: run.id,
           sessionId: run.sessionId,
-          supersededByRunId: liveRun.id,
+          supersededByRunId: newerLiveRun.id,
         });
         continue;
       }
       const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
+      const recoverableProviderFailure = Boolean(
+        task?.status === 'active' &&
+        persistedRun?.status === 'failed' &&
+        this.isRuntimeInterruptionFailure(persistedRun)
+      );
       if (
         persistedRun?.status === 'succeeded' ||
-        persistedRun?.status === 'failed' ||
+        (persistedRun?.status === 'failed' && !recoverableProviderFailure) ||
         persistedRun?.status === 'cancelled'
       ) {
         await this.durableRuntime.setState(run.id, persistedRun.status);
@@ -1982,21 +2112,79 @@ export class TaskSchedulerService {
       if (!run.sessionId) {
         continue;
       }
-      // recoverExpired() deliberately clears provider_pid when it relinquishes an expired lease.
-      // The provider process itself may still be alive and connected through the stable supervisor,
-      // so recover its exact task/session identity from the persisted invocation before allowing the
-      // waiting row to become eligible for a new launch.
-      const recoveredProviderPid = this.readPersistedProviderInvocationPid(
-        run.sessionId,
-        run.taskId
-      );
-      if (!recoveredProviderPid) continue;
+      // A recovered provider may still be alive even though lease recovery cleared the durable
+      // PID. Adopt that exact process without consuming a new admission slot. When no provider is
+      // alive, reserve capacity before claiming the row: otherwise every scheduler tick claims and
+      // requeues capacity-blocked P1/P2 work, incrementing attempts and amplifying SQLite writes
+      // without any chance of launching. P0 recovery remains unblocked because the shared
+      // admission controller explicitly bypasses ordinary concurrency for P0.
+      let recoveredProviderPid = this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
+      if (!recoveredProviderPid && !task) {
+        await this.durableRuntime.finish({
+          runId: run.id,
+          state: 'cancelled',
+          eventType: 'run.cancelled',
+          eventKey: `${run.id}:task-missing`,
+          payload: {
+            taskId: run.taskId,
+            sessionId: run.sessionId,
+            reason: 'task_missing',
+          },
+        });
+        appendTaskSchedulerDebugLog('durable_runtime.missing_task_run_cancelled', {
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+        });
+        continue;
+      }
+      if (
+        !recoveredProviderPid &&
+        task &&
+        (await this.durableRuntime.getEvent(
+          this.getRecoveredTaskProviderRestartEventKey(task, run)
+        ))
+      ) {
+        // The restart request for this bounded retry window was already dispatched. Leave the
+        // durable row untouched until that provider attaches or the next window opens instead of
+        // claiming/requeueing it on every scheduler tick.
+        continue;
+      }
+      const recoveryAdmission = recoveredProviderPid
+        ? null
+        : reserveAutomaticProviderStart({
+            source: 'stale-recovery',
+            reservationId: `task-scheduler:${run.id}:recovery:${run.attempt + 1}`,
+            sessionIds: [run.sessionId],
+            taskIds: [run.taskId, task?.ticketId].filter(
+              (value): value is string => typeof value === 'string' && value.length > 0
+            ),
+            priority: task ? getTaskPriority(task) : 'p2',
+          });
+      if (recoveryAdmission && !recoveryAdmission.accepted) {
+        continue;
+      }
+      // Claim before launching a replacement. The provider startup path attaches its PID to this
+      // exact run and owner; launching while the row is still waiting makes that attach fail and
+      // immediately terminates the replacement process.
       const claimed = await this.durableRuntime.claim(
         run.id,
         this.leaseOwnerId,
         Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
       );
       if (!claimed) {
+        recoveryAdmission?.reservation.release();
+        continue;
+      }
+      // recoverExpired() deliberately clears provider_pid when it relinquishes an expired lease.
+      // The provider process itself may still be alive and connected through the stable supervisor,
+      // so recover its exact task/session identity before launching a replacement.
+      if (!recoveredProviderPid && task) {
+        recoveredProviderPid = await this.restartRecoveredTaskProvider(task, claimed);
+      }
+      recoveryAdmission?.reservation.release();
+      if (!recoveredProviderPid) {
+        await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
         continue;
       }
       const attached = await this.durableRuntime.attachProviderForRun({
@@ -2007,6 +2195,7 @@ export class TaskSchedulerService {
         providerPid: recoveredProviderPid,
       });
       if (!attached) {
+        await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
         continue;
       }
       await this.durableRuntime.heartbeat(
@@ -2027,6 +2216,22 @@ export class TaskSchedulerService {
         providerPid: recoveredProviderPid,
         ownerId: this.leaseOwnerId,
       });
+      if (recoverableProviderFailure && persistedRun) {
+        const {
+          finishedAt: _finishedAt,
+          errorDetails: _errorDetails,
+          ...resumedRun
+        } = persistedRun;
+        await this.taskService.recordTaskRun(run.taskId, {
+          ...resumedRun,
+          status: 'running',
+          summary: `Task "${task?.name || run.taskId}" resumed after a provider interruption.`,
+        });
+        await this.taskService.updateTask(run.taskId, {
+          status: 'active',
+          nextRunAt: null,
+        });
+      }
     }
   }
 
@@ -2149,10 +2354,14 @@ export class TaskSchedulerService {
       clearInterval(this.taskTruthMaintenanceTimer);
       this.taskTruthMaintenanceTimer = null;
     }
+    if (this.backfillTimer) {
+      clearTimeout(this.backfillTimer);
+      this.backfillTimer = null;
+    }
     console.log('🛑 [TaskScheduler] Stopped');
   }
 
-  private runTickIfIdle(source: 'Initial' | 'Scheduled'): void {
+  private runTickIfIdle(source: 'Initial' | 'Scheduled' | 'Backfill'): void {
     if (this.leaseCheckInFlight) {
       appendTaskSchedulerDebugLog('tick.skip.lease_check_in_flight', { source });
       return;
@@ -2161,8 +2370,31 @@ export class TaskSchedulerService {
       if (this.leaseCheckInFlight === leaseCheck) {
         this.leaseCheckInFlight = null;
       }
+      if (this.backfillRequested) {
+        this.scheduleBackfillTick();
+      }
     });
     this.leaseCheckInFlight = leaseCheck;
+  }
+
+  private requestBackfillTick(): void {
+    if (this.disposed) return;
+    this.backfillRequested = true;
+    this.scheduleBackfillTick();
+  }
+
+  private scheduleBackfillTick(): void {
+    if (this.disposed || this.backfillTimer) return;
+    this.backfillTimer = setTimeout(() => {
+      this.backfillTimer = null;
+      if (!this.backfillRequested) return;
+      if (this.leaseCheckInFlight || this.tickInFlight) {
+        return;
+      }
+      this.backfillRequested = false;
+      this.runTickIfIdle('Backfill');
+    }, 25);
+    this.backfillTimer.unref?.();
   }
 
   private runTaskTruthMaintenanceIfIdle(): void {
@@ -2205,7 +2437,9 @@ export class TaskSchedulerService {
       });
   }
 
-  private async runTickIfIdleAfterLeaseCheck(source: 'Initial' | 'Scheduled'): Promise<void> {
+  private async runTickIfIdleAfterLeaseCheck(
+    source: 'Initial' | 'Scheduled' | 'Backfill'
+  ): Promise<void> {
     if (this.tickInFlight) {
       const elapsedMs =
         this.tickInFlightStartedAt > 0 ? Date.now() - this.tickInFlightStartedAt : 0;
@@ -2238,6 +2472,9 @@ export class TaskSchedulerService {
         if (this.tickInFlight === tickPromise) {
           this.tickInFlight = null;
           this.tickInFlightStartedAt = 0;
+        }
+        if (this.backfillRequested) {
+          this.scheduleBackfillTick();
         }
       });
     this.tickInFlight = tickPromise;
@@ -2293,6 +2530,7 @@ export class TaskSchedulerService {
     } else {
       this.runningTaskKeyCounts.delete(singleFlightKey);
     }
+    this.requestBackfillTick();
   }
 
   private shouldSeedDefaultEmailRouterStartupBaseline(
@@ -2721,6 +2959,77 @@ export class TaskSchedulerService {
       resumedRunId: resumed && pausedRun ? pausedRun.id : null,
       clearedSessionIds: [...sessionIds],
     };
+  }
+
+  public async pauseTaskUntil(input: {
+    task: Task;
+    runId?: string;
+    sessionId?: string;
+    reason: string;
+    condition: Record<string, unknown>;
+    resourceKey?: string;
+  }): Promise<DurableTaskRun> {
+    const runs = await this.durableRuntime.list(500);
+    const run = runs
+      .filter(
+        candidate =>
+          candidate.taskId === input.task.id &&
+          candidate.state === 'running' &&
+          (!input.runId || candidate.id === input.runId) &&
+          (!input.sessionId || candidate.sessionId === input.sessionId)
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!run) throw new Error('No active durable run matches this task/session.');
+    const paused = await this.durableRuntime.pauseUntil({
+      runId: run.id,
+      ownerId: this.leaseOwnerId,
+      reason: input.reason,
+      condition: input.condition,
+      resourceKey: input.resourceKey,
+    });
+    if (!paused) throw new Error(`Durable run ${run.id} could not be paused atomically.`);
+    await this.taskService.updateTask(input.task.id, {
+      status: 'paused',
+      nextRunAt: null,
+      waitingReason: input.reason,
+      waitingResourceKey: input.resourceKey ?? null,
+      waitingCondition: input.condition,
+    });
+    this.terminateTaskProviderInvocations(input.task, { markSessionCancelled: false });
+    return (await this.durableRuntime.get(run.id))!;
+  }
+
+  public async getActiveTaskForSession(sessionId: string): Promise<Task | null> {
+    const run = (await this.durableRuntime.list(500))
+      .filter(
+        candidate =>
+          candidate.sessionId === sessionId &&
+          (candidate.state === 'starting' || candidate.state === 'running')
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    return run ? this.taskService.getTask(run.taskId) : null;
+  }
+
+  public async resumeTaskRun(task: Task, runId?: string): Promise<DurableTaskRun | null> {
+    const runs = await this.durableRuntime.list(500);
+    const run = runs
+      .filter(
+        candidate =>
+          candidate.taskId === task.id &&
+          candidate.state === 'paused' &&
+          (!runId || candidate.id === runId)
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!run || !(await this.durableRuntime.resume(run.id))) return null;
+    await this.taskService.updateTask(task.id, {
+      status: 'active',
+      nextRunAt: null,
+      waitingReason: null,
+      waitingResourceKey: null,
+      waitingCondition: null,
+    });
+    void this.tick();
+    return (await this.durableRuntime.get(run.id))!;
   }
 
   public async stopTaskForTerminalStatus(
@@ -3181,6 +3490,14 @@ export class TaskSchedulerService {
       this.decrementActiveRun(task.id);
       throw error;
     }
+    if (execution.waitingForResource) {
+      admission.reservation.release();
+      this.decrementActiveRun(task.id);
+      return {
+        runId: execution.runId,
+        sessionId: execution.sessionId,
+      };
+    }
     void execution.completion.finally(async () => {
       await this.waitForProviderStartupOrTerminalRun(task, execution.runId);
       admission.reservation.release();
@@ -3434,6 +3751,14 @@ export class TaskSchedulerService {
         }
         throw error;
       }
+      if (execution.waitingForResource) {
+        admission.reservation.release();
+        this.decrementActiveRun(task.id);
+        if (claimedEmailMessageId && --startedEmailRunCount <= 0) {
+          this.inFlightEmailMessageIds.delete(claimedEmailMessageId);
+        }
+        continue;
+      }
       void execution.completion.finally(async () => {
         await this.waitForProviderStartupOrTerminalRun(task, execution.runId);
         if (emailInbound) {
@@ -3682,6 +4007,12 @@ export class TaskSchedulerService {
             this.decrementActiveRun(task.id);
             throw error;
           }
+          if (execution.waitingForResource) {
+            admission.reservation.release();
+            this.inFlightEmailMessageIds.delete(inbound.messageId);
+            this.decrementActiveRun(task.id);
+            continue;
+          }
           void execution.completion.finally(async () => {
             await this.waitForProviderStartupOrTerminalRun(task, execution.runId);
             try {
@@ -3708,7 +4039,77 @@ export class TaskSchedulerService {
     }
   }
 
+  private async resumeSatisfiedWaits(): Promise<void> {
+    const pausedRuns = (await this.durableRuntime.list(500)).filter(
+      run => run.state === 'paused' && run.waitCondition
+    );
+    for (const run of pausedRuns) {
+      const condition = run.waitCondition!;
+      const type = condition.type;
+      let satisfied = false;
+      if (type === 'resource_available') {
+        const resourceKey =
+          typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
+        satisfied = Boolean(
+          resourceKey && (await this.durableRuntime.isLeaseAvailable(resourceKey))
+        );
+      } else if (type === 'task_completed' && typeof condition.task_id === 'string') {
+        const prerequisite = await this.taskService.getTask(condition.task_id);
+        satisfied = prerequisite?.status === 'completed';
+      } else if (
+        type === 'action_completed' &&
+        typeof condition.task_id === 'string' &&
+        typeof condition.action_id === 'string'
+      ) {
+        const prerequisiteRuns = await this.taskService.listTaskRuns(condition.task_id);
+        const matchingRun = prerequisiteRuns.find(
+          candidate => !condition.run_id || candidate.id === condition.run_id
+        );
+        const workflowContext = (
+          matchingRun?.actionSnapshot as
+            | { workflowContext?: { nodes?: Record<string, { status?: string }> } }
+            | undefined
+        )?.workflowContext;
+        satisfied = workflowContext?.nodes?.[condition.action_id]?.status === 'succeeded';
+      }
+      if (!satisfied || !(await this.durableRuntime.resume(run.id))) continue;
+      const task = await this.taskService.getTask(run.taskId);
+      if (task) {
+        await this.taskService.updateTask(task.id, {
+          status: 'active',
+          nextRunAt: null,
+          waitingReason: null,
+          waitingResourceKey: null,
+          waitingCondition: null,
+        });
+      }
+      await this.durableRuntime.appendEvent({
+        runId: run.id,
+        type: 'run.resumed',
+        idempotencyKey: `${run.id}:resumed:${run.updatedAt}`,
+        payload: { condition },
+      });
+      if (task) {
+        void this.runTaskNow(task.id, {
+          triggerSource: 'manual',
+          runtime: {
+            runId: run.id,
+            ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+          },
+        }).catch(error => {
+          appendTaskSchedulerDebugLog('run.resume.launch_failed', {
+            taskId: task.id,
+            runId: run.id,
+            sessionId: run.sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
+    }
+  }
+
   private async tick(): Promise<void> {
+    await this.resumeSatisfiedWaits();
     if (this.disposed) {
       appendTaskSchedulerDebugLog('tick.disposed');
       return;
@@ -3915,7 +4316,7 @@ export class TaskSchedulerService {
       }
 
       const reservationId = `task-scheduler:${task.id}:time:${now.getTime()}`;
-      let admission = reserveAutomaticProviderStart({
+      const admission = reserveAutomaticProviderStart({
         source: 'task-scheduler',
         reservationId,
         sessionIds: [this.getExistingTaskSessionId(task)].filter(
@@ -3927,40 +4328,11 @@ export class TaskSchedulerService {
         priority: getTaskPriority(task),
         p0TaskIds,
       });
-      let admissionDecision: TaskAdmissionDecision = {
+      const admissionDecision: TaskAdmissionDecision = {
         outcome: 'accepted',
         priority: getTaskPriority(task),
         reason: 'capacity_available',
       };
-      if (
-        !admission.accepted &&
-        admission.reason === 'max_concurrency' &&
-        getTaskPriority(task) === 'p0'
-      ) {
-        const reclaimed = await this.reclaimCapacityForP0(task);
-        if (reclaimed) {
-          admission = reserveAutomaticProviderStart({
-            source: 'task-scheduler',
-            reservationId,
-            sessionIds: [this.getExistingTaskSessionId(task)].filter(
-              (value): value is string => typeof value === 'string' && value.length > 0
-            ),
-            taskIds: [task.id, task.ticketId].filter(
-              (value): value is string => typeof value === 'string' && value.length > 0
-            ),
-            priority: 'p0',
-            p0TaskIds,
-          });
-          admissionDecision = {
-            outcome: 'priority_reclaimed',
-            priority: 'p0',
-            reason: 'max_concurrency_reclaimed',
-            reclaimedTaskId: reclaimed.taskId,
-            reclaimedSessionId: reclaimed.sessionId,
-            reclaimedPriority: reclaimed.priority,
-          };
-        }
-      }
       if (!admission.accepted) {
         dueCandidates[dueCandidates.length - 1].reason = admission.reason;
         continue;
@@ -4002,6 +4374,13 @@ export class TaskSchedulerService {
         console.error(`❌ [TaskScheduler] Failed to start scheduled task ${task.id}:`, error);
         continue;
       }
+      if (execution.waitingForResource) {
+        dueCandidates[dueCandidates.length - 1].reason = 'waiting_for_resource';
+        admission.reservation.release();
+        this.decrementActiveRun(task.id);
+        scheduledStartsReservedThisTick = Math.max(0, scheduledStartsReservedThisTick - 1);
+        continue;
+      }
       appendTaskSchedulerDebugLog('task.launch.started', {
         taskId: task.id,
         ticketId: task.ticketId,
@@ -4019,7 +4398,7 @@ export class TaskSchedulerService {
         .catch(error => {
           console.error(`❌ [TaskScheduler] Scheduled task ${task.id} failed:`, error);
         });
-      if (scheduledStartsReservedThisTick >= maxStartsThisTick) {
+      if (!isP0 && scheduledStartsReservedThisTick >= maxStartsThisTick) {
         break;
       }
     }
@@ -4148,7 +4527,13 @@ export class TaskSchedulerService {
       emailInbound?: Parameters<TaskEmailRelayService['bindInboundToSession']>[0];
       emailReplyMailbox?: string | null;
     }
-  ): Promise<{ runId: string; sessionId: string; agentId?: string; completion: Promise<void> }> {
+  ): Promise<{
+    runId: string;
+    sessionId: string;
+    agentId?: string;
+    completion: Promise<void>;
+    waitingForResource?: string;
+  }> {
     const executableNode = task.sequence?.tool as TaskActionNode | undefined;
     if (!executableNode || executableNode.type !== 'call-tool' || !executableNode.config?.toolId) {
       throw new InvalidTaskDefinitionError(task.id, task.name);
@@ -4160,7 +4545,7 @@ export class TaskSchedulerService {
       );
     }
     const startedAt = new Date();
-    let runId: string = randomUUID();
+    let runId: string = options?.runtime?.runId ?? randomUUID();
     const triggerSource = options?.triggerSource ?? 'time';
     if (
       isTaskResumptionDisabled() &&
@@ -4221,6 +4606,16 @@ export class TaskSchedulerService {
       options?.runtime?.sessionId ??
       (reusableChatSessionExists ? reusableTaskSessionId : null) ??
       (shouldUseFreshRunSession ? runId : newTaskSessionId);
+    const scheduledTimeTrigger = getTimeTrigger(task.trigger);
+    const onceTriggerIdentity =
+      scheduledTimeTrigger?.frequency === 'once'
+        ? (computeEarliestTriggerTime(scheduledTimeTrigger)?.toISOString() ??
+          [
+            scheduledTimeTrigger.startDate,
+            scheduledTimeTrigger.timeOfDay,
+            scheduledTimeTrigger.timezone,
+          ].join(':'))
+        : null;
     const triggerIdentity = options?.emailInbound?.messageId
       ? `email:${options.emailInbound.messageId}`
       : options?.triggerEvent
@@ -4230,12 +4625,32 @@ export class TaskSchedulerService {
             )
             .digest('hex')}`
         : triggerSource === 'time'
-          ? `time:${task.nextRunAt ?? startedAt.toISOString()}`
+          ? onceTriggerIdentity
+            ? `time:once:${onceTriggerIdentity}`
+            : `time:${task.nextRunAt ?? startedAt.toISOString()}`
           : `${triggerSource}:${runId}`;
     const { run: durableRun, deduplicated } = await this.taskRunEnqueue.enqueue({
       taskId: task.id,
       runId,
       sessionId: taskSessionId,
+      resourceKey: (() => {
+        const resources =
+          (
+            task as Task & {
+              requiredResources?: Array<{ kind?: string; id?: string }>;
+              required_resources?: Array<{ kind?: string; id?: string }>;
+            }
+          ).requiredResources ??
+          (
+            task as Task & {
+              required_resources?: Array<{ kind?: string; id?: string }>;
+            }
+          ).required_resources;
+        const resource = resources?.find(
+          candidate => candidate.kind === 'physical_iphone' && candidate.id?.trim()
+        );
+        return resource ? `physical_iphone:${resource.id!.trim()}` : undefined;
+      })(),
       priority: ((task as Record<string, unknown>).priority === 'p0' ||
       (task as Record<string, unknown>).priority === 'p1'
         ? (task as Record<string, unknown>).priority
@@ -4249,9 +4664,19 @@ export class TaskSchedulerService {
     });
     if (deduplicated) {
       if (durableRun.state !== 'waiting') {
-        throw new Error(
-          `Trigger is already owned by durable run ${durableRun.id} in state ${durableRun.state}`
-        );
+        appendTaskSchedulerDebugLog('durable_runtime.single_flight_reused', {
+          taskId: task.id,
+          requestedRunId: runId,
+          durableRunId: durableRun.id,
+          durableState: durableRun.state,
+          sessionId: durableRun.sessionId,
+        });
+        return {
+          runId: durableRun.id,
+          sessionId: durableRun.sessionId ?? taskSessionId,
+          ...(configuredAgentId ? { agentId: configuredAgentId } : {}),
+          completion: Promise.resolve(),
+        };
       }
       // A prior generation may have durably enqueued the trigger before it acquired a provider
       // lease. Reuse that exact run/session identity instead of creating a replacement run or
@@ -4260,9 +4685,42 @@ export class TaskSchedulerService {
       taskSessionId = durableRun.sessionId ?? taskSessionId;
     }
     const durableLeaseMs = Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000);
-    const claimedRun = await this.durableRuntime.claim(runId, this.leaseOwnerId, durableLeaseMs);
+    let claimedRun = await this.durableRuntime.claim(runId, this.leaseOwnerId, durableLeaseMs);
     if (!claimedRun) {
-      throw new Error(`Durable run ${runId} could not be claimed by ${this.leaseOwnerId}`);
+      if (durableRun.resourceKey) {
+        const reason = `Waiting for exclusive access to ${durableRun.resourceKey}.`;
+        const paused = await this.durableRuntime.waitForResource(runId, reason);
+        if (!paused) {
+          claimedRun = await this.durableRuntime.claim(runId, this.leaseOwnerId, durableLeaseMs);
+        }
+        if (!claimedRun) {
+          await this.taskService.updateTask(task.id, {
+            status: 'paused',
+            nextRunAt: null,
+            waitingReason: reason,
+            waitingResourceKey: durableRun.resourceKey,
+            waitingCondition: {
+              type: 'resource_available',
+              resource_key: durableRun.resourceKey,
+            },
+          });
+          await this.durableRuntime.appendEvent({
+            runId,
+            type: 'run.waiting_for_resource',
+            idempotencyKey: `${runId}:waiting:${durableRun.resourceKey}`,
+            payload: { resourceKey: durableRun.resourceKey, reason },
+          });
+          return {
+            runId,
+            sessionId: taskSessionId,
+            completion: Promise.resolve(),
+            waitingForResource: durableRun.resourceKey,
+          };
+        }
+      }
+      if (!claimedRun) {
+        throw new Error(`Durable run ${runId} could not be claimed by ${this.leaseOwnerId}`);
+      }
     }
     await this.durableRuntime.appendEvent({
       runId,
@@ -5377,6 +5835,18 @@ export class TaskSchedulerService {
       return null;
     }
 
+    if (timeTrigger.frequency === 'once' && !task.lastRunAt) {
+      const pending = task.nextRunAt ? new Date(task.nextRunAt) : null;
+      if (pending && Number.isFinite(pending.getTime())) {
+        return pending;
+      }
+      const earliest = computeEarliestTriggerTime(timeTrigger);
+      if (!earliest || earliest <= now) {
+        await this.taskService.updateTask(task.id, { nextRunAt: now.toISOString() });
+        return now;
+      }
+    }
+
     if (timeTrigger.frequency === 'once' && task.lastRunAt) {
       const inspectionFingerprint = [
         task.lastRunAt,
@@ -5525,9 +5995,18 @@ export class TaskSchedulerService {
           }
           const existingRetryAt = task.nextRunAt ? new Date(task.nextRunAt) : null;
           if (existingRetryAt && Number.isFinite(existingRetryAt.getTime())) {
-            return existingRetryAt.getTime() > now.getTime() ? existingRetryAt : now;
+            if (getTaskPriority(task) !== 'p0' && existingRetryAt.getTime() > now.getTime()) {
+              return existingRetryAt;
+            }
+            if (existingRetryAt.getTime() > now.getTime()) {
+              await this.taskService.updateTask(task.id, { nextRunAt: now.toISOString() });
+            }
+            return now;
           }
-          const retryAt = new Date(now.getTime() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS);
+          const retryAt = new Date(
+            now.getTime() +
+              (getTaskPriority(task) === 'p0' ? 0 : DEFAULT_TASK_FAILURE_RETRY_DELAY_MS)
+          );
           await this.taskService.updateTask(task.id, {
             nextRunAt: retryAt.toISOString(),
             status: 'active',

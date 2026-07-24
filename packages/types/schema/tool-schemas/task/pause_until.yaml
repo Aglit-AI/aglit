@@ -1,0 +1,84 @@
+$defs:
+  P1TaskPauseUntilInput:
+    type: object
+    additionalProperties: false
+    required: [action, reason, condition]
+    properties:
+      action:
+        type: string
+        const: pause_until
+        description: Atomically pause the current task run and release provider/admission ownership until the condition is satisfied.
+      task_id:
+        type: string
+        description: Task id. Defaults to the task owning the current session.
+      run_id:
+        type: string
+        description: Durable run id. Defaults to the active run for session_id.
+      session_id:
+        type: string
+        description: Existing task chat session to resume; defaults to the current session.
+      reason:
+        type: string
+        minLength: 1
+        description: User-readable reason shown while the task is waiting.
+      resource:
+        type: object
+        additionalProperties: false
+        required: [kind, id]
+        properties:
+          kind:
+            type: string
+            enum: [physical_iphone]
+          id:
+            type: string
+            minLength: 1
+      condition:
+        oneOf:
+          - type: object
+            additionalProperties: false
+            required: [type, resource_key]
+            properties:
+              type:
+                type: string
+                const: resource_available
+              resource_key:
+                type: string
+                minLength: 1
+          - type: object
+            additionalProperties: false
+            required: [type, task_id]
+            properties:
+              type:
+                type: string
+                const: task_completed
+              task_id:
+                type: string
+                minLength: 1
+          - type: object
+            additionalProperties: false
+            required: [type, task_id, action_id]
+            properties:
+              type:
+                type: string
+                const: action_completed
+              task_id:
+                type: string
+                minLength: 1
+              run_id:
+                type: string
+              action_id:
+                type: string
+                minLength: 1
+  P1TaskPauseUntilOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, task_id, run_id, session_id, status, reason, condition]
+    properties:
+      success: { type: boolean, const: true }
+      action: { type: string, const: pause_until }
+      task_id: { type: string }
+      run_id: { type: string }
+      session_id: { type: string }
+      status: { type: string, const: waiting }
+      reason: { type: string }
+      condition: { type: object, additionalProperties: true }

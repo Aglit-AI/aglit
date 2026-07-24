@@ -237,6 +237,8 @@ p1_task:
       - $ref: ./list.yaml#/$defs/P1TaskListInput
       - $ref: ./get.yaml#/$defs/P1TaskGetInput
       - $ref: ./run.yaml#/$defs/P1TaskRunInput
+      - $ref: ./pause_until.yaml#/$defs/P1TaskPauseUntilInput
+      - $ref: ./resume.yaml#/$defs/P1TaskResumeInput
       - $ref: ./cancel.yaml#/$defs/P1TaskCancelInput
       - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsInput
       - $ref: ./get_run.yaml#/$defs/P1TaskGetRunInput
@@ -264,6 +266,8 @@ p1_task:
         list: ./list.yaml#/$defs/P1TaskListInput
         get: ./get.yaml#/$defs/P1TaskGetInput
         run: ./run.yaml#/$defs/P1TaskRunInput
+        pause_until: ./pause_until.yaml#/$defs/P1TaskPauseUntilInput
+        resume: ./resume.yaml#/$defs/P1TaskResumeInput
         cancel: ./cancel.yaml#/$defs/P1TaskCancelInput
         list_runs: ./list_runs.yaml#/$defs/P1TaskListRunsInput
         get_run: ./get_run.yaml#/$defs/P1TaskGetRunInput
@@ -418,6 +422,8 @@ p1_task:
       - $ref: ./list.yaml#/$defs/P1TaskListOutput
       - $ref: ./get.yaml#/$defs/P1TaskGetOutput
       - $ref: ./run.yaml#/$defs/P1TaskRunOutput
+      - $ref: ./pause_until.yaml#/$defs/P1TaskPauseUntilOutput
+      - $ref: ./resume.yaml#/$defs/P1TaskResumeOutput
       - $ref: ./cancel.yaml#/$defs/P1TaskCancelOutput
       - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsOutput
       - $ref: ./get_run.yaml#/$defs/P1TaskGetRunOutput

@@ -24,6 +24,9 @@ export type DurableTaskRun = {
   ownerId: string | null;
   leaseExpiresAt: number | null;
   providerPid: number | null;
+  resourceKey: string | null;
+  waitReason: string | null;
+  waitCondition: Record<string, unknown> | null;
   availableAt: number;
   enqueuedAt: number;
   startedAt: number | null;
@@ -58,6 +61,9 @@ type RuntimeRunRow = {
   owner_id: string | null;
   lease_expires_at: number | null;
   provider_pid: number | null;
+  resource_key: string | null;
+  wait_reason: string | null;
+  wait_condition: string | null;
   available_at: number;
   enqueued_at: number;
   started_at: number | null;
@@ -83,6 +89,11 @@ function mapRun(row: RuntimeRunRow | null): DurableTaskRun | null {
     ownerId: row.owner_id,
     leaseExpiresAt: row.lease_expires_at,
     providerPid: row.provider_pid,
+    resourceKey: row.resource_key,
+    waitReason: row.wait_reason,
+    waitCondition: row.wait_condition
+      ? (JSON.parse(row.wait_condition) as Record<string, unknown>)
+      : null,
     availableAt: row.available_at,
     enqueuedAt: row.enqueued_at,
     startedAt: row.started_at,
@@ -142,6 +153,13 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime<boolean>('lease.release', { resourceKey, ownerId });
   }
 
+  isLeaseAvailable(resourceKey: string): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('lease.available', {
+      resourceKey,
+      now: Date.now(),
+    });
+  }
+
   async enqueue(input: {
     taskId: string;
     sessionId?: string;
@@ -151,6 +169,7 @@ export class DurableTaskRuntimeStore {
     availableAt?: number;
     payload?: Record<string, unknown>;
     runId?: string;
+    resourceKey?: string;
   }): Promise<DurableTaskRun> {
     const row = await this.storage.taskRuntime<RuntimeRunRow>('run.enqueue', {
       id: input.runId ?? randomUUID(),
@@ -161,6 +180,7 @@ export class DurableTaskRuntimeStore {
       priority: priorityRank[input.priority ?? 'p2'],
       availableAt: input.availableAt,
       payload: input.payload,
+      resourceKey: input.resourceKey,
     });
     return mapRun(row)!;
   }
@@ -240,12 +260,37 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime<boolean>('run.requeue-owned-provider', input);
   }
 
+  requeueOwnedStartup(runId: string, ownerId: string): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.requeue-owned-startup', {
+      runId,
+      ownerId,
+    });
+  }
+
   markRunning(runId: string, ownerId: string): Promise<boolean> {
     return this.storage.taskRuntime<boolean>('run.mark-running', { runId, ownerId });
   }
 
   pause(runId: string, ownerId: string): Promise<boolean> {
     return this.storage.taskRuntime<boolean>('run.pause', { runId, ownerId });
+  }
+
+  pauseUntil(input: {
+    runId: string;
+    ownerId: string;
+    reason: string;
+    condition: Record<string, unknown>;
+    resourceKey?: string;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.pause-until', input);
+  }
+
+  waitForResource(runId: string, reason: string): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.wait-for-resource', {
+      runId,
+      reason,
+      now: Date.now(),
+    });
   }
 
   resume(runId: string, availableAt = Date.now()): Promise<boolean> {

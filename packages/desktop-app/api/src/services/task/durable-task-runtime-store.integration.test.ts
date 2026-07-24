@@ -14,6 +14,9 @@ type RunRow = {
   state: string;
   owner_id: string | null;
   provider_pid: number | null;
+  resource_key: string | null;
+  wait_reason: string | null;
+  wait_condition: string | null;
 };
 
 const backends: SqliteStorageBackend[] = [];
@@ -295,7 +298,7 @@ describe('durable task runtime SQLite worker integration', () => {
       id: 'pre-pid',
       state: 'waiting',
       owner_id: null,
-      provider_pid: 42_424,
+      provider_pid: null,
     });
   });
 
@@ -437,5 +440,160 @@ describe('durable task runtime SQLite worker integration', () => {
       state: 'succeeded',
       owner_id: null,
     });
+  });
+
+  it('serializes physical iPhone providers and resumes the original durable run', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-iphone-lease-'));
+    roots.push(root);
+    const databasePath = path.join(root, 'runtime.sqlite');
+    const first = new ProcessHarness(databasePath);
+    const second = new ProcessHarness(databasePath);
+    processes.push(first, second);
+    await Promise.all([first.ready, second.ready]);
+
+    const resourceKey = 'physical_iphone:00000000-0000000000000000';
+    for (const [id, taskId, sessionId, triggerKey] of [
+      ['iphone-run-a', 'iphone-task-a', 'iphone-session-a', 'iphone-trigger-a'],
+      ['iphone-run-b', 'iphone-task-b', 'iphone-session-b', 'iphone-trigger-b'],
+    ]) {
+      await first.request('run.enqueue', {
+        id,
+        taskId,
+        sessionId,
+        triggerKind: 'scenario',
+        triggerKey,
+        priority: 0,
+        resourceKey,
+        now: 1_000,
+        availableAt: 1_000,
+      });
+    }
+
+    const ownerA = 'generation-a';
+    // Both providers are launched by the same scheduler generation in production. The
+    // resource lease must therefore be exclusive by durable run, not merely by owner id.
+    const ownerB = ownerA;
+    expect(
+      await first.request<RunRow>('run.claim-id', {
+        runId: 'iphone-run-a',
+        ownerId: ownerA,
+        now: 2_000,
+        expiresAt: 20_000,
+      })
+    ).toMatchObject({
+      id: 'iphone-run-a',
+      session_id: 'iphone-session-a',
+      state: 'starting',
+      owner_id: ownerA,
+      resource_key: resourceKey,
+    });
+    expect(
+      await first.request<boolean>('run.attach-provider', {
+        runId: 'iphone-run-a',
+        ownerId: ownerA,
+        providerPid: 41_001,
+        sessionId: 'iphone-session-a',
+        now: 2_100,
+      })
+    ).toBe(true);
+    expect(
+      await second.request<RunRow | null>('run.claim-id', {
+        runId: 'iphone-run-b',
+        ownerId: ownerB,
+        now: 2_200,
+        expiresAt: 20_000,
+      })
+    ).toBeNull();
+    expect(
+      await second.request<boolean>('run.wait-for-resource', {
+        runId: 'iphone-run-b',
+        reason: 'Waiting for the physical iPhone',
+        now: 2_300,
+      })
+    ).toBe(true);
+
+    expect(
+      await first.request<boolean>('run.pause-until', {
+        runId: 'iphone-run-a',
+        ownerId: ownerA,
+        reason: 'Waiting for prerequisite task',
+        condition: { type: 'task_completed', task_id: 'prerequisite-task' },
+        resourceKey,
+        now: 2_400,
+      })
+    ).toBe(true);
+    const paused = (await first.request<RunRow[]>('run.list', { limit: 10 })).find(
+      run => run.id === 'iphone-run-a'
+    );
+    expect(paused).toMatchObject({
+      state: 'paused',
+      owner_id: null,
+      provider_pid: null,
+      resource_key: resourceKey,
+      wait_reason: 'Waiting for prerequisite task',
+    });
+
+    expect(
+      await second.request<boolean>('run.resume', {
+        runId: 'iphone-run-b',
+        now: 2_500,
+        availableAt: 2_500,
+      })
+    ).toBe(true);
+    const claimedB = await second.request<RunRow>('run.claim-id', {
+      runId: 'iphone-run-b',
+      ownerId: ownerB,
+      now: 2_501,
+      expiresAt: 20_000,
+    });
+    expect(claimedB).toMatchObject({
+      id: 'iphone-run-b',
+      session_id: 'iphone-session-b',
+      state: 'starting',
+      owner_id: ownerB,
+      resource_key: resourceKey,
+    });
+    expect(
+      await second.request<boolean>('run.attach-provider', {
+        runId: 'iphone-run-b',
+        ownerId: ownerB,
+        providerPid: 41_002,
+        sessionId: 'iphone-session-b',
+        now: 2_600,
+      })
+    ).toBe(true);
+    expect(
+      await second.request<{ changed: boolean }>('run.finish', {
+        runId: 'iphone-run-b',
+        ownerId: ownerB,
+        state: 'succeeded',
+        eventKey: 'iphone-run-b:succeeded',
+        now: 2_700,
+      })
+    ).toMatchObject({ changed: true });
+
+    expect(
+      await first.request<boolean>('run.resume', {
+        runId: 'iphone-run-a',
+        now: 2_800,
+        availableAt: 2_800,
+      })
+    ).toBe(true);
+    const resumedA = await first.request<RunRow>('run.claim-id', {
+      runId: 'iphone-run-a',
+      ownerId: 'generation-c',
+      now: 2_801,
+      expiresAt: 20_000,
+    });
+    expect(resumedA).toMatchObject({
+      id: 'iphone-run-a',
+      task_id: 'iphone-task-a',
+      session_id: 'iphone-session-a',
+      state: 'starting',
+      owner_id: 'generation-c',
+      resource_key: resourceKey,
+    });
+    const runs = await first.request<RunRow[]>('run.list', { limit: 10 });
+    expect(runs.filter(run => run.task_id.startsWith('iphone-task-'))).toHaveLength(2);
   });
 });

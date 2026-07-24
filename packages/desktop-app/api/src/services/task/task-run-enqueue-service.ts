@@ -20,6 +20,7 @@ export type DurableTaskEnqueueRequest = {
   runId?: string;
   sessionId?: string;
   availableAt?: number;
+  resourceKey?: string;
 };
 
 export type DurableTaskEnqueueResult = {
@@ -66,6 +67,7 @@ export class TaskRunEnqueueService {
       priority: request.priority,
       availableAt: request.availableAt ?? request.trigger.occurredAt,
       payload,
+      resourceKey: request.resourceKey,
     });
     return { run, deduplicated: run.id !== requestedRunId };
   }

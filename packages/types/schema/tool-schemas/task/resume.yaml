@@ -1,0 +1,28 @@
+$defs:
+  P1TaskResumeInput:
+    type: object
+    additionalProperties: false
+    required: [action, task_id]
+    properties:
+      action:
+        type: string
+        const: resume
+        description: Resume exactly one paused durable run in its original task session.
+      task_id:
+        type: string
+      run_id:
+        type: string
+        description: Optional exact durable run id; defaults to the newest paused run for task_id.
+      workspace_id:
+        type: string
+  P1TaskResumeOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, task_id, resumed]
+    properties:
+      success: { type: boolean, const: true }
+      action: { type: string, const: resume }
+      task_id: { type: string }
+      run_id: { type: string }
+      session_id: { type: string }
+      resumed: { type: boolean }

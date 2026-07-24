@@ -684,6 +684,10 @@ export class TaskTool extends BaseTool {
           return await this.getTask(scopedArgs);
         case 'run':
           return await this.runTask(scopedArgs);
+        case 'pause_until':
+          return await this.pauseTaskUntil(scopedArgs);
+        case 'resume':
+          return await this.resumeTask(scopedArgs);
         case 'cancel':
           return await this.cancelTask(scopedArgs);
         case 'list_runs':
@@ -900,7 +904,9 @@ export class TaskTool extends BaseTool {
       3
     );
 
-    const payload: CreateTaskRequest = {
+    const payload: CreateTaskRequest & {
+      requiredResources?: Array<{ kind: 'physical_iphone'; id: string }>;
+    } = {
       name: String(name),
       description: description ? String(description) : undefined,
       requestedByEmail: parseOptionalNonEmptyString(
@@ -919,6 +925,18 @@ export class TaskTool extends BaseTool {
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
       parentTaskId: parseOptionalNonEmptyString((args as Record<string, unknown>).parentTaskId),
       blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
+      requiredResources: Array.isArray((args as Record<string, unknown>).required_resources)
+        ? ((args as Record<string, unknown>).required_resources as unknown[])
+            .filter((value): value is { kind: 'physical_iphone'; id: string } =>
+              Boolean(
+                value &&
+                typeof value === 'object' &&
+                (value as Record<string, unknown>).kind === 'physical_iphone' &&
+                parseOptionalNonEmptyString((value as Record<string, unknown>).id)
+              )
+            )
+            .map(value => ({ kind: value.kind, id: value.id.trim() }))
+        : undefined,
       priority: parseOptionalTaskPriority((args as Record<string, unknown>).priority),
       resolution: parseOptionalTaskResolution((args as Record<string, unknown>).resolution),
       resolutionNote: parseOptionalNonEmptyString((args as Record<string, unknown>).resolutionNote),
@@ -2272,6 +2290,17 @@ export class TaskTool extends BaseTool {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (message.startsWith('resource_unavailable:')) {
+        return this.createSuccessResult({
+          success: true,
+          action: 'run',
+          status: 'waiting',
+          completionPending: true,
+          taskId: task.id,
+          reason: 'exclusive_resource_busy',
+          resource_key: message.slice('resource_unavailable:'.length),
+        });
+      }
       if (!message.endsWith('cannot start: max_concurrency')) {
         throw error;
       }
@@ -2322,6 +2351,71 @@ export class TaskTool extends BaseTool {
   // ─────────────────────────────────────────────────────────────
   // CANCEL
   // ─────────────────────────────────────────────────────────────
+
+  private async pauseTaskUntil(args: TaskToolArgs): Promise<CallToolResult> {
+    const taskId = parseOptionalNonEmptyString((args as Record<string, unknown>).task_id);
+    const sessionId =
+      parseOptionalNonEmptyString((args as Record<string, unknown>).session_id) ??
+      args._contextSessionId;
+    const reason = parseOptionalNonEmptyString((args as Record<string, unknown>).reason);
+    const condition = (args as Record<string, unknown>).condition;
+    if (!reason || !condition || typeof condition !== 'object') {
+      return this.createErrorResult('reason and condition are required.');
+    }
+    const scheduler = container.resolve(TaskSchedulerService);
+    const task = taskId
+      ? await this.resolveAccessibleTask(taskId, args)
+      : sessionId
+        ? await scheduler.getActiveTaskForSession(sessionId)
+        : null;
+    if (!task) {
+      return this.createErrorResult(
+        taskId ? `Task not found: ${taskId}` : 'No active task run matches the current session.'
+      );
+    }
+    const resource = (args as Record<string, unknown>).resource as
+      | { kind?: unknown; id?: unknown }
+      | undefined;
+    const resourceKey =
+      resource?.kind === 'physical_iphone' && typeof resource.id === 'string'
+        ? `physical_iphone:${resource.id.trim()}`
+        : undefined;
+    const run = await scheduler.pauseTaskUntil({
+      task,
+      runId: parseOptionalNonEmptyString((args as Record<string, unknown>).run_id),
+      sessionId,
+      reason,
+      condition: condition as Record<string, unknown>,
+      resourceKey,
+    });
+    return this.createSuccessResult({
+      success: true,
+      action: 'pause_until',
+      task_id: task.id,
+      run_id: run.id,
+      session_id: run.sessionId ?? sessionId ?? '',
+      status: 'waiting',
+      reason,
+      condition,
+    });
+  }
+
+  private async resumeTask(args: TaskToolArgs): Promise<CallToolResult> {
+    const taskId = parseOptionalNonEmptyString((args as Record<string, unknown>).task_id);
+    if (!taskId) return this.createErrorResult('task_id is required for resume action.');
+    const task = await this.resolveAccessibleTask(taskId, args);
+    if (!task) return this.createErrorResult(`Task not found: ${taskId}`);
+    const run = await container
+      .resolve(TaskSchedulerService)
+      .resumeTaskRun(task, parseOptionalNonEmptyString((args as Record<string, unknown>).run_id));
+    return this.createSuccessResult({
+      success: true,
+      action: 'resume',
+      task_id: task.id,
+      resumed: Boolean(run),
+      ...(run ? { run_id: run.id, session_id: run.sessionId ?? undefined } : {}),
+    });
+  }
 
   private async cancelTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
