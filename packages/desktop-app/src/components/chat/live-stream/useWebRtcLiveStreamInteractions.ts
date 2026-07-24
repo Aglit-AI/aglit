@@ -3223,6 +3223,7 @@ export const useWebRtcLiveStreamInteractions = ({
           window.clearTimeout(touchDragHoldTimerRef.current);
           touchDragHoldTimerRef.current = null;
         }
+        releaseActiveRemoteMouseButton('two-finger gesture start');
         touchDragStartRef.current = null;
         const [firstTouch, secondTouch] = Array.from(event.touches);
         if (!firstTouch || !secondTouch) {
@@ -3589,6 +3590,7 @@ export const useWebRtcLiveStreamInteractions = ({
       }
     };
     const preventGestureZoom = (event: Event) => {
+      releaseActiveRemoteMouseButton('native gesture start');
       preventDefaultIfAllowed(event);
     };
 
@@ -3620,7 +3622,7 @@ export const useWebRtcLiveStreamInteractions = ({
       container.removeEventListener('gesturechange', preventGestureZoom, { capture: true });
       container.removeEventListener('gestureend', preventGestureZoom, { capture: true });
     };
-  }, [isInteractive]);
+  }, [isInteractive, releaseActiveRemoteMouseButton]);
 
   const handleTouchEnd = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {
