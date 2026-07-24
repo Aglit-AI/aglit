@@ -352,6 +352,13 @@ export const useWebRtcLiveStreamInteractions = ({
   const keyboardCaptureInputRef = useRef<HTMLInputElement | null>(null);
   const typeInputRef = useRef<HTMLInputElement | null>(null);
   const activeTouchGestureRef = useRef<ActiveTouchGestureState | null>(null);
+  const nativePinchGestureRef = useRef<{
+    initialZoom: number;
+    initialPanX: number;
+    initialPanY: number;
+    initialClientX: number | null;
+    initialClientY: number | null;
+  } | null>(null);
   // Pointer events continue after a pinch drops from two fingers to one on iOS.
   // Keep the whole multi-touch sequence local until every finger is released so
   // the surviving pointer cannot become a remote mouse drag or click.
@@ -3552,11 +3559,47 @@ export const useWebRtcLiveStreamInteractions = ({
       }
     };
     const preventGestureZoomStart = (event: Event) => {
+      const gestureEvent = event as Event & { clientX?: number; clientY?: number };
       suppressRemoteTouchPointerUntilReleaseRef.current = true;
       releaseActiveRemoteMouseButton('native gesture start');
+      nativePinchGestureRef.current = {
+        initialZoom: zoomRef.current,
+        initialPanX: panOffsetRef.current.x,
+        initialPanY: panOffsetRef.current.y,
+        initialClientX: Number.isFinite(gestureEvent.clientX) ? Number(gestureEvent.clientX) : null,
+        initialClientY: Number.isFinite(gestureEvent.clientY) ? Number(gestureEvent.clientY) : null,
+      };
       preventDefaultIfAllowed(event);
     };
     const preventGestureZoomChange = (event: Event) => {
+      const gestureEvent = event as Event & {
+        clientX?: number;
+        clientY?: number;
+        scale?: number;
+      };
+      const gestureStart = nativePinchGestureRef.current;
+      const scale = Number(gestureEvent.scale);
+      if (gestureStart && Number.isFinite(scale) && scale > 0) {
+        const nextZoom = gestureStart.initialZoom * scale;
+        updateZoom(nextZoom);
+        const clientX = Number(gestureEvent.clientX);
+        const clientY = Number(gestureEvent.clientY);
+        setClampedPanOffset(
+          {
+            x:
+              gestureStart.initialPanX +
+              (gestureStart.initialClientX != null && Number.isFinite(clientX)
+                ? clientX - gestureStart.initialClientX
+                : 0),
+            y:
+              gestureStart.initialPanY +
+              (gestureStart.initialClientY != null && Number.isFinite(clientY)
+                ? clientY - gestureStart.initialClientY
+                : 0),
+          },
+          Math.min(3, Math.max(1, nextZoom))
+        );
+      }
       preventDefaultIfAllowed(event);
     };
     const preventGestureZoomEnd = (event: Event) => {
@@ -3564,6 +3607,7 @@ export const useWebRtcLiveStreamInteractions = ({
       // continues sending pointer events for the surviving finger. Keep the
       // whole sequence local; handleTouchEnd clears this only after every touch
       // has been released.
+      nativePinchGestureRef.current = null;
       preventDefaultIfAllowed(event);
     };
 
@@ -3595,7 +3639,7 @@ export const useWebRtcLiveStreamInteractions = ({
       container.removeEventListener('gesturechange', preventGestureZoomChange, { capture: true });
       container.removeEventListener('gestureend', preventGestureZoomEnd, { capture: true });
     };
-  }, [isInteractive, releaseActiveRemoteMouseButton]);
+  }, [isInteractive, releaseActiveRemoteMouseButton, setClampedPanOffset, updateZoom]);
 
   const handleTouchEnd = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {
@@ -3617,6 +3661,7 @@ export const useWebRtcLiveStreamInteractions = ({
         releaseActiveRemoteMouseButton('multi-touch gesture end');
         if (event.touches.length === 0) {
           suppressRemoteTouchPointerUntilReleaseRef.current = false;
+          nativePinchGestureRef.current = null;
         }
         if (event.touches.length < 2) {
           activeTouchGestureRef.current = null;
