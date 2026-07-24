@@ -533,6 +533,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('agents.max_threads=1');
     expect(sanitized.cliArgs).toContain('agents.max_depth=1');
     expect(sanitized.cliArgs).toContain('agents.interrupt_message=false');
+    expect(sanitized.cliArgs).toContain('features.multi_agent=false');
     expect(
       sanitized.cliArgs.some(
         arg => arg.startsWith('developer_instructions=') && arg.includes('do not spawn subagents')

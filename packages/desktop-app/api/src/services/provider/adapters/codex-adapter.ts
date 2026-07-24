@@ -838,6 +838,7 @@ export class CodexAdapter implements ProviderAdapter {
     sanitizedProviderArgs.push('-c', `agents.max_threads=${CODEX_SUBAGENT_MAX_THREADS}`);
     sanitizedProviderArgs.push('-c', `agents.max_depth=${CODEX_SUBAGENT_MAX_DEPTH}`);
     sanitizedProviderArgs.push('-c', 'agents.interrupt_message=false');
+    sanitizedProviderArgs.push('-c', 'features.multi_agent=false');
     const hasReasoningEffortOverride = sanitizedProviderArgs.some(arg =>
       /model_reasoning_effort\s*=/i.test(arg)
     );
@@ -1085,6 +1086,7 @@ computer_use = ${computerUseEnabled ? 'true' : 'false'}
 hooks = ${nativeSearchEnabled ? 'true' : 'false'}
 image_generation = true
 memories = true
+multi_agent = false
 plugins = ${computerUseEnabled ? 'true' : 'false'}
 shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 unified_exec = true
@@ -1142,6 +1144,7 @@ computer_use = ${computerUseEnabled ? 'true' : 'false'}
 hooks = ${nativeSearchEnabled ? 'true' : 'false'}
 image_generation = true
 memories = true
+multi_agent = false
 plugins = ${computerUseEnabled ? 'true' : 'false'}
 shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 unified_exec = true
