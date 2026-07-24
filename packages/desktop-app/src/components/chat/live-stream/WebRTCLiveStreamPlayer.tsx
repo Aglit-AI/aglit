@@ -259,21 +259,6 @@ const isMediaReloadAbortError = (error: unknown): boolean => {
   );
 };
 
-const resolveMobileLandscapeActionRailSide = (): 'left' | 'right' => {
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return 'right';
-  }
-  const cutoutSide = document.documentElement.dataset.aglitNativeCutoutSide;
-  if (cutoutSide === 'right') return 'left';
-  if (cutoutSide === 'left') return 'right';
-  const screenAngle = window.screen?.orientation?.angle;
-  const legacyAngle = Number(
-    (window as typeof window & { orientation?: number }).orientation ?? screenAngle ?? 0
-  );
-  const normalizedAngle = ((legacyAngle % 360) + 360) % 360;
-  return normalizedAngle === 270 ? 'left' : 'right';
-};
-
 export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   variant = 'full',
   showControls = true,
@@ -360,9 +345,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number } | null>(() =>
     typeof window === 'undefined' ? null : { width: window.innerWidth, height: window.innerHeight }
   );
-  const [mobileLandscapeActionRailSide, setMobileLandscapeActionRailSide] = useState<
-    'left' | 'right'
-  >(resolveMobileLandscapeActionRailSide);
   const desktopStreamPeerCount = 0;
   const [webRtcVideoElement, setWebRtcVideoElement] = useState<HTMLVideoElement | null>(null);
   const [lastDecodedFrameDataUrl, setLastDecodedFrameDataUrl] = useState<string | null>(null);
@@ -485,32 +467,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     document.addEventListener('fullscreenchange', handleFsChange);
     return () => document.removeEventListener('fullscreenchange', handleFsChange);
   }, []);
-
-  useEffect(() => {
-    if (!mobileClient || typeof window === 'undefined' || typeof document === 'undefined') {
-      return;
-    }
-    const updateRailSide = () => {
-      setMobileLandscapeActionRailSide(resolveMobileLandscapeActionRailSide());
-    };
-    const observer = new MutationObserver(updateRailSide);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-aglit-native-cutout-side'],
-    });
-    updateRailSide();
-    const settleTimer = window.setTimeout(updateRailSide, 250);
-    window.addEventListener('resize', updateRailSide);
-    window.addEventListener('orientationchange', updateRailSide);
-    window.screen?.orientation?.addEventListener?.('change', updateRailSide);
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(settleTimer);
-      window.removeEventListener('resize', updateRailSide);
-      window.removeEventListener('orientationchange', updateRailSide);
-      window.screen?.orientation?.removeEventListener?.('change', updateRailSide);
-    };
-  }, [mobileClient]);
 
   const handleFullscreenButtonEvent = useCallback(
     (event: MouseEvent<HTMLButtonElement> | PointerEvent<HTMLButtonElement>) => {
@@ -1103,14 +1059,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               maxWidth: `calc(100% - ${fullscreenActionRailWidth}px)`,
             }
     : null;
-  const alignedFullscreenMediaViewportStyle =
-    fullscreenMediaViewportStyle &&
-    mobileClient &&
-    floatingRightContent &&
-    isPhysicalLandscapeViewport &&
-    mobileLandscapeActionRailSide === 'left'
-      ? { ...fullscreenMediaViewportStyle, marginLeft: '48px' }
-      : fullscreenMediaViewportStyle;
   const tinyLandscapeContentGeometry = viewportSize
     ? resolveTinyLandscapeContentGeometry(
         viewportSize,
@@ -1274,7 +1222,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           <MobileDraggableActionRail
             fullscreen={isFullscreenLike}
             landscape={isPhysicalLandscapeViewport}
-            landscapeSide={mobileLandscapeActionRailSide}
           >
             <div
               className={`pointer-events-auto flex items-center ${
@@ -1387,7 +1334,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     showControls,
     shouldUseTinyLandscapeStreamLayout,
     isPhysicalLandscapeViewport,
-    mobileLandscapeActionRailSide,
     t,
   ]);
 
@@ -1406,7 +1352,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       rightContentRendered: Boolean(rightContent),
       floatingRightContentRendered: Boolean(floatingRightContent),
       tinyLandscapeStreamLayout: shouldUseTinyLandscapeStreamLayout,
-      mobileLandscapeActionRailSide: mobileClient ? mobileLandscapeActionRailSide : null,
       viewportSize,
       webRtcConnected,
       webRtcBootstrapping,
@@ -1447,8 +1392,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     hasConnectedRemoteVideoTrack,
     hideWindowChrome,
     metadataSurfaceSize,
-    mobileClient,
-    mobileLandscapeActionRailSide,
     surfaceViewportSize,
     stableDesktopSurfaceContainedSize,
     prefersConnectedVideoSurface,
@@ -1608,7 +1551,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 : 'min-h-[420px] flex-1'
         } ${isInteractive ? 'cursor-none' : 'cursor-default'} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-transparent outline-none`}
         style={{
-          ...(alignedFullscreenMediaViewportStyle ?? {}),
+          ...(fullscreenMediaViewportStyle ?? {}),
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
           ...(isInteractive
             ? {
