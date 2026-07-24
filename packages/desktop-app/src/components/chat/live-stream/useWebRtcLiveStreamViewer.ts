@@ -1167,13 +1167,6 @@ export const useWebRtcLiveStreamViewer = ({
               webRtcPeerRef.current = peer;
             }
           },
-          onOperationalStatus: status => {
-            if (instanceToken === webRtcInstanceTokenRef.current) {
-              recordViewerDebugStep('cloudflare-realtime-operational-status', {
-                ...status,
-              });
-            }
-          },
           onSession: realtimeSessionId => {
             if (instanceToken === webRtcInstanceTokenRef.current) {
               webRtcSessionIdRef.current = realtimeSessionId;
