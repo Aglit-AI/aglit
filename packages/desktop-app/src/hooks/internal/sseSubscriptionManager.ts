@@ -1285,7 +1285,7 @@ class SSESubscriptionManager {
             session.messageStreamActive = true;
           }
         }
-        if (!hasSessionSubscription && session.agentId) {
+        if (this.isElectron && !hasSessionSubscription && session.agentId) {
           void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
         }
         this.notifyListeners(true);
@@ -1361,7 +1361,7 @@ class SSESubscriptionManager {
         this.clearToolExecutionState(sessionId);
         this.markSessionEnded(sessionId);
         debugLog(`🛑 [SSEManager] Session ${sessionId} stopped via global event`);
-        if (!hasSessionSubscription && session.agentId) {
+        if (this.isElectron && !hasSessionSubscription && session.agentId) {
           void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
         }
       }
@@ -1381,7 +1381,7 @@ class SSESubscriptionManager {
         session.awaitingUserMessage = false;
         session.recentStopAt = undefined;
         this.clearToolExecutionState(sessionId);
-        if (!hasSessionSubscription && session.agentId) {
+        if (this.isElectron && !hasSessionSubscription && session.agentId) {
           void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
         }
       }
@@ -1583,7 +1583,13 @@ class SSESubscriptionManager {
           streamId: snapshot.streamId,
           status: snapshot.status,
         });
-        void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
+        // Desktop keeps background per-session streams for native notifications and overlays.
+        // Browser/mobile surfaces consume the single active-sessions stream and let the visible
+        // chat own its dedicated session stream. Auto-subscribing every active task here creates
+        // unbounded remote SSE fan-out and delays the selected conversation under task load.
+        if (this.isElectron) {
+          void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
+        }
         this.requestRecentHistoryRefresh();
         // Trigger immediate UI update so stop button shows up right away on Safari/iOS
         // Mark as new session so notifyListeners bypasses debounce
@@ -1595,7 +1601,8 @@ class SSESubscriptionManager {
         if (
           (previousSession.status === 'ended' || previousSession.status === 'stopped') &&
           session.status === 'active' &&
-          snapshot.agentId
+          snapshot.agentId &&
+          this.isElectron
         ) {
           debugLog(`🔄 [SSEManager] Session restarted after ending, re-subscribing: ${sessionId}`);
           void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
