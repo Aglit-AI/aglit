@@ -152,6 +152,21 @@ if (!Array.isArray(config.files)) {
   config.files = [];
 }
 
+// The managed supervisor verifies a candidate bundle before replacing the
+// canonical app. Keep the generated identity manifest explicit: broad
+// directory globs can omit root-level files when electron-builder merges
+// object entries and negated runtime patterns.
+const managedBuildIdentityPattern = 'dist-electron/desktop-app/build-info.json';
+if (!config.files.includes(managedBuildIdentityPattern)) {
+  config.files.push(managedBuildIdentityPattern);
+}
+if (!Array.isArray(config.asarUnpack)) {
+  config.asarUnpack = [];
+}
+if (!config.asarUnpack.includes(managedBuildIdentityPattern)) {
+  config.asarUnpack.push(managedBuildIdentityPattern);
+}
+
 const desktopDistSourceOverride = (process.env.AGLIT_DESKTOP_DIST_SOURCE || '').trim();
 if (desktopDistSourceOverride) {
   const resolvedDesktopDistSource = path.isAbsolute(desktopDistSourceOverride)
