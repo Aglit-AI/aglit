@@ -43,15 +43,19 @@ const ideviceinstallerBin =
   (fs.existsSync('/opt/homebrew/bin/ideviceinstaller')
     ? '/opt/homebrew/bin/ideviceinstaller'
     : 'ideviceinstaller');
-// Keep interactive WDA requests below the tool foreground soft-timeout. XCTest
-// startup has its own larger budget; a wedged tap must not hold the per-phone
-// action gate for tens of seconds.
-const configuredWdaTimeoutMs = Number.parseInt(process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '5000', 10);
+// Physical-device WDA startup routinely exceeds the foreground tool soft
+// timeout. The tool can safely defer while this bounded bridge request keeps
+// the single startup alive; returning after five seconds caused callers to
+// repeatedly replace a runner that was already ready in its XCTest logs.
+const configuredWdaTimeoutMs = Number.parseInt(process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '15000', 10);
 const WDA_TIMEOUT_MS = Math.min(
-  Number.isFinite(configuredWdaTimeoutMs) && configuredWdaTimeoutMs > 0
-    ? configuredWdaTimeoutMs
-    : 5000,
-  5000
+  Math.max(
+    Number.isFinite(configuredWdaTimeoutMs) && configuredWdaTimeoutMs > 0
+      ? configuredWdaTimeoutMs
+      : 15000,
+    15000
+  ),
+  30000
 );
 const WDA_RUNNER_TIMEOUT_MS = Number.parseInt(
   process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '900000',

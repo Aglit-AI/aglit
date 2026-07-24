@@ -30,7 +30,7 @@ const allowNonPreservingInstallFallback =
 // XCTest startup uses iosWdaRunnerTimeoutMs. Individual actions should fail and
 // recycle their WDA session promptly so one bad request cannot monopolize the
 // physical iPhone action gate or exceed the user-facing tool soft-timeout.
-const iosWdaTimeoutMs = process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '5000';
+const iosWdaTimeoutMs = process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '15000';
 // The XCTest process is intentionally persistent and is reaped by the bridge's
 // five-minute idle timer. Keep the XCTest launch-test timeout comfortably above
 // that TTL so normal mobile QA does not pay repeated cold-start costs.
