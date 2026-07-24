@@ -48,7 +48,9 @@ describe('PersistentDesktopPublisherLifecycle', () => {
   it('replaces only when the publisher fingerprint changes and starts replacement first', async () => {
     const events: string[] = [];
     let nextPid = 200;
-    const lifecycle = new PersistentDesktopPublisherLifecycle(() => makeProcess(nextPid++, events));
+    const lifecycle = new PersistentDesktopPublisherLifecycle(() =>
+      makeProcess(nextPid++, events)
+    );
 
     await lifecycle.reconcile(release('publisher-v1'));
     await lifecycle.reconcile(release('publisher-v2'));
@@ -188,81 +190,12 @@ describe('PersistentDesktopPublisherLifecycle', () => {
     expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 601, alive: true });
   });
 
-  it('supersedes a hung viewer orchestration with the newest control session', async () => {
-    const events: string[] = [];
-    const process = makeProcess(650, events);
-    let viewerSessionId: string | undefined;
-    process.orchestrate = async request => {
-      viewerSessionId = request.viewerSessionId;
-      events.push(`orchestrate:650:${viewerSessionId}`);
-    };
-    process.waitUntilReady = () =>
-      viewerSessionId === 'viewer-1' ? new Promise<void>(() => undefined) : Promise.resolve();
-    const lifecycle = new PersistentDesktopPublisherLifecycle(() => process, 1_000);
-    const request = {
-      agentId: 'agent-1',
-      deviceId: 'device-1',
-      streamId: 'display-1',
-      streamType: 'desktop' as const,
-      sessionId: 'chat-1',
-      workspaceId: 'workspace-1',
-    };
-
-    await lifecycle.reconcile(release('publisher-v1'));
-    const stale = lifecycle.orchestrate({ ...request, viewerSessionId: 'viewer-1' });
-    while (!events.includes('orchestrate:650:viewer-1')) await Promise.resolve();
-    const current = lifecycle.orchestrate({ ...request, viewerSessionId: 'viewer-2' });
-
-    await Promise.all([stale, current]);
-    expect(events).toEqual(['orchestrate:650:viewer-1', 'orchestrate:650:viewer-2']);
-  });
-
-  it('awaits exact viewers from different chat scopes concurrently', async () => {
-    const events: string[] = [];
-    const process = makeProcess(675, events);
-    const ready = new Map<string, () => void>();
-    process.orchestrate = async request => {
-      events.push(`orchestrate:675:${request.sessionId}:${request.viewerSessionId}`);
-    };
-    process.waitUntilReady = request => {
-      if (!request) return Promise.resolve();
-      return new Promise<void>(resolve => {
-        ready.set(request.viewerSessionId!, resolve);
-      });
-    };
-    const lifecycle = new PersistentDesktopPublisherLifecycle(() => process, 1_000);
-    await lifecycle.reconcile(release('publisher-v1'));
-    const request = {
-      agentId: 'agent-1',
-      deviceId: 'device-1',
-      streamId: 'display-1',
-      streamType: 'desktop' as const,
-      workspaceId: 'workspace-1',
-    };
-
-    const first = lifecycle.orchestrate({
-      ...request,
-      sessionId: 'chat-1',
-      viewerSessionId: 'viewer-1',
-    });
-    const second = lifecycle.orchestrate({
-      ...request,
-      sessionId: 'chat-2',
-      viewerSessionId: 'viewer-2',
-    });
-    while (ready.size < 2) await Promise.resolve();
-
-    ready.get('viewer-2')!();
-    await second;
-    expect(events).toEqual(['orchestrate:675:chat-1:viewer-1', 'orchestrate:675:chat-2:viewer-2']);
-    ready.get('viewer-1')!();
-    await first;
-  });
-
   it('suspends capture and restores the same release after a failed promotion', async () => {
     const events: string[] = [];
     let nextPid = 700;
-    const lifecycle = new PersistentDesktopPublisherLifecycle(() => makeProcess(nextPid++, events));
+    const lifecycle = new PersistentDesktopPublisherLifecycle(() =>
+      makeProcess(nextPid++, events)
+    );
 
     await lifecycle.reconcile(release('publisher-v1', '/apps/generation-a'));
     await lifecycle.suspend();
@@ -278,7 +211,9 @@ describe('PersistentDesktopPublisherLifecycle', () => {
   it('starts only the promoted release when reconcile follows suspension', async () => {
     const events: string[] = [];
     let nextPid = 800;
-    const lifecycle = new PersistentDesktopPublisherLifecycle(() => makeProcess(nextPid++, events));
+    const lifecycle = new PersistentDesktopPublisherLifecycle(() =>
+      makeProcess(nextPid++, events)
+    );
 
     await lifecycle.reconcile(release('publisher-v1', '/apps/generation-a'));
     await lifecycle.suspend();
