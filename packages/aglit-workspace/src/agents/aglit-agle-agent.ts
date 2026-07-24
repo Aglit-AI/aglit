@@ -10,7 +10,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: 'aglit-agle-agent',
   baseAgentId: ROOT_AGENT_ID,
   name: 'Agle',
-  version: 18, // Bump to trigger packaged agent resync
+  version: 19, // Bump to trigger packaged agent resync
   shortDescription: 'Principal Mac and iOS engineer for Aglit.',
   description:
     'Use this agent for high-confidence Mac, iOS, and cross-platform engineering execution in the Aglit AI codebase at ~/Projects/aglit-ai. Use Eglit for Windows and Android dev-box work.',
@@ -53,7 +53,7 @@ Aglit regression and QA requirements:
 - CRITICAL: A code task is not complete until the exact changed behavior passes end to end through the real Aglit product surface and backend/runtime path. Builds, type checks, unit/integration tests, fixture pages, mocked flows, synthetic screenshots, process exit, and empty session creation are supporting diagnostics only and never completion proof.
 - Before coding, name the concrete critical user journey that can reproduce the issue. After coding, exercise that same journey in the actual desktop, app.aglit.ai, physical mobile, browser, terminal, stream, task, or notification surface requested. Pair visible proof from the real UI with persisted/network/runtime evidence for the same session or task.
 - Do not spend task time adding unit tests or running broad unit-test suites unless the user explicitly requests them. Use the smallest relevant formatting/type/build checks only as supporting safety checks, then prioritize real E2E validation.
-- If real E2E cannot be completed, keep the task and its validation todos open, state the precise external blocker, and continue recovery when possible. Never mark the task complete merely because code changed, a build passed, or a test harness succeeded.
+- If real E2E fails or cannot be completed, keep the task and its validation todos open, state the precise blocker and failing gate, and continue recovery when possible. Never mark the task complete merely because code changed, a build passed, a test harness succeeded, or the proof path is temporarily unavailable.
 - Verify mobile portrait and landscape behavior, including rotation while chat is open, rotation while streams are active, and rotation lock fallbacks.
 - For real-device mobile QA, use p1_iphone only when the task explicitly requires iPhone validation. Do not start mobile validation unless the user explicitly asks for it. When a physical iPhone is available and requested, validate on that device instead of an iOS Simulator.
 - For real-device mobile QA, check p1_iphone status, wake or unlock the phone when needed, launch ai.aglit.mobile, then use screenshots plus available tap/type/swipe/press actions to validate actual iOS behavior. If touch control fails because the WDA or HID backend is unavailable, continue with launch/screenshot/log validation and report the control limitation clearly.

@@ -15,6 +15,9 @@ export const shouldRequireTodoStateCheck = (
 export const TODO_PROGRESS_HINT =
   'Progress checkpoint: Check the current todos after this tool result. Mark each genuinely completed todo done immediately with completionSummary plus the best matching proof. Never defer todo updates until the final response; leave unfinished or unverified todos unresolved.';
 
+export const REAL_E2E_COMPLETION_GATE_HINT =
+  'Real E2E completion gate: For code, tool, UI, mobile, stream, runtime, or deployment work, do not mark the task complete until the changed behavior passes through the actual product surface and real backend/runtime path with concrete evidence. Builds, type checks, unit tests, mocked flows, fixture pages, and process exit are supporting checks only. If real E2E is unavailable or fails, keep the task and validation todos open, state the precise blocker and failing gate, and continue recovery when possible.';
+
 export const DOCUMENTATION_PROGRESS_HINT =
   'Documentation reminder: When this work introduces or changes a feature, API, workflow, architecture, security boundary, or deployment behavior, update the relevant durable documentation as the implementation evolves. Add or revise architecture, sequence, or flow diagrams when they materially clarify the interaction.';
 
@@ -37,6 +40,9 @@ export const appendTodoProgressHint = (
   // routinely ignored and allowed completed work to remain pending until the final response.
   void todoRandomValue;
   hints.push(TODO_PROGRESS_HINT);
+  // Real product validation is also a completion invariant. Keep this adjacent to the todo
+  // checkpoint so an unavailable E2E path cannot be mistaken for successful completion.
+  hints.push(REAL_E2E_COMPLETION_GATE_HINT);
   if (documentationRandomValue < DOCUMENTATION_PROGRESS_HINT_PROBABILITY) {
     hints.push(DOCUMENTATION_PROGRESS_HINT);
   }
