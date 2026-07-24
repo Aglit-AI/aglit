@@ -26,6 +26,12 @@ const SOURCE_RETRY_DELAYS_MS = [0, 300, 750, 1_500, 3_000] as const;
 const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000] as const;
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
+// Publisher orchestration is an authenticated cross-device operation and can
+// legitimately take several seconds on a cold managed runtime. Do not rotate
+// the exact control session every heartbeat timeout while the publisher is
+// still attaching it; that leaves the serialized publisher chasing sessions
+// which the viewer has already closed.
+const INPUT_CONTROL_READY_TIMEOUT_MS = 30_000;
 
 const isMissingPublisherTrackError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? '');
@@ -41,9 +47,23 @@ export type CloudflareRealtimeViewerOptions = {
   onCursor?: (cursor: unknown) => void;
   onDisconnectDiagnostic?: (diagnostic: CloudflareRealtimeDisconnectDiagnostic) => void;
   onPeer?: (peer: RTCPeerConnection | null) => void;
+  onOperationalStatus?: (status: CloudflareRealtimeOperationalStatus) => void;
   onSession?: (sessionId: string) => void;
   onStateChange?: (state: CloudflareRealtimeState) => void;
   onStream?: (stream: MediaStream | null) => void;
+};
+
+export type CloudflareRealtimeOperationalStatus = {
+  correlationId: string;
+  state: CloudflareRealtimeState;
+  viewerSessionId: string | null;
+  publisherSessionId: string | null;
+  offerAt: number | null;
+  answerAt: number | null;
+  channelReady: boolean;
+  lastInputAck: RemoteDesktopInputAck | null;
+  dispatchError: string | null;
+  updatedAt: number;
 };
 
 export class CloudflareRealtimeViewer {
@@ -67,6 +87,7 @@ export class CloudflareRealtimeViewer {
   private inputHeartbeatSequence = 0;
   private inputControlProtocolEnabled = false;
   private pendingReliableInputAcks = new Map<string, number>();
+  private operationalStatus: CloudflareRealtimeOperationalStatus;
 
   private emitDisconnectDiagnostic(
     reason: string,
@@ -103,6 +124,18 @@ export class CloudflareRealtimeViewer {
   constructor(options: CloudflareRealtimeViewerOptions) {
     this.options = options;
     this.createPeer = options.createPeer ?? (configuration => new RTCPeerConnection(configuration));
+    this.operationalStatus = {
+      correlationId: options.correlationId,
+      state: 'connecting',
+      viewerSessionId: null,
+      publisherSessionId: null,
+      offerAt: null,
+      answerAt: null,
+      channelReady: false,
+      lastInputAck: null,
+      dispatchError: null,
+      updatedAt: Date.now(),
+    };
     const viewer = this;
     this.inputTransport = {
       get bufferedAmount() {
@@ -117,9 +150,21 @@ export class CloudflareRealtimeViewer {
       },
       send(payload: string) {
         if (viewer.inputChannel?.readyState !== 'open') {
-          throw new Error('Cloudflare Realtime input channel is not open');
+          const error = new Error('Cloudflare Realtime input channel is not open');
+          viewer.emitOperationalStatus({
+            channelReady: false,
+            dispatchError: error.message,
+          });
+          throw error;
         }
-        viewer.inputChannel.send(payload);
+        try {
+          viewer.inputChannel.send(payload);
+        } catch (error) {
+          viewer.emitOperationalStatus({
+            dispatchError: error instanceof Error ? error.message : String(error),
+          });
+          throw error;
+        }
         if (viewer.inputControlProtocolEnabled) {
           try {
             const packet = JSON.parse(payload) as Record<string, unknown>;
@@ -140,6 +185,28 @@ export class CloudflareRealtimeViewer {
         void viewer.close();
       },
     };
+    this.options.onOperationalStatus?.({ ...this.operationalStatus });
+  }
+
+  private emitOperationalStatus(
+    update: Partial<Omit<CloudflareRealtimeOperationalStatus, 'correlationId' | 'updatedAt'>>
+  ): void {
+    this.operationalStatus = {
+      ...this.operationalStatus,
+      ...update,
+      updatedAt: Date.now(),
+    };
+    this.options.onOperationalStatus?.({
+      ...this.operationalStatus,
+      lastInputAck: this.operationalStatus.lastInputAck
+        ? { ...this.operationalStatus.lastInputAck }
+        : null,
+    });
+  }
+
+  private setState(state: CloudflareRealtimeState): void {
+    this.options.onStateChange?.(state);
+    this.emitOperationalStatus({ state });
   }
 
   async connect(): Promise<void> {
@@ -163,7 +230,7 @@ export class CloudflareRealtimeViewer {
         if (!isMissingPublisherTrackError(error) || delayMs == null || this.closed) {
           throw error;
         }
-        this.options.onStateChange?.('reconnecting');
+        this.setState('reconnecting');
         console.warn('[CloudflareRealtimeViewer] Publisher track was stale; refreshing source', {
           attempt: attempt + 1,
           delayMs,
@@ -196,13 +263,19 @@ export class CloudflareRealtimeViewer {
   }
 
   private async connectInternal(reconnecting: boolean): Promise<void> {
-    this.options.onStateChange?.(reconnecting ? 'reconnecting' : 'connecting');
+    this.setState(reconnecting ? 'reconnecting' : 'connecting');
     this.disposePeer();
     const session = await this.options.api.createSession({
       correlationId: this.options.correlationId,
       role: 'viewer',
     });
     this.sessionId = session.sessionId;
+    this.emitOperationalStatus({
+      viewerSessionId: session.sessionId,
+      offerAt: null,
+      answerAt: null,
+      dispatchError: null,
+    });
     this.options.onSession?.(session.sessionId);
     let source: CloudflareRealtimeSource;
     try {
@@ -219,6 +292,7 @@ export class CloudflareRealtimeViewer {
       }
       throw error;
     }
+    this.emitOperationalStatus({ publisherSessionId: source.publisherSessionId });
     const peer = this.createPeer({
       bundlePolicy: 'max-bundle',
       iceServers: session.iceServers ?? [{ urls: 'stun:stun.cloudflare.com:3478' }],
@@ -264,8 +338,10 @@ export class CloudflareRealtimeViewer {
           'Cloudflare Realtime could not subscribe to the publisher video track'
       );
     }
+    this.emitOperationalStatus({ offerAt: Date.now() });
     await applyCloudflareRemoteOffer(this.options.api, peer, session.sessionId, tracksResponse);
-    this.options.onStateChange?.('connected');
+    this.emitOperationalStatus({ answerAt: Date.now() });
+    this.setState('connected');
     this.reconnectAttempt = 0;
 
     // Video is the viewer readiness boundary. Input and cursor channels are an
@@ -358,7 +434,7 @@ export class CloudflareRealtimeViewer {
           ) {
             void this.restartControlPlane('input-control-ready-timeout');
           }
-        }, INPUT_HEARTBEAT_TIMEOUT_MS);
+        }, INPUT_CONTROL_READY_TIMEOUT_MS);
       };
       if (inputChannel.readyState === 'open') {
         sendControlHello();
@@ -487,6 +563,10 @@ export class CloudflareRealtimeViewer {
         this.inputControlReadyTimer = null;
       }
       this.inputControlProtocolEnabled = true;
+      this.emitOperationalStatus({
+        channelReady: true,
+        dispatchError: null,
+      });
       console.info('[CloudflareRealtimeViewer] Input heartbeat protocol enabled', {
         correlationId: this.options.correlationId,
         controlSessionId: this.controlSessionId,
@@ -497,6 +577,11 @@ export class CloudflareRealtimeViewer {
     }
     if (message.type === 'inputAck') {
       const ack = message as RemoteDesktopInputAck;
+      this.emitOperationalStatus({
+        lastInputAck: { ...ack },
+        dispatchError:
+          ack.status === 'accepted' ? null : `Input ${ack.inputDebugId ?? 'unknown'} ${ack.status}`,
+      });
       if (typeof ack.inputDebugId === 'string') {
         this.pendingReliableInputAcks.delete(ack.inputDebugId);
       }
@@ -548,7 +633,7 @@ export class CloudflareRealtimeViewer {
         return;
       }
       if (peer.connectionState === 'connected') {
-        this.options.onStateChange?.('connected');
+        this.setState('connected');
       } else if (peer.connectionState === 'failed') {
         this.emitDisconnectDiagnostic('peer-connection-failed', { delayMs: 0, peer });
         this.scheduleReconnect(0, 'peer-connection-failed');
@@ -566,7 +651,7 @@ export class CloudflareRealtimeViewer {
     if (this.reconnectTimer != null || this.closed) {
       return;
     }
-    this.options.onStateChange?.('reconnecting');
+    this.setState('reconnecting');
     const retryDelayMs =
       delayMs ?? Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_DELAY_MS * 2 ** this.reconnectAttempt);
     if (reason === 'reconnect-retry') {
@@ -596,6 +681,7 @@ export class CloudflareRealtimeViewer {
     }
     this.clearInputHeartbeat();
     this.inputControlProtocolEnabled = false;
+    this.emitOperationalStatus({ channelReady: false });
     this.pendingReliableInputAcks.clear();
     this.inputChannel?.close();
     this.cursorChannel?.close();
@@ -623,6 +709,6 @@ export class CloudflareRealtimeViewer {
         .filter((value): value is string => Boolean(value))
         .map(value => this.options.api.closeSession?.(value))
     );
-    this.options.onStateChange?.('closed');
+    this.setState('closed');
   }
 }

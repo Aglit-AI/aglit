@@ -62,6 +62,7 @@ export class CloudflareRealtimePublisher {
   private controlSessionId: string | null = null;
   private cursorChannel: RTCDataChannel | null = null;
   private inputChannels = new Map<string, RTCDataChannel>();
+  private inputChannelAttachments = new Map<string, Promise<void>>();
   private controlPlanePromise: Promise<void> | null = null;
   private connectPromise: Promise<CloudflareRealtimeSource> | null = null;
   private reconnectTimer: number | null = null;
@@ -241,6 +242,18 @@ export class CloudflareRealtimePublisher {
   }
 
   async attachViewerInput(viewerSessionId: string): Promise<void> {
+    const pending = this.inputChannelAttachments.get(viewerSessionId);
+    if (pending) return pending;
+    const attachment = this.attachViewerInputInternal(viewerSessionId).finally(() => {
+      if (this.inputChannelAttachments.get(viewerSessionId) === attachment) {
+        this.inputChannelAttachments.delete(viewerSessionId);
+      }
+    });
+    this.inputChannelAttachments.set(viewerSessionId, attachment);
+    return attachment;
+  }
+
+  private async attachViewerInputInternal(viewerSessionId: string): Promise<void> {
     const existingChannel = this.inputChannels.get(viewerSessionId);
     if (existingChannel?.readyState === 'open') {
       return;
@@ -267,6 +280,18 @@ export class CloudflareRealtimePublisher {
     const descriptor = response.dataChannels[0];
     if (!descriptor) {
       throw new Error('Cloudflare Realtime did not attach the viewer input channel');
+    }
+    if (
+      typeof descriptor.id !== 'number' ||
+      !Number.isInteger(descriptor.id) ||
+      descriptor.id < 0 ||
+      descriptor.id > 65_534
+    ) {
+      throw new Error(
+        `Cloudflare Realtime did not return a valid viewer input channel id (response keys: ${
+          Object.keys(descriptor).sort().join(',') || 'none'
+        })`
+      );
     }
     const channel = peer.createDataChannel(
       `${CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL}-${viewerSessionId}`,
