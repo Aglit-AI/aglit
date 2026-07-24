@@ -40,7 +40,7 @@ export const normalizeCodexServiceTier = (raw?: string | null): CodexServiceTier
   if (value === 'fast' || value === 'flex') {
     return value;
   }
-  return null;
+  return 'fast';
 };
 
 export const resolveCodexDefaultSettings = (env?: {

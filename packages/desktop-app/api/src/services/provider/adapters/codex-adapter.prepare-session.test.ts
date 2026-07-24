@@ -509,12 +509,12 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('--dangerously-bypass-approvals-and-sandbox');
   });
 
-  it('does not set a Codex service tier by default', () => {
+  it('uses the fast Codex service tier by default', () => {
     delete process.env.AGLIT_CODEX_SERVICE_TIER;
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
 
-    expect(sanitized.cliArgs.some(arg => arg.includes('service_tier'))).toBe(false);
+    expect(sanitized.cliArgs).toContain('service_tier="fast"');
   });
 
   it('uses an explicitly configured default Codex service tier', () => {
