@@ -6758,14 +6758,17 @@ export class ChatOrchestratorService {
           );
         }
         console.warn(`⚠️ [ChatOrchestratorService] Session ${sessionId} ${reason}`);
-        // Emit session_stop BEFORE unregistering so global broadcast works
+        // Emit session_stop BEFORE unregistering so global broadcast works. Do not ask the UI to
+        // auto-continue here: this branch is reached only after the provider lifecycle exhausted
+        // its bounded recovery attempts. UI auto-continue would create a new invocation whose
+        // in-memory attempt counter starts over, turning the bounded retry into an unbounded loop.
+        // Durable task scheduling (or an explicit user continuation) owns any later retry.
         emitEventToSession(sessionId, {
           type: 'session_stop',
           success: false,
           reason,
           sessionId,
           agentId,
-          autoContinue: hasUnresolvedTodos,
           ...stopContext,
         });
         if (hasUnresolvedTodos) {
