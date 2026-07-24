@@ -115,6 +115,44 @@ test('Expo dev-client fallback verifies the URL before tapping Connect', () => {
   assert.match(bridgeSource, /keepSession: initialUrl\.length > 0/);
 });
 
+test('indexed text entry preserves visual order across regular and secure fields', () => {
+  const setValueStart = bridgeSource.indexOf('elif action == "setValue":');
+  const setValueEnd = bridgeSource.indexOf('\n        elif action ==', setValueStart + 1);
+  const setValueSource = bridgeSource.slice(setValueStart, setValueEnd);
+
+  assert.match(setValueSource, /"using": "xpath"/);
+  assert.match(setValueSource, /"boundElementsByIndex": True/);
+  assert.match(
+    setValueSource,
+    /\/\/XCUIElementTypeTextField \| \/\/XCUIElementTypeSecureTextField \| \/\/XCUIElementTypeTextView/
+  );
+  assert.doesNotMatch(setValueSource, /for class_name in/);
+  assert.match(setValueSource, /nonlocal element_id/);
+  assert.match(setValueSource, /element_id = await find_target\(\)/);
+  assert.match(
+    setValueSource,
+    /element\/\{element_id\}\/clear[\s\S]*element_id = await find_target\(\)[\s\S]*return/
+  );
+  const clearStart = setValueSource.indexOf('async def clear_value():');
+  const clearEnd = setValueSource.indexOf('\n            attempts = []', clearStart);
+  assert.doesNotMatch(setValueSource.slice(clearStart, clearEnd), /client\.click/);
+  assert.match(setValueSource, /payload\.get\("clearBeforeSet", True\)/);
+  assert.match(setValueSource, /actual == text/);
+  assert.match(
+    bridgeSource,
+    /AGLIT_IOS_WDA_TIMEOUT_MS \|\| '5000'/,
+    'interactive WDA actions must finish before the 10s tool soft-timeout'
+  );
+  assert.match(
+    bridgeSource,
+    /Math\.min\([\s\S]*configuredWdaTimeoutMs[\s\S]*5000[\s\S]*\)/,
+    'legacy LaunchAgents with a 12s override must also stay below the tool soft-timeout'
+  );
+  assert.match(bridgeSource, /Promise\.race\(\[/);
+  assert.match(bridgeSource, /pending: true/);
+  assert.match(bridgeSource, /if \(!ready\.pending\) stopWdaRunner/);
+});
+
 test('screenshot capture preserves time for the working tunneled DVT fallback', () => {
   assert.match(bridgeSource, /timeoutMs: Math\.min\(deadline\.remaining\(\), 3000\)/);
   assert.match(bridgeSource, /timeoutMs: Math\.min\(deadline\.remaining\(\), 4000\)/);

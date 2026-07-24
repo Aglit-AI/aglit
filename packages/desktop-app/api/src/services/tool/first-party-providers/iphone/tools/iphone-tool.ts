@@ -279,10 +279,18 @@ export class IphoneTool extends BaseTool {
 
     if (action === 'tap_and_watch') {
       const udid = await this.resolveUdid(bridgeUrl, args.udid);
+      const bundleId = this.interactiveBundleId(args.bundleId);
       const outputPrefix = this.requiredString(args.outputPrefix, 'outputPrefix');
       const count = this.watchCount(args.count);
       const intervalMs = this.watchIntervalMs(args.intervalMs);
       const requireVisualChange = args.requireVisualChange !== false;
+      const preflight = await this.request(
+        bridgeUrl,
+        'POST',
+        '/mobile-action',
+        { action: 'source', udid, bundleId },
+        { timeoutMs: INTERACTIVE_REQUEST_TIMEOUT_MS }
+      );
       const baselinePath = `${outputPrefix}-baseline.png`;
       const baseline = await this.captureScreenshot(bridgeUrl, udid, baselinePath, context);
       const baselineHash = baseline.ok === true ? fileSha256(baselinePath) : null;
@@ -290,6 +298,7 @@ export class IphoneTool extends BaseTool {
         ...args,
         action: 'tap',
         udid,
+        bundleId,
       });
       const captures = [];
       let visualChangeDetected = false;
@@ -332,6 +341,10 @@ export class IphoneTool extends BaseTool {
         verified,
         visualChangeDetected,
         requireVisualChange,
+        preflight: {
+          ok: preflight.ok === true,
+          sessionId: preflight.sessionId,
+        },
         baseline: {
           ok: baseline.ok === true,
           outputPath: baselinePath,
@@ -352,6 +365,7 @@ export class IphoneTool extends BaseTool {
         ...args,
         action: 'set-value',
         udid,
+        bundleId: this.interactiveBundleId(args.bundleId),
         text: this.requiredString(args.text, 'text'),
         clearBeforeSet: true,
         verifyExact: true,
@@ -377,6 +391,14 @@ export class IphoneTool extends BaseTool {
           ...args,
           action,
           udid,
+          // WDA sessions are intentionally persistent and reusable. Always bind
+          // app interactions to the requested app instead of whichever process
+          // happened to be active after a prior Home/System UI action. Without
+          // this, a later tap can be sent to SpringBoard and appear to have
+          // terminated the app even though the app was never the tap target.
+          ...(action === 'lock' || action === 'wake' || action === 'unlock'
+            ? {}
+            : { bundleId: this.interactiveBundleId(args.bundleId) }),
         },
         { timeoutMs: INTERACTIVE_REQUEST_TIMEOUT_MS }
       );
@@ -789,6 +811,12 @@ export class IphoneTool extends BaseTool {
       throw new Error(`${field} is required`);
     }
     return value.trim();
+  }
+
+  private interactiveBundleId(value: unknown): string {
+    return typeof value === 'string' && value.trim().length > 0
+      ? value.trim()
+      : DEFAULT_AGLE_IOS_DEVICE.bundleId;
   }
 
   private successMessage(action: string, payload: Record<string, unknown>): string {
