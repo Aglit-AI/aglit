@@ -2043,6 +2043,75 @@ export const useWebRtcLiveStreamInteractions = ({
     updateHoverFocus(false);
   }, [updateHoverFocus]);
 
+  const releaseActiveRemoteMouseButton = useCallback(
+    (reason: string, clientX?: number, clientY?: number): boolean => {
+      const touchDragStart = touchDragStartRef.current;
+      const hadActiveDown =
+        pointerMouseButtonDownRef.current ||
+        mouseFallbackButtonDownRef.current ||
+        touchDragStart?.active === true;
+      if (!hadActiveDown) {
+        return false;
+      }
+
+      const coords =
+        typeof clientX === 'number' && typeof clientY === 'number'
+          ? convertToVideoCoordinates(clientX, clientY)
+          : null;
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      const releaseTarget = target
+        ? { x: target.x, y: target.y, coordinateSystem }
+        : (pointerDragLastTargetRef.current ??
+          (touchDragStart
+            ? {
+                x: touchDragStart.x,
+                y: touchDragStart.y,
+                coordinateSystem: touchDragStart.coordinateSystem,
+              }
+            : null));
+
+      const currentInteraction = interactionRef.current;
+      if (releaseTarget && currentInteraction.isReady) {
+        logInputDebug('releaseActiveRemoteMouseButton', {
+          reason,
+          x: releaseTarget.x,
+          y: releaseTarget.y,
+          coordinateSystem: releaseTarget.coordinateSystem,
+        });
+        void currentInteraction.mouseUp({
+          x: releaseTarget.x,
+          y: releaseTarget.y,
+          clickType: 'left',
+          coordinateSystem: releaseTarget.coordinateSystem,
+        });
+      }
+
+      pointerMouseButtonDownRef.current = false;
+      mouseFallbackButtonDownRef.current = false;
+      mouseDragStartRef.current = null;
+      mouseDragActiveRef.current = false;
+      pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerDragLastTargetRef.current = null;
+      pointerDragMovedRef.current = false;
+      touchDragStartRef.current = null;
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+        touchDragHoldTimerRef.current = null;
+      }
+      if (typeof clientX === 'number' && typeof clientY === 'number') {
+        updateLocalCursorOverlay(clientX, clientY, {
+          visible: true,
+          pressed: false,
+        });
+      } else {
+        setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+      }
+      return true;
+    },
+    [convertToVideoCoordinates, resolveInteractionPoints, updateLocalCursorOverlay]
+  );
+
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       if (!isInteractive) {
@@ -2248,75 +2317,6 @@ export const useWebRtcLiveStreamInteractions = ({
           visible: true,
           pressed: false,
         });
-      }
-      return true;
-    },
-    [convertToVideoCoordinates, resolveInteractionPoints, updateLocalCursorOverlay]
-  );
-
-  const releaseActiveRemoteMouseButton = useCallback(
-    (reason: string, clientX?: number, clientY?: number): boolean => {
-      const touchDragStart = touchDragStartRef.current;
-      const hadActiveDown =
-        pointerMouseButtonDownRef.current ||
-        mouseFallbackButtonDownRef.current ||
-        touchDragStart?.active === true;
-      if (!hadActiveDown) {
-        return false;
-      }
-
-      const coords =
-        typeof clientX === 'number' && typeof clientY === 'number'
-          ? convertToVideoCoordinates(clientX, clientY)
-          : null;
-      const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      const releaseTarget = target
-        ? { x: target.x, y: target.y, coordinateSystem }
-        : (pointerDragLastTargetRef.current ??
-          (touchDragStart
-            ? {
-                x: touchDragStart.x,
-                y: touchDragStart.y,
-                coordinateSystem: touchDragStart.coordinateSystem,
-              }
-            : null));
-
-      const currentInteraction = interactionRef.current;
-      if (releaseTarget && currentInteraction.isReady) {
-        logInputDebug('releaseActiveRemoteMouseButton', {
-          reason,
-          x: releaseTarget.x,
-          y: releaseTarget.y,
-          coordinateSystem: releaseTarget.coordinateSystem,
-        });
-        void currentInteraction.mouseUp({
-          x: releaseTarget.x,
-          y: releaseTarget.y,
-          clickType: 'left',
-          coordinateSystem: releaseTarget.coordinateSystem,
-        });
-      }
-
-      pointerMouseButtonDownRef.current = false;
-      mouseFallbackButtonDownRef.current = false;
-      mouseDragStartRef.current = null;
-      mouseDragActiveRef.current = false;
-      pointerDragStartRef.current = null;
-      pointerDragStartClientRef.current = null;
-      pointerDragLastTargetRef.current = null;
-      pointerDragMovedRef.current = false;
-      touchDragStartRef.current = null;
-      if (touchDragHoldTimerRef.current != null) {
-        window.clearTimeout(touchDragHoldTimerRef.current);
-        touchDragHoldTimerRef.current = null;
-      }
-      if (typeof clientX === 'number' && typeof clientY === 'number') {
-        updateLocalCursorOverlay(clientX, clientY, {
-          visible: true,
-          pressed: false,
-        });
-      } else {
-        setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
       }
       return true;
     },

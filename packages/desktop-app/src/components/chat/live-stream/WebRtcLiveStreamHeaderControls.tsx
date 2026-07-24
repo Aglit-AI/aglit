@@ -143,7 +143,10 @@ export function WebRtcLiveStreamHeaderControls({
   const useHorizontalDockLayout =
     panelPlacement === 'dock-left' &&
     (isTouchLayout ? !isPhysicalLandscapeViewport : isStreamRotated);
-  const rotateDockItems = panelPlacement === 'dock-left' && !isTouchLayout && isStreamRotated;
+  // Manual stream rotation changes the viewer's visual orientation without
+  // changing the device orientation. Keep the actions legible in that same
+  // orientation on both touch and pointer layouts.
+  const rotateDockItems = panelPlacement === 'dock-left' && isStreamRotated;
   const useLargePortraitTouchActions =
     panelPlacement === 'dock-left' && isTouchLayout && !isPhysicalLandscapeViewport;
   const panelActionButtonClass = isTouchLayout
@@ -552,7 +555,9 @@ export function WebRtcLiveStreamHeaderControls({
           data-testid={showQuickTypePanel ? 'webrtc-quick-type-panel' : 'webrtc-keyboard-panel'}
           className={`stream-window-panel z-40 rounded-2xl p-2 shadow-2xl ${
             isTouchLayout
-              ? 'fixed left-1/2 top-[max(0.75rem,env(safe-area-inset-top))] w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
+              ? isStreamRotated
+                ? 'fixed left-1/2 top-1/2 w-[min(30rem,calc(100dvh-1.5rem))] -translate-x-1/2 -translate-y-1/2 rotate-90'
+                : 'fixed left-1/2 top-[max(0.75rem,env(safe-area-inset-top))] w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
               : `absolute ${panelPositionClass} ${typePanelWidthClass}`
           } ${isTouchLayout ? 'border-white/20 bg-black text-white' : ''}`}
           onPointerDownCapture={stopControlEvent}

@@ -26,6 +26,9 @@ const SOURCE_RETRY_DELAYS_MS = [0, 300, 750, 1_500, 3_000] as const;
 const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000] as const;
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
+// Publisher attachment can take several seconds on a cold managed runtime.
+// Avoid rotating the control session while the publisher is still attaching it.
+const INPUT_CONTROL_READY_TIMEOUT_MS = 30_000;
 
 const isMissingPublisherTrackError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? '');
@@ -358,7 +361,7 @@ export class CloudflareRealtimeViewer {
           ) {
             void this.restartControlPlane('input-control-ready-timeout');
           }
-        }, INPUT_HEARTBEAT_TIMEOUT_MS);
+        }, INPUT_CONTROL_READY_TIMEOUT_MS);
       };
       if (inputChannel.readyState === 'open') {
         sendControlHello();
