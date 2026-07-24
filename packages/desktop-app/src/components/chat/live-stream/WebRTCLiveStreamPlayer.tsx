@@ -988,11 +988,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     };
   }, [isFullscreenLike]);
   const usesViewportFullscreen = isFullscreenLike && !(isFullscreenOverride && onToggleFullscreen);
+  const isPhysicalLandscapeViewport =
+    mobileClient && Boolean(viewportSize && viewportSize.width > viewportSize.height);
   const isMobileDesktopStreamSurface = mobileClient && streamType === 'desktop' && !isPreview;
   const shouldUseFullBleedDesktopSurface = fullBleed && streamType === 'desktop' && !isPreview;
   const shouldUseTinyLandscapeStreamLayout = shouldUseTinyLandscapeVisualStreamLayout({
     suppressInternalLandscapeRotation:
-      suppressInternalLandscapeRotation || !manualLandscapeRotation,
+      suppressInternalLandscapeRotation || !manualLandscapeRotation || isPhysicalLandscapeViewport,
     mobileClient,
     isFullscreenLike,
     isPreview,
@@ -1010,8 +1012,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   });
   const shouldRotateMobileFullscreenLayout =
     mobileClient && shouldUseTinyLandscapeStreamLayout && isFullscreenLike;
-  const isPhysicalLandscapeViewport =
-    mobileClient && Boolean(viewportSize && viewportSize.width > viewportSize.height);
   const fullscreenActionRailWidth = floatingRightContent ? (mobileClient ? 48 : 92) : 0;
   const mobilePortraitActionRailHeight =
     'calc(3.5rem + max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px)))';
