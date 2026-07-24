@@ -24,6 +24,10 @@ const TRUNCATED_META_ALLOWLIST = new Set([
 ]);
 const FULL_RESPONSE_RETENTION_MAX_FILES = 200;
 const FULL_RESPONSE_RETENTION_MAX_BYTES = 50 * 1024 * 1024;
+// Never duplicate an arbitrarily large tool payload into the session. Large browser DOM and
+// terminal captures already have primary artifacts; serializing them again here can briefly double
+// heap use and turn one accidental broad query into a multi-hundred-megabyte session/OOM.
+const FULL_RESPONSE_SINGLE_FILE_MAX_BYTES = 8 * 1024 * 1024;
 const FULL_RESPONSE_RETENTION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const FULL_RESPONSE_RETENTION_SWEEP_INTERVAL_MS = 60 * 1000;
 
@@ -243,7 +247,7 @@ export class McpStdioResponseSizeLimiter {
       this.getExecutionIdFromMeta(safeResult._meta) ||
       `mcp-stdio-${Date.now()}`;
 
-    if (context.sessionPath) {
+    if (context.sessionPath && serializedSize <= FULL_RESPONSE_SINGLE_FILE_MAX_BYTES) {
       try {
         const fullResponseDir = path.join(context.sessionPath, 'tool-use', 'full-response');
         const fileName = `${this.sanitizeFileToken(executionId)}.full-response.json`;
@@ -280,6 +284,10 @@ export class McpStdioResponseSizeLimiter {
     }
     if (fullResponsePath) {
       hintLines.push(`Full response file: ${fullResponsePath}`);
+    } else if (serializedSize > FULL_RESPONSE_SINGLE_FILE_MAX_BYTES) {
+      hintLines.push(
+        `Full response copy omitted because it exceeded the ${FULL_RESPONSE_SINGLE_FILE_MAX_BYTES} byte per-file retention limit; inspect the primary artifact paths in the preview instead.`
+      );
     }
     const hintSuffix =
       hintLines.length > 0
