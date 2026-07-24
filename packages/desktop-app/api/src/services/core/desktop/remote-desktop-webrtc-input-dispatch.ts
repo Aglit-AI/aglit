@@ -87,7 +87,13 @@ const getDesktopInputBindingKey = (sessionId: string, target: WebRtcInputTarget)
   if (chatSessionId !== sessionId.trim()) {
     throw new Error('WebRTC input chatSessionId does not match the dispatch session');
   }
-  return `${chatSessionId}\u0000${streamId}\u0000${webrtcSessionId}`;
+  // Viewer and control WebRTC sessions are intentionally recreated after a
+  // page refresh or control-plane recovery. Keep the clicked-window
+  // authorization scoped to the stable authenticated chat stream so keyboard
+  // input can continue across that transport rotation. Every packet must still
+  // carry an explicit WebRTC session above, and the next click remains the
+  // authorization boundary that invalidates and replaces this binding.
+  return `${chatSessionId}\u0000${streamId}`;
 };
 
 const isAglitDesktopWindow = (appId: string): boolean =>
