@@ -3,6 +3,7 @@ import { createContext, memo, useCallback, useContext, useMemo, useState } from 
 import { Focus, LoaderCircle } from 'lucide-react';
 
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+import { ToolPreviewHeaderActionProvider } from '../tools/components/ToolPreviewHeader';
 import type { ToolPreviewFocusTarget } from './preview-focus-target';
 
 export { type ToolPreviewFocusTarget, resolveToolPreviewFocusTarget } from './preview-focus-target';
@@ -97,7 +98,11 @@ export const ToolPreviewFocusProvider = memo(
     );
 
     return (
-      <ToolPreviewFocusContext.Provider value={value}>{children}</ToolPreviewFocusContext.Provider>
+      <ToolPreviewFocusContext.Provider value={value}>
+        <ToolPreviewHeaderActionProvider value={target ? <ToolPreviewFocusButton /> : null}>
+          {children}
+        </ToolPreviewHeaderActionProvider>
+      </ToolPreviewFocusContext.Provider>
     );
   }
 );
@@ -113,9 +118,10 @@ export const ToolPreviewFocusButton = memo(() => {
   return (
     <button
       type="button"
-      className="absolute right-0 top-0 z-10 inline-flex h-6 w-6 items-center justify-center rounded-md border border-border/70 bg-background/90 text-muted-foreground shadow-sm backdrop-blur transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-60"
+      className="inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-[10px] font-medium leading-none text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-60"
       aria-label="Focus preview target"
       title="Focus preview target"
+      data-tool-preview-header-action="focus"
       disabled={previewFocus.isFocusing}
       onClick={event => {
         event.preventDefault();
@@ -124,10 +130,11 @@ export const ToolPreviewFocusButton = memo(() => {
       }}
     >
       {previewFocus.isFocusing ? (
-        <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+        <LoaderCircle className="h-3 w-3 animate-spin" />
       ) : (
-        <Focus className="h-3.5 w-3.5" />
+        <Focus className="h-3 w-3" />
       )}
+      <span>Focus</span>
     </button>
   );
 });

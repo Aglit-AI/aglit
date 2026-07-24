@@ -21,4 +21,42 @@ describe('ToolPreviewHeader', () => {
       expect(markup).not.toMatch(/text-(?:emerald|rose|amber|sky)-/);
     }
   );
+
+  it('keeps title, status, and actions in one truncating flow row', () => {
+    const markup = renderToStaticMarkup(
+      createElement(ToolPreviewHeader, {
+        icon: createElement(CircleCheck),
+        title: 'A very long backend-provided preview title',
+        status: createElement('span', null, 'Running'),
+        action: createElement('button', null, 'Open'),
+      })
+    );
+
+    expect(markup).toContain('data-tool-preview-header-title');
+    expect(markup).toContain('min-w-0 truncate');
+    expect(markup).toContain('data-tool-preview-header-status');
+    expect(markup).toContain('data-tool-preview-header-action');
+    expect(markup.indexOf('data-tool-preview-header-title')).toBeLessThan(
+      markup.indexOf('data-tool-preview-header-action')
+    );
+    expect(markup.indexOf('data-tool-preview-header-action')).toBeLessThan(
+      markup.indexOf('data-tool-preview-header-status')
+    );
+    expect(markup).not.toMatch(/\babsolute\b|\btop-\d|\bright-\d/);
+    expect(markup).toContain('padding-inline-start:env(safe-area-inset-left, 0px)');
+    expect(markup).toContain('padding-inline-end:env(safe-area-inset-right, 0px)');
+  });
+
+  it('renders icons without a dark or outlined icon well', () => {
+    const markup = renderToStaticMarkup(
+      createElement(ToolPreviewHeader, {
+        icon: createElement(CircleCheck),
+        title: 'List History',
+      })
+    );
+
+    expect(markup).toContain('data-tool-preview-header-icon');
+    expect(markup).toContain('bg-transparent');
+    expect(markup).not.toMatch(/bg-black|border-blue|outline-blue|ring-blue/);
+  });
 });

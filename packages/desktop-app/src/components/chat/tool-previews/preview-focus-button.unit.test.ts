@@ -15,7 +15,7 @@ jest.mock('../../../generated/tool-client', () => ({
 }));
 
 describe('ToolPreviewFocusButton', () => {
-  it('renders a consistent top-right control for an exact backend target', () => {
+  it('renders a consistent in-flow control for an exact backend target', () => {
     const markup = renderToStaticMarkup(
       createElement(
         ToolPreviewFocusProvider,
@@ -27,7 +27,8 @@ describe('ToolPreviewFocusButton', () => {
     );
 
     expect(markup).toContain('aria-label="Focus preview target"');
-    expect(markup).toContain('absolute right-0 top-0');
+    expect(markup).toContain('data-tool-preview-header-action="focus"');
+    expect(markup).not.toMatch(/\babsolute\b|\btop-\d|\bright-\d/);
   });
 
   it('switches only the exact backend browser tab with explicit user context', async () => {

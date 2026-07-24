@@ -47,7 +47,6 @@ import {
   getLanguageFromPath,
 } from './tool-previews';
 import {
-  ToolPreviewFocusButton,
   ToolPreviewFocusProvider,
   resolveToolPreviewFocusTarget,
 } from './tool-previews/preview-focus';
@@ -228,6 +227,7 @@ import {
   WaitResponse,
 } from './tools';
 import { KeyValueGrid } from './tools/browserPreviewUtils';
+import { ToolPreviewHeader } from './tools/components/ToolPreviewHeader';
 import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
@@ -388,9 +388,7 @@ const renderFallbackGrid = (
   const rows = flattenKeyValues(payload);
   return (
     <div className="space-y-1">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-slate-400'}`}>
-        <span className="font-medium text-[10px]">{title}</span>
-      </div>
+      <ToolPreviewHeader title={title} tone={isError ? 'error' : 'default'} />
       <KeyValueGrid rows={rows} />
     </div>
   );
@@ -2902,10 +2900,7 @@ export const FormattedToolRequestAndResponse = memo(
         agentId={agentId}
         sessionId={executionSessionId ?? undefined}
       >
-        <div className="relative">
-          <FormattedToolRequestAndResponseContent {...props} />
-          <ToolPreviewFocusButton />
-        </div>
+        <FormattedToolRequestAndResponseContent {...props} />
       </ToolPreviewFocusProvider>
     );
   }
