@@ -1,5 +1,6 @@
 /* eslint-disable max-lines */
 import type {
+  FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent,
   PointerEvent,
@@ -348,6 +349,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const zoomRef = useRef(1);
   const panOffsetRef = useRef({ x: 0, y: 0 });
   const interactiveContainerRef = useRef<HTMLDivElement | null>(null);
+  const keyboardCaptureInputRef = useRef<HTMLInputElement | null>(null);
   const typeInputRef = useRef<HTMLInputElement | null>(null);
   const activeTouchGestureRef = useRef<ActiveTouchGestureState | null>(null);
   // Pointer events continue after a pinch drops from two fingers to one on iOS.
@@ -363,6 +365,14 @@ export const useWebRtcLiveStreamInteractions = ({
   // stays on host".
   const lastPointerActivityRef = useRef<number>(0);
   const remoteKeyboardOwnershipTargetRef = useRef<string | null>(null);
+  const focusRemoteKeyboardCapture = useCallback(() => {
+    const captureInput = keyboardCaptureInputRef.current;
+    if (captureInput) {
+      captureInput.focus({ preventScroll: true });
+      return;
+    }
+    interactiveContainerRef.current?.focus({ preventScroll: true });
+  }, []);
   const pointerDragStartRef = useRef<{
     x: number;
     y: number;
@@ -415,14 +425,6 @@ export const useWebRtcLiveStreamInteractions = ({
     x: number;
     y: number;
     clickType: 'left' | 'right';
-    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
-  } | null>(null);
-  const pendingScrollFrameRef = useRef<number | null>(null);
-  const pendingScrollEventRef = useRef<{
-    deltaX: number;
-    deltaY: number;
-    x?: number;
-    y?: number;
     coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
   } | null>(null);
   const releaseCursorPressTimerRef = useRef<number | null>(null);
@@ -1555,47 +1557,6 @@ export const useWebRtcLiveStreamInteractions = ({
       pendingMouseDragFrameRef.current = window.requestAnimationFrame(flushPendingMouseDrag);
     },
     [flushPendingMouseDrag]
-  );
-
-  const flushPendingScroll = useCallback(() => {
-    pendingScrollFrameRef.current = null;
-    const pending = pendingScrollEventRef.current;
-    pendingScrollEventRef.current = null;
-    if (!pending || !interactionRef.current.isReady) return;
-    void interactionRef.current.scroll(pending);
-  }, []);
-
-  const queueScroll = useCallback(
-    (event: {
-      deltaX: number;
-      deltaY: number;
-      x?: number;
-      y?: number;
-      coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
-    }) => {
-      const pending = pendingScrollEventRef.current;
-      pendingScrollEventRef.current = pending
-        ? {
-            ...event,
-            deltaX: pending.deltaX + event.deltaX,
-            deltaY: pending.deltaY + event.deltaY,
-          }
-        : event;
-      if (pendingScrollFrameRef.current == null) {
-        pendingScrollFrameRef.current = window.requestAnimationFrame(flushPendingScroll);
-      }
-    },
-    [flushPendingScroll]
-  );
-  useEffect(
-    () => () => {
-      if (pendingScrollFrameRef.current != null) {
-        window.cancelAnimationFrame(pendingScrollFrameRef.current);
-        pendingScrollFrameRef.current = null;
-      }
-      pendingScrollEventRef.current = null;
-    },
-    []
   );
 
   const getTouchClickType = useCallback(
@@ -3385,10 +3346,8 @@ export const useWebRtcLiveStreamInteractions = ({
             TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX
           ) {
             nextMode = 'pinch';
-          } else if (zoomRef.current > 1 && centroidMovement >= TWO_FINGER_SCROLL_THRESHOLD_PX) {
-            nextMode = 'pan';
           } else if (centroidMovement >= TWO_FINGER_SCROLL_THRESHOLD_PX) {
-            nextMode = 'scroll';
+            nextMode = 'pan';
           }
         }
         if (nextMode === 'pinch') {
@@ -3409,26 +3368,6 @@ export const useWebRtcLiveStreamInteractions = ({
             x: activeGesture.initialPanX + centroidDeltaX,
             y: activeGesture.initialPanY + centroidDeltaY,
           });
-        } else if (nextMode === 'scroll') {
-          const deltaX = centroid.x - activeGesture.lastCentroidX;
-          const deltaY = centroid.y - activeGesture.lastCentroidY;
-          const coords = convertToVideoCoordinates(centroid.x, centroid.y);
-          const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
-          const scrollOrigin =
-            coordinateSystem === 'viewport' ||
-            coordinateSystem === 'window' ||
-            coordinateSystem === 'display'
-              ? target
-              : screen;
-          if (Math.abs(deltaX) > 0 || Math.abs(deltaY) > 0) {
-            queueScroll({
-              deltaX: -deltaX,
-              deltaY: -deltaY,
-              x: scrollOrigin?.x,
-              y: scrollOrigin?.y,
-              coordinateSystem,
-            });
-          }
         }
         activeTouchGestureRef.current = {
           ...activeGesture,
@@ -3593,7 +3532,6 @@ export const useWebRtcLiveStreamInteractions = ({
       isInteractive,
       moveTrackpadCursor,
       queueMouseDrag,
-      queueScroll,
       resolveInteractionPoints,
       setClampedPanOffset,
       shouldDeferSingleTouchToPointerPath,
@@ -3622,7 +3560,10 @@ export const useWebRtcLiveStreamInteractions = ({
       preventDefaultIfAllowed(event);
     };
     const preventGestureZoomEnd = (event: Event) => {
-      suppressRemoteTouchPointerUntilReleaseRef.current = false;
+      // Safari ends its native gesture as soon as the second finger lifts, but
+      // continues sending pointer events for the surviving finger. Keep the
+      // whole sequence local; handleTouchEnd clears this only after every touch
+      // has been released.
       preventDefaultIfAllowed(event);
     };
 
@@ -3726,22 +3667,6 @@ export const useWebRtcLiveStreamInteractions = ({
       }
 
       if (activeGesture.kind === 'two-finger') {
-        if (activeGesture.mode === 'pending') {
-          const coords = convertToVideoCoordinates(
-            activeGesture.initialCentroidX,
-            activeGesture.initialCentroidY
-          );
-          const { target, coordinateSystem } = resolveInteractionPoints(coords);
-          if (target) {
-            void interaction.click({
-              x: target.x,
-              y: target.y,
-              clickType: 'right',
-              reason: 'User two-finger tap',
-              coordinateSystem,
-            });
-          }
-        }
         activeTouchGestureRef.current = null;
         preventDefaultIfAllowed(event);
         return;

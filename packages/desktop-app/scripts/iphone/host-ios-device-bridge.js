@@ -1825,6 +1825,44 @@ async def main():
                     "duration": float(payload.get("duration", 0.2)),
                 },
             )
+        elif action == "pinch":
+            center_x = int(payload["centerX"])
+            center_y = int(payload["centerY"])
+            start_distance = max(2, int(payload.get("startDistance", 40)))
+            end_distance = max(2, int(payload.get("endDistance", 140)))
+            duration_ms = max(100, int(float(payload.get("duration", 0.45)) * 1000))
+            await client._request_json(
+                "POST",
+                f"/session/{session_id}/actions",
+                {
+                    "actions": [
+                        {
+                            "type": "pointer",
+                            "id": "pinch-finger-1",
+                            "parameters": {"pointerType": "touch"},
+                            "actions": [
+                                {"type": "pointerMove", "duration": 0, "x": center_x - start_distance // 2, "y": center_y},
+                                {"type": "pointerDown", "button": 0},
+                                {"type": "pause", "duration": 100},
+                                {"type": "pointerMove", "duration": duration_ms, "x": center_x - end_distance // 2, "y": center_y},
+                                {"type": "pointerUp", "button": 0},
+                            ],
+                        },
+                        {
+                            "type": "pointer",
+                            "id": "pinch-finger-2",
+                            "parameters": {"pointerType": "touch"},
+                            "actions": [
+                                {"type": "pointerMove", "duration": 0, "x": center_x + start_distance // 2, "y": center_y},
+                                {"type": "pointerDown", "button": 0},
+                                {"type": "pause", "duration": 100},
+                                {"type": "pointerMove", "duration": duration_ms, "x": center_x + end_distance // 2, "y": center_y},
+                                {"type": "pointerUp", "button": 0},
+                            ],
+                        },
+                    ]
+                },
+            )
         elif action == "screenshot":
             output_path = payload.get("outputPath")
             if not output_path:
@@ -3257,6 +3295,41 @@ async function mobileActionUnlocked(payload) {
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,
       coordinateConversion: { start, end },
+    });
+  }
+
+  if (action === 'pinch') {
+    const center =
+      payload.coordinatesArePoints === true
+        ? { x: Math.round(Number(payload.centerX)), y: Math.round(Number(payload.centerY)) }
+        : await toWdaPointCoordinates(
+            udid,
+            payload.centerX,
+            payload.centerY,
+            payload.coordinateSpaceWidth,
+            payload.coordinateSpaceHeight
+          );
+    const startDistance = Number(payload.startDistance ?? 40);
+    const endDistance = Number(payload.endDistance ?? 140);
+    if (
+      !Number.isFinite(center.x) ||
+      !Number.isFinite(center.y) ||
+      !Number.isFinite(startDistance) ||
+      !Number.isFinite(endDistance)
+    ) {
+      return { ok: false, error: 'pinch requires finite center and distance values' };
+    }
+    return await runWdaAction(udid, {
+      action: 'pinch',
+      centerX: center.x,
+      centerY: center.y,
+      startDistance,
+      endDistance,
+      duration: Number(payload.duration ?? 0.45),
+      bundleId: payload.bundleId,
+      systemUi: payload.systemUi,
+      authorizeXCTest: payload.authorizeXCTest,
+      passcode: payload.passcode,
     });
   }
 

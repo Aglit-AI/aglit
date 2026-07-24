@@ -508,7 +508,7 @@ export type ActiveTouchGestureState =
       initialCentroidY: number;
       lastCentroidX: number;
       lastCentroidY: number;
-      mode: 'pending' | 'pan' | 'pinch' | 'scroll';
+      mode: 'pending' | 'pan' | 'pinch';
     }
   | {
       kind: 'four-finger';
