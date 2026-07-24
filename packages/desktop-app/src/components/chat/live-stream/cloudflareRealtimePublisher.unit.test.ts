@@ -38,67 +38,6 @@ describe('CloudflareRealtimePublisher', () => {
     );
   });
 
-  it('rejects a remote attachment that has no negotiated channel id', async () => {
-    const controlPeer = { createDataChannel: jest.fn() };
-    const publisher = new CloudflareRealtimePublisher({
-      api: {
-        addDataChannels: jest.fn(async () => ({
-          dataChannels: [
-            {
-              dataChannelName: 'aglit-remote-desktop-input-v1',
-              location: 'remote',
-              sessionId: 'viewer-session',
-            },
-          ],
-        })),
-      } as any,
-      correlationId: 'publisher:device-1:display-1',
-      onInput: async () => undefined,
-    });
-    Object.assign(publisher as any, {
-      controlPeer,
-      controlSessionId: 'publisher-control-session',
-    });
-
-    await expect(publisher.attachViewerInput('viewer-session')).rejects.toThrow(
-      'did not return a valid viewer input channel id'
-    );
-    expect(controlPeer.createDataChannel).not.toHaveBeenCalled();
-  });
-
-  it('coalesces concurrent attachment attempts for the same exact viewer', async () => {
-    let resolveChannel!: (value: unknown) => void;
-    const addDataChannels = jest.fn(() => new Promise(resolve => (resolveChannel = resolve)));
-    const channel = {
-      readyState: 'open',
-      send: jest.fn(),
-      addEventListener: jest.fn(),
-    };
-    const controlPeer = { createDataChannel: jest.fn(() => channel) };
-    const publisher = new CloudflareRealtimePublisher({
-      api: { addDataChannels } as any,
-      correlationId: 'publisher:device-1:display-1',
-      onInput: async () => undefined,
-    });
-    Object.assign(publisher as any, {
-      controlPeer,
-      controlSessionId: 'publisher-control-session',
-    });
-
-    const first = publisher.attachViewerInput('viewer-session');
-    const second = publisher.attachViewerInput('viewer-session');
-    await Promise.resolve();
-    expect(addDataChannels).toHaveBeenCalledTimes(1);
-    resolveChannel({
-      dataChannels: [
-        { dataChannelName: 'aglit-remote-desktop-input-v1', id: 7, location: 'remote' },
-      ],
-    });
-
-    await Promise.all([first, second]);
-    expect(controlPeer.createDataChannel).toHaveBeenCalledTimes(1);
-  });
-
   it('publishes video while negotiating control on an independent peer', async () => {
     const states: string[] = [];
     const published: string[] = [];

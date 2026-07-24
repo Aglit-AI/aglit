@@ -102,11 +102,7 @@ export const buildCloudflareRealtimePublicApiRequest = (
     return {
       method: 'POST',
       path: `${scopePath}/sessions`,
-      body: {
-        participantRole: request.role,
-        streamId: request.streamId,
-        ...(request.sessionPurpose ? { sessionPurpose: request.sessionPurpose } : {}),
-      },
+      body: { participantRole: request.role, streamId: request.streamId },
     };
   }
   const sessionPath = `${scopePath}/sessions/${encodePathPart(request.realtimeSessionId)}`;

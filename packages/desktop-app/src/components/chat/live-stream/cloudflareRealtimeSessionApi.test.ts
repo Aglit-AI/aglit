@@ -70,35 +70,6 @@ describe('createCloudflareRealtimeSessionApi', () => {
     });
   });
 
-  it('preserves the control-session purpose across the public request boundary', async () => {
-    const transport = jest.fn(async () => ({ sessionId: 'viewer-control-session' }));
-    const invoke = createManagedDeviceCloudflareRealtimeInvoker({
-      identity: { deviceId: 'device-1', keyFingerprint: 'fingerprint-1' },
-      transport,
-    });
-
-    await invoke({
-      action: 'create-session',
-      agentId: 'agent-1',
-      deviceId: 'device-1',
-      role: 'viewer',
-      sessionId: 'chat-1',
-      sessionPurpose: 'control',
-      streamId: 'stream-1',
-      workspaceId: 'workspace-1',
-    });
-
-    expect(transport).toHaveBeenCalledWith(
-      expect.objectContaining({
-        body: {
-          participantRole: 'viewer',
-          sessionPurpose: 'control',
-          streamId: 'stream-1',
-        },
-      })
-    );
-  });
-
   it('serializes browser session descriptions before crossing Electron IPC', async () => {
     const transport = jest.fn(async () => ({
       sessionDescription: { type: 'answer' as const, sdp: 'ok' },
