@@ -26,7 +26,7 @@ export type PersistentDesktopPublisherProcess = {
   updateRelease(release: PersistentDesktopPublisherRelease): void | Promise<void>;
   orchestrate?(request: PersistentDesktopPublisherOrchestration): void | Promise<void>;
   suspend?(): void | Promise<void>;
-  waitUntilReady(): Promise<void>;
+  waitUntilReady(request?: PersistentDesktopPublisherOrchestration): Promise<void>;
   stop(): Promise<void>;
 };
 
@@ -35,6 +35,13 @@ export type PersistentDesktopPublisherProcessFactory = (
 ) => PersistentDesktopPublisherProcess | Promise<PersistentDesktopPublisherProcess>;
 
 const DEFAULT_PUBLISHER_READY_TIMEOUT_MS = 45_000;
+const FORCED_PUBLISHER_RESTART_COALESCE_MS = 15_000;
+
+class ExactViewerReadinessError extends Error {
+  constructor(readonly original: unknown) {
+    super(original instanceof Error ? original.message : String(original));
+  }
+}
 
 const waitWithTimeout = async (promise: Promise<void>, timeoutMs: number): Promise<void> => {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -70,14 +77,70 @@ export class PersistentDesktopPublisherLifecycle {
   private closing = false;
   private orchestration: PersistentDesktopPublisherOrchestration | null = null;
   private suspendedRelease: PersistentDesktopPublisherRelease | null = null;
+  private lastForcedRestartAt = 0;
+  private readonly orchestrationRevisions = new Map<string, number>();
+  private readonly orchestrationSupersedeListeners = new Map<string, Map<number, () => void>>();
 
   constructor(
     private readonly createProcess: PersistentDesktopPublisherProcessFactory,
     private readonly readyTimeoutMs = DEFAULT_PUBLISHER_READY_TIMEOUT_MS
   ) {}
 
-  private async waitUntilReady(process: PersistentDesktopPublisherProcess): Promise<void> {
-    await waitWithTimeout(process.waitUntilReady(), this.readyTimeoutMs);
+  private async waitUntilReady(
+    process: PersistentDesktopPublisherProcess,
+    request?: PersistentDesktopPublisherOrchestration
+  ): Promise<void> {
+    await waitWithTimeout(process.waitUntilReady(request), this.readyTimeoutMs);
+  }
+
+  private orchestrationScopeKey(request: PersistentDesktopPublisherOrchestration): string {
+    return [
+      request.deviceId,
+      request.workspaceId,
+      request.sessionId,
+      request.agentId,
+      request.streamId,
+    ].join('\u001f');
+  }
+
+  private publisherBootstrapRequest(
+    request: PersistentDesktopPublisherOrchestration | null
+  ): PersistentDesktopPublisherOrchestration | null {
+    if (!request) return null;
+    const { viewerSessionId: _viewerSessionId, forceRestart: _forceRestart, ...publisherScope } =
+      request;
+    return publisherScope;
+  }
+
+  private async waitUntilReadyForOrchestration(
+    process: PersistentDesktopPublisherProcess,
+    request: PersistentDesktopPublisherOrchestration,
+    scopeKey: string,
+    revision: number
+  ): Promise<boolean> {
+    if (revision !== this.orchestrationRevisions.get(scopeKey)) return false;
+    let resolveSuperseded!: () => void;
+    const superseded = new Promise<'superseded'>(resolve => {
+      resolveSuperseded = () => resolve('superseded');
+    });
+    const listeners = this.orchestrationSupersedeListeners.get(scopeKey) ?? new Map();
+    listeners.set(revision, resolveSuperseded);
+    this.orchestrationSupersedeListeners.set(scopeKey, listeners);
+    try {
+      const result = await waitWithTimeout(
+        Promise.race([
+          process.waitUntilReady(request).then(() => 'ready' as const),
+          superseded,
+        ]).then(() => undefined),
+        this.readyTimeoutMs
+      ).then(() =>
+        revision === this.orchestrationRevisions.get(scopeKey) ? 'ready' : 'superseded'
+      );
+      return result === 'ready';
+    } finally {
+      listeners.delete(revision);
+      if (listeners.size === 0) this.orchestrationSupersedeListeners.delete(scopeKey);
+    }
   }
 
   private async replaceCurrent(
@@ -88,7 +151,7 @@ export class PersistentDesktopPublisherLifecycle {
     const candidate = await this.createProcess(release);
     try {
       if (orchestration) await candidate.orchestrate?.(orchestration);
-      await this.waitUntilReady(candidate);
+      await this.waitUntilReady(candidate, orchestration ?? undefined);
     } catch (error) {
       await candidate.stop().catch(() => undefined);
       throw error;
@@ -117,7 +180,14 @@ export class PersistentDesktopPublisherLifecycle {
         return current.process;
       }
 
-      const process = await this.replaceCurrent(release, this.orchestration);
+      // A release handoff proves that the replacement can publish the source. The most recent
+      // viewer is ephemeral and may already have expired or been rejected by the SFU; making that
+      // exact input channel part of deploy readiness causes healthy candidates to roll back after
+      // 45 seconds. Viewers reconnect independently after the publisher swap.
+      const process = await this.replaceCurrent(
+        release,
+        this.publisherBootstrapRequest(this.orchestration)
+      );
       this.suspendedRelease = null;
       return process;
     });
@@ -129,7 +199,18 @@ export class PersistentDesktopPublisherLifecycle {
   }
 
   orchestrate(request: PersistentDesktopPublisherOrchestration): Promise<void> {
-    const operation = this.operationTail.then(async () => {
+    const scopeKey = this.orchestrationScopeKey(request);
+    const revision = (this.orchestrationRevisions.get(scopeKey) ?? 0) + 1;
+    this.orchestrationRevisions.set(scopeKey, revision);
+    for (const [pendingRevision, supersede] of this.orchestrationSupersedeListeners.get(scopeKey) ??
+      []) {
+      if (pendingRevision < revision) supersede();
+    }
+    // Serialize only process selection and IPC dispatch. Exact viewer readiness
+    // is request-specific and must remain concurrent across chat scopes; putting
+    // that wait on operationTail let one stale viewer starve every other chat.
+    const dispatch = this.operationTail.then(async () => {
+      if (revision !== this.orchestrationRevisions.get(scopeKey)) return null;
       if (this.closing) {
         throw new Error('Persistent desktop publisher lifecycle is closing');
       }
@@ -140,27 +221,59 @@ export class PersistentDesktopPublisherLifecycle {
       }
       if (!current.process.isAlive() || !current.process.orchestrate) {
         await this.replaceCurrent(current.release, request);
-        return;
+        return null;
       }
       // A viewer only requests this after the public source index has no ready
       // publisher. Replace a publisher which still thinks it is ready; leave a
       // genuine in-flight bootstrap alone so parallel viewers cannot churn it.
-      if (request.forceRestart === true && current.process.isReady?.() === true) {
-        await this.replaceCurrent(current.release, request);
-        return;
+      const forcedRestartWindowOpen =
+        request.forceRestart === true &&
+        Date.now() - this.lastForcedRestartAt >= FORCED_PUBLISHER_RESTART_COALESCE_MS;
+      const shouldForceRestart = forcedRestartWindowOpen && current.process.isReady?.() === true;
+      if (forcedRestartWindowOpen) {
+        // A not-yet-ready publisher is already a recovery attempt. Mark the
+        // window before awaiting it so viewer and control sessions queued by the
+        // same source miss cannot immediately restart its successful result.
+        this.lastForcedRestartAt = Date.now();
       }
-      try {
-        await current.process.orchestrate(request);
-        await this.waitUntilReady(current.process);
-      } catch {
+      if (shouldForceRestart) {
         await this.replaceCurrent(current.release, request);
+        return null;
       }
+      await current.process.orchestrate(request);
+      return current.process;
     });
-    this.operationTail = operation.then(
+    this.operationTail = dispatch.then(
       () => undefined,
       () => undefined
     );
-    return operation;
+    return dispatch
+      .then(async process => {
+        if (!process) return;
+        try {
+          await this.waitUntilReadyForOrchestration(process, request, scopeKey, revision);
+        } catch (error) {
+          if (request.viewerSessionId) throw new ExactViewerReadinessError(error);
+          throw error;
+        }
+      })
+      .catch(async error => {
+        if (revision !== this.orchestrationRevisions.get(scopeKey)) return;
+        // Exact-viewer readiness is isolated to that request. Restarting the
+        // shared publisher here would tear down healthy channels in other chats.
+        if (error instanceof ExactViewerReadinessError) throw error.original;
+        const recovery = this.operationTail.then(async () => {
+          if (revision !== this.orchestrationRevisions.get(scopeKey)) return;
+          const current = this.current;
+          if (!current) throw error;
+          await this.replaceCurrent(current.release, request);
+        });
+        this.operationTail = recovery.then(
+          () => undefined,
+          () => undefined
+        );
+        await recovery;
+      });
   }
 
   getStatus(): { fingerprint: string; pid?: number; alive: boolean; ready?: boolean } | null {
