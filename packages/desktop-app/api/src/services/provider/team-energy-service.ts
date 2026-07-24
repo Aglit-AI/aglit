@@ -4,6 +4,7 @@ import { resolveAglitPublicModelProxyAccessToken } from './model-proxy-token';
 
 const DEFAULT_PUBLIC_MODEL_PROXY_BASE_URL = 'https://app.aglit.ai/api/models/v1';
 const TEAM_ENERGY_REQUEST_TIMEOUT_MS = 10_000;
+const TEAM_ENERGY_ERROR_BODY_LIMIT = 240;
 
 export interface TeamEnergyWindowSummary {
   label: string;
@@ -115,7 +116,9 @@ export const fetchTeamEnergySummary = async (
   storageManager: FileStorageManager
 ): Promise<TeamEnergySummary | null> => {
   const tokenResolution = await resolveAglitPublicModelProxyAccessToken(storageManager);
-  if (!tokenResolution.token) return null;
+  if (!tokenResolution.token) {
+    throw new Error(`authentication unavailable (${tokenResolution.source})`);
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TEAM_ENERGY_REQUEST_TIMEOUT_MS);
@@ -131,10 +134,21 @@ export const fetchTeamEnergySummary = async (
         signal: controller.signal,
       }
     );
-    if (!response.ok) return null;
-    return normalizeTeamEnergyStatus(await response.json());
-  } catch {
-    return null;
+    if (!response.ok) {
+      const detail = (await response.text())
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, TEAM_ENERGY_ERROR_BODY_LIMIT);
+      throw new Error(`status ${response.status}${detail ? `: ${detail}` : ''}`);
+    }
+    const summary = normalizeTeamEnergyStatus(await response.json());
+    if (!summary) throw new Error('status response did not contain energy data');
+    return summary;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error(`request timed out after ${TEAM_ENERGY_REQUEST_TIMEOUT_MS}ms`);
+    }
+    throw error instanceof Error ? error : new Error('request failed');
   } finally {
     clearTimeout(timeout);
   }

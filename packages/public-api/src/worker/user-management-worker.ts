@@ -49,7 +49,7 @@ import managedDeviceRegistryRaw from './managed-device-registry.json';
 import { normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries } from './managed-device-registry-types';
 import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes';
 import {
-  resolveModelProxyAuthenticatedEmail,
+  resolveModelProxyAuthenticatedIdentity,
   verifyModelProxyAuthToken,
 } from './model-proxy-auth-token';
 import {
@@ -2959,16 +2959,11 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
       );
     }
 
-    const modelProxySubject = resolveModelProxyAuthenticatedEmail(modelProxyIdentity);
-    if (!modelProxySubject) {
-      return c.json(
-        {
-          error: 'Unauthorized',
-          message: 'Model proxy identity is missing an email or device ID',
-        },
-        401
-      );
+    const authenticatedIdentity = resolveModelProxyAuthenticatedIdentity(modelProxyIdentity);
+    if (!authenticatedIdentity) {
+      return c.json({ error: 'Unauthorized', message: 'Model proxy identity is empty' }, 401);
     }
+    const modelProxySubject = authenticatedIdentity.email || '';
     const authenticatedUser = {
       id:
         modelProxyIdentity.userId ||
@@ -2981,6 +2976,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
           ? `model_proxy_device_${modelProxyIdentity.deviceId}`
           : `model_proxy_${modelProxySubject}`),
       email: modelProxySubject,
+      ...(authenticatedIdentity.deviceId ? { deviceId: authenticatedIdentity.deviceId } : {}),
       firstName: '',
       lastName: '',
     } satisfies AuthenticatedContextUser;

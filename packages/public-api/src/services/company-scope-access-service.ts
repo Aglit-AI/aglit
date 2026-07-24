@@ -7,6 +7,7 @@ export type AuthenticatedScopeUser = {
   id: string;
   userId: string;
   email: string;
+  deviceId?: string;
   firstName: string;
   lastName: string;
   picture?: string;

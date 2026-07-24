@@ -1050,7 +1050,10 @@ export class TaskService {
 
   private refreshDelegatedRepairProviderQuota(): void {
     const now = Date.now();
-    if (this.providerQuotaRefreshPromise || now - this.providerQuotaRefreshStartedAtMs < 30_000) {
+    if (
+      this.providerQuotaRefreshPromise ||
+      now - this.providerQuotaRefreshStartedAtMs < 5 * 60_000
+    ) {
       return;
     }
     this.providerQuotaRefreshStartedAtMs = now;

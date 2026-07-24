@@ -107,10 +107,7 @@ export const verifyModelProxyAuthToken = async (
     return null;
   }
 
-  if (
-    payload.scope !== 'model-proxy' ||
-    (!payload.email && !payload.deviceId)
-  ) {
+  if (payload.scope !== 'model-proxy' || (!payload.email && !payload.deviceId)) {
     return null;
   }
 
@@ -121,15 +118,13 @@ export const verifyModelProxyAuthToken = async (
   };
 };
 
-export const resolveModelProxyAuthenticatedEmail = (identity: {
+export const resolveModelProxyAuthenticatedIdentity = (identity: {
   email?: string | null;
   deviceId?: string | null;
-}): string | null => {
+}): { email?: string; deviceId?: string } | null => {
   const email = identity.email?.trim().toLowerCase();
-  if (email) {
-    return email;
-  }
-
   const deviceId = identity.deviceId?.trim().toLowerCase();
-  return deviceId ? `device-${deviceId}@devices.aglit.ai` : null;
+  return email || deviceId
+    ? { ...(email ? { email } : {}), ...(deviceId ? { deviceId } : {}) }
+    : null;
 };

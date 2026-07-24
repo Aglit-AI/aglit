@@ -35,6 +35,7 @@ import { useSessionProfiles } from './useSessionProfiles';
 
 const ITEMS_PER_PAGE = 5;
 const AGENT_SETTINGS_REMOTE_HYDRATION_TIMEOUT_MS = 12000;
+const TEAM_ENERGY_TIMEOUT_MS = 11000;
 
 const withAgentSettingsTimeout = async <T,>(promise: Promise<T>, label: string): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -413,7 +414,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           withAgentSettingsTimeout(
             executeTool({
               toolName: 'p1_agent',
-              args: { action: 'get', agentId, includeTeamEnergy: true },
+              args: { action: 'get', agentId },
               x_aglit_ai_tool_reason: 'UI: Fetch agent config',
             }),
             'Agent config'
@@ -476,13 +477,8 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           return result.value.data;
         };
 
-        const agentData = readSettledToolResult(
-          agentResult,
-          'Failed to load Team Energy',
-          'teamEnergy'
-        ) as {
+        const agentData = readSettledToolResult(agentResult, 'Failed to load agent config') as {
           agent?: AgentConfigData;
-          teamEnergy?: TeamEnergySummary | null;
         } | null;
         const memoriesData = readSettledToolResult(memoriesResult, 'Failed to load memories') as {
           memories?: {
@@ -514,11 +510,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           setFacts(((agentPayload as any).facts as AgentFact[]) ?? []);
         } else if (initialAgentConfig) {
           setAgentConfig(previous => previous ?? initialAgentConfig);
-        }
-        const resolvedTeamEnergy = agentData?.teamEnergy ?? null;
-        setTeamEnergy(resolvedTeamEnergy);
-        if (agentData && !resolvedTeamEnergy) {
-          setTeamEnergyError('Team Energy is temporarily unavailable.');
         }
 
         const memoryPayload = memoriesData ?? {};
@@ -579,7 +570,37 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       }
     };
 
+    const fetchTeamEnergy = async () => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        const result = await Promise.race([
+          executeTool({
+            toolName: 'p1_agent',
+            args: { action: 'get', agentId, includeTeamEnergy: true },
+            x_aglit_ai_tool_reason: 'UI: Fetch optional Team Energy',
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error('request timed out')),
+              TEAM_ENERGY_TIMEOUT_MS
+            );
+          }),
+        ]);
+        const data = result.success ? (result.data as { teamEnergy?: TeamEnergySummary }) : null;
+        if (!data?.teamEnergy) {
+          throw new Error(result.error || 'no live energy data returned');
+        }
+        setTeamEnergy(data.teamEnergy);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message.slice(0, 160) : 'request failed';
+        setTeamEnergyError(`Team Energy unavailable: ${detail}`);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
     void fetchMemories();
+    void fetchTeamEnergy();
     void fetchSttCorrections();
   }, [isOpen, agentId, initialAgentConfig, executeTool]);
 

@@ -8,6 +8,7 @@ type AuthenticatedUser = {
   id?: string;
   userId?: string;
   email?: string;
+  deviceId?: string;
 };
 
 type ModelCompanyAllowlistRecord = {
@@ -241,18 +242,14 @@ const resolveAllowlistRecord = async (
   | Response
 > => {
   const user = c.get('authenticatedUser');
-  if (!user?.email) {
-    return proxyError(401, 'missing_authenticated_user', 'Authenticated user email is required.');
+  if (!user) {
+    return proxyError(
+      401,
+      'missing_authenticated_user',
+      'Authenticated user identity is required.'
+    );
   }
-
-  const domain = getEmailDomain(user.email);
-  if (!domain) {
-    return proxyError(403, 'invalid_company_domain', 'Authenticated user email is invalid.');
-  }
-
-  const normalizedEmail = user.email.trim().toLowerCase();
-  const modelProxyDeviceMatch = normalizedEmail.match(/^device-(.+)@devices\.aglit\.ai$/);
-  const modelProxyDeviceId = modelProxyDeviceMatch?.[1]?.trim();
+  const modelProxyDeviceId = user?.deviceId?.trim().toLowerCase();
   if (modelProxyDeviceId) {
     const deviceRecord = c.env.MODEL_COMPANY_ALLOWLIST
       ? await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelDeviceAllowlistRecord>(
@@ -269,15 +266,25 @@ const resolveAllowlistRecord = async (
       return {
         user,
         modelAccountPoolId,
-        record: {
-          company: firstCompany,
-          tier: 'demo',
-          modelAccountPoolId,
-        },
+        record: { company: firstCompany, tier: 'demo', modelAccountPoolId },
       };
     }
     return proxyError(403, 'device_not_allowed', 'Device is not enabled for Aglit model proxy.');
   }
+  if (!user?.email) {
+    return proxyError(
+      401,
+      'missing_authenticated_user',
+      'Authenticated user identity is required.'
+    );
+  }
+
+  const domain = getEmailDomain(user.email);
+  if (!domain) {
+    return proxyError(403, 'invalid_company_domain', 'Authenticated user email is invalid.');
+  }
+
+  const normalizedEmail = user.email.trim().toLowerCase();
 
   const demoAccountRecord = c.env.MODEL_COMPANY_ALLOWLIST
     ? await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelDemoAccountAllowlistRecord>(
@@ -289,7 +296,8 @@ const resolveAllowlistRecord = async (
     return {
       user,
       record: demoAccountRecord,
-      modelAccountPoolId: normalizeModelAccountPoolId(demoAccountRecord.modelAccountPoolId) || 'default',
+      modelAccountPoolId:
+        normalizeModelAccountPoolId(demoAccountRecord.modelAccountPoolId) || 'default',
     };
   }
 

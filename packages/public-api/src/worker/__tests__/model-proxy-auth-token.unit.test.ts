@@ -1,24 +1,24 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { resolveModelProxyAuthenticatedEmail } from '../model-proxy-auth-token';
+import { resolveModelProxyAuthenticatedIdentity } from '../model-proxy-auth-token';
 
-describe('resolveModelProxyAuthenticatedEmail', () => {
+describe('resolveModelProxyAuthenticatedIdentity', () => {
   it('preserves a normalized user email when one is present', () => {
     expect(
-      resolveModelProxyAuthenticatedEmail({
+      resolveModelProxyAuthenticatedIdentity({
         email: ' Allen@Aglit.AI ',
         deviceId: '6274c588cc041450',
       })
-    ).toBe('allen@aglit.ai');
+    ).toEqual({ email: 'allen@aglit.ai', deviceId: '6274c588cc041450' });
   });
 
-  it('maps a device-only identity to the ModelsWorker device allowlist address', () => {
-    expect(resolveModelProxyAuthenticatedEmail({ deviceId: '6274C588CC041450' })).toBe(
-      'device-6274c588cc041450@devices.aglit.ai'
-    );
+  it('preserves a device-only identity for canonical allowlist lookup', () => {
+    expect(resolveModelProxyAuthenticatedIdentity({ deviceId: '6274C588CC041450' })).toEqual({
+      deviceId: '6274c588cc041450',
+    });
   });
 
   it('rejects an empty identity', () => {
-    expect(resolveModelProxyAuthenticatedEmail({})).toBeNull();
+    expect(resolveModelProxyAuthenticatedIdentity({})).toBeNull();
   });
 });
