@@ -249,7 +249,10 @@ const DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS = 2 * 60_000;
 const DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS = 60_000;
 const DEFAULT_TASK_PROVIDER_RESTART_RETRY_MS = 15 * 60_000;
 const P0_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
-const DEFAULT_TASK_PROVIDER_REATTACH_WAIT_MS = 20_000;
+// Token resolution and provider bootstrap can exceed 20 seconds under deploy/build pressure.
+// Keep the claimed owner long enough for a legitimately launched provider to attach, while
+// remaining below the two-minute startup grace used to recover genuinely dead launches.
+const DEFAULT_TASK_PROVIDER_REATTACH_WAIT_MS = 60_000;
 const RUNNING_ONE_TIME_TASK_RECONCILE_INTERVAL_MS = 30_000;
 const DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS = 60_000;
 const TASK_SCHEDULER_DEBUG_LOG_MAX_BYTES = 8 * 1024 * 1024;
