@@ -1,0 +1,283 @@
+import type { Task } from '@aglit-ai/types';
+
+import {
+  GeneratedToolInputIssue,
+  validateGeneratedToolInput,
+} from '../tool/tool-input-schema-validation';
+
+export const TASK_DEFINITION_SCHEMA_VERSION = 1 as const;
+
+type TaskRecord = Record<string, unknown>;
+
+export type TaskDefinitionRejection = {
+  code:
+    | 'invalid_task_definition'
+    | 'unsupported_task_schema_version'
+    | 'invalid_tool_arguments'
+    | 'legacy_migration_conflict';
+  message: string;
+  taskId?: string;
+  ticketId?: string;
+  toolId?: string;
+  action?: string;
+  unknownFields: string[];
+  issues: GeneratedToolInputIssue[];
+};
+
+export type TaskDefinitionAdmission =
+  | { accepted: true; task: Task; migrated: boolean }
+  | { accepted: false; rejection: TaskDefinitionRejection };
+
+const isRecord = (value: unknown): value is TaskRecord =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() ? value.trim() : undefined;
+
+const taskIdentity = (
+  record: TaskRecord
+): Pick<TaskDefinitionRejection, 'taskId' | 'ticketId'> => ({
+  ...(nonEmptyString(record.id) ? { taskId: nonEmptyString(record.id) } : {}),
+  ...(nonEmptyString(record.ticketId ?? record.publicTicketId)
+    ? { ticketId: nonEmptyString(record.ticketId ?? record.publicTicketId) }
+    : {}),
+});
+
+const reject = (
+  record: TaskRecord,
+  code: TaskDefinitionRejection['code'],
+  message: string,
+  details?: Partial<TaskDefinitionRejection>
+): TaskDefinitionAdmission => ({
+  accepted: false,
+  rejection: {
+    code,
+    message,
+    ...taskIdentity(record),
+    unknownFields: details?.unknownFields ?? [],
+    issues: details?.issues ?? [],
+    ...(details?.toolId ? { toolId: details.toolId } : {}),
+    ...(details?.action ? { action: details.action } : {}),
+  },
+});
+
+const cloneTaskRecord = (record: TaskRecord): TaskRecord =>
+  JSON.parse(JSON.stringify(record)) as TaskRecord;
+
+const moveLegacyArgument = (
+  args: TaskRecord,
+  legacyKey: string,
+  canonicalKey: string
+): string | null => {
+  if (!(legacyKey in args)) return null;
+  if (canonicalKey in args && args[canonicalKey] !== args[legacyKey]) {
+    return `${legacyKey} conflicts with ${canonicalKey}`;
+  }
+  if (!(canonicalKey in args)) args[canonicalKey] = args[legacyKey];
+  delete args[legacyKey];
+  return null;
+};
+
+const moveLegacyExecutionMetadata = (
+  config: TaskRecord,
+  args: TaskRecord,
+  legacyValue: unknown
+): string | null => {
+  if (legacyValue === undefined) return null;
+  if (typeof legacyValue !== 'boolean') return 'autoApproveTools must be boolean';
+  const metadata = isRecord(config.metadata) ? { ...config.metadata } : {};
+  const taskExecution = isRecord(metadata.taskExecution) ? { ...metadata.taskExecution } : {};
+  if (
+    typeof taskExecution.autoApproveTools === 'boolean' &&
+    taskExecution.autoApproveTools !== legacyValue
+  ) {
+    return 'autoApproveTools conflicts with metadata.taskExecution.autoApproveTools';
+  }
+  taskExecution.autoApproveTools = legacyValue;
+  metadata.taskExecution = taskExecution;
+  config.metadata = metadata;
+  delete args.autoApproveTools;
+  delete config.autoApproveTools;
+  return null;
+};
+
+/**
+ * One-time persisted storage migration. It is deliberately not used for bundled/source tasks or
+ * normal tool execution, so historical aliases never become accepted runtime inputs.
+ */
+export function migratePersistedTaskDefinitionV0(
+  value: unknown
+): TaskDefinitionAdmission | { accepted: true; task: TaskRecord; migrated: true } {
+  const source = isRecord(value) ? value : {};
+  if (!isRecord(value)) {
+    return reject(source, 'invalid_task_definition', 'task definition must be an object');
+  }
+  const version = source.schemaVersion;
+  if (version === TASK_DEFINITION_SCHEMA_VERSION) {
+    return { accepted: true, task: source as unknown as Task, migrated: false };
+  }
+  if (version !== undefined && version !== 0) {
+    return reject(
+      source,
+      'unsupported_task_schema_version',
+      `unsupported task schemaVersion ${String(version)}`
+    );
+  }
+
+  const migrated = cloneTaskRecord(source);
+  const sequence = isRecord(migrated.sequence) ? migrated.sequence : null;
+  const node = isRecord(sequence?.tool) ? sequence.tool : null;
+  const config = isRecord(node?.config) ? { ...node.config } : null;
+  const args = isRecord(config?.arguments) ? { ...config.arguments } : {};
+  if (sequence && config && node) {
+    if (node.type === 'call-tool' && !nonEmptyString(node.id)) {
+      node.id = 'task-tool';
+    }
+    const toolId = nonEmptyString(config.toolId);
+    const isChatTool = toolId === 'p1_chat' || toolId === 'p1_system_chat';
+    const conflicts = (
+      isChatTool
+        ? [
+            moveLegacyArgument(args, 'chatModel', 'chat_model'),
+            moveLegacyArgument(args, 'reasoningEffort', 'reasoning_effort'),
+            moveLegacyArgument(args, 'workspaceId', 'workspace_id'),
+            moveLegacyArgument(config, 'chatModel', 'chat_model'),
+            moveLegacyArgument(config, 'reasoningEffort', 'reasoning_effort'),
+          ]
+        : []
+    ).filter((entry): entry is string => Boolean(entry));
+    const providerSettings =
+      isChatTool && isRecord(args.providerSettings) ? args.providerSettings : null;
+    if (providerSettings) {
+      const providerSettingMigrations = [
+        ['chatProvider', 'provider'],
+        ['chatModel', 'chat_model'],
+        ['reasoningEffort', 'reasoning_effort'],
+      ] as const;
+      for (const [legacyKey, canonicalKey] of providerSettingMigrations) {
+        if (providerSettings[legacyKey] === undefined) continue;
+        if (
+          args[canonicalKey] !== undefined &&
+          args[canonicalKey] !== providerSettings[legacyKey]
+        ) {
+          conflicts.push(`providerSettings.${legacyKey} conflicts with ${canonicalKey}`);
+        } else if (args[canonicalKey] === undefined) {
+          args[canonicalKey] = providerSettings[legacyKey];
+        }
+      }
+      delete args.providerSettings;
+    }
+    if ('chat_model' in config) {
+      if (!('chat_model' in args)) args.chat_model = config.chat_model;
+      delete config.chat_model;
+    }
+    if ('reasoning_effort' in config) {
+      if (!('reasoning_effort' in args)) args.reasoning_effort = config.reasoning_effort;
+      delete config.reasoning_effort;
+    }
+    const autoApproveTools =
+      args.autoApproveTools !== undefined ? args.autoApproveTools : config.autoApproveTools;
+    const metadataConflict = moveLegacyExecutionMetadata(config, args, autoApproveTools);
+    if (metadataConflict) conflicts.push(metadataConflict);
+    if (conflicts.length > 0) {
+      return reject(
+        source,
+        'legacy_migration_conflict',
+        `legacy task migration conflict: ${conflicts.join('; ')}`
+      );
+    }
+    config.arguments = args;
+    node.config = config;
+    sequence.tool = node;
+    migrated.sequence = sequence;
+  }
+  delete migrated.schemaVersion;
+  return { accepted: true, task: migrated, migrated: true };
+}
+
+export function validateTaskDefinition(
+  value: unknown,
+  options: { persisted: boolean }
+): TaskDefinitionAdmission {
+  const source = isRecord(value) ? value : {};
+  if (!isRecord(value)) {
+    return reject(source, 'invalid_task_definition', 'task definition must be an object');
+  }
+  if (
+    options.persisted &&
+    source.schemaVersion !== undefined &&
+    source.schemaVersion !== TASK_DEFINITION_SCHEMA_VERSION
+  ) {
+    return reject(
+      source,
+      'unsupported_task_schema_version',
+      `unsupported task schemaVersion ${String(source.schemaVersion)}`
+    );
+  }
+
+  for (const field of ['id', 'name', 'createdAt', 'updatedAt'] as const) {
+    if (!nonEmptyString(source[field])) {
+      return reject(source, 'invalid_task_definition', `task definition requires ${field}`);
+    }
+  }
+  if (!['draft', 'active', 'paused', 'completed'].includes(String(source.status))) {
+    return reject(source, 'invalid_task_definition', 'task definition has invalid status');
+  }
+  if (!Array.isArray(source.trigger)) {
+    return reject(source, 'invalid_task_definition', 'task definition requires trigger array');
+  }
+
+  const sequence = isRecord(source.sequence) ? source.sequence : null;
+  const node = isRecord(sequence?.tool) ? sequence.tool : null;
+  const config = isRecord(node?.config) ? node.config : null;
+  const toolId = nonEmptyString(config?.toolId);
+  if (
+    !config ||
+    node?.type !== 'call-tool' ||
+    !nonEmptyString(node.id) ||
+    !toolId ||
+    !nonEmptyString(config?.agentId)
+  ) {
+    return reject(
+      source,
+      'invalid_task_definition',
+      'task definition has no executable call-tool entry point'
+    );
+  }
+  const args = isRecord(config.arguments) ? config.arguments : {};
+  const validation = validateGeneratedToolInput(toolId, args);
+  if (!validation.ok) {
+    return reject(
+      source,
+      'invalid_tool_arguments',
+      `task tool arguments do not match generated ${toolId}${validation.action ? `/${validation.action}` : ''} schema`,
+      {
+        toolId,
+        ...(validation.action ? { action: validation.action } : {}),
+        unknownFields: validation.unknownFields,
+        issues: validation.issues,
+      }
+    );
+  }
+
+  return {
+    accepted: true,
+    migrated: false,
+    task: source as unknown as Task,
+  };
+}
+
+export function migrateAndValidatePersistedTaskDefinition(value: unknown): TaskDefinitionAdmission {
+  const migration = migratePersistedTaskDefinitionV0(value);
+  if (!migration.accepted) return migration;
+  const validation = validateTaskDefinition(migration.task, { persisted: false });
+  if (!validation.accepted) return validation;
+  return {
+    accepted: true,
+    migrated: migration.migrated,
+    task: {
+      ...validation.task,
+      schemaVersion: TASK_DEFINITION_SCHEMA_VERSION,
+    } as Task,
+  };
+}

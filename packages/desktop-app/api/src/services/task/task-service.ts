@@ -29,6 +29,11 @@ import {
   recordDelegatedRepairProviderQuota,
 } from './delegated-repair-monitor';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
+import {
+  migrateAndValidatePersistedTaskDefinition,
+  TASK_DEFINITION_SCHEMA_VERSION,
+  validateTaskDefinition,
+} from './task-definition-contract';
 
 // Type-safe tool IDs to catch renames at compile time
 const TOOL_IDS = {
@@ -80,7 +85,6 @@ const TASK_RUN_MAX_LOG_ENTRIES = 100;
 const TASK_RUN_MAX_TEXT_BYTES = 8 * 1024;
 const TASK_RUN_MAX_CONTENT_BLOCKS = 20;
 const TASK_RUN_MAX_METADATA_KEYS = 64;
-
 const TASK_DEBUG_LOG_BUFFER_LIMIT = 200;
 const taskDebugLogBuffer: string[] = [];
 let taskDebugLogFlushScheduled = false;
@@ -2608,9 +2612,38 @@ export class TaskService {
       phase: 'load_local_tasks',
       keyCount: keys.length,
     });
+    // Persist legacy upgrades gradually. Rewriting a large catalogue in one scheduler pass causes
+    // an avoidable SQLite/KV write burst during startup; execution still migrates its exact task
+    // synchronously before launch.
+    let migrationWriteBudget = 10;
     const localTaskReads = await Promise.all(
       localTaskEntries.map(async ([key, task]) => {
-        const normalizedTask = normalizeTask(task);
+        const admission = migrateAndValidatePersistedTaskDefinition(task);
+        if (!admission.accepted) {
+          appendTaskServiceDebugLog('task_definition.rejected', {
+            key,
+            rejection: admission.rejection,
+          });
+          const rejectedRecord = asRecord(task);
+          const rejectedTaskId = toTrimmedString(rejectedRecord?.id);
+          return {
+            task: rejectedTaskId
+              ? ({
+                  ...rejectedRecord,
+                  id: rejectedTaskId,
+                  status: 'paused',
+                  nextRunAt: null,
+                  taskDefinitionRejection: admission.rejection,
+                } as unknown as Task)
+              : null,
+            expiredTaskId: null as string | null,
+          };
+        }
+        const normalizedTask = admission.task;
+        if (admission.migrated && migrationWriteBudget > 0) {
+          migrationWriteBudget -= 1;
+          await this.storageManager.put(TASK_DATABASE, key, normalizedTask);
+        }
         if (isTaskExpired(normalizedTask, now)) {
           return { task: null, expiredTaskId: normalizedTask.id };
         }
@@ -2811,14 +2844,27 @@ export class TaskService {
   async getTaskForExecution(taskId: string, workspaceId?: string): Promise<Task | null> {
     const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
     if (bundledTask) {
-      return normalizeTask(bundledTask);
+      const admission = validateTaskDefinition(bundledTask, { persisted: false });
+      if (!admission.accepted) {
+        throw new Error(`Bundled task definition rejected: ${JSON.stringify(admission.rejection)}`);
+      }
+      return admission.task;
     }
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
     const managed = snapshot.tasks.find(entry => entry.id === canonicalTaskId);
     if (managed) {
       const runtimeState = await this.getManagedTaskRuntimeState(canonicalTaskId);
-      return normalizeTask(this.applyManagedTaskRuntimeState(managed.task, runtimeState));
+      const admission = validateTaskDefinition(
+        this.applyManagedTaskRuntimeState(managed.task, runtimeState),
+        { persisted: false }
+      );
+      if (!admission.accepted) {
+        throw new Error(
+          `Managed source task definition rejected: ${JSON.stringify(admission.rejection)}`
+        );
+      }
+      return admission.task;
     }
 
     const local = await this.storageManager.get<Task>(
@@ -2829,8 +2875,22 @@ export class TaskService {
       if (isTaskExpired(local)) {
         return null;
       }
-      const normalizedTask = normalizeTask(local);
-      return normalizedTask;
+      const admission = migrateAndValidatePersistedTaskDefinition(local);
+      if (!admission.accepted) {
+        appendTaskServiceDebugLog('task_definition.execution_rejected', {
+          taskId: canonicalTaskId,
+          rejection: admission.rejection,
+        });
+        return null;
+      }
+      if (admission.migrated) {
+        await this.storageManager.put(
+          TASK_DATABASE,
+          this.getTaskKey(canonicalTaskId),
+          admission.task
+        );
+      }
+      return admission.task;
     }
     return null;
   }
@@ -2996,9 +3056,19 @@ export class TaskService {
       now,
     });
 
-    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), task);
+    const versionedTask = {
+      ...normalizeTask(task),
+      schemaVersion: TASK_DEFINITION_SCHEMA_VERSION,
+    } as Task;
+    const admission = validateTaskDefinition(versionedTask, { persisted: true });
+    if (!admission.accepted) {
+      throw new Error(
+        `Task definition rejected before persistence: ${JSON.stringify(admission.rejection)}`
+      );
+    }
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), admission.task);
     this.clearTaskListCache();
-    return task;
+    return admission.task;
   }
 
   async ensureTaskForChatSession(

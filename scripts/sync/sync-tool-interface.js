@@ -13,8 +13,7 @@ const referenceTargets = [
   path.join(rootDir, 'packages/desktop-app/src/generated/tool-interface-reference.ts'),
   path.join(rootDir, 'packages/desktop-app/api/src/generated/tool-interface-reference.ts'),
 ];
-const disabledProviderSchemaFiles = new Set([
-]);
+const disabledProviderSchemaFiles = new Set([]);
 
 const optional = (property, schema) => !(schema.required || []).includes(property);
 
@@ -960,6 +959,21 @@ const generateToolSchemas = () => {
       const runtimeOutputSchema = outputSchema
         ? flattenSchemaForRuntime(outputSchema, allDefs, toolId)
         : null;
+      const actionInputSchemas = {};
+      const actionMapping = inputSchema?.discriminator?.mapping;
+      if (actionMapping && typeof actionMapping === 'object') {
+        for (const [action, reference] of Object.entries(actionMapping)) {
+          if (typeof reference !== 'string') continue;
+          const definitionName = reference.split('/').at(-1);
+          const definition = definitionName ? allDefs[definitionName] : null;
+          if (!definition) continue;
+          actionInputSchemas[action] = flattenSchemaForRuntime(
+            definition,
+            allDefs,
+            `${toolId}.${action}`
+          );
+        }
+      }
 
       allTools[toolId] = {
         displayName: toolDef.displayName || toolId,
@@ -977,6 +991,8 @@ const generateToolSchemas = () => {
         description: toolDef.description || undefined,
         categories: toolDef.categories || undefined,
         inputSchema: runtimeInputSchema,
+        actionInputSchemas:
+          Object.keys(actionInputSchemas).length > 0 ? actionInputSchemas : undefined,
         outputSchema: runtimeOutputSchema,
         provider: providerName,
         isReadOnly: toolDef.x_aglit_ai_autoexecute ?? undefined,
@@ -1165,6 +1181,8 @@ const generateToolSchemas = () => {
     '  isReadOnly?: boolean | string[];',
     '  /** Input schema for MCP (flattened, no unions) */',
     '  inputSchema: Record<string, any> | null;',
+    '  /** Exact generated input schema for each discriminated action. */',
+    '  actionInputSchemas?: Record<string, Record<string, any>>;',
     '  outputSchema: Record<string, any> | null;',
     '  provider: string;',
     '  /** If true, this tool is only available via remote MCP and should not be included in local agent toolIds */',
@@ -1187,6 +1205,11 @@ const generateToolSchemas = () => {
     ' */',
     'export const getToolSchema = (toolId: string): ToolSchemaDefinition | undefined => {',
     '  return TOOL_SCHEMAS[toolId];',
+    '};',
+    '',
+    '/** Get the exact generated input schema for one tool action. */',
+    'export const getToolActionInputSchema = (toolId: string, action: string): Record<string, any> | undefined => {',
+    '  return TOOL_SCHEMAS[toolId]?.actionInputSchemas?.[action];',
     '};',
     '',
     '/**',

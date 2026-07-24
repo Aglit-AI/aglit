@@ -1,0 +1,235 @@
+import { getToolActionInputSchema, getToolSchema } from '@aglit-ai/types';
+
+export type GeneratedToolInputIssue = {
+  path: string;
+  code: 'invalid_type' | 'invalid_value' | 'missing_required' | 'unknown_field' | 'schema_missing';
+  message: string;
+};
+
+export type GeneratedToolInputValidation =
+  | { ok: true }
+  | {
+      ok: false;
+      toolId: string;
+      action?: string;
+      issues: GeneratedToolInputIssue[];
+      unknownFields: string[];
+    };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const validateExecutionEnvelope = (
+  args: Record<string, unknown>,
+  issues: GeneratedToolInputIssue[]
+): Record<string, unknown> => {
+  const actionArgs = { ...args };
+  const reason = actionArgs.x_aglit_ai_tool_reason;
+  if (reason !== undefined && (typeof reason !== 'string' || reason.trim().length === 0)) {
+    issues.push({
+      path: 'x_aglit_ai_tool_reason',
+      code: 'invalid_type',
+      message: 'must be a non-empty string',
+    });
+  }
+  delete actionArgs.x_aglit_ai_tool_reason;
+
+  const riskScore = actionArgs.x_aglit_ai_risk_score;
+  if (riskScore !== undefined && (typeof riskScore !== 'number' || !Number.isFinite(riskScore))) {
+    issues.push({
+      path: 'x_aglit_ai_risk_score',
+      code: 'invalid_type',
+      message: 'must be a finite number',
+    });
+  }
+  delete actionArgs.x_aglit_ai_risk_score;
+  return actionArgs;
+};
+
+const matchesType = (value: unknown, type: string): boolean => {
+  switch (type) {
+    case 'object':
+      return isRecord(value);
+    case 'array':
+      return Array.isArray(value);
+    case 'string':
+      return typeof value === 'string';
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value);
+    case 'integer':
+      return typeof value === 'number' && Number.isInteger(value);
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'null':
+      return value === null;
+    default:
+      return true;
+  }
+};
+
+const childPath = (path: string, key: string): string => (path === '$' ? key : `${path}.${key}`);
+
+const validateValue = (
+  schema: Record<string, unknown>,
+  value: unknown,
+  path: string,
+  issues: GeneratedToolInputIssue[],
+  depth = 0
+): void => {
+  if (depth > 12) return;
+
+  if (schema.const !== undefined && value !== schema.const) {
+    issues.push({
+      path,
+      code: 'invalid_value',
+      message: `must equal ${JSON.stringify(schema.const)}`,
+    });
+    return;
+  }
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+    issues.push({
+      path,
+      code: 'invalid_value',
+      message: `must be one of ${schema.enum.map(entry => JSON.stringify(entry)).join(', ')}`,
+    });
+    return;
+  }
+
+  const schemaType = schema.type;
+  if (typeof schemaType === 'string' && !matchesType(value, schemaType)) {
+    issues.push({ path, code: 'invalid_type', message: `must be ${schemaType}` });
+    return;
+  }
+  if (
+    Array.isArray(schemaType) &&
+    !schemaType.some(type => typeof type === 'string' && matchesType(value, type))
+  ) {
+    issues.push({
+      path,
+      code: 'invalid_type',
+      message: `must match one of ${schemaType.join(', ')}`,
+    });
+    return;
+  }
+
+  for (const keyword of ['allOf'] as const) {
+    const branches = schema[keyword];
+    if (Array.isArray(branches)) {
+      for (const branch of branches) {
+        if (isRecord(branch)) validateValue(branch, value, path, issues, depth + 1);
+      }
+    }
+  }
+  for (const keyword of ['oneOf', 'anyOf'] as const) {
+    const branches = schema[keyword];
+    if (!Array.isArray(branches)) continue;
+    const branchResults = branches.map(branch => {
+      const branchIssues: GeneratedToolInputIssue[] = [];
+      if (isRecord(branch)) validateValue(branch, value, path, branchIssues, depth + 1);
+      return branchIssues;
+    });
+    const matchCount = branchResults.filter(result => result.length === 0).length;
+    const matched = keyword === 'oneOf' ? matchCount === 1 : matchCount > 0;
+    if (!matched) {
+      const best = branchResults.sort((a, b) => a.length - b.length)[0] ?? [];
+      issues.push(
+        ...(best.length > 0
+          ? best
+          : [
+              {
+                path,
+                code: 'invalid_value' as const,
+                message: `must match ${keyword} generated schema branch`,
+              },
+            ])
+      );
+    }
+  }
+
+  const properties = isRecord(schema.properties) ? schema.properties : {};
+  const required = Array.isArray(schema.required)
+    ? schema.required.filter((key): key is string => typeof key === 'string')
+    : [];
+  const isObjectSchema =
+    schemaType === 'object' ||
+    Object.keys(properties).length > 0 ||
+    required.length > 0 ||
+    schema.additionalProperties === false;
+  if (isObjectSchema) {
+    if (!isRecord(value)) {
+      if (schemaType !== 'object') {
+        issues.push({ path, code: 'invalid_type', message: 'must be object' });
+      }
+      return;
+    }
+    for (const key of required) {
+      if (value[key] === undefined) {
+        issues.push({
+          path: childPath(path, key),
+          code: 'missing_required',
+          message: 'is required',
+        });
+      }
+    }
+    for (const [key, entry] of Object.entries(value)) {
+      const propertySchema = properties[key];
+      if (isRecord(propertySchema)) {
+        validateValue(propertySchema, entry, childPath(path, key), issues, depth + 1);
+      } else if (schema.additionalProperties === false) {
+        issues.push({
+          path: childPath(path, key),
+          code: 'unknown_field',
+          message: 'is not allowed',
+        });
+      }
+    }
+  }
+
+  if ((schemaType === 'array' || isRecord(schema.items)) && Array.isArray(value)) {
+    const itemSchema = isRecord(schema.items) ? schema.items : null;
+    if (itemSchema) {
+      value.forEach((entry, index) =>
+        validateValue(itemSchema, entry, `${path}[${index}]`, issues, depth + 1)
+      );
+    }
+  }
+};
+
+export function validateGeneratedToolInput(
+  toolId: string,
+  args: Record<string, unknown>
+): GeneratedToolInputValidation {
+  const action =
+    typeof args.action === 'string' && args.action.trim() ? args.action.trim() : undefined;
+  const schema = action
+    ? getToolActionInputSchema(toolId, action)
+    : getToolSchema(toolId)?.inputSchema;
+  if (!schema) {
+    return {
+      ok: false,
+      toolId,
+      ...(action ? { action } : {}),
+      issues: [
+        {
+          path: action ? 'action' : '$',
+          code: 'schema_missing',
+          message: action
+            ? `generated schema has no ${toolId} action ${action}`
+            : `generated schema has no contract for ${toolId}`,
+        },
+      ],
+      unknownFields: [],
+    };
+  }
+  const issues: GeneratedToolInputIssue[] = [];
+  const actionArgs = validateExecutionEnvelope(args, issues);
+  validateValue(schema, actionArgs, '$', issues);
+  if (issues.length === 0) return { ok: true };
+  return {
+    ok: false,
+    toolId,
+    ...(action ? { action } : {}),
+    issues,
+    unknownFields: issues.filter(issue => issue.code === 'unknown_field').map(issue => issue.path),
+  };
+}

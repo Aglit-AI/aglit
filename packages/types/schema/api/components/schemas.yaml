@@ -1914,6 +1914,10 @@ components:
       additionalProperties: true
       required: [id, name, status, trigger, sequence, createdAt, updatedAt]
       properties:
+        schemaVersion:
+          type: integer
+          enum: [1]
+          description: Persisted task-definition contract version. Missing means legacy version 0 and is migrated to version 1 before scheduler admission.
         id:
           type: string
         name:
