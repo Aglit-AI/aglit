@@ -701,11 +701,16 @@ function AppContent(): React.JSX.Element {
   const shouldShowNativeLogin = !hasSession;
 
   useEffect(() => {
-    if (!shouldShowNativeLogin) {
-      return;
-    }
-    void OrientationLockModule?.lockPortrait?.().catch(error => {
-      console.warn('[mobile orientation] Failed to reset portrait for login', error);
+    const orientationUpdate = shouldShowNativeLogin
+      ? OrientationLockModule?.lockPortrait?.()
+      : OrientationLockModule?.unlockAll();
+    void orientationUpdate?.catch(error => {
+      console.warn(
+        shouldShowNativeLogin
+          ? '[mobile orientation] Failed to reset portrait for login'
+          : '[mobile orientation] Failed to unlock authenticated app rotation',
+        error
+      );
     });
   }, [shouldShowNativeLogin]);
 
@@ -2031,11 +2036,7 @@ function AppContent(): React.JSX.Element {
 
   return (
     <LinearGradient
-      colors={
-        mobileDesktopStreamFullscreen
-          ? ['#000000', '#000000', '#000000']
-          : ['#ffffff', '#f8fbff', '#eef6ff']
-      }
+      colors={['#000000', '#000000', '#000000']}
       locations={[0, 0.48, 1]}
       style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}
     >

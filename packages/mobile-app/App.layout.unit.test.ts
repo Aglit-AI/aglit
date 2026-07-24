@@ -6,13 +6,15 @@ describe('authenticated mobile shell layout', () => {
     const appSource = fs.readFileSync(path.resolve(__dirname, 'App.tsx'), 'utf8');
     const authenticatedBranch = appSource.slice(appSource.indexOf('return (\n    <LinearGradient'));
 
-    expect(authenticatedBranch).toContain("colors={['#ffffff', '#f8fbff', '#eef6ff']}");
+    expect(authenticatedBranch).toContain("colors={['#000000', '#000000', '#000000']}");
     expect(authenticatedBranch).toContain(
       'style={[styles.authenticatedSafeArea, styles.mobileWebShellDark]}'
     );
     expect(authenticatedBranch).toContain(
-      '<StatusBar hidden={false} style="dark" backgroundColor="transparent" translucent />'
+      "style={mobileDesktopStreamFullscreen ? 'light' : 'dark'}"
     );
+    expect(authenticatedBranch).toContain('backgroundColor="transparent"');
+    expect(authenticatedBranch).toContain('translucent');
     expect(authenticatedBranch).toContain('style={styles.authenticatedSafeAreaProbe}');
     expect(authenticatedBranch).toContain('safeAreaInsets={authenticatedWebContentInset}');
     expect(appSource).not.toContain('NativeStatusBar');
@@ -28,15 +30,16 @@ describe('authenticated mobile shell layout', () => {
       'bottom: calc(var(--aglit-native-safe-area-bottom) + 0.75rem) !important;'
     );
     expect(webViewSource).toContain('.aglit-new-chat-surface {');
-    expect(webViewSource).toContain(
-      'padding-top: var(--aglit-native-safe-area-top) !important;'
-    );
+    expect(webViewSource).toContain('padding-top: var(--aglit-native-safe-area-top) !important;');
     expect(webViewSource).toContain('.aglit-new-chat-drawer .chat-dialog-footer-theme,');
     expect(webViewSource).not.toContain(
       '#root {\n      box-sizing: border-box !important;\n      height: 100dvh !important;\n      min-height: 100dvh !important;\n      padding-top:'
     );
     expect(webViewSource).not.toContain('padding-bottom: var(--aglit-native-safe-area-bottom)');
     expect(webViewSource).toContain('touch-action: manipulation');
+    expect(webViewSource).toContain("safeLeft > safeRight ? 'left'");
+    expect(webViewSource).toContain("data-aglit-native-cutout-side='right'");
+    expect(webViewSource).toContain('data-aglit-landscape-action-rail');
   });
 
   it('keeps the internal WebView debug overlay disabled outside explicit dev opt-in', () => {

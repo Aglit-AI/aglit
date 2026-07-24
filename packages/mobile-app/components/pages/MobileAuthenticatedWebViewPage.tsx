@@ -55,22 +55,30 @@ export function MobileAuthenticatedWebViewPage({
   const safeRight = Math.max(0, safeAreaInsets?.right ?? 0);
   const safeBottom = Math.max(0, safeAreaInsets?.bottom ?? 0);
   const safeLeft = Math.max(0, safeAreaInsets?.left ?? 0);
+  const nativeCutoutSide = safeLeft > safeRight ? 'left' : safeRight > safeLeft ? 'right' : 'none';
   const safeAreaCss = `
     #root {
       box-sizing: border-box !important;
       height: 100dvh !important;
       min-height: 100dvh !important;
-      padding-right: var(--aglit-native-safe-area-right) !important;
-      padding-left: var(--aglit-native-safe-area-left) !important;
+      padding-right: 0 !important;
+      padding-left: 0 !important;
+    }
+    html.aglit-mobile-webview-embed,
+    html.aglit-mobile-webview-embed body {
+      background: #000 !important;
     }
     html.aglit-stream-fullscreen-active,
     body.aglit-stream-fullscreen-active,
     body.aglit-stream-fullscreen-active #root {
       background: #000 !important;
     }
-    body.aglit-stream-fullscreen-active #root {
-      padding-left: 0 !important;
-      padding-right: 0 !important;
+    html[data-aglit-native-cutout-side='right'] [data-aglit-landscape-action-rail='true'] {
+      left: 0 !important;
+      right: auto !important;
+      border-left: 0 !important;
+      border-right: 1px solid rgba(255, 255, 255, 0.24) !important;
+      box-shadow: 8px 0 24px rgba(0, 0, 0, 0.24) !important;
     }
     .aglit-new-chat-surface {
       box-sizing: border-box !important;
@@ -108,6 +116,7 @@ export function MobileAuthenticatedWebViewPage({
     root.style.setProperty('--aglit-native-safe-area-right', '${safeRight}px');
     root.style.setProperty('--aglit-native-safe-area-bottom', '${safeBottom}px');
     root.style.setProperty('--aglit-native-safe-area-left', '${safeLeft}px');
+    root.dataset.aglitNativeCutoutSide = '${nativeCutoutSide}';
     style.textContent = ${JSON.stringify(safeAreaCss)};
     return true;
   })();`;
