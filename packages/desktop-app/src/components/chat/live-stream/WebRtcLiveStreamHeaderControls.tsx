@@ -143,8 +143,7 @@ export function WebRtcLiveStreamHeaderControls({
   const useHorizontalDockLayout =
     panelPlacement === 'dock-left' &&
     (isTouchLayout ? !isPhysicalLandscapeViewport : isStreamRotated);
-  const rotateDockItems =
-    panelPlacement === 'dock-left' && !isTouchLayout && isStreamRotated;
+  const rotateDockItems = panelPlacement === 'dock-left' && !isTouchLayout && isStreamRotated;
   const useLargePortraitTouchActions =
     panelPlacement === 'dock-left' && isTouchLayout && !isPhysicalLandscapeViewport;
   const panelActionButtonClass = isTouchLayout
@@ -230,14 +229,14 @@ export function WebRtcLiveStreamHeaderControls({
 
   const actionButtonClass = (isActive = false) =>
     [
-      `group flex ${useLargePortraitTouchActions ? 'h-11 w-11 [&_svg]:h-5 [&_svg]:w-5' : 'h-9 w-9'} shrink-0 select-none items-center justify-center rounded-full border text-white`,
-      'bg-black/60 shadow-[0_10px_30px_rgba(0,0,0,0.28)] backdrop-blur-md transition',
-      'hover:scale-[1.04] hover:border-white/25 hover:bg-black/80 hover:text-white',
-      'focus:outline-none focus:ring-2 focus:ring-white/55 focus:ring-offset-2 focus:ring-offset-transparent',
-      isActive ? 'border-white/35 ring-1 ring-white/35' : 'border-white/15',
+      `group flex ${useLargePortraitTouchActions ? 'h-11 w-11 [&_svg]:h-5 [&_svg]:w-5' : 'h-9 w-9'} shrink-0 select-none items-center justify-center rounded-full border transition`,
+      'focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-black',
+      isActive
+        ? 'border-white bg-white text-black hover:bg-white hover:text-black'
+        : 'border-white/45 bg-black text-white hover:border-white hover:bg-white hover:text-black',
     ].join(' ');
   const interactiveActionButtonClass = (isActive = false) =>
-    `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:scale-100 disabled:hover:bg-black/60`;
+    `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:border-white/20 disabled:bg-black disabled:text-white disabled:opacity-45`;
   const lastPointerActivationRef = useRef(0);
   const rootDockClass =
     panelPlacement === 'dock-left'
