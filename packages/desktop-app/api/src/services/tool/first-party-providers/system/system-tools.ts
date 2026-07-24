@@ -103,6 +103,7 @@ import {
   wasSessionFinalized,
 } from '../../../chat/chat-orchestrator-service';
 import { PendingUserMessageService } from '../../../chat/pending-user-message-service';
+import { persistSessionPausedByUser } from '../../../chat/session-pause-state-service';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
 import { buildHomePersonalizationScopeId } from '../../../../utils/home-personalization-scope';
@@ -5821,6 +5822,7 @@ export class SystemToolsProvider {
 
       const targetAgentId = context?.agentId ?? 'root-agent';
       const { sessionPath } = this.ensureSessionPaths(targetAgentId, sessionId);
+      await persistSessionPausedByUser(sessionId, targetAgentId);
       await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
       setSessionAutoApproveTools(sessionId, false);
 
@@ -7693,6 +7695,32 @@ export class SystemToolsProvider {
       return {
         content: [{ type: 'text', text: 'request_clarification requires a summary description' }],
         isError: true,
+      };
+    }
+
+    const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+    if (pendingApprovals.length > 0) {
+      const pendingApproval = pendingApprovals[pendingApprovals.length - 1];
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `PENDING_APPROVAL: approval ${pendingApproval.id} is already awaiting a decision. Do not request clarification or run additional tools until it is resolved.`,
+          },
+        ],
+        isError: false,
+        _meta: {
+          approvalRequired: true,
+          approvalStatus: 'pending',
+          pendingApprovalId: pendingApproval.id,
+          pendingApprovalCount: pendingApprovals.length,
+          clarificationSuppressed: true,
+          result: {
+            status: 'pending_approval',
+            pendingApprovalId: pendingApproval.id,
+            pendingApprovalCount: pendingApprovals.length,
+          },
+        },
       };
     }
 

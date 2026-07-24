@@ -190,6 +190,12 @@ function createProviderWithStubs(options?: {
     getSummary: jest.Mock;
     list: jest.Mock;
   }>;
+  pausedToolService?: Partial<{
+    registerUserInputRequest: jest.Mock;
+    waitForApprovalResolution: jest.Mock;
+    listPendingApprovalsForSession: jest.Mock;
+    getPendingApprovalsForSession: jest.Mock;
+  }>;
   desktopService?: Record<string, unknown>;
   taskService?: Record<string, unknown>;
   systemSettingsService?: Record<string, unknown>;
@@ -200,6 +206,7 @@ function createProviderWithStubs(options?: {
     waitForApprovalResolution: jest.fn(),
     listPendingApprovalsForSession: jest.fn().mockReturnValue([]),
     getPendingApprovalsForSession: jest.fn().mockReturnValue([]),
+    ...(options?.pausedToolService ?? {}),
   };
   const agentService = {
     approvePendingTool: jest.fn().mockResolvedValue({ success: true }),
@@ -1583,6 +1590,55 @@ describe('SystemToolsProvider approval gating', () => {
     expect(message).toContain('The following todos are still active.');
     expect(message).toContain('request_clarification');
     expect(checkCanFinalize).toHaveBeenCalledWith('agent-blocked-1', 'session-blocked-1');
+  });
+
+  it('suppresses request_clarification while the same session has a pending approval', async () => {
+    const getSummary = jest.fn();
+    const sendTaskClarificationRequiredPushNotification = jest.fn();
+    const listPendingApprovalsForSession = jest.fn().mockReturnValue([
+      {
+        id: 'approval-pending-1',
+        sessionId: 'session-approval-pending-1',
+        status: 'pending',
+      },
+    ]);
+    const provider = createProviderWithStubs({
+      agentService: { sendTaskClarificationRequiredPushNotification },
+      sessionTodoService: { getSummary },
+      pausedToolService: { listPendingApprovalsForSession },
+    });
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'request_clarification',
+        inputType: 'external_approval',
+        summary: 'Can I perform the same approved action?',
+      },
+      {
+        id: 'exec-request-clarification-approval-pending',
+        sessionId: 'session-approval-pending-1',
+        agentId: 'agent-approval-pending-1',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(toolText(result)).toContain('PENDING_APPROVAL');
+    expect(result._meta).toMatchObject({
+      approvalRequired: true,
+      approvalStatus: 'pending',
+      pendingApprovalId: 'approval-pending-1',
+      pendingApprovalCount: 1,
+      clarificationSuppressed: true,
+      result: {
+        status: 'pending_approval',
+        pendingApprovalId: 'approval-pending-1',
+        pendingApprovalCount: 1,
+      },
+    });
+    expect(listPendingApprovalsForSession).toHaveBeenCalledWith('session-approval-pending-1');
+    expect(getSummary).not.toHaveBeenCalled();
+    expect(sendTaskClarificationRequiredPushNotification).not.toHaveBeenCalled();
   });
 
   it('allows request_clarification when unresolved todos remain even if todo text is generic', async () => {
