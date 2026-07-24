@@ -1756,10 +1756,7 @@ function AppContent(): React.JSX.Element {
         return false;
       }
 
-      const deepLink = buildMobileNotificationResponseDeepLink(
-        notificationData,
-        actionIdentifier
-      );
+      const deepLink = buildMobileNotificationResponseDeepLink(notificationData, actionIdentifier);
       const parsedTarget = deepLink ? parseDeepLink(deepLink) : null;
       if (!parsedTarget || parsedTarget.type !== 'session') {
         return false;

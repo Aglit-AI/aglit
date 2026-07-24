@@ -46,10 +46,7 @@ const ideviceinstallerBin =
 // Keep interactive WDA requests below the tool foreground soft-timeout. XCTest
 // startup has its own larger budget; a wedged tap must not hold the per-phone
 // action gate for tens of seconds.
-const configuredWdaTimeoutMs = Number.parseInt(
-  process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '5000',
-  10
-);
+const configuredWdaTimeoutMs = Number.parseInt(process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '5000', 10);
 const WDA_TIMEOUT_MS = Math.min(
   Number.isFinite(configuredWdaTimeoutMs) && configuredWdaTimeoutMs > 0
     ? configuredWdaTimeoutMs
@@ -576,8 +573,7 @@ async function validateMetroUpstreamFromHost(targetHost, targetPort) {
 }
 function isMetroProxyStateCompatible(state, { transport, udid }) {
   return (
-    state.transport === transport &&
-    (transport !== 'usb-developer-tunnel' || state.udid === udid)
+    state.transport === transport && (transport !== 'usb-developer-tunnel' || state.udid === udid)
   );
 }
 async function closeMetroProxyState(proxyKey, state) {
@@ -3039,6 +3035,32 @@ async function mobileActionUnlocked(payload) {
     return await wakeDevice(udid);
   }
 
+  if (action === 'rotate') {
+    const direction = String(payload.direction || 'left')
+      .trim()
+      .toLowerCase();
+    if (direction !== 'left' && direction !== 'right') {
+      return { ok: false, error: 'rotate direction must be left or right' };
+    }
+    const result = await runPymobiledevice3(
+      ['developer', 'core-device', 'rotate', '--tunnel', udid, direction],
+      { timeoutMs: Math.min(LAUNCH_TIMEOUT_MS, 30_000) }
+    );
+    let rotation = null;
+    try {
+      rotation = JSON.parse(result.stdout || 'null');
+    } catch {
+      // Preserve the command output below when an older pymobiledevice3 build
+      // does not emit JSON.
+    }
+    return {
+      ...resultPayload(result),
+      backend: 'pymobiledevice3-core-device-rotate',
+      direction,
+      rotation,
+    };
+  }
+
   if (action === 'unlock' || action === 'unlock-passcode') {
     return await unlockWithPasscode(
       udid,
@@ -3086,13 +3108,24 @@ async function mobileActionUnlocked(payload) {
         passcode: payload.passcode,
       });
     }
-    const point = await toWdaPointCoordinates(
-      udid,
-      payload.x,
-      payload.y,
-      payload.coordinateSpaceWidth,
-      payload.coordinateSpaceHeight
-    );
+    const point =
+      payload.coordinatesArePoints === true
+        ? {
+            x: Math.round(Number(payload.x)),
+            y: Math.round(Number(payload.y)),
+            input: { x: Number(payload.x), y: Number(payload.y) },
+            coordinateSpace: { explicit: true, points: true },
+          }
+        : await toWdaPointCoordinates(
+            udid,
+            payload.x,
+            payload.y,
+            payload.coordinateSpaceWidth,
+            payload.coordinateSpaceHeight
+          );
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+      return { ok: false, error: 'tap requires finite point coordinates' };
+    }
     return await runWdaAction(udid, {
       action: 'tap',
       x: point.x,
@@ -3242,8 +3275,7 @@ async function mobileActionUnlocked(payload) {
       const hidFallback = await pressHidButtonBestEffort(udid, 'home');
       return {
         ...hidFallback,
-        wdaHomeError:
-          wdaHomeResult.error || wdaHomeResult.stderr || 'WDA homescreen failed',
+        wdaHomeError: wdaHomeResult.error || wdaHomeResult.stderr || 'WDA homescreen failed',
         backend: hidFallback.backend || 'core-device-hid-home-fallback',
       };
     }
