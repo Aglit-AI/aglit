@@ -3165,7 +3165,8 @@ export class TaskSchedulerService {
       .filter(
         candidate =>
           candidate.taskId === task.id &&
-          candidate.state === 'paused' &&
+          (candidate.state === 'paused' ||
+            (Boolean(runId) && candidate.state === 'failed')) &&
           (!runId || candidate.id === runId)
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
@@ -3206,7 +3207,17 @@ export class TaskSchedulerService {
     // run was projected as cancelled by the legacy pause path, that terminal projection is pause
     // bookkeeping—not a user cancellation—and must be reopened with the same run/session.
     const wasFinalizedForPause = persistedRun?.status === 'cancelled';
-    if (wasFinalizedForPause) {
+    const wasInterruptedFailure =
+      run.state === 'failed' &&
+      persistedRun.status === 'failed' &&
+      this.isRuntimeInterruptionFailure(persistedRun);
+    if (run.state === 'failed' && !wasInterruptedFailure) {
+      return null;
+    }
+    if (wasInterruptedFailure && !(await this.durableRuntime.setState(run.id, 'paused'))) {
+      return null;
+    }
+    if (wasFinalizedForPause || wasInterruptedFailure) {
       const {
         finishedAt: _finishedAt,
         errorDetails: _errorDetails,
@@ -3239,7 +3250,7 @@ export class TaskSchedulerService {
       waitingCondition: null,
     });
     if (!(await this.durableRuntime.resume(run.id))) {
-      if (wasFinalizedForPause) {
+      if (wasFinalizedForPause || wasInterruptedFailure) {
         await this.taskService.recordTaskRun(task.id, persistedRun);
       }
       await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null });
@@ -6198,6 +6209,26 @@ export class TaskSchedulerService {
       try {
         const latestRunStatus = latestRun?.status ?? null;
         if (latestRun && latestRunStatus === 'running') {
+          const durableRun = await this.durableRuntime.get(latestRun.id).catch(() => null);
+          const durableProviderStartupPending = Boolean(
+            durableRun &&
+              (durableRun.state === 'waiting' ||
+                durableRun.state === 'starting' ||
+                (durableRun.state === 'running' &&
+                  !durableRun.providerPid &&
+                  now.getTime() - durableRun.updatedAt < DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS))
+          );
+          if (durableProviderStartupPending) {
+            appendTaskSchedulerDebugLog('task.durable_provider_startup_pending', {
+              taskId: task.id,
+              ticketId: task.ticketId,
+              runId: latestRun.id,
+              durableState: durableRun?.state,
+              durableUpdatedAt: durableRun?.updatedAt,
+            });
+            await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
+            return null;
+          }
           const handoff = this.readTaskRunUserHandoff(latestRun);
           if (handoff) {
             await this.recordUserHandoffRunningTaskRun(
