@@ -252,6 +252,7 @@ const DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS = 60_000;
 // normal admission limits still decide when P1/P2 work may consume a provider slot.
 const DEFAULT_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
 const P0_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
+const TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX = 'The task provider was interrupted.';
 // Token resolution and provider bootstrap can exceed 20 seconds under deploy/build pressure.
 // Keep the claimed owner long enough for a legitimately launched provider to attach, while
 // remaining below the two-minute startup grace used to recover genuinely dead launches.
@@ -1973,7 +1974,7 @@ export class TaskSchedulerService {
           agent_id: agentId,
           session_id: run.sessionId,
           message: [
-            'The task provider was interrupted. Continue the existing task and unresolved todos in this exact session; do not create a replacement task, run, or session.',
+            `${TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX} Continue the existing task and unresolved todos in this exact session; do not create a replacement task, run, or session.`,
             `Task: ${taskIdentity || task.id}`,
             `Internal task ID: ${task.id}`,
             taskObjective ? `Objective: ${taskObjective}` : null,
@@ -2131,6 +2132,11 @@ export class TaskSchedulerService {
         }
       }
       if (task?.status === 'paused') {
+        // The task may be reactivated while this asynchronous maintenance pass is inspecting a
+        // stale snapshot. Re-read immediately before changing durable state so resume cannot be
+        // undone after it has atomically reopened the same run/session.
+        const currentTask = await this.taskService.getTask(run.taskId).catch(() => null);
+        if (currentTask?.status !== 'paused') continue;
         await this.durableRuntime.setState(run.id, 'paused');
         appendTaskSchedulerDebugLog('durable_runtime.paused_task_run_reconciled', {
           taskId: run.taskId,
@@ -3073,6 +3079,9 @@ export class TaskSchedulerService {
     );
 
     for (const sessionId of sessionIds) {
+      this.pendingUserMessageService.discardMatching(sessionId, {
+        messagePrefix: TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
+      });
       clearUserCancelledFlag(sessionId);
       resumePausedSession(sessionId);
       await clearSessionPausedByUser(sessionId, configuredAgentId);
@@ -3160,7 +3169,18 @@ export class TaskSchedulerService {
           (!runId || candidate.id === runId)
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (!run || !(await this.durableRuntime.resume(run.id))) return null;
+    if (!run) return null;
+    if (run.sessionId) {
+      this.pendingUserMessageService.discardMatching(run.sessionId, {
+        messagePrefix: TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
+      });
+      clearUserCancelledFlag(run.sessionId);
+      resumePausedSession(run.sessionId);
+      await clearSessionPausedByUser(run.sessionId, getConfiguredTaskAgentId(task));
+    }
+    // Publish the active task state before reopening the durable row. Recovery maintenance uses
+    // this record as the pause authority, so the reverse order leaves a window where a stale
+    // maintenance pass can immediately put the just-resumed run back into `paused`.
     await this.taskService.updateTask(task.id, {
       status: 'active',
       nextRunAt: null,
@@ -3168,6 +3188,10 @@ export class TaskSchedulerService {
       waitingResourceKey: null,
       waitingCondition: null,
     });
+    if (!(await this.durableRuntime.resume(run.id))) {
+      await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null });
+      return null;
+    }
     void this.tick();
     return (await this.durableRuntime.get(run.id))!;
   }
@@ -5571,6 +5595,17 @@ export class TaskSchedulerService {
       errorDetails: 'Task run was marked running but no active provider invocation was found.',
     };
     await this.taskService.recordTaskRun(task.id, failedRun);
+    await this.durableRuntime.finish({
+      runId: run.id,
+      state: 'failed',
+      eventType: 'run.failed',
+      eventKey: `${run.id}:provider-orphaned:${now.getTime()}`,
+      payload: {
+        taskId: task.id,
+        sessionId: this.getTaskRunNodeSessionId(run),
+        reason: 'provider_invocation_missing',
+      },
+    });
     const retryHold = await this.shouldHoldAutomaticTaskRetry(task, failedRun);
     await this.taskService.updateTask(task.id, {
       nextRunAt: retryHold.hold ? null : retryAt.toISOString(),

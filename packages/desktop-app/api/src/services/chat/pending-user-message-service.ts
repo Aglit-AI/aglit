@@ -305,6 +305,28 @@ export class PendingUserMessageService {
   }
 
   /**
+   * Discard only internal messages matching a known prefix while preserving user follow-ups.
+   * Task recovery uses this when a paused run is explicitly resumed so stale recovery scaffolds
+   * cannot each launch another provider after the durable owner has changed.
+   */
+  discardMatching(sessionId: string, input: { messagePrefix: string }): number {
+    const prefix = input.messagePrefix.trim();
+    if (!sessionId || !prefix) return 0;
+    const queued = this.pendingMessages.get(sessionId);
+    if (!queued?.length) return 0;
+    const remaining = queued.filter(entry => !entry.message.trimStart().startsWith(prefix));
+    const discarded = queued.length - remaining.length;
+    if (discarded === 0) return 0;
+    if (remaining.length > 0) {
+      this.pendingMessages.set(sessionId, remaining);
+    } else {
+      this.pendingMessages.delete(sessionId);
+      this.lastQueuedAt.delete(sessionId);
+    }
+    return discarded;
+  }
+
+  /**
    * Clear all pending messages (for cleanup)
    */
   clearAll(): void {
