@@ -113,6 +113,12 @@ export const attachPersistentCloudflareRealtimeViewerInput = async (
 export const hasPersistentCloudflareRealtimeViewerInput = (viewerSessionId: string): boolean =>
   publisher?.hasViewerInput(viewerSessionId) === true;
 
+export const prunePersistentCloudflareRealtimeViewerInputs = (
+  activeViewerSessionIds: ReadonlySet<string>
+): void => {
+  publisher?.pruneViewerInputs(activeViewerSessionIds);
+};
+
 export const replacePersistentCloudflareRealtimeCapture = async (
   capture: MediaStream
 ): Promise<void> => {

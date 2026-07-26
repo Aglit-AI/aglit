@@ -214,6 +214,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(false);
   const [viewerMicrophoneEnabled, setViewerMicrophoneEnabled] = useState(false);
   const [streamRotationEnabled, setStreamRotationEnabled] = useState(false);
+  const [keyboardPanelHost, setKeyboardPanelHost] = useState<HTMLDivElement | null>(null);
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
@@ -342,7 +343,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
   );
 
-  const canToggleFramesVisible = !isPreview && typeof onChangeStartFrame === 'function';
+  const canToggleFramesVisible =
+    !isPreview && auditFrames.length > 0 && typeof onChangeStartFrame === 'function';
   const showTimeline = canToggleFramesVisible && framesVisible;
 
   useEffect(() => {
@@ -1031,6 +1033,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       showTypePanel={showTypePanel}
       isFullscreenLike={Boolean(isFullscreenOverride)}
       isStreamRotated={streamRotationEnabled}
+      keyboardPanelHost={keyboardPanelHost}
       showDesktopActionControls={showDesktopActionControls}
       showAppPickerControl={showAppPickerControl}
       microphoneEnabled={viewerMicrophoneEnabled}
@@ -1152,6 +1155,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onToggleFullscreen={onToggleFullscreen}
         isFullscreenOverride={isFullscreenOverride}
         fullBleed={fullBleed}
+      />
+      <div
+        ref={setKeyboardPanelHost}
+        data-testid="webrtc-mobile-keyboard-panel-host"
+        className="relative z-40 w-full shrink-0 bg-black"
       />
       <AppControlPickerDialog
         agentId={agentId}

@@ -2,6 +2,7 @@ import {
   attachPersistentCloudflareRealtimeViewerInput,
   bootstrapPersistentCloudflareRealtimePublisher,
   hasPersistentCloudflareRealtimeViewerInput,
+  prunePersistentCloudflareRealtimeViewerInputs,
   replacePersistentCloudflareRealtimeCapture,
   stopPersistentCloudflareRealtimePublisher,
 } from '../src/components/chat/live-stream/persistentCloudflareRealtimePublisher';
@@ -232,6 +233,7 @@ const pollOrchestration = async () => {
   if (orchestrationScopes.size === 0) return;
   pollInFlight = true;
   try {
+    const discoveredViewerSessionIds = new Set<string>();
     const scopeExpiry = Date.now() - ORCHESTRATION_SCOPE_TTL_MS;
     for (const scopeKey of [...orchestrationScopes.keys()]) {
       if ((orchestrationScopeSeenAt.get(scopeKey) ?? 0) >= scopeExpiry) continue;
@@ -263,6 +265,9 @@ const pollOrchestration = async () => {
         attachedViewers: attachedViewers.size,
       });
       for (const session of state.sessions) {
+        if (session.participantRole === 'viewer') {
+          discoveredViewerSessionIds.add(session.sessionId);
+        }
         const inputDescriptor = session.dataChannels?.find(
           channel =>
             channel.location === 'local' &&
@@ -283,6 +288,14 @@ const pollOrchestration = async () => {
           viewerSessionId: session.sessionId,
         });
       }
+    }
+    prunePersistentCloudflareRealtimeViewerInputs(discoveredViewerSessionIds);
+    for (const viewerSessionId of [...attachedViewers]) {
+      if (discoveredViewerSessionIds.has(viewerSessionId)) continue;
+      attachedViewers.delete(viewerSessionId);
+      attachedViewerScopes.delete(viewerSessionId);
+      pendingExactViewers.delete(viewerSessionId);
+      logPublisherEvent('viewer-input-pruned', { viewerSessionId });
     }
   } catch (error) {
     console.warn('[PersistentDesktopPublisher] orchestration poll failed', error);

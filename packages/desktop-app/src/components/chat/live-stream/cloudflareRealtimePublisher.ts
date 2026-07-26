@@ -27,6 +27,12 @@ const RECONNECT_DELAY_MS = 1_500;
 const VOLATILE_INPUT_MAX_AGE_MS = 2_000;
 const RELIABLE_INPUT_MAX_AGE_MS = 3_000;
 
+type ViewerInputTransport = {
+  channel: RTCDataChannel;
+  peer: RTCPeerConnection;
+  sessionId: string;
+};
+
 const getPacketAgeMs = (packet: RemoteDesktopInputPacket, now = Date.now()): number | null => {
   const sentAt =
     typeof packet.clientSentAtEpochMs === 'number'
@@ -61,7 +67,7 @@ export class CloudflareRealtimePublisher {
   private sessionId: string | null = null;
   private controlSessionId: string | null = null;
   private cursorChannel: RTCDataChannel | null = null;
-  private inputChannels = new Map<string, RTCDataChannel>();
+  private inputTransports = new Map<string, ViewerInputTransport>();
   private inputChannelAttachments = new Map<string, Promise<void>>();
   private controlPlanePromise: Promise<void> | null = null;
   private connectPromise: Promise<CloudflareRealtimeSource> | null = null;
@@ -255,64 +261,96 @@ export class CloudflareRealtimePublisher {
     return attachment;
   }
 
+  private disposeViewerInput(viewerSessionId: string, expected?: ViewerInputTransport): void {
+    const transport = this.inputTransports.get(viewerSessionId);
+    if (!transport || (expected && transport !== expected)) {
+      return;
+    }
+    this.inputTransports.delete(viewerSessionId);
+    transport.channel.close();
+    transport.peer.close();
+    void this.options.api.closeSession?.(transport.sessionId).catch(() => undefined);
+  }
+
   private async attachViewerInputInternal(
     viewerSessionId: string,
     sourceDataChannelId?: number
   ): Promise<void> {
-    const existingChannel = this.inputChannels.get(viewerSessionId);
-    if (existingChannel?.readyState === 'open') {
+    const existingTransport = this.inputTransports.get(viewerSessionId);
+    if (existingTransport?.channel.readyState === 'open') {
       return;
     }
-    if (existingChannel) {
-      existingChannel.close();
-      this.inputChannels.delete(viewerSessionId);
+    if (existingTransport) {
+      this.disposeViewerInput(viewerSessionId, existingTransport);
     }
-    await this.ensureControlPlane();
-    const peer = this.controlPeer;
-    const sessionId = this.controlSessionId;
-    if (!peer || !sessionId) throw new Error('Cloudflare Realtime control plane is unavailable');
-    const response = await this.options.api.addDataChannels({
-      sessionId,
-      dataChannels: [
-        {
-          location: 'remote',
-          sessionId: viewerSessionId,
-          dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
-          waitForAck: true,
-        },
-      ],
+    // A negotiated SCTP stream id is unique only within one peer connection.
+    // Cloudflare viewers commonly expose the same local input id, so sharing a
+    // single publisher control peer eventually collides and makes every newly
+    // opened stream non-interactive. Give each viewer its own small data-only
+    // transport while keeping the cursor channel on the shared control plane.
+    const session = await this.options.api.createSession({
+      correlationId: `${this.options.correlationId}:input:${viewerSessionId}`,
+      role: 'publisher',
     });
-    const descriptor = response.dataChannels[0];
-    if (!descriptor) {
-      throw new Error('Cloudflare Realtime did not attach the viewer input channel');
-    }
-    const rawDescriptorId = (descriptor as { id?: unknown }).id;
-    const responseId =
-      typeof rawDescriptorId === 'number'
-        ? rawDescriptorId
-        : typeof rawDescriptorId === 'string' && rawDescriptorId.trim() !== ''
-          ? Number(rawDescriptorId)
-          : Number.NaN;
-    const negotiatedId = Number.isInteger(responseId) ? responseId : sourceDataChannelId;
-    if (
-      typeof negotiatedId !== 'number' ||
-      !Number.isInteger(negotiatedId) ||
-      negotiatedId < 0 ||
-      negotiatedId > 65_534
-    ) {
-      throw new Error('Cloudflare Realtime returned an invalid viewer input channel id');
-    }
-    if (!Number.isInteger(responseId)) {
-      console.warn('[CloudflareRealtimePublisher] Reusing discovered viewer input channel id', {
-        viewerSessionId,
-        sourceDataChannelId: negotiatedId,
+    const peer = this.createPeer({
+      bundlePolicy: 'max-bundle',
+      iceServers: session.iceServers ?? [{ urls: 'stun:stun.cloudflare.com:3478' }],
+    });
+    let transport: ViewerInputTransport | null = null;
+    try {
+      await establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId);
+      const response = await this.options.api.addDataChannels({
+        sessionId: session.sessionId,
+        dataChannels: [
+          {
+            location: 'remote',
+            sessionId: viewerSessionId,
+            dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
+            waitForAck: true,
+          },
+        ],
       });
+      const descriptor = response.dataChannels[0];
+      if (!descriptor) {
+        throw new Error('Cloudflare Realtime did not attach the viewer input channel');
+      }
+      const rawDescriptorId = (descriptor as { id?: unknown }).id;
+      const responseId =
+        typeof rawDescriptorId === 'number'
+          ? rawDescriptorId
+          : typeof rawDescriptorId === 'string' && rawDescriptorId.trim() !== ''
+            ? Number(rawDescriptorId)
+            : Number.NaN;
+      const negotiatedId = Number.isInteger(responseId) ? responseId : sourceDataChannelId;
+      if (
+        typeof negotiatedId !== 'number' ||
+        !Number.isInteger(negotiatedId) ||
+        negotiatedId < 0 ||
+        negotiatedId > 65_534
+      ) {
+        throw new Error('Cloudflare Realtime returned an invalid viewer input channel id');
+      }
+      if (!Number.isInteger(responseId)) {
+        console.warn('[CloudflareRealtimePublisher] Reusing discovered viewer input channel id', {
+          viewerSessionId,
+          sourceDataChannelId: negotiatedId,
+        });
+      }
+      const channel = peer.createDataChannel(
+        `${CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL}-${viewerSessionId}`,
+        { negotiated: true, id: negotiatedId, ordered: true }
+      );
+      transport = { channel, peer, sessionId: session.sessionId };
+      this.inputTransports.set(viewerSessionId, transport);
+    } catch (error) {
+      peer.close();
+      await this.options.api.closeSession?.(session.sessionId).catch(() => undefined);
+      throw error;
     }
-    const channel = peer.createDataChannel(
-      `${CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL}-${viewerSessionId}`,
-      { negotiated: true, id: negotiatedId, ordered: true }
-    );
-    this.inputChannels.set(viewerSessionId, channel);
+    if (!transport) {
+      throw new Error('Cloudflare Realtime viewer input transport was not created');
+    }
+    const { channel } = transport;
     const acknowledgeChannel = (): void => {
       if (channel.readyState === 'open') {
         channel.send('ack');
@@ -419,9 +457,7 @@ export class CloudflareRealtimePublisher {
       }
     });
     channel.addEventListener('close', () => {
-      if (this.inputChannels.get(viewerSessionId) === channel) {
-        this.inputChannels.delete(viewerSessionId);
-      }
+      this.disposeViewerInput(viewerSessionId, transport);
     });
     await new Promise<void>((resolve, reject) => {
       if (channel.readyState === 'open') {
@@ -430,10 +466,7 @@ export class CloudflareRealtimePublisher {
       }
       const timeout = globalThis.setTimeout(() => {
         cleanup();
-        if (this.inputChannels.get(viewerSessionId) === channel) {
-          this.inputChannels.delete(viewerSessionId);
-        }
-        channel.close();
+        this.disposeViewerInput(viewerSessionId, transport);
         reject(new Error('Cloudflare Realtime viewer input channel did not open'));
       }, 5_000);
       const cleanup = () => {
@@ -461,7 +494,15 @@ export class CloudflareRealtimePublisher {
   }
 
   hasViewerInput(viewerSessionId: string): boolean {
-    return this.inputChannels.get(viewerSessionId)?.readyState === 'open';
+    return this.inputTransports.get(viewerSessionId)?.channel.readyState === 'open';
+  }
+
+  pruneViewerInputs(activeViewerSessionIds: ReadonlySet<string>): void {
+    for (const viewerSessionId of [...this.inputTransports.keys()]) {
+      if (!activeViewerSessionIds.has(viewerSessionId)) {
+        this.disposeViewerInput(viewerSessionId);
+      }
+    }
   }
 
   async replaceCapture(mediaStream: MediaStream): Promise<void> {
@@ -530,10 +571,9 @@ export class CloudflareRealtimePublisher {
   private disposeControlPlane(): void {
     this.cursorChannel?.close();
     this.cursorChannel = null;
-    for (const channel of this.inputChannels.values()) {
-      channel.close();
+    for (const viewerSessionId of [...this.inputTransports.keys()]) {
+      this.disposeViewerInput(viewerSessionId);
     }
-    this.inputChannels.clear();
     this.controlPeer?.close();
     this.controlPeer = null;
     this.controlSessionId = null;
