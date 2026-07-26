@@ -3293,7 +3293,9 @@ export class TaskSchedulerService {
       .filter(
         candidate =>
           candidate.taskId === task.id &&
-          (candidate.state === 'paused' || (Boolean(runId) && candidate.state === 'failed')) &&
+          (candidate.state === 'paused' ||
+            (Boolean(runId) &&
+              (candidate.state === 'failed' || candidate.state === 'succeeded'))) &&
           (!runId || candidate.id === runId)
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
@@ -3338,13 +3340,31 @@ export class TaskSchedulerService {
       run.state === 'failed' &&
       persistedRun.status === 'failed' &&
       this.isRuntimeInterruptionFailure(persistedRun);
+    const succeededHandoffState =
+      run.state === 'succeeded' && persistedRun.status === 'succeeded'
+        ? this.readTaskRunUserHandoffState(persistedRun)
+        : null;
+    const persistedFinishedAtMs = Date.parse(persistedRun.finishedAt ?? '');
+    const wasSucceededBeforeNewContinuation = Boolean(
+      runId &&
+      run.state === 'succeeded' &&
+      persistedRun.status === 'succeeded' &&
+      run.sessionId &&
+      succeededHandoffState?.handoff === null &&
+      succeededHandoffState?.latestUserMessageAtMs !== null &&
+      Number.isFinite(persistedFinishedAtMs) &&
+      succeededHandoffState!.latestUserMessageAtMs! > persistedFinishedAtMs
+    );
     if (run.state === 'failed' && !wasInterruptedFailure) {
+      return null;
+    }
+    if (run.state === 'succeeded' && !wasSucceededBeforeNewContinuation) {
       return null;
     }
     if (wasInterruptedFailure && !(await this.durableRuntime.setState(run.id, 'paused'))) {
       return null;
     }
-    if (wasFinalizedForPause || wasInterruptedFailure) {
+    if (wasFinalizedForPause || wasInterruptedFailure || wasSucceededBeforeNewContinuation) {
       const {
         finishedAt: _finishedAt,
         errorDetails: _errorDetails,
@@ -3353,7 +3373,9 @@ export class TaskSchedulerService {
       const reopenedRun = await this.taskService.recordTaskRun(task.id, {
         ...reopenedPersistedRun,
         status: 'running',
-        summary: `Task "${task.name || task.id}" resumed in its existing run and session.`,
+        summary: wasSucceededBeforeNewContinuation
+          ? `Task "${task.name || task.id}" resumed its newer unanswered continuation in the existing run and session.`
+          : `Task "${task.name || task.id}" resumed in its existing run and session.`,
       });
       if (reopenedRun.status !== 'running') {
         throw new Error(
@@ -3376,13 +3398,27 @@ export class TaskSchedulerService {
       waitingResourceKey: null,
       waitingCondition: null,
     });
-    if (!(await this.durableRuntime.resume(run.id))) {
-      if (wasFinalizedForPause || wasInterruptedFailure) {
+    const durableReopened = wasSucceededBeforeNewContinuation
+      ? await this.durableRuntime.reopenSucceededContinuation(run.id)
+      : await this.durableRuntime.resume(run.id);
+    if (!durableReopened) {
+      if (wasFinalizedForPause || wasInterruptedFailure || wasSucceededBeforeNewContinuation) {
         await this.taskService.recordTaskRun(task.id, persistedRun);
       }
-      await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null });
+      await this.taskService.updateTask(task.id, {
+        status: wasSucceededBeforeNewContinuation ? task.status : 'paused',
+        nextRunAt: null,
+      });
       return null;
     }
+    appendTaskSchedulerDebugLog('durable_runtime.resume_committed', {
+      taskId: task.id,
+      runId: run.id,
+      sessionId: run.sessionId,
+      source: wasSucceededBeforeNewContinuation
+        ? 'newer_unanswered_continuation'
+        : 'paused_or_interrupted',
+    });
     void this.tick();
     return (await this.durableRuntime.get(run.id))!;
   }

@@ -309,6 +309,13 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime<boolean>('run.resume', { runId, availableAt });
   }
 
+  reopenSucceededContinuation(runId: string, availableAt = Date.now()): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.reopen-succeeded-continuation', {
+      runId,
+      availableAt,
+    });
+  }
+
   async finish(input: {
     runId: string;
     ownerId?: string;
