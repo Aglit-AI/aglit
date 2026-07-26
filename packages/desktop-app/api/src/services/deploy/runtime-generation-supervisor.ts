@@ -1588,10 +1588,26 @@ export class RuntimeGenerationSupervisor {
     this.storageManager = this.resolveStorageManagerSafe();
     this.stateLoadPromise = this.loadState();
     this.server = http.createServer((req, res) => {
-      void this.handleRequest(req, res);
+      void this.handleRequest(req, res).catch(error => {
+        console.warn('[DeploySupervisor] Request handler failed:', error);
+        if (!res.headersSent && !res.destroyed && !res.writableEnded) {
+          jsonResponse(res, 502, {
+            success: false,
+            error: 'supervisor_request_failed',
+            message: 'The requested runtime operation could not be completed.',
+          });
+          return;
+        }
+        if (!res.destroyed && !res.writableEnded) {
+          res.destroy(error instanceof Error ? error : new Error(String(error)));
+        }
+      });
     });
     this.server.on('upgrade', (req, socket, head) => {
-      void this.handleUpgrade(req, socket as any, head);
+      void this.handleUpgrade(req, socket as any, head).catch(error => {
+        console.warn('[DeploySupervisor] Upgrade handler failed:', error);
+        socket.destroy(error instanceof Error ? error : new Error(String(error)));
+      });
     });
   }
 
@@ -2328,10 +2344,29 @@ export class RuntimeGenerationSupervisor {
     fallback.status = 'ready';
     fallback.drainingSince = undefined;
     this.state.activeGenerationId = fallback.id;
+    // Promotion publishes a generation-scoped SDK socket. If the promoted
+    // generation later fails, leaving sdk-ipc.json pointed at its removed
+    // socket makes every new MCP/SDK client fail even though this fallback is
+    // healthy. Move the stable discovery document with the routing decision.
+    this.publishActiveGenerationSdkConfig(fallback, 'fallback activation');
     console.warn(
       `[DeploySupervisor] Activated fallback generation ${fallback.id} after ${reason}; avoided activeGenerationId=null`
     );
     return true;
+  }
+
+  private publishActiveGenerationSdkConfig(
+    generation: RuntimeGeneration,
+    reason: string
+  ): void {
+    try {
+      publishLocalSdkConfigForGeneration(generation.id, generation.appPath);
+    } catch (error) {
+      console.warn(
+        `[DeploySupervisor] Failed to publish SDK IPC config for active generation ${generation.id} during ${reason}:`,
+        error
+      );
+    }
   }
 
   private nextPortPair(): { mainPort: number; remotePort: number } {
@@ -3320,14 +3355,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       this.lastPromoteTimestamp = now();
     }
     await this.persistStateDurably();
-    try {
-      publishLocalSdkConfigForGeneration(next.id, next.appPath);
-    } catch (error) {
-      console.warn(
-        `[DeploySupervisor] Failed to publish SDK IPC config for active generation ${next.id}:`,
-        error
-      );
-    }
+    this.publishActiveGenerationSdkConfig(next, 'promotion');
     void this.refreshManagedChromeExtension(
       path.join(next.appPath, 'Contents', 'Resources', 'chrome-extension')
     ).catch(error => {
@@ -3478,6 +3506,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             previous.status = 'ready';
             previous.drainingSince = undefined;
             this.state.activeGenerationId = previous.id;
+            this.publishActiveGenerationSdkConfig(previous, 'promotion rollback');
             this.persistState();
           }
         } catch (rollbackError) {
@@ -3489,6 +3518,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             previous.status = 'ready';
             previous.drainingSince = undefined;
             this.state.activeGenerationId = previous.id;
+            this.publishActiveGenerationSdkConfig(previous, 'promotion rollback recovery');
             this.persistState();
           }
         }
@@ -3513,23 +3543,27 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (!generation) {
       throw new Error(`Generation not found: ${id}`);
     }
-    const resourcesRoot = path.join(
-      generation.appPath,
-      'Contents',
-      'Resources',
-      'app.asar.unpacked'
-    );
-    const nodePath = path.join(resourcesRoot, 'dist-electron', 'runtime', 'node');
-    const mcpServerPath = path.join(
-      resourcesRoot,
-      'dist-electron',
-      'desktop-app',
-      'standalone',
-      'mcp-stdio-server.js'
-    );
-    if (!fs.existsSync(nodePath) || !fs.existsSync(mcpServerPath)) {
+    const resourcesDirectory = path.join(generation.appPath, 'Contents', 'Resources');
+    const packagedRuntime = ['app.asar.unpacked', 'app']
+      .map(resourceName => {
+        const resourcesRoot = path.join(resourcesDirectory, resourceName);
+        return {
+          resourcesRoot,
+          nodePath: path.join(resourcesRoot, 'dist-electron', 'runtime', 'node'),
+          mcpServerPath: path.join(
+            resourcesRoot,
+            'dist-electron',
+            'desktop-app',
+            'standalone',
+            'mcp-stdio-server.js'
+          ),
+        };
+      })
+      .find(candidate => fs.existsSync(candidate.nodePath) && fs.existsSync(candidate.mcpServerPath));
+    if (!packagedRuntime) {
       throw new Error(`Generation ${id} is missing its packaged MCP runtime`);
     }
+    const { resourcesRoot, nodePath, mcpServerPath } = packagedRuntime;
     const mcpTargetPort = targetPort ?? generation.mainPort;
 
     const child = spawn(
@@ -4840,6 +4874,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         }
         const publisherRelease = resolvePersistentPublisherRelease(generation.appPath);
         if (publisherRelease && this.options.persistentPublisherLifecycle) {
+          // The publisher is supervisor-owned and intentionally survives runtime generations.
+          // reconcile() records the newest release for crash recovery without recycling a live
+          // Cloudflare source or interrupting its input channels during ordinary deployment.
           await this.options.persistentPublisherLifecycle.reconcile(publisherRelease);
           persistentPublisherSuspended = false;
         } else if (persistentPublisherSuspended) {
