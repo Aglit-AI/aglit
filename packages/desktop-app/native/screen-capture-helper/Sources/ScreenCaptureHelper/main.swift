@@ -543,13 +543,27 @@ private func copyAXTextRange(_ element: AXUIElement) -> CFRange? {
 }
 
 private func verifyAXTextMutation(
-    _ element: AXUIElement,
+    pid: Int32,
+    windowNumber: UInt32,
     expectedValue: String,
     expectedRange: CFRange
 ) -> Bool {
     var actualValue: String?
     var actualRange: CFRange?
-    for attempt in 0..<10 {
+    var consecutiveMatches = 0
+    for attempt in 0..<12 {
+        if attempt == 0 {
+            usleep(100_000)
+        }
+        guard let window = exactAXWindow(pid: pid, windowNumber: windowNumber),
+              let element = editableAXDescendant(from: window),
+              copyAXWindowNumber(element) == windowNumber else {
+            consecutiveMatches = 0
+            if attempt < 11 {
+                usleep(100_000)
+            }
+            continue
+        }
         var value: CFTypeRef?
         if AXUIElementCopyAttributeValue(
             element,
@@ -562,10 +576,16 @@ private func verifyAXTextMutation(
         if actualValue == expectedValue,
            actualRange?.location == expectedRange.location,
            actualRange?.length == expectedRange.length {
-            return true
+            consecutiveMatches += 1
+            if consecutiveMatches >= 2 {
+                rememberProcessInputElement(element, pid: pid, windowNumber: windowNumber)
+                return true
+            }
+        } else {
+            consecutiveMatches = 0
         }
-        if attempt < 9 {
-            usleep(20_000)
+        if attempt < 11 {
+            usleep(100_000)
         }
     }
     sckLog(
@@ -874,12 +894,15 @@ private func replaceSelectedTextUsingAccessibility(
         )
         if result == .success {
             let verified = verifyAXTextMutation(
-                focused,
+                pid: pid,
+                windowNumber: windowNumber,
                 expectedValue: expectedValue,
                 expectedRange: expectedRange
             )
             sckLog("Inserted selected text in window \(windowNumber) verified=\(verified)", force: true)
-            return verified
+            if verified {
+                return true
+            }
         }
     }
 
@@ -904,7 +927,8 @@ private func replaceSelectedTextUsingAccessibility(
     }
 
     let verified = verifyAXTextMutation(
-        focused,
+        pid: pid,
+        windowNumber: windowNumber,
         expectedValue: expectedValue,
         expectedRange: expectedRange
     )
