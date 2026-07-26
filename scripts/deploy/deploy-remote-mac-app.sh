@@ -3857,10 +3857,10 @@ def matching_active_generation():
     ):
         return None
     active_app = active.get("appPath")
-    if active_app and os.path.normpath(active_app) != os.path.normpath(requested_app):
-        # Matching bytes do not make a mutable bundle path safe. Let the supervisor create and
-        # promote the requested immutable generation instead of swapping files underneath the
-        # active process.
+    if not active_app or os.path.normpath(active_app) != os.path.normpath(requested_app):
+        # Matching bytes do not make a different or unknown bundle path safe. Let the supervisor
+        # create and promote the requested immutable generation instead of treating an omitted
+        # appPath as proof that the active process owns the staged candidate.
         return None
     return {
         "success": True,
@@ -7960,10 +7960,10 @@ def matching_active_generation():
     ):
         return None
     active_app = active.get("appPath")
-    if active_app and os.path.normpath(active_app) != os.path.normpath(requested_app):
-        # Matching bytes do not make a mutable bundle path safe. Let the supervisor create and
-        # promote the requested immutable generation instead of swapping files underneath the
-        # active process.
+    if not active_app or os.path.normpath(active_app) != os.path.normpath(requested_app):
+        # Matching bytes do not make a different or unknown bundle path safe. Let the supervisor
+        # create and promote the requested immutable generation instead of treating an omitted
+        # appPath as proof that the active process owns the staged candidate.
         return None
     return {
         "success": True,
