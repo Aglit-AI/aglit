@@ -611,7 +611,7 @@ const DEPLOY_LOCK_PATH = path.join(DEPLOY_LOCK_DIR, `desktop-app-deploy-${proces
 const DEPLOY_STATE_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-state');
 const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy.json');
 const NX_DESKTOP_PROJECT = '@aglit-ai/desktop-app';
-const MANAGED_NX_WORKSPACE_BUILD_PROJECTS = [
+const MANAGED_WORKSPACE_BUILD_PROJECTS = [
   '@aglit-ai/public-api-client',
   '@aglit-ai/aglit-workspace',
   '@aglit-ai/enterprise-workspace',
@@ -2705,18 +2705,15 @@ function buildNxRunCommand({ project, target }) {
   return `pnpm exec nx run ${quote(`${project}:${target}`)} --outputStyle=stream`;
 }
 
-function runManagedNxProjectTarget({ project, target, env = process.env }) {
-  run(buildNxRunCommand({ project, target }), { env, cwd: REPO_ROOT });
+function runManagedWorkspacePackageBuild({ project, env = process.env }) {
+  run(`pnpm --filter ${quote(project)} run build`, { env, cwd: REPO_ROOT });
 }
 
-function runManagedNxWorkspaceBuilds({ files = null, env = process.env }) {
+function runManagedWorkspaceBuilds({ files = null, env = process.env }) {
   if (!Array.isArray(files) || files.length === 0) {
-    run(
-      `pnpm exec nx run-many -t build --projects ${quote(
-        MANAGED_NX_WORKSPACE_BUILD_PROJECTS.join(',')
-      )} --outputStyle=stream`,
-      { env, cwd: REPO_ROOT }
-    );
+    for (const project of MANAGED_WORKSPACE_BUILD_PROJECTS) {
+      runManagedWorkspacePackageBuild({ project, env });
+    }
     return;
   }
 
@@ -2740,7 +2737,7 @@ function runManagedNxWorkspaceBuilds({ files = null, env = process.env }) {
   }
 
   for (const project of selectedProjects) {
-    runManagedNxProjectTarget({ project, target: 'build', env });
+    runManagedWorkspacePackageBuild({ project, env });
   }
 }
 
@@ -3752,7 +3749,7 @@ function buildManagedMacBundleArtifacts({
   if (reuseManagedFastPathArtifacts) {
     log('Skipping managed workspace package rebuilds; fast-path artifacts are already prepared.');
   } else {
-    runManagedNxWorkspaceBuilds({ files: changedFiles, env });
+    runManagedWorkspaceBuilds({ files: changedFiles, env });
   }
   const skipManagedHelperCodesign = process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN === '1';
   const managedMacSigning = skipManagedHelperCodesign
@@ -4396,7 +4393,7 @@ function buildManagedFastPathArtifacts({
       env,
       cwd: REPO_ROOT,
     });
-    runManagedNxWorkspaceBuilds({ files: targetChangedFiles, env });
+    runManagedWorkspaceBuilds({ files: targetChangedFiles, env });
   }
 
   if (skipInterfaceSync) {
