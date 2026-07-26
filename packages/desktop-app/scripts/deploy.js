@@ -4397,7 +4397,10 @@ function buildManagedFastPathArtifacts({
   // an API-only fast deploy rebuild the UI, Electron main, and workspace packages. Only an absent
   // baseline stamp or an explicit force rebuild requires rebuilding every target.
   const hasStampedBuildBaseline = Boolean(previousSignature);
-  const targetChangedFiles = forceRebuild || !hasStampedBuildBaseline ? null : changedFiles;
+  const canUseGuestRuntimeBaseline =
+    preferUnpackedRuntimeOnly && Array.isArray(changedFiles) && changedFiles.length > 0;
+  const targetChangedFiles =
+    forceRebuild || (!hasStampedBuildBaseline && !canUseGuestRuntimeBaseline) ? null : changedFiles;
   const useUnpackedRuntimeOnly =
     preferUnpackedRuntimeOnly && isManagedUnpackedRuntimeOnlyEligible(changedFiles);
 
@@ -8952,9 +8955,11 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     }
   );
 
-  const innerArgs = args.includes('--force-rebuild-managed')
-    ? [...args]
-    : [...args, '--force-rebuild-managed'];
+  const needsFullCommittedSourceBuild =
+    !changedFilesOverride && !args.includes('--force-rebuild-managed');
+  const innerArgs = needsFullCommittedSourceBuild
+    ? [...args, '--force-rebuild-managed']
+    : [...args];
   const childEnv = {
     ...process.env,
     AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
