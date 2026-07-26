@@ -6212,8 +6212,7 @@ export class TaskSchedulerService {
           const durableRun = await this.durableRuntime.get(latestRun.id).catch(() => null);
           const durableProviderStartupPending = Boolean(
             durableRun &&
-              (durableRun.state === 'waiting' ||
-                durableRun.state === 'starting' ||
+              (durableRun.state === 'starting' ||
                 (durableRun.state === 'running' &&
                   !durableRun.providerPid &&
                   now.getTime() - durableRun.updatedAt < DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS))
