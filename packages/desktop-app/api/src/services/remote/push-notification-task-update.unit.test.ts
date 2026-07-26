@@ -39,6 +39,24 @@ const createService = () => {
   return { service, calls };
 };
 
+test('task created notifications preserve scoped visual context', async () => {
+  const { service, calls } = createService();
+  const imageUrl = '/session-assets/aglit-agle-agent/session-1/task-images/context.png';
+  await service.sendTaskCreatedNotification('token', 'aglit-agle-agent', 'task-1', {
+    agentName: 'Agle',
+    taskName: 'Fix task image context',
+    sessionId: 'session-1',
+    imageUrl,
+  });
+
+  expect(calls).toHaveLength(1);
+  const payload = calls[0]?.[1] as any;
+  const sensitivePayload = calls[0]?.[2] as any;
+  expect(payload.imageUrl).toBe(imageUrl);
+  expect(payload.data.proofImageUrl).toBe(imageUrl);
+  expect(sensitivePayload.proofImageUrl).toBe(imageUrl);
+});
+
 test('task updates preserve rich proof and exact scoped chat deep link', async () => {
   const { service, calls } = createService();
   await service.sendTaskUpdatedNotification('token', 'aglit-agle-agent', 'task-1', {
@@ -94,9 +112,7 @@ test('recurring completed tasks use the recurring icon and respond-to-user body'
   const payload = calls[0]?.[1] as any;
   expect(payload.title).toBe('🔁 Agle finished task (AGLE-901)');
   expect(payload.body).toBe('The daily handoff is ready for review.');
-  expect(payload.imageUrl).toBe(
-    '/session-assets/aglit-agle-agent/session-1/proofs/frame.png'
-  );
+  expect(payload.imageUrl).toBe('/session-assets/aglit-agle-agent/session-1/proofs/frame.png');
 });
 
 test('todo completion uses the compact task id title and todo name body', async () => {

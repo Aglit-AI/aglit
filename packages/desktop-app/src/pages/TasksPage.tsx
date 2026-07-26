@@ -482,6 +482,15 @@ const taskToSummary = (
   const runRecords = getTaskRunRecords(taskRecord);
   const effectiveStatus = getTaskEffectiveStatus(task);
   const taskProofFramePath = resolveTaskRecordProofPath(taskRecord);
+  const taskImageAttachmentPath = Array.isArray(taskRecord.imageAttachments)
+    ? taskRecord.imageAttachments
+        .map(attachment =>
+          attachment && typeof attachment === 'object'
+            ? readTrimmedString((attachment as Record<string, unknown>).imageAssetUri)
+            : undefined
+        )
+        .find(Boolean)
+    : undefined;
   const runProofFramePath = runRecords
     .map(run => readTrimmedString(run.proofThumbnailPath) ?? readTrimmedString(run.proofFramePath))
     .find(Boolean);
@@ -498,6 +507,7 @@ const taskToSummary = (
     .find(Boolean);
   const recentPreviewFramePath =
     taskProofFramePath ??
+    taskImageAttachmentPath ??
     runProofFramePath ??
     readTrimmedString(taskRecord.recentPreviewFramePath) ??
     readTrimmedString(taskRecord.previewFramePath) ??
@@ -763,6 +773,11 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }>
 
 const TASK_SESSION_HISTORY_LIMIT = INITIAL_SESSION_HISTORY_PAGE_SIZE;
 const NEW_TASK_ATTACHMENT_SESSION_ID = 'new-task-dialog';
+const MAX_TASK_IMAGE_BYTES = 5 * 1024 * 1024;
+const TASK_IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+type TaskImageMimeType = (typeof TASK_IMAGE_MIME_TYPES)[number];
+const isTaskImageMimeType = (value: string): value is TaskImageMimeType =>
+  TASK_IMAGE_MIME_TYPES.some(mimeType => mimeType === value);
 type NewTaskTriggerMode = 'once' | 'recurring' | 'email' | 'webhook';
 type NewTaskFrequency = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
 
@@ -772,6 +787,7 @@ type NewTaskAttachmentManifestItem = {
   size: number;
   kind: 'image' | 'file';
   localUri?: string;
+  dataUrl?: string;
 };
 
 type NewTaskDraft = {
@@ -979,22 +995,41 @@ const buildNewTaskMessage = (draft: NewTaskDraft): string =>
     `Task title: ${draft.name.trim()}`,
     draft.categoriesText.trim() ? `Task tags: ${draft.categoriesText.trim()}` : '',
     buildNewTaskAttachmentSummary(draft.attachments),
-    'Use this task title, description, tags, and attachment manifest as the canonical chat/task identity. Keep the chat title one-to-one with the task title unless you improve a vague title into a specific Linear/Jira-style outcome name that names the exact feature, symptom, artifact, or operational result. Do not rename recovery work to vague "Continue ..." titles. If this request contains multiple independent features, create separate clearly titled tasks. If a task depends on another task, record the dependency and wait for the prerequisite to complete before starting.',
+    'Use this task title, description, tags, and attachment manifest as the canonical chat/task identity. Treat attached images as scoped visual context for the task and inspect them before acting. Keep the chat title one-to-one with the task title unless you improve a vague title into a specific Linear/Jira-style outcome name that names the exact feature, symptom, artifact, or operational result. Do not rename recovery work to vague "Continue ..." titles. If this request contains multiple independent features, create separate clearly titled tasks. If a task depends on another task, record the dependency and wait for the prerequisite to complete before starting.',
     'Please complete this task end to end, verify the result whenever possible, and include proof such as screenshots, file paths, or URLs in the final response.',
   ]
     .filter(Boolean)
     .join('\n');
 
-const buildNewTaskAttachmentManifestItem = (
+const readAttachmentDataUrl = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read task image.'));
+    reader.onload = () =>
+      typeof reader.result === 'string'
+        ? resolve(reader.result)
+        : reject(new Error('Failed to encode task image.'));
+    reader.readAsDataURL(file);
+  });
+
+const buildNewTaskAttachmentManifestItem = async (
   attachment: PendingAttachmentState
-): NewTaskAttachmentManifestItem => {
+): Promise<NewTaskAttachmentManifestItem> => {
   const mimeType = attachment.mimeType || attachment.file.type || 'application/octet-stream';
+  const kind = mimeType.startsWith('image/') ? 'image' : 'file';
+  if (kind === 'image' && !isTaskImageMimeType(mimeType)) {
+    throw new Error('Task images must be PNG, JPEG, WebP, or GIF files.');
+  }
+  if (kind === 'image' && attachment.file.size > MAX_TASK_IMAGE_BYTES) {
+    throw new Error('Task images must be 5 MiB or smaller.');
+  }
   return {
     name: attachment.name || attachment.file.name || 'attachment',
     mimeType,
     size: attachment.size ?? attachment.file.size,
-    kind: mimeType.startsWith('image/') ? 'image' : 'file',
+    kind,
     ...(attachment.previewUrl ? { localUri: attachment.previewUrl } : {}),
+    ...(kind === 'image' ? { dataUrl: await readAttachmentDataUrl(attachment.file) } : {}),
   };
 };
 
@@ -1149,7 +1184,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
     }
     const attachments =
       pendingAttachments.length > 0
-        ? pendingAttachments.map(buildNewTaskAttachmentManifestItem)
+        ? await Promise.all(pendingAttachments.map(buildNewTaskAttachmentManifestItem))
         : undefined;
     await onSubmit({
       ...draft,
@@ -2655,6 +2690,22 @@ export const TasksPage = React.memo(function TasksPage() {
           status: 'draft',
           trigger: buildNewTaskTrigger(draft),
           sequence: buildNewTaskSequence(draft, taskAgentId),
+          ...(draft.attachments?.some(attachment => attachment.kind === 'image')
+            ? {
+                images: draft.attachments
+                  .filter(
+                    attachment =>
+                      attachment.kind === 'image' &&
+                      typeof attachment.dataUrl === 'string' &&
+                      isTaskImageMimeType(attachment.mimeType)
+                  )
+                  .map(attachment => ({
+                    dataUrl: attachment.dataUrl!,
+                    name: attachment.name,
+                    mimeType: attachment.mimeType as TaskImageMimeType,
+                  })),
+              }
+            : {}),
           ...(parentTaskId ? { parentTaskId } : {}),
           ...(blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
           ...(workspaceId
@@ -3095,7 +3146,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 hoc work.
               </p>
             </div>
-            <div className="aglit-tasks-actions flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+            <div className="aglit-tasks-actions flex min-w-0 flex-nowrap items-center gap-1.5 sm:flex-wrap sm:gap-2">
               <button
                 type="button"
                 onClick={() => handleSelectWeek(previousTaskWeekStart)}
@@ -3108,9 +3159,11 @@ export const TasksPage = React.memo(function TasksPage() {
               <button
                 type="button"
                 onClick={handleSelectCurrentWeek}
-                className="inline-flex h-9 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-semibold text-neutral-900 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:px-3 sm:text-sm"
+                className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-semibold text-neutral-900 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 sm:h-10 sm:flex-none sm:px-3 sm:text-sm"
               >
-                <span className="sm:hidden">{formatWeekRange(selectedWeekStartMs)}</span>
+                <span className="min-w-0 truncate sm:hidden">
+                  {formatWeekRange(selectedWeekStartMs)}
+                </span>
                 <span className="hidden sm:inline">This week</span>
               </button>
               <button

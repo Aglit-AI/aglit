@@ -347,6 +347,29 @@ p1_task:
             items:
               type: string
             description: Task or ticket ids that must complete before this task should run. Use this to model dependencies between subtasks.
+          imageAttachments:
+            type: array
+            description: Authorized, bounded session-scoped images attached as visual task context.
+            items:
+              type: object
+              additionalProperties: false
+              required: [imageAssetUri, name, mimeType, sizeBytes, agentId, sessionId]
+              properties:
+                imageAssetUri:
+                  type: string
+                name:
+                  type: string
+                mimeType:
+                  type: string
+                  enum: [image/png, image/jpeg, image/webp, image/gif]
+                sizeBytes:
+                  type: integer
+                  minimum: 1
+                  maximum: 5242880
+                agentId:
+                  type: string
+                sessionId:
+                  type: string
           trigger:
             type: array
             items:

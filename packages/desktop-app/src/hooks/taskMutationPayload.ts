@@ -8,9 +8,17 @@ export type CreateTaskMutationPayload = Partial<CreateTaskRequest> & {
   source?: string | null;
   parentTaskId?: string | null;
   blockedByTaskIds?: string[] | null;
+  images?: Array<{
+    imageAssetUri?: string;
+    dataUrl?: string;
+    name?: string;
+    mimeType?: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+  }>;
 };
 
-export function normalizeCreateTaskPayload(payload: CreateTaskMutationPayload): CreateTaskRequest & {
+export function normalizeCreateTaskPayload(
+  payload: CreateTaskMutationPayload
+): CreateTaskRequest & {
   workspaceId?: string;
   defaultWorkspaceId?: string;
   source?: string;
@@ -31,7 +39,9 @@ export function normalizeCreateTaskPayload(payload: CreateTaskMutationPayload): 
     typeof payload.requestedByEmail === 'string' && payload.requestedByEmail.trim().length > 0
       ? payload.requestedByEmail.trim().toLowerCase()
       : undefined;
-  const allowedNotificationRecipientEmails = Array.isArray(payload.allowedNotificationRecipientEmails)
+  const allowedNotificationRecipientEmails = Array.isArray(
+    payload.allowedNotificationRecipientEmails
+  )
     ? Array.from(
         new Set(
           payload.allowedNotificationRecipientEmails
@@ -67,6 +77,7 @@ export function normalizeCreateTaskPayload(payload: CreateTaskMutationPayload): 
       : {}),
     ...(parentTaskId ? { parentTaskId } : {}),
     ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
+    ...(payload.images && payload.images.length > 0 ? { images: payload.images } : {}),
     ...(workspaceId ? { workspaceId } : {}),
     ...(defaultWorkspaceId ? { defaultWorkspaceId } : {}),
     ...(source ? { source } : {}),

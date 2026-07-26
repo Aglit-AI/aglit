@@ -38,6 +38,10 @@ import { createHash } from 'node:crypto';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { enrichTasksWithRecentPreviews } from '../../../../task/task-preview-enrichment';
 import {
+  resolveTaskImageAttachments,
+  type TaskImageAttachment,
+} from '../../../../task/task-image-context';
+import {
   InvalidTaskListCursorError,
   paginateTaskList,
   prioritizeTaskList,
@@ -262,7 +266,12 @@ const truncateLabel = (value: string, maxLength: number): string =>
 
 const applyTaskPreviewImage = (
   sequence: unknown,
-  options: { imageUrl: string; titleFallback?: string; subtitleFallback?: string }
+  options: {
+    imageUrl: string;
+    imageAttachments?: TaskImageAttachment[];
+    titleFallback?: string;
+    subtitleFallback?: string;
+  }
 ): unknown => {
   if (!sequence || typeof sequence !== 'object') return sequence;
   const root = sequence as Record<string, any>;
@@ -296,6 +305,33 @@ const applyTaskPreviewImage = (
         ? existingPreview.subtitle
         : options.subtitleFallback,
   };
+  if (options.imageAttachments?.length) {
+    metadata.taskImageAttachments = options.imageAttachments;
+  }
+
+  const existingArguments =
+    config.arguments && typeof config.arguments === 'object'
+      ? { ...(config.arguments as Record<string, any>) }
+      : {};
+  const existingAttachments = Array.isArray(existingArguments.attachments)
+    ? existingArguments.attachments.filter(attachment => {
+        if (!attachment || typeof attachment !== 'object') return true;
+        const record = attachment as Record<string, unknown>;
+        return record.kind !== 'image' && !String(record.mimeType ?? '').startsWith('image/');
+      })
+    : [];
+  if (options.imageAttachments?.length) {
+    existingArguments.attachments = [
+      ...existingAttachments,
+      ...options.imageAttachments.map(attachment => ({
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        size: attachment.sizeBytes,
+        kind: 'image',
+        localUri: attachment.imageAssetUri,
+      })),
+    ];
+  }
 
   return {
     ...root,
@@ -303,6 +339,7 @@ const applyTaskPreviewImage = (
       ...(toolNode as Record<string, any>),
       config: {
         ...config,
+        arguments: existingArguments,
         metadata,
       },
     },
@@ -871,12 +908,20 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('name is required for creating a new task.');
     }
 
-    const imageUrl = parseOptionalNonEmptyString(args.imageUrl);
+    const imageAttachments = resolveTaskImageAttachments({
+      images: (args as Record<string, unknown>).images,
+      storageManager: container.resolve(FileStorageManager),
+      contextAgentId: parseOptionalNonEmptyString(args._contextAgentId),
+      contextSessionId: parseOptionalNonEmptyString(args._contextSessionId),
+    });
+    const imageUrl =
+      imageAttachments[0]?.imageAssetUri ?? parseOptionalNonEmptyString(args.imageUrl);
     const baseSequence = sequence ?? buildDefaultChatTaskSequence(args);
     const sequenceWithPreview =
       imageUrl && baseSequence
         ? applyTaskPreviewImage(baseSequence, {
             imageUrl,
+            imageAttachments,
             titleFallback: String(name),
             subtitleFallback: description ? String(description) : undefined,
           })
@@ -943,6 +988,7 @@ export class TaskTool extends BaseTool {
       status: status as TaskStatus | undefined,
       trigger: trigger as CreateTaskRequest['trigger'],
       sequence: sequenceWithPreview as CreateTaskRequest['sequence'],
+      ...(imageAttachments.length > 0 ? { imageAttachments } : {}),
     };
 
     const task = materializeTaskForOutput(await this.taskService.createTask(payload));
@@ -994,6 +1040,7 @@ export class TaskTool extends BaseTool {
           ticketId: task.ticketId,
           workspaceId: task.workspaceId,
           sessionId: task.chatSessionId,
+          imageUrl: parseOptionalNonEmptyString(task.imageAttachments?.[0]?.imageAssetUri),
           toolReason,
           allowedNotificationRecipientEmails,
           accessToken: publicApiAccessToken,

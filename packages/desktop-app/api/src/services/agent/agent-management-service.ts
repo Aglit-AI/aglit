@@ -10105,6 +10105,7 @@ export class AgentManagementService {
       ticketId?: string;
       workspaceId?: string;
       sessionId?: string;
+      imageUrl?: string;
       toolReason?: string;
       allowedNotificationRecipientEmails?: string[];
       accessToken?: string;
@@ -10146,6 +10147,7 @@ export class AgentManagementService {
           deviceId: sessionScope.deviceId,
           workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
           sessionId: options?.sessionId,
+          imageUrl: options?.imageUrl,
           toolReason: options?.toolReason,
           allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
         }

@@ -1,4 +1,25 @@
 $defs:
+  TaskImageInput:
+    type: object
+    additionalProperties: false
+    properties:
+      imageAssetUri:
+        type: string
+        description: Existing image in the current agent/session scope, using /session-assets/<agentId>/<sessionId>/....
+      dataUrl:
+        type: string
+        description: Base64 PNG, JPEG, WebP, or GIF supplied by the Tasks UI. The backend materializes it into a session-scoped asset before persisting the task.
+      name:
+        type: string
+        maxLength: 120
+        description: Human-readable image filename.
+      mimeType:
+        type: string
+        enum: [image/png, image/jpeg, image/webp, image/gif]
+        description: Optional declared MIME type, verified against the image bytes.
+    oneOf:
+      - required: [imageAssetUri]
+      - required: [dataUrl]
   P1TaskCreateInput:
     type: object
     additionalProperties: false
@@ -109,6 +130,12 @@ $defs:
       imageUrl:
         type: string
         description: Optional preview/background image URL or path to attach to the task's UI preview metadata.
+      images:
+        type: array
+        maxItems: 4
+        items:
+          $ref: '#/$defs/TaskImageInput'
+        description: Optional visual task context. Use relevant session-scoped screenshots for bugs and generated design references when they materially clarify acceptance criteria; do not attach decorative or unrelated images. Each image is limited to 5 MiB and is persisted with its agent/session scope.
       nextRunAt:
         type: string
         description: Next scheduled run time (ISO 8601).

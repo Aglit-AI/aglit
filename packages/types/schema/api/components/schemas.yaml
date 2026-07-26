@@ -1909,6 +1909,28 @@ components:
         mediaType:
           type: string
 
+    TaskImageAttachment:
+      type: object
+      additionalProperties: false
+      required: [imageAssetUri, name, mimeType, sizeBytes, agentId, sessionId]
+      properties:
+        imageAssetUri:
+          type: string
+          description: Preserved agent/session-scoped image URI.
+        name:
+          type: string
+        mimeType:
+          type: string
+          enum: [image/png, image/jpeg, image/webp, image/gif]
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 5242880
+        agentId:
+          type: string
+        sessionId:
+          type: string
+
     Task:
       type: object
       additionalProperties: true
@@ -2012,6 +2034,11 @@ components:
           $ref: '#/components/schemas/TaskSequenceGraph'
         preview:
           $ref: '#/components/schemas/TaskPreview'
+        imageAttachments:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/TaskImageAttachment'
         nextRunAt:
           type: string
           format: date-time
@@ -2122,6 +2149,11 @@ components:
           description: Task or ticket identifiers that must complete before this task should run.
           items:
             type: string
+        imageAttachments:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/TaskImageAttachment'
         trigger:
           type: array
           items:

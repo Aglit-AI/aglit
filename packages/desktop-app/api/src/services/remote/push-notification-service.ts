@@ -1736,6 +1736,7 @@ export class PushNotificationService {
       deviceId?: string;
       workspaceId?: string;
       sessionId?: string;
+      imageUrl?: string;
       toolReason?: string;
       allowedNotificationRecipientEmails?: string[];
     }
@@ -1806,6 +1807,7 @@ export class PushNotificationService {
       sessionId: options.sessionId,
       toolReason: options.toolReason,
       deepLink,
+      ...notificationProofImagePayload(options.imageUrl),
     };
 
     const payload: PushNotificationPayload = {
@@ -1825,7 +1827,9 @@ export class PushNotificationService {
         sessionId: options.sessionId,
         deepLink,
         preferenceCategory: 'taskCreated',
+        ...(options.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
       },
+      ...notificationProofImagePayload(options.imageUrl),
     };
 
     const results = await this.sendToUser(accessToken, payload, sensitivePayload, {
