@@ -5627,26 +5627,33 @@ mkdir -p {q(stage_dir)}
                 try:
                     delta_base_app_path = target_app
                     if delta_unpacked_runtime_only:
-                        try:
-                            base_status = supervisor_status(vm_name, supervisor_port)
-                            base_supervisor = (base_status or {}).get('supervisor') or {}
-                            base_active_id = base_supervisor.get('activeGenerationId')
-                            base_active = (
-                                (base_supervisor.get('generations') or {}).get(base_active_id) or {}
+                        base_status = supervisor_status(vm_name, supervisor_port) or {}
+                        base_supervisor = base_status.get('supervisor') or base_status
+                        base_active_id = base_supervisor.get('activeGenerationId')
+                        base_active = (
+                            (base_supervisor.get('generations') or {}).get(base_active_id) or {}
+                        )
+                        candidate_base_path = base_active.get('appPath')
+                        if (
+                            not base_active_id
+                            or base_active.get('status') not in ('ready', 'draining')
+                            or not candidate_base_path
+                        ):
+                            raise RuntimeError(
+                                'runtime delta requires the supervisor active generation as its '
+                                f'base; status did not provide a ready immutable app path '
+                                f'(activeGenerationId={base_active_id!r})'
                             )
-                            candidate_base_path = base_active.get('appPath')
-                            if candidate_base_path and guest_path_exists(vm_name, candidate_base_path):
-                                delta_base_app_path = candidate_base_path
-                                print(
-                                    'basing runtime delta on active immutable generation '
-                                    f'{base_active_id} instead of stale canonical app'
-                                )
-                        except Exception as base_exc:
-                            print(
-                                'unable to resolve active immutable generation for runtime delta; '
-                                f'using validated canonical app fallback: {base_exc}',
-                                file=sys.stderr,
+                        if not guest_path_exists(vm_name, candidate_base_path):
+                            raise RuntimeError(
+                                'runtime delta active-generation base is missing from the guest: '
+                                f'{candidate_base_path}'
                             )
+                        delta_base_app_path = candidate_base_path
+                        print(
+                            'basing runtime delta on active immutable generation '
+                            f'{base_active_id} instead of stale canonical app'
+                        )
                     sync_host_app_to_guest(
                         vm_name,
                         stage_dir,
