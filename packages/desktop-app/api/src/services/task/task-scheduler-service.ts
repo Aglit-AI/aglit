@@ -3179,11 +3179,10 @@ export class TaskSchedulerService {
       await clearSessionPausedByUser(run.sessionId, getConfiguredTaskAgentId(task));
     }
     const persistedRun = await this.taskService.getTaskRun(task.id, run.id).catch(() => null);
-    const wasFinalizedForPause = Boolean(
-      persistedRun?.status === 'cancelled' &&
-        persistedRun.errorDetails ===
-          'The task entered a terminal status; its durable provider owner and running task record were stopped together.'
-    );
+    // This method only selects an explicitly requested durable `paused` row. If its paired task
+    // run was projected as cancelled by the legacy pause path, that terminal projection is pause
+    // bookkeeping—not a user cancellation—and must be reopened with the same run/session.
+    const wasFinalizedForPause = persistedRun?.status === 'cancelled';
     if (persistedRun && wasFinalizedForPause) {
       const {
         finishedAt: _finishedAt,
