@@ -6,6 +6,12 @@ import CoreMedia
 import Foundation
 import ScreenCaptureKit
 
+@_silgen_name("_AXUIElementGetWindow")
+private func _AXUIElementGetWindow(
+    _ element: AXUIElement,
+    _ windowID: UnsafeMutablePointer<CGWindowID>
+) -> AXError
+
 private let sckVerbose = ProcessInfo.processInfo.environment["AGLIT_SCK_HELPER_VERBOSE"] == "1"
 private let sckLogPath = ProcessInfo.processInfo.environment["AGLIT_SCK_LOG_PATH"]
 private let sckLogHandle: FileHandle? = {
@@ -133,6 +139,7 @@ struct InputCommand: Decodable {
     let requestId: String
     let action: String
     let pid: Int32?
+    let windowNumber: UInt32?
     let x: Double?
     let y: Double?
     let fromX: Double?
@@ -402,6 +409,220 @@ private func pressAXDescendant(containing point: CGPoint, from root: AXUIElement
     return false
 }
 
+private func setAXInsertionPoint(_ element: AXUIElement, at point: CGPoint) -> Bool {
+    var mutablePoint = point
+    guard let pointValue = AXValueCreate(.cgPoint, &mutablePoint) else {
+        return false
+    }
+    var rangeValue: CFTypeRef?
+    guard AXUIElementCopyParameterizedAttributeValue(
+        element,
+        kAXRangeForPositionParameterizedAttribute as CFString,
+        pointValue,
+        &rangeValue
+    ) == .success, let rangeValue else {
+        return false
+    }
+    return AXUIElementSetAttributeValue(
+        element,
+        kAXSelectedTextRangeAttribute as CFString,
+        rangeValue
+    ) == .success
+}
+
+private struct ProcessWindowKey: Hashable {
+    let pid: Int32
+    let windowNumber: UInt32
+}
+
+private let processInputElementLock = NSLock()
+private var processInputElements: [ProcessWindowKey: AXUIElement] = [:]
+
+private func rememberProcessInputElement(
+    _ element: AXUIElement,
+    pid: Int32,
+    windowNumber: UInt32
+) {
+    processInputElementLock.lock()
+    processInputElements[ProcessWindowKey(pid: pid, windowNumber: windowNumber)] = element
+    processInputElementLock.unlock()
+}
+
+private func rememberedProcessInputElement(pid: Int32, windowNumber: UInt32) -> AXUIElement? {
+    processInputElementLock.lock()
+    let element = processInputElements[ProcessWindowKey(pid: pid, windowNumber: windowNumber)]
+    processInputElementLock.unlock()
+    return element
+}
+
+private func copyAXWindowNumber(_ element: AXUIElement) -> UInt32? {
+    var windowID: CGWindowID = 0
+    guard _AXUIElementGetWindow(element, &windowID) == .success, windowID > 0 else {
+        return nil
+    }
+    return windowID
+}
+
+private func exactAXWindow(pid: Int32, windowNumber: UInt32) -> AXUIElement? {
+    let app = AXUIElementCreateApplication(pid)
+    return copyAXElementArrayAttribute(app, kAXWindowsAttribute as CFString).first {
+        copyAXWindowNumber($0) == windowNumber
+    }
+}
+
+private func isEditableAXElement(_ element: AXUIElement) -> Bool {
+    let role = copyAXStringAttribute(element, kAXRoleAttribute as CFString)
+    if role == (kAXTextAreaRole as String) || role == (kAXTextFieldRole as String) {
+        return true
+    }
+    var selectedTextSettable = DarwinBoolean(false)
+    if AXUIElementIsAttributeSettable(
+        element,
+        kAXSelectedTextAttribute as CFString,
+        &selectedTextSettable
+    ) == .success, selectedTextSettable.boolValue {
+        return true
+    }
+    var valueSettable = DarwinBoolean(false)
+    return AXUIElementIsAttributeSettable(
+        element,
+        kAXValueAttribute as CFString,
+        &valueSettable
+    ) == .success && valueSettable.boolValue
+}
+
+private func editableAXDescendant(from root: AXUIElement) -> AXUIElement? {
+    var queue: [(AXUIElement, Int)] = [(root, 0)]
+    var bestEditable: (element: AXUIElement, score: Int, area: CGFloat)?
+    var visited = 0
+    while !queue.isEmpty && visited < 250 {
+        let (element, depth) = queue.removeFirst()
+        visited += 1
+        if isEditableAXElement(element) {
+            let role = copyAXStringAttribute(element, kAXRoleAttribute as CFString)
+            var focusedValue: CFTypeRef?
+            let isFocused = AXUIElementCopyAttributeValue(
+                element,
+                kAXFocusedAttribute as CFString,
+                &focusedValue
+            ) == .success && (focusedValue as? Bool) == true
+            let roleScore = role == (kAXTextAreaRole as String)
+                ? 30
+                : role == (kAXTextFieldRole as String) ? 20 : 10
+            let score = roleScore + (isFocused ? 100 : 0)
+            let frame = copyAXFrame(element)
+            let area = frame.map { $0.width * $0.height } ?? 0
+            if bestEditable == nil
+                || score > bestEditable!.score
+                || (score == bestEditable!.score && area > bestEditable!.area) {
+                bestEditable = (element, score, area)
+            }
+        }
+        guard depth < 8 else { continue }
+        for child in copyAXElementArrayAttribute(element, kAXChildrenAttribute as CFString) {
+            queue.append((child, depth + 1))
+        }
+    }
+    return bestEditable?.element
+}
+
+private func copyAXTextRange(_ element: AXUIElement) -> CFRange? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(
+        element,
+        kAXSelectedTextRangeAttribute as CFString,
+        &value
+    ) == .success, let value, CFGetTypeID(value) == AXValueGetTypeID() else {
+        return nil
+    }
+    var range = CFRange()
+    guard AXValueGetValue(value as! AXValue, .cfRange, &range) else {
+        return nil
+    }
+    return range
+}
+
+private func verifyAXTextMutation(
+    _ element: AXUIElement,
+    expectedValue: String,
+    expectedRange: CFRange
+) -> Bool {
+    var actualValue: String?
+    var actualRange: CFRange?
+    for attempt in 0..<10 {
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(
+            element,
+            kAXValueAttribute as CFString,
+            &value
+        ) == .success {
+            actualValue = value as? String
+        }
+        actualRange = copyAXTextRange(element)
+        if actualValue == expectedValue,
+           actualRange?.location == expectedRange.location,
+           actualRange?.length == expectedRange.length {
+            return true
+        }
+        if attempt < 9 {
+            usleep(20_000)
+        }
+    }
+    sckLog(
+        "Accessibility mutation mismatch expectedLength=\(expectedValue.utf16.count) actualLength=\(actualValue?.utf16.count ?? -1) expectedRange=\(expectedRange.location):\(expectedRange.length) actualRange=\(actualRange?.location ?? -1):\(actualRange?.length ?? -1)",
+        force: true
+    )
+    return false
+}
+
+private func focusAXDescendant(
+    containing point: CGPoint,
+    from root: AXUIElement,
+    pid: Int32,
+    windowNumber: UInt32
+) -> AXUIElement? {
+    var queue: [(AXUIElement, Int)] = [(root, 0)]
+    var candidates: [(AXUIElement, Int)] = []
+    var visited = 0
+
+    while !queue.isEmpty && visited < 250 {
+        let (element, depth) = queue.removeFirst()
+        visited += 1
+
+        let frame = copyAXFrame(element)
+        let containsPoint = frame.map { $0.insetBy(dx: -2, dy: -2).contains(point) } ?? true
+        if containsPoint {
+            candidates.append((element, depth))
+        }
+
+        guard depth < 8 else {
+            continue
+        }
+        for child in copyAXElementArrayAttribute(element, kAXChildrenAttribute as CFString) {
+            if let childFrame = copyAXFrame(child), !childFrame.insetBy(dx: -2, dy: -2).contains(point) {
+                continue
+            }
+            queue.append((child, depth + 1))
+        }
+    }
+
+    for (element, depth) in candidates.sorted(by: { $0.1 > $1.1 }) {
+        guard isEditableAXElement(element) else {
+            continue
+        }
+        let positionedCaret = setAXInsertionPoint(element, at: point)
+        rememberProcessInputElement(element, pid: pid, windowNumber: windowNumber)
+        let role = copyAXStringAttribute(element, kAXRoleAttribute as CFString)
+        sckLog(
+            "Resolved editable accessibility element at \(Int(point.x)),\(Int(point.y)) depth=\(depth) role=\(role ?? "unknown") caret=\(positionedCaret)",
+            force: true
+        )
+        return element
+    }
+
+    return nil
+}
+
 private func pressAccessibilityElement(at point: CGPoint, pid: Int32? = nil) -> Bool {
     if let pid = pid, pid > 0 {
         let app = AXUIElementCreateApplication(pid)
@@ -443,17 +664,43 @@ private func pressAccessibilityElement(at point: CGPoint, pid: Int32? = nil) -> 
     return false
 }
 
-private func clickMouse(_ point: CGPoint, clickType: String?, pid: Int32? = nil, forceHid: Bool = false) throws {
+private func clickMouse(
+    _ point: CGPoint,
+    clickType: String?,
+    pid: Int32? = nil,
+    windowNumber: UInt32? = nil,
+    forceHid: Bool = false
+) throws {
     let source = try inputEventSource()
     if let pid = pid, pid > 0 {
-        try postMouseMove(point, source, pid: pid)
-    } else {
-        try moveMouse(point, source)
+        guard let windowNumber else {
+            throw HelperError.inputFailed("Background click requires an exact window number")
+        }
+        guard let window = exactAXWindow(pid: pid, windowNumber: windowNumber) else {
+            throw HelperError.inputFailed("Window \(windowNumber) was not found in pid \(pid)")
+        }
+        if clickType != "right", pressAXDescendant(containing: point, from: window) {
+            return
+        }
+        if clickType != "right",
+           focusAXDescendant(
+               containing: point,
+               from: window,
+               pid: pid,
+               windowNumber: windowNumber
+           ) != nil {
+            return
+        }
+        throw HelperError.inputFailed(
+            "Background click was not acknowledged in window \(windowNumber) for pid \(pid)"
+        )
     }
+
+    try moveMouse(point, source)
     usleep(8_000)
-    // WebRTC desktop stream clicks pass forceHid so the remote click is delivered
-    // as mouse movement/down/up CGEvents instead of an Accessibility AXPress.
-    if !forceHid, clickType != "right", pressAccessibilityElement(at: point, pid: pid) {
+    // Explicit user-driven/global clicks retain HID delivery. Background input
+    // must return above through an acknowledged Accessibility path.
+    if !forceHid, clickType != "right", pressAccessibilityElement(at: point) {
         return
     }
     let rightClick = clickType == "right"
@@ -570,6 +817,99 @@ private func typeText(_ text: String, pid: Int32? = nil) {
             }
         }
     }
+}
+
+private func replaceSelectedTextUsingAccessibility(
+    _ text: String,
+    pid: Int32?,
+    windowNumber: UInt32?
+) -> Bool {
+    guard let pid = pid, pid > 0,
+          let windowNumber,
+          !text.isEmpty,
+          let window = exactAXWindow(pid: pid, windowNumber: windowNumber) else {
+        return false
+    }
+
+    let focused = rememberedProcessInputElement(pid: pid, windowNumber: windowNumber)
+        ?? editableAXDescendant(from: window)
+    guard let focused else {
+        return false
+    }
+
+    var currentValue: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(
+        focused,
+        kAXValueAttribute as CFString,
+        &currentValue
+    ) == .success, let currentText = currentValue as? String,
+          let selectedRange = copyAXTextRange(focused) else {
+        return false
+    }
+
+    let replacementRange = NSRange(location: selectedRange.location, length: selectedRange.length)
+    let mutableText = NSMutableString(string: currentText)
+    guard replacementRange.location >= 0,
+          replacementRange.length >= 0,
+          NSMaxRange(replacementRange) <= mutableText.length else {
+        return false
+    }
+    mutableText.replaceCharacters(in: replacementRange, with: text)
+    let expectedValue = mutableText.copy() as! String
+    var expectedRange = CFRange(
+        location: selectedRange.location + text.utf16.count,
+        length: 0
+    )
+
+    var selectedTextSettable = DarwinBoolean(false)
+    if AXUIElementIsAttributeSettable(
+        focused,
+        kAXSelectedTextAttribute as CFString,
+        &selectedTextSettable
+    ) == .success, selectedTextSettable.boolValue {
+        let result = AXUIElementSetAttributeValue(
+            focused,
+            kAXSelectedTextAttribute as CFString,
+            text as CFString
+        )
+        if result == .success {
+            let verified = verifyAXTextMutation(
+                focused,
+                expectedValue: expectedValue,
+                expectedRange: expectedRange
+            )
+            sckLog("Inserted selected text in window \(windowNumber) verified=\(verified)", force: true)
+            return verified
+        }
+    }
+
+    var valueSettable = DarwinBoolean(false)
+    guard AXUIElementIsAttributeSettable(
+        focused,
+        kAXValueAttribute as CFString,
+        &valueSettable
+    ) == .success, valueSettable.boolValue,
+          AXUIElementSetAttributeValue(
+              focused,
+              kAXValueAttribute as CFString,
+              expectedValue as CFString
+          ) == .success,
+          let updatedRangeValue = AXValueCreate(.cfRange, &expectedRange),
+          AXUIElementSetAttributeValue(
+              focused,
+              kAXSelectedTextRangeAttribute as CFString,
+              updatedRangeValue
+          ) == .success else {
+        return false
+    }
+
+    let verified = verifyAXTextMutation(
+        focused,
+        expectedValue: expectedValue,
+        expectedRange: expectedRange
+    )
+    sckLog("Replaced accessibility value in window \(windowNumber) verified=\(verified)", force: true)
+    return verified
 }
 
 private func keyCodeFor(_ rawKey: String) -> CGKeyCode? {
@@ -848,7 +1188,13 @@ private func dispatchInput(_ command: InputCommand) throws {
     case "mouseUp":
         try postMouseButton(requiredInputPoint(command.x, command.y), clickType: command.clickType, down: false, pid: command.pid)
     case "click":
-        try clickMouse(requiredInputPoint(command.x, command.y), clickType: command.clickType, pid: command.pid, forceHid: command.forceHid == true)
+        try clickMouse(
+            requiredInputPoint(command.x, command.y),
+            clickType: command.clickType,
+            pid: command.pid,
+            windowNumber: command.windowNumber,
+            forceHid: command.forceHid == true
+        )
     case "drag":
         try dragMouse(from: requiredInputPoint(command.fromX, command.fromY), to: requiredInputPoint(command.toX, command.toY), pid: command.pid)
     case "scroll":
@@ -856,7 +1202,20 @@ private func dispatchInput(_ command: InputCommand) throws {
     case "gesture":
         try gestureInput(command)
     case "type":
-        typeText(command.text ?? "", pid: command.pid)
+        let text = command.text ?? ""
+        if let pid = command.pid, pid > 0 {
+            guard replaceSelectedTextUsingAccessibility(
+                text,
+                pid: pid,
+                windowNumber: command.windowNumber
+            ) else {
+                throw HelperError.inputFailed(
+                    "Background text delivery was not verified for window \(command.windowNumber.map(String.init) ?? "unknown")"
+                )
+            }
+        } else {
+            typeText(text)
+        }
     case "key":
         try sendKeyCommand(command)
     default:

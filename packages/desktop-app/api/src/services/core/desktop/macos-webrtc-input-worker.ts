@@ -29,6 +29,7 @@ type MacWebRtcInputCommand = {
   clickType?: 'left' | 'right' | 'double';
   forceHid?: boolean;
   pid?: number;
+  windowNumber?: number;
   text?: string;
   key?: string;
   keyCode?: number;

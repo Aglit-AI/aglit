@@ -212,7 +212,7 @@ export interface IDesktopAutomation {
   typeToProcess?(
     pid: number,
     text: string,
-    options?: { charDelayMs?: number; pressEnter?: boolean }
+    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number }
   ): Promise<{ success: boolean; error?: string }>;
 
   /**
@@ -228,7 +228,8 @@ export interface IDesktopAutomation {
     pid: number,
     x: number,
     y: number,
-    clickType?: ClickType
+    clickType?: ClickType,
+    options?: { windowNumber?: number }
   ): Promise<{ success: boolean; error?: string }>;
 
   /**

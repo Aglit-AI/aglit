@@ -3672,7 +3672,7 @@ export class DesktopService {
   async typeToProcess(
     pid: number,
     text: string,
-    options?: { charDelayMs?: number; pressEnter?: boolean }
+    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number }
   ): Promise<{ success: boolean; error?: string }> {
     if (!automationHasMethod(this.automation, 'typeToProcess')) {
       return {
@@ -3697,7 +3697,8 @@ export class DesktopService {
     pid: number,
     x: number,
     y: number,
-    clickType?: 'left' | 'right' | 'double'
+    clickType?: 'left' | 'right' | 'double',
+    options?: { windowNumber?: number }
   ): Promise<{ success: boolean; error?: string }> {
     if (!automationHasMethod(this.automation, 'clickInProcess')) {
       return {
@@ -3705,7 +3706,7 @@ export class DesktopService {
         error: 'Background clicking is not supported on this platform',
       };
     }
-    return await this.automation.clickInProcess(pid, x, y, clickType);
+    return await this.automation.clickInProcess(pid, x, y, clickType, options);
   }
 
   /**

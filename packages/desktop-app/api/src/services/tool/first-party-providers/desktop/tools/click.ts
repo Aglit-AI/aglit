@@ -55,6 +55,11 @@ export class DesktopClickTool extends BaseDesktopTool {
   }
 
   validateArgs(args: any): void {
+    if (args.allowFocus !== undefined || args.focus !== undefined || args.skipFocus !== undefined) {
+      throw new Error(
+        'Click input cannot request or configure focus; use the explicit desktop focus action first only when the user requested activation'
+      );
+    }
     if (!args.appId || typeof args.appId !== 'string') {
       throw new Error('appId is required and must be a string');
     }
@@ -335,8 +340,8 @@ export class DesktopClickTool extends BaseDesktopTool {
 
       let method: string | undefined;
       let inputMode: 'background' | 'foreground' | 'direct' = 'foreground';
-      let focusAttempted = false;
-      let focusSucceeded = false;
+      const focusAttempted = false;
+      const focusSucceeded = false;
       const targetPid =
         !isDesktopTarget &&
         typeof targetWindow?.ownerProcessId === 'number' &&
@@ -414,12 +419,7 @@ export class DesktopClickTool extends BaseDesktopTool {
               ? clickType
               : null;
           const allowBackground =
-            !isDragOperation &&
-            holdMs <= 0 &&
-            targetPid !== null &&
-            backgroundClickType !== null;
-          const avoidForegroundFallback = process.platform === 'darwin';
-
+            !isDragOperation && holdMs <= 0 && targetPid !== null && backgroundClickType !== null;
           if (allowBackground && targetPid && backgroundClickType) {
             const backgroundResult = await this.executeWithoutFrontmostActivation(
               'Background click',
@@ -428,7 +428,8 @@ export class DesktopClickTool extends BaseDesktopTool {
                   targetPid,
                   screenX,
                   screenY,
-                  backgroundClickType
+                  backgroundClickType,
+                  { windowNumber: Number(targetWindow.id) }
                 )
             );
             if (backgroundResult.success) {
@@ -440,43 +441,15 @@ export class DesktopClickTool extends BaseDesktopTool {
               return;
             }
             console.warn(
-              `⚠️  [DesktopClick] Background click failed (${backgroundResult.error || 'unknown error'}). Falling back to focus + global click.`
+              `⚠️  [DesktopClick] Background click failed (${backgroundResult.error || 'unknown error'}). Foreground fallback is disabled.`
             );
-            if (avoidForegroundFallback) {
-              throw new Error(
-                `Background click failed for ${appName} (${backgroundResult.error || 'unknown error'}). Foreground fallback is disabled for this app to preserve focus.`
-              );
-            }
-          } else if (avoidForegroundFallback) {
             throw new Error(
-              `Background click is required for ${appName}, but the current click request cannot be delivered without foreground focus.`
+              `Background click failed for ${appName} (${backgroundResult.error || 'unknown error'}). Foreground fallback is disabled to preserve focus.`
             );
           }
-
-          if (!initiatedByUser) {
-            focusAttempted = true;
-            try {
-              focusSucceeded = await this.desktopService.focusWindow(
-                appId,
-                windowId,
-                targetWindow?.ownerName || appName
-              );
-              if (focusSucceeded) {
-                console.log(
-                  `✅ [DesktopClick] Focused ${appName} (window ${windowId}) before click`
-                );
-              } else {
-                console.warn(
-                  `⚠️  [DesktopClick] Unable to focus ${appName} (window ${windowId}) before click`
-                );
-              }
-            } catch (focusError) {
-              console.warn(
-                `⚠️  [DesktopClick] Focus attempt failed for ${appName}:`,
-                focusError instanceof Error ? focusError.message : focusError
-              );
-            }
-          }
+          throw new Error(
+            `Background click is required for ${appName}, but the current click request cannot be delivered without foreground focus.`
+          );
         }
 
         if (clickType === 'touchpad_expand') {

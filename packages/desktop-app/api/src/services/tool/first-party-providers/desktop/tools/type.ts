@@ -48,6 +48,11 @@ export class DesktopTypeTool extends BaseDesktopTool {
   }
 
   validateArgs(args: any): void {
+    if (args.allowFocus !== undefined || args.focus !== undefined || args.skipFocus !== undefined) {
+      throw new Error(
+        'Typing cannot request or configure focus; use the explicit desktop focus action first only when the user requested activation'
+      );
+    }
     if (!args.appId || typeof args.appId !== 'string') {
       throw new Error('appId is required and must be a string');
     }
@@ -95,7 +100,6 @@ export class DesktopTypeTool extends BaseDesktopTool {
       const delay = args.delay || 0;
       const dismissAutocomplete = args.dismissAutocomplete ?? false;
       const originalWindowId = args.windowId;
-      const allowExplicitFocus = args.allowFocus === true || args.focus === true;
       const initiatedByUser =
         args?.initiatedBy === 'user' || args?.source === 'user' || args?.__userInitiated === true;
 
@@ -147,10 +151,6 @@ export class DesktopTypeTool extends BaseDesktopTool {
         });
       }
 
-      if (process.platform === 'darwin' && !allowExplicitFocus) {
-        await this.assertExactTargetIsFrontmost(appId, windowId, 'Typing');
-      }
-
       let windowBounds = targetWindow?.bounds ?? null;
 
       console.log(
@@ -174,9 +174,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
         targetPid = await this.desktopService.getPidByBundleId(appId);
       }
 
-      const canUseBackgroundTyping =
-        targetPid !== null && targetPid > 0;
-      const avoidForegroundFallback = process.platform === 'darwin';
+      const canUseBackgroundTyping = targetPid !== null && targetPid > 0;
       let method: string = this.desktopService.getAutomationMethod();
       let inputMode: 'background' | 'global_event' | 'direct' = 'global_event';
 
@@ -201,50 +199,21 @@ export class DesktopTypeTool extends BaseDesktopTool {
       if (canUseBackgroundTyping) {
         await this.executeWithoutFrontmostActivation('Background typing', async () => {
           await sendAutocompleteEscape('before');
-          await this.typeUsingBackgroundProcess(targetPid!, textSegments, delay);
+          await this.typeUsingBackgroundProcess(
+            targetPid!,
+            Number(targetWindow.id),
+            textSegments,
+            delay
+          );
           await sendAutocompleteEscape('after');
         });
         method = 'background_process';
         inputMode = 'background';
         console.log('✅ [DesktopType] Text typed using background CGEvent process targeting');
       } else {
-        if (avoidForegroundFallback) {
-          throw new Error(
-            `Background typing is required for ${appName}, but the current typing request cannot be delivered without foreground focus.`
-          );
-        }
-        console.warn(
-          '⚠️  [DesktopType] Background typing unavailable; using foreground/global automation path.'
+        throw new Error(
+          `Background typing is required for ${appName}, but the current typing request cannot be delivered without foreground focus.`
         );
-        const foregroundType = async () => {
-          if (allowExplicitFocus) {
-            try {
-              await this.desktopService.focusWindow(
-                appId,
-                windowId,
-                targetWindow?.ownerName || appName
-              );
-            } catch (focusError) {
-              console.warn(
-                `⚠️  [DesktopType] Focus attempt failed for ${appName}:`,
-                focusError instanceof Error ? focusError.message : focusError
-              );
-            }
-          }
-
-          await sendAutocompleteEscape('before');
-          await this.desktopService.type(processedText, delay);
-          await sendAutocompleteEscape('after');
-          method = this.desktopService.getAutomationMethod();
-          inputMode = method === 'macos_input_helper' ? 'direct' : 'global_event';
-          console.log(`✅ [DesktopType] Text typed using ${method}`);
-        };
-
-        if (initiatedByUser || (process.platform === 'darwin' && !allowExplicitFocus)) {
-          await foregroundType();
-        } else {
-          await this.executeWithFocusPreservation(foregroundType);
-        }
       }
 
       // Capture app frame after typing
@@ -622,6 +591,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
    */
   private async typeUsingBackgroundProcess(
     pid: number,
+    windowNumber: number,
     segments: ReturnType<AppleScriptTextProcessor['splitTextWithSpecialKeys']>,
     delay: number
   ): Promise<void> {
@@ -632,6 +602,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
         }
         const result = await this.desktopService.typeToProcess(pid, segment.value, {
           charDelayMs: delay,
+          windowNumber,
         });
         if (!result.success) {
           throw new Error(result.error || 'Background typing failed');

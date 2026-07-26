@@ -1860,7 +1860,7 @@ JSON.stringify(result);
   async typeToProcess(
     pid: number,
     text: string,
-    options?: { charDelayMs?: number; pressEnter?: boolean }
+    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number }
   ): Promise<{ success: boolean; error?: string }> {
     this.ensureMacPlatform();
 
@@ -1872,11 +1872,21 @@ JSON.stringify(result);
       const delayMs = Math.max(0, options?.charDelayMs ?? 0);
       if (delayMs > 0) {
         for (const character of text) {
-          await this.dispatchNativeInput({ type: 'type', pid, text: character });
+          await this.dispatchNativeInput({
+            type: 'type',
+            pid,
+            ...(options?.windowNumber ? { windowNumber: options.windowNumber } : {}),
+            text: character,
+          });
           await new Promise(resolve => setTimeout(resolve, delayMs));
         }
       } else {
-        await this.dispatchNativeInput({ type: 'type', pid, text });
+        await this.dispatchNativeInput({
+          type: 'type',
+          pid,
+          ...(options?.windowNumber ? { windowNumber: options.windowNumber } : {}),
+          text,
+        });
       }
       if (options?.pressEnter) {
         await this.dispatchNativeInput({ type: 'key', pid, keyCode: 36 });
@@ -1895,13 +1905,15 @@ JSON.stringify(result);
     pid: number,
     x: number,
     y: number,
-    clickType?: ClickType
+    clickType?: ClickType,
+    options?: { windowNumber?: number }
   ): Promise<{ success: boolean; error?: string }> {
     this.ensureMacPlatform();
     try {
       await this.dispatchNativeInput({
         type: 'click',
         pid,
+        ...(options?.windowNumber ? { windowNumber: options.windowNumber } : {}),
         x: Math.round(x),
         y: Math.round(y),
         clickType: clickType === 'double' ? 'double' : clickType === 'right' ? 'right' : 'left',
