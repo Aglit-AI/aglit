@@ -414,6 +414,7 @@ export class ChatTool extends ChatInvocationTool {
       const sessionPath = agentId
         ? (resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId))
         : null;
+      const taskRunIdentity = this.resolveTaskRuntimeIdentity(context);
 
       // Task recovery ownership must be durable before inspecting or starting a provider. A
       // concurrent invocation can become visible between those operations; persisting only in
@@ -488,6 +489,8 @@ export class ChatTool extends ChatInvocationTool {
                 suppressUserMessageLog: true,
                 recordUserMessage: false,
                 isSubInvocation: true,
+                isRecoverySession: Boolean(taskRunIdentity),
+                taskRunIdentity: taskRunIdentity ?? undefined,
                 codexResumeSessionId,
               }).catch(error => {
                 console.warn(
@@ -2811,10 +2814,11 @@ export class ChatTool extends ChatInvocationTool {
     });
   }
 
-  private async persistTaskRuntimeIdentity(
-    sessionPath: string,
-    context?: ToolExecutionContext
-  ): Promise<void> {
+  private resolveTaskRuntimeIdentity(context?: ToolExecutionContext): {
+    taskId: string;
+    runId: string;
+    ownerId: string;
+  } | null {
     const taskId =
       typeof context?.metadata?.taskId === 'string' ? context.metadata.taskId.trim() : '';
     const taskRunId =
@@ -2824,8 +2828,17 @@ export class ChatTool extends ChatInvocationTool {
         ? context.metadata.taskRunOwnerId.trim()
         : '';
     if (!taskId || !taskRunId || !taskRunOwnerId) {
-      return;
+      return null;
     }
+    return { taskId, runId: taskRunId, ownerId: taskRunOwnerId };
+  }
+
+  private async persistTaskRuntimeIdentity(
+    sessionPath: string,
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    const identity = this.resolveTaskRuntimeIdentity(context);
+    if (!identity) return;
 
     const configPath = path.join(sessionPath, 'session-config.json');
     let existing: Record<string, unknown> = {};
@@ -2839,9 +2852,9 @@ export class ChatTool extends ChatInvocationTool {
 
     await writeSessionConfigFile(configPath, {
       ...existing,
-      taskId,
-      taskRunId,
-      taskRunOwnerId,
+      taskId: identity.taskId,
+      taskRunId: identity.runId,
+      taskRunOwnerId: identity.ownerId,
       updatedAt: new Date().toISOString(),
     });
   }

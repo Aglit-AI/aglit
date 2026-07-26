@@ -2435,6 +2435,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         attachments: requestAttachments,
         imageAttachment: requestBodyImageAttachment,
         codexResumeSessionId,
+        taskRunIdentity: requestBodyTaskRunIdentity,
       } = req.body ?? {};
       const normalizedCodexResumeSessionId =
         typeof codexResumeSessionId === 'string' && codexResumeSessionId.trim().length > 0
@@ -3986,6 +3987,32 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         } catch {
           // Ignore parse errors - will use agent/system defaults
         }
+      }
+
+      if (requestBodyTaskRunIdentity !== undefined) {
+        const identity =
+          requestBodyTaskRunIdentity && typeof requestBodyTaskRunIdentity === 'object'
+            ? (requestBodyTaskRunIdentity as Record<string, unknown>)
+            : null;
+        const taskId = typeof identity?.taskId === 'string' ? identity.taskId.trim() : '';
+        const runId = typeof identity?.runId === 'string' ? identity.runId.trim() : '';
+        const ownerId = typeof identity?.ownerId === 'string' ? identity.ownerId.trim() : '';
+        if (!taskId || !runId || !ownerId || !isRecoverySession) {
+          throw new Error('Invalid durable task recovery identity');
+        }
+        const durableRun = await container.resolve(DurableTaskRuntimeStore).get(runId);
+        const identityMatches =
+          durableRun?.id === runId &&
+          durableRun.taskId === taskId &&
+          durableRun.sessionId === actualSessionId &&
+          durableRun.ownerId === ownerId &&
+          (durableRun.state === 'starting' || durableRun.state === 'running');
+        if (!identityMatches) {
+          throw new Error(`Durable task recovery identity is no longer current for run ${runId}`);
+        }
+        sessionConfigTaskId = taskId;
+        sessionConfigTaskRunId = runId;
+        sessionConfigTaskRunOwnerId = ownerId;
       }
 
       // Task session IDs are durable runtime identity, not authorization. If a concurrent

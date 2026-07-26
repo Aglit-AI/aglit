@@ -4671,6 +4671,12 @@ export interface InvokeSessionOptions {
   requestScopedModelProxyToken?: string | null;
   requestScopedUserToken?: string | null;
   codexResumeSessionId?: string | null;
+  /** Durable task ownership supplied by the scheduler for an exact recovery launch. */
+  taskRunIdentity?: {
+    taskId: string;
+    runId: string;
+    ownerId: string;
+  };
   /** Cancels an invocation that has not reached a usable provider stream in time. */
   signal?: AbortSignal;
   /** Hidden mode: skip file I/O, capture response from stream. Returns response in result. */
@@ -4919,6 +4925,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     requestScopedModelProxyToken = null,
     requestScopedUserToken = null,
     codexResumeSessionId = null,
+    taskRunIdentity,
     signal,
   } = options;
 
@@ -4951,6 +4958,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       isSubInvocation,
       isRecoverySession,
       hasCodexResumeSessionId: Boolean(codexResumeSessionId),
+      hasTaskRunIdentity: Boolean(taskRunIdentity),
     });
     const response = await fetch(
       `${getInternalServerUrl()}/chats/${encodeURIComponent(agentId)}/stream`,
@@ -4981,6 +4989,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           voiceMode,
           prewarm,
           codexResumeSessionId,
+          taskRunIdentity,
           imageAttachment: imageAttachment
             ? {
                 path: imageAttachment.path,
