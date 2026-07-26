@@ -171,6 +171,11 @@ type CachedTaskList = {
   promise?: Promise<Task[]>;
 };
 
+type CachedBundledTaskDefinitions = {
+  identity: string;
+  tasksById: Map<string, Task>;
+};
+
 type ChatSessionTaskMetadataUpdate = {
   title?: string | null;
   latestUpdate?: string | null;
@@ -190,6 +195,18 @@ type TodoFileItem = { id?: string; type?: string; status?: string };
 
 const readNonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined;
+
+const cloneBundledTaskDefinition = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(cloneBundledTaskDefinition);
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, cloneBundledTaskDefinition(entry)])
+    );
+  }
+  return value;
+};
 
 const PLACEHOLDER_TASK_PROMPTS = new Set([
   'describe the task that should be performed.',
@@ -1026,6 +1043,7 @@ export class TaskService {
   private readonly taskListCache = new Map<string, CachedTaskList>();
   private readonly taskListComputations = new Map<string, Promise<Task[]>>();
   private taskListCacheRevision = 0;
+  private bundledTaskExecutionCache: CachedBundledTaskDefinitions | null = null;
   private readonly computerMetricsService: ComputerMetricsService;
   private providerQuotaRefreshPromise: Promise<void> | null = null;
   private providerQuotaRefreshStartedAtMs = 0;
@@ -2900,13 +2918,44 @@ export class TaskService {
     if (!normalizedTaskId) {
       return null;
     }
-    const roots = [
-      toTrimmedString(process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT),
-      typeof process.resourcesPath === 'string'
-        ? path.join(process.resourcesPath, 'workspaces')
-        : undefined,
-      path.join(process.cwd(), 'resources', 'workspaces'),
-    ].filter((value): value is string => Boolean(value));
+    const roots = Array.from(
+      new Set(
+        [
+          toTrimmedString(process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT),
+          typeof process.resourcesPath === 'string'
+            ? path.join(process.resourcesPath, 'workspaces')
+            : undefined,
+          path.join(process.cwd(), 'resources', 'workspaces'),
+        ].filter((value): value is string => Boolean(value))
+      )
+    );
+    const cacheIdentity = JSON.stringify({
+      generationId: toTrimmedString(process.env.AGLIT_DEPLOY_GENERATION_ID) ?? null,
+      resourcesPath:
+        typeof process.resourcesPath === 'string' ? path.resolve(process.resourcesPath) : null,
+      roots: roots.map(root => path.resolve(root)),
+    });
+
+    if (this.bundledTaskExecutionCache?.identity !== cacheIdentity) {
+      this.bundledTaskExecutionCache = {
+        identity: cacheIdentity,
+        tasksById: this.readBundledTaskDefinitions(roots),
+      };
+    }
+
+    const cachedTask = this.bundledTaskExecutionCache.tasksById.get(normalizedTaskId);
+    if (!cachedTask) {
+      return null;
+    }
+
+    return {
+      ...(cloneBundledTaskDefinition(cachedTask) as Task),
+      id: normalizedTaskId,
+      ...(workspaceId ? { workspaceId } : {}),
+    };
+  }
+
+  private readBundledTaskDefinitions(roots: string[]): Map<string, Task> {
     const candidateFiles: string[] = [];
     const addWorkspaceTaskFiles = (parent: string) => {
       try {
@@ -2924,29 +2973,27 @@ export class TaskService {
       addWorkspaceTaskFiles(root);
       addWorkspaceTaskFiles(path.join(root, 'workspaces'));
     }
+    const tasksById = new Map<string, Task>();
     for (const filePath of Array.from(new Set(candidateFiles))) {
       try {
         if (!fs.existsSync(filePath)) continue;
         const templates = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
         if (!Array.isArray(templates)) continue;
-        const match = templates.find(value => {
+        for (const value of templates) {
           const record = asRecord(value);
-          return record ? toTrimmedString(record.id) === normalizedTaskId : false;
-        });
-        const record = asRecord(match);
-        if (!record) continue;
-        const task = asRecord(record.task);
-        if (!task) continue;
-        return {
-          ...task,
-          id: normalizedTaskId,
-          ...(workspaceId ? { workspaceId } : {}),
-        } as Task;
+          const bundledTaskId = record ? toTrimmedString(record.id) : undefined;
+          const task = record ? asRecord(record.task) : null;
+          if (!bundledTaskId || !task || tasksById.has(bundledTaskId)) continue;
+          tasksById.set(bundledTaskId, {
+            ...task,
+            id: bundledTaskId,
+          } as Task);
+        }
       } catch {
         // A malformed unrelated workspace bundle must not block exact task lookup.
       }
     }
-    return null;
+    return tasksById;
   }
 
   private createDefaultTrigger(): CreateTaskRequest['trigger'] {

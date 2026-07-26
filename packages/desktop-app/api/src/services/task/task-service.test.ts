@@ -35,6 +35,7 @@ const createEmailTask = (overrides: Record<string, unknown> = {}) => {
         type: 'call-tool',
         config: {
           toolId: 'p1_chat',
+          agentId: 'root-agent',
           arguments: {
             action: 'send_message',
             agent_id: 'root-agent',
@@ -104,6 +105,7 @@ const writeBundledWorkspace = (
                 type: 'call-tool',
                 config: {
                   toolId: 'p1_chat',
+                  agentId: 'assistant',
                   arguments: {
                     action: 'send_message',
                     agent_id: 'assistant',
@@ -126,6 +128,7 @@ describe('TaskService email trigger runtime state', () => {
   const originalUserDataPath = process.env.AGLIT_USER_DATA_PATH;
   const originalSuppressLogs = process.env.AGLIT_SUPPRESS_STORAGE_LOGS;
   const originalBundledRoot = process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT;
+  const originalDeployGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID;
   const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
   const originalManagedWorkspaceIds = process.env.AGLIT_MANAGED_WORKSPACE_IDS;
   let tempRoot: string;
@@ -156,6 +159,11 @@ describe('TaskService email trigger runtime state', () => {
       delete process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT;
     } else {
       process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = originalBundledRoot;
+    }
+    if (originalDeployGenerationId === undefined) {
+      delete process.env.AGLIT_DEPLOY_GENERATION_ID;
+    } else {
+      process.env.AGLIT_DEPLOY_GENERATION_ID = originalDeployGenerationId;
     }
     if (originalManagedDevice === undefined) {
       delete process.env.AGLIT_MANAGED_DEVICE;
@@ -523,6 +531,70 @@ describe('TaskService email trigger runtime state', () => {
       id: 'thrshld-tax-smoke',
       workspaceId: 'ws_thrshld',
       name: 'thrshld-tax-smoke',
+    });
+  });
+
+  it('caches immutable bundled tasks until the package generation changes', async () => {
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-bundled-task-cache-'));
+    const directory = 'cached-workspace';
+    const taskId = 'cached-task';
+    writeBundledWorkspace(bundleRoot, {
+      directory,
+      workspaceId: 'ws_cached',
+      taskId,
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_DEPLOY_GENERATION_ID = 'generation-a';
+    const taskFile = path.join(bundleRoot, directory, 'tasks', 'tasks.json');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const readFileSync = jest.spyOn(require('fs'), 'readFileSync');
+
+    const first = await taskService.getTaskForExecution(taskId, 'ws_first');
+    const readsAfterColdLookup = readFileSync.mock.calls.filter(([filePath]) =>
+      String(filePath).endsWith(path.join(directory, 'tasks', 'tasks.json'))
+    ).length;
+    const second = await taskService.getTaskForExecution(taskId, 'ws_second');
+    const readsAfterWarmLookup = readFileSync.mock.calls.filter(([filePath]) =>
+      String(filePath).endsWith(path.join(directory, 'tasks', 'tasks.json'))
+    ).length;
+
+    expect(first).toMatchObject({ id: taskId, name: taskId, workspaceId: 'ws_first' });
+    expect(second).toMatchObject({ id: taskId, name: taskId, workspaceId: 'ws_second' });
+    expect(second).not.toBe(first);
+    expect(readsAfterColdLookup).toBe(1);
+    expect(readsAfterWarmLookup).toBe(readsAfterColdLookup);
+
+    (first as any).sequence.tool.config.arguments.message = 'mutated by caller';
+    const warmLookupCount = 250;
+    const warmStartedAt = Date.now();
+    for (let index = 0; index < warmLookupCount; index += 1) {
+      const warm = await taskService.getTaskForExecution(taskId, 'ws_benchmark');
+      expect((warm as any).sequence.tool.config.arguments.message).toBe('Process inbound email');
+    }
+    const warmElapsedMs = Date.now() - warmStartedAt;
+    expect(warmElapsedMs).toBeLessThan(5_000);
+    expect(
+      readFileSync.mock.calls.filter(([filePath]) =>
+        String(filePath).endsWith(path.join(directory, 'tasks', 'tasks.json'))
+      )
+    ).toHaveLength(readsAfterColdLookup);
+    console.info(
+      `[TaskServiceCacheBenchmark] ${warmLookupCount} warm lookups in ${warmElapsedMs}ms`
+    );
+
+    const templates = JSON.parse(fs.readFileSync(taskFile, 'utf8')) as Array<{
+      task: { name: string };
+    }>;
+    templates[0].task.name = 'task from generation b';
+    fs.writeFileSync(taskFile, JSON.stringify(templates, null, 2), 'utf8');
+
+    await expect(taskService.getTaskForExecution(taskId, 'ws_cached')).resolves.toMatchObject({
+      name: taskId,
+    });
+    process.env.AGLIT_DEPLOY_GENERATION_ID = 'generation-b';
+    await expect(taskService.getTaskForExecution(taskId, 'ws_cached')).resolves.toMatchObject({
+      name: 'task from generation b',
+      workspaceId: 'ws_cached',
     });
   });
 
