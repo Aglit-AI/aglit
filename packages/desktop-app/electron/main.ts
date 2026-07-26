@@ -12060,19 +12060,31 @@ if (shouldStartElectronApp) {
 
   // Handle second instance (focus main window)
   app.on('second-instance', (event: any, argv: string[]) => {
-    // Focus the main window if someone tries to run another instance
+    const managedHostOnlyWindow = Boolean(
+      shouldStartHiddenForManagedRuntime() &&
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        mainWindow.webContents.getURL().includes('aglitRemoteDesktopHost=1')
+    );
+    // A supervised managed generation may receive second-instance events from deploys,
+    // protocol registration, or background tooling. Those events must never turn the hidden
+    // WebRTC host renderer into a foreground Aglit window. Explicit user focus continues through
+    // the dedicated focus action instead.
     if (
       process.platform === 'darwin' &&
       !isMacDemoModeHidden() &&
+      !managedHostOnlyWindow &&
       app.dock &&
       typeof app.dock.show === 'function'
     ) {
       app.dock.show();
     }
     logMacDockState('app:second-instance:before');
-    if (!isMacDemoModeHidden() && mainWindow) {
+    if (!isMacDemoModeHidden() && !managedHostOnlyWindow && mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
+    } else if (managedHostOnlyWindow) {
+      logMacDockState('app:second-instance:managed-host-only');
     }
     logMacDockState('app:second-instance:after');
     try {
