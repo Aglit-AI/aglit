@@ -614,6 +614,8 @@ const DEPLOY_STATE_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-state');
 const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy.json');
 const NX_DESKTOP_PROJECT = '@aglit-ai/desktop-app';
 const MANAGED_WORKSPACE_BUILD_PROJECTS = [
+  '@aglit-ai/types',
+  '@aglit-ai/crypto',
   '@aglit-ai/sdk',
   '@aglit-ai/public-api-client',
   '@aglit-ai/aglit-workspace',
@@ -621,9 +623,28 @@ const MANAGED_WORKSPACE_BUILD_PROJECTS = [
 ];
 const MANAGED_NX_WORKSPACE_BUILD_RULES = [
   {
+    project: '@aglit-ai/types',
+    trackedPrefixes: ['packages/types/'],
+    dependents: [],
+    outputMarker: 'packages/types/dist/index.js',
+  },
+  {
+    project: '@aglit-ai/crypto',
+    trackedPrefixes: ['packages/crypto/'],
+    dependents: [],
+    outputMarker: 'packages/crypto/dist/esm/index.js',
+  },
+  {
+    project: '@aglit-ai/sdk',
+    trackedPrefixes: ['packages/sdk/'],
+    dependents: [],
+    outputMarker: 'packages/sdk/dist/index.js',
+  },
+  {
     project: '@aglit-ai/public-api-client',
     trackedPrefixes: ['packages/public-api-client/'],
     dependents: [],
+    outputMarker: 'packages/public-api-client/dist/index.js',
   },
   {
     project: '@aglit-ai/aglit-workspace',
@@ -4919,9 +4940,17 @@ function shouldRunManagedWorkspacePackageBuilds(changedFiles) {
   if (changedFiles.length === 0) {
     return false;
   }
-  return MANAGED_NX_WORKSPACE_BUILD_RULES.some(rule =>
-    changedFiles.some(filePath => rule.trackedPrefixes.some(prefix => filePath.startsWith(prefix)))
-  );
+  return MANAGED_NX_WORKSPACE_BUILD_RULES.some(rule => {
+    const outputMissing =
+      typeof rule.outputMarker === 'string' &&
+      !fs.existsSync(path.join(REPO_ROOT, rule.outputMarker));
+    return (
+      outputMissing ||
+      changedFiles.some(filePath =>
+        rule.trackedPrefixes.some(prefix => filePath.startsWith(prefix))
+      )
+    );
+  });
 }
 
 function shouldDeployPublicApiRemoteAccessBundleForManagedRollout(changedFiles) {
