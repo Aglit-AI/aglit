@@ -2364,10 +2364,15 @@ def run(cmd, *, input_bytes=None, timeout=None, check=True):
         )
     if check and result.returncode != 0:
         command = ' '.join(shlex.quote(part) for part in cmd)
+        command_preview = (
+            command
+            if len(command) <= 1_000
+            else f'{command[:500]}... <{len(command)} command characters>'
+        )
         stdout_text = result.stdout.decode(errors="replace")[:400]
-        stderr_text = result.stderr.decode(errors="replace")[:400]
+        stderr_text = result.stderr.decode(errors="replace")[-2_000:]
         raise RuntimeError(
-            f"command failed ({result.returncode}): {command}\nstdout={stdout_text}\nstderr={stderr_text}"
+            f"command failed ({result.returncode}): {command_preview}\nstdout={stdout_text}\nstderr={stderr_text}"
         )
     return result
 
@@ -3307,10 +3312,15 @@ fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
-  for preserved_path in runtime desktop-app/scripts/vendor; do
+  # Fast runtime deltas are JS-only. Preserve every native/runtime subtree from the signed
+  # canonical app even when local build output contains an unsigned copy. In particular,
+  # overwriting desktop-app/bin would replace the team-signed capture helper and invalidate both
+  # the staged bundle and its TCC code requirement.
+  for preserved_path in runtime desktop-app/bin desktop-app/scripts/vendor; do
     source_path="$target_unpacked_subtree/$preserved_path"
     destination_path="$temp_unpack_root/dist-electron/$preserved_path"
-    if [ ! -e "$destination_path" ] && [ -e "$source_path" ]; then
+    if [ -e "$source_path" ]; then
+      rm -rf "$destination_path"
       mkdir -p "$(dirname "$destination_path")"
       if ! /bin/cp -cR "$source_path" "$destination_path"; then
         /usr/bin/ditto "$source_path" "$destination_path"
@@ -6415,10 +6425,15 @@ def run(cmd, *, input_bytes=None, timeout=None, check=True):
         )
     if check and result.returncode != 0:
         command = ' '.join(shlex.quote(part) for part in cmd)
+        command_preview = (
+            command
+            if len(command) <= 1_000
+            else f'{command[:500]}... <{len(command)} command characters>'
+        )
         stdout_text = result.stdout.decode(errors="replace")[:400]
-        stderr_text = result.stderr.decode(errors="replace")[:400]
+        stderr_text = result.stderr.decode(errors="replace")[-2_000:]
         raise RuntimeError(
-            f"command failed ({result.returncode}): {command}\nstdout={stdout_text}\nstderr={stderr_text}"
+            f"command failed ({result.returncode}): {command_preview}\nstdout={stdout_text}\nstderr={stderr_text}"
         )
     return result
 
@@ -7340,10 +7355,15 @@ fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
-  for preserved_path in runtime desktop-app/scripts/vendor; do
+  # Fast runtime deltas are JS-only. Preserve every native/runtime subtree from the signed
+  # canonical app even when local build output contains an unsigned copy. In particular,
+  # overwriting desktop-app/bin would replace the team-signed capture helper and invalidate both
+  # the staged bundle and its TCC code requirement.
+  for preserved_path in runtime desktop-app/bin desktop-app/scripts/vendor; do
     source_path="$target_unpacked_subtree/$preserved_path"
     destination_path="$temp_unpack_root/dist-electron/$preserved_path"
-    if [ ! -e "$destination_path" ] && [ -e "$source_path" ]; then
+    if [ -e "$source_path" ]; then
+      rm -rf "$destination_path"
       mkdir -p "$(dirname "$destination_path")"
       if ! /bin/cp -cR "$source_path" "$destination_path"; then
         /usr/bin/ditto "$source_path" "$destination_path"
