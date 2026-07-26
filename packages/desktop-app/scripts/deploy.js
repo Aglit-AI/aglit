@@ -4397,10 +4397,12 @@ function buildManagedFastPathArtifacts({
   // an API-only fast deploy rebuild the UI, Electron main, and workspace packages. Only an absent
   // baseline stamp or an explicit force rebuild requires rebuilding every target.
   const hasStampedBuildBaseline = Boolean(previousSignature);
-  const canUseGuestRuntimeBaseline =
-    preferUnpackedRuntimeOnly && Array.isArray(changedFiles) && changedFiles.length > 0;
-  const targetChangedFiles =
-    forceRebuild || (!hasStampedBuildBaseline && !canUseGuestRuntimeBaseline) ? null : changedFiles;
+  // A changed-file override describes the requested source delta, not the provenance of the
+  // bundle that a managed guest currently has installed. Without a local managed-build stamp we
+  // cannot prove that unchanged native/UI artifacts match the requested source commit, so pruning
+  // build targets here can silently copy stale binaries into a generation whose build metadata
+  // claims the new commit. Rebuild every target until an attributed local baseline exists.
+  const targetChangedFiles = forceRebuild || !hasStampedBuildBaseline ? null : changedFiles;
   const useUnpackedRuntimeOnly =
     preferUnpackedRuntimeOnly && isManagedUnpackedRuntimeOnlyEligible(changedFiles);
 
