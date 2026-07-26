@@ -2705,15 +2705,14 @@ function buildNxRunCommand({ project, target }) {
   return `pnpm exec nx run ${quote(`${project}:${target}`)} --outputStyle=stream`;
 }
 
-function runManagedWorkspacePackageBuild({ project, env = process.env }) {
-  run(`pnpm --filter ${quote(project)} run build`, { env, cwd: REPO_ROOT });
+function runManagedWorkspacePackageBuilds({ projects, env = process.env }) {
+  const filters = projects.map(project => `--filter ${quote(`${project}...`)}`).join(' ');
+  run(`pnpm ${filters} --workspace-concurrency=2 run build`, { env, cwd: REPO_ROOT });
 }
 
 function runManagedWorkspaceBuilds({ files = null, env = process.env }) {
   if (!Array.isArray(files) || files.length === 0) {
-    for (const project of MANAGED_WORKSPACE_BUILD_PROJECTS) {
-      runManagedWorkspacePackageBuild({ project, env });
-    }
+    runManagedWorkspacePackageBuilds({ projects: MANAGED_WORKSPACE_BUILD_PROJECTS, env });
     return;
   }
 
@@ -2736,9 +2735,7 @@ function runManagedWorkspaceBuilds({ files = null, env = process.env }) {
     return;
   }
 
-  for (const project of selectedProjects) {
-    runManagedWorkspacePackageBuild({ project, env });
-  }
+  runManagedWorkspacePackageBuilds({ projects: Array.from(selectedProjects), env });
 }
 
 function syncWithOrigin(branch) {
