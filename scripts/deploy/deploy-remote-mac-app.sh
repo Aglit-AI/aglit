@@ -389,7 +389,7 @@ if [[ ! -d "$source_runtime_root/dist-electron" ]]; then
   echo "Managed delta source bundle is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app" >&2
   exit 1
 fi
-if [[ ! -d "$SOURCE_APP/Contents/Resources/workspaces" ]]; then
+if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" != "1" && ! -d "$SOURCE_APP/Contents/Resources/workspaces" ]]; then
   echo "Source app is missing bundled workspace resources: $SOURCE_APP/Contents/Resources/workspaces" >&2
   echo "Build/package the managed macOS app with bundled workspaces before signing; deploy must not mutate the signed app bundle." >&2
   exit 1
@@ -3306,6 +3306,18 @@ if [ "$fetched" != "1" ]; then
 fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
+if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
+  for preserved_path in runtime desktop-app/scripts/vendor; do
+    source_path="$target_unpacked_subtree/$preserved_path"
+    destination_path="$temp_unpack_root/dist-electron/$preserved_path"
+    if [ ! -e "$destination_path" ] && [ -e "$source_path" ]; then
+      mkdir -p "$(dirname "$destination_path")"
+      if ! /bin/cp -cR "$source_path" "$destination_path"; then
+        /usr/bin/ditto "$source_path" "$destination_path"
+      fi
+    fi
+  done
+fi
 if [ -d "$target_unpacked_subtree" ]; then
   mv "$target_unpacked_subtree" "$backup_unpack_dir"
 fi
@@ -5606,7 +5618,7 @@ find {q(os.path.join(stage_app, 'Contents', 'MacOS'))} -mindepth 1 -maxdepth 1 !
 # codesign or canonical promotion.
 find {q(os.path.join(stage_app, 'Contents'))} -mindepth 1 -maxdepth 1 -type d -name 'Frameworks.libvips-bak-*' -exec rm -rf {{}} +
 signing_keychain="$HOME/Library/Keychains/aglit-signing.keychain-db"
-entitlements_file="$(mktemp /tmp/aglit-managed-entitlements.XXXXXX.plist)"
+entitlements_file="$(mktemp /tmp/aglit-managed-entitlements.XXXXXX)"
 trap 'rm -f "$entitlements_file"' EXIT
 if [ -f "$signing_keychain" ]; then
   security unlock-keychain -p "${{AGLIT_MANAGED_SIGNING_KEYCHAIN_PASSWORD:-admin}}" "$signing_keychain"
@@ -5648,8 +5660,8 @@ codesign --verify --deep --strict {q(stage_app)}''',
                 )
                 # The stable supervisor owns the localhost controller listener. It must remain
                 # alive through candidate validation and promotion, even when the staged bundle
-                # contains newer supervisor code. After promotion, use the supervisor's durable
-                # generation-preserving restart contract to activate the new controller bytes.
+                # contains newer supervisor code. Controller updates are staged for the next
+                # natural start; a routine rollout must never take chat/MCP/task routing offline.
                 active_before_handoff = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('activeGenerationId')
                 if not active_before_handoff:
                     raise RuntimeError('managed supervisor has no active generation before promotion')
@@ -5661,50 +5673,11 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     vm_name, supervisor_port
                 )
                 promotion_app_path = stage_app
-                if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:
-                    if supervisor_lacks_safe_promotion and not supervisor_fingerprint_changed:
-                        raise RuntimeError(
-                            'running supervisor lacks safe-promotion support and the staged build '
-                            'does not provide a newer controller'
-                        )
-                    previous_supervisor_app = pre_promotion_handoff['currentAppPath']
-                    previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
-                    candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    print(
-                        'activating the staged supervisor through the durable handoff contract '
-                        f'({previous_fingerprint} -> {candidate_fingerprint})'
+                if supervisor_lacks_safe_promotion:
+                    raise RuntimeError(
+                        'running supervisor lacks zero-downtime safe-promotion support; refusing '
+                        'to restart the stable listener during a managed rollout'
                     )
-                    install_staged_app_for_supervised_promotion(
-                        vm_name, stage_app, target_app, backup_app
-                    )
-                    supervised_canonical_replaced = True
-                    promotion_app_path = target_app
-                    set_managed_supervisor_app_path(vm_name, target_app)
-                    try:
-                        restart_supervisor(vm_name, supervisor_port)
-                        verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            active_before_handoff,
-                            candidate_fingerprint,
-                        )
-                    except Exception as handoff_error:
-                        restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                        reload_managed_supervisor_launch_agent(vm_name)
-                        verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            active_before_handoff,
-                            previous_fingerprint,
-                        )
-                        raise RuntimeError(
-                            f'safe-promotion supervisor bootstrap failed and was rolled back: {handoff_error}'
-                        ) from handoff_error
-                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
-                        raise RuntimeError(
-                            'upgraded supervisor did not report safe-promotion capabilities'
-                        )
                 if supervisor_fingerprint_changed:
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
@@ -7366,6 +7339,18 @@ if [ "$fetched" != "1" ]; then
 fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
+if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
+  for preserved_path in runtime desktop-app/scripts/vendor; do
+    source_path="$target_unpacked_subtree/$preserved_path"
+    destination_path="$temp_unpack_root/dist-electron/$preserved_path"
+    if [ ! -e "$destination_path" ] && [ -e "$source_path" ]; then
+      mkdir -p "$(dirname "$destination_path")"
+      if ! /bin/cp -cR "$source_path" "$destination_path"; then
+        /usr/bin/ditto "$source_path" "$destination_path"
+      fi
+    fi
+  done
+fi
 if [ -d "$target_unpacked_subtree" ]; then
   mv "$target_unpacked_subtree" "$backup_unpack_dir"
 fi
@@ -9633,7 +9618,7 @@ find {q(os.path.join(stage_app, 'Contents', 'MacOS'))} -mindepth 1 -maxdepth 1 !
 # codesign or canonical promotion.
 find {q(os.path.join(stage_app, 'Contents'))} -mindepth 1 -maxdepth 1 -type d -name 'Frameworks.libvips-bak-*' -exec rm -rf {{}} +
 signing_keychain="$HOME/Library/Keychains/aglit-signing.keychain-db"
-entitlements_file="$(mktemp /tmp/aglit-managed-entitlements.XXXXXX.plist)"
+entitlements_file="$(mktemp /tmp/aglit-managed-entitlements.XXXXXX)"
 trap 'rm -f "$entitlements_file"' EXIT
 if [ -f "$signing_keychain" ]; then
   security unlock-keychain -p "${{AGLIT_MANAGED_SIGNING_KEYCHAIN_PASSWORD:-admin}}" "$signing_keychain"
@@ -9675,8 +9660,8 @@ codesign --verify --deep --strict {q(stage_app)}''',
                 )
                 # The stable supervisor owns the localhost controller listener. It must remain
                 # alive through candidate validation and promotion, even when the staged bundle
-                # contains newer supervisor code. After promotion, use the supervisor's durable
-                # generation-preserving restart contract to activate the new controller bytes.
+                # contains newer supervisor code. Controller updates are staged for the next
+                # natural start; a routine rollout must never take chat/MCP/task routing offline.
                 active_before_handoff = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('activeGenerationId')
                 if not active_before_handoff:
                     raise RuntimeError('managed supervisor has no active generation before promotion')
@@ -9688,50 +9673,11 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     vm_name, supervisor_port
                 )
                 promotion_app_path = stage_app
-                if supervisor_fingerprint_changed or supervisor_lacks_safe_promotion:
-                    if supervisor_lacks_safe_promotion and not supervisor_fingerprint_changed:
-                        raise RuntimeError(
-                            'running supervisor lacks safe-promotion support and the staged build '
-                            'does not provide a newer controller'
-                        )
-                    previous_supervisor_app = pre_promotion_handoff['currentAppPath']
-                    previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
-                    candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    print(
-                        'activating the staged supervisor through the durable handoff contract '
-                        f'({previous_fingerprint} -> {candidate_fingerprint})'
+                if supervisor_lacks_safe_promotion:
+                    raise RuntimeError(
+                        'running supervisor lacks zero-downtime safe-promotion support; refusing '
+                        'to restart the stable listener during a managed rollout'
                     )
-                    install_staged_app_for_supervised_promotion(
-                        vm_name, stage_app, target_app, backup_app
-                    )
-                    supervised_canonical_replaced = True
-                    promotion_app_path = target_app
-                    set_managed_supervisor_app_path(vm_name, target_app)
-                    try:
-                        restart_supervisor(vm_name, supervisor_port)
-                        verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            active_before_handoff,
-                            candidate_fingerprint,
-                        )
-                    except Exception as handoff_error:
-                        restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                        reload_managed_supervisor_launch_agent(vm_name)
-                        verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            active_before_handoff,
-                            previous_fingerprint,
-                        )
-                        raise RuntimeError(
-                            f'safe-promotion supervisor bootstrap failed and was rolled back: {handoff_error}'
-                        ) from handoff_error
-                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
-                        raise RuntimeError(
-                            'upgraded supervisor did not report safe-promotion capabilities'
-                        )
                 if supervisor_fingerprint_changed:
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
