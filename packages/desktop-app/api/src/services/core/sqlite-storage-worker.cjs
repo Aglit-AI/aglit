@@ -860,16 +860,17 @@ function executeTaskRuntime(action, payload) {
     return database
       .prepare(
         `SELECT * FROM task_runtime_runs
+         WHERE state IN ('running', 'starting', 'waiting', 'paused', 'failed')
          ORDER BY
-           priority ASC,
            CASE state
              WHEN 'running' THEN 0
              WHEN 'starting' THEN 1
              WHEN 'waiting' THEN 2
-             WHEN 'failed' THEN 3
-             WHEN 'paused' THEN 4
+             WHEN 'paused' THEN 3
+             WHEN 'failed' THEN 4
              ELSE 5
            END ASC,
+           priority ASC,
            updated_at DESC,
            enqueued_at DESC
          LIMIT ?`
@@ -1064,7 +1065,9 @@ parentPort.on('message', message => {
   } catch (error) {
     parentPort.postMessage({
       id: message.id,
-      error: error instanceof Error ? error.message : String(error),
+      error: `${message.operation || 'unknown'}${
+        message.action ? `:${message.action}` : ''
+      } failed: ${error instanceof Error ? error.message : String(error)}`,
     });
   }
 });
