@@ -2412,12 +2412,16 @@ def resolve_host_runtime_root():
         'Contents',
         'Resources',
     )
-    # Managed full bundles intentionally use plain files. Prefer that coherent payload when a
-    # transitional cache still contains an older app.asar.unpacked tree beside it.
-    for candidate in (
-        os.path.join(resources_root, 'app'),
-        os.path.join(resources_root, 'app.asar.unpacked'),
-    ):
+    # Full bundles use the coherent plain-file app tree. Runtime-only payloads intentionally put
+    # their changed JS in app.asar.unpacked, which must win over any preserved plain-file cache.
+    plain_runtime = os.path.join(resources_root, 'app')
+    unpacked_runtime = os.path.join(resources_root, 'app.asar.unpacked')
+    candidates = (
+        (unpacked_runtime, plain_runtime)
+        if delta_unpacked_runtime_only
+        else (plain_runtime, unpacked_runtime)
+    )
+    for candidate in candidates:
         if os.path.isdir(os.path.join(candidate, 'dist-electron')):
             return candidate
     raise RuntimeError(
@@ -6522,12 +6526,16 @@ def resolve_host_runtime_root():
         'Contents',
         'Resources',
     )
-    # Managed full bundles intentionally use plain files. Prefer that coherent payload when a
-    # transitional cache still contains an older app.asar.unpacked tree beside it.
-    for candidate in (
-        os.path.join(resources_root, 'app'),
-        os.path.join(resources_root, 'app.asar.unpacked'),
-    ):
+    # Full bundles use the coherent plain-file app tree. Runtime-only payloads intentionally put
+    # their changed JS in app.asar.unpacked, which must win over any preserved plain-file cache.
+    plain_runtime = os.path.join(resources_root, 'app')
+    unpacked_runtime = os.path.join(resources_root, 'app.asar.unpacked')
+    candidates = (
+        (unpacked_runtime, plain_runtime)
+        if delta_unpacked_runtime_only
+        else (plain_runtime, unpacked_runtime)
+    )
+    for candidate in candidates:
         if os.path.isdir(os.path.join(candidate, 'dist-electron')):
             return candidate
     raise RuntimeError(
