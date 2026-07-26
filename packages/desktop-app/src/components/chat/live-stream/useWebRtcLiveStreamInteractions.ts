@@ -363,6 +363,7 @@ export const useWebRtcLiveStreamInteractions = ({
   // Keep the whole multi-touch sequence local until every finger is released so
   // the surviving pointer cannot become a remote mouse drag or click.
   const suppressRemoteTouchPointerUntilReleaseRef = useRef(false);
+  const activeTouchPointerIdsRef = useRef<Set<number>>(new Set());
   const suppressNextClickRef = useRef(false);
   const hoverFocusedRef = useRef(false);
   const pointerCaptureRef = useRef<number | null>(null);
@@ -2086,7 +2087,12 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       if (event.pointerType === 'touch') {
-        if (suppressRemoteTouchPointerUntilReleaseRef.current || event.isPrimary === false) {
+        activeTouchPointerIdsRef.current.add(event.pointerId);
+        if (
+          suppressRemoteTouchPointerUntilReleaseRef.current ||
+          event.isPrimary === false ||
+          activeTouchPointerIdsRef.current.size >= 2
+        ) {
           suppressRemoteTouchPointerUntilReleaseRef.current = true;
           releaseActiveRemoteMouseButton('multi-touch pointer start', event.clientX, event.clientY);
           preventDefaultIfAllowed(event);
@@ -2294,6 +2300,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const handlePointerUp = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       if (event.pointerType === 'touch') {
+        activeTouchPointerIdsRef.current.delete(event.pointerId);
         const cleanupTouchPointer = () => {
           pointerDragStartRef.current = null;
           pointerDragStartClientRef.current = null;
@@ -2311,6 +2318,11 @@ export const useWebRtcLiveStreamInteractions = ({
           activeGesture?.kind === 'two-finger'
         ) {
           cleanupTouchPointer();
+          if (activeTouchPointerIdsRef.current.size === 0) {
+            suppressRemoteTouchPointerUntilReleaseRef.current = false;
+            nativePinchGestureRef.current = null;
+            activeTouchGestureRef.current = null;
+          }
           preventDefaultIfAllowed(event);
           return;
         }
@@ -2548,6 +2560,13 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handlePointerCancel = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === 'touch') {
+        activeTouchPointerIdsRef.current.delete(event.pointerId);
+        if (activeTouchPointerIdsRef.current.size === 0) {
+          suppressRemoteTouchPointerUntilReleaseRef.current = false;
+          nativePinchGestureRef.current = null;
+        }
+      }
       cancelPendingMouseDrag();
       releaseActiveRemoteMouseButton('pointer cancel', event.clientX, event.clientY);
       activeTouchGestureRef.current = null;
@@ -3661,6 +3680,7 @@ export const useWebRtcLiveStreamInteractions = ({
         releaseActiveRemoteMouseButton('multi-touch gesture end');
         if (event.touches.length === 0) {
           suppressRemoteTouchPointerUntilReleaseRef.current = false;
+          activeTouchPointerIdsRef.current.clear();
           nativePinchGestureRef.current = null;
         }
         if (event.touches.length < 2) {
@@ -3775,6 +3795,7 @@ export const useWebRtcLiveStreamInteractions = ({
     (event?: TouchEvent<HTMLDivElement>) => {
       const touch = event?.changedTouches[0] ?? event?.touches[0];
       suppressRemoteTouchPointerUntilReleaseRef.current = false;
+      activeTouchPointerIdsRef.current.clear();
       releaseActiveRemoteMouseButton('touch cancel', touch?.clientX, touch?.clientY);
       if (event && shouldDeferSingleTouchToPointerPath(event.touches.length)) {
         preventDefaultIfAllowed(event);
