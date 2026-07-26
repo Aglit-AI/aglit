@@ -8920,6 +8920,15 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     AGLIT_MANAGED_FAST_REUSE_BUILD: '0',
     AGLIT_MANAGED_ROLLOUT_CHANGED_FILES: JSON.stringify(changedFiles),
   };
+  const managedDevicesSecretsRoot = path.join(
+    REPO_ROOT,
+    'packages',
+    'managed-devices',
+    'secrets'
+  );
+  if (!normalizeOptionalString(childEnv.AGLIT_MANAGED_DEVICES_SECRETS_ROOT)) {
+    childEnv.AGLIT_MANAGED_DEVICES_SECRETS_ROOT = managedDevicesSecretsRoot;
+  }
   const child = spawnSync(process.execPath, [sourceDeployScript, ...innerArgs], {
     cwd: path.dirname(path.dirname(sourceDeployScript)),
     env: childEnv,
