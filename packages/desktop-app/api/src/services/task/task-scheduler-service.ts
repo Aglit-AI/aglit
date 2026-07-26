@@ -5468,7 +5468,9 @@ export class TaskSchedulerService {
         summary: `Task "${task.name || task.id}" is recovering its interrupted provider.`,
       });
     }
-    await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
+    if (task.nextRunAt != null || task.status !== 'active') {
+      await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
+    }
     appendTaskSchedulerDebugLog('task.durable_provider_recovery_preserved', {
       source,
       taskId: task.id,
