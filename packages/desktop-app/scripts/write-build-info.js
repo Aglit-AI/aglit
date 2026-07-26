@@ -190,8 +190,11 @@ const fingerprintPayload = JSON.stringify({
   files: runtimeFiles.map(file => [file.path, file.sha256, file.bytes]),
   uiBuild,
 });
-const gitCommit = tryExec('git rev-parse HEAD');
-const dirty = Boolean(tryExec('git status --porcelain'));
+const sourceCommit = String(process.env.AGLIT_DEPLOY_SOURCE_COMMIT || '').trim() || null;
+const gitCommit = sourceCommit || tryExec('git rev-parse HEAD');
+const dirty = sourceCommit
+  ? false
+  : Boolean(tryExec('git status --porcelain'));
 const fingerprint = sha256(fingerprintPayload);
 const buildId = fingerprint.slice(0, 12);
 

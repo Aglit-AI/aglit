@@ -2494,6 +2494,10 @@ function runGit(command, { silent = true } = {}) {
 }
 
 function getCurrentBranch() {
+  const sourceBranch = normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_BRANCH);
+  if (sourceBranch) {
+    return sourceBranch;
+  }
   try {
     return runGit('git symbolic-ref --short HEAD');
   } catch {
@@ -2502,6 +2506,10 @@ function getCurrentBranch() {
 }
 
 function getCurrentCommitSha() {
+  const sourceCommit = normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_COMMIT);
+  if (sourceCommit) {
+    return sourceCommit;
+  }
   return runGit('git rev-parse HEAD');
 }
 
@@ -8698,6 +8706,147 @@ This command will:
 	`);
 }
 
+function sha256Path(filePath) {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
+  const orchestratorCommit = runGit('git rev-parse HEAD');
+  const requestedSourceCommit =
+    normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha();
+  const sourceCommit = execFileSync(
+    'git',
+    ['rev-parse', '--verify', `${requestedSourceCommit}^{commit}`],
+    { cwd: REPO_ROOT, encoding: 'utf8' }
+  ).trim();
+  const sourceBranch = getCurrentBranch();
+  const requestedBaseCommit = normalizeOptionalString(process.env.AGLIT_DEPLOY_BASE_REVISION);
+  const baseCommit = requestedBaseCommit || normalizeOptionalString(managedBundleMetadata?.commitSha);
+  const changedFiles = baseCommit
+    ? getGitDiffFiles(baseCommit, sourceCommit)
+    : getGitDiffFiles(`${sourceCommit}^`, sourceCommit);
+  const stageId = `${sourceCommit.slice(0, 12)}-${Date.now()}-${process.pid}`;
+  const stageRoot = path.join(DEPLOY_STATE_DIR, 'committed-source', stageId);
+  const sourceRoot = path.join(stageRoot, 'source');
+  const archivePath = path.join(stageRoot, 'source.tar');
+  const manifestPath = path.join(stageRoot, 'committed-source-manifest.json');
+  const sourceDeployScript = path.join(
+    sourceRoot,
+    'packages',
+    'desktop-app',
+    'scripts',
+    'deploy.js'
+  );
+  const sourceBuildInfoScript = path.join(
+    sourceRoot,
+    'packages',
+    'desktop-app',
+    'scripts',
+    'write-build-info.js'
+  );
+  const deployScriptRepoPath = 'packages/desktop-app/scripts/deploy.js';
+  const buildInfoScriptRepoPath = 'packages/desktop-app/scripts/write-build-info.js';
+
+  fs.mkdirSync(sourceRoot, { recursive: true });
+  execFileSync(
+    'git',
+    ['archive', '--format=tar', `--output=${archivePath}`, sourceCommit],
+    { cwd: REPO_ROOT, stdio: 'inherit' }
+  );
+  execFileSync('tar', ['-xf', archivePath, '-C', sourceRoot], { stdio: 'inherit' });
+  fs.rmSync(archivePath, { force: true });
+
+  const archivedDeployScriptSha256 = sha256Path(sourceDeployScript);
+  const archivedBuildInfoScriptSha256 = sha256Path(sourceBuildInfoScript);
+  const orchestratorDeployScript = execFileSync(
+    'git',
+    ['show', `${orchestratorCommit}:${deployScriptRepoPath}`],
+    { cwd: REPO_ROOT }
+  );
+  const orchestratorBuildInfoScript = execFileSync(
+    'git',
+    ['show', `${orchestratorCommit}:${buildInfoScriptRepoPath}`],
+    { cwd: REPO_ROOT }
+  );
+  fs.writeFileSync(sourceDeployScript, orchestratorDeployScript);
+  fs.writeFileSync(sourceBuildInfoScript, orchestratorBuildInfoScript);
+
+  const manifest = {
+    schemaVersion: 1,
+    status: 'preparing',
+    createdAt: new Date().toISOString(),
+    sourceCommit,
+    sourceTree: runGit(`git rev-parse ${quote(`${sourceCommit}^{tree}`)}`),
+    sourceBranch,
+    baseCommit,
+    changedFiles,
+    sourceRoot,
+    orchestratorCommit,
+    toolingOverlay: {
+      deployScript: {
+        archivedSha256: archivedDeployScriptSha256,
+        orchestratorSha256: crypto.createHash('sha256').update(orchestratorDeployScript).digest('hex'),
+      },
+      buildInfoScript: {
+        archivedSha256: archivedBuildInfoScriptSha256,
+        orchestratorSha256: crypto
+          .createHash('sha256')
+          .update(orchestratorBuildInfoScript)
+          .digest('hex'),
+      },
+    },
+  };
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  fs.copyFileSync(manifestPath, path.join(sourceRoot, '.aglit-deploy-source.json'));
+
+  log(`Materialized committed deploy source ${sourceCommit} at ${sourceRoot}.`);
+  log(`Committed-source manifest: ${manifestPath}`);
+  const pnpmExecutable = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+  execFileSync(
+    pnpmExecutable,
+    [
+      'install',
+      '--offline',
+      '--frozen-lockfile',
+      '--filter',
+      '@aglit-ai/desktop-app...',
+    ],
+    {
+      cwd: sourceRoot,
+      env: deployCommandEnv(process.env),
+      stdio: 'inherit',
+    }
+  );
+
+  const innerArgs = args.includes('--force-rebuild-managed')
+    ? [...args]
+    : [...args, '--force-rebuild-managed'];
+  const childEnv = {
+    ...process.env,
+    AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
+    AGLIT_DEPLOY_SOURCE_COMMIT: sourceCommit,
+    AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
+    AGLIT_DEPLOY_SOURCE_MANIFEST: manifestPath,
+    AGLIT_MANAGED_FAST_REUSE_BUILD: '0',
+    AGLIT_MANAGED_ROLLOUT_CHANGED_FILES: JSON.stringify(changedFiles),
+  };
+  const child = spawnSync(process.execPath, [sourceDeployScript, ...innerArgs], {
+    cwd: path.dirname(path.dirname(sourceDeployScript)),
+    env: childEnv,
+    stdio: 'inherit',
+  });
+  manifest.completedAt = new Date().toISOString();
+  manifest.status = child.status === 0 ? 'completed' : 'failed';
+  manifest.exitCode = child.status;
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  if (child.error) {
+    throw child.error;
+  }
+  if (child.status !== 0) {
+    throw new Error(`Committed-source managed rollout exited with status ${child.status}.`);
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
 
@@ -8952,6 +9101,16 @@ async function main() {
     let precomputedReusableManagedBundle = null;
     if (managedRollout) {
       managedBundleMetadata = readManagedMacBundleMetadata(getReleaseDir());
+      const committedSourceRequested = Boolean(
+        normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION)
+      );
+      if (
+        process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' &&
+        (committedSourceRequested || hasTrackedWorkingTreeChanges())
+      ) {
+        runManagedRolloutFromCommittedSource({ args, managedBundleMetadata });
+        return;
+      }
       precomputedReusableManagedBundle = tryReuseManagedMacBundle({
         forceRebuild: forceRebuildManaged,
         allowDirtyWorkingTree: true,
