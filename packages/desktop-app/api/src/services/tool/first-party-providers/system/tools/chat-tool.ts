@@ -411,6 +411,16 @@ export class ChatTool extends ChatInvocationTool {
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
       let resumedInactiveSession = false;
+      const sessionPath = agentId
+        ? (resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId))
+        : null;
+
+      // Task recovery ownership must be durable before inspecting or starting a provider. A
+      // concurrent invocation can become visible between those operations; persisting only in
+      // the inactive-session branch leaves that provider with the previous generation's owner.
+      if (sessionPath) {
+        await this.persistTaskRuntimeIdentity(sessionPath, context);
+      }
 
       if (agentId) {
         try {
@@ -436,15 +446,9 @@ export class ChatTool extends ChatInvocationTool {
 
           if (shouldResumeInactiveSession) {
             const agentConfig = await this.agentService.getAgent(agentId);
-            const sessionPath =
-              resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId);
-            // Durable recovery claims the exact run before dispatch and passes that ownership in
-            // the tool context. Persist it before invokeSession starts the provider: the provider
-            // attachment gate reads session-config.json and must observe the same owner that was
-            // atomically claimed in the durable runtime. Writing this after launch leaves the
-            // previous generation's owner in place and causes every replacement provider to be
-            // rejected and killed before it can attach.
-            await this.persistTaskRuntimeIdentity(sessionPath, context);
+            if (!sessionPath) {
+              throw new Error(`Unable to resolve session path for ${sessionId}`);
+            }
             const hasConversationHistory = this.sessionExists(sessionPath);
             const sessionConfig = readSessionConfig(sessionPath);
             const sessionProvider = normalizeProviderInput(

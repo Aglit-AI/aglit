@@ -44,6 +44,12 @@ export const shouldHydrateOptionalProviderContextForTest = (
   sessionTaskId: string | undefined
 ): boolean => !sessionTaskId;
 
+const TASK_SESSION_ID_PATTERN =
+  /^task-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const resolveTaskIdFromTaskSessionId = (sessionId: string): string | undefined =>
+  TASK_SESSION_ID_PATTERN.exec(sessionId)?.[1];
+
 import { perfLog } from '../../utils/perf-log';
 import type {
   AgentConfig,
@@ -71,6 +77,7 @@ import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../../utils/chat-session-focus';
 import {
+  isAppBundleExecutableDirectory,
   resolveAglitWorkspaceRoot,
   resolveProviderWorkingDirectory,
 } from '../../utils/workspace-root';
@@ -3980,6 +3987,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           // Ignore parse errors - will use agent/system defaults
         }
       }
+
+      // Task session IDs are durable runtime identity, not authorization. If a concurrent
+      // generation replace made session-config temporarily unreadable or stale, retain the
+      // bounded task dispatch path from the canonical task-session shape. Provider ownership is
+      // still re-read and enforced from session-config immediately after process creation.
+      sessionConfigTaskId ??= resolveTaskIdFromTaskSessionId(actualSessionId);
 
       const effectiveAgentProviderSettings =
         agentConfig?.providerSettings ?? persistedProviderSettings ?? undefined;

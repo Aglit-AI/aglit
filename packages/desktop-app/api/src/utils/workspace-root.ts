@@ -4,7 +4,7 @@ import * as path from 'path';
 
 import { PathManager } from './path-manager';
 
-const isAppBundleExecutableDirectory = (directory: string): boolean => {
+export const isAppBundleExecutableDirectory = (directory: string): boolean => {
   const normalized = path.normalize(directory);
   const marker = `${path.sep}Contents${path.sep}MacOS`;
   return normalized.includes(`.app${marker}`) || normalized.endsWith(marker);
