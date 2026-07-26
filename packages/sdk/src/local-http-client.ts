@@ -79,9 +79,14 @@ const isRouterLevelNotFound = (status: number, payload: unknown): boolean => {
   }
   const record = payload as Record<string, unknown>;
   return (
-    record.error === 'not_found' &&
-    typeof record.message === 'string' &&
-    record.message.startsWith('Route not found:')
+    (record.error === 'not_found' &&
+      typeof record.message === 'string' &&
+      record.message.startsWith('Route not found:')) ||
+    // A generation's remote-access server deliberately rejects localhost-only SDK routes before
+    // dispatch. This is safe to continue past just like BaseRouter's route-level 404; otherwise
+    // a stale REMOTE_ACCESS_SERVER_PORT prevents the client from reaching the stable supervisor.
+    (status === 404 &&
+      record.message === 'This endpoint is not available on the remote access server')
   );
 };
 
@@ -235,20 +240,13 @@ export async function callLocalSdkHttp(
         return parsed;
       } catch (error) {
         lastError = error;
-        if (
-          error &&
-          typeof error === 'object' &&
-          'httpResponseReceived' in error
-        ) {
+        if (error && typeof error === 'object' && 'httpResponseReceived' in error) {
           throw error;
         }
         // A mutating request that timed out or lost its connection may already
         // have been accepted. Replaying it against fallback localhost ports can
         // duplicate chat messages, tasks, approvals, and notifications.
-        if (
-          !isIdempotent &&
-          (isAbortError(error) || !isSafePreDispatchConnectionError(error))
-        ) {
+        if (!isIdempotent && (isAbortError(error) || !isSafePreDispatchConnectionError(error))) {
           throw error;
         }
       } finally {
