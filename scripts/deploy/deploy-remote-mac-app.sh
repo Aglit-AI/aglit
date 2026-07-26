@@ -3319,11 +3319,8 @@ fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
-  # Fast runtime deltas are JS-only. Preserve every native/runtime subtree from the signed
-  # canonical app even when local build output contains an unsigned copy. In particular,
-  # overwriting desktop-app/bin would replace the team-signed capture helper and invalidate both
-  # the staged bundle and its TCC code requirement.
-  for preserved_path in runtime desktop-app/bin desktop-app/scripts/vendor; do
+  # Preserve native/runtime subtrees that runtime deltas do not own.
+  for preserved_path in runtime desktop-app/scripts/vendor; do
     source_path="$target_unpacked_subtree/$preserved_path"
     destination_path="$temp_unpack_root/dist-electron/$preserved_path"
     if [ -e "$source_path" ]; then
@@ -3334,6 +3331,21 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
       fi
     fi
   done
+  # Merge canonical bin entries only when the delta does not provide them. Ordinary JS deltas
+  # omit native helpers, while a helper-source change carries freshly signed replacement bytes.
+  source_bin="$target_unpacked_subtree/desktop-app/bin"
+  destination_bin="$temp_unpack_root/dist-electron/desktop-app/bin"
+  if [ -d "$source_bin" ]; then
+    mkdir -p "$destination_bin"
+    for source_entry in "$source_bin"/*; do
+      [ -e "$source_entry" ] || continue
+      destination_entry="$destination_bin/$(basename "$source_entry")"
+      [ -e "$destination_entry" ] && continue
+      if ! /bin/cp -cR "$source_entry" "$destination_entry"; then
+        /usr/bin/ditto "$source_entry" "$destination_entry"
+      fi
+    done
+  fi
 fi
 if [ -d "$target_unpacked_subtree" ]; then
   mv "$target_unpacked_subtree" "$backup_unpack_dir"
@@ -7429,11 +7441,8 @@ fi
 tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
-  # Fast runtime deltas are JS-only. Preserve every native/runtime subtree from the signed
-  # canonical app even when local build output contains an unsigned copy. In particular,
-  # overwriting desktop-app/bin would replace the team-signed capture helper and invalidate both
-  # the staged bundle and its TCC code requirement.
-  for preserved_path in runtime desktop-app/bin desktop-app/scripts/vendor; do
+  # Preserve native/runtime subtrees that runtime deltas do not own.
+  for preserved_path in runtime desktop-app/scripts/vendor; do
     source_path="$target_unpacked_subtree/$preserved_path"
     destination_path="$temp_unpack_root/dist-electron/$preserved_path"
     if [ -e "$source_path" ]; then
@@ -7444,6 +7453,21 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
       fi
     fi
   done
+  # Merge canonical bin entries only when the delta does not provide them. Ordinary JS deltas
+  # omit native helpers, while a helper-source change carries freshly signed replacement bytes.
+  source_bin="$target_unpacked_subtree/desktop-app/bin"
+  destination_bin="$temp_unpack_root/dist-electron/desktop-app/bin"
+  if [ -d "$source_bin" ]; then
+    mkdir -p "$destination_bin"
+    for source_entry in "$source_bin"/*; do
+      [ -e "$source_entry" ] || continue
+      destination_entry="$destination_bin/$(basename "$source_entry")"
+      [ -e "$destination_entry" ] && continue
+      if ! /bin/cp -cR "$source_entry" "$destination_entry"; then
+        /usr/bin/ditto "$source_entry" "$destination_entry"
+      fi
+    done
+  fi
 fi
 if [ -d "$target_unpacked_subtree" ]; then
   mv "$target_unpacked_subtree" "$backup_unpack_dir"

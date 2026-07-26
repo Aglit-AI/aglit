@@ -5643,6 +5643,22 @@ async function prepareManagedMacFastPayload({
         recursive: true,
       }
     );
+    // Native helpers are intentionally absent from ordinary JS/runtime deltas. The guest merges
+    // missing bin entries from its active signed generation, while a helper-source change keeps
+    // the freshly built and signed helper in the payload so it can replace the old bytes.
+    if (!shouldRunManagedDesktopTarget('build-screen-capture-helper', changedFiles)) {
+      const payloadBinDir = path.join(
+        unpackedDir,
+        'dist-electron',
+        'desktop-app',
+        'bin'
+      );
+      fs.rmSync(path.join(payloadBinDir, 'screen-capture-helper'), { force: true });
+      fs.rmSync(path.join(payloadBinDir, 'screen-capture-helper.app'), {
+        recursive: true,
+        force: true,
+      });
+    }
     if (fs.existsSync(path.join(DESKTOP_APP_DIR, 'dist'))) {
       fs.cpSync(path.join(DESKTOP_APP_DIR, 'dist'), path.join(unpackedDir, 'dist'), {
         recursive: true,
