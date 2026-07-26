@@ -2355,10 +2355,7 @@ export class RuntimeGenerationSupervisor {
     return true;
   }
 
-  private publishActiveGenerationSdkConfig(
-    generation: RuntimeGeneration,
-    reason: string
-  ): void {
+  private publishActiveGenerationSdkConfig(generation: RuntimeGeneration, reason: string): void {
     try {
       publishLocalSdkConfigForGeneration(generation.id, generation.appPath);
     } catch (error) {
@@ -3559,7 +3556,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           ),
         };
       })
-      .find(candidate => fs.existsSync(candidate.nodePath) && fs.existsSync(candidate.mcpServerPath));
+      .find(
+        candidate => fs.existsSync(candidate.nodePath) && fs.existsSync(candidate.mcpServerPath)
+      );
     if (!packagedRuntime) {
       throw new Error(`Generation ${id} is missing its packaged MCP runtime`);
     }
@@ -5411,7 +5410,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async reapDrainedGenerationsOnce(force = false): Promise<void> {
     const activeId = this.state.activeGenerationId;
-    let shouldRetryDrain = false;
     await this.reapUntrackedAglitAppRoots('generation-reap');
     await this.reapOrphanGenerationProfiles();
 
@@ -5475,7 +5473,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         }
         const connectedWebRtcPeerCount = generation.connectedWebRtcPeerSessionIds?.length ?? 0;
         if (connectedWebRtcPeerCount > 0) {
-          shouldRetryDrain = true;
           console.log(
             `[DeploySupervisor] Preserving draining generation ${generation.id}; ` +
               `${connectedWebRtcPeerCount} desktop WebRTC peer(s) are still connected.`
@@ -5498,7 +5495,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           : null;
         if (activeWorkCount !== null && activeWorkCount > 0) {
           this.unreadableDrainSince.delete(generation.id);
-          shouldRetryDrain = true;
           console.log(
             `[DeploySupervisor] Preserving draining generation ${generation.id}; ` +
               `${activeWorkCount} provider/task/tool operation(s) are still active.`
@@ -5514,7 +5510,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             : retiredAt;
         const providerIdleForMs = now() - lastProviderActivityAt;
         if (providerIdleForMs < PROVIDER_IDLE_HANDOFF_GRACE_MS) {
-          shouldRetryDrain = true;
           console.log(
             `[DeploySupervisor] Preserving draining generation ${generation.id} for ` +
               `${Math.ceil((PROVIDER_IDLE_HANDOFF_GRACE_MS - providerIdleForMs) / 1000)}s of provider idle grace.`
@@ -5525,7 +5520,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           const unreadableSince = this.unreadableDrainSince.get(generation.id) ?? now();
           this.unreadableDrainSince.set(generation.id, unreadableSince);
           const unreadableForMs = now() - unreadableSince;
-          shouldRetryDrain = true;
           console.warn(
             `[DeploySupervisor] Drain status is unreadable for ${generation.id}; ` +
               `preserving it after ${Math.round(unreadableForMs / 1000)}s because work ownership is unknown.`
@@ -5541,7 +5535,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       await terminateProcessTree(generationRootPid);
       const remainingProcessPids = processTreePids.filter(isPidAlive);
       if (remainingProcessPids.length > 0) {
-        shouldRetryDrain = true;
         console.error(
           `[DeploySupervisor] Generation ${generation.id} still owns live process resources ` +
             `after retirement was requested; preserving pins for pids ${remainingProcessPids.join(', ')}.`
@@ -5563,11 +5556,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       );
     }
     this.persistState();
-    if (shouldRetryDrain) {
-      setTimeout(() => {
-        void this.reapDrainedGenerations();
-      }, GENERATION_SWAP_GRACE_MS).unref?.();
-    }
+    // The supervisor owns one fixed 10-second reap interval. Do not create an additional retry
+    // timer for every preserved drain: overlapping self-schedules multiply health probes and log
+    // traffic for long-running provider generations. The fixed interval performs the next check.
   }
 }
 
