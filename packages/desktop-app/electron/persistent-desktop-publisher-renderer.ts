@@ -21,6 +21,7 @@ declare global {
 let active: PersistentDesktopPublisherOrchestration | null = null;
 let capture: MediaStream | null = null;
 let pollTimer: number | null = null;
+let pollInFlight = false;
 let heartbeatTimer: number | null = null;
 let publisherSessionId: string | null = null;
 let operationTail = Promise.resolve();
@@ -29,12 +30,17 @@ const attachedViewers = new Set<string>();
 const pendingExactViewers = new Map<string, PersistentDesktopPublisherOrchestration>();
 const attachedViewerScopes = new Map<string, PersistentDesktopPublisherOrchestration>();
 const latestExactViewerByScope = new Map<string, string>();
+const exactViewerWaits = new Map<string, Promise<void>>();
+const orchestrationScopeSeenAt = new Map<string, number>();
 // ScreenCaptureKit source discovery can take 15–20 seconds on a cold or busy
 // managed macOS VM. Do not abort a healthy first capture and trigger a retry
 // loop just before the native picker resolves.
 const CAPTURE_START_TIMEOUT_MS = 40_000;
 const EXACT_VIEWER_INPUT_READY_TIMEOUT_MS = 20_000;
 const EXACT_VIEWER_INPUT_RETRY_DELAY_MS = 500;
+const ORCHESTRATION_POLL_INTERVAL_MS = 5_000;
+const ORCHESTRATION_SCOPE_TTL_MS = 2 * 60_000;
+const EXACT_VIEWER_STATUS_INTERVAL_MS = 5_000;
 
 const publisherSourceKey = (value: PersistentDesktopPublisherOrchestration): string =>
   [value.deviceId, value.streamId].join('\u001f');
@@ -127,7 +133,7 @@ const captureTarget = async (request: PersistentDesktopPublisherOrchestration) =
   }
 };
 
-const waitForExactViewerInput = async (
+const runExactViewerInputWait = async (
   request: PersistentDesktopPublisherOrchestration
 ): Promise<void> => {
   const viewerSessionId = request.viewerSessionId;
@@ -137,6 +143,8 @@ const waitForExactViewerInput = async (
   pendingExactViewers.set(viewerSessionId, request);
   const deadline = Date.now() + EXACT_VIEWER_INPUT_READY_TIMEOUT_MS;
   let lastError: unknown = null;
+  let retryDelayMs = EXACT_VIEWER_INPUT_RETRY_DELAY_MS;
+  let lastStatusAt = 0;
   do {
     if (!isLatestExactViewerRequest(request)) {
       pendingExactViewers.delete(viewerSessionId);
@@ -175,21 +183,22 @@ const waitForExactViewerInput = async (
       }
       lastError = error;
       const message = error instanceof Error ? error.message : String(error);
-      // The publisher renderer is intentionally hidden. Mirror this bounded
-      // attachment diagnostic through the existing status bridge so managed
-      // rollout logs expose why an exact viewer is not protocol-ready.
-      window.persistentDesktopPublisher.reportStatus({
-        state: 'publishing',
-        publisherSessionId: publisherSessionId ?? undefined,
-        sessionId: request.sessionId,
-        viewerSessionId,
-        message: `Waiting for exact viewer input ${viewerSessionId}: ${message}`,
-      });
-      logPublisherEvent('viewer-input-attach-pending', { viewerSessionId, message });
+      if (Date.now() - lastStatusAt >= EXACT_VIEWER_STATUS_INTERVAL_MS) {
+        lastStatusAt = Date.now();
+        // The publisher renderer is intentionally hidden. Rate-limit this diagnostic so one
+        // unavailable viewer cannot amplify status events and logs under load.
+        window.persistentDesktopPublisher.reportStatus({
+          state: 'publishing',
+          publisherSessionId: publisherSessionId ?? undefined,
+          sessionId: request.sessionId,
+          viewerSessionId,
+          message: `Waiting for exact viewer input ${viewerSessionId}: ${message}`,
+        });
+        logPublisherEvent('viewer-input-attach-pending', { viewerSessionId, message });
+      }
       if (Date.now() >= deadline) break;
-      await new Promise<void>(resolve =>
-        window.setTimeout(resolve, EXACT_VIEWER_INPUT_RETRY_DELAY_MS)
-      );
+      await new Promise<void>(resolve => window.setTimeout(resolve, retryDelayMs));
+      retryDelayMs = Math.min(4_000, retryDelayMs * 2);
     }
   } while (Date.now() < deadline);
   throw new Error(
@@ -199,10 +208,36 @@ const waitForExactViewerInput = async (
   );
 };
 
+const waitForExactViewerInput = (
+  request: PersistentDesktopPublisherOrchestration
+): Promise<void> => {
+  const viewerSessionId = request.viewerSessionId;
+  if (!viewerSessionId) return Promise.resolve();
+  const existing = exactViewerWaits.get(viewerSessionId);
+  if (existing) return existing;
+  const wait = runExactViewerInputWait(request).finally(() => {
+    if (exactViewerWaits.get(viewerSessionId) === wait) {
+      exactViewerWaits.delete(viewerSessionId);
+      pendingExactViewers.delete(viewerSessionId);
+    }
+  });
+  exactViewerWaits.set(viewerSessionId, wait);
+  return wait;
+};
+
 const pollOrchestration = async () => {
+  pollTimer = null;
+  if (pollInFlight) return;
   if (!CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) return;
   if (orchestrationScopes.size === 0) return;
+  pollInFlight = true;
   try {
+    const scopeExpiry = Date.now() - ORCHESTRATION_SCOPE_TTL_MS;
+    for (const scopeKey of [...orchestrationScopes.keys()]) {
+      if ((orchestrationScopeSeenAt.get(scopeKey) ?? 0) >= scopeExpiry) continue;
+      orchestrationScopes.delete(scopeKey);
+      orchestrationScopeSeenAt.delete(scopeKey);
+    }
     for (const viewerSessionId of [...attachedViewers]) {
       if (hasPersistentCloudflareRealtimeViewerInput(viewerSessionId)) continue;
       attachedViewers.delete(viewerSessionId);
@@ -210,33 +245,9 @@ const pollOrchestration = async () => {
       attachedViewerScopes.delete(viewerSessionId);
       if (viewerScope) {
         pendingExactViewers.set(viewerSessionId, viewerScope);
+        void waitForExactViewerInput(viewerScope).catch(() => undefined);
       }
       logPublisherEvent('viewer-input-detached', { viewerSessionId });
-    }
-    // Viewer creation already knows the exact Cloudflare control session. Attach
-    // it directly so input readiness never waits for an eventually-consistent
-    // KV prefix listing. Creation and DataChannel establishment are separate
-    // requests, so keep retrying until the local viewer channel exists.
-    for (const [viewerSessionId, viewerScope] of [...pendingExactViewers]) {
-      if (!isLatestExactViewerRequest(viewerScope)) {
-        pendingExactViewers.delete(viewerSessionId);
-        continue;
-      }
-      try {
-        await attachPersistentCloudflareRealtimeViewerInput(viewerSessionId);
-        pendingExactViewers.delete(viewerSessionId);
-        attachedViewers.add(viewerSessionId);
-        attachedViewerScopes.set(viewerSessionId, viewerScope);
-        logPublisherEvent('viewer-input-attached-exact', {
-          viewerSessionId,
-          attachedViewers: attachedViewers.size,
-        });
-      } catch (error) {
-        logPublisherEvent('viewer-input-attach-pending', {
-          viewerSessionId,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
     }
     for (const request of orchestrationScopes.values()) {
       const state = await window.persistentDesktopPublisher.discoverOrchestration(request);
@@ -276,14 +287,20 @@ const pollOrchestration = async () => {
   } catch (error) {
     console.warn('[PersistentDesktopPublisher] orchestration poll failed', error);
   } finally {
-    if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
-      pollTimer = window.setTimeout(pollOrchestration, 1_000);
+    pollInFlight = false;
+    if (
+      CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED &&
+      active != null &&
+      orchestrationScopes.size > 0
+    ) {
+      pollTimer = window.setTimeout(pollOrchestration, ORCHESTRATION_POLL_INTERVAL_MS);
     }
   }
 };
 
 const applyOrchestration = async (request: PersistentDesktopPublisherOrchestration) => {
   if (!isLatestExactViewerRequest(request)) return;
+  orchestrationScopeSeenAt.set(orchestrationScopeKey(request), Date.now());
   if (request.viewerSessionId && !attachedViewers.has(request.viewerSessionId)) {
     pendingExactViewers.set(request.viewerSessionId, request);
   } else if (request.viewerSessionId) {
@@ -310,6 +327,7 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
       sessionId: request.sessionId,
       sourceScopes: orchestrationScopes.size,
     });
+    if (pollTimer == null) void pollOrchestration();
     return;
   }
   if (pollTimer != null) window.clearTimeout(pollTimer);
@@ -317,6 +335,7 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
   await stopPersistentCloudflareRealtimePublisher();
   capture?.getTracks().forEach(track => track.stop());
   orchestrationScopes.clear();
+  orchestrationScopeSeenAt.clear();
   attachedViewers.clear();
   attachedViewerScopes.clear();
   pendingExactViewers.clear();
@@ -457,9 +476,11 @@ window.persistentDesktopPublisher.onSuspend(() => {
       capture = null;
       active = null;
       orchestrationScopes.clear();
+      orchestrationScopeSeenAt.clear();
       attachedViewers.clear();
       attachedViewerScopes.clear();
       pendingExactViewers.clear();
+      exactViewerWaits.clear();
       latestExactViewerByScope.clear();
       window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
     });
