@@ -55,7 +55,6 @@ import { TaskRunEnqueueService } from './task-run-enqueue-service';
 import { getTaskProgressIntervalMs } from './task-progress-update-contract';
 import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
-import { readPhysicalMobileStreamCompletionEvidence } from './physical-mobile-stream-completion-guard';
 import {
   readTaskProviderLimitCooldown,
   recordTaskProviderLimitCooldown,
@@ -6309,21 +6308,6 @@ export class TaskSchedulerService {
           status: 'succeeded',
           finishedAt,
           summary: `Task "${task.name || task.id}" closed its provider turn with unresolved todos.`,
-        });
-        await this.taskService.updateTask(task.id, {
-          nextRunAt: null,
-          status: 'active',
-        });
-        return;
-      }
-      const physicalStreamEvidence = readPhysicalMobileStreamCompletionEvidence(task);
-      if (physicalStreamEvidence.required && !physicalStreamEvidence.valid) {
-        await this.taskService.recordTaskRun(task.id, {
-          ...reconciledRun,
-          status: 'succeeded',
-          finishedAt,
-          summary:
-            `Task "${task.name || task.id}" closed its provider turn without required physical iPhone and Android stream evidence. ${physicalStreamEvidence.error || ''}`.trim(),
         });
         await this.taskService.updateTask(task.id, {
           nextRunAt: null,
