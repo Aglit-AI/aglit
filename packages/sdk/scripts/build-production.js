@@ -8,6 +8,7 @@
  */
 
 const { execSync } = require('child_process');
+const esbuild = require('esbuild');
 const fs = require('fs');
 const path = require('path');
 
@@ -39,7 +40,7 @@ const OBFUSCATION_CONFIG = {
   stringArrayWrappersChainedCalls: true,
   stringArrayThreshold: 0.5,
   transformObjectKeys: false, // Keep object keys for API compatibility
-  unicodeEscapeSequence: false
+  unicodeEscapeSequence: false,
 };
 
 async function obfuscateFile(filePath) {
@@ -81,12 +82,15 @@ async function main() {
 
   for (const file of jsFiles) {
     try {
-      execSync(
-        `npx esbuild "${file}" --outfile="${file}" --allow-overwrite --minify --target=es2020`,
-        { cwd: ROOT_DIR, stdio: 'pipe' }
-      );
+      const source = fs.readFileSync(file, 'utf8');
+      const result = esbuild.transformSync(source, {
+        loader: 'js',
+        minify: true,
+        target: 'es2020',
+      });
+      fs.writeFileSync(file, result.code, 'utf8');
     } catch (error) {
-      console.error(`  Failed to minify: ${path.basename(file)}`);
+      console.error(`  Failed to minify: ${path.basename(file)} - ${error.message}`);
     }
   }
 
