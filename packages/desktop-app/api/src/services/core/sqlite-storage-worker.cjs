@@ -162,6 +162,11 @@ if (taskRuntimeRunsSchema && !taskRuntimeRunsSchema.includes("'starting'")) {
   `);
 }
 
+runSqliteStartup(`
+  CREATE INDEX IF NOT EXISTS task_runtime_run_active_task
+    ON task_runtime_runs(task_id, state, updated_at DESC);
+`);
+
 const taskRuntimeRunColumns = new Set(
   database
     .prepare('PRAGMA table_info(task_runtime_runs)')
@@ -408,7 +413,20 @@ function executeTaskRuntime(action, payload) {
         `
         )
         .get(taskId);
-      if (activeTaskRun) return activeTaskRun;
+      if (activeTaskRun) {
+        const priority = Number(payload.priority);
+        if (Number.isInteger(priority) && priority >= 0 && priority <= 2) {
+          database
+            .prepare(
+              `UPDATE task_runtime_runs SET priority = ?, updated_at = ?
+               WHERE id = ? AND priority != ?`
+            )
+            .run(priority, now, activeTaskRun.id, priority);
+        }
+        return database
+          .prepare('SELECT * FROM task_runtime_runs WHERE id = ?')
+          .get(activeTaskRun.id);
+      }
       database
         .prepare(
           `
@@ -431,6 +449,26 @@ function executeTaskRuntime(action, payload) {
           Number(payload.availableAt || now),
           now,
           now
+        );
+      // A timed continuation keeps the same deterministic trigger identity across retries. If its
+      // prior attempt failed, revive that durable row instead of returning the terminal row and
+      // making every scheduler tick report a successful no-op launch. Successful rows remain
+      // idempotent, and user-cancelled rows are never revived here.
+      database
+        .prepare(
+          `UPDATE task_runtime_runs SET state = 'waiting', priority = ?, payload = ?,
+             resource_key = ?, owner_id = NULL, lease_expires_at = NULL, provider_pid = NULL,
+             available_at = ?, enqueued_at = ?, started_at = NULL, finished_at = NULL, updated_at = ?
+           WHERE trigger_key = ? AND trigger_kind = 'time' AND state = 'failed'`
+        )
+        .run(
+          Number(payload.priority),
+          payload.payload == null ? null : JSON.stringify(payload.payload),
+          payload.resourceKey ? String(payload.resourceKey) : null,
+          Number(payload.availableAt || now),
+          now,
+          now,
+          String(payload.triggerKey)
         );
       return database
         .prepare('SELECT * FROM task_runtime_runs WHERE trigger_key = ?')
@@ -718,6 +756,19 @@ function executeTaskRuntime(action, payload) {
       );
     return Number(result.changes) > 0;
   }
+  if (action === 'run.set-priority') {
+    const priority = Number(payload.priority);
+    if (!Number.isInteger(priority) || priority < 0 || priority > 2) {
+      throw new Error(`Invalid durable task priority: ${payload.priority}`);
+    }
+    const result = database
+      .prepare(
+        `UPDATE task_runtime_runs SET priority = ?, updated_at = ?
+         WHERE id = ? AND state IN ('waiting', 'starting', 'running', 'paused') AND priority != ?`
+      )
+      .run(priority, now, String(payload.runId), priority);
+    return Number(result.changes) > 0;
+  }
   if (action === 'run.recover-expired') {
     const result = database
       .prepare(
@@ -750,6 +801,15 @@ function executeTaskRuntime(action, payload) {
          ORDER BY started_at DESC, updated_at DESC LIMIT 1`
       )
       .get(String(payload.sessionId));
+  }
+  if (action === 'run.get-active-task') {
+    return database
+      .prepare(
+        `SELECT * FROM task_runtime_runs
+         WHERE task_id = ? AND state IN ('starting', 'running')
+         ORDER BY started_at DESC, updated_at DESC LIMIT 1`
+      )
+      .get(String(payload.taskId));
   }
   if (action === 'run.list-owned-providers') {
     return database
@@ -812,6 +872,29 @@ function executeTaskRuntime(action, payload) {
           now
         );
       return true;
+    })();
+  }
+  if (action === 'progress.release') {
+    return database.transaction(() => {
+      const eventKey = String(payload.eventKey);
+      const nudgeEventKey = String(payload.nudgeEventKey);
+      const notification = database
+        .prepare('DELETE FROM task_runtime_notifications WHERE event_key = ?')
+        .run(eventKey);
+      const progressEvent = database
+        .prepare(
+          "DELETE FROM task_runtime_events WHERE idempotency_key = ? AND type = 'task_progress_update'"
+        )
+        .run(eventKey);
+      const nudgeEvent = database
+        .prepare(
+          "DELETE FROM task_runtime_events WHERE idempotency_key = ? AND type = 'task.progress_nudge'"
+        )
+        .run(nudgeEventKey);
+      return (
+        Number(notification.changes) + Number(progressEvent.changes) + Number(nudgeEvent.changes) >
+        0
+      );
     })();
   }
   throw new Error(`Unsupported task runtime action: ${action}`);

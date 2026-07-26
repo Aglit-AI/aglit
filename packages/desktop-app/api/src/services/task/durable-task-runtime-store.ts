@@ -317,6 +317,13 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime<boolean>('run.set-state', { runId, state, ownerId });
   }
 
+  setPriority(runId: string, priority: DurableTaskPriority): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.set-priority', {
+      runId,
+      priority: priorityRank[priority],
+    });
+  }
+
   recoverExpired(): Promise<number> {
     return this.storage.taskRuntime<number>('run.recover-expired');
   }
@@ -342,6 +349,10 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime<boolean>('progress.claim', input);
   }
 
+  releaseProgressUpdate(input: { eventKey: string; nudgeEventKey: string }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('progress.release', input);
+  }
+
   async list(limit = 100): Promise<DurableTaskRun[]> {
     const rows = await this.storage.taskRuntime<RuntimeRunRow[]>('run.list', { limit });
     return rows.map(row => mapRun(row)!);
@@ -355,6 +366,13 @@ export class DurableTaskRuntimeStore {
   async getActiveBySessionId(sessionId: string): Promise<DurableTaskRun | null> {
     const row = await this.storage.taskRuntime<RuntimeRunRow | null>('run.get-active-session', {
       sessionId,
+    });
+    return mapRun(row);
+  }
+
+  async getActiveByTaskId(taskId: string): Promise<DurableTaskRun | null> {
+    const row = await this.storage.taskRuntime<RuntimeRunRow | null>('run.get-active-task', {
+      taskId,
     });
     return mapRun(row);
   }

@@ -247,7 +247,10 @@ const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS = 2 * 60_000;
 const DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS = 60_000;
-const DEFAULT_TASK_PROVIDER_RESTART_RETRY_MS = 15 * 60_000;
+// Provider interruption recovery is distinct from ordinary task failure retry. A stopped provider
+// already owns an exact durable run/session and should be reattached promptly at every priority;
+// normal admission limits still decide when P1/P2 work may consume a provider slot.
+const DEFAULT_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
 const P0_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
 // Token resolution and provider bootstrap can exceed 20 seconds under deploy/build pressure.
 // Keep the claimed owner long enough for a legitimately launched provider to attach, while
@@ -1597,6 +1600,7 @@ export class TaskSchedulerService {
   private tickInFlight: Promise<void> | null = null;
   private tickInFlightStartedAt = 0;
   private leaseCheckInFlight: Promise<void> | null = null;
+  private durableMaintenanceInFlight: Promise<void> | null = null;
   private emailTriggerTickInFlight: Promise<void> | null = null;
   private readonly runningTaskCounts = new Map<string, number>();
   private readonly runningTaskKeyCounts = new Map<string, number>();
@@ -1692,27 +1696,62 @@ export class TaskSchedulerService {
       this.leaseStaleMs
     );
     if (acquired) {
+      // Persisted provider activity is intentionally allowed to go quiet while Codex waits on a
+      // long-running tool, approval, or model response. Refresh the exact session-scoped process
+      // snapshot before lease renewal so a healthy provider is not mistaken for an expired one
+      // merely because its activity timestamp crossed the idle threshold.
+      await this.ensureLiveTaskProcessSessionIdsFresh();
+      // A supervisor health timeout can outlive the scheduler lease while task providers keep
+      // running through the stable supervisor. Renew those exact provider-owned runs before the
+      // bulk expired-row recovery clears their provider PIDs. Recovering first creates a race in
+      // which healthy work is moved to `waiting`, then has to be rediscovered from weaker session
+      // evidence (and can be delayed behind unrelated backlog work).
+      await this.renewOwnedProviderRunLeases(`${source}:pre-recovery`);
       const recovered = await this.durableRuntime.recoverExpired();
       if (recovered > 0) {
         appendTaskSchedulerDebugLog('durable_runtime.recovered_expired', { source, recovered });
       }
-      // A prior tick may have recovered the row and then exited before reconciliation. Inspect all
-      // waiting rows on every lease acquisition so an exact live task/session/PID owner cannot be
-      // stranded in waiting or mistaken for permission to launch a duplicate provider.
-      await this.reconcileRecoveredDurableRuns();
-      await this.renewOwnedProviderRunLeases(source);
+      // Historical recovery may inspect hundreds of rows and wait for a provider to reattach.
+      // Never serialize current task admission behind that maintenance pass. Atomic durable claims
+      // remain the single-flight boundary if recovery and admission reach the same waiting row.
+      this.runDurableMaintenanceIfIdle(source);
     }
     return acquired;
+  }
+
+  private runDurableMaintenanceIfIdle(source: string): void {
+    if (this.disposed || this.durableMaintenanceInFlight) return;
+    const maintenance = (async () => {
+      // Live provider leases were renewed synchronously before expired-row recovery. Keep the
+      // slower orphan reconciliation off the admission path so historical backlog cannot stall
+      // current task scheduling.
+      await this.reconcileRecoveredDurableRuns();
+    })()
+      .catch(error => {
+        appendTaskSchedulerDebugLog('durable_runtime.maintenance_error', {
+          source,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        if (this.durableMaintenanceInFlight === maintenance) {
+          this.durableMaintenanceInFlight = null;
+        }
+      });
+    this.durableMaintenanceInFlight = maintenance;
   }
 
   private async renewOwnedProviderRunLeases(source: string): Promise<void> {
     const leaseMs = Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000);
     const runs = await this.durableRuntime.listOwnedProviderRuns(this.leaseOwnerId);
+    const liveTaskProcessSessionIds = this.liveTaskProcessSessionIds;
     for (const run of runs) {
       let providerPid = run.providerPid;
       let providerAlive =
         run.sessionId && providerPid
-          ? this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, providerPid)
+          ? this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, providerPid) ||
+            (liveTaskProcessSessionIds.has(run.sessionId) &&
+              this.isManagedProviderProcessAlive(providerPid))
           : false;
       if (run.sessionId && !providerAlive) {
         const replacementPid = this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
@@ -1741,6 +1780,13 @@ export class TaskSchedulerService {
         }
       }
       if (!run.sessionId || !providerPid || !providerAlive) {
+        if (
+          providerPid &&
+          !this.isManagedProviderProcessAlive(providerPid) &&
+          (await this.reconcileDurableRunTerminalHandoff(run, source))
+        ) {
+          continue;
+        }
         if (
           providerPid &&
           !this.isManagedProviderProcessAlive(providerPid) &&
@@ -1778,7 +1824,15 @@ export class TaskSchedulerService {
         renewed,
       });
       if (renewed) {
-        await this.nudgeOverdueTaskProgress(run, source);
+        void this.nudgeOverdueTaskProgress(run, source).catch(error => {
+          appendTaskSchedulerDebugLog('task.progress_nudge.failed', {
+            source,
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
       }
     }
   }
@@ -1888,13 +1942,17 @@ export class TaskSchedulerService {
   private async restartRecoveredTaskProvider(
     task: Task,
     run: DurableTaskRun
-  ): Promise<number | null> {
-    if (!run.sessionId || isTaskSchedulingDisabled(task)) return null;
+  ): Promise<{ providerPid: number | null; dispatched: boolean }> {
+    if (!run.sessionId || isTaskSchedulingDisabled(task)) {
+      return { providerPid: null, dispatched: false };
+    }
     const agentId = getConfiguredTaskAgentId(task);
-    if (!agentId) return null;
+    if (!agentId) return { providerPid: null, dispatched: false };
 
     const eventKey = this.getRecoveredTaskProviderRestartEventKey(task, run);
-    if (await this.durableRuntime.getEvent(eventKey)) return null;
+    if (await this.durableRuntime.getEvent(eventKey)) {
+      return { providerPid: null, dispatched: false };
+    }
     await this.durableRuntime.appendEvent({
       runId: run.id,
       type: 'run.provider_restart_requested',
@@ -1903,14 +1961,25 @@ export class TaskSchedulerService {
     });
 
     try {
+      const taskIdentity = [task.ticketId, task.name].filter(Boolean).join(' — ');
+      const taskObjective = (task.description || task.name || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 2_000);
       await this.toolsProviderService.executeTool(
         TOOL_IDS.chat,
         {
           action: 'queue_message',
           agent_id: agentId,
           session_id: run.sessionId,
-          message:
+          message: [
             'The task provider was interrupted. Continue the existing task and unresolved todos in this exact session; do not create a replacement task, run, or session.',
+            `Task: ${taskIdentity || task.id}`,
+            `Internal task ID: ${task.id}`,
+            taskObjective ? `Objective: ${taskObjective}` : null,
+          ]
+            .filter((line): line is string => Boolean(line))
+            .join('\n'),
           resume_inactive_session: true,
           hidden: true,
           focus: false,
@@ -1935,7 +2004,7 @@ export class TaskSchedulerService {
         sessionId: run.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return null;
+      return { providerPid: null, dispatched: false };
     }
 
     const deadline = Date.now() + DEFAULT_TASK_PROVIDER_REATTACH_WAIT_MS;
@@ -1964,7 +2033,7 @@ export class TaskSchedulerService {
       sessionId: run.sessionId,
       providerPid,
     });
-    return providerPid;
+    return { providerPid, dispatched: true };
   }
 
   private getRecoveredTaskProviderRestartEventKey(task: Task, run: DurableTaskRun): string {
@@ -2045,6 +2114,22 @@ export class TaskSchedulerService {
       }
       if (run.state !== 'waiting') continue;
       task ??= await this.taskService.getTask(run.taskId).catch(() => null);
+      if (await this.reconcileDurableRunTerminalHandoff(run, 'durable-maintenance')) {
+        continue;
+      }
+      if (task) {
+        const taskPriority = getTaskPriority(task);
+        if (run.priority !== taskPriority) {
+          const updated = await this.durableRuntime.setPriority(run.id, taskPriority);
+          appendTaskSchedulerDebugLog('durable_runtime.priority_reconciled', {
+            taskId: run.taskId,
+            runId: run.id,
+            priorPriority: run.priority,
+            priority: taskPriority,
+            updated,
+          });
+        }
+      }
       if (task?.status === 'paused') {
         await this.durableRuntime.setState(run.id, 'paused');
         appendTaskSchedulerDebugLog('durable_runtime.paused_task_run_reconciled', {
@@ -2115,6 +2200,30 @@ export class TaskSchedulerService {
       if (!run.sessionId) {
         continue;
       }
+      if (task && (await this.isTaskSessionShared(task.id, run.sessionId))) {
+        await this.durableRuntime.finish({
+          runId: run.id,
+          state: 'failed',
+          eventType: 'run.shared_session_retired',
+          eventKey: `${run.id}:shared-session-retired`,
+          payload: {
+            taskId: run.taskId,
+            sessionId: run.sessionId,
+            reason: 'shared_task_session',
+          },
+        });
+        await this.taskService.updateTask(task.id, {
+          status: 'active',
+          nextRunAt: new Date().toISOString(),
+          chatSessionId: null,
+        });
+        appendTaskSchedulerDebugLog('durable_runtime.shared_session_retired', {
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+        });
+        continue;
+      }
       // A recovered provider may still be alive even though lease recovery cleared the durable
       // PID. Adopt that exact process without consuming a new admission slot. When no provider is
       // alive, reserve capacity before claiming the row: otherwise every scheduler tick claims and
@@ -2182,11 +2291,28 @@ export class TaskSchedulerService {
       // recoverExpired() deliberately clears provider_pid when it relinquishes an expired lease.
       // The provider process itself may still be alive and connected through the stable supervisor,
       // so recover its exact task/session identity before launching a replacement.
+      let providerRestartDispatched = false;
       if (!recoveredProviderPid && task) {
-        recoveredProviderPid = await this.restartRecoveredTaskProvider(task, claimed);
+        const restart = await this.restartRecoveredTaskProvider(task, claimed);
+        recoveredProviderPid = restart.providerPid;
+        providerRestartDispatched = restart.dispatched;
       }
       recoveryAdmission?.reservation.release();
       if (!recoveredProviderPid) {
+        if (providerRestartDispatched) {
+          // Provider creation is asynchronous and can legitimately outlive the short PID polling
+          // window under load. Keep the exact durable owner/lease established above so the late
+          // provider can attach to this run. Requeueing here clears owner_id before attachment,
+          // causing the provider to be rejected and relaunched in a tight loop. If attachment
+          // never arrives, ordinary lease expiry makes the run recoverable without duplicates.
+          appendTaskSchedulerDebugLog('durable_runtime.provider_restart_awaiting_attach', {
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+            ownerId: this.leaseOwnerId,
+          });
+          continue;
+        }
         await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
         continue;
       }
@@ -2641,6 +2767,17 @@ export class TaskSchedulerService {
     return new Set(this.liveTaskProcessSessionIds);
   }
 
+  private async ensureLiveTaskProcessSessionIdsFresh(): Promise<void> {
+    const scanAgeMs = Date.now() - this.liveTaskProcessScanStartedAt;
+    if (!this.liveTaskProcessScanInFlight && scanAgeMs >= LIVE_TASK_PROCESS_SCAN_TTL_MS) {
+      this.liveTaskProcessScanStartedAt = Date.now();
+      this.liveTaskProcessScanInFlight = this.refreshLiveTaskProcessSessionIds().finally(() => {
+        this.liveTaskProcessScanInFlight = null;
+      });
+    }
+    await this.liveTaskProcessScanInFlight;
+  }
+
   private async refreshLiveTaskProcessSessionIds(): Promise<void> {
     const output = await new Promise<string>(resolve => {
       execFile(
@@ -2678,10 +2815,10 @@ export class TaskSchedulerService {
       if (residentCapacityBySessionId.get(sessionId) === false) {
         continue;
       }
-      if (
-        this.isScheduledTaskSession(sessionId) &&
-        this.isPersistedProviderInvocationAlive(sessionId)
-      ) {
+      // The MCP stdio process command contains the exact task session ID and exits with its Codex
+      // provider. It is stronger evidence of a live cross-generation provider than a persisted
+      // lastActivity timestamp, which legitimately goes quiet during long tools and model waits.
+      if (this.isScheduledTaskSession(sessionId)) {
         sessionIds.add(sessionId);
       }
     }
@@ -3684,7 +3821,6 @@ export class TaskSchedulerService {
       task => !isTaskSchedulingDisabled(task) && matchesWebhookTrigger(task.trigger, event)
     );
     const p0TaskIds = getP0TaskIds(tasks);
-
     if (isTaskResumptionDisabled() && matchingTasks.length > 0) {
       appendTaskSchedulerDebugLog('webhook_tasks.skipped', {
         reason: 'task_resumption_disabled',
@@ -3708,10 +3844,12 @@ export class TaskSchedulerService {
       if (incompleteDependencyIds.length > 0) {
         continue;
       }
+      const activeDurableRun = await this.durableRuntime.getActiveByTaskId(task.id);
       if (
         this.hasActiveRun(task.id) ||
         this.hasActiveRunForKey(singleFlightKey) ||
-        this.hasActiveProviderForTask(task)
+        this.hasActiveProviderForTask(task) ||
+        activeDurableRun?.taskId === task.id
       ) {
         continue;
       }
@@ -4286,10 +4424,16 @@ export class TaskSchedulerService {
       }
 
       const singleFlightKey = this.getTaskSingleFlightKey(task.id);
+      // The durable row is the cross-generation single-flight authority. Resolve it by task ID at
+      // the launch boundary instead of relying on a bounded tick-wide snapshot or session metadata:
+      // new/recovered tasks may not have persisted chatSessionId yet, and large histories can push
+      // their active row beyond the snapshot, producing a launch storm.
+      const activeDurableRun = await this.durableRuntime.getActiveByTaskId(task.id);
       if (
         this.hasActiveRun(task.id) ||
         this.hasActiveRunForKey(singleFlightKey) ||
-        this.hasActiveProviderForTask(task)
+        this.hasActiveProviderForTask(task) ||
+        activeDurableRun?.taskId === task.id
       ) {
         dueCandidates[dueCandidates.length - 1].reason = 'already_active';
         const timeTrigger = getTimeTrigger(task.trigger);
@@ -4474,6 +4618,18 @@ export class TaskSchedulerService {
     );
   }
 
+  private async isTaskSessionShared(taskId: string, sessionId: string | null): Promise<boolean> {
+    if (!sessionId) return false;
+    const tasks = await this.taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: false,
+      includeSessionMetadata: false,
+    });
+    return tasks.some(
+      candidate => candidate.id !== taskId && this.getExistingTaskSessionId(candidate) === sessionId
+    );
+  }
+
   private getTaskRunNodeSessionId(run: TaskRunDetail | null | undefined): string | null {
     if (!run) {
       return null;
@@ -4565,15 +4721,17 @@ export class TaskSchedulerService {
     const configuredAgentId = getConfiguredTaskAgentId(task);
     const existingTaskSessionId =
       this.getExistingTaskSessionId(persistedTask) ?? this.getExistingTaskSessionId(task);
+    const sharedTaskSession = await this.isTaskSessionShared(task.id, existingTaskSessionId);
     const existingTaskSessionPresent = Boolean(
       existingTaskSessionId &&
       configuredAgentId &&
       readPersistedChatDispatchEvidence(configuredAgentId, existingTaskSessionId).sessionPresent
     );
     const shouldUseFreshRunSession =
-      (triggerSource === 'manual' || triggerSource === 'scenario') &&
-      this.isCreateChatTaskWithExplicitSession(task) &&
-      !existingTaskSessionPresent;
+      sharedTaskSession ||
+      ((triggerSource === 'manual' || triggerSource === 'scenario') &&
+        this.isCreateChatTaskWithExplicitSession(task) &&
+        !existingTaskSessionPresent);
     const latestRun = shouldUseFreshRunSession ? null : await this.getLatestTaskRun(task.id);
     const persistedTaskNextRunAt =
       typeof persistedTask.nextRunAt === 'string' ? Date.parse(persistedTask.nextRunAt) : NaN;
@@ -4585,14 +4743,20 @@ export class TaskSchedulerService {
       ((Number.isFinite(persistedTaskNextRunAt) && persistedTaskNextRunAt <= startedAt.getTime()) ||
         (Number.isFinite(taskNextRunAt) && taskNextRunAt <= startedAt.getTime()));
     const latestRunNodeSessionId = this.getTaskRunNodeSessionId(latestRun);
+    const latestRunSessionIsShared = await this.isTaskSessionShared(
+      task.id,
+      latestRunNodeSessionId
+    );
     const newTaskSessionId = `task-${task.id}-${runId}`;
     const reusableTaskSessionId =
-      (shouldPreferLatestRunSession ? latestRunNodeSessionId : null) ??
+      (shouldPreferLatestRunSession && !latestRunSessionIsShared ? latestRunNodeSessionId : null) ??
       (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(persistedTask)) ??
       (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(task)) ??
       (shouldUseFreshRunSession || shouldPreferLatestRunSession
         ? null
-        : this.getTaskRunResumeSessionId(latestRun));
+        : latestRunSessionIsShared
+          ? null
+          : this.getTaskRunResumeSessionId(latestRun));
     const isChatTask = task.sequence?.tool?.config?.toolId === TOOL_IDS.chat;
     const reusableChatSessionEvidence =
       reusableTaskSessionId && isChatTask && configuredAgentId
@@ -4608,7 +4772,7 @@ export class TaskSchedulerService {
     let taskSessionId =
       options?.runtime?.sessionId ??
       (reusableChatSessionExists ? reusableTaskSessionId : null) ??
-      (shouldUseFreshRunSession ? runId : newTaskSessionId);
+      (shouldUseFreshRunSession && !sharedTaskSession ? runId : newTaskSessionId);
     const scheduledTimeTrigger = getTimeTrigger(task.trigger);
     const onceTriggerIdentity =
       scheduledTimeTrigger?.frequency === 'once'
@@ -5396,7 +5560,9 @@ export class TaskSchedulerService {
     run: TaskRunDetail,
     now: Date
   ): Promise<Date> {
-    const retryAt = new Date(now.getTime() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS);
+    // This is a runtime/provider interruption, not a task failure. Keep it immediately eligible;
+    // the scheduler's priority and concurrency admission controls when it actually resumes.
+    const retryAt = new Date(now.getTime());
     const failedRun: TaskRunDetail = {
       ...run,
       status: 'failed',
@@ -5546,6 +5712,67 @@ export class TaskSchedulerService {
       }
     }
     return null;
+  }
+
+  /**
+   * A provider can outlive the Electron generation that launched it. In that case the active
+   * generation owns durable recovery but never receives the original provider promise callback.
+   * Reconcile the session's persisted terminal handoff before treating a dead child as an
+   * interruption; otherwise a completed task is requeued and can repeat work or notifications.
+   */
+  private async reconcileDurableRunTerminalHandoff(
+    run: DurableTaskRun,
+    source: string
+  ): Promise<boolean> {
+    if (!run.sessionId) return false;
+
+    const task = await this.taskService.getTask(run.taskId).catch(() => null);
+    const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
+    if (!task || !persistedRun || persistedRun.status !== 'running') return false;
+
+    const handoff = this.readTaskRunUserHandoff(persistedRun);
+    const terminalReason = handoff
+      ? ({ type: 'handoff', ...handoff } as const)
+      : this.readTaskRunFinalMessageCompletion(persistedRun)
+        ? ({ type: 'final_message' } as const)
+        : null;
+    if (!terminalReason) return false;
+
+    try {
+      await this.recordUserHandoffRunningTaskRun(task, persistedRun, terminalReason, new Date());
+      const finished = await this.durableRuntime.finish({
+        runId: run.id,
+        ...(run.ownerId === this.leaseOwnerId ? { ownerId: this.leaseOwnerId } : {}),
+        state: 'succeeded',
+        eventType: 'run.succeeded',
+        eventKey: `${run.id}:recovered-terminal-handoff`,
+        payload: {
+          taskId: run.taskId,
+          sessionId: run.sessionId,
+          terminalReason:
+            terminalReason.type === 'handoff' ? terminalReason.action : terminalReason.type,
+        },
+      });
+      if (!finished) return false;
+      appendTaskSchedulerDebugLog('durable_runtime.terminal_handoff_reconciled', {
+        source,
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        terminalReason:
+          terminalReason.type === 'handoff' ? terminalReason.action : terminalReason.type,
+      });
+      return true;
+    } catch (error) {
+      appendTaskSchedulerDebugLog('durable_runtime.terminal_handoff_reconcile_failed', {
+        source,
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
   }
 
   private readTaskRunTodosResolved(run: TaskRunDetail): boolean {
