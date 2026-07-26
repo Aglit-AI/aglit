@@ -23,9 +23,11 @@ function lowerDeployProcessPriority() {
     return;
   }
   try {
-    os.setPriority(process.pid, 0);
+    const currentPriority = os.getPriority(process.pid);
+    const deployPriority = Math.max(currentPriority, 10);
+    os.setPriority(process.pid, deployPriority);
     console.log(
-      '[Deploy] Running build/deploy process at normal CPU priority with background I/O.'
+      `[Deploy] Running build/deploy process at nice +${deployPriority} with background I/O.`
     );
   } catch (error) {
     console.warn(
@@ -627,11 +629,13 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     project: '@aglit-ai/aglit-workspace',
     trackedPrefixes: ['packages/aglit-workspace/'],
     dependents: [],
+    outputMarker: 'packages/aglit-workspace/dist/defaults/agents/user-agents.json',
   },
   {
     project: '@aglit-ai/enterprise-workspace',
     trackedPrefixes: ['packages/enterprise-workspace/'],
     dependents: [],
+    outputMarker: 'packages/enterprise-workspace/dist/defaults/workspaces',
   },
 ];
 const PUBLIC_API_REMOTE_ACCESS_DEPLOY_PREFIXES = [
@@ -1031,9 +1035,9 @@ function acquireDeployLock({ forceUnlock = false } = {}) {
     const inheritedLockToken = normalizeOptionalString(process.env.AGLIT_DEPLOY_LOCK_TOKEN);
     const reentrantChild = Boolean(
       inheritedLockToken &&
-        existingLock.token === inheritedLockToken &&
-        lockPid === process.ppid &&
-        processExists(lockPid)
+      existingLock.token === inheritedLockToken &&
+      lockPid === process.ppid &&
+      processExists(lockPid)
     );
     if (reentrantChild) {
       log(`Joined parent deploy lock owned by pid=${lockPid}.`);
@@ -2722,8 +2726,14 @@ function runManagedWorkspaceBuilds({ files = null, env = process.env }) {
     const isChanged = files.some(filePath =>
       rule.trackedPrefixes.some(prefix => filePath.startsWith(prefix))
     );
-    if (!isChanged) {
+    const outputMissing =
+      typeof rule.outputMarker === 'string' &&
+      !fs.existsSync(path.join(REPO_ROOT, rule.outputMarker));
+    if (!isChanged && !outputMissing) {
       continue;
+    }
+    if (outputMissing) {
+      log(`Building ${rule.project}; required managed output is missing: ${rule.outputMarker}`);
     }
     selectedProjects.add(rule.project);
     for (const dependent of rule.dependents) {
@@ -5149,8 +5159,7 @@ function syncManagedWorkspaceResources(resourcesDir) {
 
   for (const { source, target } of workspaceSources) {
     if (!fs.existsSync(source)) {
-      log(`Skipping managed workspace resource sync; source missing: ${source}`);
-      continue;
+      throw new Error(`Required managed workspace resource source is missing: ${source}`);
     }
     fs.mkdirSync(target, { recursive: true });
     fs.cpSync(source, target, {
@@ -5159,6 +5168,31 @@ function syncManagedWorkspaceResources(resourcesDir) {
       force: true,
       errorOnExist: false,
     });
+  }
+
+  const primaryAgentPath = path.join(
+    workspaceResourcesDir,
+    'aglit-workspace',
+    'agents',
+    'user-agents.json'
+  );
+  let primaryAgents;
+  try {
+    primaryAgents = JSON.parse(fs.readFileSync(primaryAgentPath, 'utf8'));
+  } catch (error) {
+    throw new Error(
+      `Managed workspace payload is missing a readable primary agent manifest at ${primaryAgentPath}: ${error.message}`
+    );
+  }
+  const agentRecords = Array.isArray(primaryAgents)
+    ? primaryAgents
+    : Array.isArray(primaryAgents?.agents)
+      ? primaryAgents.agents
+      : [];
+  if (!agentRecords.some(agent => agent && agent.id === 'aglit-agle-agent')) {
+    throw new Error(
+      `Managed workspace payload does not contain the required aglit-agle-agent in ${primaryAgentPath}`
+    );
   }
 }
 
@@ -8734,27 +8768,27 @@ function extractCommittedSource(sourceCommit, sourceRoot) {
     let extractStderr = '';
     let settled = false;
 
-    archive.stderr.on('data', (chunk) => {
+    archive.stderr.on('data', chunk => {
       archiveStderr += chunk.toString();
     });
-    extract.stderr.on('data', (chunk) => {
+    extract.stderr.on('data', chunk => {
       extractStderr += chunk.toString();
     });
-    extract.stdin.on('error', (error) => {
+    extract.stdin.on('error', error => {
       if (error?.code !== 'EPIPE' && !settled) {
         settled = true;
         archive.kill('SIGTERM');
         reject(error);
       }
     });
-    archive.on('error', (error) => {
+    archive.on('error', error => {
       if (!settled) {
         settled = true;
         extract.kill('SIGTERM');
         reject(error);
       }
     });
-    extract.on('error', (error) => {
+    extract.on('error', error => {
       if (!settled) {
         settled = true;
         archive.kill('SIGTERM');
@@ -8779,11 +8813,11 @@ function extractCommittedSource(sourceCommit, sourceRoot) {
       );
     };
 
-    archive.on('close', (code) => {
+    archive.on('close', code => {
       archiveExitCode = code;
       finish();
     });
-    extract.on('close', (code) => {
+    extract.on('close', code => {
       extractExitCode = code;
       finish();
     });
@@ -8816,7 +8850,8 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   ).trim();
   const sourceBranch = getCurrentBranch();
   const requestedBaseCommit = normalizeOptionalString(process.env.AGLIT_DEPLOY_BASE_REVISION);
-  const baseCommit = requestedBaseCommit || normalizeOptionalString(managedBundleMetadata?.commitSha);
+  const baseCommit =
+    requestedBaseCommit || normalizeOptionalString(managedBundleMetadata?.commitSha);
   const changedFiles = baseCommit
     ? getGitDiffFiles(baseCommit, sourceCommit)
     : getGitDiffFiles(`${sourceCommit}^`, sourceCommit);
@@ -8875,7 +8910,10 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     toolingOverlay: {
       deployScript: {
         archivedSha256: archivedDeployScriptSha256,
-        orchestratorSha256: crypto.createHash('sha256').update(orchestratorDeployScript).digest('hex'),
+        orchestratorSha256: crypto
+          .createHash('sha256')
+          .update(orchestratorDeployScript)
+          .digest('hex'),
       },
       buildInfoScript: {
         archivedSha256: archivedBuildInfoScriptSha256,
@@ -8894,13 +8932,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   const pnpmExecutable = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
   execFileSync(
     pnpmExecutable,
-    [
-      'install',
-      '--offline',
-      '--frozen-lockfile',
-      '--filter',
-      '@aglit-ai/desktop-app...',
-    ],
+    ['install', '--offline', '--frozen-lockfile', '--filter', '@aglit-ai/desktop-app...'],
     {
       cwd: sourceRoot,
       env: deployCommandEnv(process.env),
@@ -8920,12 +8952,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     AGLIT_MANAGED_FAST_REUSE_BUILD: '0',
     AGLIT_MANAGED_ROLLOUT_CHANGED_FILES: JSON.stringify(changedFiles),
   };
-  const managedDevicesSecretsRoot = path.join(
-    REPO_ROOT,
-    'packages',
-    'managed-devices',
-    'secrets'
-  );
+  const managedDevicesSecretsRoot = path.join(REPO_ROOT, 'packages', 'managed-devices', 'secrets');
   if (!normalizeOptionalString(childEnv.AGLIT_MANAGED_DEVICES_SECRETS_ROOT)) {
     childEnv.AGLIT_MANAGED_DEVICES_SECRETS_ROOT = managedDevicesSecretsRoot;
   }
