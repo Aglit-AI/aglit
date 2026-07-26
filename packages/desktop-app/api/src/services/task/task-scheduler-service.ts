@@ -3178,6 +3178,24 @@ export class TaskSchedulerService {
       resumePausedSession(run.sessionId);
       await clearSessionPausedByUser(run.sessionId, getConfiguredTaskAgentId(task));
     }
+    const persistedRun = await this.taskService.getTaskRun(task.id, run.id).catch(() => null);
+    const wasFinalizedForPause = Boolean(
+      persistedRun?.status === 'cancelled' &&
+        persistedRun.errorDetails ===
+          'The task entered a terminal status; its durable provider owner and running task record were stopped together.'
+    );
+    if (persistedRun && wasFinalizedForPause) {
+      const {
+        finishedAt: _finishedAt,
+        errorDetails: _errorDetails,
+        ...reopenedPersistedRun
+      } = persistedRun;
+      await this.taskService.recordTaskRun(task.id, {
+        ...reopenedPersistedRun,
+        status: 'running',
+        summary: `Task "${task.name || task.id}" resumed in its existing run and session.`,
+      });
+    }
     // Publish the active task state before reopening the durable row. Recovery maintenance uses
     // this record as the pause authority, so the reverse order leaves a window where a stale
     // maintenance pass can immediately put the just-resumed run back into `paused`.
@@ -3189,6 +3207,9 @@ export class TaskSchedulerService {
       waitingCondition: null,
     });
     if (!(await this.durableRuntime.resume(run.id))) {
+      if (persistedRun && wasFinalizedForPause) {
+        await this.taskService.recordTaskRun(task.id, persistedRun);
+      }
       await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null });
       return null;
     }
