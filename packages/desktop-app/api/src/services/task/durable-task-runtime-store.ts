@@ -252,6 +252,18 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime<boolean>('run.adopt-provider-owner', input);
   }
 
+  takeoverStaleProviderOwner(input: {
+    runId: string;
+    taskId: string;
+    sessionId: string;
+    priorOwnerId: string;
+    priorProviderPid: number | null;
+    ownerId: string;
+    leaseMs: number;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.takeover-stale-provider-owner', input);
+  }
+
   requeueOwnedProviderRun(input: {
     runId: string;
     ownerId: string;
@@ -358,6 +370,10 @@ export class DurableTaskRuntimeStore {
     return rows.map(row => mapRun(row)!);
   }
 
+  async listRecoveryCandidates(limit = 500): Promise<DurableTaskRun[]> {
+    const rows = await this.storage.taskRuntime<RuntimeRunRow[]>('run.list-recovery', { limit });
+    return rows.map(row => mapRun(row)!);
+  }
   async get(runId: string): Promise<DurableTaskRun | null> {
     const row = await this.storage.taskRuntime<RuntimeRunRow | null>('run.get', { runId });
     return mapRun(row);

@@ -632,6 +632,68 @@ function executeTaskRuntime(action, payload) {
       );
     return Number(result.changes) > 0;
   }
+  if (action === 'run.takeover-stale-provider-owner') {
+    return runTransaction(() => {
+      const runId = String(payload.runId);
+      const row = database
+        .prepare(
+          `SELECT * FROM task_runtime_runs
+           WHERE id = ? AND task_id = ? AND session_id = ? AND owner_id = ?
+             AND state IN ('starting', 'running') AND provider_pid IS ?`
+        )
+        .get(
+          runId,
+          String(payload.taskId),
+          String(payload.sessionId),
+          String(payload.priorOwnerId),
+          payload.priorProviderPid == null ? null : Number(payload.priorProviderPid)
+        );
+      if (!row) return false;
+
+      const ownerId = String(payload.ownerId);
+      const expiresAt = now + Number(payload.leaseMs);
+      if (row.resource_key) {
+        const existingLease = database
+          .prepare('SELECT run_id, expires_at FROM task_runtime_leases WHERE resource_key = ?')
+          .get(row.resource_key);
+        if (
+          existingLease &&
+          existingLease.run_id !== runId &&
+          Number(existingLease.expires_at) > now
+        ) {
+          return false;
+        }
+        database
+          .prepare(
+            `INSERT INTO task_runtime_leases(resource_key, owner_id, run_id, expires_at, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(resource_key) DO UPDATE SET owner_id = excluded.owner_id,
+               run_id = excluded.run_id, expires_at = excluded.expires_at,
+               updated_at = excluded.updated_at`
+          )
+          .run(row.resource_key, ownerId, runId, expiresAt, now);
+      }
+
+      const result = database
+        .prepare(
+          `UPDATE task_runtime_runs SET state = 'starting', owner_id = ?, lease_expires_at = ?,
+             provider_pid = NULL, updated_at = ?
+           WHERE id = ? AND task_id = ? AND session_id = ? AND owner_id = ?
+             AND state IN ('starting', 'running') AND provider_pid IS ?`
+        )
+        .run(
+          ownerId,
+          expiresAt,
+          now,
+          runId,
+          String(payload.taskId),
+          String(payload.sessionId),
+          String(payload.priorOwnerId),
+          payload.priorProviderPid == null ? null : Number(payload.priorProviderPid)
+        );
+      return Number(result.changes) > 0;
+    });
+  }
   if (action === 'run.requeue-owned-provider') {
     const result = database
       .prepare(
@@ -781,6 +843,27 @@ function executeTaskRuntime(action, payload) {
       )
       .run(now, now, now);
     return Number(result.changes);
+  }
+  if (action === 'run.list-recovery') {
+    const limit = Math.max(1, Math.min(500, Number(payload.limit || 500)));
+    return database
+      .prepare(
+        `SELECT * FROM task_runtime_runs
+         ORDER BY
+           priority ASC,
+           CASE state
+             WHEN 'running' THEN 0
+             WHEN 'starting' THEN 1
+             WHEN 'waiting' THEN 2
+             WHEN 'failed' THEN 3
+             WHEN 'paused' THEN 4
+             ELSE 5
+           END ASC,
+           updated_at DESC,
+           enqueued_at DESC
+         LIMIT ?`
+      )
+      .all(limit);
   }
   if (action === 'run.list') {
     const limit = Math.max(1, Math.min(500, Number(payload.limit || 100)));

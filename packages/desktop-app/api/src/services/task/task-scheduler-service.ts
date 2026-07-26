@@ -2046,8 +2046,38 @@ export class TaskSchedulerService {
     return `${run.id}:provider-restart-requested:${getTaskPriority(task)}:${retryBucket}`;
   }
 
+  private async reconcileLiveProviderPersistedRun(run: DurableTaskRun): Promise<void> {
+    const task = await this.taskService.getTask(run.taskId).catch(() => null);
+    if (task?.status !== 'active') return;
+    const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
+    if (
+      !persistedRun ||
+      persistedRun.status !== 'failed' ||
+      !this.isRuntimeInterruptionFailure(persistedRun)
+    ) {
+      return;
+    }
+    const { finishedAt: _finishedAt, errorDetails: _errorDetails, ...resumedRun } = persistedRun;
+    await this.taskService.recordTaskRun(run.taskId, {
+      ...resumedRun,
+      status: 'running',
+      summary: `Task "${task.name || run.taskId}" resumed after a provider interruption.`,
+    });
+    await this.taskService.updateTask(run.taskId, {
+      status: 'active',
+      nextRunAt: null,
+    });
+    appendTaskSchedulerDebugLog('durable_runtime.live_provider_persisted_run_reconciled', {
+      taskId: run.taskId,
+      runId: run.id,
+      sessionId: run.sessionId,
+      providerPid: run.providerPid,
+      ownerId: this.leaseOwnerId,
+    });
+  }
+
   private async reconcileRecoveredDurableRuns(): Promise<void> {
-    const runs = await this.durableRuntime.list(500);
+    const runs = await this.durableRuntime.listRecoveryCandidates(500);
     const liveRunsByTaskSession = new Map<string, (typeof runs)[number]>();
     const liveRunsByTask = new Map<string, (typeof runs)[number]>();
     for (const run of runs) {
@@ -2089,10 +2119,108 @@ export class TaskSchedulerService {
           });
         }
       }
+      await this.reconcileLiveProviderPersistedRun(run);
     }
     for (const run of runs) {
       if (run.attempt === 0) continue;
       let task: Task | null = null;
+      if (
+        run.sessionId &&
+        run.ownerId &&
+        run.ownerId !== this.leaseOwnerId &&
+        (run.state === 'starting' || run.state === 'running')
+      ) {
+        const persistedProviderPid = this.readPersistedProviderInvocationPid(
+          run.sessionId,
+          run.taskId
+        );
+        const durableProviderAlive = Boolean(
+          run.providerPid &&
+          this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
+        );
+        const persistedProviderAlive = Boolean(
+          persistedProviderPid && this.isManagedProviderProcessAlive(persistedProviderPid)
+        );
+        const priorOwnerPid = Number.parseInt(
+          run.ownerId.slice(run.ownerId.lastIndexOf(':') + 1),
+          10
+        );
+        const localGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local';
+        const priorOwnerGenerationId = run.ownerId.slice(0, run.ownerId.lastIndexOf(':'));
+        const priorOwnerStillEligible =
+          priorOwnerGenerationId === localGenerationId &&
+          Number.isFinite(priorOwnerPid) &&
+          this.isManagedProviderProcessAlive(priorOwnerPid);
+        if (!durableProviderAlive && !persistedProviderAlive && !priorOwnerStillEligible) {
+          task = await this.taskService.getTask(run.taskId).catch(() => null);
+          const persistedRun = await this.taskService
+            .getTaskRun(run.taskId, run.id)
+            .catch(() => null);
+          const recoverableProjection =
+            persistedRun?.status === 'running' ||
+            (persistedRun?.status === 'failed' && this.isRuntimeInterruptionFailure(persistedRun));
+          if (task?.status === 'active' && persistedRun && recoverableProjection) {
+            const recoveryAdmission = reserveAutomaticProviderStart({
+              source: 'stale-recovery',
+              reservationId: `task-scheduler:${run.id}:generation-recovery:${run.attempt + 1}`,
+              sessionIds: [run.sessionId],
+              taskIds: [run.taskId, task.ticketId].filter(
+                (value): value is string => typeof value === 'string' && value.length > 0
+              ),
+              priority: getTaskPriority(task),
+            });
+            if (!recoveryAdmission.accepted) continue;
+            const takenOver = await this.durableRuntime.takeoverStaleProviderOwner({
+              runId: run.id,
+              taskId: run.taskId,
+              sessionId: run.sessionId,
+              priorOwnerId: run.ownerId,
+              priorProviderPid: run.providerPid,
+              ownerId: this.leaseOwnerId,
+              leaseMs: Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000),
+            });
+            if (!takenOver) {
+              recoveryAdmission.reservation.release();
+              continue;
+            }
+            const claimed = await this.durableRuntime.get(run.id);
+            appendTaskSchedulerDebugLog('durable_runtime.stale_generation_owner_taken_over', {
+              taskId: run.taskId,
+              runId: run.id,
+              sessionId: run.sessionId,
+              priorOwnerId: run.ownerId,
+              ownerId: this.leaseOwnerId,
+              priorProviderPid: run.providerPid,
+            });
+            if (claimed) {
+              await this.preserveDurableProviderRecovery(
+                task,
+                persistedRun,
+                claimed,
+                'stale_generation_takeover'
+              );
+              const restart = await this.restartRecoveredTaskProvider(task, claimed);
+              recoveryAdmission.reservation.release();
+              if (!restart.providerPid) {
+                if (restart.dispatched) {
+                  appendTaskSchedulerDebugLog('durable_runtime.provider_restart_awaiting_attach', {
+                    taskId: run.taskId,
+                    runId: run.id,
+                    sessionId: run.sessionId,
+                    ownerId: this.leaseOwnerId,
+                    takeover: true,
+                  });
+                } else {
+                  await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
+                }
+              }
+            } else {
+              recoveryAdmission.reservation.release();
+            }
+          }
+        }
+        continue;
+      }
       if (run.state === 'failed' && run.sessionId) {
         task = await this.taskService.getTask(run.taskId).catch(() => null);
         const latestRun = task ? await this.getLatestTaskRun(run.taskId) : null;
@@ -5270,6 +5398,54 @@ export class TaskSchedulerService {
     );
   }
 
+  private isDurableProviderRecoveryPending(
+    durableRun: DurableTaskRun | null | undefined,
+    persistedRun: TaskRunDetail
+  ): boolean {
+    if (
+      !durableRun ||
+      durableRun.id !== persistedRun.id ||
+      !durableRun.sessionId ||
+      durableRun.sessionId !== persistedRun.chatSessionId
+    ) {
+      return false;
+    }
+    return (
+      durableRun.state === 'waiting' ||
+      durableRun.state === 'starting' ||
+      durableRun.state === 'running'
+    );
+  }
+  private async preserveDurableProviderRecovery(
+    task: Task,
+    persistedRun: TaskRunDetail,
+    durableRun: DurableTaskRun | null | undefined,
+    source: string
+  ): Promise<boolean> {
+    if (!this.isDurableProviderRecoveryPending(durableRun, persistedRun)) {
+      return false;
+    }
+    if (persistedRun.status === 'failed' && this.isRuntimeInterruptionFailure(persistedRun)) {
+      const { finishedAt: _finishedAt, errorDetails: _errorDetails, ...resumedRun } = persistedRun;
+      await this.taskService.recordTaskRun(task.id, {
+        ...resumedRun,
+        status: 'running',
+        summary: `Task "${task.name || task.id}" is recovering its interrupted provider.`,
+      });
+    }
+    await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
+    appendTaskSchedulerDebugLog('task.durable_provider_recovery_preserved', {
+      source,
+      taskId: task.id,
+      ticketId: task.ticketId,
+      runId: persistedRun.id,
+      sessionId: persistedRun.chatSessionId,
+      durableState: durableRun?.state,
+      durableOwnerId: durableRun?.ownerId,
+      durableProviderPid: durableRun?.providerPid,
+    });
+    return true;
+  }
   private isUnresolvedTodoFailure(run: TaskRunDetail | null | undefined): boolean {
     const text = this.getTaskRunFailureText(run);
     return (
@@ -6210,22 +6386,14 @@ export class TaskSchedulerService {
         const latestRunStatus = latestRun?.status ?? null;
         if (latestRun && latestRunStatus === 'running') {
           const durableRun = await this.durableRuntime.get(latestRun.id).catch(() => null);
-          const durableProviderStartupPending = Boolean(
-            durableRun &&
-              (durableRun.state === 'starting' ||
-                (durableRun.state === 'running' &&
-                  !durableRun.providerPid &&
-                  now.getTime() - durableRun.updatedAt < DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS))
-          );
-          if (durableProviderStartupPending) {
-            appendTaskSchedulerDebugLog('task.durable_provider_startup_pending', {
-              taskId: task.id,
-              ticketId: task.ticketId,
-              runId: latestRun.id,
-              durableState: durableRun?.state,
-              durableUpdatedAt: durableRun?.updatedAt,
-            });
-            await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'active' });
+          if (
+            await this.preserveDurableProviderRecovery(
+              task,
+              latestRun,
+              durableRun,
+              'running_projection'
+            )
+          ) {
             return null;
           }
           const handoff = this.readTaskRunUserHandoff(latestRun);
@@ -6323,6 +6491,17 @@ export class TaskSchedulerService {
           latestRunStatus === 'failed' &&
           this.isRuntimeInterruptionFailure(latestRun)
         ) {
+          const durableRun = await this.durableRuntime.get(latestRun.id).catch(() => null);
+          if (
+            await this.preserveDurableProviderRecovery(
+              task,
+              latestRun,
+              durableRun,
+              'failed_projection'
+            )
+          ) {
+            return null;
+          }
           // Runtime interruption retries are recovery state, not ordinary schedule catch-up.
           // Preserve them even when a one-time trigger did not opt into runOnNextAvailability:
           // otherwise a retry that becomes overdue while all slots are occupied is cleared by
