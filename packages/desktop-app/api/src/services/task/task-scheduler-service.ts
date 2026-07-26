@@ -3178,21 +3178,54 @@ export class TaskSchedulerService {
       resumePausedSession(run.sessionId);
       await clearSessionPausedByUser(run.sessionId, getConfiguredTaskAgentId(task));
     }
-    const persistedRun = await this.taskService.getTaskRun(task.id, run.id).catch(() => null);
+    let persistedRun: TaskRunDetail | null;
+    try {
+      persistedRun = await this.taskService.getTaskRun(task.id, run.id);
+    } catch (error) {
+      appendTaskSchedulerDebugLog('durable_runtime.resume_projection_read_failed', {
+        taskId: task.id,
+        runId: run.id,
+        sessionId: run.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+    appendTaskSchedulerDebugLog('durable_runtime.resume_projection_loaded', {
+      taskId: task.id,
+      runId: run.id,
+      sessionId: run.sessionId,
+      persistedRunFound: Boolean(persistedRun),
+      persistedRunStatus: persistedRun?.status ?? null,
+    });
+    if (!persistedRun) {
+      throw new Error(
+        `Cannot resume durable run ${run.id}: its persisted task-run projection is missing.`
+      );
+    }
     // This method only selects an explicitly requested durable `paused` row. If its paired task
     // run was projected as cancelled by the legacy pause path, that terminal projection is pause
     // bookkeeping—not a user cancellation—and must be reopened with the same run/session.
     const wasFinalizedForPause = persistedRun?.status === 'cancelled';
-    if (persistedRun && wasFinalizedForPause) {
+    if (wasFinalizedForPause) {
       const {
         finishedAt: _finishedAt,
         errorDetails: _errorDetails,
         ...reopenedPersistedRun
       } = persistedRun;
-      await this.taskService.recordTaskRun(task.id, {
+      const reopenedRun = await this.taskService.recordTaskRun(task.id, {
         ...reopenedPersistedRun,
         status: 'running',
         summary: `Task "${task.name || task.id}" resumed in its existing run and session.`,
+      });
+      if (reopenedRun.status !== 'running') {
+        throw new Error(
+          `Cannot resume durable run ${run.id}: persisted projection remained ${reopenedRun.status}.`
+        );
+      }
+      appendTaskSchedulerDebugLog('durable_runtime.resume_projection_reopened', {
+        taskId: task.id,
+        runId: run.id,
+        sessionId: run.sessionId,
       });
     }
     // Publish the active task state before reopening the durable row. Recovery maintenance uses
@@ -3206,7 +3239,7 @@ export class TaskSchedulerService {
       waitingCondition: null,
     });
     if (!(await this.durableRuntime.resume(run.id))) {
-      if (persistedRun && wasFinalizedForPause) {
+      if (wasFinalizedForPause) {
         await this.taskService.recordTaskRun(task.id, persistedRun);
       }
       await this.taskService.updateTask(task.id, { status: 'paused', nextRunAt: null });
