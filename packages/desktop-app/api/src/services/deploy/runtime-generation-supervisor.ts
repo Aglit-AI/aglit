@@ -1508,6 +1508,80 @@ const readBuildInfoForAppPath = (appPath: string): ReturnType<typeof getDesktopB
   return null;
 };
 
+const REQUIRED_MAC_NATIVE_ARTIFACT_PATHS = [
+  path.join('bin', 'screen-capture-helper'),
+  path.join('bin', 'screen-capture-helper.app', 'Contents', 'MacOS', 'screen-capture-helper'),
+];
+
+export type NativeArtifactProvenanceResult =
+  | { ok: true }
+  | {
+      ok: false;
+      reason:
+        | 'missing_build_info'
+        | 'missing_manifest'
+        | 'invalid_path'
+        | 'missing_file'
+        | 'hash_mismatch';
+      artifactPath?: string;
+      expectedSha256?: string;
+      actualSha256?: string;
+    };
+
+export const verifyNativeArtifactProvenance = (
+  appPath: string,
+  platform: NodeJS.Platform = process.platform
+): NativeArtifactProvenanceResult => {
+  if (platform !== 'darwin') {
+    return { ok: true };
+  }
+  const buildInfo = readBuildInfoForAppPath(appPath);
+  if (!buildInfo) {
+    return { ok: false, reason: 'missing_build_info' };
+  }
+  const runtimeRoot = path.resolve(resolveRuntimeRootForAppPath(appPath));
+  const runtimeRootPrefix = `${runtimeRoot}${path.sep}`;
+  for (const requiredArtifactPath of REQUIRED_MAC_NATIVE_ARTIFACT_PATHS) {
+    const manifestEntry = buildInfo.files?.find(file => file.path === requiredArtifactPath);
+    if (!manifestEntry || !/^[a-f0-9]{64}$/i.test(manifestEntry.sha256)) {
+      return {
+        ok: false,
+        reason: 'missing_manifest',
+        artifactPath: requiredArtifactPath,
+      };
+    }
+    const artifactPath = path.resolve(runtimeRoot, requiredArtifactPath);
+    if (!artifactPath.startsWith(runtimeRootPrefix)) {
+      return {
+        ok: false,
+        reason: 'invalid_path',
+        artifactPath: requiredArtifactPath,
+      };
+    }
+    let bytes: Buffer;
+    try {
+      bytes = fs.readFileSync(artifactPath);
+    } catch {
+      return {
+        ok: false,
+        reason: 'missing_file',
+        artifactPath: requiredArtifactPath,
+      };
+    }
+    const actualSha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    if (actualSha256 !== manifestEntry.sha256 || bytes.length !== manifestEntry.bytes) {
+      return {
+        ok: false,
+        reason: 'hash_mismatch',
+        artifactPath: requiredArtifactPath,
+        expectedSha256: manifestEntry.sha256,
+        actualSha256,
+      };
+    }
+  }
+  return { ok: true };
+};
+
 export const resolvePersistentPublisherRelease = (
   appPath: string
 ): { appPath: string; fingerprint: string } | null => {
@@ -4817,6 +4891,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         typeof body.generationId === 'string' && body.generationId.trim()
           ? body.generationId.trim()
           : `gen-${Date.now().toString(36)}`;
+      const nativeArtifactProvenance = verifyNativeArtifactProvenance(appPath);
+      if (!nativeArtifactProvenance.ok) {
+        jsonResponse(res, 409, {
+          success: false,
+          error: 'native_artifact_provenance_invalid',
+          requestedGenerationId: generationId,
+          activeGenerationId: this.state.activeGenerationId,
+          ...nativeArtifactProvenance,
+        });
+        return;
+      }
       if (this.promotionInFlightGenerationId) {
         jsonResponse(res, 409, {
           success: false,
