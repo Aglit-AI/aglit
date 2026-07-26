@@ -4945,6 +4945,23 @@ export class SystemToolsProvider {
       };
     }
 
+    const executionMetadata = context?.metadata ?? {};
+    const isBackgroundTaskExecution =
+      typeof executionMetadata.taskId === 'string' ||
+      typeof executionMetadata.taskRunId === 'string' ||
+      executionMetadata.hiddenFromConversation === true;
+    if (isBackgroundTaskExecution) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'Background task execution cannot expand the Aglit UI. Use p1_livestream action="view" or action="get" for proof; only the user may open a stream preview.',
+          },
+        ],
+        isError: true,
+      };
+    }
+
     // Emit event to frontend to expand the stream
     emitEventToSession(sessionId, {
       type: 'live_stream_expand',
