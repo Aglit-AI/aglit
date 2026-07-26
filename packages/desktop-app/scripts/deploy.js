@@ -8710,7 +8710,79 @@ function sha256Path(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
-function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
+function extractCommittedSource(sourceCommit, sourceRoot) {
+  return new Promise((resolve, reject) => {
+    const archive = spawn('git', ['archive', '--format=tar', sourceCommit], {
+      cwd: REPO_ROOT,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const extract = spawn('tar', ['-xf', '-', '-C', sourceRoot], {
+      stdio: ['pipe', 'inherit', 'pipe'],
+    });
+    let archiveExitCode = null;
+    let extractExitCode = null;
+    let archiveStderr = '';
+    let extractStderr = '';
+    let settled = false;
+
+    archive.stderr.on('data', (chunk) => {
+      archiveStderr += chunk.toString();
+    });
+    extract.stderr.on('data', (chunk) => {
+      extractStderr += chunk.toString();
+    });
+    extract.stdin.on('error', (error) => {
+      if (error?.code !== 'EPIPE' && !settled) {
+        settled = true;
+        archive.kill('SIGTERM');
+        reject(error);
+      }
+    });
+    archive.on('error', (error) => {
+      if (!settled) {
+        settled = true;
+        extract.kill('SIGTERM');
+        reject(error);
+      }
+    });
+    extract.on('error', (error) => {
+      if (!settled) {
+        settled = true;
+        archive.kill('SIGTERM');
+        reject(error);
+      }
+    });
+
+    const finish = () => {
+      if (settled || archiveExitCode === null || extractExitCode === null) {
+        return;
+      }
+      settled = true;
+      if (archiveExitCode === 0 && extractExitCode === 0) {
+        resolve();
+        return;
+      }
+      reject(
+        new Error(
+          `Committed source extraction failed (git archive ${archiveExitCode}, tar ${extractExitCode}). ` +
+            `${archiveStderr.trim()} ${extractStderr.trim()}`.trim()
+        )
+      );
+    };
+
+    archive.on('close', (code) => {
+      archiveExitCode = code;
+      finish();
+    });
+    extract.on('close', (code) => {
+      extractExitCode = code;
+      finish();
+    });
+    archive.stdout.pipe(extract.stdin);
+  });
+}
+
+async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
   const orchestratorCommit = runGit('git rev-parse HEAD');
   const requestedSourceCommit =
     normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha();
@@ -8728,7 +8800,6 @@ function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
   const stageId = `${sourceCommit.slice(0, 12)}-${Date.now()}-${process.pid}`;
   const stageRoot = path.join(DEPLOY_STATE_DIR, 'committed-source', stageId);
   const sourceRoot = path.join(stageRoot, 'source');
-  const archivePath = path.join(stageRoot, 'source.tar');
   const manifestPath = path.join(stageRoot, 'committed-source-manifest.json');
   const sourceDeployScript = path.join(
     sourceRoot,
@@ -8748,13 +8819,7 @@ function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
   const buildInfoScriptRepoPath = 'packages/desktop-app/scripts/write-build-info.js';
 
   fs.mkdirSync(sourceRoot, { recursive: true });
-  execFileSync(
-    'git',
-    ['archive', '--format=tar', `--output=${archivePath}`, sourceCommit],
-    { cwd: REPO_ROOT, stdio: 'inherit' }
-  );
-  execFileSync('tar', ['-xf', archivePath, '-C', sourceRoot], { stdio: 'inherit' });
-  fs.rmSync(archivePath, { force: true });
+  await extractCommittedSource(sourceCommit, sourceRoot);
 
   const archivedDeployScriptSha256 = sha256Path(sourceDeployScript);
   const archivedBuildInfoScriptSha256 = sha256Path(sourceBuildInfoScript);
@@ -9108,7 +9173,7 @@ async function main() {
         process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' &&
         (committedSourceRequested || hasTrackedWorkingTreeChanges())
       ) {
-        runManagedRolloutFromCommittedSource({ args, managedBundleMetadata });
+        await runManagedRolloutFromCommittedSource({ args, managedBundleMetadata });
         return;
       }
       precomputedReusableManagedBundle = tryReuseManagedMacBundle({
