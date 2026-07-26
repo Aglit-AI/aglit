@@ -241,19 +241,24 @@ export class CloudflareRealtimePublisher {
     }
   }
 
-  async attachViewerInput(viewerSessionId: string): Promise<void> {
+  async attachViewerInput(viewerSessionId: string, sourceDataChannelId?: number): Promise<void> {
     const pending = this.inputChannelAttachments.get(viewerSessionId);
     if (pending) return pending;
-    const attachment = this.attachViewerInputInternal(viewerSessionId).finally(() => {
-      if (this.inputChannelAttachments.get(viewerSessionId) === attachment) {
-        this.inputChannelAttachments.delete(viewerSessionId);
+    const attachment = this.attachViewerInputInternal(viewerSessionId, sourceDataChannelId).finally(
+      () => {
+        if (this.inputChannelAttachments.get(viewerSessionId) === attachment) {
+          this.inputChannelAttachments.delete(viewerSessionId);
+        }
       }
-    });
+    );
     this.inputChannelAttachments.set(viewerSessionId, attachment);
     return attachment;
   }
 
-  private async attachViewerInputInternal(viewerSessionId: string): Promise<void> {
+  private async attachViewerInputInternal(
+    viewerSessionId: string,
+    sourceDataChannelId?: number
+  ): Promise<void> {
     const existingChannel = this.inputChannels.get(viewerSessionId);
     if (existingChannel?.readyState === 'open') {
       return;
@@ -281,17 +286,31 @@ export class CloudflareRealtimePublisher {
     if (!descriptor) {
       throw new Error('Cloudflare Realtime did not attach the viewer input channel');
     }
+    const rawDescriptorId = (descriptor as { id?: unknown }).id;
+    const responseId =
+      typeof rawDescriptorId === 'number'
+        ? rawDescriptorId
+        : typeof rawDescriptorId === 'string' && rawDescriptorId.trim() !== ''
+          ? Number(rawDescriptorId)
+          : Number.NaN;
+    const negotiatedId = Number.isInteger(responseId) ? responseId : sourceDataChannelId;
     if (
-      typeof descriptor.id !== 'number' ||
-      !Number.isInteger(descriptor.id) ||
-      descriptor.id < 0 ||
-      descriptor.id > 65_534
+      typeof negotiatedId !== 'number' ||
+      !Number.isInteger(negotiatedId) ||
+      negotiatedId < 0 ||
+      negotiatedId > 65_534
     ) {
       throw new Error('Cloudflare Realtime returned an invalid viewer input channel id');
     }
+    if (!Number.isInteger(responseId)) {
+      console.warn('[CloudflareRealtimePublisher] Reusing discovered viewer input channel id', {
+        viewerSessionId,
+        sourceDataChannelId: negotiatedId,
+      });
+    }
     const channel = peer.createDataChannel(
       `${CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL}-${viewerSessionId}`,
-      { negotiated: true, id: descriptor.id, ordered: true }
+      { negotiated: true, id: negotiatedId, ordered: true }
     );
     this.inputChannels.set(viewerSessionId, channel);
     const acknowledgeChannel = (): void => {

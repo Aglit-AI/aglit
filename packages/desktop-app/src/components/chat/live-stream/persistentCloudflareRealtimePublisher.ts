@@ -101,12 +101,13 @@ export const bootstrapPersistentCloudflareRealtimePublisher = async (input: {
 };
 
 export const attachPersistentCloudflareRealtimeViewerInput = async (
-  viewerSessionId: string
+  viewerSessionId: string,
+  sourceDataChannelId?: number
 ): Promise<void> => {
   if (!publisher) {
     throw new Error('Persistent Cloudflare Realtime publisher is not running');
   }
-  await publisher.attachViewerInput(viewerSessionId);
+  await publisher.attachViewerInput(viewerSessionId, sourceDataChannelId);
 };
 
 export const hasPersistentCloudflareRealtimeViewerInput = (viewerSessionId: string): boolean =>

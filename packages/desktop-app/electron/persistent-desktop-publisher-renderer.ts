@@ -165,7 +165,7 @@ const runExactViewerInputWait = async (
       if (typeof sourceDataChannelId !== 'number') {
         throw new Error('Exact viewer local input descriptor is not available yet');
       }
-      await attachPersistentCloudflareRealtimeViewerInput(viewerSessionId);
+      await attachPersistentCloudflareRealtimeViewerInput(viewerSessionId, sourceDataChannelId);
       pendingExactViewers.delete(viewerSessionId);
       attachedViewers.add(viewerSessionId);
       attachedViewerScopes.set(viewerSessionId, request);
@@ -274,7 +274,7 @@ const pollOrchestration = async () => {
           attachedViewers.has(session.sessionId)
         )
           continue;
-        await attachPersistentCloudflareRealtimeViewerInput(session.sessionId);
+        await attachPersistentCloudflareRealtimeViewerInput(session.sessionId, inputDescriptor.id);
         attachedViewers.add(session.sessionId);
         attachedViewerScopes.set(session.sessionId, request);
         logPublisherEvent('viewer-input-attached', {

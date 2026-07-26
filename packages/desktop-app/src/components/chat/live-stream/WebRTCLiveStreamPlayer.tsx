@@ -67,6 +67,7 @@ type WebRTCLiveStreamPlayerProps = {
   suppressInteractionBlockedNotice?: boolean;
   streamType: VisualStreamType;
   interactiveContainerRef: RefObject<HTMLDivElement | null>;
+  keyboardCaptureInputRef: RefObject<HTMLInputElement | null>;
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onMouseDown?: (event: MouseEvent<HTMLDivElement>) => void;
   onMouseMove?: (event: MouseEvent<HTMLDivElement>) => void;
@@ -85,6 +86,7 @@ type WebRTCLiveStreamPlayerProps = {
   onTouchEnd?: (event: TouchEvent<HTMLDivElement>) => void;
   onTouchCancel?: (event: TouchEvent<HTMLDivElement>) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  onKeyboardCaptureText?: (text: string) => void;
   /** Called when local files are dropped onto the interactive stream area.
    * Coordinates are client-relative to the container; caller converts + forwards to remote + attachments.
    */
@@ -296,6 +298,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   suppressInteractionBlockedNotice = false,
   streamType,
   interactiveContainerRef,
+  keyboardCaptureInputRef,
   onClick,
   onMouseDown,
   onMouseMove,
@@ -314,6 +317,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onTouchEnd,
   onTouchCancel,
   onKeyDown,
+  onKeyboardCaptureText,
   onDropFiles,
   webRtcConnected,
   webRtcRemoteStream,
@@ -1673,6 +1677,26 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             : undefined
         }
       >
+        {isInteractive ? (
+          <input
+            ref={keyboardCaptureInputRef}
+            aria-label="Remote stream keyboard input"
+            data-testid="webrtc-live-stream-keyboard-capture"
+            className="pointer-events-none absolute left-0 top-0 h-px w-px overflow-hidden opacity-0"
+            autoCapitalize="none"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            tabIndex={-1}
+            onInput={event => {
+              const text = event.currentTarget.value;
+              event.currentTarget.value = '';
+              if (text) {
+                onKeyboardCaptureText?.(text);
+              }
+            }}
+          />
+        ) : null}
         {otherDesktopConnectionCount > 0 && !mobileClient ? (
           <div className="pointer-events-none absolute inset-x-4 top-4 z-40 flex justify-center">
             <div className="max-w-[min(28rem,calc(100vw-2rem))] rounded-full border border-white/35 bg-slate-950/88 px-3 py-1.5 text-center text-[11px] font-medium text-white shadow-lg backdrop-blur">

@@ -514,6 +514,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleDoubleClick,
     handleFileDrop,
     handleFixedKey,
+    handleKeyboardCaptureInput,
     handleKeyDown,
     handleMouseDown,
     handleMouseMove,
@@ -538,6 +539,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleVideoLoadedMetadata,
     handleWheel,
     interactiveContainerRef,
+    keyboardCaptureInputRef,
     keyPanelRows,
     localCursorOverlay,
     modifierPanelRows,
@@ -1098,6 +1100,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         localCursorOverlay={cursorOverlay}
         streamType={streamType}
         interactiveContainerRef={interactiveContainerRef}
+        keyboardCaptureInputRef={keyboardCaptureInputRef}
         onClick={isRtcInteractive && !appControlPickerOpen ? handleClick : undefined}
         onMouseDown={isRtcInteractive && !appControlPickerOpen ? handleMouseDown : undefined}
         onMouseMove={isRtcInteractive && !appControlPickerOpen ? handleMouseMove : undefined}
@@ -1118,6 +1121,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onTouchEnd={isRtcInteractive && !appControlPickerOpen ? handleTouchEnd : undefined}
         onTouchCancel={isRtcInteractive && !appControlPickerOpen ? handleTouchCancel : undefined}
         onKeyDown={isRtcInteractive && !appControlPickerOpen ? handleKeyDown : undefined}
+        onKeyboardCaptureText={
+          isRtcInteractive && !appControlPickerOpen ? handleKeyboardCaptureInput : undefined
+        }
         onDropFiles={
           isRtcInteractive && !appControlPickerOpen ? handleDropFilesForStream : undefined
         }

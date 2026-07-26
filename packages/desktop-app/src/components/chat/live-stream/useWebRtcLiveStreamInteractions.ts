@@ -1,6 +1,5 @@
 /* eslint-disable max-lines */
 import type {
-  FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent,
   PointerEvent,
@@ -381,14 +380,6 @@ export const useWebRtcLiveStreamInteractions = ({
   }, []);
   const releaseTrackedTouchPointer = useCallback((pointerId: number) => {
     activeTouchPointerIdsRef.current.delete(pointerId);
-  }, []);
-  const focusRemoteKeyboardCapture = useCallback(() => {
-    const captureInput = keyboardCaptureInputRef.current;
-    if (captureInput) {
-      captureInput.focus({ preventScroll: true });
-      return;
-    }
-    interactiveContainerRef.current?.focus({ preventScroll: true });
   }, []);
   const pointerDragStartRef = useRef<{
     x: number;
@@ -2119,6 +2110,7 @@ export const useWebRtcLiveStreamInteractions = ({
           activeTouchPointerIdsRef.current.size >= 2
         ) {
           suppressRemoteTouchPointerUntilReleaseRef.current = true;
+          suppressNextSyntheticClick();
           releaseActiveRemoteMouseButton('multi-touch pointer start', event.clientX, event.clientY);
           preventDefaultIfAllowed(event);
           event.stopPropagation();
@@ -2171,47 +2163,11 @@ export const useWebRtcLiveStreamInteractions = ({
           window.clearTimeout(touchDragHoldTimerRef.current);
           touchDragHoldTimerRef.current = null;
         }
-        if (target && interaction.isReady) {
-          pointerMouseButtonDownRef.current = true;
-          if (touchDragStartRef.current) {
-            touchDragStartRef.current.active = true;
-          }
-          suppressNextSyntheticClick();
-          updateLocalCursorOverlay(event.clientX, event.clientY, {
-            visible: true,
-            pressed: true,
-            pulse: true,
-            source: 'touch',
-          });
-          void interaction.mouseDown({
-            x: target.x,
-            y: target.y,
-            clickType: 'left',
-            coordinateSystem,
-          });
-        } else {
-          touchDragHoldTimerRef.current = window.setTimeout(() => {
-            touchDragHoldTimerRef.current = null;
-            const dragStart = touchDragStartRef.current;
-            const currentInteraction = interactionRef.current;
-            if (!dragStart || dragStart.active || !currentInteraction.isReady) {
-              return;
-            }
-            dragStart.active = true;
-            pointerMouseButtonDownRef.current = true;
-            updateLocalCursorOverlay(dragStart.clientX, dragStart.clientY, {
-              visible: true,
-              pressed: true,
-              source: 'touch',
-            });
-            void currentInteraction.mouseDown({
-              x: dragStart.x,
-              y: dragStart.y,
-              clickType: 'left',
-              coordinateSystem: dragStart.coordinateSystem,
-            });
-          }, TOUCH_HOLD_DRAG_DELAY_MS);
-        }
+        // Do not send a remote button-down while touch intent is ambiguous. A
+        // second finger can join at any point to begin a local pinch/pan, and a
+        // down followed by cancellation is still interpreted remotely as a click.
+        // Short stationary touches become one atomic click on pointer-up; moving
+        // a single finger only moves the remote pointer without holding a button.
         preventDefaultIfAllowed(event);
         event.stopPropagation();
         return;
@@ -2341,6 +2297,7 @@ export const useWebRtcLiveStreamInteractions = ({
           }
         };
         if (wasSuppressingRemoteTouch || activeGesture?.kind === 'two-finger') {
+          suppressNextSyntheticClick();
           cleanupTouchPointer();
           if (activeTouchPointerIdsRef.current.size === 0) {
             resetTrackedTouchSequence();
@@ -2657,13 +2614,12 @@ export const useWebRtcLiveStreamInteractions = ({
         };
         updateLocalCursorOverlay(event.clientX, event.clientY, {
           visible: true,
-          pressed: pointerMouseButtonDownRef.current,
+          pressed: false,
           source: 'touch',
         });
         const deltaX = event.clientX - clientStart.x;
         const deltaY = event.clientY - clientStart.y;
         const movedEnough = Math.hypot(deltaX, deltaY) > TOUCH_DRAG_THRESHOLD_PX;
-        const touchDragStart = touchDragStartRef.current;
         if (movedEnough) {
           pointerDragMovedRef.current = true;
           if (touchDragHoldTimerRef.current != null) {
@@ -2671,28 +2627,24 @@ export const useWebRtcLiveStreamInteractions = ({
             touchDragHoldTimerRef.current = null;
           }
         }
-        if (
-          !pointerMouseButtonDownRef.current &&
-          movedEnough &&
-          touchDragStart &&
-          interaction.isReady
-        ) {
-          touchDragStart.active = true;
-          pointerMouseButtonDownRef.current = true;
-          void interaction.mouseDown({
-            x: touchDragStart.x,
-            y: touchDragStart.y,
-            clickType: 'left',
-            coordinateSystem: touchDragStart.coordinateSystem,
-          });
-        }
-        if (pointerMouseButtonDownRef.current && interaction.isReady) {
-          queueMouseDrag({
+        if (movedEnough && interaction.isReady) {
+          pendingMoveEventRef.current = {
             x: target.x,
             y: target.y,
-            clickType: 'left',
             coordinateSystem,
-          });
+            screenX: target.x,
+            screenY: target.y,
+          };
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          const elapsedMs = now - lastPointerMoveSentAtRef.current;
+          if (elapsedMs >= POINTER_MOVE_THROTTLE_MS && pendingMoveTimeoutRef.current == null) {
+            flushPendingPointerMove();
+          } else if (pendingMoveTimeoutRef.current == null) {
+            pendingMoveTimeoutRef.current = window.setTimeout(
+              flushPendingPointerMove,
+              Math.max(0, POINTER_MOVE_THROTTLE_MS - elapsedMs)
+            );
+          }
         }
         return;
       }
@@ -3200,6 +3152,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
       if (event.touches.length >= 2) {
         suppressRemoteTouchPointerUntilReleaseRef.current = true;
+        suppressNextSyntheticClick();
       }
 
       if (shouldDeferSingleTouchToPointerPath(event.touches.length)) {
@@ -3356,6 +3309,7 @@ export const useWebRtcLiveStreamInteractions = ({
       releaseActiveRemoteMouseButton,
       resolveInteractionPoints,
       shouldDeferSingleTouchToPointerPath,
+      suppressNextSyntheticClick,
       updateLocalCursorOverlay,
     ]
   );
@@ -3707,6 +3661,7 @@ export const useWebRtcLiveStreamInteractions = ({
       }
 
       if (suppressRemoteTouchPointerUntilReleaseRef.current) {
+        suppressNextSyntheticClick();
         releaseActiveRemoteMouseButton('multi-touch gesture end');
         if (event.touches.length === 0) {
           resetTrackedTouchSequence();
@@ -4416,6 +4371,17 @@ export const useWebRtcLiveStreamInteractions = ({
     }, 0);
   }, [interaction, pendingModifier, typeInput]);
 
+  const handleKeyboardCaptureInput = useCallback(
+    (text: string) => {
+      if (!text || !interaction.isReady) return;
+      void interaction.type({
+        text,
+        reason: 'User native keyboard input from live stream',
+      });
+    },
+    [interaction]
+  );
+
   const handleReturnKeySubmit = useCallback(() => {
     if (!interaction.isReady) {
       return;
@@ -4614,6 +4580,7 @@ export const useWebRtcLiveStreamInteractions = ({
     handleDoubleClick,
     handleFileDrop,
     handleFixedKey,
+    handleKeyboardCaptureInput,
     handleKeyDown,
     handleMouseDown,
     handleMouseMove,
@@ -4638,6 +4605,7 @@ export const useWebRtcLiveStreamInteractions = ({
     handleVideoLoadedMetadata,
     handleWheel,
     interactiveContainerRef,
+    keyboardCaptureInputRef,
     isInteractive: mode === 'interact' && !isPreview,
     keyPanelRows,
     localCursorOverlay,
