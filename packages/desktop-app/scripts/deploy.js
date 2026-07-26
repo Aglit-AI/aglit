@@ -8782,6 +8782,20 @@ function extractCommittedSource(sourceCommit, sourceRoot) {
   });
 }
 
+function pruneCommittedSourcePayloads(committedSourceRoot) {
+  if (!fs.existsSync(committedSourceRoot)) {
+    return;
+  }
+  for (const entry of fs.readdirSync(committedSourceRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const stageRoot = path.join(committedSourceRoot, entry.name);
+    fs.rmSync(path.join(stageRoot, 'source'), { recursive: true, force: true });
+    fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
+  }
+}
+
 async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
   const orchestratorCommit = runGit('git rev-parse HEAD');
   const requestedSourceCommit =
@@ -8797,8 +8811,10 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   const changedFiles = baseCommit
     ? getGitDiffFiles(baseCommit, sourceCommit)
     : getGitDiffFiles(`${sourceCommit}^`, sourceCommit);
+  const committedSourceRoot = path.join(DEPLOY_STATE_DIR, 'committed-source');
+  pruneCommittedSourcePayloads(committedSourceRoot);
   const stageId = `${sourceCommit.slice(0, 12)}-${Date.now()}-${process.pid}`;
-  const stageRoot = path.join(DEPLOY_STATE_DIR, 'committed-source', stageId);
+  const stageRoot = path.join(committedSourceRoot, stageId);
   const sourceRoot = path.join(stageRoot, 'source');
   const manifestPath = path.join(stageRoot, 'committed-source-manifest.json');
   const sourceDeployScript = path.join(
@@ -8904,6 +8920,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   manifest.status = child.status === 0 ? 'completed' : 'failed';
   manifest.exitCode = child.status;
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  fs.rmSync(sourceRoot, { recursive: true, force: true });
   if (child.error) {
     throw child.error;
   }
