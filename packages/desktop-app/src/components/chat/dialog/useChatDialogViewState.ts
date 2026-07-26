@@ -453,25 +453,6 @@ export const useChatDialogViewState = ({
     if (!pendingToolApproval) {
       return;
     }
-    const isAgentModeEnabled = autoApproveToolsOverride === true;
-    const isManual =
-      pendingToolApproval?.type === 'manual' || pendingToolApproval?.type === 'permission';
-    if (isAgentModeEnabled && !isManual) {
-      return;
-    }
-    if (window.electronAPI?.focusApp) {
-      window.electronAPI
-        .focusApp()
-        .catch((error: unknown) =>
-          console.warn('[ChatDialogController] Failed to focus app for tool approval:', error)
-        );
-    }
-  }, [pendingToolApproval?.id, pendingToolApproval?.type, autoApproveToolsOverride]);
-
-  useEffect(() => {
-    if (!pendingToolApproval) {
-      return;
-    }
     if (pendingToolApproval.type === 'manual' || pendingToolApproval.type === 'permission') {
       return;
     }
