@@ -1600,7 +1600,7 @@ async function toWdaPointCoordinates(udid, x, y, coordinateSpaceWidth, coordinat
 
 async function runWdaPythonAction(udid, payload, passcode) {
   const script = `
-import asyncio, json, sys, unicodedata
+import asyncio, json, os, sys, unicodedata
 from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.services.wda import WdaServiceClient
 
@@ -1614,6 +1614,25 @@ async def main():
         except Exception:
             pass
     action = payload["action"]
+    async def start_session(bundle_id=None):
+        caps = {
+            "shouldWaitForQuiescence": False,
+            "waitForIdleTimeout": 0,
+            "animationCoolOffTimeout": 0,
+        }
+        if bundle_id:
+            caps["bundleId"] = bundle_id
+        data = await client._request_json("POST", "/session", {
+            "capabilities": {"alwaysMatch": caps},
+            "desiredCapabilities": caps,
+        })
+        session_id = data.get("sessionId")
+        if not session_id and isinstance(data.get("value"), dict):
+            session_id = data["value"].get("sessionId")
+        if not session_id:
+            raise RuntimeError("WDA did not return a session id")
+        client.session_id = session_id
+        return session_id
     stale_session_id = payload.get("staleSessionId")
     if stale_session_id:
         try:
@@ -1879,6 +1898,15 @@ async def main():
             if not url:
                 raise ValueError("openUrl requires url")
             await client._request_json("POST", f"/session/{session_id}/url", {"url": url})
+        elif action == "setOrientation":
+            orientation = str(payload.get("orientation", "")).strip().upper()
+            if orientation not in ("PORTRAIT", "LANDSCAPE"):
+                raise ValueError("setOrientation requires PORTRAIT or LANDSCAPE")
+            await client._request_json(
+                "POST",
+                f"/session/{session_id}/orientation",
+                {"orientation": orientation},
+            )
         elif action == "homeScreen":
             # CoreDevice's legacy Home HID command can report success while doing
             # nothing on Face ID iPhones. WDA's homescreen endpoint performs the
@@ -2027,15 +2055,20 @@ async def main():
             # com.apple.springboard path. defaultActiveApplication can read the
             # SpringBoard tree but returns non-hittable elements and silently
             # discards synthesized input on physical iOS 26 devices.
-            session_id = await client.start_session(bundle_id="com.apple.springboard")
+            session_id = await start_session(bundle_id="com.apple.springboard")
         else:
-            session_id = await client.start_session(bundle_id=bundle_id)
+            session_id = await start_session(bundle_id=bundle_id)
         try:
             returned = await run_action(session_id)
             if not returned:
                 print(json.dumps({"ok": True, "sessionId": session_id, "attempt": attempt + 1}), flush=True)
-            await close_service_provider()
-            return
+            # Some pymobiledevice3 usbmux providers keep a background resource
+            # alive while closing even though WDA completed the action. This is
+            # a one-shot worker; process exit closes the provider socket without
+            # waiting and prevents a false outer-timeout failure.
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(0)
         except Exception as error:
             last_error = error
             message = str(error)
@@ -2128,12 +2161,19 @@ async function runWdaAction(udid, payload) {
   }
 
   const staleRunner = wdaRunnerByUdid.get(udid);
+  const requiresRunnerRestart = /failed to connect to service port/i.test(firstError);
   if (staleRunner) {
-    // Each action creates a fresh usbmux service provider, so an incomplete HTTP
-    // response usually invalidates only that WDA session—not the healthy XCTest
-    // runner. Preserve the runner to keep the next physical-device action fast.
-    staleRunner.sessionId = null;
-    staleRunner.sessionTarget = null;
+    if (requiresRunnerRestart) {
+      // The XCTest service provider itself is gone. Reusing this runner makes
+      // every later action fail even though USB enumeration still succeeds.
+      stopWdaRunner(udid, staleRunner);
+    } else {
+      // Each action creates a fresh usbmux service provider, so an incomplete
+      // HTTP response usually invalidates only that WDA session—not the healthy
+      // XCTest runner. Preserve the runner to keep recovery fast.
+      staleRunner.sessionId = null;
+      staleRunner.sessionTarget = null;
+    }
   }
   if (!isSafeWdaRetryAction(payload.action)) {
     return {
@@ -2147,6 +2187,9 @@ async function runWdaAction(udid, payload) {
     };
   }
 
+  if (requiresRunnerRestart) {
+    await mountDeveloperImage(udid);
+  }
   await sleep(150);
   const recoveredResult = await execute();
   return {
@@ -3319,7 +3362,7 @@ async function mobileActionUnlocked(payload) {
     ) {
       return { ok: false, error: 'pinch requires finite center and distance values' };
     }
-    return await runWdaAction(udid, {
+    const result = await runWdaAction(udid, {
       action: 'pinch',
       centerX: center.x,
       centerY: center.y,
@@ -3331,6 +3374,18 @@ async function mobileActionUnlocked(payload) {
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,
     });
+    const pinchRunner = wdaRunnerByUdid.get(udid);
+    if (pinchRunner) {
+      // Multi-touch W3C actions can leave the physical-device WDA session
+      // accepting no further commands even after a successful response. End
+      // this runner deterministically so the next tap gets a fresh session
+      // instead of hanging until the outer action timeout.
+      stopWdaRunner(udid, pinchRunner);
+    }
+    return {
+      ...result,
+      wdaRunnerRetiredAfterMultiTouch: Boolean(pinchRunner),
+    };
   }
 
   if (action === 'press') {
@@ -3402,6 +3457,23 @@ async function mobileActionUnlocked(payload) {
     return await runWdaAction(udid, {
       action: 'openUrl',
       url: String(payload.url || ''),
+      bundleId: payload.bundleId,
+      authorizeXCTest: payload.authorizeXCTest,
+      passcode: payload.passcode,
+      timeoutMs: payload.timeoutMs,
+    });
+  }
+
+  if (action === 'set-orientation' || action === 'setOrientation') {
+    const orientation = String(payload.orientation || '')
+      .trim()
+      .toUpperCase();
+    if (orientation !== 'PORTRAIT' && orientation !== 'LANDSCAPE') {
+      return { ok: false, error: 'orientation must be PORTRAIT or LANDSCAPE' };
+    }
+    return await runWdaAction(udid, {
+      action: 'setOrientation',
+      orientation,
       bundleId: payload.bundleId,
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,

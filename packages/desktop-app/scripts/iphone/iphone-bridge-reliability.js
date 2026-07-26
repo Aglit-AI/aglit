@@ -39,7 +39,7 @@ function isDisconnectedOutput(value) {
 }
 
 function isWdaTransportFailure(value) {
-  return /ConnectionFailedError|transport closed|connection reset|broken pipe|response did not contain headers terminator|timed out after|asyncio\.exceptions\.TimeoutError|Number['"]?:\s*3/i.test(
+  return /ConnectionFailedError|failed to connect to service port|transport closed|connection reset|broken pipe|response did not contain headers terminator|timed out after|asyncio\.exceptions\.TimeoutError|Number['"]?:\s*3/i.test(
     String(value || '')
   );
 }
