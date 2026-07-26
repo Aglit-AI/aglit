@@ -55,6 +55,7 @@ import { TaskRunEnqueueService } from './task-run-enqueue-service';
 import { getTaskProgressIntervalMs } from './task-progress-update-contract';
 import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
+import { readPhysicalMobileStreamCompletionEvidence } from './physical-mobile-stream-completion-guard';
 import {
   readTaskProviderLimitCooldown,
   recordTaskProviderLimitCooldown,
@@ -3293,8 +3294,7 @@ export class TaskSchedulerService {
       .filter(
         candidate =>
           candidate.taskId === task.id &&
-          (candidate.state === 'paused' ||
-            (Boolean(runId) && candidate.state === 'failed')) &&
+          (candidate.state === 'paused' || (Boolean(runId) && candidate.state === 'failed')) &&
           (!runId || candidate.id === runId)
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
@@ -5943,11 +5943,20 @@ export class TaskSchedulerService {
     return Array.from(new Set(candidates)).filter(sessionPath => fs.existsSync(sessionPath));
   }
 
-  private readTaskRunUserHandoff(run: TaskRunDetail): {
-    action: 'respond_to_user' | 'request_clarification';
-    timestamp?: string;
-  } | null {
+  private readTaskRunUserHandoffState(run: TaskRunDetail): {
+    handoff: {
+      action: 'respond_to_user' | 'request_clarification';
+      timestamp?: string;
+    } | null;
+    latestUserMessageAtMs: number | null;
+  } {
     const runStartedAtMs = Date.parse(run.startedAt ?? '');
+    let latestUserMessageAtMs: number | null = null;
+    const handoffs: Array<{
+      action: 'respond_to_user' | 'request_clarification';
+      timestamp: string;
+      timestampMs: number;
+    }> = [];
     for (const sessionId of this.getTaskRunSessionIds(run)) {
       for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
         // Reused task sessions can contain years of prior turns. Only inspect a bounded recent
@@ -5957,6 +5966,15 @@ export class TaskSchedulerService {
           newestFirst: true,
         });
         for (const event of entries) {
+          const eventTimestampMs = Date.parse(event.timestamp);
+          if (
+            event.role === 'user' &&
+            Number.isFinite(eventTimestampMs) &&
+            (!Number.isFinite(runStartedAtMs) || eventTimestampMs >= runStartedAtMs)
+          ) {
+            latestUserMessageAtMs = Math.max(latestUserMessageAtMs ?? 0, eventTimestampMs);
+            continue;
+          }
           if (
             event.role !== 'tool' ||
             event.tool_name !== 'p1_system' ||
@@ -5965,10 +5983,9 @@ export class TaskSchedulerService {
           ) {
             continue;
           }
-          const eventTimestampMs = Date.parse(event.timestamp);
           if (
-            Number.isFinite(runStartedAtMs) &&
-            (!Number.isFinite(eventTimestampMs) || eventTimestampMs < runStartedAtMs)
+            !Number.isFinite(eventTimestampMs) ||
+            (Number.isFinite(runStartedAtMs) && eventTimestampMs < runStartedAtMs)
           ) {
             continue;
           }
@@ -5978,15 +5995,33 @@ export class TaskSchedulerService {
               : {};
           const action = typeof args.action === 'string' ? args.action : '';
           if (action === 'respond_to_user' || action === 'request_clarification') {
-            return {
+            handoffs.push({
               action,
-              ...(event.timestamp.trim() ? { timestamp: event.timestamp } : {}),
-            };
+              timestamp: event.timestamp,
+              timestampMs: eventTimestampMs,
+            });
           }
         }
       }
     }
-    return null;
+    const latestHandoff = handoffs
+      .filter(
+        handoff => latestUserMessageAtMs === null || handoff.timestampMs >= latestUserMessageAtMs
+      )
+      .sort((left, right) => right.timestampMs - left.timestampMs)[0];
+    return {
+      handoff: latestHandoff
+        ? { action: latestHandoff.action, timestamp: latestHandoff.timestamp }
+        : null,
+      latestUserMessageAtMs,
+    };
+  }
+
+  private readTaskRunUserHandoff(run: TaskRunDetail): {
+    action: 'respond_to_user' | 'request_clarification';
+    timestamp?: string;
+  } | null {
+    return this.readTaskRunUserHandoffState(run).handoff;
   }
 
   /**
@@ -6005,10 +6040,12 @@ export class TaskSchedulerService {
     const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
     if (!task || !persistedRun || persistedRun.status !== 'running') return false;
 
-    const handoff = this.readTaskRunUserHandoff(persistedRun);
+    const handoffState = this.readTaskRunUserHandoffState(persistedRun);
+    const handoff = handoffState.handoff;
     const terminalReason = handoff
       ? ({ type: 'handoff', ...handoff } as const)
-      : this.readTaskRunFinalMessageCompletion(persistedRun)
+      : handoffState.latestUserMessageAtMs === null &&
+          this.readTaskRunFinalMessageCompletion(persistedRun)
         ? ({ type: 'final_message' } as const)
         : null;
     if (!terminalReason) return false;
@@ -6272,6 +6309,21 @@ export class TaskSchedulerService {
           status: 'succeeded',
           finishedAt,
           summary: `Task "${task.name || task.id}" closed its provider turn with unresolved todos.`,
+        });
+        await this.taskService.updateTask(task.id, {
+          nextRunAt: null,
+          status: 'active',
+        });
+        return;
+      }
+      const physicalStreamEvidence = readPhysicalMobileStreamCompletionEvidence(task);
+      if (physicalStreamEvidence.required && !physicalStreamEvidence.valid) {
+        await this.taskService.recordTaskRun(task.id, {
+          ...reconciledRun,
+          status: 'succeeded',
+          finishedAt,
+          summary:
+            `Task "${task.name || task.id}" closed its provider turn without required physical iPhone and Android stream evidence. ${physicalStreamEvidence.error || ''}`.trim(),
         });
         await this.taskService.updateTask(task.id, {
           nextRunAt: null,
