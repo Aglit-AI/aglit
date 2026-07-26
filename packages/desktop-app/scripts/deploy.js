@@ -2713,6 +2713,15 @@ function buildNxRunCommand({ project, target }) {
 function runManagedWorkspacePackageBuilds({ projects, env = process.env }) {
   const filters = projects.map(project => `--filter ${quote(`${project}...`)}`).join(' ');
   run(`pnpm ${filters} --workspace-concurrency=2 run build`, { env, cwd: REPO_ROOT });
+  if (projects.includes('@aglit-ai/aglit-workspace')) {
+    // The package build emits JavaScript, while the packaged runtime consumes the exported
+    // defaults tree. UI builds normally perform this export, but runtime-only managed deploys
+    // deliberately skip the UI pipeline and must materialize the same canonical resources here.
+    run(`pnpm --filter ${quote('@aglit-ai/aglit-workspace')} run export:defaults`, {
+      env,
+      cwd: REPO_ROOT,
+    });
+  }
 }
 
 function runManagedWorkspaceBuilds({ files = null, env = process.env }) {
