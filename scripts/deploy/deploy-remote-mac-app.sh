@@ -4611,10 +4611,29 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                 and isinstance(generation_health, dict)
                 and generation_health.get("remoteOk") is True
             )
+            reported_active_generation = parsed.get("activeGenerationId") or (
+                upstream.get("activeGenerationId") if isinstance(upstream, dict) else None
+            )
+            supervisor_generation_ok = (
+                reported_active_generation == generation_id
+                and isinstance(generation_health, dict)
+                and generation_health.get("mainGenerationId") == generation_id
+                and generation_health.get("remoteGenerationId") == generation_id
+            )
+            direct_generation_ok = (
+                parsed.get("generationId") == generation_id
+                or (
+                    isinstance(upstream, dict)
+                    and upstream.get("generationId") == generation_id
+                )
+            )
             reported_device_id = runtime.get("deviceId") if isinstance(runtime, dict) else ""
             device_ok = not reported_device_id or reported_device_id == device_id
             direct_ok = parsed.get("server") != "deploy-supervisor" and status_ok
-            if device_ok and (supervisor_ok or direct_ok):
+            if device_ok and (
+                (supervisor_ok and supervisor_generation_ok)
+                or (direct_ok and direct_generation_ok)
+            ):
                 print(
                     f'public alias health is ready for {device_name} [{vm_name}] '
                     f'({device_id}) after supervised generation {generation_id}'
@@ -5701,13 +5720,21 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     # and only then moves routing to the healthy replacement generation.
                     print('supervisor build is unchanged; promoting the isolated stage without restart')
                 supervised_promote_attempted = True
+                requested_generation_id = generation_id
                 result = promote_supervised_generation(
                     vm_name,
                     promotion_app_path,
                     supervisor_port,
-                    generation_id,
+                    requested_generation_id,
                 )
-                generation_id = (result or {}).get('activeGenerationId') or generation_id
+                reported_active_generation_id = (result or {}).get('activeGenerationId')
+                if reported_active_generation_id != requested_generation_id:
+                    raise RuntimeError(
+                        f'supervised promotion did not activate the requested generation '
+                        f'{requested_generation_id}; supervisor remained on '
+                        f'{reported_active_generation_id or "unknown"}'
+                    )
+                generation_id = requested_generation_id
                 wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                 generation_app_path = (
                     ((result or {}).get('activeGeneration') or {}).get('appPath')
@@ -8634,10 +8661,29 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                 and isinstance(generation_health, dict)
                 and generation_health.get("remoteOk") is True
             )
+            reported_active_generation = parsed.get("activeGenerationId") or (
+                upstream.get("activeGenerationId") if isinstance(upstream, dict) else None
+            )
+            supervisor_generation_ok = (
+                reported_active_generation == generation_id
+                and isinstance(generation_health, dict)
+                and generation_health.get("mainGenerationId") == generation_id
+                and generation_health.get("remoteGenerationId") == generation_id
+            )
+            direct_generation_ok = (
+                parsed.get("generationId") == generation_id
+                or (
+                    isinstance(upstream, dict)
+                    and upstream.get("generationId") == generation_id
+                )
+            )
             reported_device_id = runtime.get("deviceId") if isinstance(runtime, dict) else ""
             device_ok = not reported_device_id or reported_device_id == device_id
             direct_ok = parsed.get("server") != "deploy-supervisor" and status_ok
-            if device_ok and (supervisor_ok or direct_ok):
+            if device_ok and (
+                (supervisor_ok and supervisor_generation_ok)
+                or (direct_ok and direct_generation_ok)
+            ):
                 print(
                     f'public alias health is ready for {device_name} [{vm_name}] '
                     f'({device_id}) after supervised generation {generation_id}'
@@ -9711,13 +9757,21 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     # and only then moves routing to the healthy replacement generation.
                     print('supervisor build is unchanged; promoting the isolated stage without restart')
                 supervised_promote_attempted = True
+                requested_generation_id = generation_id
                 result = promote_supervised_generation(
                     vm_name,
                     promotion_app_path,
                     supervisor_port,
-                    generation_id,
+                    requested_generation_id,
                 )
-                generation_id = (result or {}).get('activeGenerationId') or generation_id
+                reported_active_generation_id = (result or {}).get('activeGenerationId')
+                if reported_active_generation_id != requested_generation_id:
+                    raise RuntimeError(
+                        f'supervised promotion did not activate the requested generation '
+                        f'{requested_generation_id}; supervisor remained on '
+                        f'{reported_active_generation_id or "unknown"}'
+                    )
+                generation_id = requested_generation_id
                 wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                 generation_app_path = (
                     ((result or {}).get('activeGeneration') or {}).get('appPath')
