@@ -5791,8 +5791,67 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   }
                 );
               }
+              const localTaskRunOwnerId = `${process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local'}:${process.pid}`;
+              if (sessionConfigTaskId && sessionConfigTaskRunId) {
+                try {
+                  const durableRuntime = container.resolve(DurableTaskRuntimeStore);
+                  const currentRun = await durableRuntime.get(sessionConfigTaskRunId);
+                  const durableOwnerMatchesLocalLaunch =
+                    currentRun?.taskId === sessionConfigTaskId &&
+                    currentRun.sessionId === actualSessionId &&
+                    currentRun.ownerId === localTaskRunOwnerId &&
+                    (currentRun.state === 'starting' || currentRun.state === 'running');
+                  if (
+                    durableOwnerMatchesLocalLaunch &&
+                    sessionConfigTaskRunOwnerId !== localTaskRunOwnerId
+                  ) {
+                    appendSessionProviderDebugLog(
+                      sessionPath,
+                      'provider_task_owner_reconciled_from_durable_runtime',
+                      {
+                        taskId: sessionConfigTaskId,
+                        runId: sessionConfigTaskRunId,
+                        sessionId: actualSessionId,
+                        configuredOwnerId: sessionConfigTaskRunOwnerId ?? null,
+                        durableOwnerId: currentRun.ownerId,
+                        providerPid,
+                      }
+                    );
+                    sessionConfigTaskRunOwnerId = localTaskRunOwnerId;
+                    let persistedSessionConfig: Record<string, unknown> = {};
+                    try {
+                      persistedSessionConfig = JSON.parse(
+                        fs.readFileSync(sessionConfigPath, 'utf8')
+                      ) as Record<string, unknown>;
+                    } catch {
+                      // The durable identity below is complete and authoritative. Recreate only
+                      // the bounded task ownership fields if the stale projection is unreadable.
+                    }
+                    await writeSessionConfigFile(sessionConfigPath, {
+                      ...persistedSessionConfig,
+                      taskId: sessionConfigTaskId,
+                      taskRunId: sessionConfigTaskRunId,
+                      taskRunOwnerId: localTaskRunOwnerId,
+                      updatedAt: new Date().toISOString(),
+                    });
+                  }
+                } catch (error) {
+                  appendSessionProviderDebugLog(
+                    sessionPath,
+                    'provider_task_owner_durable_reconciliation_failed',
+                    {
+                      taskId: sessionConfigTaskId,
+                      runId: sessionConfigTaskRunId,
+                      sessionId: actualSessionId,
+                      configuredOwnerId: sessionConfigTaskRunOwnerId ?? null,
+                      localOwnerId: localTaskRunOwnerId,
+                      providerPid,
+                      error: error instanceof Error ? error.message : String(error),
+                    }
+                  );
+                }
+              }
               if (sessionConfigTaskRunOwnerId) {
-                const localTaskRunOwnerId = `${process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local'}:${process.pid}`;
                 if (sessionConfigTaskRunOwnerId !== localTaskRunOwnerId) {
                   appendSessionProviderDebugLog(
                     sessionPath,
