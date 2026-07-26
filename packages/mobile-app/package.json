@@ -33,6 +33,7 @@
     "deploy:review": "node scripts/deploy.js --all --submit-for-review --testflight --send-for-review --track production",
     "deploy:ios": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label ios-review -- node scripts/deploy-ios.js",
     "deploy:ios:review": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label ios-review -- node scripts/deploy-ios.js --submit-for-review --testflight",
+    "deploy:ios:cleanup": "node scripts/deploy-ios.js --clear-superseded-releases",
     "deploy:android": "node scripts/deploy-android.js --android-only",
     "deploy:android:review": "node scripts/deploy-android.js --android-only --send-for-review --track production",
     "status:play": "node scripts/play-status.js",

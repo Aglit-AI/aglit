@@ -223,6 +223,13 @@ EXPO_TOKEN=your-expo-token-here
 
 ## Deployment Commands
 
+> [!IMPORTANT]
+> Every non-dry-run mobile release requires fresh authenticated stream evidence from both a
+> physical iPhone and a physical Android device. Set
+> `AGLIT_PHYSICAL_MOBILE_STREAM_EVIDENCE` to the evidence manifest described in
+> [`docs/physical-mobile-stream-release-evidence.md`](../../docs/physical-mobile-stream-release-evidence.md).
+> There is no release bypass; dry runs and iOS cleanup-only operations remain read-only exceptions.
+
 ### iOS Deployment (Local Xcode Build)
 
 ```bash
@@ -231,6 +238,12 @@ pnpm run deploy:ios
 
 # Full deployment + TestFlight + submit uploaded build for App Review
 pnpm run deploy:ios:review
+
+# Inspect pending App Store releases without changing them
+pnpm run deploy:ios:cleanup -- --dry-run
+
+# Cancel/delete only superseded review submissions and deletable editable versions
+pnpm run deploy:ios:cleanup
 
 # Submit for review with explicit release notes
 IOS_WHATS_NEW_FILE=./release-notes.txt pnpm run deploy:ios:review
@@ -366,10 +379,14 @@ group. Pass `--no-testflight` or set `IOS_SUBMIT_TESTFLIGHT=0` to skip group ass
 
 Use `pnpm run deploy:ios:review` to also submit the processed build for App Review via the App Store
 Connect API. If any configured TestFlight group is external, the deploy submits the build for
-TestFlight beta review as well. Before creating new submissions, the script cancels pending App
-Store review submissions and expires any previous TestFlight build waiting for, or currently in,
-beta review. This requires `ASC_APP_ID`, `ASC_ISSUER_ID`, `ASC_KEY_ID`, and `ASC_KEY_PATH` in the
-environment or `packages/mobile-app/.env.local`.
+TestFlight beta review as well. Before creating a new review submission, the script reconciles
+pending releases for the target version: it preserves the target submission and approved/live
+versions, resumes an interrupted target submission when possible, and cancels or deletes only
+superseded pending submissions and editable App Store versions.
+`pnpm run deploy:ios:cleanup -- --dry-run` performs a read-only inspection; omit `--dry-run` to apply
+that same scoped cleanup.
+This requires `ASC_APP_ID`, `ASC_ISSUER_ID`, `ASC_KEY_ID`, and `ASC_KEY_PATH` in the environment or
+`packages/mobile-app/.env.local`.
 
 **Benefits:**
 - ⚡ Faster (no cloud queue wait)

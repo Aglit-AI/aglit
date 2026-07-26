@@ -81,6 +81,26 @@ const IOS_APP_ICON_PATH = path.join(
 const WORKSPACE = 'AglitAI.xcworkspace';
 const SCHEME = 'AglitAI';
 const ASC_BASE_URL = 'https://api.appstoreconnect.apple.com/v1';
+const EDITABLE_APP_STORE_VERSION_STATES = new Set([
+  'PREPARE_FOR_SUBMISSION',
+  'DEVELOPER_REJECTED',
+  'REJECTED',
+  'METADATA_REJECTED',
+]);
+const APPROVED_OR_LIVE_APP_STORE_VERSION_STATES = new Set([
+  'PENDING_APPLE_RELEASE',
+  'PENDING_DEVELOPER_RELEASE',
+  'PROCESSING_FOR_DISTRIBUTION',
+  'READY_FOR_DISTRIBUTION',
+  'READY_FOR_SALE',
+  'PREORDER_READY_FOR_SALE',
+]);
+const PENDING_REVIEW_SUBMISSION_STATES = [
+  'READY_FOR_REVIEW',
+  'WAITING_FOR_REVIEW',
+  'IN_REVIEW',
+  'UNRESOLVED_ISSUES',
+];
 const HEAVY_DEPLOY_LEASE_SCRIPT = path.join(
   repoRoot,
   'scripts',
@@ -1472,6 +1492,110 @@ async function ascRequest(token, pathOrUrl, options = {}) {
   return payload;
 }
 
+async function listIosAppStoreVersions(token, appId) {
+  const response = await ascRequest(
+    token,
+    appendQuery(`/apps/${appId}/appStoreVersions`, {
+      'filter[platform]': 'IOS',
+      'fields[appStoreVersions]': 'versionString,appStoreState,platform',
+      limit: 200,
+    })
+  );
+  return Array.isArray(response?.data) ? response.data : [];
+}
+
+function findIosAppStoreVersion(versions, versionString) {
+  return versions.find(
+    entry =>
+      entry?.attributes?.versionString === versionString && entry?.attributes?.platform === 'IOS'
+  );
+}
+
+async function appStoreVersionHasUploadedBuild(token, versionId) {
+  const relationship = await ascRequest(
+    token,
+    `/appStoreVersions/${versionId}/relationships/build`
+  );
+  return Boolean(relationship?.data?.id);
+}
+
+async function deleteSupersededEditableAppStoreVersions(
+  token,
+  appId,
+  targetVersionString,
+  { dryRun = false } = {}
+) {
+  const versions = await listIosAppStoreVersions(token, appId);
+  const candidates = versions.filter(entry => {
+    const attributes = entry?.attributes || {};
+    return (
+      entry?.id &&
+      attributes.platform === 'IOS' &&
+      attributes.versionString !== targetVersionString &&
+      EDITABLE_APP_STORE_VERSION_STATES.has(attributes.appStoreState)
+    );
+  });
+
+  const described = await Promise.all(
+    candidates.map(async version => ({
+      version,
+      hasUploadedBuild: await appStoreVersionHasUploadedBuild(token, version.id),
+    }))
+  );
+  const preservedVersions = described
+    .filter(entry => entry.hasUploadedBuild)
+    .map(entry => entry.version);
+  const superseded = described.filter(entry => !entry.hasUploadedBuild).map(entry => entry.version);
+
+  for (const version of preservedVersions) {
+    log(
+      `Preserving App Store version ${version.attributes?.versionString || 'unknown'}; App Store Connect does not allow deleting a version after a build has been uploaded.`
+    );
+  }
+
+  if (!superseded.length) {
+    log(`No superseded editable App Store versions found for target ${targetVersionString}.`);
+    return { deleted: [], preservedVersions, versions };
+  }
+
+  for (const version of superseded) {
+    const versionString = version.attributes?.versionString || 'unknown';
+    const state = version.attributes?.appStoreState || 'unknown';
+    if (dryRun) {
+      log(`Would delete superseded App Store version ${versionString} (state=${state}).`);
+      continue;
+    }
+    log(`Deleting superseded App Store version ${versionString} (state=${state})...`);
+    try {
+      await ascRequest(token, `/appStoreVersions/${version.id}`, { method: 'DELETE' });
+    } catch (err) {
+      if (err?.status === 404) {
+        log(`Superseded App Store version ${versionString} was already removed.`);
+        continue;
+      }
+      if (err?.status === 409) {
+        const latest = findIosAppStoreVersion(
+          await listIosAppStoreVersions(token, appId),
+          versionString
+        );
+        const latestState = latest?.attributes?.appStoreState;
+        if (!latest || !EDITABLE_APP_STORE_VERSION_STATES.has(latestState)) {
+          log(
+            `Preserving App Store version ${versionString}; its state changed to ${latestState || 'removed'} during cleanup.`
+          );
+          continue;
+        }
+      }
+      throw err;
+    }
+  }
+
+  if (!dryRun) {
+    success(`Deleted ${superseded.length} superseded editable App Store version(s)`);
+  }
+  return { deleted: superseded, preservedVersions, versions };
+}
+
 async function findOrCreateAppStoreVersion(token, appId, versionString) {
   const queryUrl = appendQuery(`/apps/${appId}/appStoreVersions`, {
     'filter[platform]': 'IOS',
@@ -1522,46 +1646,13 @@ async function findOrCreateAppStoreVersion(token, appId, versionString) {
       throw err;
     }
 
-    const editableStates = new Set([
-      'PREPARE_FOR_SUBMISSION',
-      'DEVELOPER_REJECTED',
-      'REJECTED',
-      'METADATA_REJECTED',
-    ]);
-    const editableVersions = await ascRequest(
-      token,
-      appendQuery(`/apps/${appId}/appStoreVersions`, {
-        'filter[platform]': 'IOS',
-        'fields[appStoreVersions]': 'versionString,appStoreState,platform',
-        limit: 200,
-      })
-    );
-    const reusable = (editableVersions.data || []).find(
-      entry =>
-        entry?.attributes?.platform === 'IOS' &&
-        editableStates.has(entry?.attributes?.appStoreState)
-    );
-    if (!reusable?.id) {
-      throw err;
+    const versionsAfterConflict = await listIosAppStoreVersions(token, appId);
+    const racedTarget = findIosAppStoreVersion(versionsAfterConflict, versionString);
+    if (racedTarget) {
+      log(`App Store version ${versionString} was created by another retry; reusing it.`);
+      return racedTarget;
     }
-
-    const previousVersion = reusable.attributes?.versionString || 'unknown';
-    const previousState = reusable.attributes?.appStoreState || 'unknown';
-    log(
-      `Reusing editable App Store version ${previousVersion} (${reusable.id}, state=${previousState}) for ${versionString}...`
-    );
-    const updated = await ascRequest(token, `/appStoreVersions/${reusable.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({
-        data: {
-          type: 'appStoreVersions',
-          id: reusable.id,
-          attributes: { versionString },
-        },
-      }),
-    });
-    success(`Retargeted App Store version ${previousVersion} to ${versionString}`);
-    return updated.data;
+    throw err;
   }
 }
 
@@ -1666,6 +1757,20 @@ async function listReviewSubmissions(token, appId, states) {
   return submissions;
 }
 
+async function readReviewSubmissionVersions(token, submissionId) {
+  const response = await ascRequest(
+    token,
+    appendQuery(`/reviewSubmissions/${submissionId}/items`, {
+      include: 'appStoreVersion',
+      'fields[reviewSubmissionItems]': 'appStoreVersion',
+      'fields[appStoreVersions]': 'versionString,appStoreState,platform',
+      limit: 200,
+    })
+  );
+  const included = Array.isArray(response?.included) ? response.included : [];
+  return included.filter(entry => entry?.type === 'appStoreVersions');
+}
+
 async function waitForReviewSubmissionCancellation(token, appId) {
   const timeoutMs = process.env.IOS_CANCEL_REVIEW_WAIT_MS
     ? Number(process.env.IOS_CANCEL_REVIEW_WAIT_MS)
@@ -1688,34 +1793,122 @@ async function waitForReviewSubmissionCancellation(token, appId) {
   log('Timed out waiting for previous App Store review submission cancellation; continuing.');
 }
 
-async function cancelPendingReviewSubmissions(token, appId) {
-  const statesToCancel = ['WAITING_FOR_REVIEW', 'IN_REVIEW', 'UNRESOLVED_ISSUES'];
-  const submissions = await listReviewSubmissions(token, appId, statesToCancel);
+async function cancelSupersededReviewSubmissions(
+  token,
+  appId,
+  targetVersionString,
+  { dryRun = false } = {}
+) {
+  const submissions = await listReviewSubmissions(token, appId, PENDING_REVIEW_SUBMISSION_STATES);
   if (!submissions.length) {
-    log('No pending App Store review submissions to cancel.');
-    return [];
+    log('No pending App Store review submissions found.');
+    return { canceled: [], targetSubmission: null, preservedEmpty: [], preserved: [] };
   }
 
+  const described = [];
   for (const submission of submissions) {
-    const state = submission.attributes?.state || 'unknown';
-    log(`Canceling pending App Store review submission ${submission.id} (state=${state})...`);
-    await ascRequest(token, `/reviewSubmissions/${submission.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({
-        data: {
-          type: 'reviewSubmissions',
-          id: submission.id,
-          attributes: {
-            canceled: true,
-          },
-        },
-      }),
-    });
+    const versions = await readReviewSubmissionVersions(token, submission.id);
+    described.push({ submission, versions });
   }
 
-  await waitForReviewSubmissionCancellation(token, appId);
-  success(`Canceled ${submissions.length} pending App Store review submission(s)`);
-  return submissions;
+  const target = described.find(({ versions }) =>
+    versions.some(version => version?.attributes?.versionString === targetVersionString)
+  );
+  const superseded = described.filter(({ submission, versions }) => {
+    if (versions.some(version => version?.attributes?.versionString === targetVersionString)) {
+      return false;
+    }
+    return versions.length > 0;
+  });
+  const preservedEmpty = described.filter(
+    ({ submission, versions }) =>
+      versions.length === 0 && submission?.attributes?.state === 'READY_FOR_REVIEW'
+  );
+  const preserved = described.filter(
+    entry => !superseded.includes(entry) && !preservedEmpty.includes(entry) && entry !== target
+  );
+
+  for (const { submission, versions } of superseded) {
+    const state = submission.attributes?.state || 'unknown';
+    const versionNames = versions
+      .map(version => version?.attributes?.versionString)
+      .filter(Boolean)
+      .join(', ');
+    if (dryRun) {
+      log(
+        `Would cancel superseded App Store review submission (state=${state}, versions=${versionNames || 'none'}).`
+      );
+      continue;
+    }
+    log(
+      `Canceling superseded App Store review submission (state=${state}, versions=${versionNames || 'none'})...`
+    );
+    try {
+      await ascRequest(token, `/reviewSubmissions/${submission.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          data: {
+            type: 'reviewSubmissions',
+            id: submission.id,
+            attributes: {
+              canceled: true,
+            },
+          },
+        }),
+      });
+    } catch (err) {
+      if (err?.status === 404 || err?.status === 409) {
+        log('Review submission changed while cleanup was running; treating it as reconciled.');
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (!dryRun && superseded.length) {
+    await waitForReviewSubmissionCancellation(token, appId);
+    success(`Canceled ${superseded.length} superseded App Store review submission(s)`);
+  }
+  if (target) {
+    const state = target.submission.attributes?.state || 'unknown';
+    log(
+      `Preserving target App Store review submission for ${targetVersionString} (state=${state}).`
+    );
+  }
+  for (const { submission } of preservedEmpty) {
+    log(
+      `Preserving empty App Store review submission shell (state=${submission.attributes?.state || 'unknown'}); it contains no release version to cancel.`
+    );
+  }
+  for (const { submission } of preserved) {
+    log(
+      `Preserving unclassified pending review submission (state=${submission.attributes?.state || 'unknown'}).`
+    );
+  }
+  return {
+    canceled: superseded.map(entry => entry.submission),
+    targetSubmission: target?.submission || null,
+    preservedEmpty: preservedEmpty.map(entry => entry.submission),
+    preserved: preserved.map(entry => entry.submission),
+  };
+}
+
+async function reconcilePendingAppStoreReleases(params) {
+  const { token, appId, targetVersionString, dryRun = false } = params;
+  const reviewResult = await cancelSupersededReviewSubmissions(token, appId, targetVersionString, {
+    dryRun,
+  });
+  const versionResult = await deleteSupersededEditableAppStoreVersions(
+    token,
+    appId,
+    targetVersionString,
+    { dryRun }
+  );
+  const currentVersions = dryRun
+    ? versionResult.versions
+    : await listIosAppStoreVersions(token, appId);
+  const targetVersion = findIosAppStoreVersion(currentVersions, targetVersionString) || null;
+  return { ...reviewResult, ...versionResult, targetVersion, versions: currentVersions };
 }
 
 async function attachBuildToVersion(token, versionId, buildId) {
@@ -2098,7 +2291,30 @@ async function submitAppStoreVersionForReview(params) {
 
   const config = resolveAppStoreConnectApiConfig();
   let token = createAppStoreConnectJwt(config);
-  await cancelPendingReviewSubmissions(token, config.appId);
+  const reconciliation = await reconcilePendingAppStoreReleases({
+    token,
+    appId: config.appId,
+    targetVersionString: version,
+  });
+  const targetState = reconciliation.targetVersion?.attributes?.appStoreState;
+  if (APPROVED_OR_LIVE_APP_STORE_VERSION_STATES.has(targetState)) {
+    success(
+      `App Store version ${version} is already approved or live (state=${targetState}); preserving it.`
+    );
+    return { submissionId: null, state: targetState, alreadyComplete: true };
+  }
+  const existingTargetSubmission = reconciliation.targetSubmission;
+  const existingTargetState = existingTargetSubmission?.attributes?.state;
+  if (existingTargetSubmission && existingTargetState !== 'READY_FOR_REVIEW') {
+    success(
+      `App Store version ${version} already has a pending review submission (state=${existingTargetState || 'unknown'}); preserving it.`
+    );
+    return {
+      submissionId: existingTargetSubmission.id,
+      state: existingTargetState || 'unknown',
+      alreadyComplete: true,
+    };
+  }
   const appStoreVersion = await findOrCreateAppStoreVersion(token, config.appId, version);
   const processedBuild = await waitForProcessedBuild(
     () => createAppStoreConnectJwt(config),
@@ -2111,6 +2327,27 @@ async function submitAppStoreVersionForReview(params) {
 
   await attachBuildToVersion(token, appStoreVersion.id, processedBuild.id);
   await updateAppStoreReleaseNotes(token, appStoreVersion.id);
+
+  if (existingTargetSubmission) {
+    log('Resuming existing App Store review submission...');
+    const resumed = await ascRequest(token, `/reviewSubmissions/${existingTargetSubmission.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: {
+          type: 'reviewSubmissions',
+          id: existingTargetSubmission.id,
+          attributes: {
+            submitted: true,
+          },
+        },
+      }),
+    });
+    const resumedState = resumed?.data?.attributes?.state || 'unknown';
+    success(
+      `Resumed App Store review submission (submission=${existingTargetSubmission.id}, state=${resumedState})`
+    );
+    return { submissionId: existingTargetSubmission.id, state: resumedState, resumed: true };
+  }
 
   log('Creating App Store review submission...');
   const submission = await ascRequest(token, '/reviewSubmissions', {
@@ -2166,6 +2403,38 @@ async function submitAppStoreVersionForReview(params) {
   const state = submitted?.data?.attributes?.state || 'unknown';
   success(`iOS app submitted for App Review (submission=${submissionId}, state=${state})`);
   return { submissionId, state };
+}
+
+async function clearSupersededPendingReleases(params) {
+  const { version, dryRun = false } = params;
+  if (typeof globalThis.fetch !== 'function') {
+    throw new Error('App Store cleanup requires Node.js with global fetch (Node 18+).');
+  }
+
+  const config = resolveAppStoreConnectApiConfig();
+  const token = createAppStoreConnectJwt(config);
+  const result = await reconcilePendingAppStoreReleases({
+    token,
+    appId: config.appId,
+    targetVersionString: version,
+    dryRun,
+  });
+  const targetState = result.targetVersion?.attributes?.appStoreState || 'not-created';
+  const summary = [
+    `target=${version}`,
+    `targetState=${targetState}`,
+    `supersededReviews=${result.canceled.length}`,
+    `supersededVersions=${result.deleted.length}`,
+    `preservedVersions=${result.preservedVersions.length}`,
+    `preservedEmptyReviews=${result.preservedEmpty.length}`,
+    `preservedUnknownReviews=${result.preserved.length}`,
+  ].join(', ');
+  if (dryRun) {
+    success(`App Store pending release inspection complete (${summary})`);
+  } else {
+    success(`App Store pending release cleanup complete (${summary})`);
+  }
+  return result;
 }
 
 async function maybeTriggerAgenticAppStoreSubmit(params) {
@@ -2431,6 +2700,7 @@ Options:
   --build-only       - Build without uploading to App Store
   --upload-only      - Upload latest build without building
   --submit-only      - Submit current version/build without rebuilding or uploading
+  --clear-superseded-releases - Clear only superseded pending App Store releases
   --skip-version-bump - Rebuild/upload the current version/build without bumping metadata
   --submit-for-review - Submit uploaded build for App Review (default)
   --no-submit-for-review - Upload to TestFlight without submitting for public App Review
@@ -2490,6 +2760,7 @@ async function main() {
   const buildOnly = args.includes('--build-only');
   const uploadOnly = args.includes('--upload-only');
   const submitOnly = args.includes('--submit-only');
+  const clearSupersededReleasesOnly = args.includes('--clear-superseded-releases');
   const skipGit = args.includes('--skip-git');
   const skipVersionBump = args.includes('--skip-version-bump');
   const skipClean = !shouldCleanIosBuild(args);
@@ -2529,6 +2800,9 @@ async function main() {
   }
   if (submitOnly) {
     log('📨 Submit only - using current version/build already uploaded to App Store Connect');
+  }
+  if (clearSupersededReleasesOnly) {
+    log('🧹 Cleanup only - reconciling superseded App Store pending releases');
   }
   if (submitForReview) {
     log('Will submit iOS build for App Review through App Store Connect API');
@@ -2570,6 +2844,19 @@ async function main() {
   if (skipVersionBump && (uploadOnly || submitOnly)) {
     error('--skip-version-bump is only valid for build/upload runs.');
     process.exit(1);
+  }
+
+  if (clearSupersededReleasesOnly && (buildOnly || uploadOnly || submitOnly)) {
+    error('--clear-superseded-releases cannot be combined with build/upload/submit-only modes.');
+    process.exit(1);
+  }
+
+  if (clearSupersededReleasesOnly) {
+    await clearSupersededPendingReleases({
+      version: getCurrentVersion(),
+      dryRun: isDryRun,
+    });
+    return;
   }
 
   const signingConfig = resolveSigningConfig();
@@ -2773,4 +3060,8 @@ module.exports = {
   shouldCleanIosBuild,
   resolveSubmitForReview,
   requestHeavyDeployLeaseRelease,
+  clearSupersededPendingReleases,
+  deleteSupersededEditableAppStoreVersions,
+  cancelSupersededReviewSubmissions,
+  reconcilePendingAppStoreReleases,
 };
