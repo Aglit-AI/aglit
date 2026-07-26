@@ -2334,7 +2334,16 @@ export class TaskSchedulerService {
       if (!run.sessionId) {
         continue;
       }
-      if (task && (await this.isTaskSessionShared(task.id, run.sessionId))) {
+      // A session can temporarily appear on more than one task record during continuation or
+      // task-definition reconciliation. A live provider is authoritative ownership evidence;
+      // retiring its durable row here leaves the task marked failed while Codex and MCP continue
+      // running, and all later continuation attempts are then rejected as duplicates.
+      let recoveredProviderPid = this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
+      if (
+        task &&
+        !recoveredProviderPid &&
+        (await this.isTaskSessionShared(task.id, run.sessionId))
+      ) {
         await this.durableRuntime.finish({
           runId: run.id,
           state: 'failed',
@@ -2364,7 +2373,6 @@ export class TaskSchedulerService {
       // requeues capacity-blocked P1/P2 work, incrementing attempts and amplifying SQLite writes
       // without any chance of launching. P0 recovery remains unblocked because the shared
       // admission controller explicitly bypasses ordinary concurrency for P0.
-      let recoveredProviderPid = this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
       if (!recoveredProviderPid && !task) {
         await this.durableRuntime.finish({
           runId: run.id,
