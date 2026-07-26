@@ -145,20 +145,63 @@ const mirrorSharpLibvipsIntoFrameworks = appPath => {
   log(`📦 Mirrored ${mirroredCount} sharp libvips dylib(s) into Contents/Frameworks`);
 };
 
+const ensurePackagedMcpRuntime = appPath => {
+  const resourcesDirectory = path.join(appPath, 'Contents', 'Resources');
+  const plainResourcesRoot = path.join(resourcesDirectory, 'app');
+  const unpackedResourcesRoot = path.join(resourcesDirectory, 'app.asar.unpacked');
+  const requiredDirectories = [
+    path.join('dist-electron', 'runtime'),
+    path.join('dist-electron', 'desktop-app', 'standalone'),
+    path.join('dist-electron', 'types'),
+  ];
+
+  if (fs.existsSync(plainResourcesRoot)) {
+    for (const relativeDirectory of requiredDirectories) {
+      const sourceDirectory = path.join(plainResourcesRoot, relativeDirectory);
+      if (!fs.existsSync(sourceDirectory)) {
+        throw new Error(`Packaged MCP source directory is missing: ${sourceDirectory}`);
+      }
+      const targetDirectory = path.join(unpackedResourcesRoot, relativeDirectory);
+      fs.rmSync(targetDirectory, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(targetDirectory), { recursive: true });
+      fs.cpSync(sourceDirectory, targetDirectory, { recursive: true, force: true });
+    }
+    log('📦 Mirrored managed plain-file MCP runtime into app.asar.unpacked compatibility paths');
+  }
+
+  const nodePath = path.join(unpackedResourcesRoot, 'dist-electron', 'runtime', 'node');
+  const mcpServerPath = path.join(
+    unpackedResourcesRoot,
+    'dist-electron',
+    'desktop-app',
+    'standalone',
+    'mcp-stdio-server.js'
+  );
+  if (!fs.existsSync(nodePath) || !fs.existsSync(mcpServerPath)) {
+    throw new Error(`Packaged MCP runtime is incomplete under ${unpackedResourcesRoot}`);
+  }
+  fs.chmodSync(nodePath, 0o755);
+  fs.chmodSync(mcpServerPath, 0o755);
+};
+
 module.exports = async function afterPack(context) {
   startTimer('afterPack');
   log('🔧 Running afterPack hook...');
   log(`📁 App path: ${context.appOutDir}`);
   log(`🎯 Platform: ${context.electronPlatformName}`);
 
+  const macAppPath =
+    context.electronPlatformName === 'darwin'
+      ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
+      : null;
+  if (macAppPath) {
+    ensurePackagedMcpRuntime(macAppPath);
+  }
+
   // Skip expensive operations during local testing
   if (process.env.AGLIT_FAST_PACK === '1') {
-    if (context.electronPlatformName === 'darwin') {
-      const appPath = path.join(
-        context.appOutDir,
-        `${context.packager.appInfo.productFilename}.app`
-      );
-      mirrorSharpLibvipsIntoFrameworks(appPath);
+    if (macAppPath) {
+      mirrorSharpLibvipsIntoFrameworks(macAppPath);
     }
     log('⚡ Fast pack mode - skipping runtime installers and binary signing');
     endTimer('afterPack');
