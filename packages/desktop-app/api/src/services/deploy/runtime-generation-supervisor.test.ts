@@ -637,6 +637,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       ...supervisor.storageManager,
       put: jest.fn().mockResolvedValue(undefined),
     };
+    supervisor.verifyCandidateMcp = jest.fn().mockResolvedValue(undefined);
     supervisor.reapUntrackedAglitAppRoots = jest.fn().mockResolvedValue(0);
     return supervisor;
   };
@@ -3865,6 +3866,108 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       success: false,
       status: 'unavailable',
     });
+  });
+
+  it('rejects a queued snapshot older than the committed supervisor state', async () => {
+    const supervisor = new RuntimeGenerationSupervisor({
+      autostartGeneration: false,
+      startTunnel: false,
+    }) as any;
+    await supervisor.stateLoadPromise;
+    supervisor.storageManager.put = jest.fn().mockResolvedValue(undefined);
+    supervisor.latestQueuedStateRevision = 7;
+    supervisor.latestCommittedStateRevision = 7;
+
+    await supervisor.enqueueStateSnapshot({
+      activeGenerationId: 'older',
+      generations: {},
+      sessionPins: {},
+      updatedAt: Date.now() - 1_000,
+      revision: 6,
+    });
+
+    expect(supervisor.storageManager.put).not.toHaveBeenCalled();
+  });
+
+  it('does not recover a live active generation when its public alias remains viable', () => {
+    const supervisor = makeSupervisor();
+    const generation = {
+      id: 'active',
+      appPath: '/Applications/Aglit AI.app',
+      mainPort: 49217,
+      remotePort: 49218,
+      pid: process.pid,
+      status: 'ready',
+      startedAt: Date.now() - 60_000,
+    };
+
+    expect(
+      supervisor.shouldRecoverActiveGenerationAfterHealthFailure(generation, {
+        ok: false,
+        mainOk: false,
+        remoteOk: false,
+        publicAliasOk: true,
+        publicAliasUrl: 'https://device-api.aglit.ai/remote-access/api/health',
+        checkedAt: Date.now(),
+        error: 'localhost probe timed out',
+      })
+    ).toBe(false);
+    expect(supervisor.activeHealthFailures.has(generation.id)).toBe(false);
+  });
+
+  it('rechecks the active pointer after drain telemetry before retiring a generation', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.reapOrphanGenerationProfiles = jest.fn().mockResolvedValue(undefined);
+    let resolveDrain!: (value: Record<string, unknown>) => void;
+    supervisor.getDrainStatus = jest.fn(
+      () =>
+        new Promise(resolve => {
+          resolveDrain = resolve;
+        })
+    );
+    const old = {
+      id: 'old',
+      appPath: '/Applications/Aglit AI.app',
+      mainPort: 49217,
+      remotePort: 49218,
+      status: 'draining',
+      startedAt: Date.now() - 120_000,
+      drainingSince: Date.now() - 60_000,
+    };
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      revision: 1,
+      sessionPins: { 'sessionId:provider-session': 'old' },
+      generations: {
+        old,
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now() - 30_000,
+        },
+      },
+    };
+
+    const reap = supervisor.reapDrainedGenerationsOnce(true);
+    await new Promise(resolve => setImmediate(resolve));
+    supervisor.state.activeGenerationId = 'old';
+    old.status = 'ready';
+    resolveDrain({
+      activeProviderInvocations: 0,
+      activeTaskRuns: 0,
+      activeToolExecutions: 0,
+      activeWebRtcSessions: 0,
+      activeSessionIds: [],
+    });
+    await reap;
+
+    expect(supervisor.state.activeGenerationId).toBe('old');
+    expect(old.status).toBe('ready');
+    expect(supervisor.state.sessionPins['sessionId:provider-session']).toBe('old');
   });
 });
 

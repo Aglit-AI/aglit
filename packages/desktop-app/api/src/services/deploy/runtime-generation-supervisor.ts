@@ -182,6 +182,8 @@ type SupervisorState = {
   generations: Record<string, RuntimeGeneration>;
   sessionPins: Record<string, string>;
   updatedAt: number;
+  /** Monotonic within one supervisor ownership epoch; stale queued snapshots are ignored. */
+  revision: number;
 };
 
 export type SupervisorOptions = {
@@ -1453,6 +1455,7 @@ export const shouldInstallManagedAppViaCanonicalPath = (
 };
 
 const clonePublicState = (state: SupervisorState): SupervisorState => ({
+  revision: state.revision,
   activeGenerationId: state.activeGenerationId,
   updatedAt: state.updatedAt,
   sessionPins: { ...state.sessionPins },
@@ -1553,6 +1556,7 @@ export class RuntimeGenerationSupervisor {
   private promotionInFlightGenerationId: string | null = null;
   private readonly generationHealthChecks = new Map<string, Promise<RuntimeHealth>>();
   private readonly unreadableDrainSince = new Map<string, number>();
+  private readonly retiringGenerationIds = new Set<string>();
   private activeShortProxyRequests = 0;
   private activeRestartAttempts: number[] = [];
   private readonly activeHealthFailures = new Map<
@@ -1569,14 +1573,18 @@ export class RuntimeGenerationSupervisor {
   private lastMissingActiveRecoveryAt = 0;
   private isClosing = false;
   private preserveGenerationsOnClose = false;
+  private stateWritesFrozen = false;
   private state: SupervisorState = {
     activeGenerationId: null,
     generations: {},
     sessionPins: {},
     updatedAt: now(),
+    revision: 0,
   };
   private stateLoadPromise: Promise<void> = Promise.resolve();
   private stateWriteTail: Promise<void> = Promise.resolve();
+  private latestQueuedStateRevision = 0;
+  private latestCommittedStateRevision = 0;
 
   constructor(private readonly options: SupervisorOptions = {}) {
     this.host = options.host || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
@@ -1800,14 +1808,13 @@ export class RuntimeGenerationSupervisor {
         this.checkGenerationHealth(activeOnStart, {
           includePublicAlias: true,
           timeoutMs: 8000,
-          recoveryMode: 'immediate',
+          recoveryMode: 'threshold',
         })
           .then(health => {
             if (health && !health.remoteOk) {
               console.warn(
-                `[DeploySupervisor] Loaded active gen ${activeOnStart.id} has remoteOk=false right after sup start (mainOk=${health.mainOk}, pubOk=${health.publicAliasOk}, err=${health.error || ''}); forcing immediate recovery to restore remote responsiveness`
+                `[DeploySupervisor] Loaded active gen ${activeOnStart.id} has remoteOk=false right after supervisor start (mainOk=${health.mainOk}, pubOk=${health.publicAliasOk}, err=${health.error || ''}); applying the sustained health recovery policy`
               );
-              void this.recoverActiveGenerationAfterHealthFailure(activeOnStart, health);
             }
           })
           .catch(() => {});
@@ -2024,6 +2031,11 @@ export class RuntimeGenerationSupervisor {
       await this.options.persistentPublisherLifecycle?.close();
     }
     if (this.preserveGenerationsOnClose) {
+      // The restart endpoint durably commits the final state before calling close(). Freeze any
+      // late health/reap callbacks from the retiring supervisor, then drain its existing write
+      // queue before releasing the singleton listener to the replacement supervisor.
+      this.stateWritesFrozen = true;
+      await this.stateWriteTail;
       // A restart-supervisor deploy is supposed to preserve the public origin while
       // the replacement supervisor comes up. Leaving the connector alive here avoids
       // the Cloudflare 530 "origin has been unregistered from Argo Tunnel" window.
@@ -2074,7 +2086,13 @@ export class RuntimeGenerationSupervisor {
           sessionPins:
             stored.sessionPins && typeof stored.sessionPins === 'object' ? stored.sessionPins : {},
           updatedAt: typeof stored.updatedAt === 'number' ? stored.updatedAt : now(),
+          revision:
+            typeof stored.revision === 'number' && Number.isSafeInteger(stored.revision)
+              ? stored.revision
+              : 0,
         };
+        this.latestQueuedStateRevision = this.state.revision;
+        this.latestCommittedStateRevision = this.state.revision;
         for (const g of Object.values(this.state.generations)) {
           if (typeof (g as any).desktopCaptureReady !== 'boolean')
             (g as any).desktopCaptureReady = false;
@@ -2117,7 +2135,13 @@ export class RuntimeGenerationSupervisor {
         sessionPins:
           parsed.sessionPins && typeof parsed.sessionPins === 'object' ? parsed.sessionPins : {},
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now(),
+        revision:
+          typeof parsed.revision === 'number' && Number.isSafeInteger(parsed.revision)
+            ? parsed.revision
+            : 0,
       };
+      this.latestQueuedStateRevision = this.state.revision;
+      this.latestCommittedStateRevision = this.state.revision;
       for (const generation of Object.values(this.state.generations)) {
         if (typeof generation.desktopCaptureReady !== 'boolean') {
           generation.desktopCaptureReady = false;
@@ -2214,8 +2238,12 @@ export class RuntimeGenerationSupervisor {
   }
 
   private persistState(): void {
+    if (this.stateWritesFrozen) {
+      return;
+    }
     this.pruneTerminalGenerations();
     this.state.updatedAt = now();
+    this.state.revision = (Number.isSafeInteger(this.state.revision) ? this.state.revision : 0) + 1;
 
     // Persist via the unified FileStorageManager (db: 'deploy', key: 'runtime-generations').
     // Legacy direct plaintext runtime-generations.json is fallback-only.
@@ -2224,20 +2252,38 @@ export class RuntimeGenerationSupervisor {
   }
 
   private async persistStateDurably(): Promise<void> {
+    if (this.stateWritesFrozen) {
+      throw new Error('Supervisor state writes are frozen during handoff');
+    }
     this.pruneTerminalGenerations();
     this.state.updatedAt = now();
+    this.state.revision = (Number.isSafeInteger(this.state.revision) ? this.state.revision : 0) + 1;
     await this.enqueueStateSnapshot(clonePublicState(this.state));
   }
 
   private enqueueStateSnapshot(stateSnapshot: SupervisorState): Promise<void> {
+    if (stateSnapshot.revision <= this.latestQueuedStateRevision) {
+      console.warn(
+        `[DeploySupervisor] Ignoring stale state snapshot revision ${stateSnapshot.revision}; latest queued revision is ${this.latestQueuedStateRevision}`
+      );
+      return this.stateWriteTail;
+    }
+    this.latestQueuedStateRevision = stateSnapshot.revision;
     const write = this.stateWriteTail.then(() => this.writeStateSnapshot(stateSnapshot));
     this.stateWriteTail = write.catch(() => undefined);
     return write;
   }
 
   private async writeStateSnapshot(stateSnapshot: SupervisorState): Promise<void> {
+    if (stateSnapshot.revision <= this.latestCommittedStateRevision) {
+      console.warn(
+        `[DeploySupervisor] Ignoring stale state snapshot revision ${stateSnapshot.revision}; latest committed revision is ${this.latestCommittedStateRevision}`
+      );
+      return;
+    }
     try {
       await this.storageManager.put('deploy', 'runtime-generations', stateSnapshot);
+      this.latestCommittedStateRevision = stateSnapshot.revision;
     } catch (err) {
       console.warn(
         '[DeploySupervisor] Unified storage put failed for runtime state; using legacy plaintext fallback only for this write:',
@@ -2249,6 +2295,7 @@ export class RuntimeGenerationSupervisor {
         const tempPath = `${this.statePath}.${process.pid}.${Date.now()}.tmp`;
         fs.writeFileSync(tempPath, JSON.stringify(stateSnapshot, null, 2));
         fs.renameSync(tempPath, this.statePath);
+        this.latestCommittedStateRevision = stateSnapshot.revision;
       } catch (fsErr) {
         console.error('[DeploySupervisor] Even legacy fallback write failed:', fsErr);
       }
@@ -2652,6 +2699,7 @@ export class RuntimeGenerationSupervisor {
     }
     this.lastMissingActiveRecoveryAt = now();
     let recoveryGenerationId: string | null = null;
+    const recoveryBaselineActiveId = this.state.activeGenerationId;
     this.activeRecoveryPromise = (async () => {
       const seed = this.selectRecoverySeedGeneration();
       const generation = await this.spawnGeneration({
@@ -2674,6 +2722,11 @@ export class RuntimeGenerationSupervisor {
         generation.id,
         this.state.activeGenerationId
       );
+      if (this.isClosing || this.state.activeGenerationId !== recoveryBaselineActiveId) {
+        throw new Error(
+          `Missing-active recovery ${generation.id} was superseded by ${this.state.activeGenerationId ?? 'no active generation'}`
+        );
+      }
       await this.promoteGeneration(generation.id);
       void this.reapDrainedGenerations();
       console.warn(
@@ -2733,6 +2786,13 @@ export class RuntimeGenerationSupervisor {
     health: RuntimeHealth
   ): boolean {
     const currentTime = now();
+    if (health.publicAliasOk === true && isPidAlive(failedGeneration.pid)) {
+      console.warn(
+        `[DeploySupervisor] Keeping active generation ${failedGeneration.id}; its process and public alias remain viable while localhost probes are saturated`
+      );
+      this.activeHealthFailures.delete(failedGeneration.id);
+      return false;
+    }
     if (
       health.mainOk &&
       health.remoteOk &&
@@ -2869,6 +2929,7 @@ export class RuntimeGenerationSupervisor {
     }
 
     let replacementGenerationId: string | null = null;
+    const recoveryBaselineActiveId = this.state.activeGenerationId;
     this.activeRecoveryPromise = (async () => {
       if (!this.recordActiveRestartAttempt()) {
         console.warn(
@@ -2901,6 +2962,11 @@ export class RuntimeGenerationSupervisor {
         replacement.id,
         this.state.activeGenerationId
       );
+      if (this.isClosing || this.state.activeGenerationId !== recoveryBaselineActiveId) {
+        throw new Error(
+          `Active recovery ${replacement.id} was superseded by ${this.state.activeGenerationId ?? 'no active generation'}`
+        );
+      }
       await this.promoteGeneration(replacement.id);
       failedGeneration.lastError = `replaced after ${reason}`;
       // Promotion demotes the previous runtime and gives its already in-flight connections the
@@ -3335,6 +3401,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const next = this.state.generations[id];
     if (!next) {
       throw new Error(`Generation not found: ${id}`);
+    }
+    if (this.retiringGenerationIds.has(id)) {
+      throw new Error(`Generation ${id} is already being retired and cannot be promoted`);
     }
     const previous = this.getActiveGeneration();
     if (previous && previous.id !== id && previous.status !== 'stopped') {
@@ -5529,31 +5598,50 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           this.unreadableDrainSince.delete(generation.id);
         }
       }
-      const generationRootPid = child?.pid || generation.pid;
-      const processTreePids = generationRootPid ? listProcessTreePids(generationRootPid) : [];
-      await terminateCloudflaredDescendants(generationRootPid);
-      await terminateProcessTree(generationRootPid);
-      const remainingProcessPids = processTreePids.filter(isPidAlive);
-      if (remainingProcessPids.length > 0) {
-        console.error(
-          `[DeploySupervisor] Generation ${generation.id} still owns live process resources ` +
-            `after retirement was requested; preserving pins for pids ${remainingProcessPids.join(', ')}.`
-        );
+      // Health/drain probes above are asynchronous. Promotion may have changed the active pointer
+      // while they were pending, so re-read the canonical state before the first destructive step.
+      const currentGeneration = this.state.generations[generation.id];
+      const isStillRetirable =
+        currentGeneration === generation &&
+        this.state.activeGenerationId !== generation.id &&
+        (generation.status === 'draining' ||
+          generation.status === 'stopped' ||
+          generation.status === 'failed' ||
+          staleDetachedStart);
+      if (!isStillRetirable || this.isClosing) {
         continue;
       }
-      this.children.delete(generation.id);
-      this.unreadableDrainSince.delete(generation.id);
-      generation.status = 'stopped';
-      generation.stoppedAt = now();
-      generation.requiresReplacementWebRtcPeer = false;
-      for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
-        if (generationId === generation.id) {
-          delete this.state.sessionPins[key];
+
+      this.retiringGenerationIds.add(generation.id);
+      try {
+        const generationRootPid = child?.pid || generation.pid;
+        const processTreePids = generationRootPid ? listProcessTreePids(generationRootPid) : [];
+        await terminateCloudflaredDescendants(generationRootPid);
+        await terminateProcessTree(generationRootPid);
+        const remainingProcessPids = processTreePids.filter(isPidAlive);
+        if (remainingProcessPids.length > 0) {
+          console.error(
+            `[DeploySupervisor] Generation ${generation.id} still owns live process resources ` +
+              `after retirement was requested; preserving pins for pids ${remainingProcessPids.join(', ')}.`
+          );
+          continue;
         }
+        this.children.delete(generation.id);
+        this.unreadableDrainSince.delete(generation.id);
+        generation.status = 'stopped';
+        generation.stoppedAt = now();
+        generation.requiresReplacementWebRtcPeer = false;
+        for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
+          if (generationId === generation.id) {
+            delete this.state.sessionPins[key];
+          }
+        }
+        console.log(
+          `[DeploySupervisor] Stopped retired generation ${generation.id} after its swap grace and provider drain.`
+        );
+      } finally {
+        this.retiringGenerationIds.delete(generation.id);
       }
-      console.log(
-        `[DeploySupervisor] Stopped retired generation ${generation.id} after its swap grace and provider drain.`
-      );
     }
     this.persistState();
     // The supervisor owns one fixed 10-second reap interval. Do not create an additional retry
