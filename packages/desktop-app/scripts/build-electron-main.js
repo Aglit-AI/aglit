@@ -49,7 +49,6 @@ const externalModules = [
   'nock',
   'playwright',
   'ws',
-  'fluent-ffmpeg',
   '@ffmpeg-installer/ffmpeg',
   'node-pty',
   'sharp',
@@ -115,10 +114,7 @@ async function build() {
       sourcemap: enableSourceMaps,
       logLevel: 'info',
     });
-    fs.copyFileSync(
-      publisherHtmlEntry,
-      path.join(tempOutDir, 'persistent-desktop-publisher.html')
-    );
+    fs.copyFileSync(publisherHtmlEntry, path.join(tempOutDir, 'persistent-desktop-publisher.html'));
 
     // Replace old output atomically
     if (fs.existsSync(outDir)) {

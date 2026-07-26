@@ -26,8 +26,7 @@ const externalModules = [
   // Playwright (has native bindings)
   'playwright',
 
-  // FFmpeg
-  'fluent-ffmpeg',
+  // FFmpeg binary remains external for recording and video processing.
   '@ffmpeg-installer/ffmpeg',
 
   // Other native/problematic modules

@@ -14,6 +14,7 @@
     "dev:lean-vm": "bash scripts/dev/lean-vm.sh",
     "dev:monitor-vm": "bash scripts/dev/lean-vm.sh --watch",
     "test:mcp-lifecycle": "tsx --test scripts/test/mcp-stdio-lifecycle.test.ts",
+    "test:office-retirement": "node scripts/test/verify-office-retirement.mjs",
     "test:focused": "node scripts/test/run-focused-jest.mjs",
     "deploy:desktop:managed": "pnpm --filter @aglit-ai/desktop-app run deploy:managed",
     "deploy:desktop:managed:fast": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast",
