@@ -40,6 +40,11 @@ const trackedPublisherSourceFiles = publisherSourceRoots
 
 const trackedRuntimeRoots = ['api', 'electron'];
 
+const trackedNativeArtifactFiles = [
+  path.join('bin', 'screen-capture-helper'),
+  path.join('bin', 'screen-capture-helper.app', 'Contents', 'MacOS', 'screen-capture-helper'),
+];
+
 const trackedUiRootFiles = [
   'index.html',
   'dialog-overlay.html',
@@ -159,6 +164,26 @@ const runtimeFiles = collectRuntimeBuildFiles()
   .filter(Boolean)
   .sort((a, b) => a.path.localeCompare(b.path));
 
+const nativeArtifactFiles = trackedNativeArtifactFiles
+  .map(relativePath => {
+    const absolutePath = path.join(distDesktopDir, relativePath);
+    if (!fs.existsSync(absolutePath)) {
+      return null;
+    }
+    const bytes = fs.readFileSync(absolutePath);
+    return {
+      path: relativePath,
+      sha256: sha256(bytes),
+      bytes: bytes.length,
+    };
+  })
+  .filter(Boolean)
+  .sort((a, b) => a.path.localeCompare(b.path));
+
+const buildFiles = [...runtimeFiles, ...nativeArtifactFiles].sort((a, b) =>
+  a.path.localeCompare(b.path)
+);
+
 const uiFiles = collectUiBuildFiles()
   .map(entry => {
     const absolutePath = path.join(entry.root, entry.relativePath);
@@ -187,14 +212,12 @@ const uiBuild =
     : null;
 
 const fingerprintPayload = JSON.stringify({
-  files: runtimeFiles.map(file => [file.path, file.sha256, file.bytes]),
+  files: buildFiles.map(file => [file.path, file.sha256, file.bytes]),
   uiBuild,
 });
 const sourceCommit = String(process.env.AGLIT_DEPLOY_SOURCE_COMMIT || '').trim() || null;
 const gitCommit = sourceCommit || tryExec('git rev-parse HEAD');
-const dirty = sourceCommit
-  ? false
-  : Boolean(tryExec('git status --porcelain'));
+const dirty = sourceCommit ? false : Boolean(tryExec('git status --porcelain'));
 const fingerprint = sha256(fingerprintPayload);
 const buildId = fingerprint.slice(0, 12);
 
@@ -206,7 +229,7 @@ const info = {
   createdAt: new Date().toISOString(),
   gitCommit,
   dirty,
-  files: runtimeFiles,
+  files: buildFiles,
   uiBuild,
 };
 
