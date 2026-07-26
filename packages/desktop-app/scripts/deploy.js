@@ -1027,6 +1027,17 @@ function acquireDeployLock({ forceUnlock = false } = {}) {
   const existingLock = readDeployLock();
   if (existingLock) {
     const lockPid = Number(existingLock.pid);
+    const inheritedLockToken = normalizeOptionalString(process.env.AGLIT_DEPLOY_LOCK_TOKEN);
+    const reentrantChild = Boolean(
+      inheritedLockToken &&
+        existingLock.token === inheritedLockToken &&
+        lockPid === process.ppid &&
+        processExists(lockPid)
+    );
+    if (reentrantChild) {
+      log(`Joined parent deploy lock owned by pid=${lockPid}.`);
+      return;
+    }
     const lockStartedAtMs = Date.parse(existingLock.startedAt || '');
     const lockHeartbeatAtMs = Date.parse(existingLock.heartbeatAt || '');
     const lockRefMs = Number.isFinite(lockHeartbeatAtMs)
@@ -1065,8 +1076,11 @@ function acquireDeployLock({ forceUnlock = false } = {}) {
     } catch {}
   }
 
+  const lockToken = crypto.randomUUID();
+  process.env.AGLIT_DEPLOY_LOCK_TOKEN = lockToken;
   writeDeployLock({
     pid: process.pid,
+    token: lockToken,
     platform: process.platform,
     hostname: os.hostname(),
     cwd: process.cwd(),
