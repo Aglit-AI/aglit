@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import type { Context, Next } from 'hono';
+import type { Context, MiddlewareHandler, Next } from 'hono';
 
 import { createPushNotificationManagementWorker } from '../push-notification-management-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
@@ -11,12 +11,15 @@ type SendAPNsNotification = (
   apnsEnvironment?: 'development' | 'production' | null
 ) => Promise<{ success: boolean; statusCode?: number; error?: string }>;
 
-const createTestApp = (sendAPNsNotification?: SendAPNsNotification) =>
+const createTestApp = (
+  sendAPNsNotification?: SendAPNsNotification,
+  requireAuth: MiddlewareHandler = async (c: Context, next: Next) => {
+    c.set('authenticatedUser', { id: 'user-1', email: 'user@example.com' });
+    await next();
+  }
+) =>
   createPushNotificationManagementWorker({
-    requireAuth: async (c: Context, next: Next) => {
-      c.set('authenticatedUser', { id: 'user-1', email: 'user@example.com' });
-      await next();
-    },
+    requireAuth,
     hashToken: async token => `hash-${token}`,
     generateDeviceId: () => 'generated-device',
     getExistingCreatedAt: async () => null,
@@ -205,6 +208,74 @@ describe('createPushNotificationManagementWorker', () => {
         data: { sessionId: 'session-proof' },
       })
     );
+  });
+
+  it('persists a token-free delivery audit record for the authenticated recipient', async () => {
+    const app = createTestApp();
+    await env.PUSH_DEVICES.put('push-user-devices:user-1', JSON.stringify(['device-1']));
+    await env.PUSH_DEVICES.put(
+      'push-device:user-1:device-1',
+      JSON.stringify({
+        deviceId: 'device-1',
+        userEmail: 'user@example.com',
+        pushToken: 'secret-device-token',
+        platform: 'ios',
+        service: 'apns',
+        deviceLabel: 'iPhone',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'active',
+      })
+    );
+
+    await app.request(
+      '/me/push/send',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payload: {
+            type: 'session_completed',
+            title: 'Agle replied',
+            body: 'The notification flow finished.',
+          },
+        }),
+      },
+      env
+    );
+
+    const response = await app.request('/me/push/notifications', {}, env);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({
+      success: true,
+      notifications: [
+        {
+          type: 'session_completed',
+          title: 'Agle replied',
+          outcome: 'delivered',
+          deliveredCount: 1,
+          attempts: [
+            {
+              deviceId: 'device-1',
+              platform: 'ios',
+              service: 'apns',
+              success: true,
+            },
+          ],
+        },
+      ],
+    });
+    expect(JSON.stringify(body)).not.toContain('secret-device-token');
+  });
+
+  it('denies unauthenticated notification audit reads before accessing records', async () => {
+    const app = createTestApp(undefined, async c => c.json({ success: false }, 401));
+    const listSpy = jest.spyOn(env.PUSH_DEVICES, 'list');
+    const response = await app.request('/me/push/notifications', {}, env);
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ success: false });
+    expect(listSpy).not.toHaveBeenCalled();
   });
 
   it('passes each registered APNs environment to relay delivery', async () => {

@@ -3,6 +3,9 @@ import { Hono } from 'hono';
 import type {
   APNsEnvironment,
   DeviceRegistrationRequest,
+  PushNotificationAuditAttempt,
+  PushNotificationAuditOutcome,
+  PushNotificationAuditRecord,
   PushNotificationPayload,
   RegisteredPushDevice,
 } from '@aglit-ai/types';
@@ -56,6 +59,8 @@ type PushDeviceEntry = {
 
 const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const PUSH_NOTIFICATION_PREFERENCES_PREFIX = 'push-preferences:';
+const PUSH_NOTIFICATION_AUDIT_PREFIX = 'push-notification-audit:';
+const PUSH_NOTIFICATION_AUDIT_LIMIT = 100;
 
 type PushNotificationPreferences = {
   taskCreated: boolean;
@@ -130,6 +135,51 @@ const buildLatestNotificationRecord = (payload: PushNotificationPayload) => ({
   data: payload.data ?? {},
   createdAt: new Date().toISOString(),
 });
+
+const resolvePushNotificationAuditOutcome = (
+  attempts: PushNotificationAuditAttempt[]
+): PushNotificationAuditOutcome => {
+  if (attempts.length === 0) return 'no_devices';
+  const deliveredCount = attempts.filter(attempt => attempt.success && !attempt.suppressed).length;
+  const failedCount = attempts.filter(attempt => !attempt.success).length;
+  if (deliveredCount > 0 && failedCount > 0) return 'partially_delivered';
+  if (deliveredCount > 0) return 'delivered';
+  if (attempts.every(attempt => attempt.suppressed)) return 'suppressed';
+  return 'failed';
+};
+
+const persistPushNotificationAuditRecord = async (
+  pushDevices: KVNamespace,
+  recipientUserId: string,
+  payload: PushNotificationPayload,
+  attempts: PushNotificationAuditAttempt[]
+) => {
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const record: PushNotificationAuditRecord = {
+    id,
+    type: payload.type,
+    title: payload.title,
+    body: payload.body,
+    imageUrl: payload.imageUrl ?? null,
+    createdAt,
+    outcome: resolvePushNotificationAuditOutcome(attempts),
+    deliveredCount: attempts.filter(attempt => attempt.success && !attempt.suppressed).length,
+    attempts,
+  };
+  const prefix = `${PUSH_NOTIFICATION_AUDIT_PREFIX}${recipientUserId}:`;
+  const reverseTimestamp = String(Number.MAX_SAFE_INTEGER - Date.parse(createdAt)).padStart(
+    16,
+    '0'
+  );
+  await pushDevices.put(`${prefix}${reverseTimestamp}:${id}`, JSON.stringify(record));
+
+  const listed = await pushDevices.list({ prefix, limit: PUSH_NOTIFICATION_AUDIT_LIMIT + 25 });
+  const expiredKeys = listed.keys.slice(PUSH_NOTIFICATION_AUDIT_LIMIT);
+  if (expiredKeys.length > 0) {
+    await Promise.all(expiredKeys.map(entry => pushDevices.delete(entry.name)));
+  }
+};
 
 const isAPNsEnvironment = (value: unknown): value is APNsEnvironment =>
   value === 'development' || value === 'production';
@@ -594,6 +644,42 @@ export const createPushNotificationManagementWorker = (
     }
   });
 
+  app.get('/me/push/notifications', deps.requireAuth, async c => {
+    try {
+      const userId = getAuthenticatedUser(c)?.id;
+      if (!userId) {
+        return c.json({ success: false, error: 'Missing authentication data' }, 403);
+      }
+      const requestedLimit = Number.parseInt(c.req.query('limit') ?? '50', 10);
+      const limit = Number.isFinite(requestedLimit)
+        ? Math.min(Math.max(requestedLimit, 1), PUSH_NOTIFICATION_AUDIT_LIMIT)
+        : 50;
+      const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
+      const prefix = `${PUSH_NOTIFICATION_AUDIT_PREFIX}${userId}:`;
+      const listed = await pushDevices.list({ prefix, limit });
+      const records = (
+        await Promise.all(
+          listed.keys.map(async entry => {
+            const stored = await pushDevices.get(entry.name);
+            if (!stored) return null;
+            try {
+              return JSON.parse(stored) as PushNotificationAuditRecord;
+            } catch {
+              return null;
+            }
+          })
+        )
+      ).filter((record): record is PushNotificationAuditRecord => record !== null);
+      return c.json({
+        success: true,
+        notifications: records,
+      });
+    } catch (error) {
+      console.error('❌ [Push] Notification audit read error:', error);
+      return c.json({ success: false, error: 'Failed to read notification audit log' }, 500);
+    }
+  });
+
   app.get('/me/push/preferences', deps.requireAuth, async c => {
     const userId = getAuthenticatedUser(c)?.id;
     if (!userId) {
@@ -665,6 +751,19 @@ export const createPushNotificationManagementWorker = (
         recipients.map(recipient => recipient.userId)
       );
       if (deviceEntries.length === 0) {
+        const auditPayload = body.payload ?? body.perDevicePayloads?.[0]?.payload;
+        if (auditPayload) {
+          await Promise.all(
+            recipients.map(recipient =>
+              persistPushNotificationAuditRecord(
+                env.PUSH_DEVICES,
+                recipient.userId,
+                auditPayload,
+                []
+              )
+            )
+          );
+        }
         return c.json({ success: true, sent: 0, results: [] });
       }
 
@@ -897,6 +996,37 @@ export const createPushNotificationManagementWorker = (
           }
         }
       }
+
+      await Promise.all(
+        recipients.map(async recipient => {
+          const recipientEntries = deviceEntries.filter(entry => entry.userId === recipient.userId);
+          const attempts: PushNotificationAuditAttempt[] = recipientEntries.map(({ device }) => {
+            const result = results.find(candidate => candidate.deviceId === device.deviceId);
+            return {
+              deviceId: device.deviceId,
+              platform: device.platform,
+              service: device.service,
+              success: result?.success ?? false,
+              suppressed: result?.suppressed,
+              reason: result?.reason,
+              error: result?.error,
+            };
+          });
+          const firstDeviceId = recipientEntries[0]?.device.deviceId;
+          const auditPayload =
+            body.payload ??
+            (firstDeviceId ? perDevicePayloadMap.get(firstDeviceId) : undefined) ??
+            body.perDevicePayloads?.[0]?.payload;
+          if (auditPayload) {
+            await persistPushNotificationAuditRecord(
+              env.PUSH_DEVICES,
+              recipient.userId,
+              auditPayload,
+              attempts
+            );
+          }
+        })
+      );
 
       return c.json({ success: true, sent: successCount, results });
     } catch (error) {

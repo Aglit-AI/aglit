@@ -17,6 +17,7 @@ import {
   type AggregatedBugReport,
   type P1SystemInput,
   type Provider,
+  type PushNotificationAuditRecord,
   getProviderLogoFile,
   normalizeProviderInput,
   providerDisplayLabel,
@@ -47,15 +48,15 @@ import {
 
 import { typedApi } from '../../api/desktop-api';
 import { getApiUrl } from '../../config/api';
-import { getRemoteRuntime } from '../../config/remote-runtime';
-import { p1_chatTools, p1_systemTools } from '../../generated/tool-client';
-import { useAuth } from '../../hooks/useAuth';
-import { useAutoUpdater } from '../../hooks/useAutoUpdater';
 import {
   DEFAULT_USER_NOTIFICATION_PREFERENCES,
   type UserNotificationPreferences,
   cacheUserNotificationPreferences,
 } from '../../config/notificationPreferences';
+import { getRemoteRuntime } from '../../config/remote-runtime';
+import { p1_chatTools, p1_systemTools } from '../../generated/tool-client';
+import { useAuth } from '../../hooks/useAuth';
+import { useAutoUpdater } from '../../hooks/useAutoUpdater';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
 import { useSettingsStore } from '../../stores/settingsStore';
@@ -269,9 +270,19 @@ const PUSH_NOTIFICATION_PREFERENCE_OPTIONS: Array<{
 
 const settingsPublicApiClient = createDesktopPublicApiClient();
 
+const NOTIFICATION_AUDIT_OUTCOME_LABELS: Record<PushNotificationAuditRecord['outcome'], string> = {
+  delivered: 'Delivered',
+  partially_delivered: 'Partially delivered',
+  failed: 'Failed',
+  suppressed: 'Suppressed',
+  no_devices: 'No devices',
+};
+
 const NotificationPreferencesSettingsCard = memo(function NotificationPreferencesSettingsCard() {
   const [preferences, setPreferences] = useState(DEFAULT_USER_NOTIFICATION_PREFERENCES);
+  const [auditRecords, setAuditRecords] = useState<PushNotificationAuditRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [auditLoading, setAuditLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -293,6 +304,30 @@ const NotificationPreferencesSettingsCard = memo(function NotificationPreference
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void settingsPublicApiClient
+      .invoke('/users/me/push/notifications', {})
+      .then(response => {
+        if (!cancelled) {
+          setAuditRecords(response?.notifications ?? []);
+        }
+      })
+      .catch(loadError => {
+        if (!cancelled) {
+          setError(
+            loadError instanceof Error ? loadError.message : 'Unable to load notification activity.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAuditLoading(false);
       });
     return () => {
       cancelled = true;
@@ -362,6 +397,66 @@ const NotificationPreferencesSettingsCard = memo(function NotificationPreference
         </div>
       )}
       {error ? <p className="mt-3 text-[11px] text-red-300">{error}</p> : null}
+      <div className="mt-6 border-t border-slate-700/60 pt-5" data-testid="notification-audit-log">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium text-slate-100">Recent notification activity</p>
+            <p className="mt-1 text-[11px] leading-5 text-slate-400">
+              Delivery outcomes for your latest notifications. Device tokens are never stored here.
+            </p>
+          </div>
+          <span className="rounded-full bg-slate-800 px-2.5 py-1 text-[10px] font-medium text-slate-300">
+            {auditRecords.length}
+          </span>
+        </div>
+        {auditLoading ? (
+          <div className="flex justify-center py-8 text-slate-400">
+            <Loader2
+              size={18}
+              className="animate-spin"
+              aria-label="Loading notification activity"
+            />
+          </div>
+        ) : auditRecords.length === 0 ? (
+          <p className="mt-4 rounded-lg border border-slate-700/60 bg-slate-900/40 px-3 py-4 text-[11px] text-slate-400">
+            No notification delivery activity yet.
+          </p>
+        ) : (
+          <div className="mt-4 space-y-2">
+            {auditRecords.map(record => (
+              <div
+                key={record.id}
+                className="rounded-lg border border-slate-700/60 bg-slate-900/40 px-3 py-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium text-slate-200">{record.title}</p>
+                    <p className="mt-1 line-clamp-2 text-[11px] leading-5 text-slate-400">
+                      {record.body}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-medium ${
+                      record.outcome === 'delivered'
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : record.outcome === 'failed' || record.outcome === 'no_devices'
+                          ? 'bg-red-500/15 text-red-300'
+                          : 'bg-amber-500/15 text-amber-300'
+                    }`}
+                  >
+                    {NOTIFICATION_AUDIT_OUTCOME_LABELS[record.outcome]}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-500">
+                  <span>{new Date(record.createdAt).toLocaleString()}</span>
+                  <span>{record.deliveredCount} delivered</span>
+                  <span>{record.attempts.length} device attempts</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 });

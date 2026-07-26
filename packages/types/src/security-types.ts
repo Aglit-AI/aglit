@@ -331,6 +331,36 @@ export interface PushNotificationDeliveryResult {
   error?: string;
   timestamp: string;
 }
+
+export type PushNotificationAuditOutcome =
+  | 'delivered'
+  | 'partially_delivered'
+  | 'failed'
+  | 'suppressed'
+  | 'no_devices';
+
+export interface PushNotificationAuditAttempt {
+  deviceId: string;
+  platform: PushNotificationPlatform;
+  service: PushNotificationService;
+  success: boolean;
+  suppressed?: boolean;
+  reason?: string;
+  error?: string;
+}
+
+/** Durable, token-free record of one notification dispatch for the authenticated recipient. */
+export interface PushNotificationAuditRecord {
+  id: string;
+  type: PushNotificationType;
+  title: string;
+  body: string;
+  imageUrl?: string | null;
+  createdAt: string;
+  outcome: PushNotificationAuditOutcome;
+  deliveredCount: number;
+  attempts: PushNotificationAuditAttempt[];
+}
 export {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS,
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
