@@ -438,6 +438,13 @@ export class ChatTool extends ChatInvocationTool {
             const agentConfig = await this.agentService.getAgent(agentId);
             const sessionPath =
               resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId);
+            // Durable recovery claims the exact run before dispatch and passes that ownership in
+            // the tool context. Persist it before invokeSession starts the provider: the provider
+            // attachment gate reads session-config.json and must observe the same owner that was
+            // atomically claimed in the durable runtime. Writing this after launch leaves the
+            // previous generation's owner in place and causes every replacement provider to be
+            // rejected and killed before it can attach.
+            await this.persistTaskRuntimeIdentity(sessionPath, context);
             const hasConversationHistory = this.sessionExists(sessionPath);
             const sessionConfig = readSessionConfig(sessionPath);
             const sessionProvider = normalizeProviderInput(
