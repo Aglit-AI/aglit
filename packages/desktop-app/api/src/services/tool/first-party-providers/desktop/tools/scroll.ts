@@ -26,7 +26,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Scroll within the specified application window. Background scrolling is only used for whitelisted apps; otherwise the target app will be focused. Set appId to "desktop" to perform raw desktop scrolling using screen coordinates.';
+    return 'Scroll within the specified application window without activating it. App-window scrolling requires process-scoped background delivery and fails instead of falling back to foreground input. Set appId to "desktop" only for an explicit raw desktop scroll using screen coordinates.';
   }
 
   get shortDescription(): string {
@@ -42,6 +42,15 @@ export class DesktopScrollTool extends BaseDesktopTool {
   }
 
   validateArgs(args: any): void {
+    if (
+      args.allowFocus !== undefined ||
+      args.focus !== undefined ||
+      args.skipFocus !== undefined
+    ) {
+      throw new Error(
+        'Scroll input cannot request or configure focus; use the explicit desktop focus action first only when the user requested activation'
+      );
+    }
     if (!args.direction || !['up', 'down', 'left', 'right'].includes(args.direction)) {
       throw new Error('direction must be one of: up, down, left, right');
     }
@@ -142,76 +151,31 @@ export class DesktopScrollTool extends BaseDesktopTool {
       const targetPid =
         typeof targetWindow.ownerProcessId === 'number' ? targetWindow.ownerProcessId : null;
       const canUseBackgroundScroll = targetPid !== null && targetPid > 0;
-      const avoidForegroundFallback = process.platform === 'darwin';
       let method: string | undefined;
       let inputMode: 'background' | 'global_event' | 'direct' = 'global_event';
 
       if (canUseBackgroundScroll) {
-        const result = await this.desktopService.scrollInProcess(targetPid!, amount, direction);
+        const result = await this.executeWithoutFrontmostActivation('Background scroll', () =>
+          this.desktopService.scrollInProcess(targetPid!, amount, direction)
+        );
         if (result.success) {
           method = 'background_process';
           inputMode = 'background';
           console.log('✅ [DesktopScroll] Background scroll performed via CGEventPost');
         } else {
           console.warn(
-            `⚠️  [DesktopScroll] Background scroll failed (${result.error || 'unknown error'}). Fallback to global event.`
+            `⚠️  [DesktopScroll] Background scroll failed (${result.error || 'unknown error'}). Foreground fallback is disabled.`
           );
-          if (avoidForegroundFallback) {
-            throw new Error(
-              `Background scroll failed for ${appName} (${result.error || 'unknown error'}). Foreground fallback is disabled for this app to preserve focus.`
-            );
-          }
-        }
-      }
-
-      if (!method) {
-        if (avoidForegroundFallback) {
           throw new Error(
-            `Background scroll is required for ${appName}, but the current scroll request cannot be delivered without foreground focus.`
+            `Background scroll failed for ${appName} (${result.error || 'unknown error'}). Foreground fallback is disabled to preserve focus.`
           );
-        }
-        const foregroundScroll = async () => {
-          if (!initiatedByUser) {
-            try {
-              await this.desktopService.focusWindow(
-                appId,
-                windowId,
-                targetWindow?.ownerName || appName
-              );
-            } catch (focusError) {
-              console.warn(
-                `⚠️  [DesktopScroll] Focus attempt failed for ${appName}:`,
-                focusError instanceof Error ? focusError.message : focusError
-              );
-            }
-          }
-
-          // Move cursor to position if coordinates provided
-          if (x !== undefined && y !== undefined) {
-            await this.desktopService.moveCursor(x, y);
-            // Small delay to ensure cursor is at position
-            await new Promise(resolve => setTimeout(resolve, 50));
-          }
-
-          // Delegate to platform-specific automation implementation
-          await this.desktopService.scroll(amount, direction);
-
-          method = this.desktopService.getAutomationMethod();
-          inputMode = method === 'macos_input_helper' ? 'direct' : 'global_event';
-          console.log(`✅ [DesktopScroll] Scroll performed using ${method}`);
-        };
-
-        if (isDesktopTarget) {
-          await foregroundScroll();
-        } else if (initiatedByUser) {
-          await foregroundScroll();
-        } else {
-          await this.executeWithFocusPreservation(foregroundScroll);
         }
       }
 
       if (!method) {
-        throw new Error('Scroll execution did not resolve an automation method');
+        throw new Error(
+          `Background scroll is required for ${appName}, but the current scroll request cannot be delivered without foreground focus.`
+        );
       }
 
       // Capture app frame after scroll

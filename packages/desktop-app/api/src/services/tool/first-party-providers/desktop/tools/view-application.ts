@@ -136,6 +136,15 @@ export class DesktopViewTool extends BaseDesktopTool {
   }
 
   validateArgs(args: any): void {
+    if (
+      args.allowFocus !== undefined ||
+      args.focus !== undefined ||
+      args.skipFocus !== undefined
+    ) {
+      throw new Error(
+        'Desktop view cannot request or configure focus; use the explicit desktop focus action first only when the user requested activation'
+      );
+    }
     // appId is now optional - if omitted, we auto-detect the frontmost non-Aglit app
     if (args.appId !== undefined && typeof args.appId !== 'string') {
       throw new Error('appId must be a string');
@@ -258,8 +267,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     const totalStart = performance.now();
     this.desktopService.checkPlatformSupported();
     this.validateArgs(args);
-    // Default to skipFocus=true to avoid bringing the app to front when viewing
-    const skipFocus = (args as { skipFocus?: boolean })?.skipFocus !== false;
+    // Viewing is read-only and must never activate the target application.
 
     // Auto-generate session context if not provided
     const normalizedContext = this.normalizeContext(context);
@@ -476,17 +484,6 @@ export class DesktopViewTool extends BaseDesktopTool {
       for (const [index, window] of captureTargets.entries()) {
         const windowStart = performance.now();
         try {
-          const prepareStart = performance.now();
-          await this.prepareWindowForCapture({
-            appId,
-            appName,
-            window,
-            skipFocus,
-          });
-          perfLog(
-            `[Perf] prepareWindowForCapture took ${(performance.now() - prepareStart).toFixed(0)}ms`
-          );
-
           let screenshot: WindowScreenshotCapture | null = null;
 
           const reuseStart = performance.now();
@@ -1611,49 +1608,6 @@ export class DesktopViewTool extends BaseDesktopTool {
       if (timeoutHandle) {
         clearTimeout(timeoutHandle);
       }
-    }
-  }
-
-  private async prepareWindowForCapture({
-    appId,
-    appName,
-    window,
-    skipFocus,
-  }: {
-    appId: string;
-    appName?: string | null;
-    window: {
-      id: number;
-      ownerName?: string;
-      bounds?: { x: number; y: number; width: number; height: number };
-    };
-    skipFocus?: boolean;
-  }): Promise<void> {
-    if (!window || typeof window.id !== 'number') {
-      return;
-    }
-
-    if (!skipFocus) {
-      try {
-        await this.desktopService.focusWindow(
-          appId,
-          window.id,
-          window.ownerName || appName || appId
-        );
-      } catch (error: any) {
-        console.warn(
-          `⚠️ [DesktopView] Failed to focus window ${window.id} for ${appId}:`,
-          error?.message || error
-        );
-      }
-    }
-
-    // Note: We intentionally do NOT resize/reposition windows here.
-    // View Application should capture windows as-is without modifying their state.
-
-    // Allow the OS a brief moment to settle after focus before capture
-    if (!skipFocus) {
-      await new Promise(resolve => setTimeout(resolve, 80));
     }
   }
 

@@ -248,7 +248,7 @@ export class DesktopKeyTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Send keyboard events. Supports press/down/up, key chords (keys array), optional modifiers, and optional holdMs for press. On macOS the tool avoids explicit focus by default by sending key events to the target process; pass allowFocus=true to permit foreground fallback.';
+    return 'Send keyboard events without activating the target application. Supports press/down/up, key chords (keys array), optional modifiers, and optional holdMs for press. App-window key input requires process-scoped background delivery and fails instead of falling back to foreground input. Use the explicit desktop focus action first only when the user requested activation.';
   }
 
   get shortDescription(): string {
@@ -264,6 +264,15 @@ export class DesktopKeyTool extends BaseDesktopTool {
   }
 
   validateArgs(args: any): void {
+    if (
+      args.allowFocus !== undefined ||
+      args.focus !== undefined ||
+      args.skipFocus !== undefined
+    ) {
+      throw new Error(
+        'Key input cannot request or configure focus; use the explicit desktop focus action first only when the user requested activation'
+      );
+    }
     if (!args.appId || typeof args.appId !== 'string' || args.appId.trim().length === 0) {
       throw new Error('appId is required and must be a string');
     }
@@ -307,7 +316,6 @@ export class DesktopKeyTool extends BaseDesktopTool {
       const holdMs =
         event === 'press' && args.holdMs !== undefined ? Math.round(args.holdMs) : undefined;
       const originalWindowId = args.windowId;
-      const allowExplicitFocus = args.allowFocus === true || args.focus === true;
       const initiatedByUser =
         args?.initiatedBy === 'user' || args?.source === 'user' || args?.__userInitiated === true;
 
@@ -336,10 +344,6 @@ export class DesktopKeyTool extends BaseDesktopTool {
             windowId: originalWindowId ?? windowId,
           });
         }
-
-        if (process.platform === 'darwin' && !allowExplicitFocus) {
-          await this.assertExactTargetIsFrontmost(appId, windowId!, 'Key input');
-        }
       }
 
       let focusAttempted = false;
@@ -350,9 +354,7 @@ export class DesktopKeyTool extends BaseDesktopTool {
           : !isDesktopTarget
             ? await this.desktopService.getPidByBundleId(appId)
             : null;
-      const canUseBackgroundKey =
-        !isDesktopTarget && targetPid !== null && targetPid > 0;
-      const avoidForegroundFallback = process.platform === 'darwin';
+      const canUseBackgroundKey = !isDesktopTarget && targetPid !== null && targetPid > 0;
       let method = this.desktopService.getAutomationMethod();
       let inputMode: 'background' | 'foreground' | 'direct' = 'foreground';
 
@@ -371,45 +373,15 @@ export class DesktopKeyTool extends BaseDesktopTool {
           inputMode = 'background';
           return;
         }
-        if (avoidForegroundFallback) {
-          throw new Error(
-            `Background key input is required for ${appName}, but the current key request cannot be delivered without foreground focus.`
-          );
-        }
-        if (allowExplicitFocus && !isDesktopTarget && targetWindow && windowId !== undefined) {
-          focusAttempted = true;
-          try {
-            focusSucceeded = await this.desktopService.focusWindow(
-              appId,
-              windowId,
-              targetWindow.ownerName || appName
-            );
-          } catch (focusError) {
-            console.warn(
-              `⚠️  [DesktopKey] Focus attempt failed for ${appName}:`,
-              focusError instanceof Error ? focusError.message : focusError
-            );
-          }
-        }
-
-        await this.desktopService.sendKeyAction({
-          keys,
-          action: event,
-          holdMs,
-          modifiers,
-        });
-        method = this.desktopService.getAutomationMethod();
-        inputMode = method === 'macos_input_helper' ? 'direct' : 'foreground';
+        throw new Error(
+          `Background key input is required for ${appName}, but the current key request cannot be delivered without foreground focus.`
+        );
       };
 
       if (isDesktopTarget) {
         await keyAction();
-      } else if (initiatedByUser) {
-        await keyAction();
-      } else if (process.platform === 'darwin' && !allowExplicitFocus) {
-        await keyAction();
       } else {
-        await this.executeWithFocusPreservation(keyAction);
+        await this.executeWithoutFrontmostActivation('Background key input', keyAction);
       }
 
       if (!isDesktopTarget && windowId !== undefined && targetWindow) {

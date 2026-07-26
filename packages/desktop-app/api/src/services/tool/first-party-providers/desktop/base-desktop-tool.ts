@@ -1159,7 +1159,13 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     if (!before?.appId) {
       throw new Error(`${label} requires frontmost-app attribution before input`);
     }
-    const result = await action();
+    let result: T | undefined;
+    let actionError: unknown;
+    try {
+      result = await action();
+    } catch (error) {
+      actionError = error;
+    }
     await new Promise(resolve => setTimeout(resolve, 75));
     const after = await this.saveFrontmostApp();
     console.log(`[DesktopInputOwnership] ${label}`, { before, after });
@@ -1172,7 +1178,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         `${label} activated a different app (before=${before.appId}, after=${after?.appId ?? 'unknown'})`
       );
     }
-    return result;
+    if (actionError) {
+      throw actionError;
+    }
+    return result as T;
   }
 
   /**

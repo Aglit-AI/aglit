@@ -104,6 +104,15 @@ export class DesktopInputTool extends BaseDesktopTool {
     if (!action) {
       throw new Error('action is required');
     }
+    if (
+      args?.allowFocus !== undefined ||
+      args?.focus !== undefined ||
+      args?.skipFocus !== undefined
+    ) {
+      throw new Error(
+        'Desktop input cannot request or configure focus; use the explicit desktop focus action first only when the user requested activation'
+      );
+    }
     // Read-only cursor lookup is the sole untargeted input action.
     if (
       action !== 'get_cursor_position' &&

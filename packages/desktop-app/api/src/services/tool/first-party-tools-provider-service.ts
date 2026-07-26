@@ -49,7 +49,7 @@ export type RegisteredTool = ProviderTool & {
 const hasOwn = (value: Record<string, any>, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(value, key);
 
-export const applyRemoteForegroundDefaults = (
+export const applyRemoteBackgroundDefaults = (
   toolId: string,
   args: Record<string, any>,
   context?: ToolExecutionContext
@@ -69,7 +69,7 @@ export const applyRemoteForegroundDefaults = (
     if (!hasBrowserFocusPreference) {
       return {
         ...args,
-        openInBackground: false,
+        openInBackground: true,
       };
     }
   }
@@ -82,7 +82,7 @@ export const applyRemoteForegroundDefaults = (
     if (!hasDesktopFocusPreference) {
       return {
         ...args,
-        activateApp: true,
+        activateApp: false,
       };
     }
   }
@@ -555,7 +555,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
             }
           }
 
-          finalArgs = applyRemoteForegroundDefaults(toolId, finalArgs, context);
+          finalArgs = applyRemoteBackgroundDefaults(toolId, finalArgs, context);
 
           if (tool.validateArgs) {
             tool.validateArgs(finalArgs);
