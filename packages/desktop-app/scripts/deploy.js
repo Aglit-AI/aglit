@@ -8861,9 +8861,12 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   const requestedBaseCommit = normalizeOptionalString(process.env.AGLIT_DEPLOY_BASE_REVISION);
   const baseCommit =
     requestedBaseCommit || normalizeOptionalString(managedBundleMetadata?.commitSha);
-  const changedFiles = baseCommit
-    ? getGitDiffFiles(baseCommit, sourceCommit)
-    : getGitDiffFiles(`${sourceCommit}^`, sourceCommit);
+  const changedFilesOverride = getManagedRolloutChangedFilesOverride();
+  const changedFiles =
+    changedFilesOverride ??
+    (baseCommit
+      ? getGitDiffFiles(baseCommit, sourceCommit)
+      : getGitDiffFiles(`${sourceCommit}^`, sourceCommit));
   const committedSourceRoot = path.join(DEPLOY_STATE_DIR, 'committed-source');
   pruneCommittedSourcePayloads(committedSourceRoot);
   const stageId = `${sourceCommit.slice(0, 12)}-${Date.now()}-${process.pid}`;
