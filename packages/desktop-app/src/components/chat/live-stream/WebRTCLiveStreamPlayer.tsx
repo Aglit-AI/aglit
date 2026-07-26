@@ -1051,13 +1051,20 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   });
   const shouldUseMobileDesktopFullBleed =
     isMobileDesktopStreamSurface && !suppressInternalLandscapeRotation;
-  const shouldUseEmbeddedDesktopFullscreenMode = shouldUseEmbeddedDesktopFullscreenActivation({
-    hasParentFullscreenToggle: Boolean(onToggleFullscreen),
-    isFullscreenLike,
-    isPreview,
-    streamType,
-    viewportSize,
-  });
+  // Mobile touch intent is not known on pointer-down: the first finger may
+  // become a pinch. Entering fullscreen from the capture phase would remount
+  // the stream before the interaction layer sees the second finger, producing
+  // a reconnect and a synthetic/phantom click. Mobile already exposes an
+  // explicit fullscreen action, so surface-click activation is mouse-only.
+  const shouldUseEmbeddedDesktopFullscreenMode =
+    !mobileClient &&
+    shouldUseEmbeddedDesktopFullscreenActivation({
+      hasParentFullscreenToggle: Boolean(onToggleFullscreen),
+      isFullscreenLike,
+      isPreview,
+      streamType,
+      viewportSize,
+    });
   const shouldRotateMobileFullscreenLayout =
     mobileClient && shouldUseTinyLandscapeStreamLayout && isFullscreenLike;
   const fullscreenActionRailWidth = floatingRightContent ? (mobileClient ? 48 : 92) : 0;
