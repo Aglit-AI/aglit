@@ -2412,9 +2412,11 @@ def resolve_host_runtime_root():
         'Contents',
         'Resources',
     )
+    # Managed full bundles intentionally use plain files. Prefer that coherent payload when a
+    # transitional cache still contains an older app.asar.unpacked tree beside it.
     for candidate in (
-        os.path.join(resources_root, 'app.asar.unpacked'),
         os.path.join(resources_root, 'app'),
+        os.path.join(resources_root, 'app.asar.unpacked'),
     ):
         if os.path.isdir(os.path.join(candidate, 'dist-electron')):
             return candidate
@@ -3114,17 +3116,18 @@ nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 
         timeout=20,
     )
 
-def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
+def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_path=None):
     if delta_unpacked_runtime_only:
         stage_app_path = os.path.join(guest_stage_dir, 'Aglit AI.app')
+        base_app_path = delta_base_app_path or target_app
         tart_shell(
             vm_name,
             f'''set -e
 rm -rf {q(stage_app_path)}
 mkdir -p {q(guest_stage_dir)}
-if ! /bin/cp -cR {q(target_app)} {q(stage_app_path)}; then
+if ! /bin/cp -cR {q(base_app_path)} {q(stage_app_path)}; then
   rm -rf {q(stage_app_path)}
-  /usr/bin/ditto {q(target_app)} {q(stage_app_path)}
+  /usr/bin/ditto {q(base_app_path)} {q(stage_app_path)}
 fi''',
             timeout=60 * 30,
         )
@@ -5622,7 +5625,34 @@ mkdir -p {q(stage_dir)}
                     timeout=30,
                 )
                 try:
-                    sync_host_app_to_guest(vm_name, stage_dir, http_port)
+                    delta_base_app_path = target_app
+                    if delta_unpacked_runtime_only:
+                        try:
+                            base_status = supervisor_status(vm_name, supervisor_port)
+                            base_supervisor = (base_status or {}).get('supervisor') or {}
+                            base_active_id = base_supervisor.get('activeGenerationId')
+                            base_active = (
+                                (base_supervisor.get('generations') or {}).get(base_active_id) or {}
+                            )
+                            candidate_base_path = base_active.get('appPath')
+                            if candidate_base_path and guest_path_exists(vm_name, candidate_base_path):
+                                delta_base_app_path = candidate_base_path
+                                print(
+                                    'basing runtime delta on active immutable generation '
+                                    f'{base_active_id} instead of stale canonical app'
+                                )
+                        except Exception as base_exc:
+                            print(
+                                'unable to resolve active immutable generation for runtime delta; '
+                                f'using validated canonical app fallback: {base_exc}',
+                                file=sys.stderr,
+                            )
+                    sync_host_app_to_guest(
+                        vm_name,
+                        stage_dir,
+                        http_port,
+                        delta_base_app_path=delta_base_app_path,
+                    )
                 except Exception as sync_exc:
                     if delta_unpacked_runtime_only:
                         raise
@@ -6485,9 +6515,11 @@ def resolve_host_runtime_root():
         'Contents',
         'Resources',
     )
+    # Managed full bundles intentionally use plain files. Prefer that coherent payload when a
+    # transitional cache still contains an older app.asar.unpacked tree beside it.
     for candidate in (
-        os.path.join(resources_root, 'app.asar.unpacked'),
         os.path.join(resources_root, 'app'),
+        os.path.join(resources_root, 'app.asar.unpacked'),
     ):
         if os.path.isdir(os.path.join(candidate, 'dist-electron')):
             return candidate
