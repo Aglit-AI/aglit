@@ -612,6 +612,7 @@ const DEPLOY_STATE_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-state');
 const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy.json');
 const NX_DESKTOP_PROJECT = '@aglit-ai/desktop-app';
 const MANAGED_WORKSPACE_BUILD_PROJECTS = [
+  '@aglit-ai/sdk',
   '@aglit-ai/public-api-client',
   '@aglit-ai/aglit-workspace',
   '@aglit-ai/enterprise-workspace',
