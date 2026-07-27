@@ -200,7 +200,11 @@ async function main() {
     label.startsWith('desktop-managed') &&
     fs.existsSync('/usr/bin/nice');
   const childCommand = lowerManagedDesktopPriority ? '/usr/bin/nice' : command;
-  const managedDeployNice = 20;
+  // Keep managed builds below the serving generation without starving them completely when
+  // Chrome, WindowServer, and task providers are busy. nice +20 can leave short compiler/schema
+  // probes in an uninterruptible/starved state for many minutes, which turns a delta rollout into
+  // an apparent hang. +10 preserves background priority while guaranteeing useful progress.
+  const managedDeployNice = 10;
   const childArgs = lowerManagedDesktopPriority
     ? ['-n', '10', command, ...commandArgs]
     : commandArgs;

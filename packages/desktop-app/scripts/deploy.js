@@ -4440,7 +4440,11 @@ function buildManagedFastPathArtifacts({
   const targetChangedFiles =
     forceRebuild || (!hasStampedBuildBaseline && !useUnpackedRuntimeOnly) ? null : changedFiles;
 
-  if (!shouldRunManagedWorkspacePackageBuilds(targetChangedFiles)) {
+  if (
+    !shouldRunManagedWorkspacePackageBuilds(targetChangedFiles, {
+      requireOutputs: !useUnpackedRuntimeOnly,
+    })
+  ) {
     log(
       'Skipping managed workspace package builds for managed fast path; no workspace package changes.'
     );
@@ -4975,7 +4979,7 @@ async function publishManagedMacSecureReleaseFeed({ appPath, releaseDir, version
   return { bucket, prefix, assetName, manifestName, metadataPath };
 }
 
-function shouldRunManagedWorkspacePackageBuilds(changedFiles) {
+function shouldRunManagedWorkspacePackageBuilds(changedFiles, { requireOutputs = true } = {}) {
   if (!Array.isArray(changedFiles)) {
     return true;
   }
@@ -4984,6 +4988,7 @@ function shouldRunManagedWorkspacePackageBuilds(changedFiles) {
   }
   return MANAGED_NX_WORKSPACE_BUILD_RULES.some(rule => {
     const outputMissing =
+      requireOutputs &&
       typeof rule.outputMarker === 'string' &&
       !fs.existsSync(path.join(REPO_ROOT, rule.outputMarker));
     return (
