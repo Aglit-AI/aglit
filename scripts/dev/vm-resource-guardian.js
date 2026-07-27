@@ -128,6 +128,12 @@ function isDeployTransport(proc) {
   return command.includes('/Applications/.aglit-deploys/');
 }
 
+function isManagedServingGeneration(proc) {
+  return /\/Applications\/\.aglit-deploys\/generations\/[^/]+\/Aglit AI\.app\//.test(
+    proc.command
+  );
+}
+
 function isManagedDeployProcess(proc) {
   const command = proc.command;
   return (
@@ -156,10 +162,11 @@ function isCodexProcess(proc) {
 
 function protectedTier(proc) {
   const command = proc.command;
+  const isManagedGeneration = isManagedServingGeneration(proc);
   // Deploy transport is allowed to keep running, but it must not compete with
   // the desktop/stream runtime at protected priority just because its command
   // line mentions an Aglit app destination path.
-  if (isDeployTransport(proc)) {
+  if (isDeployTransport(proc) && !isManagedGeneration) {
     return null;
   }
 
@@ -176,7 +183,7 @@ function protectedTier(proc) {
     return 'stream';
   }
 
-  if (!command.includes('/Applications/Aglit AI.app/')) {
+  if (!command.includes('/Applications/Aglit AI.app/') && !isManagedGeneration) {
     return null;
   }
 
@@ -356,8 +363,8 @@ function tick() {
     reniceProcesses(backgroundTooling, heavyNice, 'background tooling processes');
     reniceProcesses(directFormatterOrTests, heavyNice, 'direct formatter/test processes');
     reniceProcesses(chromeHelpers, chromeHelperNice, 'Chrome helper processes');
-    // Managed serving generations run at nice 0. Keep every deploy descendant at
-    // +20 under pressure so build tools cannot outrank task, API, or stream work.
+    // Managed serving generations are protected above. Keep actual deploy
+    // descendants at +20 so build tools cannot outrank task, API, or stream work.
     setNiceForProcesses(managedDeployProcesses, managedDeployNice, 'managed deploy processes');
 
     logCount(
