@@ -2979,6 +2979,7 @@ export class TaskService {
         if (!fs.existsSync(filePath)) continue;
         const templates = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
         if (!Array.isArray(templates)) continue;
+        const bundleTimestamp = fs.statSync(filePath).mtime.toISOString();
         for (const value of templates) {
           const record = asRecord(value);
           const bundledTaskId = record ? toTrimmedString(record.id) : undefined;
@@ -2987,6 +2988,9 @@ export class TaskService {
           tasksById.set(bundledTaskId, {
             ...task,
             id: bundledTaskId,
+            createdAt: toTrimmedString(task.createdAt) ?? bundleTimestamp,
+            updatedAt:
+              toTrimmedString(task.updatedAt) ?? toTrimmedString(task.createdAt) ?? bundleTimestamp,
           } as Task);
         }
       } catch {

@@ -523,6 +523,13 @@ describe('TaskService email trigger runtime state', () => {
       workspaceId: 'ws_thrshld',
       taskId: 'thrshld-tax-smoke',
     });
+    const taskFile = path.join(bundleRoot, 'thrshld-ai-aglit-workspace', 'tasks', 'tasks.json');
+    const templates = JSON.parse(fs.readFileSync(taskFile, 'utf8')) as Array<{
+      task: Record<string, unknown>;
+    }>;
+    delete templates[0].task.createdAt;
+    delete templates[0].task.updatedAt;
+    fs.writeFileSync(taskFile, JSON.stringify(templates, null, 2), 'utf8');
     process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
 
     await expect(
@@ -531,6 +538,8 @@ describe('TaskService email trigger runtime state', () => {
       id: 'thrshld-tax-smoke',
       workspaceId: 'ws_thrshld',
       name: 'thrshld-tax-smoke',
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
     });
   });
 

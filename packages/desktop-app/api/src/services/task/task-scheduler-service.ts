@@ -1627,6 +1627,7 @@ export class TaskSchedulerService {
   private readonly cancellationWaiters = new Map<string, Set<() => void>>();
   private readonly inFlightEmailMessageIds = new Set<string>();
   private readonly inspectedOneTimeTaskRunFingerprints = new Map<string, string>();
+  private durableRecoveryTaskIds = new Set<string>();
   private inactiveGenerationLogAt = 0;
   private liveTaskProcessSessionIds = new Set<string>();
   private liveTaskProcessScanStartedAt = 0;
@@ -2120,6 +2121,17 @@ export class TaskSchedulerService {
 
   private async reconcileRecoveredDurableRuns(): Promise<void> {
     const runs = await this.durableRuntime.listRecoveryCandidates(500);
+    // Durable maintenance is authoritative for these rows. Remember them for the scheduling pass
+    // so ensureNextRun does not resolve the same persisted task/run/session projections again.
+    // On large recovered queues that duplicate work read giant historical sessions for every
+    // stale `running` projection and stretched a nominal 30-second tick past a minute.
+    this.durableRecoveryTaskIds = new Set(
+      runs
+        .filter(
+          run => run.state === 'waiting' || run.state === 'starting' || run.state === 'running'
+        )
+        .map(run => run.taskId)
+    );
     const liveRunsByTaskSession = new Map<string, (typeof runs)[number]>();
     const liveRunsByTask = new Map<string, (typeof runs)[number]>();
     for (const run of runs) {
@@ -6482,6 +6494,9 @@ export class TaskSchedulerService {
     }
 
     if (timeTrigger.frequency === 'once' && task.lastRunAt) {
+      if (this.durableRecoveryTaskIds.has(task.id)) {
+        return null;
+      }
       const inspectionFingerprint = [
         task.lastRunAt,
         task.updatedAt,
