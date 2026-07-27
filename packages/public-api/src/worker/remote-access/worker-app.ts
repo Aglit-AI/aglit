@@ -11999,8 +11999,14 @@ const mergeRealtimeDataChannelDescriptors = (
     const providerChannel = asRecord(value);
     const requestedChannel = requestedChannels[index];
     if (!providerChannel || !requestedChannel) return [];
-    const id = providerChannel.id;
-    if (typeof id !== 'number' || !Number.isInteger(id) || id < 0) return [];
+    const rawId = providerChannel.id;
+    const id =
+      typeof rawId === 'number'
+        ? rawId
+        : typeof rawId === 'string' && rawId.trim() !== ''
+          ? Number(rawId)
+          : Number.NaN;
+    if (!Number.isInteger(id) || id < 0) return [];
     return [
       {
         ...providerChannel,
@@ -12122,9 +12128,15 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
       realtimeSessionId: authorized.record.realtimeSessionId,
       body: { dataChannels: normalizedChannels },
     });
-    const responseChannels = Array.isArray(payload.dataChannels)
-      ? mergeRealtimeDataChannelDescriptors(normalizedChannels, payload.dataChannels)
-      : [];
+    const providerChannels = Array.isArray(payload.dataChannels)
+      ? payload.dataChannels
+      : asRecord(payload.dataChannel)
+        ? [payload.dataChannel]
+        : [];
+    const responseChannels = mergeRealtimeDataChannelDescriptors(
+      normalizedChannels,
+      providerChannels
+    );
     if (responseChannels.length !== normalizedChannels.length) {
       throw new Error('Cloudflare Realtime returned incomplete DataChannel descriptors');
     }
