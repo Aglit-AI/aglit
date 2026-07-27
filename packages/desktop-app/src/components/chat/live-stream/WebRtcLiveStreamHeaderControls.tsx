@@ -110,6 +110,7 @@ export function WebRtcLiveStreamHeaderControls({
   const [showQuickTypePanel, setShowQuickTypePanel] = useState(false);
   const [showAdvancedKeys, setShowAdvancedKeys] = useState(false);
   const nativeKeyboardInputRef = useRef<HTMLInputElement | null>(null);
+  const keyboardPanelRef = useRef<HTMLDivElement | null>(null);
   const isWindowsLike = modifierPanelRows.some(item => item.key === 'alt');
   const isTouchLayout = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -165,7 +166,9 @@ export function WebRtcLiveStreamHeaderControls({
       }
       const visibleBottom = viewport.offsetTop + viewport.height;
       const baseHeight = Math.max(visualViewportBaseHeightRef.current, window.innerHeight);
-      setVisualViewportBottomInset(Math.max(0, Math.round(baseHeight - visibleBottom)));
+      const inset = Math.max(0, Math.round(baseHeight - visibleBottom));
+      setVisualViewportBottomInset(inset);
+      document.documentElement.style.setProperty('--aglit-mobile-keyboard-inset', `${inset}px`);
     };
     resetBaseHeight();
     updateKeyboardInset();
@@ -176,8 +179,33 @@ export function WebRtcLiveStreamHeaderControls({
       viewport?.removeEventListener('resize', updateKeyboardInset);
       viewport?.removeEventListener('scroll', updateKeyboardInset);
       window.removeEventListener('orientationchange', resetBaseHeight);
+      document.documentElement.style.removeProperty('--aglit-mobile-keyboard-inset');
     };
   }, [isTouchLayout]);
+  useEffect(() => {
+    if (!isTouchLayout || (!showTypePanel && !showQuickTypePanel)) {
+      document.documentElement.style.removeProperty('--aglit-mobile-type-panel-height');
+      return;
+    }
+    const panel = keyboardPanelRef.current;
+    if (!panel) {
+      return;
+    }
+    const updatePanelHeight = () => {
+      document.documentElement.style.setProperty(
+        '--aglit-mobile-type-panel-height',
+        `${Math.ceil(panel.getBoundingClientRect().height)}px`
+      );
+    };
+    updatePanelHeight();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePanelHeight);
+    observer?.observe(panel);
+    return () => {
+      observer?.disconnect();
+      document.documentElement.style.removeProperty('--aglit-mobile-type-panel-height');
+    };
+  }, [isTouchLayout, showQuickTypePanel, showTypePanel]);
   const useHorizontalDockLayout =
     panelPlacement === 'dock-left' &&
     (isTouchLayout ? !isPhysicalLandscapeViewport : isStreamRotated);
@@ -617,6 +645,7 @@ export function WebRtcLiveStreamHeaderControls({
         ? (() => {
             const keyboardPanel = (
               <div
+                ref={keyboardPanelRef}
                 data-testid={
                   showQuickTypePanel ? 'webrtc-quick-type-panel' : 'webrtc-keyboard-panel'
                 }

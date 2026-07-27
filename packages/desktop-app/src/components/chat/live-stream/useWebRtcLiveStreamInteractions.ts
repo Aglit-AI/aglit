@@ -2612,11 +2612,6 @@ export const useWebRtcLiveStreamInteractions = ({
           y: target.y,
           coordinateSystem,
         };
-        updateLocalCursorOverlay(event.clientX, event.clientY, {
-          visible: true,
-          pressed: false,
-          source: 'touch',
-        });
         const deltaX = event.clientX - clientStart.x;
         const deltaY = event.clientY - clientStart.y;
         const movedEnough = Math.hypot(deltaX, deltaY) > TOUCH_DRAG_THRESHOLD_PX;
@@ -2628,24 +2623,34 @@ export const useWebRtcLiveStreamInteractions = ({
           }
         }
         if (movedEnough && interaction.isReady) {
-          pendingMoveEventRef.current = {
+          const touchDragStart = touchDragStartRef.current;
+          if (touchDragStart && !touchDragStart.active) {
+            touchDragStart.active = true;
+            pointerMouseButtonDownRef.current = true;
+            pointerDragLastTargetRef.current = {
+              x: touchDragStart.x,
+              y: touchDragStart.y,
+              coordinateSystem: touchDragStart.coordinateSystem,
+            };
+            void interaction.mouseDown({
+              x: touchDragStart.x,
+              y: touchDragStart.y,
+              clickType: 'left',
+              coordinateSystem: touchDragStart.coordinateSystem,
+            });
+          }
+          queueMouseDrag({
             x: target.x,
             y: target.y,
+            clickType: 'left',
             coordinateSystem,
-            screenX: target.x,
-            screenY: target.y,
-          };
-          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-          const elapsedMs = now - lastPointerMoveSentAtRef.current;
-          if (elapsedMs >= POINTER_MOVE_THROTTLE_MS && pendingMoveTimeoutRef.current == null) {
-            flushPendingPointerMove();
-          } else if (pendingMoveTimeoutRef.current == null) {
-            pendingMoveTimeoutRef.current = window.setTimeout(
-              flushPendingPointerMove,
-              Math.max(0, POINTER_MOVE_THROTTLE_MS - elapsedMs)
-            );
-          }
+          });
         }
+        updateLocalCursorOverlay(event.clientX, event.clientY, {
+          visible: true,
+          pressed: pointerMouseButtonDownRef.current,
+          source: 'touch',
+        });
         return;
       }
       updateHoverFocus(true);
@@ -2756,6 +2761,7 @@ export const useWebRtcLiveStreamInteractions = ({
       flushPendingPointerMove,
       interaction,
       isInteractive,
+      queueMouseDrag,
       resolveInteractionPoints,
       updateLocalCursorOverlay,
       updateHoverFocus,

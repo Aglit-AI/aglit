@@ -117,6 +117,7 @@ type WebRTCLiveStreamPlayerProps = {
   onToggleFullscreen?: () => void;
   isFullscreenOverride?: boolean;
   fullBleed?: boolean;
+  mobileKeyboardPanelOpen?: boolean;
 };
 
 const renderCursorOverlayGlyph = (cursorOverlay: LocalCursorOverlayState): ReactNode => {
@@ -342,6 +343,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onToggleFullscreen,
   isFullscreenOverride = false,
   fullBleed = false,
+  mobileKeyboardPanelOpen = false,
 }: WebRTCLiveStreamPlayerProps) {
   const { t } = useTypedTranslation();
   const mobileClient = detectMobileEmbed();
@@ -1038,6 +1040,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const usesViewportFullscreen = isFullscreenLike && !(isFullscreenOverride && onToggleFullscreen);
   const isPhysicalLandscapeViewport =
     mobileClient && Boolean(viewportSize && viewportSize.width > viewportSize.height);
+  const dockMediaAboveMobileKeyboardPanel =
+    mobileClient && isFullscreenLike && !isPhysicalLandscapeViewport && mobileKeyboardPanelOpen;
   const isMobileDesktopStreamSurface = mobileClient && streamType === 'desktop' && !isPreview;
   const shouldUseFullBleedDesktopSurface = fullBleed && streamType === 'desktop' && !isPreview;
   const shouldUseTinyLandscapeStreamLayout = shouldUseTinyLandscapeVisualStreamLayout({
@@ -1761,7 +1765,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : null}
         <div
           ref={surfaceViewportRef}
-          className={`relative flex h-full w-full items-center justify-center bg-black ${
+          className={`relative flex h-full w-full justify-center bg-black ${
+            dockMediaAboveMobileKeyboardPanel ? 'items-end' : 'items-center'
+          } ${
             useStableDesktopMediaSurface ||
             shouldUseMobileDesktopFullBleed ||
             shouldUseFullBleedDesktopSurface ||
@@ -1771,6 +1777,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 ? ''
                 : 'p-2'
           }`}
+          style={
+            dockMediaAboveMobileKeyboardPanel
+              ? {
+                  paddingBottom:
+                    'calc(var(--aglit-mobile-keyboard-inset, 0px) + var(--aglit-mobile-type-panel-height, 3.75rem))',
+                }
+              : undefined
+          }
         >
           <div
             data-testid="webrtc-live-stream-surface"
