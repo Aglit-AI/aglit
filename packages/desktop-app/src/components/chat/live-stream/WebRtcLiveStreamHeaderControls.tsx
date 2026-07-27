@@ -396,6 +396,7 @@ export function WebRtcLiveStreamHeaderControls({
           event.stopPropagation();
           const opening = !showTypePanel;
           setShowQuickTypePanel(false);
+          setShowAdvancedKeys(false);
           setShowTypePanel(opening);
           if (opening) {
             nativeKeyboardInputRef.current?.focus({ preventScroll: true });
@@ -405,7 +406,12 @@ export function WebRtcLiveStreamHeaderControls({
         title={t('liveStream.visualWindow.typeAndKeysTitle')}
         aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
       >
-        {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" aria-hidden="true" />)}
+        {renderActionContent(
+          'Type',
+          <span className="inline-flex h-4 w-4 items-center justify-center text-sm font-bold leading-none">
+            T
+          </span>
+        )}
       </button>
     );
   }
@@ -582,11 +588,9 @@ export function WebRtcLiveStreamHeaderControls({
                 }
                 className={`stream-window-panel z-40 rounded-2xl p-2 shadow-2xl ${
                   isTouchLayout
-                    ? shouldPortalKeyboardPanelBelowStream
-                      ? 'relative w-full'
-                      : isStreamRotated
-                        ? 'fixed left-1/2 top-1/2 w-[min(30rem,calc(100dvh-1.5rem))] -translate-x-1/2 -translate-y-1/2 rotate-90'
-                        : 'fixed left-1/2 top-[max(0.75rem,env(safe-area-inset-top))] w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
+                    ? isStreamRotated && !isPhysicalLandscapeViewport
+                      ? 'fixed left-1/2 top-1/2 w-[min(30rem,calc(100dvh-1.5rem))] -translate-x-1/2 -translate-y-1/2 rotate-90'
+                      : 'fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-1/2 w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
                     : `absolute ${panelPositionClass} ${typePanelWidthClass}`
                 } ${isTouchLayout ? 'border-white/20 bg-black text-white' : ''}`}
                 onPointerDownCapture={stopControlEvent}
@@ -664,22 +668,42 @@ export function WebRtcLiveStreamHeaderControls({
                     enterKeyHint="send"
                     className={typePanelInputClass}
                   />
-                  <button
-                    onClick={() => void handlePasteIntoTypeInput()}
-                    className={panelActionButtonClass}
-                    title="Paste from clipboard"
-                  >
-                    <Clipboard className="h-3.5 w-3.5" />
-                  </button>
                   <button onClick={handleTypeSubmit} className={panelActionButtonClass}>
                     {sendPreviewLabel}
                   </button>
-                  <button onClick={handleReturnKeySubmit} className={panelActionButtonClass}>
-                    Return
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedKeys(value => !value)}
+                    className={`${keyboardKeyButtonClass} inline-flex items-center justify-center`}
+                    title={
+                      showAdvancedKeys
+                        ? 'Hide advanced keyboard controls'
+                        : 'Show advanced keyboard controls'
+                    }
+                    aria-label={
+                      showAdvancedKeys
+                        ? 'Hide advanced keyboard controls'
+                        : 'Show advanced keyboard controls'
+                    }
+                    aria-expanded={showAdvancedKeys}
+                  >
+                    <Keyboard className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
-                {showTypePanel ? (
+                {showTypePanel && showAdvancedKeys ? (
                   <>
+                    <div className="mt-2 grid grid-cols-2 gap-1">
+                      <button
+                        onClick={() => void handlePasteIntoTypeInput()}
+                        className={panelActionButtonClass}
+                        title="Paste from clipboard"
+                      >
+                        <Clipboard className="mx-auto h-3.5 w-3.5" />
+                      </button>
+                      <button onClick={handleReturnKeySubmit} className={panelActionButtonClass}>
+                        Return
+                      </button>
+                    </div>
                     <div className="mt-2 grid grid-cols-3 gap-1">
                       <button
                         onClick={handleRemoteCopyShortcut}
@@ -768,14 +792,6 @@ export function WebRtcLiveStreamHeaderControls({
                         </button>
                       ) : null}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowAdvancedKeys(value => !value)}
-                      className={`${keyboardKeyButtonClass} mt-2 w-full`}
-                      aria-expanded={showAdvancedKeys}
-                    >
-                      {showAdvancedKeys ? 'Hide advanced keys' : 'Advanced keys'}
-                    </button>
                   </>
                 ) : null}
               </div>
