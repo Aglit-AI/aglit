@@ -144,6 +144,40 @@ export function WebRtcLiveStreamHeaderControls({
       window.removeEventListener('orientationchange', updateOrientation);
     };
   }, []);
+  const visualViewportBaseHeightRef = useRef(0);
+  const [visualViewportBottomInset, setVisualViewportBottomInset] = useState(0);
+  useEffect(() => {
+    if (!isTouchLayout || typeof window === 'undefined') {
+      setVisualViewportBottomInset(0);
+      return;
+    }
+    const viewport = window.visualViewport;
+    const resetBaseHeight = () => {
+      visualViewportBaseHeightRef.current = Math.max(
+        window.innerHeight,
+        (viewport?.height ?? 0) + (viewport?.offsetTop ?? 0)
+      );
+    };
+    const updateKeyboardInset = () => {
+      if (!viewport) {
+        setVisualViewportBottomInset(0);
+        return;
+      }
+      const visibleBottom = viewport.offsetTop + viewport.height;
+      const baseHeight = Math.max(visualViewportBaseHeightRef.current, window.innerHeight);
+      setVisualViewportBottomInset(Math.max(0, Math.round(baseHeight - visibleBottom)));
+    };
+    resetBaseHeight();
+    updateKeyboardInset();
+    viewport?.addEventListener('resize', updateKeyboardInset);
+    viewport?.addEventListener('scroll', updateKeyboardInset);
+    window.addEventListener('orientationchange', resetBaseHeight);
+    return () => {
+      viewport?.removeEventListener('resize', updateKeyboardInset);
+      viewport?.removeEventListener('scroll', updateKeyboardInset);
+      window.removeEventListener('orientationchange', resetBaseHeight);
+    };
+  }, [isTouchLayout]);
   const useHorizontalDockLayout =
     panelPlacement === 'dock-left' &&
     (isTouchLayout ? !isPhysicalLandscapeViewport : isStreamRotated);
@@ -601,7 +635,14 @@ export function WebRtcLiveStreamHeaderControls({
                         paddingBottom:
                           'max(0.5rem, var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px)))',
                       }
-                    : undefined
+                    : isTouchLayout && !(isStreamRotated && !isPhysicalLandscapeViewport)
+                      ? {
+                          bottom:
+                            visualViewportBottomInset > 0
+                              ? `${visualViewportBottomInset}px`
+                              : 'max(0.5rem, var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px)))',
+                        }
+                      : undefined
                 }
                 onPointerDownCapture={stopControlEvent}
                 onPointerMoveCapture={stopControlEvent}
