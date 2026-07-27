@@ -112,8 +112,7 @@ import {
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
-const SHOW_WEBVIEW_DEBUG_OVERLAY =
-  __DEV__ && process.env.EXPO_PUBLIC_MOBILE_WEBVIEW_DEBUG_OVERLAY === '1';
+const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
 const remoteRuntimeClient = createRuntimeApiClient({
   baseUrl: REMOTE_SURFACE_HOST_URL,
   context: 'remote',
