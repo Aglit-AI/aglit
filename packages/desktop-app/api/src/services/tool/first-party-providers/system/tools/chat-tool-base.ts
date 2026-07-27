@@ -57,6 +57,42 @@ const CHAT_STREAM_ASSET_DIR = 'terminal-assets';
 const CHAT_TITLE_MAX_LENGTH = 140;
 const CHAT_TITLE_SEPARATOR = ' ';
 
+const decodeSessionAssetPathSegment = (value: string): string => {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(value);
+  } catch {
+    throw new Error('Attachment session asset path contains invalid URL encoding.');
+  }
+  if (!decoded || decoded === '.' || decoded === '..' || /[\\/\0]/.test(decoded)) {
+    throw new Error('Attachment session asset path contains an invalid segment.');
+  }
+  return decoded;
+};
+
+export const resolveChatAttachmentInputPath = (inputPath: string): string => {
+  const trimmed = inputPath.trim();
+  const match = trimmed.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+  if (!match) {
+    return normalizeInputPath(inputPath);
+  }
+
+  const scope = decodeSessionAssetPathSegment(match[1]);
+  const sessionId = decodeSessionAssetPathSegment(match[2]);
+  const relativeSegments = match[3].split('/').map(decodeSessionAssetPathSegment);
+  const userDataPath = PathManager.getUserDataPath();
+  const sessionPath =
+    scope === 'sessions'
+      ? path.join(userDataPath, 'sessions', sessionId)
+      : path.join(userDataPath, 'agents', scope, 'sessions', sessionId);
+  const resolvedSessionPath = path.resolve(sessionPath);
+  const resolvedPath = path.resolve(resolvedSessionPath, ...relativeSegments);
+  if (!resolvedPath.startsWith(`${resolvedSessionPath}${path.sep}`)) {
+    throw new Error('Attachment session asset path escapes its session scope.');
+  }
+  return resolvedPath;
+};
+
 export abstract class ChatInvocationTool extends BaseTool {
   constructor(
     protected readonly agentService: AgentManagementService,
@@ -167,7 +203,7 @@ export abstract class ChatInvocationTool extends BaseTool {
         throw new Error('Each attachment must include a valid path.');
       }
 
-      const normalized = normalizeInputPath(attachment.path);
+      const normalized = resolveChatAttachmentInputPath(attachment.path);
       const resolvedPath = path.isAbsolute(normalized)
         ? normalized
         : path.resolve(sessionPath, normalized);

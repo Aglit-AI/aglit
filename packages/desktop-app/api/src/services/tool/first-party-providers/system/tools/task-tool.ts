@@ -324,11 +324,8 @@ const applyTaskPreviewImage = (
     existingArguments.attachments = [
       ...existingAttachments,
       ...options.imageAttachments.map(attachment => ({
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        size: attachment.sizeBytes,
-        kind: 'image',
-        localUri: attachment.imageAssetUri,
+        path: attachment.imageAssetUri,
+        label: attachment.name,
       })),
     ];
   }

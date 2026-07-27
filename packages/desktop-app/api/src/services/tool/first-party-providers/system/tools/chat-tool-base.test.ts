@@ -34,7 +34,8 @@ jest.mock('../../../../live-stream/live-stream-controller-service', () => ({
   LiveStreamControllerService: class {},
 }));
 
-import { ChatInvocationTool } from './chat-tool-base';
+import { PathManager } from '../../../../../utils/path-manager';
+import { ChatInvocationTool, resolveChatAttachmentInputPath } from './chat-tool-base';
 
 class TestChatInvocationTool extends ChatInvocationTool {
   constructor() {
@@ -68,6 +69,50 @@ class TestChatInvocationTool extends ChatInvocationTool {
     return this.getFirstImageAttachment(attachments);
   }
 }
+
+describe('resolveChatAttachmentInputPath', () => {
+  it('resolves agent-scoped session assets without losing their scope', () => {
+    expect(
+      resolveChatAttachmentInputPath(
+        '/session-assets/agent-one/session-one/proofs/visual%20context.png'
+      )
+    ).toBe(
+      path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        'agent-one',
+        'sessions',
+        'session-one',
+        'proofs',
+        'visual context.png'
+      )
+    );
+  });
+
+  it('resolves legacy global session assets', () => {
+    expect(
+      resolveChatAttachmentInputPath(
+        '/session-assets/sessions/session-one/proofs/visual-context.png'
+      )
+    ).toBe(
+      path.join(
+        PathManager.getUserDataPath(),
+        'sessions',
+        'session-one',
+        'proofs',
+        'visual-context.png'
+      )
+    );
+  });
+
+  it('rejects encoded traversal outside the scoped session', () => {
+    expect(() =>
+      resolveChatAttachmentInputPath(
+        '/session-assets/agent-one/session-one/proofs/%2E%2E/secret.png'
+      )
+    ).toThrow('invalid segment');
+  });
+});
 
 describe('ChatInvocationTool.invokeProvider', () => {
   beforeEach(() => {
