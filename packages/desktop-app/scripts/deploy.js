@@ -25,7 +25,9 @@ function lowerDeployProcessPriority() {
   try {
     const currentPriority = os.getPriority(process.pid);
     const deployPriority = Math.max(currentPriority, 10);
-    os.setPriority(process.pid, deployPriority);
+    if (currentPriority < deployPriority) {
+      os.setPriority(process.pid, deployPriority);
+    }
     console.log(
       `[Deploy] Running build/deploy process at nice +${deployPriority} with background I/O.`
     );
@@ -145,15 +147,11 @@ function lowerPriorityCommand(command) {
   }
 
   if (process.platform === 'darwin') {
-    // Enforce the target on each expensive child. In-process demotion can be
-    // lost across deploy wrappers, while blindly adding +10 can stack to +20.
-    // Compute only the remaining increment needed to reach nice +10.
-    let childNiceIncrement = 10;
-    try {
-      childNiceIncrement = Math.max(0, 10 - os.getPriority(process.pid));
-    } catch {}
-    const nicePrefix = childNiceIncrement > 0 ? `nice -n ${childNiceIncrement} ` : '';
-    return `taskpolicy -b ${nicePrefix}sh -c ${shellQuote(command)}`;
+    // Apply the demotion at the expensive-child boundary. Some deploy wrappers
+    // reset their own nice value, while managed terminals may already inherit
+    // the platform maximum (+20). `nice` safely preserves that lower priority
+    // when the parent is already at or below the requested scheduling class.
+    return `taskpolicy -b nice -n 10 sh -c ${shellQuote(command)}`;
   }
   return `sh -c ${shellQuote(command)}`;
 }
