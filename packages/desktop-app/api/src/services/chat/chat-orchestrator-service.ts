@@ -643,6 +643,7 @@ export const reserveAutomaticProviderStart = (options: {
   taskIds?: readonly string[];
   priority?: 'p0' | 'p1' | 'p2';
   p0TaskIds?: readonly string[];
+  suppressRejectionLog?: boolean;
 }): AutomaticProviderAdmissionResult => {
   const p0TaskIds = new Set(
     (options.p0TaskIds ?? []).map(taskId => taskId.trim().toLowerCase()).filter(Boolean)
@@ -657,7 +658,7 @@ export const reserveAutomaticProviderStart = (options: {
     activeOwnerships: getActiveAutomaticProviderOwnerships(p0TaskIds),
     maxConcurrent: getAutomaticProviderConcurrencyLimit(),
   });
-  if (!result.accepted) {
+  if (!result.accepted && options.suppressRejectionLog !== true) {
     console.log(
       `[AutomaticProviderAdmission] Skipping ${options.source} reservation=${options.reservationId} reason=${result.reason} active=${result.activeCount} max=${getAutomaticProviderConcurrencyLimit()}`
     );

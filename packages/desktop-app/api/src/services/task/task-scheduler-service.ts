@@ -2364,6 +2364,25 @@ export class TaskSchedulerService {
         continue;
       }
       if (run.state !== 'waiting') continue;
+      // Do not resolve persisted task/session projections for capacity-blocked work. Those reads
+      // can traverse large historical sessions and previously stretched a 30-second maintenance
+      // pass into minutes even though admission had no chance of launching the run. A matching
+      // live provider returns `already_active` and still proceeds so its durable PID can be
+      // reattached; only unrelated max-concurrency rejection takes the cheap path.
+      const admissionProbe = reserveAutomaticProviderStart({
+        source: 'stale-recovery',
+        reservationId: `task-scheduler:${run.id}:maintenance-probe`,
+        sessionIds: run.sessionId ? [run.sessionId] : [],
+        taskIds: [run.taskId],
+        priority: run.priority,
+        suppressRejectionLog: true,
+      });
+      if (!admissionProbe.accepted && admissionProbe.reason === 'max_concurrency') {
+        continue;
+      }
+      if (admissionProbe.accepted) {
+        admissionProbe.reservation.release();
+      }
       task ??= await this.taskService.getTask(run.taskId).catch(() => null);
       if (await this.reconcileDurableRunTerminalHandoff(run, 'durable-maintenance')) {
         continue;
