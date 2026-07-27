@@ -857,10 +857,12 @@ function executeTaskRuntime(action, payload) {
   }
   if (action === 'run.list-recovery') {
     const limit = Math.max(1, Math.min(500, Number(payload.limit || 500)));
+    const includeFailed = payload.includeFailed === true;
     return database
       .prepare(
         `SELECT * FROM task_runtime_runs
-         WHERE state IN ('running', 'starting', 'waiting', 'paused', 'failed')
+         WHERE state IN ('running', 'starting', 'waiting')
+            OR (? = 1 AND state = 'failed')
          ORDER BY
            CASE state
              WHEN 'running' THEN 0
@@ -875,7 +877,7 @@ function executeTaskRuntime(action, payload) {
            enqueued_at DESC
          LIMIT ?`
       )
-      .all(limit);
+      .all(includeFailed ? 1 : 0, limit);
   }
   if (action === 'run.list') {
     const limit = Math.max(1, Math.min(500, Number(payload.limit || 100)));

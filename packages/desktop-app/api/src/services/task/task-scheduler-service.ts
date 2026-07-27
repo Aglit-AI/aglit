@@ -1637,6 +1637,7 @@ export class TaskSchedulerService {
   private readonly inFlightEmailMessageIds = new Set<string>();
   private readonly inspectedOneTimeTaskRunFingerprints = new Map<string, string>();
   private durableRecoveryTaskIds = new Set<string>();
+  private includeFailedDurableRecoveryCandidates = true;
   private inactiveGenerationLogAt = 0;
   private liveTaskProcessSessionIds = new Set<string>();
   private liveTaskProcessScanStartedAt = 0;
@@ -2152,10 +2153,15 @@ export class TaskSchedulerService {
 
   private async reconcileRecoveredDurableRuns(): Promise<void> {
     const maintenanceStartedAt = Date.now();
-    const runs = await this.durableRuntime.listRecoveryCandidates(500);
+    // Failed projections need a bounded reconciliation once per scheduler generation. Active
+    // runs remain in every pass; repeatedly scanning every historical failure amplified SQLite
+    // reads and debug-log writes every 30 seconds on long-lived workspaces.
+    const includeFailed = this.includeFailedDurableRecoveryCandidates;
+    const runs = await this.durableRuntime.listRecoveryCandidates(500, { includeFailed });
     appendTaskSchedulerDebugLog('durable_runtime.maintenance_started', {
       candidateCount: runs.length,
       waitingCount: runs.filter(run => run.state === 'waiting').length,
+      includeFailed,
     });
     // Durable maintenance is authoritative for these rows. Remember them for the scheduling pass
     // so ensureNextRun does not resolve the same persisted task/run/session projections again.
@@ -2227,13 +2233,16 @@ export class TaskSchedulerService {
     });
     for (const run of maintenanceRuns) {
       const runStartedAt = Date.now();
-      appendTaskSchedulerDebugLog('durable_runtime.maintenance_run_started', {
-        taskId: run.taskId,
-        runId: run.id,
-        state: run.state,
-        priority: run.priority,
-        attempt: run.attempt,
-      });
+      const logRunTiming = run.state === 'waiting' || run.state === 'failed';
+      if (logRunTiming) {
+        appendTaskSchedulerDebugLog('durable_runtime.maintenance_run_started', {
+          taskId: run.taskId,
+          runId: run.id,
+          state: run.state,
+          priority: run.priority,
+          attempt: run.attempt,
+        });
+      }
       try {
       if (run.attempt === 0) continue;
       let task: Task | null = null;
@@ -2617,14 +2626,18 @@ export class TaskSchedulerService {
         });
       }
       } finally {
-        appendTaskSchedulerDebugLog('durable_runtime.maintenance_run_finished', {
-          taskId: run.taskId,
-          runId: run.id,
-          state: run.state,
-          durationMs: Date.now() - runStartedAt,
-        });
+        const durationMs = Date.now() - runStartedAt;
+        if (logRunTiming || durationMs >= 100) {
+          appendTaskSchedulerDebugLog('durable_runtime.maintenance_run_finished', {
+            taskId: run.taskId,
+            runId: run.id,
+            state: run.state,
+            durationMs,
+          });
+        }
       }
     }
+    this.includeFailedDurableRecoveryCandidates = false;
     appendTaskSchedulerDebugLog('durable_runtime.maintenance_finished', {
       candidateCount: runs.length,
       durationMs: Date.now() - maintenanceStartedAt,
