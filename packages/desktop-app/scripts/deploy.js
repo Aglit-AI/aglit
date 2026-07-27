@@ -8839,10 +8839,28 @@ function sha256Path(filePath) {
 
 function extractCommittedSource(sourceCommit, sourceRoot) {
   return new Promise((resolve, reject) => {
-    const archive = spawn('git', ['archive', '--format=tar', sourceCommit], {
-      cwd: REPO_ROOT,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    // Deployment builds never consume repository documentation. Some documentation trees contain
+    // gigabytes of E2E screenshots, so archiving the whole commit adds minutes of disk I/O and can
+    // exhaust a canary host before compilation even starts. Build the archive from its top-level
+    // entries while omitting only explicitly non-runtime trees; this preserves every package and
+    // root build/config file without maintaining a fragile package allowlist.
+    const excludedTopLevelEntries = new Set(['docs', 'test-coverage-reports']);
+    const committedTopLevelEntries = execFileSync(
+      'git',
+      ['ls-tree', '--name-only', sourceCommit],
+      { cwd: REPO_ROOT, encoding: 'utf8' }
+    )
+      .split(/\r?\n/u)
+      .map(entry => entry.trim())
+      .filter(entry => entry && !excludedTopLevelEntries.has(entry));
+    const archive = spawn(
+      'git',
+      ['archive', '--format=tar', sourceCommit, '--', ...committedTopLevelEntries],
+      {
+        cwd: REPO_ROOT,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
     const extract = spawn('tar', ['-xf', '-', '-C', sourceRoot], {
       stdio: ['pipe', 'inherit', 'pipe'],
     });
