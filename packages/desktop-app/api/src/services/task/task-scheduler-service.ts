@@ -5489,6 +5489,35 @@ export class TaskSchedulerService {
       durableOwnerId: durableRun?.ownerId,
       durableProviderPid: durableRun?.providerPid,
     });
+    if (
+      durableRun?.state === 'waiting' &&
+      !durableRun.ownerId &&
+      durableRun.providerPid == null
+    ) {
+      appendTaskSchedulerDebugLog('task.durable_provider_recovery_launch_requested', {
+        source,
+        taskId: task.id,
+        ticketId: task.ticketId,
+        runId: durableRun.id,
+        sessionId: durableRun.sessionId,
+      });
+      void this.runTaskNow(task.id, {
+        triggerSource: 'manual',
+        runtime: {
+          runId: durableRun.id,
+          sessionId: durableRun.sessionId,
+        },
+      }).catch(error => {
+        appendTaskSchedulerDebugLog('task.durable_provider_recovery_launch_failed', {
+          source,
+          taskId: task.id,
+          ticketId: task.ticketId,
+          runId: durableRun.id,
+          sessionId: durableRun.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
     return true;
   }
   private isUnresolvedTodoFailure(run: TaskRunDetail | null | undefined): boolean {
