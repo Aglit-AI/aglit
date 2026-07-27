@@ -3895,6 +3895,7 @@ async function mobileActionUnlocked(payload) {
     return await runWdaAction(udid, {
       action: 'requestEmailCode',
       email: String(payload.email || '').trim(),
+      forceFreshSession: true,
       bundleId: payload.bundleId,
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,
