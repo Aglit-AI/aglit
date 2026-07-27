@@ -11991,6 +11991,28 @@ const normalizeRealtimeDataChannel = (value: unknown): Record<string, unknown> |
   };
 };
 
+const mergeRealtimeDataChannelDescriptors = (
+  requestedChannels: Record<string, unknown>[],
+  providerChannels: unknown[]
+): Record<string, unknown>[] =>
+  providerChannels.flatMap((value, index) => {
+    const providerChannel = asRecord(value);
+    const requestedChannel = requestedChannels[index];
+    if (!providerChannel || !requestedChannel) return [];
+    const id = providerChannel.id;
+    if (typeof id !== 'number' || !Number.isInteger(id) || id < 0) return [];
+    return [
+      {
+        ...providerChannel,
+        // Cloudflare commonly returns only the negotiated id. Restore the
+        // authenticated request fields so the OpenAPI response and persisted
+        // orchestration record remain complete and independently verifiable.
+        ...requestedChannel,
+        id,
+      },
+    ];
+  });
+
 const sameRealtimeScope = (
   left: CloudflareRealtimeSessionRecord,
   right: CloudflareRealtimeSessionRecord
@@ -12101,10 +12123,12 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
       body: { dataChannels: normalizedChannels },
     });
     const responseChannels = Array.isArray(payload.dataChannels)
-      ? (payload.dataChannels.filter(channel => Boolean(asRecord(channel))) as Array<
-          Record<string, unknown>
-        >)
-      : normalizedChannels;
+      ? mergeRealtimeDataChannelDescriptors(normalizedChannels, payload.dataChannels)
+      : [];
+    if (responseChannels.length !== normalizedChannels.length) {
+      throw new Error('Cloudflare Realtime returned incomplete DataChannel descriptors');
+    }
+    const responsePayload = { ...payload, dataChannels: responseChannels };
     await storeCloudflareRealtimeSession(getRemoteEnv(c), {
       ...authorized.record,
       dataChannels: mergeCloudflareRealtimeDataChannels(
@@ -12112,7 +12136,7 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
         responseChannels
       ),
     });
-    return respond(payload, 200);
+    return respond(responsePayload, 200);
   } catch (error) {
     return handleCloudflareRealtimeError(error, respond);
   }

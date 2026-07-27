@@ -553,7 +553,7 @@ export function WebRtcLiveStreamHeaderControls({
         className={`flex min-w-0 items-center gap-2 py-0.5 scrollbar-none ${
           useHorizontalDockLayout
             ? 'h-full w-full max-w-[calc(100vw-1rem)] flex-row overflow-x-auto px-1 [&>*:first-child]:ml-auto [&>*:last-child]:mr-auto'
-            : 'w-full max-h-[calc(100vh-2rem)] flex-col overflow-y-auto'
+            : 'h-full w-full max-h-[calc(100vh-2rem)] flex-col overflow-y-auto [&>*:first-child]:mt-auto [&>*:last-child]:mb-auto'
         }`}
       >
         {actionItems}
@@ -588,11 +588,21 @@ export function WebRtcLiveStreamHeaderControls({
                 }
                 className={`stream-window-panel z-40 rounded-2xl p-2 shadow-2xl ${
                   isTouchLayout
-                    ? isStreamRotated && !isPhysicalLandscapeViewport
-                      ? 'fixed left-1/2 top-1/2 w-[min(30rem,calc(100dvh-1.5rem))] -translate-x-1/2 -translate-y-1/2 rotate-90'
-                      : 'fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-1/2 w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
+                    ? shouldPortalKeyboardPanelBelowStream
+                      ? 'relative w-full rounded-none border-x-0 border-b-0'
+                      : isStreamRotated && !isPhysicalLandscapeViewport
+                        ? 'fixed left-1/2 top-1/2 w-[min(30rem,calc(100dvh-1.5rem))] -translate-x-1/2 -translate-y-1/2 rotate-90'
+                        : 'fixed bottom-[max(0.5rem,var(--aglit-native-safe-area-bottom,env(safe-area-inset-bottom,0px)))] left-1/2 w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
                     : `absolute ${panelPositionClass} ${typePanelWidthClass}`
                 } ${isTouchLayout ? 'border-white/20 bg-black text-white' : ''}`}
+                style={
+                  shouldPortalKeyboardPanelBelowStream
+                    ? {
+                        paddingBottom:
+                          'max(0.5rem, var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px)))',
+                      }
+                    : undefined
+                }
                 onPointerDownCapture={stopControlEvent}
                 onPointerMoveCapture={stopControlEvent}
                 onPointerUpCapture={stopControlEvent}
