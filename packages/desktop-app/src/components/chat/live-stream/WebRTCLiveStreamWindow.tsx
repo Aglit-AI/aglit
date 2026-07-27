@@ -1155,6 +1155,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onToggleFullscreen={onToggleFullscreen}
         isFullscreenOverride={isFullscreenOverride}
         fullBleed={fullBleed}
+        mobileKeyboardPanelOpen={showTypePanel}
       />
       <div
         ref={setKeyboardPanelHost}
