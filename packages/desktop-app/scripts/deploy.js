@@ -5208,12 +5208,17 @@ function filterManagedRuntimeOnlyChangedFiles(changedFiles) {
   });
 }
 
-function syncManagedWorkspaceResources(resourcesDir) {
+function syncManagedWorkspaceResources(
+  resourcesDir,
+  { changedFiles = null, preserveUnchanged = false } = {}
+) {
   const workspaceResourcesDir = path.join(resourcesDir, 'workspaces');
   const workspaceSources = [
     {
       source: path.join(REPO_ROOT, 'packages', 'aglit-workspace', 'dist', 'defaults'),
       target: path.join(workspaceResourcesDir, 'aglit-workspace'),
+      sourcePrefix: 'packages/aglit-workspace/',
+      primary: true,
     },
     {
       source: path.join(
@@ -5225,11 +5230,21 @@ function syncManagedWorkspaceResources(resourcesDir) {
         'workspaces'
       ),
       target: workspaceResourcesDir,
+      sourcePrefix: 'packages/enterprise-workspace/',
+      primary: false,
     },
   ];
 
-  for (const { source, target } of workspaceSources) {
+  let copiedPrimaryWorkspace = false;
+  for (const { source, target, sourcePrefix, primary } of workspaceSources) {
     if (!fs.existsSync(source)) {
+      const sourceChanged =
+        Array.isArray(changedFiles) &&
+        changedFiles.some(filePath => normalizeOptionalString(filePath)?.startsWith(sourcePrefix));
+      if (preserveUnchanged && Array.isArray(changedFiles) && !sourceChanged) {
+        log(`Preserving unchanged managed workspace resources from baseline: ${sourcePrefix}`);
+        continue;
+      }
       throw new Error(`Required managed workspace resource source is missing: ${source}`);
     }
     fs.mkdirSync(target, { recursive: true });
@@ -5239,6 +5254,11 @@ function syncManagedWorkspaceResources(resourcesDir) {
       force: true,
       errorOnExist: false,
     });
+    copiedPrimaryWorkspace ||= primary;
+  }
+
+  if (!copiedPrimaryWorkspace) {
+    return;
   }
 
   const primaryAgentPath = path.join(
@@ -5721,7 +5741,10 @@ async function prepareManagedMacFastPayload({
         recursive: true,
       });
     }
-    syncManagedWorkspaceResources(resourcesDir);
+    syncManagedWorkspaceResources(resourcesDir, {
+      changedFiles,
+      preserveUnchanged: true,
+    });
     syncManagedActionToolsResources(resourcesDir);
     syncManagedChromeExtensionResources(resourcesDir);
     success(
