@@ -174,6 +174,14 @@ function sendHtml(res, statusCode, body) {
   res.end(body);
 }
 
+function emailCodePathForRequest(requestId) {
+  const normalized = String(requestId || '').trim();
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(normalized)) {
+    throw new Error('Invalid email auth request id');
+  }
+  return path.join(os.tmpdir(), `aglit-ios-email-code-${normalized}.txt`);
+}
+
 function readJson(req) {
   return new Promise((resolve, reject) => {
     let body = '';
@@ -1725,6 +1733,523 @@ async def main():
                         }],
                     },
                 )
+        elif action == "requestEmailCode":
+            email = unicodedata.normalize("NFC", str(payload.get("email", "")).strip())
+            if not email:
+                raise ValueError("requestEmailCode requires email")
+            login_id = await client.find_element(
+                "accessibility id", "mobile-login-email-button", session_id=session_id
+            )
+            await client.click(login_id, session_id=session_id)
+            await asyncio.sleep(0.75)
+            input_id = await client.find_element(
+                "accessibility id", "mobile-email-auth-email-input", session_id=session_id
+            )
+            await client.click(input_id, session_id=session_id)
+            for _ in range(3):
+                await client._request_json(
+                    "POST",
+                    f"/session/{session_id}/element/{input_id}/clear",
+                    {},
+                )
+                await asyncio.sleep(0.35)
+            for character in email:
+                await client.send_keys(character, session_id=session_id)
+                await asyncio.sleep(0.06)
+            submit_id = await client.find_element(
+                "accessibility id", "mobile-email-auth-submit-button", session_id=session_id
+            )
+            await client.click(submit_id, session_id=session_id)
+            await asyncio.sleep(1.0)
+            print(json.dumps({
+                "ok": True,
+                "sessionId": session_id,
+                "emailEntered": True,
+                "codeRequested": True,
+            }))
+            return True
+        elif action == "verifyEmailCode":
+            code = str(payload.get("code", "")).strip()
+            target_url = unicodedata.normalize("NFC", str(payload.get("targetUrl", "")).strip())
+            proof_directory = str(payload.get("proofDirectory", "")).strip()
+            if len(code) != 6 or not code.isdigit():
+                raise ValueError("verifyEmailCode requires a 6-digit code")
+            input_id = await client.find_element(
+                "accessibility id", "mobile-email-auth-code-input", session_id=session_id
+            )
+            await client._request_json(
+                "POST",
+                f"/session/{session_id}/element/{input_id}/value",
+                {"value": list(code)},
+            )
+            actual_code = None
+            for attribute in ("value", "text"):
+                try:
+                    response = await client._request_json(
+                        "GET",
+                        f"/session/{session_id}/element/{input_id}/attribute/{attribute}",
+                    )
+                    if response.get("value") is not None:
+                        actual_code = str(response.get("value"))
+                        break
+                except Exception:
+                    pass
+            if actual_code != code and actual_code and code.startswith(actual_code):
+                await client.click(input_id, session_id=session_id)
+                await client.send_keys(code[len(actual_code):], session_id=session_id)
+                for attribute in ("value", "text"):
+                    try:
+                        response = await client._request_json(
+                            "GET",
+                            f"/session/{session_id}/element/{input_id}/attribute/{attribute}",
+                        )
+                        if response.get("value") is not None:
+                            actual_code = str(response.get("value"))
+                            break
+                    except Exception:
+                        pass
+            if actual_code != code:
+                raise RuntimeError("email verification code field did not match exactly")
+            try:
+                await client._request_json(
+                    "POST", f"/session/{session_id}/wda/keyboard/dismiss", {}
+                )
+            except Exception:
+                try:
+                    await client._request_json(
+                        "POST", f"/session/{session_id}/wda/tap", {"x": 338, "y": 510}
+                    )
+                except Exception:
+                    pass
+            await asyncio.sleep(0.5)
+            try:
+                submit_id = await client.find_element(
+                    "accessibility id", "mobile-email-auth-submit-button", session_id=session_id
+                )
+                await client.click(submit_id, session_id=session_id)
+            except Exception:
+                await client._request_json(
+                    "POST", f"/session/{session_id}/wda/tap", {"x": 196, "y": 459}
+                )
+            verification_applied = False
+            for _ in range(40):
+                try:
+                    await client.find_element(
+                        "accessibility id", "mobile-email-auth-code-input", session_id=session_id
+                    )
+                    await asyncio.sleep(0.25)
+                except Exception:
+                    verification_applied = True
+                    break
+            if not verification_applied:
+                raise RuntimeError("email verification form remained open after submission")
+            await asyncio.sleep(2.0)
+
+            proof_paths = {}
+            if target_url:
+                await client._request_json(
+                    "POST", f"/session/{session_id}/url", {"url": target_url}
+                )
+                await asyncio.sleep(float(payload.get("routeSettleSeconds", 15.0)))
+
+                async def capture_resume_proof(name):
+                    if not proof_directory:
+                        return
+                    os.makedirs(proof_directory, exist_ok=True)
+                    output_path = os.path.join(proof_directory, f"{name}.png")
+                    data = await client.get_screenshot(session_id=session_id)
+                    with open(output_path, "wb") as proof_file:
+                        proof_file.write(data)
+                    proof_paths[name] = output_path
+
+                await capture_resume_proof("before-pinch")
+                center_x = int(payload.get("pinchCenterX", 196))
+                center_y = int(payload.get("pinchCenterY", 390))
+                start_distance = max(2, int(payload.get("pinchStartDistance", 50)))
+                end_distance = max(2, int(payload.get("pinchEndDistance", 190)))
+                duration_ms = max(100, int(float(payload.get("pinchDuration", 0.6)) * 1000))
+                await client._request_json(
+                    "POST",
+                    f"/session/{session_id}/actions",
+                    {
+                        "actions": [
+                            {
+                                "type": "pointer",
+                                "id": "resume-pinch-finger-1",
+                                "parameters": {"pointerType": "touch"},
+                                "actions": [
+                                    {"type": "pointerMove", "duration": 0, "x": center_x - start_distance // 2, "y": center_y},
+                                    {"type": "pointerDown", "button": 0},
+                                    {"type": "pause", "duration": 100},
+                                    {"type": "pointerMove", "duration": duration_ms, "x": center_x - end_distance // 2, "y": center_y},
+                                    {"type": "pointerUp", "button": 0},
+                                ],
+                            },
+                            {
+                                "type": "pointer",
+                                "id": "resume-pinch-finger-2",
+                                "parameters": {"pointerType": "touch"},
+                                "actions": [
+                                    {"type": "pointerMove", "duration": 0, "x": center_x + start_distance // 2, "y": center_y},
+                                    {"type": "pointerDown", "button": 0},
+                                    {"type": "pause", "duration": 100},
+                                    {"type": "pointerMove", "duration": duration_ms, "x": center_x + end_distance // 2, "y": center_y},
+                                    {"type": "pointerUp", "button": 0},
+                                ],
+                            },
+                        ]
+                    },
+                )
+                await asyncio.sleep(float(payload.get("pinchSettleSeconds", 2.0)))
+                await capture_resume_proof("after-pinch-release")
+                await client._request_json(
+                    "POST",
+                    f"/session/{session_id}/wda/tap",
+                    {
+                        "x": int(payload.get("postPinchTapX", center_x)),
+                        "y": int(payload.get("postPinchTapY", center_y)),
+                    },
+                )
+                await asyncio.sleep(float(payload.get("tapSettleSeconds", 2.0)))
+                await capture_resume_proof("after-normal-tap")
+            print(json.dumps({
+                "ok": True,
+                "sessionId": session_id,
+                "codeEntered": True,
+                "verificationSubmitted": True,
+                "targetUrlOpened": bool(target_url),
+                "proofPaths": proof_paths,
+            }))
+            return True
+        elif action == "completeEmailLogin":
+            email = unicodedata.normalize("NFC", str(payload.get("email", "")).strip())
+            code = str(payload.get("code", "")).strip()
+            if not email:
+                raise ValueError("completeEmailLogin requires email")
+            if len(code) != 6 or not code.isdigit():
+                raise ValueError("completeEmailLogin requires a 6-digit code")
+            login_id = await client.find_element(
+                "accessibility id", "mobile-login-email-button", session_id=session_id
+            )
+            await client.click(login_id, session_id=session_id)
+            email_id = None
+            for _ in range(60):
+                try:
+                    email_id = await client.find_element(
+                        "accessibility id", "mobile-email-auth-email-input", session_id=session_id
+                    )
+                    break
+                except Exception:
+                    await asyncio.sleep(0.5)
+            if not email_id:
+                raise RuntimeError("email login field did not appear")
+            await client.click(email_id, session_id=session_id)
+            for _ in range(3):
+                await client._request_json(
+                    "POST",
+                    f"/session/{session_id}/element/{email_id}/clear",
+                    {},
+                )
+                await asyncio.sleep(0.35)
+            for character in email:
+                await client.send_keys(character, session_id=session_id)
+                await asyncio.sleep(0.06)
+
+            async def read_element_value(element_id):
+                for attribute in ("value", "text"):
+                    try:
+                        response = await client._request_json(
+                            "GET",
+                            f"/session/{session_id}/element/{element_id}/attribute/{attribute}",
+                        )
+                        if response.get("value") is not None:
+                            return unicodedata.normalize("NFC", str(response.get("value")))
+                    except Exception:
+                        pass
+                return None
+
+            actual_email = await read_element_value(email_id)
+            if actual_email != email and actual_email and email.startswith(actual_email):
+                # WDA occasionally drops the final key when React Native updates
+                # the controlled field during the same value request. Append only
+                # the verified missing suffix and read it back before submission.
+                await client.click(email_id, session_id=session_id)
+                await client.send_keys(email[len(actual_email):], session_id=session_id)
+                actual_email = await read_element_value(email_id)
+            if actual_email != email:
+                raise RuntimeError(
+                    f"email field mismatch; expected {email!r}, received {actual_email!r}"
+                )
+            submit_id = await client.find_element(
+                "accessibility id", "mobile-email-auth-submit-button", session_id=session_id
+            )
+            await client.click(submit_id, session_id=session_id)
+            await asyncio.sleep(1.0)
+            code_id = await client.find_element(
+                "accessibility id", "mobile-email-auth-code-input", session_id=session_id
+            )
+            await client._request_json(
+                "POST",
+                f"/session/{session_id}/element/{code_id}/value",
+                {"value": list(code)},
+            )
+            actual_code = await read_element_value(code_id)
+            if actual_code != code and actual_code and code.startswith(actual_code):
+                await client.click(code_id, session_id=session_id)
+                await client.send_keys(code[len(actual_code):], session_id=session_id)
+                actual_code = await read_element_value(code_id)
+            if actual_code != code:
+                raise RuntimeError("email verification code field did not match exactly")
+            submit_id = await client.find_element(
+                "accessibility id", "mobile-email-auth-submit-button", session_id=session_id
+            )
+            await client.click(submit_id, session_id=session_id)
+            await asyncio.sleep(2.0)
+            source = await client._request_json("GET", f"/session/{session_id}/source")
+            print(json.dumps({
+                "ok": True,
+                "sessionId": session_id,
+                "emailEntered": True,
+                "verificationSubmitted": True,
+                "source": source.get("value", source),
+            }))
+            return True
+        elif action == "completeEmailLoginWait":
+            email = unicodedata.normalize("NFC", str(payload.get("email", "")).strip())
+            code_path = str(payload.get("codePath", "")).strip()
+            target_url = unicodedata.normalize("NFC", str(payload.get("targetUrl", "")).strip())
+            proof_directory = str(payload.get("proofDirectory", "")).strip()
+            if not email or not code_path:
+                raise ValueError("completeEmailLoginWait requires email and codePath")
+            await asyncio.sleep(2.0)
+            email_id = None
+            try:
+                login_id = await client.find_element(
+                    "accessibility id", "mobile-login-email-button", session_id=session_id
+                )
+                await client.click(login_id, session_id=session_id)
+            except Exception:
+                # The production sign-in card is fixed at this point coordinate
+                # on the 390pt-wide physical QA iPhone. Do not scan vertically:
+                # nearby coordinates activate Google/Apple auth and strand the
+                # same-session email proof behind a native OAuth sheet.
+                await client._request_json(
+                    "POST", f"/session/{session_id}/wda/tap", {"x": 196, "y": 367}
+                )
+            for _ in range(60):
+                try:
+                    email_id = await client.find_element(
+                        "accessibility id", "mobile-email-auth-email-input", session_id=session_id
+                    )
+                    break
+                except Exception:
+                    await asyncio.sleep(0.5)
+            if not email_id:
+                raise RuntimeError("email login field did not appear")
+            await client.click(email_id, session_id=session_id)
+            for _ in range(3):
+                await client._request_json(
+                    "POST",
+                    f"/session/{session_id}/element/{email_id}/clear",
+                    {},
+                )
+                await asyncio.sleep(0.35)
+            for character in email:
+                await client.send_keys(character, session_id=session_id)
+                await asyncio.sleep(0.06)
+            async def read_wait_element_value(element_id):
+                for attribute in ("value", "text"):
+                    try:
+                        response = await client._request_json(
+                            "GET",
+                            f"/session/{session_id}/element/{element_id}/attribute/{attribute}",
+                        )
+                        if response.get("value") is not None:
+                            return unicodedata.normalize("NFC", str(response.get("value")))
+                    except Exception:
+                        pass
+                return None
+
+            actual_email = await read_wait_element_value(email_id)
+            if actual_email != email and actual_email and email.startswith(actual_email):
+                await client.click(email_id, session_id=session_id)
+                await client.send_keys(email[len(actual_email):], session_id=session_id)
+                actual_email = await read_wait_element_value(email_id)
+            if actual_email != email:
+                raise RuntimeError(
+                    f"email field mismatch; expected {email!r}, received {actual_email!r}"
+                )
+            submit_id = await client.find_element(
+                "accessibility id", "mobile-email-auth-submit-button", session_id=session_id
+            )
+            await client.click(submit_id, session_id=session_id)
+            code_id = None
+            for _ in range(240):
+                try:
+                    code_id = await client.find_element(
+                        "accessibility id", "mobile-email-auth-code-input", session_id=session_id
+                    )
+                    break
+                except Exception:
+                    await asyncio.sleep(0.5)
+            if not code_id:
+                raise RuntimeError("email verification field did not appear")
+            code = ""
+            for _ in range(480):
+                if os.path.isfile(code_path):
+                    with open(code_path, "r", encoding="utf-8") as code_file:
+                        code = code_file.read().strip()
+                    if len(code) == 6 and code.isdigit():
+                        break
+                if _ % 4 == 0:
+                    try:
+                        # A physical-device WDA tunnel can be reaped after a
+                        # quiet wait even while XCTest remains alive. Keep the
+                        # existing app/session transport warm while Gmail is
+                        # delivering the one-time code.
+                        await client._request_json("GET", f"/session/{session_id}")
+                    except Exception:
+                        pass
+                await asyncio.sleep(0.5)
+            if len(code) != 6 or not code.isdigit():
+                raise TimeoutError("email verification code was not supplied in time")
+            await client._request_json(
+                "POST",
+                f"/session/{session_id}/element/{code_id}/value",
+                {"value": list(code)},
+            )
+            actual_code = await read_wait_element_value(code_id)
+            if actual_code != code and actual_code and code.startswith(actual_code):
+                await client.click(code_id, session_id=session_id)
+                await client.send_keys(code[len(actual_code):], session_id=session_id)
+                actual_code = await read_wait_element_value(code_id)
+            if actual_code != code:
+                raise RuntimeError("email verification code field did not match exactly")
+            try:
+                await client._request_json(
+                    "POST", f"/session/{session_id}/wda/keyboard/dismiss", {}
+                )
+            except Exception:
+                try:
+                    await client._request_json(
+                        "POST", f"/session/{session_id}/wda/tap", {"x": 338, "y": 510}
+                    )
+                except Exception:
+                    pass
+            await asyncio.sleep(0.5)
+            try:
+                submit_id = await client.find_element(
+                    "accessibility id", "mobile-email-auth-submit-button", session_id=session_id
+                )
+                await client.click(submit_id, session_id=session_id)
+            except Exception:
+                # React Native rebinds the modal subtree when the numeric
+                # keyboard dismisses. The visible submit button is stable at
+                # this point coordinate on the physical QA iPhone.
+                await client._request_json(
+                    "POST", f"/session/{session_id}/wda/tap", {"x": 196, "y": 459}
+                )
+            verification_applied = False
+            for _ in range(40):
+                try:
+                    await client.find_element(
+                        "accessibility id", "mobile-email-auth-code-input", session_id=session_id
+                    )
+                    await asyncio.sleep(0.25)
+                except Exception:
+                    verification_applied = True
+                    break
+            if not verification_applied:
+                raise RuntimeError("email verification form remained open after submission")
+            await asyncio.sleep(2.0)
+
+            proof_paths = {}
+            proof_sources = {}
+
+            async def capture_proof(name):
+                if not proof_directory:
+                    return
+                os.makedirs(proof_directory, exist_ok=True)
+                output_path = os.path.join(proof_directory, f"{name}.png")
+                data = await client.get_screenshot(session_id=session_id)
+                with open(output_path, "wb") as proof_file:
+                    proof_file.write(data)
+                proof_paths[name] = output_path
+                try:
+                    current_source = await client._request_json(
+                        "GET", f"/session/{session_id}/source"
+                    )
+                    proof_sources[name] = current_source.get("value", current_source)
+                except Exception as source_error:
+                    proof_sources[name] = {"error": str(source_error)}
+
+            if target_url:
+                await client._request_json(
+                    "POST", f"/session/{session_id}/url", {"url": target_url}
+                )
+                await asyncio.sleep(float(payload.get("routeSettleSeconds", 15.0)))
+                await capture_proof("before-pinch")
+
+                center_x = int(payload.get("pinchCenterX", 196))
+                center_y = int(payload.get("pinchCenterY", 390))
+                start_distance = max(2, int(payload.get("pinchStartDistance", 50)))
+                end_distance = max(2, int(payload.get("pinchEndDistance", 190)))
+                duration_ms = max(100, int(float(payload.get("pinchDuration", 0.6)) * 1000))
+                await client._request_json(
+                    "POST",
+                    f"/session/{session_id}/actions",
+                    {
+                        "actions": [
+                            {
+                                "type": "pointer",
+                                "id": "proof-pinch-finger-1",
+                                "parameters": {"pointerType": "touch"},
+                                "actions": [
+                                    {"type": "pointerMove", "duration": 0, "x": center_x - start_distance // 2, "y": center_y},
+                                    {"type": "pointerDown", "button": 0},
+                                    {"type": "pause", "duration": 100},
+                                    {"type": "pointerMove", "duration": duration_ms, "x": center_x - end_distance // 2, "y": center_y},
+                                    {"type": "pointerUp", "button": 0},
+                                ],
+                            },
+                            {
+                                "type": "pointer",
+                                "id": "proof-pinch-finger-2",
+                                "parameters": {"pointerType": "touch"},
+                                "actions": [
+                                    {"type": "pointerMove", "duration": 0, "x": center_x + start_distance // 2, "y": center_y},
+                                    {"type": "pointerDown", "button": 0},
+                                    {"type": "pause", "duration": 100},
+                                    {"type": "pointerMove", "duration": duration_ms, "x": center_x + end_distance // 2, "y": center_y},
+                                    {"type": "pointerUp", "button": 0},
+                                ],
+                            },
+                        ]
+                    },
+                )
+                await asyncio.sleep(float(payload.get("pinchSettleSeconds", 2.0)))
+                await capture_proof("after-pinch-release")
+
+                tap_x = int(payload.get("postPinchTapX", center_x))
+                tap_y = int(payload.get("postPinchTapY", center_y))
+                await client._request_json(
+                    "POST", f"/session/{session_id}/wda/tap", {"x": tap_x, "y": tap_y}
+                )
+                await asyncio.sleep(float(payload.get("tapSettleSeconds", 2.0)))
+                await capture_proof("after-normal-tap")
+
+            source = await client._request_json("GET", f"/session/{session_id}/source")
+            print(json.dumps({
+                "ok": True,
+                "sessionId": session_id,
+                "emailEntered": True,
+                "verificationSubmitted": True,
+                "targetUrlOpened": bool(target_url),
+                "proofPaths": proof_paths,
+                "proofSources": proof_sources,
+                "source": source.get("value", source),
+            }))
+            return True
         elif action == "setValue":
             selector = payload.get("selector")
             using = payload.get("using") or "class name"
@@ -3350,6 +3875,86 @@ async function mobileActionUnlocked(payload) {
     };
   }
 
+  if (action === 'request-email-code' || action === 'requestEmailCode') {
+    return await runWdaAction(udid, {
+      action: 'requestEmailCode',
+      email: String(payload.email || '').trim(),
+      bundleId: payload.bundleId,
+      authorizeXCTest: payload.authorizeXCTest,
+      passcode: payload.passcode,
+    });
+  }
+
+  if (action === 'verify-email-code' || action === 'verifyEmailCode') {
+    const proofDirectory = path.join(
+      os.tmpdir(),
+      `aglit-mobile-pinch-proof-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    );
+    return await runWdaAction(udid, {
+      action: 'verifyEmailCode',
+      code: String(payload.code || '').trim(),
+      targetUrl: String(payload.targetUrl || '').trim(),
+      proofDirectory,
+      routeSettleSeconds: payload.routeSettleSeconds,
+      pinchCenterX: payload.pinchCenterX,
+      pinchCenterY: payload.pinchCenterY,
+      pinchStartDistance: payload.pinchStartDistance,
+      pinchEndDistance: payload.pinchEndDistance,
+      pinchDuration: payload.pinchDuration,
+      pinchSettleSeconds: payload.pinchSettleSeconds,
+      postPinchTapX: payload.postPinchTapX,
+      postPinchTapY: payload.postPinchTapY,
+      tapSettleSeconds: payload.tapSettleSeconds,
+      bundleId: payload.bundleId,
+      authorizeXCTest: payload.authorizeXCTest,
+      passcode: payload.passcode,
+    });
+  }
+
+  if (action === 'complete-email-login' || action === 'completeEmailLogin') {
+    return await runWdaAction(udid, {
+      action: 'completeEmailLogin',
+      email: String(payload.email || '').trim(),
+      code: String(payload.code || '').trim(),
+      bundleId: payload.bundleId,
+      authorizeXCTest: payload.authorizeXCTest,
+      passcode: payload.passcode,
+    });
+  }
+
+  if (action === 'complete-email-login-wait' || action === 'completeEmailLoginWait') {
+    const codePath = emailCodePathForRequest(payload.requestId);
+    const proofDirectory = path.join(
+      os.tmpdir(),
+      `aglit-mobile-pinch-proof-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    );
+    try {
+      return await runWdaAction(udid, {
+        action: 'completeEmailLoginWait',
+        email: String(payload.email || '').trim(),
+        codePath,
+        targetUrl: String(payload.targetUrl || '').trim(),
+        proofDirectory,
+        routeSettleSeconds: payload.routeSettleSeconds,
+        pinchCenterX: payload.pinchCenterX,
+        pinchCenterY: payload.pinchCenterY,
+        pinchStartDistance: payload.pinchStartDistance,
+        pinchEndDistance: payload.pinchEndDistance,
+        pinchDuration: payload.pinchDuration,
+        pinchSettleSeconds: payload.pinchSettleSeconds,
+        postPinchTapX: payload.postPinchTapX,
+        postPinchTapY: payload.postPinchTapY,
+        tapSettleSeconds: payload.tapSettleSeconds,
+        timeoutMs: 300_000,
+        bundleId: payload.bundleId,
+        authorizeXCTest: payload.authorizeXCTest,
+        passcode: payload.passcode,
+      });
+    } finally {
+      fs.rmSync(codePath, { force: true });
+    }
+  }
+
   if (action === 'swipe' || action === 'drag') {
     const start = await toWdaPointCoordinates(udid, payload.startX, payload.startY);
     const end = await toWdaPointCoordinates(udid, payload.endX, payload.endY);
@@ -3655,6 +4260,17 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/mobile-action') {
       sendJson(res, 200, await mobileAction(await readJson(req)));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/mobile-action-code') {
+      const payload = await readJson(req);
+      const code = String(payload.code || '').trim();
+      if (!/^\d{6}$/.test(code)) {
+        sendJson(res, 400, { ok: false, error: 'code must be exactly 6 digits' });
+        return;
+      }
+      fs.writeFileSync(emailCodePathForRequest(payload.requestId), code, { mode: 0o600 });
+      sendJson(res, 200, { ok: true, accepted: true });
       return;
     }
     if (req.method === 'POST' && url.pathname === '/metro-proxy/start') {
