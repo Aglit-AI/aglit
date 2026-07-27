@@ -4425,14 +4425,17 @@ function buildManagedFastPathArtifacts({
   // an API-only fast deploy rebuild the UI, Electron main, and workspace packages. Only an absent
   // baseline stamp or an explicit force rebuild requires rebuilding every target.
   const hasStampedBuildBaseline = Boolean(previousSignature);
+  const useUnpackedRuntimeOnly =
+    preferUnpackedRuntimeOnly && isManagedUnpackedRuntimeOnlyEligible(changedFiles);
   // A changed-file override describes the requested source delta, not the provenance of the
   // bundle that a managed guest currently has installed. Without a local managed-build stamp we
   // cannot prove that unchanged native/UI artifacts match the requested source commit, so pruning
-  // build targets here can silently copy stale binaries into a generation whose build metadata
-  // claims the new commit. Rebuild every target until an attributed local baseline exists.
-  const targetChangedFiles = forceRebuild || !hasStampedBuildBaseline ? null : changedFiles;
-  const useUnpackedRuntimeOnly =
-    preferUnpackedRuntimeOnly && isManagedUnpackedRuntimeOnlyEligible(changedFiles);
+  // build targets here can silently copy stale binaries into a full replacement generation.
+  // Runtime-only deltas are different: they contain only the rebuilt API/runtime output and the
+  // guest deliberately preserves UI, native helpers, and workspace assets from its active signed
+  // generation. Keep those deltas scoped even in a fresh committed-source tree.
+  const targetChangedFiles =
+    forceRebuild || (!hasStampedBuildBaseline && !useUnpackedRuntimeOnly) ? null : changedFiles;
 
   if (!shouldRunManagedWorkspacePackageBuilds(targetChangedFiles)) {
     log(
@@ -9070,8 +9073,13 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     }
   );
 
+  const canUseScopedRuntimeOnlyBuild =
+    args.includes('--managed-unpacked-runtime-only') &&
+    isManagedUnpackedRuntimeOnlyEligible(changedFiles);
   const needsFullCommittedSourceBuild =
-    !changedFilesOverride && !args.includes('--force-rebuild-managed');
+    !changedFilesOverride &&
+    !canUseScopedRuntimeOnlyBuild &&
+    !args.includes('--force-rebuild-managed');
   const innerArgs = needsFullCommittedSourceBuild
     ? [...args, '--force-rebuild-managed']
     : [...args];
@@ -9097,7 +9105,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   manifest.status = child.status === 0 ? 'completed' : 'failed';
   manifest.exitCode = child.status;
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-  fs.rmSync(sourceRoot, { recursive: true, force: true });
+  await fs.promises.rm(sourceRoot, { recursive: true, force: true });
   if (child.error) {
     throw child.error;
   }
