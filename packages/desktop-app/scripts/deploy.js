@@ -8974,6 +8974,86 @@ const COMMITTED_SOURCE_CACHE_LOCK_STALE_MS = 30 * 60 * 1000;
 const COMMITTED_SOURCE_CACHE_LOCK_WAIT_MS = 10 * 60 * 1000;
 const COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP = 3;
 
+function findReusableCommittedSourceDependencies({
+  committedSourceRoot,
+  sourceLockfileSha256,
+  excludedStageRoot,
+}) {
+  if (!fs.existsSync(committedSourceRoot)) {
+    return null;
+  }
+  const candidates = fs
+    .readdirSync(committedSourceRoot, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('cache-'))
+    .map(entry => {
+      const stageRoot = path.join(committedSourceRoot, entry.name);
+      return {
+        stageRoot,
+        manifest: readCommittedSourceManifest(
+          path.join(stageRoot, 'committed-source-manifest.json')
+        ),
+        mtimeMs: fs.statSync(stageRoot).mtimeMs,
+      };
+    })
+    .filter(({ stageRoot, manifest }) => {
+      if (stageRoot === excludedStageRoot || !manifest) {
+        return false;
+      }
+      const candidateSourceRoot = manifest.sourceRoot;
+      return (
+        manifest.schemaVersion === COMMITTED_SOURCE_CACHE_SCHEMA_VERSION &&
+        manifest.sourceLockfileSha256 === sourceLockfileSha256 &&
+        typeof candidateSourceRoot === 'string' &&
+        fs.existsSync(path.join(candidateSourceRoot, 'node_modules')) &&
+        fs.existsSync(path.join(candidateSourceRoot, 'pnpm-lock.yaml')) &&
+        sha256Path(path.join(candidateSourceRoot, 'pnpm-lock.yaml')) === sourceLockfileSha256
+      );
+    })
+    .sort((left, right) => right.mtimeMs - left.mtimeMs);
+  return candidates[0]?.manifest?.sourceRoot || null;
+}
+
+function seedCommittedSourceDependencies({ sourceRoot, reusableSourceRoot }) {
+  if (!reusableSourceRoot || process.platform !== 'darwin') {
+    return 0;
+  }
+  const find = spawnSync(
+    'find',
+    [reusableSourceRoot, '-type', 'd', '-name', 'node_modules', '-prune', '-print0'],
+    { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 }
+  );
+  if (find.status !== 0) {
+    warn(`Unable to enumerate reusable committed-source dependencies; pnpm will install normally.`);
+    return 0;
+  }
+  const reusableRoots = find.stdout
+    .toString('utf8')
+    .split('\0')
+    .filter(Boolean)
+    .sort((left, right) => left.length - right.length);
+  let seeded = 0;
+  for (const reusableNodeModules of reusableRoots) {
+    const relativePath = path.relative(reusableSourceRoot, reusableNodeModules);
+    const destination = path.join(sourceRoot, relativePath);
+    if (fs.existsSync(destination)) {
+      continue;
+    }
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    const clone = spawnSync('cp', ['-cR', reusableNodeModules, destination], {
+      stdio: 'ignore',
+    });
+    if (clone.status !== 0) {
+      warn(
+        `Unable to clone reusable dependency tree ${relativePath}; pnpm will repair it normally.`
+      );
+      fs.rmSync(destination, { recursive: true, force: true });
+      continue;
+    }
+    seeded += 1;
+  }
+  return seeded;
+}
+
 function readCommittedSourceManifest(manifestPath) {
   try {
     return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -9187,6 +9267,20 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       fs.rmSync(sourceRoot, { recursive: true, force: true });
       fs.mkdirSync(sourceRoot, { recursive: true });
       await extractCommittedSource(sourceCommit, sourceRoot);
+      const reusableSourceRoot = findReusableCommittedSourceDependencies({
+        committedSourceRoot,
+        sourceLockfileSha256,
+        excludedStageRoot: stageRoot,
+      });
+      const seededDependencyTrees = seedCommittedSourceDependencies({
+        sourceRoot,
+        reusableSourceRoot,
+      });
+      if (seededDependencyTrees > 0) {
+        log(
+          `Seeded ${seededDependencyTrees} isolated dependency trees from a committed-source cache with the same lockfile.`
+        );
+      }
       archivedDeployScriptSha256 = sha256Path(sourceDeployScript);
       archivedBuildInfoScriptSha256 = sha256Path(sourceBuildInfoScript);
       fs.writeFileSync(sourceDeployScript, orchestratorDeployScript);
