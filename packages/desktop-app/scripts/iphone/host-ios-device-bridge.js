@@ -2035,15 +2035,16 @@ async def main():
                 login_id = await client.find_element(
                     "accessibility id", "mobile-login-email-button", session_id=session_id
                 )
-                await client.click(login_id, session_id=session_id)
             except Exception:
-                # The production sign-in card is fixed at this point coordinate
-                # on the 390pt-wide physical QA iPhone. Do not scan vertically:
-                # nearby coordinates activate Google/Apple auth and strand the
-                # same-session email proof behind a native OAuth sheet.
-                await client._request_json(
-                    "POST", f"/session/{session_id}/wda/tap", {"x": 196, "y": 367}
+                # Never fall back to a screen coordinate here: the unauthenticated
+                # card is responsive, and a shifted Y coordinate can launch Google
+                # or Apple OAuth instead of the corporate-email flow.
+                login_id = await client.find_element(
+                    "xpath",
+                    "//*[contains(translate(@label, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'corporate email')]",
+                    session_id=session_id,
                 )
+            await client.click(login_id, session_id=session_id)
             for _ in range(60):
                 try:
                     email_id = await client.find_element(
