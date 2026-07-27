@@ -12123,11 +12123,33 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
   }
 
   try {
-    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
-      action: 'add-datachannels',
-      realtimeSessionId: authorized.record.realtimeSessionId,
-      body: { dataChannels: normalizedChannels },
-    });
+    const isRemoteSubscription = normalizedChannels.every(channel => channel.location === 'remote');
+    const retryDelaysMs = isRemoteSubscription ? [0, 100, 250, 500, 1_000, 2_000] : [0];
+    let payload: Record<string, unknown> = {};
+    for (const [attempt, retryDelayMs] of retryDelaysMs.entries()) {
+      if (retryDelayMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+      }
+      payload = await callCloudflareRealtime(getRemoteEnv(c), {
+        action: 'add-datachannels',
+        realtimeSessionId: authorized.record.realtimeSessionId,
+        body: { dataChannels: normalizedChannels },
+      });
+      const attemptedChannels = Array.isArray(payload.dataChannels)
+        ? payload.dataChannels
+        : asRecord(payload.dataChannel)
+          ? [payload.dataChannel]
+          : [];
+      const sourceNotReady = attemptedChannels.some(
+        channel => trimOptionalString(asRecord(channel)?.errorCode) === 'not_found_track_error'
+      );
+      if (!sourceNotReady || attempt === retryDelaysMs.length - 1) break;
+      console.info('[RemoteDesktopRealtime] retrying-datachannel-source-not-ready', {
+        realtimeSessionId: authorized.record.realtimeSessionId,
+        attempt: attempt + 1,
+        nextDelayMs: retryDelaysMs[attempt + 1],
+      });
+    }
     const providerChannels = Array.isArray(payload.dataChannels)
       ? payload.dataChannels
       : asRecord(payload.dataChannel)
