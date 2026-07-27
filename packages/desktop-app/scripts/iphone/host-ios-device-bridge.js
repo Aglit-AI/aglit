@@ -62,7 +62,7 @@ const WDA_RUNNER_TIMEOUT_MS = Number.parseInt(
   10
 );
 const WDA_RUNNER_IDLE_TTL_MS = Number.parseInt(
-  process.env.AGLIT_IOS_WDA_RUNNER_IDLE_TTL_MS || '300000',
+  process.env.AGLIT_IOS_WDA_RUNNER_IDLE_TTL_MS || '1800000',
   10
 );
 const WDA_XCTRUNNER_BUNDLE_ID =

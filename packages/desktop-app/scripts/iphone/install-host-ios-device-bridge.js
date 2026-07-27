@@ -325,7 +325,7 @@ function main() {
     <key>AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS</key>
     <string>${xmlEscape(iosWdaRunnerTimeoutMs)}</string>
     <key>AGLIT_IOS_WDA_RUNNER_IDLE_TTL_MS</key>
-    <string>300000</string>
+    <string>1800000</string>
     <key>AGLIT_IOS_HID_TIMEOUT_MS</key>
     <string>${xmlEscape(iosHidTimeoutMs)}</string>
     <key>AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS</key>
