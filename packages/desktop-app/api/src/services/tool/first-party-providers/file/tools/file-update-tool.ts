@@ -7,7 +7,6 @@ import {
   buildSessionPath,
   createTextAssetEventMetadata,
   ensureTerminalSessionForFileOps,
-  inferTextFormatFromPath,
   normalizeInputPath,
   resolveAbsoluteFilePath,
   assertPathAllowedForRead,
@@ -18,7 +17,9 @@ import { FileEditorUIService } from '../file-editor-ui-service';
 import {
   assertExpectedCurrentText,
   assertWrittenTextMatches,
+  createBoundedMutationPreview,
   isDestructiveTextReduction,
+  textSha256,
 } from '../file-mutation-safety';
 
 type FileUpdateMode = 'replace' | 'delete' | 'insert_after';
@@ -403,9 +404,9 @@ export class FileUpdateTool {
         removedForDiff,
         addedForDiff
       );
+      const diffPreview = createBoundedMutationPreview(diff);
       const fence = 'diff';
 
-      const formatHint = inferTextFormatFromPath(absolutePath);
       const changeId = `update-${Date.now()}`;
 
       const backupNote = backupPath ? `\n📦 Backup saved at \`${backupPath}\`` : '';
@@ -428,8 +429,8 @@ export class FileUpdateTool {
           assetEvent: createTextAssetEventMetadata({
             filePath: absolutePath,
             message: summary,
-            content: finalOutput, // Full updated content goes to stream
-            format: formatHint,
+            content: diffPreview.content,
+            format: 'diff',
             metadata: {
               operation: 'file_update',
               mode,
@@ -442,8 +443,12 @@ export class FileUpdateTool {
               bytesBefore,
               bytesAfter,
               backupPath: backupPath ?? undefined,
-              beforeSnapshot: originalRaw,
-              diffText: diff,
+              beforeSha256: textSha256(originalRaw),
+              afterSha256: textSha256(finalOutput),
+              diffText: diffPreview.content,
+              diffIsPartial: diffPreview.isPartial,
+              diffTotalBytes: diffPreview.totalBytes,
+              diffReturnedBytes: diffPreview.returnedBytes,
               diffFormat: fence,
               eventId: changeId,
             },

@@ -209,10 +209,7 @@ describe('FileSearchTool', () => {
     const tool = new FileSearchTool();
     const home = os.homedir();
 
-    const homeArgs = (tool as any).buildFileSearchArgs(
-      { file_pattern: '*config*' },
-      home
-    );
+    const homeArgs = (tool as any).buildFileSearchArgs({ file_pattern: '*config*' }, home);
     const projectArgs = (tool as any).buildFileSearchArgs(
       { file_pattern: '*config*' },
       path.join(home, 'Projects', 'aglit-ai')
@@ -463,5 +460,102 @@ describe('FileSearchTool', () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('paginates filesystem path results without silently dropping continuation', async () => {
+    const tool = new FileSearchTool();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'file-search-pagination-'));
+    for (let index = 0; index < 6; index += 1) {
+      fs.writeFileSync(path.join(root, `page-${index}.txt`), `file ${index}\n`);
+    }
+
+    try {
+      const result = await (tool as any).executeFileSearchWithFilesystem(
+        { file_pattern: '*.txt', offset: 2 },
+        root,
+        2,
+        'session-1',
+        'window-1'
+      );
+
+      expect(result.isError).toBe(false);
+      expect(result._meta?.continuation).toEqual({
+        offset: 2,
+        limit: 2,
+        returned: 2,
+        hasMore: true,
+        nextOffset: 4,
+        outputTruncated: false,
+      });
+      expect(result._meta?.files).toHaveLength(2);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('paginates bounded filesystem content results and skips oversized files', async () => {
+    const tool = new FileSearchTool();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'content-search-pagination-'));
+    fs.writeFileSync(path.join(root, 'matches.txt'), 'needle-1\nneedle-2\nneedle-3\nneedle-4\n');
+    const oversized = path.join(root, 'oversized.txt');
+    fs.closeSync(fs.openSync(oversized, 'w'));
+    fs.truncateSync(oversized, 2 * 1024 * 1024 + 1);
+
+    try {
+      const result = await (tool as any).executeContentSearchWithFilesystem(
+        { pattern: 'needle', offset: 1, context_lines: 0 },
+        root,
+        2,
+        'session-1',
+        'window-1'
+      );
+
+      expect(result.isError).toBe(false);
+      expect(result._meta?.continuation).toEqual({
+        offset: 1,
+        limit: 2,
+        returned: 2,
+        hasMore: true,
+        nextOffset: 3,
+        outputTruncated: false,
+      });
+      expect(result.metadata?.matches).toContain('needle-2');
+      expect(result.metadata?.matches).toContain('needle-3');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('reports subprocess output caps as continuation instead of a fake match', async () => {
+    const tool = new FileSearchTool();
+    jest.spyOn(tool as any, 'runRipgrep').mockResolvedValue({
+      stdout: '/tmp/a.txt:1:needle\n/tmp/b.txt:1:needle',
+      stderr: '',
+      exitCode: 0,
+      command: 'rg needle /tmp',
+      outputTruncated: true,
+      bytesCaptured: 42,
+    });
+
+    const result = await (tool as any).executeContentSearchWithRipgrep(
+      { pattern: 'needle', context_lines: 0 },
+      '/tmp',
+      2,
+      'session-1',
+      'window-1'
+    );
+
+    expect(result._meta?.continuation).toEqual({
+      offset: 0,
+      limit: 2,
+      returned: 2,
+      hasMore: true,
+      nextOffset: 2,
+      outputTruncated: true,
+      bytesCaptured: 42,
+    });
+    expect((result.content[0] as any).text).not.toContain(
+      'Output truncated after search result cap'
+    );
   });
 });

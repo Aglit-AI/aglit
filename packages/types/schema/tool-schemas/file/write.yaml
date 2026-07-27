@@ -17,30 +17,19 @@ $defs:
       allow_destructive_overwrite:
         type: boolean
         description: Set true only when intentionally replacing a large existing file with substantially smaller full-file content. Prefer patch/update for edits.
-      allowDestructiveOverwrite:
-        type: boolean
-        description: Camel-case alias for allow_destructive_overwrite.
       expected_current_sha256:
         type: string
         pattern: '^[A-Fa-f0-9]{64}$'
         description: Required for destructive overwrite to reject stale replacement content.
-      expectedCurrentSha256:
-        type: string
-        pattern: '^[A-Fa-f0-9]{64}$'
-        description: Camel-case alias for expected_current_sha256.
       expected_current_line_count:
         type: integer
         minimum: 0
-        description: Required for destructive overwrite to prove the complete file was read.
-      expectedCurrentLineCount:
-        type: integer
-        minimum: 0
-        description: Camel-case alias for expected_current_line_count.
+        description: Required for destructive overwrite to prove the complete file was read. Count physical text lines; a trailing newline does not create an extra empty line.
     required:
       - action
       - file_path
       - content
-    additionalProperties: true
+    additionalProperties: false
   P1FileWriteOutput:
     type: object
     properties:

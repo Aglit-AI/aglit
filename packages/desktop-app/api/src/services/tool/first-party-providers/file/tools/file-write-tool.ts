@@ -14,7 +14,11 @@ import {
   assertPathAllowedForWrite,
 } from '../file-tool-service';
 import { FileEditorUIService } from '../file-editor-ui-service';
-import { assertExpectedCurrentText, assertWrittenTextMatches } from '../file-mutation-safety';
+import {
+  assertExpectedCurrentText,
+  assertWrittenTextMatches,
+  createBoundedMutationPreview,
+} from '../file-mutation-safety';
 
 interface FileWriteArgs {
   file_path: string;
@@ -182,6 +186,7 @@ export class FileWriteTool {
         : `Created new file (${bytesWritten} bytes)`;
 
       const changeId = `write-${Date.now()}`;
+      const contentPreview = createBoundedMutationPreview(content);
 
       const result: CallToolResult = {
         content: [
@@ -199,13 +204,16 @@ export class FileWriteTool {
           assetEvent: createTextAssetEventMetadata({
             filePath: absolutePath,
             message: statusLine,
-            content, // Full content goes to stream
+            content: contentPreview.content,
             format: formatHint,
             metadata: {
               operation: 'file_write',
               bytesWritten,
               existedBefore: existing,
               backupPath: backupPath ?? undefined,
+              contentIsPartial: contentPreview.isPartial,
+              contentTotalBytes: contentPreview.totalBytes,
+              contentReturnedBytes: contentPreview.returnedBytes,
               eventId: changeId,
             },
           }),

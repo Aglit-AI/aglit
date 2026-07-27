@@ -16,6 +16,7 @@ import {
   resolveAbsoluteFilePath,
 } from '../file-tool-service';
 import { FileEditorUIService } from '../file-editor-ui-service';
+import { createBoundedMutationPreview, textSha256 } from '../file-mutation-safety';
 
 interface FilePatchArgs {
   patch: string;
@@ -552,6 +553,8 @@ export class FilePatchTool {
         newlineKind: '\n',
       };
       state.set(operation.absolutePath, nextState);
+      const contentPreview = createBoundedMutationPreview(operation.content);
+      const diffPreview = createBoundedMutationPreview(operation.blockText);
       return {
         summary: `Added \`${operation.absolutePath}\``,
         assetEntry: {
@@ -559,15 +562,20 @@ export class FilePatchTool {
           assetEvent: createTextAssetEventMetadata({
             filePath: operation.absolutePath,
             message: `Added file ${path.basename(operation.absolutePath)}`,
-            content: operation.content,
+            content: contentPreview.content,
             format: inferTextFormatFromPath(operation.absolutePath),
             metadata: {
               operation: 'file_patch',
               patchOperation: 'add',
               eventId,
-              diffText: operation.blockText,
+              diffText: diffPreview.content,
               diffFormat: 'patch',
-              beforeSnapshot: '',
+              contentIsPartial: contentPreview.isPartial,
+              contentTotalBytes: contentPreview.totalBytes,
+              contentReturnedBytes: contentPreview.returnedBytes,
+              diffIsPartial: diffPreview.isPartial,
+              diffTotalBytes: diffPreview.totalBytes,
+              diffReturnedBytes: diffPreview.returnedBytes,
             },
           }),
         },
@@ -580,6 +588,7 @@ export class FilePatchTool {
       if (!current.exists) {
         throw new Error(`Cannot delete missing file: ${operation.absolutePath}`);
       }
+      const diffPreview = createBoundedMutationPreview(operation.blockText);
       state.set(operation.absolutePath, { ...current, exists: false, content: '' });
       return {
         summary: `Deleted \`${operation.absolutePath}\``,
@@ -595,9 +604,12 @@ export class FilePatchTool {
               operation: 'file_patch',
               patchOperation: 'delete',
               eventId,
-              diffText: operation.blockText,
+              diffText: diffPreview.content,
               diffFormat: 'patch',
-              beforeSnapshot: current.content,
+              beforeSha256: textSha256(current.content),
+              diffIsPartial: diffPreview.isPartial,
+              diffTotalBytes: diffPreview.totalBytes,
+              diffReturnedBytes: diffPreview.returnedBytes,
             },
           }),
         },
@@ -614,6 +626,8 @@ export class FilePatchTool {
       operation.hunks,
       operation.absolutePath
     );
+    const contentPreview = createBoundedMutationPreview(updatedContent);
+    const diffPreview = createBoundedMutationPreview(operation.blockText);
     const targetPath = operation.moveToAbsolutePath ?? operation.absolutePath;
     if (operation.moveToAbsolutePath && operation.moveToAbsolutePath !== operation.absolutePath) {
       const targetState = readState(operation.moveToAbsolutePath);
@@ -652,7 +666,7 @@ export class FilePatchTool {
             operation.moveToAbsolutePath && operation.moveToAbsolutePath !== operation.absolutePath
               ? `Moved file to ${path.basename(targetPath)}`
               : `Patched file ${path.basename(targetPath)}`,
-          content: updatedContent,
+          content: contentPreview.content,
           format: inferTextFormatFromPath(targetPath),
           metadata: {
             operation: 'file_patch',
@@ -662,9 +676,16 @@ export class FilePatchTool {
                 ? 'move'
                 : 'update',
             eventId,
-            diffText: operation.blockText,
+            diffText: diffPreview.content,
             diffFormat: 'patch',
-            beforeSnapshot: current.content,
+            beforeSha256: textSha256(current.content),
+            afterSha256: textSha256(updatedContent),
+            contentIsPartial: contentPreview.isPartial,
+            contentTotalBytes: contentPreview.totalBytes,
+            contentReturnedBytes: contentPreview.returnedBytes,
+            diffIsPartial: diffPreview.isPartial,
+            diffTotalBytes: diffPreview.totalBytes,
+            diffReturnedBytes: diffPreview.returnedBytes,
             sourcePath:
               operation.moveToAbsolutePath &&
               operation.moveToAbsolutePath !== operation.absolutePath

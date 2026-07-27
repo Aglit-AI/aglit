@@ -31,7 +31,104 @@ type CanonicalFileAction =
   | 'session_write'
   | 'revert';
 
-type FileAction = CanonicalFileAction | 'read' | 'edit';
+const INTERNAL_ARGUMENTS = new Set([
+  '__userInitiated',
+  'x_aglit_ai_tool_reason',
+  'x_aglit_ai_risk_score',
+  'x_aglit_ai_set_chat_title',
+]);
+
+const ACTION_ARGUMENTS: Record<CanonicalFileAction, ReadonlySet<string>> = {
+  view: new Set([
+    'action',
+    'file_path',
+    'start_line',
+    'end_line',
+    'max_lines',
+    'windowId',
+    'open_in_ide',
+  ]),
+  write: new Set([
+    'action',
+    'file_path',
+    'content',
+    'allow_destructive_overwrite',
+    'expected_current_sha256',
+    'expected_current_line_count',
+  ]),
+  update: new Set([
+    'action',
+    'file_path',
+    'content',
+    'old_string',
+    'new_string',
+    'replace_all',
+    'expected_replacements',
+    'line_numbers',
+    'start_line',
+    'end_line',
+    'mode',
+    'windowId',
+    'open_in_ide',
+    'allow_full_file_replacement',
+    'allow_destructive_change',
+    'expected_current_sha256',
+    'expected_current_line_count',
+  ]),
+  delete: new Set(['action', 'file_path']),
+  image_analyze: new Set(['action', 'file_path', 'query', 'windowId', 'provider', 'model']),
+  image_to_text: new Set(['action', 'file_path']),
+  search: new Set([
+    'action',
+    'pattern',
+    'file_pattern',
+    'path',
+    'glob',
+    'type',
+    'case_sensitive',
+    'max_results',
+    'offset',
+    'context_lines',
+    'hidden',
+    'windowId',
+  ]),
+  search_paths: new Set([
+    'action',
+    'file_pattern',
+    'path',
+    'case_sensitive',
+    'max_results',
+    'offset',
+    'hidden',
+    'windowId',
+  ]),
+  search_content: new Set([
+    'action',
+    'pattern',
+    'path',
+    'glob',
+    'type',
+    'case_sensitive',
+    'max_results',
+    'offset',
+    'context_lines',
+    'hidden',
+    'windowId',
+  ]),
+  open: new Set(['action', 'file_path']),
+  patch: new Set(['action', 'patch', 'windowId', 'open_in_ide']),
+  session_write: new Set(['action', 'file_path', 'content']),
+  revert: new Set([
+    'action',
+    'file_path',
+    'target_content',
+    'target_event_id',
+    'target_timestamp',
+    'allow_destructive_revert',
+    'expected_current_sha256',
+    'target_sha256',
+  ]),
+};
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected file action: ${x}`);
@@ -85,6 +182,9 @@ export class FileTool implements FileToolInterface {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) {
+      return this.createErrorResult('arguments must be an object');
+    }
     const action = this.resolveAction(args.action);
 
     if (!action) {
@@ -92,6 +192,17 @@ export class FileTool implements FileToolInterface {
         return this.createErrorResult(`unsupported action: ${args.action}`);
       }
       return this.createErrorResult('action is required');
+    }
+
+    const unknownArguments = Object.keys(args).filter(
+      key => !ACTION_ARGUMENTS[action].has(key) && !INTERNAL_ARGUMENTS.has(key)
+    );
+    if (unknownArguments.length > 0) {
+      return this.createErrorResult(
+        `Unknown argument${unknownArguments.length === 1 ? '' : 's'} for action="${action}": ${unknownArguments.join(
+          ', '
+        )}. Use the canonical generated schema field names exactly.`
+      );
     }
 
     const normalizedArgs = this.normalizeArgsForAction(action, args, context);
@@ -147,17 +258,22 @@ export class FileTool implements FileToolInterface {
     sessionId?: string
   ): Record<string, any> | null {
     const action = this.resolveAction(args.action);
-    const normalizedArgs = action ? this.normalizeArgsForAction(action, args) : args;
+    if (!action) {
+      return null;
+    }
+    const unknownArguments = Object.keys(args).filter(
+      key => !ACTION_ARGUMENTS[action].has(key) && !INTERNAL_ARGUMENTS.has(key)
+    );
+    if (unknownArguments.length > 0) {
+      return null;
+    }
+    const normalizedArgs = this.normalizeArgsForAction(action, args);
 
     // Helper to get preview from a tool that may or may not implement getToolPreview
     const getPreview = (tool: any) =>
       typeof tool.getToolPreview === 'function'
         ? tool.getToolPreview(terminalService, normalizedArgs, sessionId)
         : null;
-
-    if (!action) {
-      return null;
-    }
 
     // Delegate to the appropriate tool's preview if available
     switch (action) {
@@ -201,15 +317,8 @@ export class FileTool implements FileToolInterface {
     if (typeof action !== 'string') {
       return undefined;
     }
-    const normalized = action.trim().toLowerCase();
-    if (!normalized) {
+    if (!action) {
       return undefined;
-    }
-    if (normalized === 'read') {
-      return 'view';
-    }
-    if (normalized === 'edit') {
-      return 'update';
     }
     const allowed: CanonicalFileAction[] = [
       'view',
@@ -226,8 +335,8 @@ export class FileTool implements FileToolInterface {
       'session_write',
       'revert',
     ];
-    return allowed.includes(normalized as CanonicalFileAction)
-      ? (normalized as CanonicalFileAction)
+    return allowed.includes(action as CanonicalFileAction)
+      ? (action as CanonicalFileAction)
       : undefined;
   }
 
@@ -243,61 +352,6 @@ export class FileTool implements FileToolInterface {
     } else if (normalized.open_in_ide === undefined) {
       if (this.shouldOpenInIdeByDefaultForLocalMutation(action)) {
         normalized.open_in_ide = true;
-      }
-    }
-
-    if (typeof normalized.path === 'string' && typeof normalized.file_path !== 'string') {
-      normalized.file_path = normalized.path;
-    }
-
-    if (typeof normalized.terminalId === 'string' && typeof normalized.windowId !== 'string') {
-      normalized.windowId = normalized.terminalId;
-    }
-
-    if (action === 'update') {
-      if (typeof normalized.oldString === 'string' && typeof normalized.old_string !== 'string') {
-        normalized.old_string = normalized.oldString;
-      }
-      if (typeof normalized.new_string === 'string' && typeof normalized.content !== 'string') {
-        normalized.content = normalized.new_string;
-      }
-      if (typeof normalized.newString === 'string' && typeof normalized.new_string !== 'string') {
-        normalized.new_string = normalized.newString;
-      }
-      if (typeof normalized.newString === 'string' && typeof normalized.content !== 'string') {
-        normalized.content = normalized.newString;
-      }
-      if (
-        typeof normalized.replaceAll === 'boolean' &&
-        typeof normalized.replace_all !== 'boolean'
-      ) {
-        normalized.replace_all = normalized.replaceAll;
-      }
-      if (
-        typeof normalized.expectedReplacements === 'number' &&
-        typeof normalized.expected_replacements !== 'number'
-      ) {
-        normalized.expected_replacements = normalized.expectedReplacements;
-      }
-    }
-
-    if (action === 'search_paths') {
-      if (
-        typeof normalized.pattern === 'string' &&
-        normalized.pattern.trim().length > 0 &&
-        typeof normalized.file_pattern !== 'string'
-      ) {
-        normalized.file_pattern = normalized.pattern;
-      }
-    }
-
-    if (action === 'search_content') {
-      if (
-        typeof normalized.query === 'string' &&
-        normalized.query.trim().length > 0 &&
-        typeof normalized.pattern !== 'string'
-      ) {
-        normalized.pattern = normalized.query;
       }
     }
 

@@ -38,17 +38,39 @@ $defs:
         type: boolean
         description: Whether matching should be case-sensitive.
       max_results:
-        type: number
+        type: integer
+        minimum: 1
+        maximum: 200
         description: Maximum number of matches/files to return.
+      offset:
+        type: integer
+        minimum: 0
+        maximum: 10000
+        description: Zero-based result offset. Continue with continuation.nextOffset.
       context_lines:
-        type: number
+        type: integer
+        minimum: 0
+        maximum: 100
         description: Number of surrounding context lines for content searches.
       hidden:
         type: boolean
         description: Include hidden files. Build, coverage, dist, and dependency directories are still excluded by default.
+      windowId:
+        type: string
     required:
       - action
-    additionalProperties: true
+    oneOf:
+      - required:
+          - pattern
+        not:
+          required:
+            - file_pattern
+      - required:
+          - file_pattern
+        not:
+          required:
+            - pattern
+    additionalProperties: false
   P1FileSearchOutput:
     type: object
     properties:
@@ -57,6 +79,8 @@ $defs:
         const: search
       success:
         type: boolean
+      continuation:
+        $ref: ./search_content.yaml#/$defs/P1FileSearchContinuation
     required:
       - success
       - action

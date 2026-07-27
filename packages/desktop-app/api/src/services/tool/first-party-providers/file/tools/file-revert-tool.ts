@@ -9,7 +9,6 @@ import {
   createSessionFileBackup,
   createTextAssetEventMetadata,
   ensureTerminalSessionForFileOps,
-  inferTextFormatFromPath,
   normalizeInputPath,
   resolveAbsoluteFilePath,
 } from '../file-tool-service';
@@ -18,7 +17,9 @@ import {
   assertExpectedCurrentText,
   assertTargetTextHash,
   assertWrittenTextMatches,
+  createBoundedMutationPreview,
   isDestructiveTextReduction,
+  textSha256,
 } from '../file-mutation-safety';
 
 interface FileRevertArgs {
@@ -167,7 +168,7 @@ export class FileRevertTool {
       }
 
       const diff = this.buildUnifiedDiff(absolutePath, currentContent, targetContent);
-      const formatHint = inferTextFormatFromPath(absolutePath);
+      const diffPreview = createBoundedMutationPreview(diff);
       const statusLine = hasChanges
         ? `Reverted file to selected version at \`${absolutePath}\``
         : `Selected version already matches current file at \`${absolutePath}\``;
@@ -191,13 +192,17 @@ export class FileRevertTool {
           assetEvent: createTextAssetEventMetadata({
             filePath: absolutePath,
             message: statusLine,
-            content: targetContent,
-            format: formatHint,
+            content: diffPreview.content,
+            format: 'diff',
             metadata: {
               operation: 'file_revert',
               backupPath: backupPath ?? undefined,
-              beforeSnapshot: currentContent,
-              diffText: diff,
+              beforeSha256: textSha256(currentContent),
+              afterSha256: textSha256(targetContent),
+              diffText: diffPreview.content,
+              diffIsPartial: diffPreview.isPartial,
+              diffTotalBytes: diffPreview.totalBytes,
+              diffReturnedBytes: diffPreview.returnedBytes,
               diffFormat: 'diff',
               eventId: changeId,
               revertedToEventId: args.target_event_id ?? undefined,

@@ -1,4 +1,32 @@
 $defs:
+  P1FileSearchContinuation:
+    type: object
+    properties:
+      offset:
+        type: integer
+      limit:
+        type: integer
+      returned:
+        type: integer
+      hasMore:
+        type: boolean
+      nextOffset:
+        type:
+          - integer
+          - 'null'
+      outputTruncated:
+        type: boolean
+      bytesCaptured:
+        type: integer
+        minimum: 0
+    required:
+      - offset
+      - limit
+      - returned
+      - hasMore
+      - nextOffset
+      - outputTruncated
+    additionalProperties: false
   P1FileSearchContentInput:
     type: object
     description: Fast content search backed by ripgrep line search.
@@ -35,18 +63,30 @@ $defs:
         type: boolean
         description: Whether matching should be case-sensitive.
       max_results:
-        type: number
+        type: integer
+        minimum: 1
+        maximum: 200
         description: Maximum number of matches to return.
+      offset:
+        type: integer
+        minimum: 0
+        maximum: 10000
+        default: 0
+        description: Zero-based result offset. Continue with continuation.nextOffset.
       context_lines:
-        type: number
+        type: integer
+        minimum: 0
+        maximum: 100
         description: Number of surrounding context lines for each match.
       hidden:
         type: boolean
         description: Include hidden files. Build, coverage, dist, and dependency directories are still excluded by default.
+      windowId:
+        type: string
     required:
       - action
       - pattern
-    additionalProperties: true
+    additionalProperties: false
   P1FileSearchContentOutput:
     type: object
     properties:
@@ -55,6 +95,8 @@ $defs:
         const: search_content
       success:
         type: boolean
+      continuation:
+        $ref: '#/$defs/P1FileSearchContinuation'
     required:
       - success
       - action

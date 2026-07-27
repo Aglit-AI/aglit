@@ -12,10 +12,31 @@ $defs:
             appIcon: 👀
       file_path:
         type: string
+      start_line:
+        type: integer
+        minimum: 1
+        description: 1-based first line to return. Defaults to 1.
+      end_line:
+        type: integer
+        minimum: 1
+        description: Optional inclusive 1-based last line. At most 2000 lines may be returned.
+      max_lines:
+        type: integer
+        minimum: 1
+        maximum: 2000
+        description: Maximum lines to return when end_line is omitted.
+      windowId:
+        type: string
+      open_in_ide:
+        type: boolean
     required:
       - action
       - file_path
-    additionalProperties: true
+    not:
+      required:
+        - end_line
+        - max_lines
+    additionalProperties: false
   P1FileViewOutput:
     type: object
     properties:
@@ -26,6 +47,48 @@ $defs:
         type: boolean
       content:
         type: string
+      continuation:
+        type: object
+        properties:
+          isPartial:
+            type: boolean
+          hasMore:
+            type: boolean
+          startLine:
+            type: integer
+          endLine:
+            type: integer
+          nextStartLine:
+            type:
+              - integer
+              - 'null'
+          maxLines:
+            type: integer
+          maxBytes:
+            type: integer
+          bytesReturned:
+            type: integer
+          bytesRead:
+            type: integer
+          fileSize:
+            type: integer
+          totalLines:
+            type:
+              - integer
+              - 'null'
+        required:
+          - isPartial
+          - hasMore
+          - startLine
+          - endLine
+          - nextStartLine
+          - maxLines
+          - maxBytes
+          - bytesReturned
+          - bytesRead
+          - fileSize
+          - totalLines
+        additionalProperties: false
     required:
       - success
       - action

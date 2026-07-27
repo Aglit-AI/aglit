@@ -24,9 +24,19 @@ interface FileSearchArgs {
   type?: string;
   case_sensitive?: boolean;
   max_results?: number;
+  offset?: number;
   context_lines?: number;
   hidden?: boolean;
   windowId?: string;
+}
+
+interface RipgrepResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  command: string;
+  outputTruncated: boolean;
+  bytesCaptured: number;
 }
 
 const MAX_RESULTS_DEFAULT = 50;
@@ -36,6 +46,7 @@ const RIPGREP_TIMEOUT_MS = 8000;
 const RIPGREP_STDOUT_MAX_CHARS = 1024 * 1024;
 const RIPGREP_STDERR_MAX_CHARS = 128 * 1024;
 const RIPGREP_CONTENT_MAX_FILE_SIZE = '2M';
+const RIPGREP_CONTENT_MAX_FILE_BYTES = 2 * 1024 * 1024;
 const BROAD_SEARCH_MAX_DEPTH = 6;
 const FILESYSTEM_SEARCH_TIMEOUT_MS = 8000;
 const FILESYSTEM_SEARCH_MAX_DIRECTORIES = 10_000;
@@ -126,13 +137,27 @@ export class FileSearchTool {
       throw new Error('case_sensitive must be a boolean when provided.');
     }
     if (args.max_results !== undefined) {
-      if (typeof args.max_results !== 'number' || args.max_results < 1) {
-        throw new Error('max_results must be a positive number when provided.');
+      if (
+        !Number.isInteger(args.max_results) ||
+        args.max_results < 1 ||
+        args.max_results > MAX_RESULTS_CAP
+      ) {
+        throw new Error(`max_results must be an integer between 1 and ${MAX_RESULTS_CAP}.`);
       }
     }
+    if (
+      args.offset !== undefined &&
+      (!Number.isInteger(args.offset) || args.offset < 0 || args.offset > 10_000)
+    ) {
+      throw new Error('offset must be an integer between 0 and 10000 when provided.');
+    }
     if (args.context_lines !== undefined) {
-      if (typeof args.context_lines !== 'number' || args.context_lines < 0) {
-        throw new Error('context_lines must be a non-negative number when provided.');
+      if (
+        !Number.isInteger(args.context_lines) ||
+        args.context_lines < 0 ||
+        args.context_lines > 100
+      ) {
+        throw new Error('context_lines must be an integer between 0 and 100 when provided.');
       }
     }
     if (args.hidden !== undefined && typeof args.hidden !== 'boolean') {
@@ -405,6 +430,20 @@ export class FileSearchTool {
       return directResult;
     }
 
+    // A direct bounded filesystem walk is the deterministic fallback when the rg executable is
+    // unavailable. Do not route through terminal preview text: preview buffers can be truncated
+    // independently and cannot provide trustworthy continuation metadata.
+    const filesystemResult = await this.executeFileSearchWithFilesystem(
+      args,
+      searchPath,
+      maxResults,
+      sessionId,
+      windowId
+    );
+    if (filesystemResult) {
+      return filesystemResult;
+    }
+
     const shellFlavor = this.getShellFlavor(terminalService, windowId);
     const { command, statusMarker } = this.buildFileSearchCommand(
       args,
@@ -580,15 +619,26 @@ export class FileSearchTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult | null> {
     try {
-      const rgArgs = this.buildContentSearchArgs(args, searchPath, maxResults);
+      const offset = args.offset ?? 0;
+      const fetchLimit = offset + maxResults + 1;
+      const rgArgs = this.buildContentSearchArgs(args, searchPath, fetchLimit);
       const result = await this.runRipgrep(rgArgs, context);
       const lines = result.stdout
         .split('\n')
         .map(line => line.trimEnd())
         .filter(Boolean);
-      const trimmedLines = lines.slice(0, maxResults);
+      const trimmedLines = lines.slice(offset, offset + maxResults);
       const matchCount = trimmedLines.filter(line => !line.startsWith('--')).length;
-      const truncated = lines.length > trimmedLines.length;
+      const hasMore = result.outputTruncated || lines.length > offset + maxResults;
+      const continuation = {
+        offset,
+        limit: maxResults,
+        returned: trimmedLines.length,
+        hasMore,
+        nextOffset: hasMore ? offset + trimmedLines.length : null,
+        outputTruncated: result.outputTruncated,
+        bytesCaptured: result.bytesCaptured,
+      };
 
       const summaryParts = [];
       if (result.exitCode === 1 || trimmedLines.length === 0) {
@@ -600,8 +650,12 @@ export class FileSearchTool {
         summaryParts.push(args.path ? `in ${searchPath}` : 'in working directory');
         if (args.glob) summaryParts.push(`(glob: ${args.glob})`);
         if (args.type) summaryParts.push(`(type: ${args.type})`);
-        if (truncated) {
-          summaryParts.push(`showing first ${trimmedLines.length} of ${lines.length} results`);
+        if (hasMore || offset > 0) {
+          summaryParts.push(
+            `showing results ${offset + 1}-${offset + trimmedLines.length}${
+              hasMore ? '; more available' : ''
+            }`
+          );
         }
       }
 
@@ -624,6 +678,7 @@ export class FileSearchTool {
           exitCode: result.exitCode,
           command: result.command,
           executionMode: 'subprocess',
+          continuation,
         },
         metadata: {
           matches: trimmedLines.join('\n'),
@@ -633,6 +688,7 @@ export class FileSearchTool {
           exitCode: result.exitCode,
           command: result.command,
           executionMode: 'subprocess',
+          continuation,
         },
       };
     } catch (error) {
@@ -659,11 +715,22 @@ export class FileSearchTool {
     try {
       const rgArgs = this.buildFileSearchArgs(args, searchPath);
       const result = await this.runRipgrep(rgArgs, context);
-      const files = result.stdout
+      const offset = args.offset ?? 0;
+      const discoveredFiles = result.stdout
         .split('\n')
         .map(line => line.trim())
-        .filter(Boolean)
-        .slice(0, maxResults);
+        .filter(Boolean);
+      const files = discoveredFiles.slice(offset, offset + maxResults);
+      const hasMore = result.outputTruncated || discoveredFiles.length > offset + maxResults;
+      const continuation = {
+        offset,
+        limit: maxResults,
+        returned: files.length,
+        hasMore,
+        nextOffset: hasMore ? offset + files.length : null,
+        outputTruncated: result.outputTruncated,
+        bytesCaptured: result.bytesCaptured,
+      };
 
       const summary = [
         `Found ${files.length} file${files.length !== 1 ? 's' : ''} matching "${args.file_pattern}"`,
@@ -688,6 +755,7 @@ export class FileSearchTool {
           exitCode: result.exitCode,
           command: result.command,
           executionMode: 'subprocess',
+          continuation,
         },
         metadata: {
           matches: files.join('\n'),
@@ -697,6 +765,7 @@ export class FileSearchTool {
           exitCode: result.exitCode,
           command: result.command,
           executionMode: 'subprocess',
+          continuation,
         },
       };
     } catch (error) {
@@ -780,10 +849,7 @@ export class FileSearchTool {
     return rgArgs;
   }
 
-  private async runRipgrep(
-    args: string[],
-    context?: ToolExecutionContext
-  ): Promise<{ stdout: string; stderr: string; exitCode: number; command: string }> {
+  private async runRipgrep(args: string[], context?: ToolExecutionContext): Promise<RipgrepResult> {
     const command = this.formatCommandForDisplay('rg', args);
 
     return await new Promise((resolve, reject) => {
@@ -882,13 +948,14 @@ export class FileSearchTool {
           reject(error);
           return;
         }
+        const normalizedStdout = stdout.replace(/\r\n/g, '\n').trimEnd();
         resolve({
-          stdout: `${stdout.replace(/\r\n/g, '\n').trimEnd()}${
-            outputTruncated ? '\n[Output truncated after search result cap.]' : ''
-          }`,
+          stdout: normalizedStdout,
           stderr: stderr.replace(/\r\n/g, '\n').trimEnd(),
           exitCode,
           command,
+          outputTruncated,
+          bytesCaptured: Buffer.byteLength(normalizedStdout, 'utf8'),
         });
       });
     });
@@ -929,8 +996,7 @@ export class FileSearchTool {
     const homePath = path.resolve(os.homedir());
     const relativeHome = path.relative(rootPath, homePath);
     const rootContainsHome =
-      relativeHome === '' ||
-      (!relativeHome.startsWith('..') && !path.isAbsolute(relativeHome));
+      relativeHome === '' || (!relativeHome.startsWith('..') && !path.isAbsolute(relativeHome));
     return rootContainsHome ? BROAD_SEARCH_MAX_DEPTH : undefined;
   }
 
@@ -944,7 +1010,23 @@ export class FileSearchTool {
     const rootPath = path.resolve(searchPath);
     const matcher = this.createFileNameMatcher(args.file_pattern!, args.case_sensitive === true);
     const includeHidden = args.hidden === true;
-    const files = await this.walkFiles(rootPath, matcher, maxResults, includeHidden);
+    const offset = args.offset ?? 0;
+    const discoveredFiles = await this.walkFiles(
+      rootPath,
+      matcher,
+      offset + maxResults + 1,
+      includeHidden
+    );
+    const files = discoveredFiles.slice(offset, offset + maxResults);
+    const hasMore = discoveredFiles.length > offset + maxResults;
+    const continuation = {
+      offset,
+      limit: maxResults,
+      returned: files.length,
+      hasMore,
+      nextOffset: hasMore ? offset + files.length : null,
+      outputTruncated: false,
+    };
 
     const summary = [
       `Found ${files.length} file${files.length !== 1 ? 's' : ''} matching "${args.file_pattern}"`,
@@ -973,6 +1055,7 @@ export class FileSearchTool {
         resultCount: files.length,
         files: files.slice(0, 50),
         executionMode: 'filesystem',
+        continuation,
       },
       metadata: {
         matches: files.join('\n'),
@@ -980,6 +1063,7 @@ export class FileSearchTool {
         searchPath: rootPath,
         searchMode: 'file',
         executionMode: 'filesystem',
+        continuation,
       },
     };
   }
@@ -1000,18 +1084,20 @@ export class FileSearchTool {
     const contextLines = args.context_lines ?? CONTEXT_LINES_DEFAULT;
     const caseSensitive = args.case_sensitive === true;
     const normalizedPattern = caseSensitive ? args.pattern : args.pattern.toLowerCase();
-    const matches: string[] = [];
+    const offset = args.offset ?? 0;
+    const fetchLimit = offset + maxResults + 1;
+    const discoveredLines: string[] = [];
     let hitCount = 0;
     const fileMatcher = this.createFileNameMatcher(args.glob ?? '*', caseSensitive);
     const files = await this.walkFiles(
       rootPath,
       fileName => fileMatcher(fileName),
-      maxResults,
+      FILESYSTEM_SEARCH_MAX_DIRECTORIES,
       includeHidden
     );
 
     for (const filePath of files) {
-      if (matches.length >= maxResults) {
+      if (discoveredLines.length >= fetchLimit) {
         break;
       }
       if (args.type && !this.fileMatchesType(filePath, args.type)) {
@@ -1020,13 +1106,17 @@ export class FileSearchTool {
 
       let content: string;
       try {
+        const stats = await fs.stat(filePath);
+        if (!stats.isFile() || stats.size > RIPGREP_CONTENT_MAX_FILE_BYTES) {
+          continue;
+        }
         content = await fs.readFile(filePath, 'utf8');
       } catch {
         continue;
       }
 
       const lines = content.replace(/\r\n/g, '\n').split('\n');
-      for (let index = 0; index < lines.length && matches.length < maxResults; index += 1) {
+      for (let index = 0; index < lines.length && discoveredLines.length < fetchLimit; index += 1) {
         const line = lines[index] ?? '';
         const haystack = caseSensitive ? line : line.toLowerCase();
         if (!haystack.includes(normalizedPattern)) {
@@ -1038,14 +1128,27 @@ export class FileSearchTool {
         const end = Math.min(lines.length - 1, index + contextLines);
         for (
           let contextIndex = start;
-          contextIndex <= end && matches.length < maxResults;
+          contextIndex <= end && discoveredLines.length < fetchLimit;
           contextIndex += 1
         ) {
           const prefix = contextIndex === index ? ':' : '-';
-          matches.push(`${filePath}${prefix}${contextIndex + 1}:${lines[contextIndex] ?? ''}`);
+          discoveredLines.push(
+            `${filePath}${prefix}${contextIndex + 1}:${lines[contextIndex] ?? ''}`
+          );
         }
       }
     }
+
+    const matches = discoveredLines.slice(offset, offset + maxResults);
+    const hasMore = discoveredLines.length > offset + maxResults;
+    const continuation = {
+      offset,
+      limit: maxResults,
+      returned: matches.length,
+      hasMore,
+      nextOffset: hasMore ? offset + matches.length : null,
+      outputTruncated: false,
+    };
 
     const summaryParts = [];
     if (matches.length === 0) {
@@ -1076,6 +1179,7 @@ export class FileSearchTool {
         glob: args.glob,
         type: args.type,
         executionMode: 'filesystem',
+        continuation,
       },
       metadata: {
         matches: matches.join('\n'),
@@ -1083,6 +1187,7 @@ export class FileSearchTool {
         searchPath: rootPath,
         searchMode: 'content',
         executionMode: 'filesystem',
+        continuation,
       },
     };
   }
@@ -1270,10 +1375,7 @@ export class FileSearchTool {
     const deadline = Date.now() + FILESYSTEM_SEARCH_TIMEOUT_MS;
 
     while (queue.length > 0 && matches.length < maxResults) {
-      if (
-        Date.now() >= deadline ||
-        visitedDirectories.size >= FILESYSTEM_SEARCH_MAX_DIRECTORIES
-      ) {
+      if (Date.now() >= deadline || visitedDirectories.size >= FILESYSTEM_SEARCH_MAX_DIRECTORIES) {
         throw new Error(
           'Filesystem fallback search exceeded its bounded scan budget; narrow the path or install ripgrep.'
         );

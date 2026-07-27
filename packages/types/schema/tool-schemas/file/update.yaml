@@ -17,56 +17,58 @@ $defs:
       old_string:
         type: string
         description: Exact existing text to replace. Preferred for targeted edits.
-      oldString:
-        type: string
-        description: Camel-case alias for old_string.
       new_string:
         type: string
-      newString:
-        type: string
-        description: Camel-case alias for new_string.
+      replace_all:
+        type: boolean
+        default: false
+        description: Replace every exact old_string match instead of requiring one match.
+      expected_replacements:
+        type: integer
+        minimum: 1
+        description: Exact replacement count required before writing.
+      line_numbers:
+        type: array
+        items:
+          type: integer
+          minimum: 1
+        description: Exact 1-based lines targeted by this update.
       start_line:
         type: integer
         minimum: 1
       end_line:
         type: integer
         minimum: 1
+      mode:
+        type: string
+        enum:
+          - replace
+          - delete
+          - insert_after
+      windowId:
+        type: string
+      open_in_ide:
+        type: boolean
       allow_full_file_replacement:
         type: boolean
         default: false
         description: Required when update has no text or line selector and would replace the complete file.
-      allowFullFileReplacement:
-        type: boolean
-        default: false
-        description: Camel-case alias for allow_full_file_replacement.
       allow_destructive_change:
         type: boolean
         default: false
         description: Required when an update would remove at least half of a non-trivial existing file.
-      allowDestructiveChange:
-        type: boolean
-        default: false
-        description: Camel-case alias for allow_destructive_change.
       expected_current_sha256:
         type: string
         pattern: '^[A-Fa-f0-9]{64}$'
         description: Required for intentional full-file or destructive replacement to reject stale writes.
-      expectedCurrentSha256:
-        type: string
-        pattern: '^[A-Fa-f0-9]{64}$'
-        description: Camel-case alias for expected_current_sha256.
       expected_current_line_count:
         type: integer
         minimum: 0
-        description: Required for intentional full-file replacement.
-      expectedCurrentLineCount:
-        type: integer
-        minimum: 0
-        description: Camel-case alias for expected_current_line_count.
+        description: Required for intentional full-file replacement. Count physical text lines; a trailing newline does not create an extra empty line.
     required:
       - action
       - file_path
-    additionalProperties: true
+    additionalProperties: false
   P1FileUpdateOutput:
     type: object
     properties:

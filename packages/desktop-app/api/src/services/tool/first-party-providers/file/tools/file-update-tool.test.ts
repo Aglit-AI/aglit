@@ -116,8 +116,9 @@ describe('FileUpdateTool', () => {
 
   it('allows an intentional full replacement only with snapshot guards', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'file-update-safety-'));
-    const target = path.join(tempDir, 'small.ts');
-    const original = 'export const before = true;\n';
+    const target = path.join(tempDir, 'large.ts');
+    const original = 'export const before = true;\n'.repeat(2_000);
+    const replacement = 'export const after = true;\n'.repeat(2_000);
     fs.writeFileSync(target, original, 'utf8');
 
     try {
@@ -125,7 +126,7 @@ describe('FileUpdateTool', () => {
         createTerminalService(tempDir),
         {
           file_path: target,
-          content: 'export const after = true;\n',
+          content: replacement,
           allow_full_file_replacement: true,
           expected_current_sha256: textSha256(original),
           expected_current_line_count: textLineCount(original),
@@ -134,7 +135,18 @@ describe('FileUpdateTool', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(fs.readFileSync(target, 'utf8')).toBe('export const after = true;\n');
+      expect(fs.readFileSync(target, 'utf8')).toBe(replacement);
+      expect(
+        Buffer.byteLength(result._meta?.assetEvent?.metadata?.snapshotText ?? '', 'utf8')
+      ).toBeLessThanOrEqual(8 * 1024);
+      expect(result._meta?.assetEvent?.metadata).toEqual(
+        expect.objectContaining({
+          diffIsPartial: true,
+          beforeSha256: textSha256(original),
+          afterSha256: textSha256(replacement),
+        })
+      );
+      expect(result._meta?.assetEvent?.metadata.beforeSnapshot).toBeUndefined();
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }

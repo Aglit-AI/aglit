@@ -2,13 +2,41 @@ import { createHash } from 'crypto';
 
 const DESTRUCTIVE_GUARD_MIN_BYTES = 4 * 1024;
 const DESTRUCTIVE_GUARD_RATIO = 0.5;
+const MUTATION_PREVIEW_MAX_BYTES = 8 * 1024;
 
 export const textSha256 = (content: string): string =>
   createHash('sha256').update(content, 'utf8').digest('hex');
 
 export const textLineCount = (content: string): number => {
   if (content.length === 0) return 0;
-  return content.replace(/\r\n/g, '\n').split('\n').length;
+  const normalized = content.replace(/\r\n/g, '\n');
+  const physicalLines = normalized.split('\n').length;
+  return normalized.endsWith('\n') ? physicalLines - 1 : physicalLines;
+};
+
+export const createBoundedMutationPreview = (
+  content: string,
+  maxBytes = MUTATION_PREVIEW_MAX_BYTES
+): { content: string; isPartial: boolean; totalBytes: number; returnedBytes: number } => {
+  const totalBytes = Buffer.byteLength(content, 'utf8');
+  if (totalBytes <= maxBytes) {
+    return { content, isPartial: false, totalBytes, returnedBytes: totalBytes };
+  }
+
+  const marker = `\n[Preview bounded at ${maxBytes} bytes; read the resulting file in pages for complete content.]`;
+  const markerBytes = Buffer.byteLength(marker, 'utf8');
+  const prefixBudget = Math.max(0, maxBytes - markerBytes);
+  let prefix = Buffer.from(content, 'utf8').subarray(0, prefixBudget).toString('utf8');
+  if (prefix.endsWith('\uFFFD')) {
+    prefix = prefix.slice(0, -1);
+  }
+  const previewContent = `${prefix}${marker}`;
+  return {
+    content: previewContent,
+    isPartial: true,
+    totalBytes,
+    returnedBytes: Buffer.byteLength(previewContent, 'utf8'),
+  };
 };
 
 export const isDestructiveTextReduction = (before: string, after: string): boolean => {

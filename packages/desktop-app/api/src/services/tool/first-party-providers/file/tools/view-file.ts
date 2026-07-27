@@ -24,8 +24,9 @@ import { FileEditorUIService, SupportedIDE } from '../file-editor-ui-service';
 interface ViewFileArgs {
   file_path: string;
   windowId?: string;
-  line_range_start?: number;
-  line_range_end?: number;
+  start_line?: number;
+  end_line?: number;
+  max_lines?: number;
   open_in_ide?: boolean;
 }
 
@@ -37,6 +38,9 @@ interface PdfExtractionResult {
 const VISION_CAPABLE_PROVIDERS = new Set(['codex', 'claude', 'gemini', 'qwen']);
 const MAX_VIEW_FILE_BYTES = 100 * 1024 * 1024; // 100MB hard limit for returned file content/metadata flows
 const MAX_JSON_PRETTY_PRINT_BYTES = 5 * 1024 * 1024;
+const DEFAULT_TEXT_VIEW_LINES = 400;
+const MAX_TEXT_VIEW_LINES = 2_000;
+const MAX_TEXT_VIEW_BYTES = 2 * 1024 * 1024;
 // Providers with a known built-in image viewer tool (view_image).
 // For these, prefer view_image over inlining base64 into tool results.
 const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
@@ -106,23 +110,31 @@ export class ViewFileTool {
       throw new Error('windowId must be a string when provided.');
     }
     if (
-      args.line_range_start !== undefined &&
-      (typeof args.line_range_start !== 'number' || args.line_range_start < 0)
+      args.start_line !== undefined &&
+      (!Number.isInteger(args.start_line) || args.start_line < 1)
     ) {
-      throw new Error('line_range_start must be a non-negative number when provided.');
+      throw new Error('start_line must be a positive integer when provided.');
+    }
+    if (args.end_line !== undefined && (!Number.isInteger(args.end_line) || args.end_line < 1)) {
+      throw new Error('end_line must be a positive integer when provided.');
     }
     if (
-      args.line_range_end !== undefined &&
-      (typeof args.line_range_end !== 'number' || args.line_range_end < 0)
+      args.start_line !== undefined &&
+      args.end_line !== undefined &&
+      args.start_line > args.end_line
     ) {
-      throw new Error('line_range_end must be a non-negative number when provided.');
+      throw new Error('start_line must be less than or equal to end_line.');
+    }
+    if (args.end_line !== undefined && args.max_lines !== undefined) {
+      throw new Error('Provide either end_line or max_lines, not both.');
     }
     if (
-      args.line_range_start !== undefined &&
-      args.line_range_end !== undefined &&
-      args.line_range_start > args.line_range_end
+      args.max_lines !== undefined &&
+      (!Number.isInteger(args.max_lines) ||
+        args.max_lines < 1 ||
+        args.max_lines > MAX_TEXT_VIEW_LINES)
     ) {
-      throw new Error('line_range_start must be less than or equal to line_range_end.');
+      throw new Error(`max_lines must be an integer between 1 and ${MAX_TEXT_VIEW_LINES}.`);
     }
     if (args.open_in_ide !== undefined && typeof args.open_in_ide !== 'boolean') {
       throw new Error('open_in_ide must be a boolean when provided.');
@@ -151,7 +163,11 @@ export class ViewFileTool {
         throw new Error('file_path cannot be empty after normalization.');
       }
 
-      const defaultAbsolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
+      const defaultAbsolutePath = resolveAbsoluteFilePath(
+        normalizedPath,
+        terminalService,
+        windowId
+      );
       const sessionRelativePath = resolveSessionRelativeFilePath(normalizedPath, sessionId);
       const absolutePath =
         !fs.existsSync(defaultAbsolutePath) &&
@@ -168,14 +184,6 @@ export class ViewFileTool {
       const stats = fs.statSync(absolutePath);
       if (stats.isDirectory()) {
         throw new Error(`Cannot view directory: ${absolutePath}. Use ls or similar tools.`);
-      }
-
-      if (stats.size > MAX_VIEW_FILE_BYTES) {
-        throw new Error(
-          `File too large to return: ${formatFileSize(stats.size)}. Maximum supported size is ${formatFileSize(
-            MAX_VIEW_FILE_BYTES
-          )}.`
-        );
       }
 
       let sessionReadPath: string | undefined;
@@ -205,6 +213,11 @@ export class ViewFileTool {
       const isPdf = mimeType === 'application/pdf' || absolutePath.toLowerCase().endsWith('.pdf');
 
       if (isPdf) {
+        if (stats.size > MAX_VIEW_FILE_BYTES) {
+          throw new Error(
+            `PDF is too large to extract safely (${formatFileSize(stats.size)}); maximum is ${formatFileSize(MAX_VIEW_FILE_BYTES)}.`
+          );
+        }
         const extraction = await this.extractPdfText(absolutePath);
         const extractedText = extraction.text;
 
@@ -480,42 +493,127 @@ export class ViewFileTool {
         };
       }
 
-      // Read text file
-      const fullContent = fs.readFileSync(absolutePath, 'utf8');
-      const shouldAttemptPrettyPrintJson =
-        stats.size <= MAX_JSON_PRETTY_PRINT_BYTES &&
-        args.line_range_start === undefined &&
-        args.line_range_end === undefined &&
-        (mimeType.toLowerCase().includes('json') || absolutePath.toLowerCase().endsWith('.json'));
-      const normalizedFullContent = shouldAttemptPrettyPrintJson
-        ? (tryPrettyPrintJson(fullContent) ?? fullContent)
-        : fullContent;
+      // Stream only the requested line page. Never materialize the full text file.
+      const startLine = args.start_line ?? 1;
+      const requestedLineCount =
+        args.end_line !== undefined ? args.end_line - startLine + 1 : args.max_lines;
+      const maxLines = requestedLineCount ?? DEFAULT_TEXT_VIEW_LINES;
+      if (maxLines > MAX_TEXT_VIEW_LINES) {
+        throw new Error(
+          `Requested range contains ${maxLines} lines; maximum is ${MAX_TEXT_VIEW_LINES}. Continue from the returned nextStartLine.`
+        );
+      }
+      const endLine = startLine + maxLines - 1;
+      const input = fs.createReadStream(absolutePath, { encoding: 'utf8' });
+      const selectedLines: string[] = [];
+      let observedLine = 0;
+      let hasMore = false;
+      let currentLineParts: string[] = [];
+      let currentLineBytes = 0;
+      let currentLineHasData = false;
+      let returnedBytes = 0;
 
-      // Process line range if specified
-      let displayContent = normalizedFullContent;
-      if (args.line_range_start !== undefined || args.line_range_end !== undefined) {
-        const lines = normalizedFullContent.split('\n');
-        const startLine = args.line_range_start !== undefined ? args.line_range_start : 0;
-        const endLine =
-          args.line_range_end !== undefined
-            ? Math.min(args.line_range_end, lines.length - 1)
-            : lines.length - 1;
-
-        if (startLine >= lines.length) {
+      const appendSelectedSegment = (segment: string) => {
+        const segmentBytes = Buffer.byteLength(segment, 'utf8');
+        const separatorBytes = selectedLines.length > 0 ? 1 : 0;
+        if (
+          returnedBytes + separatorBytes + currentLineBytes + segmentBytes >
+          MAX_TEXT_VIEW_BYTES
+        ) {
           throw new Error(
-            `Start line (${startLine}) is beyond the end of the file (line count: ${lines.length}).`
+            `Requested page exceeds the ${formatFileSize(MAX_TEXT_VIEW_BYTES)} text view byte limit. ` +
+              'Use a smaller line range; a single oversized line cannot be returned safely.'
           );
         }
-        if (endLine >= lines.length) {
-          throw new Error(
-            `End line (${endLine}) is beyond the end of the file (line count: ${lines.length}).`
-          );
-        }
+        currentLineParts.push(segment);
+        currentLineBytes += segmentBytes;
+      };
 
-        const selectedLines = lines.slice(startLine, endLine + 1);
-        displayContent = selectedLines.join('\n');
+      const finishSelectedLine = () => {
+        let line = currentLineParts.join('');
+        if (line.endsWith('\r')) {
+          line = line.slice(0, -1);
+          currentLineBytes -= 1;
+        }
+        if (selectedLines.length > 0) {
+          returnedBytes += 1;
+        }
+        returnedBytes += currentLineBytes;
+        selectedLines.push(line);
+        currentLineParts = [];
+        currentLineBytes = 0;
+      };
+
+      outer: for await (const chunk of input) {
+        const textChunk = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+        let cursor = 0;
+        while (cursor < textChunk.length) {
+          const newlineIndex = textChunk.indexOf('\n', cursor);
+          const segmentEnd = newlineIndex === -1 ? textChunk.length : newlineIndex;
+          const segment = textChunk.slice(cursor, segmentEnd);
+          const currentLine = observedLine + 1;
+
+          if (currentLine > endLine && (segment.length > 0 || newlineIndex !== -1)) {
+            hasMore = true;
+            break outer;
+          }
+
+          if (segment.length > 0) {
+            currentLineHasData = true;
+          }
+          if (currentLine >= startLine && currentLine <= endLine) {
+            appendSelectedSegment(segment);
+          }
+
+          if (newlineIndex === -1) {
+            break;
+          }
+
+          if (currentLine >= startLine && currentLine <= endLine) {
+            finishSelectedLine();
+          }
+          observedLine += 1;
+          currentLineHasData = false;
+          cursor = newlineIndex + 1;
+        }
       }
 
+      if (!hasMore && currentLineHasData) {
+        const currentLine = observedLine + 1;
+        if (currentLine >= startLine && currentLine <= endLine) {
+          finishSelectedLine();
+        }
+        observedLine += 1;
+      }
+      if (selectedLines.length === 0 && startLine > observedLine) {
+        throw new Error(
+          `start_line (${startLine}) is beyond the end of the file (observed ${observedLine} lines).`
+        );
+      }
+      let displayContent = selectedLines.join('\n');
+      const viewedEntireFile = startLine === 1 && !hasMore;
+      if (
+        viewedEntireFile &&
+        stats.size <= MAX_JSON_PRETTY_PRINT_BYTES &&
+        (mimeType.toLowerCase().includes('json') || absolutePath.toLowerCase().endsWith('.json'))
+      ) {
+        displayContent = tryPrettyPrintJson(displayContent) ?? displayContent;
+      }
+      const actualEndLine =
+        selectedLines.length > 0 ? startLine + selectedLines.length - 1 : startLine - 1;
+      const continuation = {
+        isPartial: startLine > 1 || hasMore,
+        hasMore,
+        startLine,
+        endLine: actualEndLine,
+        nextStartLine: hasMore ? actualEndLine + 1 : null,
+        maxLines,
+        maxBytes: MAX_TEXT_VIEW_BYTES,
+        bytesReturned: returnedBytes,
+        bytesRead: input.bytesRead,
+        fileSize: stats.size,
+        totalLines: hasMore ? null : observedLine,
+      };
       const contentLength = displayContent.length;
       const finalDisplayContent = displayContent;
 
@@ -535,20 +633,15 @@ export class ViewFileTool {
           filePath: absolutePath,
           action: 'file_view',
           contentLength,
+          continuation,
           sessionReadPath,
           sessionReadLinkType,
-          ...((args.line_range_start !== undefined || args.line_range_end !== undefined) && {
-            lineRangeStart: args.line_range_start,
-            lineRangeEnd: args.line_range_end,
-          }),
           assetEvent: createTextAssetEventMetadata({
             filePath: absolutePath,
-            message: `File: ${absolutePath}${
-              args.line_range_start !== undefined || args.line_range_end !== undefined
-                ? ` (lines ${args.line_range_start ?? 0}-${args.line_range_end ?? 'end'})`
-                : ''
-            }`,
-            content: normalizedFullContent, // Full content goes to stream
+            message: `File: ${absolutePath} (lines ${startLine}-${actualEndLine}${
+              hasMore ? ', more available' : ''
+            })`,
+            content: displayContent,
             format: formatHint,
             metadata: {
               operation: 'file_view',
@@ -556,12 +649,9 @@ export class ViewFileTool {
               contentLength,
               displayLength: contentLength,
               fileSize: stats.size,
+              continuation,
               sessionReadPath,
               sessionReadLinkType,
-              ...((args.line_range_start !== undefined || args.line_range_end !== undefined) && {
-                lineRangeStart: args.line_range_start,
-                lineRangeEnd: args.line_range_end,
-              }),
             },
           }),
         },
@@ -573,8 +663,7 @@ export class ViewFileTool {
 
       // Open file in IDE if requested
       if (args.open_in_ide) {
-        // Use line_range_start if specified, converting from 0-indexed to 1-indexed for IDE
-        const lineToOpen = args.line_range_start !== undefined ? args.line_range_start + 1 : 1;
+        const lineToOpen = startLine;
         const ideResult = await FileEditorUIService.openInEditor({
           filePath: absolutePath,
           line: lineToOpen,
