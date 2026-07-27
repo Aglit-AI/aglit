@@ -4530,8 +4530,29 @@ function buildManagedFastPathArtifacts({
     log('Skipping screen capture helper build; native helper inputs did not change.');
   }
 
-  if (cleanedDist || shouldRunManagedDesktopTarget('prepare-runtime', targetChangedFiles)) {
-    if (cleanedDist && !shouldRunManagedDesktopTarget('prepare-runtime', targetChangedFiles)) {
+  const packagedRuntimeMissing =
+    useUnpackedRuntimeOnly &&
+    (!fs.existsSync(path.join(DESKTOP_APP_DIR, 'dist-electron', 'runtime', 'node')) ||
+      !fs.existsSync(
+        path.join(
+          DESKTOP_APP_DIR,
+          'dist-electron',
+          'desktop-app',
+          'standalone',
+          'mcp-stdio-server.js'
+        )
+      ));
+  if (
+    cleanedDist ||
+    packagedRuntimeMissing ||
+    shouldRunManagedDesktopTarget('prepare-runtime', targetChangedFiles)
+  ) {
+    if (packagedRuntimeMissing) {
+      log('Building required packaged runtime for self-contained runtime-only delta.');
+    } else if (
+      cleanedDist &&
+      !shouldRunManagedDesktopTarget('prepare-runtime', targetChangedFiles)
+    ) {
       log(
         'Running prepare-runtime for managed fast path because clean:dist removed packaged runtime assets.'
       );
