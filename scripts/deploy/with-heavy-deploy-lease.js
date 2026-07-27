@@ -182,7 +182,18 @@ process.on('exit', release);
 
 async function main() {
   await acquire();
-  child = spawn(command, commandArgs, {
+  const lowerManagedDesktopPriority =
+    process.platform === 'darwin' &&
+    label.startsWith('desktop-managed') &&
+    fs.existsSync('/usr/bin/nice');
+  const childCommand = lowerManagedDesktopPriority ? '/usr/bin/nice' : command;
+  const childArgs = lowerManagedDesktopPriority
+    ? ['-n', '10', command, ...commandArgs]
+    : commandArgs;
+  if (lowerManagedDesktopPriority) {
+    console.log(`[HeavyDeployLease] Launching ${label} at nice +10.`);
+  }
+  child = spawn(childCommand, childArgs, {
     cwd: process.cwd(),
     env: {
       ...process.env,
