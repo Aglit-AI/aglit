@@ -50,7 +50,11 @@ import {
 } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
-import { DurableTaskRuntimeStore, type DurableTaskRun } from './durable-task-runtime-store';
+import {
+  DurableTaskRuntimeStore,
+  type DurableTaskPriority,
+  type DurableTaskRun,
+} from './durable-task-runtime-store';
 import { TaskRunEnqueueService } from './task-run-enqueue-service';
 import { getTaskProgressIntervalMs } from './task-progress-update-contract';
 import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
@@ -1637,6 +1641,7 @@ export class TaskSchedulerService {
   private readonly inFlightEmailMessageIds = new Set<string>();
   private readonly inspectedOneTimeTaskRunFingerprints = new Map<string, string>();
   private durableRecoveryTaskIds = new Set<string>();
+  private durableRecoveryPriorityBarrier: DurableTaskPriority | null = null;
   private includeFailedDurableRecoveryCandidates = true;
   private inactiveGenerationLogAt = 0;
   private liveTaskProcessSessionIds = new Set<string>();
@@ -1765,6 +1770,13 @@ export class TaskSchedulerService {
       if (recovered > 0) {
         appendTaskSchedulerDebugLog('durable_runtime.recovered_expired', { source, recovered });
       }
+      // Establish the durable priority fence before normal scheduling can reserve a provider.
+      // This is an indexed SQLite projection only; session/task files remain in detached
+      // maintenance. The ordering matters because a newly due task must not steal a slot between
+      // expired-row recovery and recovery admission for an older interrupted run.
+      this.updateDurableRecoveryProjection(
+        await this.durableRuntime.listRecoveryCandidates(500, { includeFailed: false })
+      );
       // Historical recovery may inspect hundreds of rows and wait for a provider to reattach.
       // Never serialize current task admission behind that maintenance pass. Atomic durable claims
       // remain the single-flight boundary if recovery and admission reach the same waiting row.
@@ -2025,43 +2037,46 @@ export class TaskSchedulerService {
       // open until the resumed task reaches a terminal handoff. Recovery only needs dispatch and
       // PID attachment; awaiting the whole tool promise serializes durable maintenance behind the
       // task itself and can strand every later waiting row for hours.
-      void this.toolsProviderService.executeTool(
-        TOOL_IDS.chat,
-        {
-          action: 'queue_message',
-          agent_id: agentId,
-          session_id: run.sessionId,
-          message: [
-            `${TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX} Continue the existing task and unresolved todos in this exact session; do not create a replacement task, run, or session.`,
-            `Task: ${taskIdentity || task.id}`,
-            `Internal task ID: ${task.id}`,
-            taskObjective ? `Objective: ${taskObjective}` : null,
-          ]
-            .filter((line): line is string => Boolean(line))
-            .join('\n'),
-          resume_inactive_session: true,
-          hidden: true,
-          focus: false,
-        },
-        {
-          id: eventKey,
-          agentId,
-          sessionId: run.sessionId,
-          hiddenFromConversation: true,
-          metadata: {
-            taskId: run.taskId,
-            taskRunId: run.id,
-            taskRunOwnerId: this.leaseOwnerId,
-            recoveredProviderRestart: true,
+      void this.toolsProviderService
+        .executeTool(
+          TOOL_IDS.chat,
+          {
+            action: 'queue_message',
+            agent_id: agentId,
+            session_id: run.sessionId,
+            message: [
+              `${TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX} Continue the existing task and unresolved todos in this exact session; do not create a replacement task, run, or session.`,
+              `Task: ${taskIdentity || task.id}`,
+              `Internal task ID: ${task.id}`,
+              taskObjective ? `Objective: ${taskObjective}` : null,
+            ]
+              .filter((line): line is string => Boolean(line))
+              .join('\n'),
+            resume_inactive_session: true,
+            hidden: true,
+            focus: false,
           },
-        }
-      ).then(result => {
-        if (result.isError) {
-          dispatchFailure = 'queue_message returned an error';
-        }
-      }).catch(error => {
-        dispatchFailure = error instanceof Error ? error.message : String(error);
-      });
+          {
+            id: eventKey,
+            agentId,
+            sessionId: run.sessionId,
+            hiddenFromConversation: true,
+            metadata: {
+              taskId: run.taskId,
+              taskRunId: run.id,
+              taskRunOwnerId: this.leaseOwnerId,
+              recoveredProviderRestart: true,
+            },
+          }
+        )
+        .then(result => {
+          if (result.isError) {
+            dispatchFailure = 'queue_message returned an error';
+          }
+        })
+        .catch(error => {
+          dispatchFailure = error instanceof Error ? error.message : String(error);
+        });
     } catch (error) {
       appendTaskSchedulerDebugLog('durable_runtime.provider_restart_failed', {
         taskId: run.taskId,
@@ -2167,13 +2182,7 @@ export class TaskSchedulerService {
     // so ensureNextRun does not resolve the same persisted task/run/session projections again.
     // On large recovered queues that duplicate work read giant historical sessions for every
     // stale `running` projection and stretched a nominal 30-second tick past a minute.
-    this.durableRecoveryTaskIds = new Set(
-      runs
-        .filter(
-          run => run.state === 'waiting' || run.state === 'starting' || run.state === 'running'
-        )
-        .map(run => run.taskId)
-    );
+    this.updateDurableRecoveryProjection(runs);
     const liveRunsByTaskSession = new Map<string, (typeof runs)[number]>();
     const liveRunsByTask = new Map<string, (typeof runs)[number]>();
     for (const run of runs) {
@@ -2244,406 +2253,419 @@ export class TaskSchedulerService {
         });
       }
       try {
-      if (run.attempt === 0) continue;
-      let task: Task | null = null;
-      if (
-        run.sessionId &&
-        run.ownerId &&
-        run.ownerId !== this.leaseOwnerId &&
-        (run.state === 'starting' || run.state === 'running')
-      ) {
-        const persistedProviderPid = this.readPersistedProviderInvocationPid(
-          run.sessionId,
-          run.taskId
-        );
-        const durableProviderAlive = Boolean(
-          run.providerPid &&
-          this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
-        );
-        const persistedProviderAlive = Boolean(
-          persistedProviderPid && this.isManagedProviderProcessAlive(persistedProviderPid)
-        );
-        const priorOwnerPid = Number.parseInt(
-          run.ownerId.slice(run.ownerId.lastIndexOf(':') + 1),
-          10
-        );
-        const localGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local';
-        const priorOwnerGenerationId = run.ownerId.slice(0, run.ownerId.lastIndexOf(':'));
-        const priorOwnerStillEligible =
-          priorOwnerGenerationId === localGenerationId &&
-          Number.isFinite(priorOwnerPid) &&
-          this.isManagedProviderProcessAlive(priorOwnerPid);
-        if (!durableProviderAlive && !persistedProviderAlive && !priorOwnerStillEligible) {
-          task = await this.taskService.getTask(run.taskId).catch(() => null);
-          const persistedRun = await this.taskService
-            .getTaskRun(run.taskId, run.id)
-            .catch(() => null);
-          const recoverableProjection =
-            persistedRun?.status === 'running' ||
-            (persistedRun?.status === 'failed' && this.isRuntimeInterruptionFailure(persistedRun));
-          if (task?.status === 'active' && persistedRun && recoverableProjection) {
-            const recoveryAdmission = reserveAutomaticProviderStart({
-              source: 'stale-recovery',
-              reservationId: `task-scheduler:${run.id}:generation-recovery:${run.attempt + 1}`,
-              sessionIds: [run.sessionId],
-              taskIds: [run.taskId, task.ticketId].filter(
-                (value): value is string => typeof value === 'string' && value.length > 0
-              ),
-              priority: getTaskPriority(task),
-            });
-            if (!recoveryAdmission.accepted) continue;
-            const takenOver = await this.durableRuntime.takeoverStaleProviderOwner({
-              runId: run.id,
-              taskId: run.taskId,
-              sessionId: run.sessionId,
-              priorOwnerId: run.ownerId,
-              priorProviderPid: run.providerPid,
-              ownerId: this.leaseOwnerId,
-              leaseMs: Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000),
-            });
-            if (!takenOver) {
-              recoveryAdmission.reservation.release();
-              continue;
-            }
-            const claimed = await this.durableRuntime.get(run.id);
-            appendTaskSchedulerDebugLog('durable_runtime.stale_generation_owner_taken_over', {
-              taskId: run.taskId,
-              runId: run.id,
-              sessionId: run.sessionId,
-              priorOwnerId: run.ownerId,
-              ownerId: this.leaseOwnerId,
-              priorProviderPid: run.providerPid,
-            });
-            if (claimed) {
-              await this.preserveDurableProviderRecovery(
-                task,
-                persistedRun,
-                claimed,
-                'stale_generation_takeover'
-              );
-              const restart = await this.restartRecoveredTaskProvider(task, claimed);
-              recoveryAdmission.reservation.release();
-              if (!restart.providerPid) {
-                if (restart.dispatched) {
-                  appendTaskSchedulerDebugLog('durable_runtime.provider_restart_awaiting_attach', {
-                    taskId: run.taskId,
-                    runId: run.id,
-                    sessionId: run.sessionId,
-                    ownerId: this.leaseOwnerId,
-                    takeover: true,
-                  });
-                } else {
-                  await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
-                }
+        if (run.attempt === 0) continue;
+        let task: Task | null = null;
+        if (
+          run.sessionId &&
+          run.ownerId &&
+          run.ownerId !== this.leaseOwnerId &&
+          (run.state === 'starting' || run.state === 'running')
+        ) {
+          const persistedProviderPid = this.readPersistedProviderInvocationPid(
+            run.sessionId,
+            run.taskId
+          );
+          const durableProviderAlive = Boolean(
+            run.providerPid &&
+            this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
+          );
+          const persistedProviderAlive = Boolean(
+            persistedProviderPid && this.isManagedProviderProcessAlive(persistedProviderPid)
+          );
+          const priorOwnerPid = Number.parseInt(
+            run.ownerId.slice(run.ownerId.lastIndexOf(':') + 1),
+            10
+          );
+          const localGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local';
+          const priorOwnerGenerationId = run.ownerId.slice(0, run.ownerId.lastIndexOf(':'));
+          const priorOwnerStillEligible =
+            priorOwnerGenerationId === localGenerationId &&
+            Number.isFinite(priorOwnerPid) &&
+            this.isManagedProviderProcessAlive(priorOwnerPid);
+          if (!durableProviderAlive && !persistedProviderAlive && !priorOwnerStillEligible) {
+            task = await this.taskService.getTask(run.taskId).catch(() => null);
+            const persistedRun = await this.taskService
+              .getTaskRun(run.taskId, run.id)
+              .catch(() => null);
+            const recoverableProjection =
+              persistedRun?.status === 'running' ||
+              (persistedRun?.status === 'failed' &&
+                this.isRuntimeInterruptionFailure(persistedRun));
+            if (task?.status === 'active' && persistedRun && recoverableProjection) {
+              const recoveryAdmission = reserveAutomaticProviderStart({
+                source: 'stale-recovery',
+                reservationId: `task-scheduler:${run.id}:generation-recovery:${run.attempt + 1}`,
+                sessionIds: [run.sessionId],
+                taskIds: [run.taskId, task.ticketId].filter(
+                  (value): value is string => typeof value === 'string' && value.length > 0
+                ),
+                priority: getTaskPriority(task),
+              });
+              if (!recoveryAdmission.accepted) continue;
+              const takenOver = await this.durableRuntime.takeoverStaleProviderOwner({
+                runId: run.id,
+                taskId: run.taskId,
+                sessionId: run.sessionId,
+                priorOwnerId: run.ownerId,
+                priorProviderPid: run.providerPid,
+                ownerId: this.leaseOwnerId,
+                leaseMs: Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000),
+              });
+              if (!takenOver) {
+                recoveryAdmission.reservation.release();
+                continue;
               }
-            } else {
-              recoveryAdmission.reservation.release();
+              const claimed = await this.durableRuntime.get(run.id);
+              appendTaskSchedulerDebugLog('durable_runtime.stale_generation_owner_taken_over', {
+                taskId: run.taskId,
+                runId: run.id,
+                sessionId: run.sessionId,
+                priorOwnerId: run.ownerId,
+                ownerId: this.leaseOwnerId,
+                priorProviderPid: run.providerPid,
+              });
+              if (claimed) {
+                await this.preserveDurableProviderRecovery(
+                  task,
+                  persistedRun,
+                  claimed,
+                  'stale_generation_takeover'
+                );
+                const restart = await this.restartRecoveredTaskProvider(task, claimed);
+                recoveryAdmission.reservation.release();
+                if (!restart.providerPid) {
+                  if (restart.dispatched) {
+                    appendTaskSchedulerDebugLog(
+                      'durable_runtime.provider_restart_awaiting_attach',
+                      {
+                        taskId: run.taskId,
+                        runId: run.id,
+                        sessionId: run.sessionId,
+                        ownerId: this.leaseOwnerId,
+                        takeover: true,
+                      }
+                    );
+                  } else {
+                    await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
+                  }
+                }
+              } else {
+                recoveryAdmission.reservation.release();
+              }
             }
           }
+          continue;
         }
-        continue;
-      }
-      if (run.state === 'failed' && run.sessionId) {
-        task = await this.taskService.getTask(run.taskId).catch(() => null);
-        const latestRun = task ? await this.getLatestTaskRun(run.taskId) : null;
-        if (
-          task?.status === 'active' &&
-          latestRun?.id === run.id &&
-          latestRun.status === 'failed' &&
-          this.isRuntimeInterruptionFailure(latestRun)
-        ) {
-          const resumed = await this.durableRuntime.resume(run.id);
-          appendTaskSchedulerDebugLog('durable_runtime.interrupted_run_requeued', {
+        if (run.state === 'failed' && run.sessionId) {
+          task = await this.taskService.getTask(run.taskId).catch(() => null);
+          const latestRun = task ? await this.getLatestTaskRun(run.taskId) : null;
+          if (
+            task?.status === 'active' &&
+            latestRun?.id === run.id &&
+            latestRun.status === 'failed' &&
+            this.isRuntimeInterruptionFailure(latestRun)
+          ) {
+            const resumed = await this.durableRuntime.resume(run.id);
+            appendTaskSchedulerDebugLog('durable_runtime.interrupted_run_requeued', {
+              taskId: run.taskId,
+              runId: run.id,
+              sessionId: run.sessionId,
+              resumed,
+            });
+            if (resumed) this.requestBackfillTick();
+          }
+          continue;
+        }
+        if (run.state !== 'waiting') continue;
+        // Do not resolve persisted task/session projections for capacity-blocked work. Those reads
+        // can traverse large historical sessions and previously stretched a 30-second maintenance
+        // pass into minutes even though admission had no chance of launching the run. A matching
+        // live provider returns `already_active` and still proceeds so its durable PID can be
+        // reattached; only unrelated max-concurrency rejection takes the cheap path.
+        const admissionProbe = reserveAutomaticProviderStart({
+          source: 'stale-recovery',
+          reservationId: `task-scheduler:${run.id}:maintenance-probe`,
+          sessionIds: run.sessionId ? [run.sessionId] : [],
+          taskIds: [run.taskId],
+          priority: run.priority,
+          suppressRejectionLog: true,
+        });
+        if (!admissionProbe.accepted && admissionProbe.reason === 'max_concurrency') {
+          continue;
+        }
+        if (admissionProbe.accepted) {
+          admissionProbe.reservation.release();
+        }
+        task ??= await this.taskService.getTask(run.taskId).catch(() => null);
+        if (await this.reconcileDurableRunTerminalHandoff(run, 'durable-maintenance')) {
+          continue;
+        }
+        if (task) {
+          const taskPriority = getTaskPriority(task);
+          if (run.priority !== taskPriority) {
+            const updated = await this.durableRuntime.setPriority(run.id, taskPriority);
+            appendTaskSchedulerDebugLog('durable_runtime.priority_reconciled', {
+              taskId: run.taskId,
+              runId: run.id,
+              priorPriority: run.priority,
+              priority: taskPriority,
+              updated,
+            });
+          }
+        }
+        if (task?.status === 'paused') {
+          // The task may be reactivated while this asynchronous maintenance pass is inspecting a
+          // stale snapshot. Re-read immediately before changing durable state so resume cannot be
+          // undone after it has atomically reopened the same run/session.
+          const currentTask = await this.taskService.getTask(run.taskId).catch(() => null);
+          if (currentTask?.status !== 'paused') continue;
+          await this.durableRuntime.setState(run.id, 'paused');
+          appendTaskSchedulerDebugLog('durable_runtime.paused_task_run_reconciled', {
             taskId: run.taskId,
             runId: run.id,
             sessionId: run.sessionId,
-            resumed,
-          });
-          if (resumed) this.requestBackfillTick();
-        }
-        continue;
-      }
-      if (run.state !== 'waiting') continue;
-      // Do not resolve persisted task/session projections for capacity-blocked work. Those reads
-      // can traverse large historical sessions and previously stretched a 30-second maintenance
-      // pass into minutes even though admission had no chance of launching the run. A matching
-      // live provider returns `already_active` and still proceeds so its durable PID can be
-      // reattached; only unrelated max-concurrency rejection takes the cheap path.
-      const admissionProbe = reserveAutomaticProviderStart({
-        source: 'stale-recovery',
-        reservationId: `task-scheduler:${run.id}:maintenance-probe`,
-        sessionIds: run.sessionId ? [run.sessionId] : [],
-        taskIds: [run.taskId],
-        priority: run.priority,
-        suppressRejectionLog: true,
-      });
-      if (!admissionProbe.accepted && admissionProbe.reason === 'max_concurrency') {
-        continue;
-      }
-      if (admissionProbe.accepted) {
-        admissionProbe.reservation.release();
-      }
-      task ??= await this.taskService.getTask(run.taskId).catch(() => null);
-      if (await this.reconcileDurableRunTerminalHandoff(run, 'durable-maintenance')) {
-        continue;
-      }
-      if (task) {
-        const taskPriority = getTaskPriority(task);
-        if (run.priority !== taskPriority) {
-          const updated = await this.durableRuntime.setPriority(run.id, taskPriority);
-          appendTaskSchedulerDebugLog('durable_runtime.priority_reconciled', {
-            taskId: run.taskId,
-            runId: run.id,
-            priorPriority: run.priority,
-            priority: taskPriority,
-            updated,
-          });
-        }
-      }
-      if (task?.status === 'paused') {
-        // The task may be reactivated while this asynchronous maintenance pass is inspecting a
-        // stale snapshot. Re-read immediately before changing durable state so resume cannot be
-        // undone after it has atomically reopened the same run/session.
-        const currentTask = await this.taskService.getTask(run.taskId).catch(() => null);
-        if (currentTask?.status !== 'paused') continue;
-        await this.durableRuntime.setState(run.id, 'paused');
-        appendTaskSchedulerDebugLog('durable_runtime.paused_task_run_reconciled', {
-          taskId: run.taskId,
-          runId: run.id,
-          sessionId: run.sessionId,
-        });
-        continue;
-      }
-      if (task && isTaskTerminalForAutomaticScheduling(task)) {
-        await this.durableRuntime.finish({
-          runId: run.id,
-          state: 'cancelled',
-          eventType: 'run.cancelled',
-          eventKey: `${run.id}:task-terminal:${task.status}`,
-          payload: {
-            taskId: run.taskId,
-            sessionId: run.sessionId,
-            taskStatus: task.status,
-          },
-        });
-        appendTaskSchedulerDebugLog('durable_runtime.terminal_task_run_cancelled', {
-          taskId: run.taskId,
-          runId: run.id,
-          sessionId: run.sessionId,
-          taskStatus: task.status,
-        });
-        continue;
-      }
-      const liveRun = run.sessionId
-        ? liveRunsByTaskSession.get(`${run.taskId}\u0000${run.sessionId}`)
-        : null;
-      const newerLiveRun = liveRun ?? liveRunsByTask.get(run.taskId);
-      if (newerLiveRun && newerLiveRun.id !== run.id && newerLiveRun.enqueuedAt > run.enqueuedAt) {
-        await this.durableRuntime.finish({
-          runId: run.id,
-          state: 'cancelled',
-          eventType: 'run.superseded',
-          eventKey: `${run.id}:superseded:${newerLiveRun.id}`,
-          payload: {
-            taskId: run.taskId,
-            sessionId: run.sessionId,
-            supersededByRunId: newerLiveRun.id,
-          },
-        });
-        appendTaskSchedulerDebugLog('durable_runtime.superseded_waiting_cancelled', {
-          taskId: run.taskId,
-          runId: run.id,
-          sessionId: run.sessionId,
-          supersededByRunId: newerLiveRun.id,
-        });
-        continue;
-      }
-      const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
-      const recoverableProviderFailure = Boolean(
-        task?.status === 'active' &&
-        persistedRun?.status === 'failed' &&
-        this.isRuntimeInterruptionFailure(persistedRun)
-      );
-      if (
-        persistedRun?.status === 'succeeded' ||
-        (persistedRun?.status === 'failed' && !recoverableProviderFailure) ||
-        persistedRun?.status === 'cancelled'
-      ) {
-        await this.durableRuntime.setState(run.id, persistedRun.status);
-        continue;
-      }
-      if (!run.sessionId) {
-        continue;
-      }
-      // A session can temporarily appear on more than one task record during continuation or
-      // task-definition reconciliation. A live provider is authoritative ownership evidence;
-      // retiring its durable row here leaves the task marked failed while Codex and MCP continue
-      // running, and all later continuation attempts are then rejected as duplicates.
-      let recoveredProviderPid = this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
-      if (
-        task &&
-        !recoveredProviderPid &&
-        (await this.isTaskSessionShared(task.id, run.sessionId))
-      ) {
-        await this.durableRuntime.finish({
-          runId: run.id,
-          state: 'failed',
-          eventType: 'run.shared_session_retired',
-          eventKey: `${run.id}:shared-session-retired`,
-          payload: {
-            taskId: run.taskId,
-            sessionId: run.sessionId,
-            reason: 'shared_task_session',
-          },
-        });
-        await this.taskService.updateTask(task.id, {
-          status: 'active',
-          nextRunAt: new Date().toISOString(),
-          chatSessionId: null,
-        });
-        appendTaskSchedulerDebugLog('durable_runtime.shared_session_retired', {
-          taskId: run.taskId,
-          runId: run.id,
-          sessionId: run.sessionId,
-        });
-        continue;
-      }
-      // A recovered provider may still be alive even though lease recovery cleared the durable
-      // PID. Adopt that exact process without consuming a new admission slot. When no provider is
-      // alive, reserve capacity before claiming the row: otherwise every scheduler tick claims and
-      // requeues capacity-blocked P1/P2 work, incrementing attempts and amplifying SQLite writes
-      // without any chance of launching. P0 recovery remains unblocked because the shared
-      // admission controller explicitly bypasses ordinary concurrency for P0.
-      if (!recoveredProviderPid && !task) {
-        await this.durableRuntime.finish({
-          runId: run.id,
-          state: 'cancelled',
-          eventType: 'run.cancelled',
-          eventKey: `${run.id}:task-missing`,
-          payload: {
-            taskId: run.taskId,
-            sessionId: run.sessionId,
-            reason: 'task_missing',
-          },
-        });
-        appendTaskSchedulerDebugLog('durable_runtime.missing_task_run_cancelled', {
-          taskId: run.taskId,
-          runId: run.id,
-          sessionId: run.sessionId,
-        });
-        continue;
-      }
-      if (
-        !recoveredProviderPid &&
-        task &&
-        (await this.durableRuntime.getEvent(
-          this.getRecoveredTaskProviderRestartEventKey(task, run)
-        ))
-      ) {
-        // The restart request for this bounded retry window was already dispatched. Leave the
-        // durable row untouched until that provider attaches or the next window opens instead of
-        // claiming/requeueing it on every scheduler tick.
-        continue;
-      }
-      const recoveryAdmission = recoveredProviderPid
-        ? null
-        : reserveAutomaticProviderStart({
-            source: 'stale-recovery',
-            reservationId: `task-scheduler:${run.id}:recovery:${run.attempt + 1}`,
-            sessionIds: [run.sessionId],
-            taskIds: [run.taskId, task?.ticketId].filter(
-              (value): value is string => typeof value === 'string' && value.length > 0
-            ),
-            priority: task ? getTaskPriority(task) : 'p2',
-          });
-      if (recoveryAdmission && !recoveryAdmission.accepted) {
-        continue;
-      }
-      // Claim before launching a replacement. The provider startup path attaches its PID to this
-      // exact run and owner; launching while the row is still waiting makes that attach fail and
-      // immediately terminates the replacement process.
-      const claimed = await this.durableRuntime.claim(
-        run.id,
-        this.leaseOwnerId,
-        Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
-      );
-      if (!claimed) {
-        recoveryAdmission?.reservation.release();
-        continue;
-      }
-      // recoverExpired() deliberately clears provider_pid when it relinquishes an expired lease.
-      // The provider process itself may still be alive and connected through the stable supervisor,
-      // so recover its exact task/session identity before launching a replacement.
-      let providerRestartDispatched = false;
-      if (!recoveredProviderPid && task) {
-        const restart = await this.restartRecoveredTaskProvider(task, claimed);
-        recoveredProviderPid = restart.providerPid;
-        providerRestartDispatched = restart.dispatched;
-      }
-      recoveryAdmission?.reservation.release();
-      if (!recoveredProviderPid) {
-        if (providerRestartDispatched) {
-          // Provider creation is asynchronous and can legitimately outlive the short PID polling
-          // window under load. Keep the exact durable owner/lease established above so the late
-          // provider can attach to this run. Requeueing here clears owner_id before attachment,
-          // causing the provider to be rejected and relaunched in a tight loop. If attachment
-          // never arrives, ordinary lease expiry makes the run recoverable without duplicates.
-          appendTaskSchedulerDebugLog('durable_runtime.provider_restart_awaiting_attach', {
-            taskId: run.taskId,
-            runId: run.id,
-            sessionId: run.sessionId,
-            ownerId: this.leaseOwnerId,
           });
           continue;
         }
-        await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
-        continue;
-      }
-      const attached = await this.durableRuntime.attachProviderForRun({
-        runId: run.id,
-        taskId: run.taskId,
-        sessionId: run.sessionId,
-        ownerId: this.leaseOwnerId,
-        providerPid: recoveredProviderPid,
-      });
-      if (!attached) {
-        await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
-        continue;
-      }
-      await this.durableRuntime.heartbeat(
-        run.id,
-        this.leaseOwnerId,
-        Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
-      );
-      await this.durableRuntime.appendEvent({
-        runId: run.id,
-        type: 'run.recovered',
-        idempotencyKey: `${run.id}:recovered:${claimed.attempt}`,
-        payload: { sessionId: run.sessionId, providerPid: recoveredProviderPid },
-      });
-      appendTaskSchedulerDebugLog('durable_runtime.expired_provider_adopted', {
-        taskId: run.taskId,
-        runId: run.id,
-        sessionId: run.sessionId,
-        providerPid: recoveredProviderPid,
-        ownerId: this.leaseOwnerId,
-      });
-      if (recoverableProviderFailure && persistedRun) {
-        const {
-          finishedAt: _finishedAt,
-          errorDetails: _errorDetails,
-          ...resumedRun
-        } = persistedRun;
-        await this.taskService.recordTaskRun(run.taskId, {
-          ...resumedRun,
-          status: 'running',
-          summary: `Task "${task?.name || run.taskId}" resumed after a provider interruption.`,
+        if (task && isTaskTerminalForAutomaticScheduling(task)) {
+          await this.durableRuntime.finish({
+            runId: run.id,
+            state: 'cancelled',
+            eventType: 'run.cancelled',
+            eventKey: `${run.id}:task-terminal:${task.status}`,
+            payload: {
+              taskId: run.taskId,
+              sessionId: run.sessionId,
+              taskStatus: task.status,
+            },
+          });
+          appendTaskSchedulerDebugLog('durable_runtime.terminal_task_run_cancelled', {
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+            taskStatus: task.status,
+          });
+          continue;
+        }
+        const liveRun = run.sessionId
+          ? liveRunsByTaskSession.get(`${run.taskId}\u0000${run.sessionId}`)
+          : null;
+        const newerLiveRun = liveRun ?? liveRunsByTask.get(run.taskId);
+        if (
+          newerLiveRun &&
+          newerLiveRun.id !== run.id &&
+          newerLiveRun.enqueuedAt > run.enqueuedAt
+        ) {
+          await this.durableRuntime.finish({
+            runId: run.id,
+            state: 'cancelled',
+            eventType: 'run.superseded',
+            eventKey: `${run.id}:superseded:${newerLiveRun.id}`,
+            payload: {
+              taskId: run.taskId,
+              sessionId: run.sessionId,
+              supersededByRunId: newerLiveRun.id,
+            },
+          });
+          appendTaskSchedulerDebugLog('durable_runtime.superseded_waiting_cancelled', {
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+            supersededByRunId: newerLiveRun.id,
+          });
+          continue;
+        }
+        const persistedRun = await this.taskService
+          .getTaskRun(run.taskId, run.id)
+          .catch(() => null);
+        const recoverableProviderFailure = Boolean(
+          task?.status === 'active' &&
+          persistedRun?.status === 'failed' &&
+          this.isRuntimeInterruptionFailure(persistedRun)
+        );
+        if (
+          persistedRun?.status === 'succeeded' ||
+          (persistedRun?.status === 'failed' && !recoverableProviderFailure) ||
+          persistedRun?.status === 'cancelled'
+        ) {
+          await this.durableRuntime.setState(run.id, persistedRun.status);
+          continue;
+        }
+        if (!run.sessionId) {
+          continue;
+        }
+        // A session can temporarily appear on more than one task record during continuation or
+        // task-definition reconciliation. A live provider is authoritative ownership evidence;
+        // retiring its durable row here leaves the task marked failed while Codex and MCP continue
+        // running, and all later continuation attempts are then rejected as duplicates.
+        let recoveredProviderPid = this.readPersistedProviderInvocationPid(
+          run.sessionId,
+          run.taskId
+        );
+        if (
+          task &&
+          !recoveredProviderPid &&
+          (await this.isTaskSessionShared(task.id, run.sessionId))
+        ) {
+          await this.durableRuntime.finish({
+            runId: run.id,
+            state: 'failed',
+            eventType: 'run.shared_session_retired',
+            eventKey: `${run.id}:shared-session-retired`,
+            payload: {
+              taskId: run.taskId,
+              sessionId: run.sessionId,
+              reason: 'shared_task_session',
+            },
+          });
+          await this.taskService.updateTask(task.id, {
+            status: 'active',
+            nextRunAt: new Date().toISOString(),
+            chatSessionId: null,
+          });
+          appendTaskSchedulerDebugLog('durable_runtime.shared_session_retired', {
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+          });
+          continue;
+        }
+        // A recovered provider may still be alive even though lease recovery cleared the durable
+        // PID. Adopt that exact process without consuming a new admission slot. When no provider is
+        // alive, reserve capacity before claiming the row: otherwise every scheduler tick claims and
+        // requeues capacity-blocked P1/P2 work, incrementing attempts and amplifying SQLite writes
+        // without any chance of launching. P0 recovery remains unblocked because the shared
+        // admission controller explicitly bypasses ordinary concurrency for P0.
+        if (!recoveredProviderPid && !task) {
+          await this.durableRuntime.finish({
+            runId: run.id,
+            state: 'cancelled',
+            eventType: 'run.cancelled',
+            eventKey: `${run.id}:task-missing`,
+            payload: {
+              taskId: run.taskId,
+              sessionId: run.sessionId,
+              reason: 'task_missing',
+            },
+          });
+          appendTaskSchedulerDebugLog('durable_runtime.missing_task_run_cancelled', {
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+          });
+          continue;
+        }
+        if (
+          !recoveredProviderPid &&
+          task &&
+          (await this.durableRuntime.getEvent(
+            this.getRecoveredTaskProviderRestartEventKey(task, run)
+          ))
+        ) {
+          // The restart request for this bounded retry window was already dispatched. Leave the
+          // durable row untouched until that provider attaches or the next window opens instead of
+          // claiming/requeueing it on every scheduler tick.
+          continue;
+        }
+        const recoveryAdmission = recoveredProviderPid
+          ? null
+          : reserveAutomaticProviderStart({
+              source: 'stale-recovery',
+              reservationId: `task-scheduler:${run.id}:recovery:${run.attempt + 1}`,
+              sessionIds: [run.sessionId],
+              taskIds: [run.taskId, task?.ticketId].filter(
+                (value): value is string => typeof value === 'string' && value.length > 0
+              ),
+              priority: task ? getTaskPriority(task) : 'p2',
+            });
+        if (recoveryAdmission && !recoveryAdmission.accepted) {
+          continue;
+        }
+        // Claim before launching a replacement. The provider startup path attaches its PID to this
+        // exact run and owner; launching while the row is still waiting makes that attach fail and
+        // immediately terminates the replacement process.
+        const claimed = await this.durableRuntime.claim(
+          run.id,
+          this.leaseOwnerId,
+          Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
+        );
+        if (!claimed) {
+          recoveryAdmission?.reservation.release();
+          continue;
+        }
+        // recoverExpired() deliberately clears provider_pid when it relinquishes an expired lease.
+        // The provider process itself may still be alive and connected through the stable supervisor,
+        // so recover its exact task/session identity before launching a replacement.
+        let providerRestartDispatched = false;
+        if (!recoveredProviderPid && task) {
+          const restart = await this.restartRecoveredTaskProvider(task, claimed);
+          recoveredProviderPid = restart.providerPid;
+          providerRestartDispatched = restart.dispatched;
+        }
+        recoveryAdmission?.reservation.release();
+        if (!recoveredProviderPid) {
+          if (providerRestartDispatched) {
+            // Provider creation is asynchronous and can legitimately outlive the short PID polling
+            // window under load. Keep the exact durable owner/lease established above so the late
+            // provider can attach to this run. Requeueing here clears owner_id before attachment,
+            // causing the provider to be rejected and relaunched in a tight loop. If attachment
+            // never arrives, ordinary lease expiry makes the run recoverable without duplicates.
+            appendTaskSchedulerDebugLog('durable_runtime.provider_restart_awaiting_attach', {
+              taskId: run.taskId,
+              runId: run.id,
+              sessionId: run.sessionId,
+              ownerId: this.leaseOwnerId,
+            });
+            continue;
+          }
+          await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
+          continue;
+        }
+        const attached = await this.durableRuntime.attachProviderForRun({
+          runId: run.id,
+          taskId: run.taskId,
+          sessionId: run.sessionId,
+          ownerId: this.leaseOwnerId,
+          providerPid: recoveredProviderPid,
         });
-        await this.taskService.updateTask(run.taskId, {
-          status: 'active',
-          nextRunAt: null,
+        if (!attached) {
+          await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
+          continue;
+        }
+        await this.durableRuntime.heartbeat(
+          run.id,
+          this.leaseOwnerId,
+          Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
+        );
+        await this.durableRuntime.appendEvent({
+          runId: run.id,
+          type: 'run.recovered',
+          idempotencyKey: `${run.id}:recovered:${claimed.attempt}`,
+          payload: { sessionId: run.sessionId, providerPid: recoveredProviderPid },
         });
-      }
+        appendTaskSchedulerDebugLog('durable_runtime.expired_provider_adopted', {
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          providerPid: recoveredProviderPid,
+          ownerId: this.leaseOwnerId,
+        });
+        if (recoverableProviderFailure && persistedRun) {
+          const {
+            finishedAt: _finishedAt,
+            errorDetails: _errorDetails,
+            ...resumedRun
+          } = persistedRun;
+          await this.taskService.recordTaskRun(run.taskId, {
+            ...resumedRun,
+            status: 'running',
+            summary: `Task "${task?.name || run.taskId}" resumed after a provider interruption.`,
+          });
+          await this.taskService.updateTask(run.taskId, {
+            status: 'active',
+            nextRunAt: null,
+          });
+        }
       } finally {
         const durationMs = Date.now() - runStartedAt;
         if (logRunTiming || durationMs >= 100) {
@@ -2657,10 +2679,30 @@ export class TaskSchedulerService {
       }
     }
     this.includeFailedDurableRecoveryCandidates = false;
+    // Refresh the cheap SQLite projection after claims/cancellations. Scheduled work consults the
+    // priority barrier below so a newly due task cannot take the slot that an older durable run is
+    // waiting to recover into. Without this fence, detached maintenance and normal scheduling race:
+    // the new task can reserve capacity while recovery is resolving its persisted projection,
+    // leaving the interrupted run waiting indefinitely despite an observed free slot.
+    const remainingRuns = await this.durableRuntime.listRecoveryCandidates(500);
+    this.updateDurableRecoveryProjection(remainingRuns);
     appendTaskSchedulerDebugLog('durable_runtime.maintenance_finished', {
       candidateCount: runs.length,
       durationMs: Date.now() - maintenanceStartedAt,
     });
+  }
+
+  private updateDurableRecoveryProjection(runs: readonly DurableTaskRun[]): void {
+    const liveRuns = runs.filter(
+      run => run.state === 'waiting' || run.state === 'starting' || run.state === 'running'
+    );
+    this.durableRecoveryTaskIds = new Set(liveRuns.map(run => run.taskId));
+    const priorityRank: Record<DurableTaskPriority, number> = { p0: 0, p1: 1, p2: 2 };
+    this.durableRecoveryPriorityBarrier =
+      liveRuns
+        .filter(run => run.state === 'waiting')
+        .map(run => run.priority)
+        .sort((left, right) => priorityRank[left] - priorityRank[right])[0] ?? null;
   }
 
   private async resolveEmailApprovalReply(
@@ -4817,6 +4859,17 @@ export class TaskSchedulerService {
       });
 
       const isP0 = getTaskPriority(task) === 'p0';
+
+      const recoveryBarrier = this.durableRecoveryPriorityBarrier;
+      if (
+        !isP0 &&
+        recoveryBarrier &&
+        getTaskPriorityRank(task) >=
+          (recoveryBarrier === 'p1' ? 1 : recoveryBarrier === 'p2' ? 2 : 0)
+      ) {
+        dueCandidates[dueCandidates.length - 1].reason = 'durable_recovery_pending';
+        continue;
+      }
 
       if (isTaskResumptionDisabled() && !isP0) {
         dueCandidates[dueCandidates.length - 1].reason = 'task_resumption_disabled';
