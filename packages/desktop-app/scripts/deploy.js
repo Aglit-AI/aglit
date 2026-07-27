@@ -654,13 +654,16 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     project: '@aglit-ai/aglit-workspace',
     trackedPrefixes: ['packages/aglit-workspace/'],
     dependents: [],
-    outputMarker: 'packages/aglit-workspace/dist/defaults/agents/user-agents.json',
+    // Runtime deltas preserve the active generation's bundled workspace resources. Re-export
+    // them only when their canonical source changes; a clean committed-source tree having no
+    // gitignored dist directory is not itself a reason to rebuild every workspace.
+    outputMarker: null,
   },
   {
     project: '@aglit-ai/enterprise-workspace',
     trackedPrefixes: ['packages/enterprise-workspace/'],
     dependents: [],
-    outputMarker: 'packages/enterprise-workspace/dist/defaults/workspaces',
+    outputMarker: null,
   },
 ];
 const PUBLIC_API_REMOTE_ACCESS_DEPLOY_PREFIXES = [
@@ -8845,11 +8848,10 @@ function extractCommittedSource(sourceCommit, sourceRoot) {
     // entries while omitting only explicitly non-runtime trees; this preserves every package and
     // root build/config file without maintaining a fragile package allowlist.
     const excludedTopLevelEntries = new Set(['docs', 'test-coverage-reports']);
-    const committedTopLevelEntries = execFileSync(
-      'git',
-      ['ls-tree', '--name-only', sourceCommit],
-      { cwd: REPO_ROOT, encoding: 'utf8' }
-    )
+    const committedTopLevelEntries = execFileSync('git', ['ls-tree', '--name-only', sourceCommit], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+    })
       .split(/\r?\n/u)
       .map(entry => entry.trim())
       .filter(entry => entry && !excludedTopLevelEntries.has(entry));
