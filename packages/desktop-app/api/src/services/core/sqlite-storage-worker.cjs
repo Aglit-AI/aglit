@@ -692,7 +692,7 @@ function executeTaskRuntime(action, payload) {
           payload.priorProviderPid == null ? null : Number(payload.priorProviderPid)
         );
       return Number(result.changes) > 0;
-    });
+    })();
   }
   if (action === 'run.requeue-owned-provider') {
     const result = database

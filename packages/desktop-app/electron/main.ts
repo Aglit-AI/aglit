@@ -8323,7 +8323,10 @@ async function initializeServices() {
       ) {
         workspaceStartStreamHeartbeatService.start();
       }
-      app?.on?.('before-quit', async () => {
+      // Cleanup only after a quit has survived the supervised generation's before-quit guard.
+      // Electron invokes before-quit listeners in registration order, so doing this work there
+      // stopped the scheduler before the later generation guard could reject an incidental quit.
+      app?.on?.('will-quit', async () => {
         workspaceStartStreamHeartbeatService.stop();
         if (proactiveIdlePollInterval) {
           clearInterval(proactiveIdlePollInterval);
