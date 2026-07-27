@@ -1155,6 +1155,42 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
         await removePathRecursive(tempPath).catch(() => undefined);
         await runProcess('/usr/bin/ditto', [sourcePath, tempPath], { timeoutMs: 300_000 });
       }
+      if (sourcePath.endsWith('.app')) {
+        const requiredBundleEntries = [
+          path.join('Contents', 'MacOS', 'Aglit AI'),
+          path.join(
+            'Contents',
+            'Frameworks',
+            'Electron Framework.framework',
+            'Electron Framework'
+          ),
+          path.join(
+            'Contents',
+            'Frameworks',
+            'Aglit AI Helper.app',
+            'Contents',
+            'MacOS',
+            'Aglit AI Helper'
+          ),
+          path.join(
+            'Contents',
+            'Frameworks',
+            'Aglit AI Helper (Renderer).app',
+            'Contents',
+            'MacOS',
+            'Aglit AI Helper (Renderer)'
+          ),
+        ];
+        const incompleteClone = requiredBundleEntries.some(
+          relativePath =>
+            fs.existsSync(path.join(sourcePath, relativePath)) &&
+            !fs.existsSync(path.join(tempPath, relativePath))
+        );
+        if (incompleteClone) {
+          await removePathRecursive(tempPath);
+          await runProcess('/usr/bin/ditto', [sourcePath, tempPath], { timeoutMs: 300_000 });
+        }
+      }
     } else {
       await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
     }
