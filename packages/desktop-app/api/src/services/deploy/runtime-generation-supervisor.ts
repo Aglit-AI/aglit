@@ -493,7 +493,11 @@ const getManagedGenerationNiceValue = (): number | null => {
   ) {
     return null;
   }
-  const rawValue = (process.env.AGLIT_MANAGED_GENERATION_NICE || '').trim();
+  const rawValue = (
+    readManagedLaunchAgentEnvValue('AGLIT_MANAGED_GENERATION_NICE') ||
+    process.env.AGLIT_MANAGED_GENERATION_NICE ||
+    ''
+  ).trim();
   if (!rawValue) {
     return null;
   }
