@@ -199,9 +199,9 @@ export function WebRtcLiveStreamHeaderControls({
   const keyboardKeyButtonClass = isTouchLayout
     ? 'min-w-0 rounded-md border border-white/25 bg-black px-2 py-1.5 text-xs font-semibold text-white shadow-sm active:bg-white active:text-black'
     : 'stream-window-control-button min-w-0 rounded px-1.5 py-1 text-[11px]';
-  const typePanelInputClass = `aglit-accent-input min-w-0 flex-1 rounded border bg-black px-2 py-1 text-white outline-none ${
-    isTouchLayout ? 'text-base leading-6' : 'text-xs'
-  }`;
+  const typePanelInputClass = isTouchLayout
+    ? 'min-w-0 flex-1 rounded border border-white/30 bg-black px-2 py-1 text-base leading-6 text-white outline-none placeholder:text-white/45 focus:border-white focus:ring-0'
+    : 'aglit-accent-input min-w-0 flex-1 rounded border bg-black px-2 py-1 text-xs text-white outline-none';
   const panelPositionClass =
     panelPlacement === 'dock-left' ? 'left-[calc(100%+0.5rem)] top-0' : 'right-0 top-11';
   const dockLeftTouchPanelWidthClass = 'w-[min(34rem,calc(100vw-4.75rem))]';
@@ -640,7 +640,9 @@ export function WebRtcLiveStreamHeaderControls({
                           bottom:
                             visualViewportBottomInset > 0
                               ? `${visualViewportBottomInset}px`
-                              : 'max(0.5rem, var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px)))',
+                              : isPhysicalLandscapeViewport
+                                ? 'max(0.5rem, var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px)))'
+                                : 'calc(3.5rem + max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px)))',
                         }
                       : undefined
                 }
