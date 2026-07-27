@@ -27,16 +27,26 @@ export const establishCloudflareDataChannelTransport = async (
   peer: RTCPeerConnection,
   sessionId: string
 ): Promise<void> => {
+  // Start with a browser-authored offer so WebKit and Cloudflare agree on the
+  // DTLS role and SCTP stream-id parity before negotiated application channels
+  // are added. Creating only a server-authored offer can make Safari reject the
+  // later negotiated channel locally while the API still returns a valid id.
+  peer.createDataChannel('server-events');
+  const offer = await peer.createOffer();
+  await peer.setLocalDescription(offer);
+  await waitForCloudflareIceGathering(peer);
   const response = await api.establishDataChannelTransport({
     sessionId,
+    sessionDescription: peer.localDescription ?? offer,
   });
   if (!response.sessionDescription) {
     throw new Error('Cloudflare Realtime did not return a data transport description');
   }
-  await peer.setRemoteDescription(response.sessionDescription);
-  if (!response.requiresImmediateRenegotiation) {
-    throw new Error('Cloudflare Realtime did not offer a data transport');
+  if (!response.requiresImmediateRenegotiation || response.sessionDescription.type === 'answer') {
+    await peer.setRemoteDescription(response.sessionDescription);
+    return;
   }
+  await peer.setRemoteDescription(response.sessionDescription);
   const answer = await peer.createAnswer();
   await peer.setLocalDescription(answer);
   await waitForCloudflareIceGathering(peer);
