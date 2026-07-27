@@ -1058,11 +1058,15 @@ async function unlockPasscodeWithWdaCli(udid, passcode) {
   };
 }
 
-async function unlockWithoutPasscode(udid) {
+async function unlockWithoutPasscode(udid, bundleId) {
   const steps = [{ name: 'wake', result: await wakeDevice(udid) }];
   await sleep(350);
 
-  const beforeSource = await runWdaPythonAction(udid, { action: 'source' }, '').catch(error => ({
+  const beforeSource = await runWdaPythonAction(
+    udid,
+    { action: 'source', bundleId },
+    ''
+  ).catch(error => ({
     ok: false,
     error: error?.message || String(error),
   }));
@@ -1086,7 +1090,11 @@ async function unlockWithoutPasscode(udid) {
   steps.push({ name: 'swipe-up-no-passcode', result: swipe });
   await sleep(1000);
 
-  const afterSource = await runWdaPythonAction(udid, { action: 'source' }, '').catch(error => ({
+  const afterSource = await runWdaPythonAction(
+    udid,
+    { action: 'source', bundleId },
+    ''
+  ).catch(error => ({
     ok: false,
     error: error?.message || String(error),
   }));
@@ -1154,9 +1162,9 @@ function compactUnlockDiagnostic(value, depth = 0) {
   return compact;
 }
 
-async function unlockWithPasscode(udid, passcode) {
+async function unlockWithPasscode(udid, passcode, bundleId) {
   const effectivePasscode = passcode || process.env.AGLIT_IOS_DEVICE_PASSCODE || '';
-  const noPasscodeUnlock = await unlockWithoutPasscode(udid);
+  const noPasscodeUnlock = await unlockWithoutPasscode(udid, bundleId);
   if (noPasscodeUnlock.ok) {
     return noPasscodeUnlock;
   }
@@ -2095,7 +2103,11 @@ async def main():
             if not code_id:
                 raise RuntimeError("email verification field did not appear")
             code = ""
-            for _ in range(480):
+            code_wait_seconds = max(
+                30.0,
+                min(900.0, float(payload.get("codeWaitSeconds", 900.0))),
+            )
+            for _ in range(max(1, int(code_wait_seconds * 2))):
                 if os.path.isfile(code_path):
                     with open(code_path, "r", encoding="utf-8") as code_file:
                         code = code_file.read().strip()
@@ -3699,7 +3711,8 @@ async function mobileActionUnlocked(payload) {
   if (action === 'unlock' || action === 'unlock-passcode') {
     return await unlockWithPasscode(
       udid,
-      String(payload.passcode || process.env.AGLIT_IOS_DEVICE_PASSCODE || '')
+      String(payload.passcode || process.env.AGLIT_IOS_DEVICE_PASSCODE || ''),
+      typeof payload.bundleId === 'string' ? payload.bundleId : ''
     );
   }
 
@@ -3935,6 +3948,7 @@ async function mobileActionUnlocked(payload) {
         codePath,
         targetUrl: String(payload.targetUrl || '').trim(),
         proofDirectory,
+        codeWaitSeconds: payload.codeWaitSeconds,
         routeSettleSeconds: payload.routeSettleSeconds,
         pinchCenterX: payload.pinchCenterX,
         pinchCenterY: payload.pinchCenterY,
@@ -3945,7 +3959,10 @@ async function mobileActionUnlocked(payload) {
         postPinchTapX: payload.postPinchTapX,
         postPinchTapY: payload.postPinchTapY,
         tapSettleSeconds: payload.tapSettleSeconds,
-        timeoutMs: 300_000,
+        timeoutMs: Math.max(
+          300_000,
+          Math.min(960_000, Number(payload.codeWaitSeconds || 900) * 1000 + 60_000)
+        ),
         bundleId: payload.bundleId,
         authorizeXCTest: payload.authorizeXCTest,
         passcode: payload.passcode,
