@@ -2013,13 +2013,18 @@ export class TaskSchedulerService {
       payload: { taskId: run.taskId, sessionId: run.sessionId },
     });
 
+    let dispatchFailure: string | null = null;
     try {
       const taskIdentity = [task.ticketId, task.name].filter(Boolean).join(' — ');
       const taskObjective = (task.description || task.name || '')
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 2_000);
-      await this.toolsProviderService.executeTool(
+      // queue_message resumes an inactive provider through an SSE request whose promise remains
+      // open until the resumed task reaches a terminal handoff. Recovery only needs dispatch and
+      // PID attachment; awaiting the whole tool promise serializes durable maintenance behind the
+      // task itself and can strand every later waiting row for hours.
+      void this.toolsProviderService.executeTool(
         TOOL_IDS.chat,
         {
           action: 'queue_message',
@@ -2049,7 +2054,13 @@ export class TaskSchedulerService {
             recoveredProviderRestart: true,
           },
         }
-      );
+      ).then(result => {
+        if (result.isError) {
+          dispatchFailure = 'queue_message returned an error';
+        }
+      }).catch(error => {
+        dispatchFailure = error instanceof Error ? error.message : String(error);
+      });
     } catch (error) {
       appendTaskSchedulerDebugLog('durable_runtime.provider_restart_failed', {
         taskId: run.taskId,
@@ -2063,6 +2074,7 @@ export class TaskSchedulerService {
     const deadline = Date.now() + DEFAULT_TASK_PROVIDER_REATTACH_WAIT_MS;
     let providerPid: number | null = null;
     while (Date.now() < deadline) {
+      if (dispatchFailure) break;
       const currentRun = await this.durableRuntime.get(run.id);
       if (
         !currentRun ||
@@ -2085,7 +2097,17 @@ export class TaskSchedulerService {
       runId: run.id,
       sessionId: run.sessionId,
       providerPid,
+      dispatchFailure,
     });
+    if (dispatchFailure) {
+      appendTaskSchedulerDebugLog('durable_runtime.provider_restart_failed', {
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        error: dispatchFailure,
+      });
+      return { providerPid: null, dispatched: false };
+    }
     return { providerPid, dispatched: true };
   }
 
