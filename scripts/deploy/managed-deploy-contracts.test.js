@@ -16,6 +16,10 @@ const lowResourceRunner = fs.readFileSync(
   path.join(repoRoot, 'scripts/dev/low-resource-run.js'),
   'utf8'
 );
+const heavyDeployLease = fs.readFileSync(
+  path.join(repoRoot, 'scripts/deploy/with-heavy-deploy-lease.js'),
+  'utf8'
+);
 const vmResourceGuardian = fs.readFileSync(
   path.join(repoRoot, 'scripts/dev/vm-resource-guardian.js'),
   'utf8'
@@ -71,10 +75,15 @@ test('managed fast deploys use low priority without enabling the SIGSTOP guard b
     deployScript,
     /AGLIT_DEPLOY_NODE_OLD_SPACE_MB\s*=\s*(?:\n\s*)?process\.env\.AGLIT_DEPLOY_NODE_OLD_SPACE_MB \|\| '2048'/
   );
-  assert.match(deployScript, /return `taskpolicy -b sh -c/);
-  assert.doesNotMatch(deployScript, /taskpolicy -b nice -n 10 sh -c/);
+  assert.match(deployScript, /return `taskpolicy -b nice -n 10 sh -c/);
   assert.match(vmResourceGuardian, /AGLIT_VM_GUARDIAN_MANAGED_DEPLOY_NICE \|\| '0'/);
   assert.match(vmResourceGuardian, /managedDeployPgids\.has\(proc\.pgid\)/);
+  assert.match(
+    heavyDeployLease,
+    /spawnSync\('\/usr\/bin\/renice', \['-n', String\(niceValue\), '-g', String\(rootPid\)\]/
+  );
+  assert.match(heavyDeployLease, /setInterval\([\s\S]*enforceManagedDeployProcessGroupPriority/);
+  assert.match(heavyDeployLease, /const managedDeployNice = 20/);
   assert.match(deployScript, /!fs\.existsSync\(existingUiIndex\) && !useUnpackedRuntimeOnly/);
   assert.match(deployScript, /the guest preserves UI assets from its canonical app/);
 });

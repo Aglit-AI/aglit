@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -37,6 +37,7 @@ let child;
 let heartbeat;
 let releaseMonitor;
 let releaseSignalPath;
+let priorityRefresh;
 
 function processExists(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -67,6 +68,7 @@ function release() {
   ownsLease = false;
   clearInterval(heartbeat);
   clearInterval(releaseMonitor);
+  clearInterval(priorityRefresh);
   const owner = readOwner();
   if (!owner || owner.pid === process.pid) {
     fs.rmSync(leaseDir, { recursive: true, force: true });
@@ -75,6 +77,13 @@ function release() {
     fs.rmSync(releaseSignalPath, { force: true });
   }
   console.log(`[HeavyDeployLease] Released ${label}.`);
+}
+
+function enforceManagedDeployProcessGroupPriority(rootPid, niceValue) {
+  if (!Number.isInteger(rootPid) || rootPid <= 0 || process.platform !== 'darwin') return;
+  spawnSync('/usr/bin/renice', ['-n', String(niceValue), '-g', String(rootPid)], {
+    stdio: 'ignore',
+  });
 }
 
 function removeStaleLease() {
@@ -187,6 +196,7 @@ async function main() {
     label.startsWith('desktop-managed') &&
     fs.existsSync('/usr/bin/nice');
   const childCommand = lowerManagedDesktopPriority ? '/usr/bin/nice' : command;
+  const managedDeployNice = 20;
   const childArgs = lowerManagedDesktopPriority
     ? ['-n', '10', command, ...commandArgs]
     : commandArgs;
@@ -218,6 +228,19 @@ async function main() {
           : error.message;
       console.log(`[HeavyDeployLease] ${label}: ${message}.`);
     }
+    // Build tools can explicitly reset their own nice value after launch. The
+    // deploy is detached into its own process group, so periodically applying
+    // an absolute lower priority to that group keeps every late descendant
+    // below the serving generation without requiring privileged negative nice.
+    enforceManagedDeployProcessGroupPriority(child.pid, managedDeployNice);
+    priorityRefresh = setInterval(
+      () => enforceManagedDeployProcessGroupPriority(child.pid, managedDeployNice),
+      2_000
+    );
+    priorityRefresh.unref?.();
+    console.log(
+      `[HeavyDeployLease] Enforcing ${label} process-group nice +${managedDeployNice} (pgid=${child.pid}).`
+    );
   }
   child.once('error', error => {
     console.error(`[HeavyDeployLease] Failed to start ${label}: ${error.message}`);
