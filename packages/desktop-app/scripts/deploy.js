@@ -145,10 +145,15 @@ function lowerPriorityCommand(command) {
   }
 
   if (process.platform === 'darwin') {
-    // The deploy process already has its managed priority. Adding another `nice` layer here can push every
-    // build child to nice +20, where a multi-task workload can starve Vite for tens of minutes.
-    // Preserve the inherited CPU priority and apply only background I/O policy to the child.
-    return `taskpolicy -b sh -c ${shellQuote(command)}`;
+    // Enforce the target on each expensive child. In-process demotion can be
+    // lost across deploy wrappers, while blindly adding +10 can stack to +20.
+    // Compute only the remaining increment needed to reach nice +10.
+    let childNiceIncrement = 10;
+    try {
+      childNiceIncrement = Math.max(0, 10 - os.getPriority(process.pid));
+    } catch {}
+    const nicePrefix = childNiceIncrement > 0 ? `nice -n ${childNiceIncrement} ` : '';
+    return `taskpolicy -b ${nicePrefix}sh -c ${shellQuote(command)}`;
   }
   return `sh -c ${shellQuote(command)}`;
 }
