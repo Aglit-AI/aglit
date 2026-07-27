@@ -76,7 +76,7 @@ test('managed fast deploys use low priority without enabling the SIGSTOP guard b
     /AGLIT_DEPLOY_NODE_OLD_SPACE_MB\s*=\s*(?:\n\s*)?process\.env\.AGLIT_DEPLOY_NODE_OLD_SPACE_MB \|\| '2048'/
   );
   assert.match(deployScript, /return `taskpolicy -b nice -n 10 sh -c/);
-  assert.match(vmResourceGuardian, /AGLIT_VM_GUARDIAN_MANAGED_DEPLOY_NICE \|\| '0'/);
+  assert.match(vmResourceGuardian, /AGLIT_VM_GUARDIAN_MANAGED_DEPLOY_NICE \|\| '20'/);
   assert.match(vmResourceGuardian, /managedDeployPgids\.has\(proc\.pgid\)/);
   assert.match(
     heavyDeployLease,

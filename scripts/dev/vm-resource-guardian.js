@@ -11,7 +11,7 @@ const loadRatioThreshold = Number.parseFloat(process.env.AGLIT_VM_GUARDIAN_LOAD_
 const minFreeMemMb = Number.parseFloat(process.env.AGLIT_VM_GUARDIAN_MIN_FREE_MEM_MB || '1024');
 const heavyNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_HEAVY_NICE || '20', 10);
 const managedDeployNice = Number.parseInt(
-  process.env.AGLIT_VM_GUARDIAN_MANAGED_DEPLOY_NICE || '0',
+  process.env.AGLIT_VM_GUARDIAN_MANAGED_DEPLOY_NICE || '20',
   10
 );
 const streamNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_STREAM_NICE || '-5', 10);
@@ -356,9 +356,8 @@ function tick() {
     reniceProcesses(backgroundTooling, heavyNice, 'background tooling processes');
     reniceProcesses(directFormatterOrTests, heavyNice, 'direct formatter/test processes');
     reniceProcesses(chromeHelpers, chromeHelperNice, 'Chrome helper processes');
-    // Deploys retain background I/O policy. Pushing their entire process group to +20
-    // under pressure makes Vite retain a large module graph for much longer and can increase swap
-    // rather than reduce it. Keep the group below interactive work, but let it make forward progress.
+    // Managed serving generations run at nice 0. Keep every deploy descendant at
+    // +20 under pressure so build tools cannot outrank task, API, or stream work.
     setNiceForProcesses(managedDeployProcesses, managedDeployNice, 'managed deploy processes');
 
     logCount(
