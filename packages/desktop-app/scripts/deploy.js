@@ -4476,6 +4476,14 @@ function buildManagedFastPathArtifacts({
   } else if (shouldRunManagedDesktopTarget('build-ui', targetChangedFiles)) {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
     cleanedDist = true;
+    // build:ui synchronizes the canonical workspace defaults before Vite starts.
+    // A committed-source deploy intentionally excludes gitignored dist trees, and
+    // clean:dist removes any stale local copies, so both workspace packages must
+    // be materialized even when the requested delta only touched UI or tool schema.
+    runManagedWorkspacePackageBuilds({
+      projects: ['@aglit-ai/aglit-workspace', '@aglit-ai/enterprise-workspace'],
+      env,
+    });
     run('pnpm run build:ui:raw', {
       env,
       cwd: DESKTOP_APP_DIR,
