@@ -2690,7 +2690,9 @@ async function runWdaAction(udid, payload) {
             ? 'com.apple.springboard'
             : payload.bundleId || '__active_application__';
         const canReuseSession =
-          runnerState.sessionId && runnerState.sessionTarget === sessionTarget;
+          payload.forceFreshSession !== true &&
+          runnerState.sessionId &&
+          runnerState.sessionTarget === sessionTarget;
         const result = await runWdaPythonAction(
           udid,
           {
@@ -3950,6 +3952,7 @@ async function mobileActionUnlocked(payload) {
         targetUrl: String(payload.targetUrl || '').trim(),
         proofDirectory,
         codeWaitSeconds: payload.codeWaitSeconds,
+        forceFreshSession: true,
         routeSettleSeconds: payload.routeSettleSeconds,
         pinchCenterX: payload.pinchCenterX,
         pinchCenterY: payload.pinchCenterY,
