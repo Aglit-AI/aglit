@@ -84,6 +84,15 @@ test('managed fast deploys use low priority without enabling the SIGSTOP guard b
   );
   assert.match(heavyDeployLease, /setInterval\([\s\S]*enforceManagedDeployProcessGroupPriority/);
   assert.match(heavyDeployLease, /const managedDeployNice = 20/);
+  const releaseFunction = heavyDeployLease.slice(
+    heavyDeployLease.indexOf('function release()'),
+    heavyDeployLease.indexOf('function stopPriorityRefresh()')
+  );
+  assert.doesNotMatch(releaseFunction, /clearInterval\(priorityRefresh\)/);
+  assert.match(
+    heavyDeployLease,
+    /child\.once\('exit',[\s\S]*?stopPriorityRefresh\(\)[\s\S]*?release\(\)/
+  );
   assert.match(deployScript, /!fs\.existsSync\(existingUiIndex\) && !useUnpackedRuntimeOnly/);
   assert.match(deployScript, /the guest preserves UI assets from its canonical app/);
 });

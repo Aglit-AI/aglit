@@ -68,7 +68,6 @@ function release() {
   ownsLease = false;
   clearInterval(heartbeat);
   clearInterval(releaseMonitor);
-  clearInterval(priorityRefresh);
   const owner = readOwner();
   if (!owner || owner.pid === process.pid) {
     fs.rmSync(leaseDir, { recursive: true, force: true });
@@ -77,6 +76,11 @@ function release() {
     fs.rmSync(releaseSignalPath, { force: true });
   }
   console.log(`[HeavyDeployLease] Released ${label}.`);
+}
+
+function stopPriorityRefresh() {
+  clearInterval(priorityRefresh);
+  priorityRefresh = undefined;
 }
 
 function enforceManagedDeployProcessGroupPriority(rootPid, niceValue) {
@@ -244,10 +248,12 @@ async function main() {
   }
   child.once('error', error => {
     console.error(`[HeavyDeployLease] Failed to start ${label}: ${error.message}`);
+    stopPriorityRefresh();
     release();
     process.exitCode = 1;
   });
   child.once('exit', (code, signal) => {
+    stopPriorityRefresh();
     release();
     if (signal) process.kill(process.pid, signal);
     else process.exitCode = Number.isInteger(code) ? code : 1;
