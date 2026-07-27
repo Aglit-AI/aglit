@@ -26,6 +26,7 @@ p1_iphone:
       - $ref: ./tap_and_watch.yaml#/$defs/P1IphoneTapAndWatchInput
       - $ref: ./type.yaml#/$defs/P1IphoneTypeInput
       - $ref: ./set_value.yaml#/$defs/P1IphoneSetValueInput
+      - $ref: ./set_orientation.yaml#/$defs/P1IphoneSetOrientationInput
       - $ref: ./swipe.yaml#/$defs/P1IphoneSwipeInput
       - $ref: ./press.yaml#/$defs/P1IphonePressInput
       - $ref: ./source.yaml#/$defs/P1IphoneSourceInput
@@ -49,6 +50,7 @@ p1_iphone:
         tap_and_watch: ./tap_and_watch.yaml#/$defs/P1IphoneTapAndWatchInput
         type: ./type.yaml#/$defs/P1IphoneTypeInput
         set_value: ./set_value.yaml#/$defs/P1IphoneSetValueInput
+        set_orientation: ./set_orientation.yaml#/$defs/P1IphoneSetOrientationInput
         swipe: ./swipe.yaml#/$defs/P1IphoneSwipeInput
         press: ./press.yaml#/$defs/P1IphonePressInput
         source: ./source.yaml#/$defs/P1IphoneSourceInput
@@ -70,6 +72,7 @@ p1_iphone:
       - $ref: ./tap_and_watch.yaml#/$defs/P1IphoneTapAndWatchOutput
       - $ref: ./type.yaml#/$defs/P1IphoneTypeOutput
       - $ref: ./set_value.yaml#/$defs/P1IphoneSetValueOutput
+      - $ref: ./set_orientation.yaml#/$defs/P1IphoneSetOrientationOutput
       - $ref: ./swipe.yaml#/$defs/P1IphoneSwipeOutput
       - $ref: ./press.yaml#/$defs/P1IphonePressOutput
       - $ref: ./source.yaml#/$defs/P1IphoneSourceOutput

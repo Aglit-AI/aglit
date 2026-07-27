@@ -1,0 +1,23 @@
+$defs:
+  P1IphoneSetOrientationInput:
+    type: object
+    properties:
+      action: { type: string, const: set_orientation }
+      udid: { type: string }
+      orientation:
+        type: string
+        enum: [PORTRAIT, LANDSCAPE]
+        description: Absolute target orientation. Uses the persistent WebDriverAgent session so the active app and fullscreen state are preserved.
+      bundle_id: { type: string, description: Explicit app bundle to keep active while rotating. }
+      bridge_url: { type: string }
+    required: [action, orientation]
+    additionalProperties: false
+  P1IphoneSetOrientationOutput:
+    type: object
+    properties:
+      action: { type: string, const: set_orientation }
+      success: { type: boolean }
+      sessionId: { type: string }
+      backend: { type: string }
+    required: [action, success]
+    additionalProperties: true

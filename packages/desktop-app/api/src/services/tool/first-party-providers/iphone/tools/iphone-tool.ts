@@ -113,7 +113,9 @@ export class IphoneTool extends BaseTool {
       return this.createErrorResult('Missing iPhone action.');
     }
 
-    const bridgeUrl = normalizeBridgeUrl(args.bridgeUrl);
+    const bridgeUrl = normalizeBridgeUrl(
+      action === 'set_orientation' ? args.bridge_url : args.bridgeUrl
+    );
     try {
       const result = await this.executeAction(action, args, bridgeUrl, context);
       const success = result.ok !== false && result.success !== false && !result.error;
@@ -370,6 +372,26 @@ export class IphoneTool extends BaseTool {
         clearBeforeSet: true,
         verifyExact: true,
       });
+    }
+
+    if (action === 'set_orientation') {
+      const udid = await this.resolveUdid(bridgeUrl, args.udid);
+      const orientation = this.requiredString(args.orientation, 'orientation').toUpperCase();
+      if (orientation !== 'PORTRAIT' && orientation !== 'LANDSCAPE') {
+        throw new Error('orientation must be PORTRAIT or LANDSCAPE');
+      }
+      return await this.request(
+        bridgeUrl,
+        'POST',
+        '/mobile-action',
+        {
+          action: 'set-orientation',
+          udid,
+          orientation,
+          bundleId: this.interactiveBundleId(args.bundle_id),
+        },
+        { timeoutMs: INTERACTIVE_REQUEST_TIMEOUT_MS }
+      );
     }
 
     if (
