@@ -44,13 +44,13 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
     return;
   }
   // The live managed runtime and every tool/provider process it spawns must
-  // outrank deployment work. Keep this policy independent from the optional
-  // low-resource governor: normal fast deploys should stay fast, but never at
-  // the expense of the live action path.
+  // outrank deployment work. Use the normal unprivileged priority for serving
+  // generations and demote the deploy tree instead of relying on privileged
+  // negative nice values that a managed runtime cannot reliably apply.
   process.env.AGLIT_MANAGED_GENERATION_NICE =
     process.env.AGLIT_MANAGED_GENERATION_NICE_OVERRIDE ||
     process.env.AGLIT_MANAGED_GENERATION_NICE ||
-    '-20';
+    '0';
   process.env.AGLIT_DEPLOY_LOWER_PRIORITY = process.env.AGLIT_DEPLOY_LOWER_PRIORITY || '1';
   // Managed rollouts patch a local bundle and do not benefit from spending most of the deploy
   // window minifying UI assets. The production app does not require minification for correctness;
@@ -5726,13 +5726,11 @@ async function prepareManagedMacFastPayload({
     // Native helpers are intentionally absent from ordinary JS/runtime deltas. The guest merges
     // missing bin entries from its active signed generation, while a helper-source change keeps
     // the freshly built and signed helper in the payload so it can replace the old bytes.
-    if (!shouldRunManagedDesktopTarget('build-screen-capture-helper', changedFiles)) {
-      const payloadBinDir = path.join(
-        unpackedDir,
-        'dist-electron',
-        'desktop-app',
-        'bin'
-      );
+    if (
+      !forceRebuild &&
+      !shouldRunManagedDesktopTarget('build-screen-capture-helper', changedFiles)
+    ) {
+      const payloadBinDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'bin');
       fs.rmSync(path.join(payloadBinDir, 'screen-capture-helper'), { force: true });
       fs.rmSync(path.join(payloadBinDir, 'screen-capture-helper.app'), {
         recursive: true,
@@ -8955,16 +8953,120 @@ function extractCommittedSource(sourceCommit, sourceRoot) {
   });
 }
 
-function pruneCommittedSourcePayloads(committedSourceRoot) {
+const COMMITTED_SOURCE_CACHE_SCHEMA_VERSION = 2;
+const COMMITTED_SOURCE_CACHE_LOCK_STALE_MS = 30 * 60 * 1000;
+const COMMITTED_SOURCE_CACHE_LOCK_WAIT_MS = 10 * 60 * 1000;
+const COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP = 3;
+
+function readCommittedSourceManifest(manifestPath) {
+  try {
+    return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function isCommittedSourceCacheValid({
+  manifest,
+  sourceRoot,
+  provenanceHash,
+  sourceCommit,
+  sourceTree,
+  sourceLockfileSha256,
+  orchestratorCommit,
+  orchestratorDeployScriptSha256,
+  orchestratorBuildInfoScriptSha256,
+}) {
+  if (
+    !manifest ||
+    manifest.schemaVersion !== COMMITTED_SOURCE_CACHE_SCHEMA_VERSION ||
+    manifest.cacheProvenanceHash !== provenanceHash ||
+    manifest.sourceCommit !== sourceCommit ||
+    manifest.sourceTree !== sourceTree ||
+    manifest.sourceLockfileSha256 !== sourceLockfileSha256 ||
+    manifest.orchestratorCommit !== orchestratorCommit ||
+    manifest.toolingOverlay?.deployScript?.orchestratorSha256 !== orchestratorDeployScriptSha256 ||
+    manifest.toolingOverlay?.buildInfoScript?.orchestratorSha256 !==
+      orchestratorBuildInfoScriptSha256
+  ) {
+    return false;
+  }
+  const lockfilePath = path.join(sourceRoot, 'pnpm-lock.yaml');
+  const deployScriptPath = path.join(sourceRoot, 'packages', 'desktop-app', 'scripts', 'deploy.js');
+  const buildInfoScriptPath = path.join(
+    sourceRoot,
+    'packages',
+    'desktop-app',
+    'scripts',
+    'write-build-info.js'
+  );
+  return (
+    fs.existsSync(path.join(sourceRoot, 'node_modules')) &&
+    fs.existsSync(lockfilePath) &&
+    fs.existsSync(deployScriptPath) &&
+    fs.existsSync(buildInfoScriptPath) &&
+    sha256Path(lockfilePath) === sourceLockfileSha256 &&
+    sha256Path(deployScriptPath) === orchestratorDeployScriptSha256 &&
+    sha256Path(buildInfoScriptPath) === orchestratorBuildInfoScriptSha256
+  );
+}
+
+async function acquireCommittedSourceCacheLock(lockPath) {
+  const deadline = Date.now() + COMMITTED_SOURCE_CACHE_LOCK_WAIT_MS;
+  while (true) {
+    try {
+      fs.mkdirSync(lockPath);
+      fs.writeFileSync(
+        path.join(lockPath, 'owner.json'),
+        `${JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }, null, 2)}\n`,
+        'utf8'
+      );
+      return () => fs.rmSync(lockPath, { recursive: true, force: true });
+    } catch (error) {
+      if (error?.code !== 'EEXIST') {
+        throw error;
+      }
+      let lockAgeMs = Number.POSITIVE_INFINITY;
+      try {
+        lockAgeMs = Date.now() - fs.statSync(lockPath).mtimeMs;
+      } catch {
+        // The competing process may have released the lock between checks.
+      }
+      if (lockAgeMs >= COMMITTED_SOURCE_CACHE_LOCK_STALE_MS) {
+        fs.rmSync(lockPath, { recursive: true, force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for committed-source cache lock ${lockPath}.`);
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+}
+
+function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   if (!fs.existsSync(committedSourceRoot)) {
     return;
   }
-  for (const entry of fs.readdirSync(committedSourceRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory()) {
-      continue;
+  const stages = fs
+    .readdirSync(committedSourceRoot, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !entry.name.endsWith('.lock'))
+    .map(entry => {
+      const stageRoot = path.join(committedSourceRoot, entry.name);
+      return { entry, stageRoot, mtimeMs: fs.statSync(stageRoot).mtimeMs };
+    })
+    .sort((left, right) => right.mtimeMs - left.mtimeMs);
+  const retainedSources = new Set(
+    stages
+      .filter(({ entry }) => entry.name === activeStageId || entry.name.startsWith('cache-'))
+      .slice(0, COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP)
+      .map(({ entry }) => entry.name)
+  );
+  retainedSources.add(activeStageId);
+  for (const { entry, stageRoot } of stages) {
+    if (!retainedSources.has(entry.name)) {
+      fs.rmSync(path.join(stageRoot, 'source'), { recursive: true, force: true });
     }
-    const stageRoot = path.join(committedSourceRoot, entry.name);
-    fs.rmSync(path.join(stageRoot, 'source'), { recursive: true, force: true });
     fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
   }
 }
@@ -8989,8 +9091,47 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       ? getGitDiffFiles(baseCommit, sourceCommit)
       : getGitDiffFiles(`${sourceCommit}^`, sourceCommit));
   const committedSourceRoot = path.join(DEPLOY_STATE_DIR, 'committed-source');
-  pruneCommittedSourcePayloads(committedSourceRoot);
-  const stageId = `${sourceCommit.slice(0, 12)}-${Date.now()}-${process.pid}`;
+  const sourceTree = runGit(`git rev-parse ${quote(`${sourceCommit}^{tree}`)}`);
+  const sourceLockfile = execFileSync('git', ['show', `${sourceCommit}:pnpm-lock.yaml`], {
+    cwd: REPO_ROOT,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const sourceLockfileSha256 = crypto.createHash('sha256').update(sourceLockfile).digest('hex');
+  const deployScriptRepoPath = 'packages/desktop-app/scripts/deploy.js';
+  const buildInfoScriptRepoPath = 'packages/desktop-app/scripts/write-build-info.js';
+  const orchestratorDeployScript = execFileSync(
+    'git',
+    ['show', `${orchestratorCommit}:${deployScriptRepoPath}`],
+    { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 }
+  );
+  const orchestratorBuildInfoScript = execFileSync(
+    'git',
+    ['show', `${orchestratorCommit}:${buildInfoScriptRepoPath}`],
+    { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 }
+  );
+  const orchestratorDeployScriptSha256 = crypto
+    .createHash('sha256')
+    .update(orchestratorDeployScript)
+    .digest('hex');
+  const orchestratorBuildInfoScriptSha256 = crypto
+    .createHash('sha256')
+    .update(orchestratorBuildInfoScript)
+    .digest('hex');
+  const provenanceHash = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        schemaVersion: COMMITTED_SOURCE_CACHE_SCHEMA_VERSION,
+        sourceCommit,
+        sourceTree,
+        sourceLockfileSha256,
+        orchestratorCommit,
+        orchestratorDeployScriptSha256,
+        orchestratorBuildInfoScriptSha256,
+      })
+    )
+    .digest('hex');
+  const stageId = `cache-${sourceCommit.slice(0, 12)}-${provenanceHash.slice(0, 16)}`;
   const stageRoot = path.join(committedSourceRoot, stageId);
   const sourceRoot = path.join(stageRoot, 'source');
   const manifestPath = path.join(stageRoot, 'committed-source-manifest.json');
@@ -9008,109 +9149,126 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     'scripts',
     'write-build-info.js'
   );
-  const deployScriptRepoPath = 'packages/desktop-app/scripts/deploy.js';
-  const buildInfoScriptRepoPath = 'packages/desktop-app/scripts/write-build-info.js';
+  fs.mkdirSync(committedSourceRoot, { recursive: true });
+  const releaseCacheLock = await acquireCommittedSourceCacheLock(`${stageRoot}.lock`);
+  try {
+    let manifest = readCommittedSourceManifest(manifestPath);
+    const cacheHit = isCommittedSourceCacheValid({
+      manifest,
+      sourceRoot,
+      provenanceHash,
+      sourceCommit,
+      sourceTree,
+      sourceLockfileSha256,
+      orchestratorCommit,
+      orchestratorDeployScriptSha256,
+      orchestratorBuildInfoScriptSha256,
+    });
+    let archivedDeployScriptSha256 = manifest?.toolingOverlay?.deployScript?.archivedSha256;
+    let archivedBuildInfoScriptSha256 = manifest?.toolingOverlay?.buildInfoScript?.archivedSha256;
 
-  fs.mkdirSync(sourceRoot, { recursive: true });
-  await extractCommittedSource(sourceCommit, sourceRoot);
-
-  const archivedDeployScriptSha256 = sha256Path(sourceDeployScript);
-  const archivedBuildInfoScriptSha256 = sha256Path(sourceBuildInfoScript);
-  const orchestratorDeployScript = execFileSync(
-    'git',
-    ['show', `${orchestratorCommit}:${deployScriptRepoPath}`],
-    { cwd: REPO_ROOT }
-  );
-  const orchestratorBuildInfoScript = execFileSync(
-    'git',
-    ['show', `${orchestratorCommit}:${buildInfoScriptRepoPath}`],
-    { cwd: REPO_ROOT }
-  );
-  fs.writeFileSync(sourceDeployScript, orchestratorDeployScript);
-  fs.writeFileSync(sourceBuildInfoScript, orchestratorBuildInfoScript);
-
-  const manifest = {
-    schemaVersion: 1,
-    status: 'preparing',
-    createdAt: new Date().toISOString(),
-    sourceCommit,
-    sourceTree: runGit(`git rev-parse ${quote(`${sourceCommit}^{tree}`)}`),
-    sourceBranch,
-    baseCommit,
-    changedFiles,
-    sourceRoot,
-    orchestratorCommit,
-    toolingOverlay: {
-      deployScript: {
-        archivedSha256: archivedDeployScriptSha256,
-        orchestratorSha256: crypto
-          .createHash('sha256')
-          .update(orchestratorDeployScript)
-          .digest('hex'),
-      },
-      buildInfoScript: {
-        archivedSha256: archivedBuildInfoScriptSha256,
-        orchestratorSha256: crypto
-          .createHash('sha256')
-          .update(orchestratorBuildInfoScript)
-          .digest('hex'),
-      },
-    },
-  };
-  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-  fs.copyFileSync(manifestPath, path.join(sourceRoot, '.aglit-deploy-source.json'));
-
-  log(`Materialized committed deploy source ${sourceCommit} at ${sourceRoot}.`);
-  log(`Committed-source manifest: ${manifestPath}`);
-  const pnpmExecutable = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
-  execFileSync(
-    pnpmExecutable,
-    ['install', '--offline', '--frozen-lockfile', '--filter', '@aglit-ai/desktop-app...'],
-    {
-      cwd: sourceRoot,
-      env: deployCommandEnv(process.env),
-      stdio: 'inherit',
+    if (!cacheHit) {
+      fs.rmSync(sourceRoot, { recursive: true, force: true });
+      fs.mkdirSync(sourceRoot, { recursive: true });
+      await extractCommittedSource(sourceCommit, sourceRoot);
+      archivedDeployScriptSha256 = sha256Path(sourceDeployScript);
+      archivedBuildInfoScriptSha256 = sha256Path(sourceBuildInfoScript);
+      fs.writeFileSync(sourceDeployScript, orchestratorDeployScript);
+      fs.writeFileSync(sourceBuildInfoScript, orchestratorBuildInfoScript);
     }
-  );
 
-  const canUseScopedRuntimeOnlyBuild =
-    args.includes('--managed-unpacked-runtime-only') &&
-    isManagedUnpackedRuntimeOnlyEligible(changedFiles);
-  const needsFullCommittedSourceBuild =
-    !changedFilesOverride &&
-    !canUseScopedRuntimeOnlyBuild &&
-    !args.includes('--force-rebuild-managed');
-  const innerArgs = needsFullCommittedSourceBuild
-    ? [...args, '--force-rebuild-managed']
-    : [...args];
-  const childEnv = {
-    ...process.env,
-    AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
-    AGLIT_DEPLOY_SOURCE_COMMIT: sourceCommit,
-    AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
-    AGLIT_DEPLOY_SOURCE_MANIFEST: manifestPath,
-    AGLIT_MANAGED_FAST_REUSE_BUILD: '0',
-    AGLIT_MANAGED_ROLLOUT_CHANGED_FILES: JSON.stringify(changedFiles),
-  };
-  const managedDevicesSecretsRoot = path.join(REPO_ROOT, 'packages', 'managed-devices', 'secrets');
-  if (!normalizeOptionalString(childEnv.AGLIT_MANAGED_DEVICES_SECRETS_ROOT)) {
-    childEnv.AGLIT_MANAGED_DEVICES_SECRETS_ROOT = managedDevicesSecretsRoot;
-  }
-  const child = spawnSync(process.execPath, [sourceDeployScript, ...innerArgs], {
-    cwd: path.dirname(path.dirname(sourceDeployScript)),
-    env: childEnv,
-    stdio: 'inherit',
-  });
-  manifest.completedAt = new Date().toISOString();
-  manifest.status = child.status === 0 ? 'completed' : 'failed';
-  manifest.exitCode = child.status;
-  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-  await fs.promises.rm(sourceRoot, { recursive: true, force: true });
-  if (child.error) {
-    throw child.error;
-  }
-  if (child.status !== 0) {
-    throw new Error(`Committed-source managed rollout exited with status ${child.status}.`);
+    manifest = {
+      schemaVersion: COMMITTED_SOURCE_CACHE_SCHEMA_VERSION,
+      status: 'preparing',
+      createdAt: new Date().toISOString(),
+      cacheProvenanceHash: provenanceHash,
+      sourceCommit,
+      sourceTree,
+      sourceLockfileSha256,
+      sourceBranch,
+      baseCommit,
+      changedFiles,
+      sourceRoot,
+      orchestratorCommit,
+      toolingOverlay: {
+        deployScript: {
+          archivedSha256: archivedDeployScriptSha256,
+          orchestratorSha256: crypto
+            .createHash('sha256')
+            .update(orchestratorDeployScript)
+            .digest('hex'),
+        },
+        buildInfoScript: {
+          archivedSha256: archivedBuildInfoScriptSha256,
+          orchestratorSha256: crypto
+            .createHash('sha256')
+            .update(orchestratorBuildInfoScript)
+            .digest('hex'),
+        },
+      },
+    };
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    fs.copyFileSync(manifestPath, path.join(sourceRoot, '.aglit-deploy-source.json'));
+
+    log(`Materialized committed deploy source ${sourceCommit} at ${sourceRoot}.`);
+    log(`Committed-source manifest: ${manifestPath}`);
+    const pnpmExecutable = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+    execFileSync(
+      pnpmExecutable,
+      ['install', '--offline', '--frozen-lockfile', '--filter', '@aglit-ai/desktop-app...'],
+      {
+        cwd: sourceRoot,
+        env: deployCommandEnv(process.env),
+        stdio: 'inherit',
+      }
+    );
+
+    const canUseScopedRuntimeOnlyBuild =
+      args.includes('--managed-unpacked-runtime-only') &&
+      isManagedUnpackedRuntimeOnlyEligible(changedFiles);
+    const needsFullCommittedSourceBuild =
+      !changedFilesOverride &&
+      !canUseScopedRuntimeOnlyBuild &&
+      !args.includes('--force-rebuild-managed');
+    const innerArgs = needsFullCommittedSourceBuild
+      ? [...args, '--force-rebuild-managed']
+      : [...args];
+    const childEnv = {
+      ...process.env,
+      AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
+      AGLIT_DEPLOY_SOURCE_COMMIT: sourceCommit,
+      AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
+      AGLIT_DEPLOY_SOURCE_MANIFEST: manifestPath,
+      AGLIT_MANAGED_FAST_REUSE_BUILD: '0',
+      AGLIT_MANAGED_ROLLOUT_CHANGED_FILES: JSON.stringify(changedFiles),
+    };
+    const managedDevicesSecretsRoot = path.join(
+      REPO_ROOT,
+      'packages',
+      'managed-devices',
+      'secrets'
+    );
+    if (!normalizeOptionalString(childEnv.AGLIT_MANAGED_DEVICES_SECRETS_ROOT)) {
+      childEnv.AGLIT_MANAGED_DEVICES_SECRETS_ROOT = managedDevicesSecretsRoot;
+    }
+    const child = spawnSync(process.execPath, [sourceDeployScript, ...innerArgs], {
+      cwd: path.dirname(path.dirname(sourceDeployScript)),
+      env: childEnv,
+      stdio: 'inherit',
+    });
+    manifest.completedAt = new Date().toISOString();
+    manifest.status = child.status === 0 ? 'completed' : 'failed';
+    manifest.exitCode = child.status;
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    if (child.error) {
+      throw child.error;
+    }
+    if (child.status !== 0) {
+      throw new Error(`Committed-source managed rollout exited with status ${child.status}.`);
+    }
+  } finally {
+    releaseCacheLock();
+    pruneCommittedSourcePayloads(committedSourceRoot, stageId);
   }
 }
 
