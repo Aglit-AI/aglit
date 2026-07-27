@@ -212,9 +212,11 @@ async function main() {
       os.setPriority(child.pid, 10);
       console.log(`[HeavyDeployLease] Enforced ${label} child nice +10 (pid=${child.pid}).`);
     } catch (error) {
-      console.warn(
-        `[HeavyDeployLease] Unable to enforce ${label} child priority: ${error.message}`
-      );
+      const message =
+        error?.code === 'EACCES'
+          ? 'child already inherited a lower scheduling priority'
+          : error.message;
+      console.log(`[HeavyDeployLease] ${label}: ${message}.`);
     }
   }
   child.once('error', error => {
