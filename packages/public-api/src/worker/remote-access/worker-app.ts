@@ -12133,6 +12133,15 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
       : asRecord(payload.dataChannel)
         ? [payload.dataChannel]
         : [];
+    console.info('[RemoteDesktopRealtime] datachannel-add-response', {
+      realtimeSessionId: authorized.record.realtimeSessionId,
+      responseKeys: Object.keys(payload).sort(),
+      dataChannelsIsArray: Array.isArray(payload.dataChannels),
+      dataChannelsCount: Array.isArray(payload.dataChannels) ? payload.dataChannels.length : 0,
+      firstDataChannelKeys: Object.keys(asRecord(providerChannels[0]) ?? {}).sort(),
+      firstDataChannelIdType: typeof asRecord(providerChannels[0])?.id,
+      singularDataChannelKeys: Object.keys(asRecord(payload.dataChannel) ?? {}).sort(),
+    });
     const responseChannels = mergeRealtimeDataChannelDescriptors(
       normalizedChannels,
       providerChannels

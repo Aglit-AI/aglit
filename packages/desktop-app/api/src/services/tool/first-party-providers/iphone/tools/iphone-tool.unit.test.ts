@@ -213,10 +213,18 @@ describe('IphoneTool device access', () => {
     expect(global.fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('stores screenshots in the session directory when outputPath is omitted', async () => {
+  it('stores screenshots in the agent session directory with a scoped asset URI', async () => {
     const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-iphone-tool-test-'));
     process.env.AGLIT_USER_DATA_PATH = userDataPath;
-    const pngBase64 = Buffer.from('fake-png').toString('base64');
+    const bridgeOutputPath = path.join(
+      userDataPath,
+      'sessions',
+      'iphone-session',
+      'iphone',
+      'legacy-screenshot.png'
+    );
+    fs.mkdirSync(path.dirname(bridgeOutputPath), { recursive: true });
+    fs.writeFileSync(bridgeOutputPath, 'fake-png');
     global.fetch = jest.fn(async (url: string | URL | Request) => {
       const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
       if (rawUrl.endsWith('/devices')) {
@@ -226,7 +234,7 @@ describe('IphoneTool device access', () => {
         });
       }
       if (rawUrl.endsWith('/screenshot')) {
-        return textResponse({ ok: true, pngBase64 });
+        return textResponse({ ok: true, outputPath: bridgeOutputPath });
       }
       return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
     }) as typeof fetch;
@@ -245,8 +253,14 @@ describe('IphoneTool device access', () => {
 
     expect(result.isError).toBe(false);
     const outputPath = (result._meta as any)?.result?.outputPath;
-    expect(outputPath).toContain(path.join(userDataPath, 'sessions', 'iphone-session', 'iphone'));
+    expect(outputPath).toContain(
+      path.join(userDataPath, 'agents', 'root-agent', 'sessions', 'iphone-session', 'iphone')
+    );
+    expect((result._meta as any)?.result?.sessionAssetUri).toMatch(
+      /^\/session-assets\/root-agent\/iphone-session\/iphone\/iphone-.*\.png$/
+    );
     expect(fs.readFileSync(outputPath, 'utf8')).toBe('fake-png');
+    expect(fs.existsSync(bridgeOutputPath)).toBe(false);
     expect((result._meta as any)?.result?.pngBase64).toBeUndefined();
   });
 

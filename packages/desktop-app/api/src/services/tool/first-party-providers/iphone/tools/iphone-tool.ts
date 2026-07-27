@@ -723,31 +723,70 @@ export class IphoneTool extends BaseTool {
       { udid, allowWda: true, systemUi: true },
       { timeoutMs: WATCH_REQUEST_TIMEOUT_MS }
     );
-    const resolvedOutputPath =
-      typeof outputPath === 'string' && outputPath.trim()
-        ? outputPath.trim()
-        : this.defaultScreenshotOutputPath(context);
-    if (payload.ok && payload.pngBase64 && resolvedOutputPath) {
+    const explicitOutputPath =
+      typeof outputPath === 'string' && outputPath.trim() ? outputPath.trim() : null;
+    const defaultTarget = explicitOutputPath ? null : this.defaultScreenshotTarget(context);
+    const resolvedOutputPath = explicitOutputPath ?? defaultTarget?.outputPath ?? null;
+    if (payload.ok && resolvedOutputPath) {
       fs.mkdirSync(path.dirname(resolvedOutputPath), { recursive: true });
-      fs.writeFileSync(resolvedOutputPath, Buffer.from(payload.pngBase64, 'base64'));
+      let persisted = false;
+      if (payload.pngBase64) {
+        fs.writeFileSync(resolvedOutputPath, Buffer.from(payload.pngBase64, 'base64'));
+        persisted = true;
+      } else {
+        const bridgeOutputPath =
+          typeof payload.outputPath === 'string' ? payload.outputPath.trim() : '';
+        if (bridgeOutputPath && fs.existsSync(bridgeOutputPath)) {
+          const sourcePath = path.resolve(bridgeOutputPath);
+          const targetPath = path.resolve(resolvedOutputPath);
+          if (sourcePath !== targetPath) {
+            try {
+              fs.renameSync(sourcePath, targetPath);
+            } catch {
+              fs.copyFileSync(sourcePath, targetPath);
+              fs.unlinkSync(sourcePath);
+            }
+          }
+          persisted = true;
+        }
+      }
       delete payload.pngBase64;
-      payload.outputPath = resolvedOutputPath;
+      if (persisted) {
+        payload.outputPath = resolvedOutputPath;
+        if (defaultTarget) {
+          payload.sessionAssetUri = defaultTarget.sessionAssetUri;
+        }
+      } else if (defaultTarget) {
+        throw new Error('iPhone bridge did not return accessible screenshot data');
+      }
     }
     return payload;
   }
 
-  private defaultScreenshotOutputPath(context?: ToolExecutionContext): string | null {
+  private defaultScreenshotTarget(
+    context?: ToolExecutionContext
+  ): { outputPath: string; sessionAssetUri: string } | null {
     const sessionId = typeof context?.sessionId === 'string' ? context.sessionId.trim() : '';
-    if (!sessionId || sessionId === 'hidden') {
+    const agentId = typeof context?.agentId === 'string' ? context.agentId.trim() : '';
+    if (!agentId || !sessionId || sessionId === 'hidden') {
       return null;
     }
-    const agentId =
-      typeof context?.agentId === 'string' && context.agentId.trim()
-        ? sanitizePathPart(context.agentId.trim())
-        : '';
-    const sessionDir = path.join(defaultUserDataPath(), 'sessions', sanitizePathPart(sessionId));
+    const safeAgentId = sanitizePathPart(agentId);
+    const safeSessionId = sanitizePathPart(sessionId);
+    const sessionDir = path.join(
+      defaultUserDataPath(),
+      'agents',
+      safeAgentId,
+      'sessions',
+      safeSessionId
+    );
     const fileName = `iphone-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
-    return path.join(sessionDir, 'iphone', agentId ? `${agentId}-${fileName}` : fileName);
+    return {
+      outputPath: path.join(sessionDir, 'iphone', fileName),
+      sessionAssetUri:
+        `/session-assets/${encodeURIComponent(safeAgentId)}/${encodeURIComponent(safeSessionId)}` +
+        `/iphone/${encodeURIComponent(fileName)}`,
+    };
   }
 
   private watchCount(value: unknown): number {
