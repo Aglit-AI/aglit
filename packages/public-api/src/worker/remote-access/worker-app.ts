@@ -12140,6 +12140,10 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
       dataChannelsCount: Array.isArray(payload.dataChannels) ? payload.dataChannels.length : 0,
       firstDataChannelKeys: Object.keys(asRecord(providerChannels[0]) ?? {}).sort(),
       firstDataChannelIdType: typeof asRecord(providerChannels[0])?.id,
+      firstDataChannelErrorCode:
+        trimOptionalString(asRecord(providerChannels[0])?.errorCode) || null,
+      firstDataChannelErrorDescription:
+        trimOptionalString(asRecord(providerChannels[0])?.errorDescription) || null,
       singularDataChannelKeys: Object.keys(asRecord(payload.dataChannel) ?? {}).sort(),
     });
     const responseChannels = mergeRealtimeDataChannelDescriptors(
