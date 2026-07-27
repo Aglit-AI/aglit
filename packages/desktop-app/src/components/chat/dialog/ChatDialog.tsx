@@ -6990,6 +6990,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           suppressInteractionBlockedNotice={false}
           suppressInternalLandscapeRotation={isMobileLandscapeSplitViewport}
           suppressStatusOverlay={false}
+          onToggleFullscreen={() => {
+            setHasExplicitPublicStreamExpansion(value => !value);
+          }}
           onClose={handleClosePublicStreamPane}
           onOpenStream={openLiveStreamWithTracking}
           availableVisualStreams={orderedStreams}
