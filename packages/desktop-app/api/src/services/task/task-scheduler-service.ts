@@ -438,7 +438,12 @@ function appendRepeatedTaskSchedulerDebugLog(
   appendTaskSchedulerDebugLog(event, payload);
 }
 
-async function getActiveRuntimeGenerationId(): Promise<string | null> {
+interface ActiveRuntimeGenerationIdentity {
+  generationId: string;
+  pid: number | null;
+}
+
+async function getActiveRuntimeGenerationIdentity(): Promise<ActiveRuntimeGenerationIdentity | null> {
   if (process.env.AGLIT_SUPERVISED_GENERATION !== '1') {
     return null;
   }
@@ -460,12 +465,24 @@ async function getActiveRuntimeGenerationId(): Promise<string | null> {
       return null;
     }
     const parsed = (await response.json()) as {
-      supervisor?: { activeGenerationId?: unknown };
+      supervisor?: {
+        activeGenerationId?: unknown;
+        generations?: Record<string, { pid?: unknown }>;
+      };
     };
     const activeGenerationId = parsed.supervisor?.activeGenerationId;
-    return typeof activeGenerationId === 'string' && activeGenerationId.trim()
-      ? activeGenerationId.trim()
-      : null;
+    if (typeof activeGenerationId !== 'string' || !activeGenerationId.trim()) {
+      return null;
+    }
+    const generationId = activeGenerationId.trim();
+    const generationPid = parsed.supervisor?.generations?.[generationId]?.pid;
+    return {
+      generationId,
+      pid:
+        typeof generationPid === 'number' && Number.isInteger(generationPid) && generationPid > 0
+          ? generationPid
+          : null,
+    };
   } catch {
     return null;
   } finally {
@@ -1676,7 +1693,8 @@ export class TaskSchedulerService {
 
   private async tryOwnSchedulerLease(source: string): Promise<boolean> {
     const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || null;
-    const activeGenerationId = await getActiveRuntimeGenerationId();
+    const activeGeneration = await getActiveRuntimeGenerationIdentity();
+    const activeGenerationId = activeGeneration?.generationId ?? null;
     if (currentGenerationId && currentGenerationId !== activeGenerationId) {
       await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);
       const nowMs = Date.now();
@@ -1687,6 +1705,30 @@ export class TaskSchedulerService {
           currentGenerationId,
           activeGenerationId,
           supervisorStateAvailable: Boolean(activeGenerationId),
+        });
+      }
+      return false;
+    }
+    // A dev server or terminal child can inherit the supervised generation environment. The
+    // generation id alone is therefore not an ownership credential: require the supervisor's
+    // canonical generation PID before this process can claim the scheduler lease. Without this
+    // fence, an HMR API process can impersonate the active generation, adopt packaged providers,
+    // and launch duplicate task work against the same durable database.
+    if (
+      currentGenerationId &&
+      activeGenerationId === currentGenerationId &&
+      activeGeneration?.pid !== null &&
+      activeGeneration?.pid !== process.pid
+    ) {
+      await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);
+      const nowMs = Date.now();
+      if (nowMs - this.inactiveGenerationLogAt >= DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS) {
+        this.inactiveGenerationLogAt = nowMs;
+        appendTaskSchedulerDebugLog('tick.skip.noncanonical_generation_pid', {
+          source,
+          currentGenerationId,
+          currentPid: process.pid,
+          activeGenerationPid: activeGeneration.pid,
         });
       }
       return false;
@@ -5489,35 +5531,11 @@ export class TaskSchedulerService {
       durableOwnerId: durableRun?.ownerId,
       durableProviderPid: durableRun?.providerPid,
     });
-    if (
-      durableRun?.state === 'waiting' &&
-      !durableRun.ownerId &&
-      durableRun.providerPid == null
-    ) {
-      appendTaskSchedulerDebugLog('task.durable_provider_recovery_launch_requested', {
-        source,
-        taskId: task.id,
-        ticketId: task.ticketId,
-        runId: durableRun.id,
-        sessionId: durableRun.sessionId,
-      });
-      void this.runTaskNow(task.id, {
-        triggerSource: 'manual',
-        runtime: {
-          runId: durableRun.id,
-          sessionId: durableRun.sessionId,
-        },
-      }).catch(error => {
-        appendTaskSchedulerDebugLog('task.durable_provider_recovery_launch_failed', {
-          source,
-          taskId: task.id,
-          ticketId: task.ticketId,
-          runId: durableRun.id,
-          sessionId: durableRun.sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
-    }
+    // Launching directly from projection reconciliation bypasses the durable restart event and
+    // retry window. A fast provider failure would then leave this projection as `running` while
+    // the durable row returned to `waiting`, causing a full provider/prompt relaunch every tick.
+    // Durable maintenance owns relaunch: it claims the exact row, reserves provider capacity, and
+    // records a bounded restart event before dispatch.
     return true;
   }
   private isUnresolvedTodoFailure(run: TaskRunDetail | null | undefined): boolean {

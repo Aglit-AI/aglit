@@ -4326,6 +4326,7 @@ export class AgentManagementService {
     let toolName!: string;
     let args: Record<string, any> = {};
     let requestSessionId: string | undefined;
+    let requestSessionPathHint: string | undefined;
     let sessionPath: string | undefined;
     let normalizedToolReason: string | null = null;
     let normalizedToolRiskScore: number | null = null;
@@ -4364,14 +4365,14 @@ export class AgentManagementService {
       if (!requestSessionId) {
         requestSessionId = this.inferSessionIdFromToolArgs(args);
       }
-      if (!requestSessionId) {
-        const sessionPathHint =
-          typeof _meta.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
-        if (sessionPathHint) {
-          const normalized = path.basename(sessionPathHint);
-          if (normalized && normalized !== '.' && normalized !== '..') {
-            requestSessionId = normalized;
-          }
+      requestSessionPathHint =
+        typeof _meta.sessionPath === 'string' && _meta.sessionPath.trim().length > 0
+          ? _meta.sessionPath.trim()
+          : undefined;
+      if (!requestSessionId && requestSessionPathHint) {
+        const normalized = path.basename(requestSessionPathHint);
+        if (normalized && normalized !== '.' && normalized !== '..') {
+          requestSessionId = normalized;
         }
       }
 
@@ -4480,10 +4481,13 @@ export class AgentManagementService {
       }
 
       if (!agentConfig && requestSessionId) {
-        const sessionPath = resolveSessionPath(this.storageManager, {
-          sessionId: requestSessionId,
-        });
-        const sessionConfig = readSessionConfig(sessionPath);
+        const agentRecoverySessionPath =
+          requestSessionPathHint ||
+          resolveSessionPath(this.storageManager, {
+            sessionId: requestSessionId,
+            agentId,
+          });
+        const sessionConfig = readSessionConfig(agentRecoverySessionPath);
         const workspaceId =
           typeof sessionConfig?.workspaceId === 'string' ? sessionConfig.workspaceId.trim() : '';
         if (workspaceId) {
@@ -4776,14 +4780,14 @@ export class AgentManagementService {
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
       // as it contains the correct path for dev/prod environments.
       // Fall back to building from requestSessionId using storageManager.
-      const sessionPathFromMeta =
-        typeof _meta?.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
-
-      if (sessionPathFromMeta) {
-        sessionPath = sessionPathFromMeta;
+      if (requestSessionPathHint) {
+        sessionPath = requestSessionPathHint;
       } else if (requestSessionId) {
         // Use storageManager to get correct base path (handles dev/prod environments)
-        sessionPath = resolveSessionPath(this.storageManager, { sessionId: requestSessionId });
+        sessionPath = resolveSessionPath(this.storageManager, {
+          sessionId: requestSessionId,
+          agentId,
+        });
       }
 
       if (requestSessionId && sessionPath) {
