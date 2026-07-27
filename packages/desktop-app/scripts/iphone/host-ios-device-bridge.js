@@ -1603,10 +1603,30 @@ async function runWdaPythonAction(udid, payload, passcode) {
 import asyncio, json, os, sys, unicodedata
 from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.services.wda import WdaServiceClient
+from pymobiledevice3.tunneld.api import TUNNELD_DEFAULT_ADDRESS, get_tunneld_devices
 
 async def main():
     payload = json.loads(sys.argv[2])
-    service_provider = await create_using_usbmux(sys.argv[1])
+    target_udid = sys.argv[1]
+    service_provider = None
+    tunnel_providers = []
+    try:
+        tunnel_providers = await get_tunneld_devices(TUNNELD_DEFAULT_ADDRESS)
+        service_provider = next(
+            (provider for provider in tunnel_providers if provider.udid == target_udid),
+            None,
+        )
+    except Exception:
+        tunnel_providers = []
+    if service_provider is None:
+        service_provider = await create_using_usbmux(target_udid)
+    for provider in tunnel_providers:
+        if provider is service_provider:
+            continue
+        try:
+            await provider.close()
+        except Exception:
+            pass
     client = WdaServiceClient(service_provider, timeout=float(payload.get("timeout", 10)))
     async def close_service_provider():
         try:
@@ -2059,6 +2079,9 @@ async def main():
         else:
             session_id = await start_session(bundle_id=bundle_id)
         try:
+            settle_seconds = max(0.0, float(payload.get("settleSeconds", 0)))
+            if settle_seconds:
+                await asyncio.sleep(settle_seconds)
             returned = await run_action(session_id)
             if not returned:
                 print(json.dumps({"ok": True, "sessionId": session_id, "attempt": attempt + 1}), flush=True)
@@ -2089,8 +2112,10 @@ async def main():
 asyncio.run(main())
 `;
   const actionTimeoutMs = Number.parseInt(String(payload.timeoutMs || WDA_TIMEOUT_MS), 10);
+  const settleTimeoutMs = Math.max(0, Number(payload.settleSeconds || 0) * 1000);
   const effectiveTimeoutMs =
-    Number.isFinite(actionTimeoutMs) && actionTimeoutMs > 0 ? actionTimeoutMs : WDA_TIMEOUT_MS;
+    (Number.isFinite(actionTimeoutMs) && actionTimeoutMs > 0 ? actionTimeoutMs : WDA_TIMEOUT_MS) +
+    settleTimeoutMs;
   const result = resultPayload(
     await run(
       pythonBin(),
@@ -3219,6 +3244,7 @@ async function mobileActionUnlocked(payload) {
       systemUi: payload.systemUi,
       authorizeXCTest: payload.authorizeXCTest,
       passcode: payload.passcode,
+      settleSeconds: payload.settleSeconds,
       coordinateConversion: point,
     });
   }
@@ -3486,12 +3512,19 @@ async function mobileActionUnlocked(payload) {
 
 async function mobileAction(payload) {
   if (!payload.udid) throw new Error('Missing udid');
+  const operationTimeoutMs =
+    payload.action === 'complete-email-login-wait' || payload.action === 'completeEmailLoginWait'
+      ? 310_000
+      : (payload.action === 'verify-email-code' || payload.action === 'verifyEmailCode') &&
+          payload.targetUrl
+        ? 120_000
+        : 120_000;
   return await runMobileActionOperation(payload.udid, async () => {
     activeMobileActionUdids.add(payload.udid);
     try {
       return await withTimeout(
         mobileActionUnlocked(payload),
-        45_000,
+        operationTimeoutMs,
         `physical iPhone ${payload.action || 'action'}`
       );
     } finally {
