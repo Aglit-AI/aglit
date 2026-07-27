@@ -34,7 +34,7 @@ const iosWdaTimeoutMs = process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '15000';
 // The XCTest process is intentionally persistent and is reaped by the bridge's
 // five-minute idle timer. Keep the XCTest launch-test timeout comfortably above
 // that TTL so normal mobile QA does not pay repeated cold-start costs.
-const iosWdaRunnerTimeoutMs = process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '900000';
+const iosWdaRunnerTimeoutMs = process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '3600000';
 const iosHidTimeoutMs = process.env.AGLIT_IOS_HID_TIMEOUT_MS || '6000';
 const iosFallbackInstallTimeoutMs = process.env.AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS || '180000';
 const homeDir = os.homedir();
@@ -325,7 +325,7 @@ function main() {
     <key>AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS</key>
     <string>${xmlEscape(iosWdaRunnerTimeoutMs)}</string>
     <key>AGLIT_IOS_WDA_RUNNER_IDLE_TTL_MS</key>
-    <string>1800000</string>
+    <string>3600000</string>
     <key>AGLIT_IOS_HID_TIMEOUT_MS</key>
     <string>${xmlEscape(iosHidTimeoutMs)}</string>
     <key>AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS</key>
