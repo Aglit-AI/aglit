@@ -4134,9 +4134,13 @@ async function mobileActionUnlocked(payload) {
 
 async function mobileAction(payload) {
   if (!payload.udid) throw new Error('Missing udid');
+  const requestedEmailCodeWaitMs = Math.max(
+    30_000,
+    Math.min(900_000, Number(payload.codeWaitSeconds || 900) * 1000)
+  );
   const operationTimeoutMs =
     payload.action === 'complete-email-login-wait' || payload.action === 'completeEmailLoginWait'
-      ? 310_000
+      ? requestedEmailCodeWaitMs + 90_000
       : (payload.action === 'verify-email-code' || payload.action === 'verifyEmailCode') &&
           payload.targetUrl
         ? 120_000
