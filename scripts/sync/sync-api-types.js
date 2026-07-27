@@ -28,10 +28,11 @@
  *   node scripts/sync/sync-api-types.js --watch
  */
 
-const { execSync, spawn } = require('child_process');
+const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const yaml = require('yaml');
+const { runOpenApiTypescript } = require('./run-openapi-typescript');
 
 const rootDir = path.resolve(__dirname, '..', '..');
 const apiDir = path.join(rootDir, 'packages/types/schema/api');
@@ -205,14 +206,7 @@ export type operations = {};
   try {
     console.log('[sync-api-types] Generating types from OpenAPI spec...');
 
-    // Run openapi-typescript
-    execSync(
-      `npx openapi-typescript "${mergedSpecPath}" -o "${outputPath}"`,
-      {
-        stdio: 'inherit',
-        cwd: rootDir
-      }
-    );
+    runOpenApiTypescript({ rootDir, schemaPath: mergedSpecPath, outputPath });
 
     console.log('[sync-api-types] Generated API types at:', outputPath);
 

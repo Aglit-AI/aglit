@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
-const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const yaml = require('yaml');
+const { runOpenApiTypescript } = require('./run-openapi-typescript');
 
 const rootDir = path.resolve(__dirname, '..', '..');
 const schemaPath = path.join(rootDir, 'packages/types/schema/public-api.openapi.yaml');
@@ -300,22 +300,7 @@ function generateTypes() {
   }
 
   ensureDirectoryExists(outputPath);
-  const openApiTypescriptCliPath = path.join(
-    rootDir,
-    'node_modules',
-    'openapi-typescript',
-    'bin',
-    'cli.js'
-  );
-  if (!fs.existsSync(openApiTypescriptCliPath)) {
-    throw new Error(
-      `openapi-typescript CLI not found at ${openApiTypescriptCliPath}; install workspace dependencies first`
-    );
-  }
-  execFileSync(process.execPath, [openApiTypescriptCliPath, schemaPath, '-o', outputPath], {
-    stdio: 'inherit',
-    cwd: rootDir,
-  });
+  runOpenApiTypescript({ rootDir, schemaPath, outputPath });
 
   const generatedContent = fs.readFileSync(outputPath, 'utf8');
   const spec = yaml.parse(fs.readFileSync(schemaPath, 'utf8'));
