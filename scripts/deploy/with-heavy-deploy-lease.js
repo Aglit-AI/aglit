@@ -207,6 +207,16 @@ async function main() {
     detached: process.platform !== 'win32',
     shell: process.platform === 'win32',
   });
+  if (lowerManagedDesktopPriority && child.pid) {
+    try {
+      os.setPriority(child.pid, 10);
+      console.log(`[HeavyDeployLease] Enforced ${label} child nice +10 (pid=${child.pid}).`);
+    } catch (error) {
+      console.warn(
+        `[HeavyDeployLease] Unable to enforce ${label} child priority: ${error.message}`
+      );
+    }
+  }
   child.once('error', error => {
     console.error(`[HeavyDeployLease] Failed to start ${label}: ${error.message}`);
     release();
