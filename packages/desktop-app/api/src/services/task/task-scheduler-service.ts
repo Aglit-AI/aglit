@@ -256,6 +256,7 @@ const DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS = 60_000;
 // normal admission limits still decide when P1/P2 work may consume a provider slot.
 const DEFAULT_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
 const P0_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
+const TASK_PROGRESS_NOTIFICATION_FALLBACK_GRACE_MS = 2 * 60_000;
 const TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX = 'The task provider was interrupted.';
 // Token resolution and provider bootstrap can exceed 20 seconds under deploy/build pressure.
 // Keep the claimed owner long enough for a legitimately launched provider to attach, while
@@ -1914,11 +1915,50 @@ export class TaskSchedulerService {
     if (await this.durableRuntime.getEvent(progressEventKey)) return;
 
     const nudgeEventKey = `task-progress-nudge:${run.taskId}:${run.id}:${interval}`;
-    if (await this.durableRuntime.getEvent(nudgeEventKey)) return;
-
     const task = await this.taskService.getTaskForExecution(run.taskId);
     const agentId = task ? getConfiguredTaskAgentId(task) : undefined;
     if (!task || !agentId) return;
+
+    const nudgeEvent = await this.durableRuntime.getEvent(nudgeEventKey);
+    if (nudgeEvent) {
+      if (Date.now() - nudgeEvent.createdAt < TASK_PROGRESS_NOTIFICATION_FALLBACK_GRACE_MS) {
+        return;
+      }
+
+      // A queued follow-up is only a request for the busy provider to report progress. Providers
+      // can reject that invocation while a turn is active, leaving the durable nudge recorded but
+      // no notification delivered. After a bounded grace period, execute the canonical avatar
+      // checkpoint directly with task/run metadata. The avatar tool owns the same durable
+      // progress claim as agent-authored updates, so this remains exactly-once and requires no
+      // session projection or giant-history read.
+      await this.toolsProviderService.executeTool(
+        TOOL_IDS.avatar,
+        {
+          action: 'speak',
+          text: `${task.name} is still running. The agent has not emitted a detailed checkpoint yet and is continuing the current acceptance gate.`,
+        },
+        {
+          id: `${progressEventKey}:fallback`,
+          agentId,
+          sessionId: run.sessionId,
+          metadata: {
+            taskId: run.taskId,
+            taskRunId: run.id,
+            taskName: task.name,
+            taskProgressInterval: interval,
+            taskProgressFallback: true,
+          },
+        }
+      );
+      appendTaskSchedulerDebugLog('task.progress_notification.fallback', {
+        source,
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        interval,
+      });
+      return;
+    }
 
     // Claim before dispatch so scheduler restarts or overlapping ticks cannot spam the session.
     // The actual notification remains independently claimed by p1_avatar after the agent supplies
