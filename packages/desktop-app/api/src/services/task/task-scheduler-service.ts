@@ -257,6 +257,15 @@ const TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX = 'The task provider was interrupted
 // Keep the claimed owner long enough for a legitimately launched provider to attach, while
 // remaining below the two-minute startup grace used to recover genuinely dead launches.
 const DEFAULT_TASK_PROVIDER_REATTACH_WAIT_MS = 60_000;
+const DURABLE_RECOVERY_STATE_RANK: Record<DurableTaskRun['state'], number> = {
+  waiting: 0,
+  running: 1,
+  starting: 2,
+  failed: 3,
+  paused: 4,
+  succeeded: 5,
+  cancelled: 6,
+};
 const RUNNING_ONE_TIME_TASK_RECONCILE_INTERVAL_MS = 30_000;
 const DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS = 60_000;
 const TASK_SCHEDULER_DEBUG_LOG_MAX_BYTES = 8 * 1024 * 1024;
@@ -2120,7 +2129,12 @@ export class TaskSchedulerService {
   }
 
   private async reconcileRecoveredDurableRuns(): Promise<void> {
+    const maintenanceStartedAt = Date.now();
     const runs = await this.durableRuntime.listRecoveryCandidates(500);
+    appendTaskSchedulerDebugLog('durable_runtime.maintenance_started', {
+      candidateCount: runs.length,
+      waitingCount: runs.filter(run => run.state === 'waiting').length,
+    });
     // Durable maintenance is authoritative for these rows. Remember them for the scheduling pass
     // so ensureNextRun does not resolve the same persisted task/run/session projections again.
     // On large recovered queues that duplicate work read giant historical sessions for every
@@ -2175,7 +2189,30 @@ export class TaskSchedulerService {
       }
       await this.reconcileLiveProviderPersistedRun(run);
     }
-    for (const run of runs) {
+    // Admission is the latency-sensitive half of recovery. Process launchable waiting rows before
+    // historical running/failed projections: those projections may require bounded timeline reads
+    // or a provider reattach wait, and one slow old session must never strand a free execution
+    // slot. Durable claim remains the atomic boundary, so this ordering cannot duplicate a run.
+    const maintenanceRuns = [...runs].sort((left, right) => {
+      const stateDelta =
+        DURABLE_RECOVERY_STATE_RANK[left.state] - DURABLE_RECOVERY_STATE_RANK[right.state];
+      if (stateDelta !== 0) return stateDelta;
+      if (left.priority !== right.priority) {
+        const priorityRank = { p0: 0, p1: 1, p2: 2 } as const;
+        return priorityRank[left.priority] - priorityRank[right.priority];
+      }
+      return right.updatedAt - left.updatedAt || right.enqueuedAt - left.enqueuedAt;
+    });
+    for (const run of maintenanceRuns) {
+      const runStartedAt = Date.now();
+      appendTaskSchedulerDebugLog('durable_runtime.maintenance_run_started', {
+        taskId: run.taskId,
+        runId: run.id,
+        state: run.state,
+        priority: run.priority,
+        attempt: run.attempt,
+      });
+      try {
       if (run.attempt === 0) continue;
       let task: Task | null = null;
       if (
@@ -2557,7 +2594,19 @@ export class TaskSchedulerService {
           nextRunAt: null,
         });
       }
+      } finally {
+        appendTaskSchedulerDebugLog('durable_runtime.maintenance_run_finished', {
+          taskId: run.taskId,
+          runId: run.id,
+          state: run.state,
+          durationMs: Date.now() - runStartedAt,
+        });
+      }
     }
+    appendTaskSchedulerDebugLog('durable_runtime.maintenance_finished', {
+      candidateCount: runs.length,
+      durationMs: Date.now() - maintenanceStartedAt,
+    });
   }
 
   private async resolveEmailApprovalReply(
