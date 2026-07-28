@@ -9144,6 +9144,17 @@ async function acquireCommittedSourceCacheLock(lockPath) {
       if (error?.code !== 'EEXIST') {
         throw error;
       }
+      let lockOwnerPid = null;
+      try {
+        const lockOwner = JSON.parse(fs.readFileSync(path.join(lockPath, 'owner.json'), 'utf8'));
+        lockOwnerPid = Number(lockOwner?.pid);
+      } catch {
+        // A competing process may still be writing its owner record.
+      }
+      if (isPositiveInteger(lockOwnerPid) && !processExists(lockOwnerPid)) {
+        fs.rmSync(lockPath, { recursive: true, force: true });
+        continue;
+      }
       let lockAgeMs = Number.POSITIVE_INFINITY;
       try {
         lockAgeMs = Date.now() - fs.statSync(lockPath).mtimeMs;
