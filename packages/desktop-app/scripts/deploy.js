@@ -9345,9 +9345,24 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     log(`Materialized committed deploy source ${sourceCommit} at ${sourceRoot}.`);
     log(`Committed-source manifest: ${manifestPath}`);
     const pnpmExecutable = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+    // This checkout only builds the managed bundle for the current macOS host. Explicitly fence
+    // pnpm's optional dependency graph to that host architecture; otherwise a frozen workspace
+    // install fetches every Codex, Claude, Copilot, FFmpeg, Sharp, and Nx binary variant recorded
+    // in the shared cross-platform lockfile. Besides adding minutes to an API-only rollout, those
+    // unused Linux/Windows payloads repopulate the content store by several gigabytes and can
+    // exhaust the deploy host before promotion.
+    const installPlatformArgs = ['--os', process.platform, '--cpu', process.arch];
+    log(`Installing committed-source dependencies for ${process.platform}-${process.arch} only.`);
     execFileSync(
       pnpmExecutable,
-      ['install', '--prefer-offline', '--frozen-lockfile', '--filter', '@aglit-ai/desktop-app...'],
+      [
+        'install',
+        '--prefer-offline',
+        '--frozen-lockfile',
+        '--filter',
+        '@aglit-ai/desktop-app...',
+        ...installPlatformArgs,
+      ],
       {
         cwd: sourceRoot,
         env: deployCommandEnv(process.env),
