@@ -28,9 +28,7 @@ function lowerDeployProcessPriority() {
     if (currentPriority < deployPriority) {
       os.setPriority(process.pid, deployPriority);
     }
-    console.log(
-      `[Deploy] Running build/deploy process at nice +${deployPriority} with background I/O.`
-    );
+    console.log(`[Deploy] Running build/deploy process at nice +${deployPriority}.`);
   } catch (error) {
     console.warn(
       '[Deploy] Unable to lower build/deploy process priority:',
@@ -147,11 +145,13 @@ function lowerPriorityCommand(command) {
   }
 
   if (process.platform === 'darwin') {
-    // Apply the demotion at the expensive-child boundary. Some deploy wrappers
-    // reset their own nice value, while managed terminals may already inherit
-    // the platform maximum (+20). `nice` safely preserves that lower priority
-    // when the parent is already at or below the requested scheduling class.
-    return `taskpolicy -b nice -n 10 sh -c ${shellQuote(command)}`;
+    // The deploy process is already demoted once by lowerDeployProcessPriority(), and the managed
+    // lease keeps the whole process group at the intended absolute nice value. Descendants inherit
+    // that priority. Wrapping every command in `taskpolicy -b nice -n 10` compounded nice +10 into
+    // +20 and put filesystem work into Darwin background I/O: under a live desktop stream, a 47 MB
+    // local copy fell below 100 KB/s and a four-second SWC build took several minutes. Keep the CPU
+    // demotion, but do not starve the deploy's disk operations or add a second nice increment.
+    return command;
   }
   return `sh -c ${shellQuote(command)}`;
 }
