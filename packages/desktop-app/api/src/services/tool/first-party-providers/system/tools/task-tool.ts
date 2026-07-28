@@ -823,11 +823,19 @@ export class TaskTool extends BaseTool {
     const scopedWorkspaceId = getScopedWorkspaceId(args);
     const defaultWorkspaceId = getDefaultWorkspaceId(args);
     const strictWorkspaceScope = shouldUseStrictWorkspaceScope(args);
-    const tasks = await this.taskService.listTasks({
-      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
-      ...(defaultWorkspaceId && !strictWorkspaceScope ? { defaultWorkspaceId } : {}),
-      includeLatestRuns: false,
-    });
+    // An explicit task identifier is already a complete routing key. Resolving it by listing the
+    // entire workspace turns a deterministic continuation into an O(all tasks) read and used to
+    // hydrate hundreds of unrelated records before touching the requested run. Keep the broad
+    // scan only for the session-only fallback where no task identity is available.
+    const tasks = taskId
+      ? [await this.resolveAccessibleTask(taskId, args)].filter(
+          (task): task is Task => task !== null
+        )
+      : await this.taskService.listTasks({
+          ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
+          ...(defaultWorkspaceId && !strictWorkspaceScope ? { defaultWorkspaceId } : {}),
+          includeLatestRuns: false,
+        });
 
     const accessibleTasks = tasks
       .filter(
