@@ -530,13 +530,7 @@ export function useVisualStreamInteraction({
   );
 
   const mouseDown = useCallback(
-    async ({
-      x,
-      y,
-      clickType = 'left',
-      coordinateSystem,
-      reliable = false,
-    }: Omit<ClickParams, 'reason'> & { reliable?: boolean }) => {
+    async ({ x, y, clickType = 'left', coordinateSystem }: Omit<ClickParams, 'reason'>) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
@@ -624,7 +618,13 @@ export function useVisualStreamInteraction({
   );
 
   const mouseDrag = useCallback(
-    async ({ x, y, clickType = 'left', coordinateSystem }: Omit<ClickParams, 'reason'>) => {
+    async ({
+      x,
+      y,
+      clickType = 'left',
+      coordinateSystem,
+      reliable = false,
+    }: Omit<ClickParams, 'reason'> & { reliable?: boolean }) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;

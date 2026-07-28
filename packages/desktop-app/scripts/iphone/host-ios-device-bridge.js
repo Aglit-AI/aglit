@@ -1788,7 +1788,10 @@ async def main():
             await client._request_json(
                 "POST",
                 f"/session/{session_id}/element/{input_id}/value",
-                {"value": list(code)},
+                # React Native rebinds the controlled OTP field while its value
+                # changes. One WDA token keeps the element stable for the full
+                # code instead of losing the transport between individual digits.
+                {"value": [code]},
             )
             actual_code = None
             for attribute in ("value", "text"):
@@ -1999,7 +2002,7 @@ async def main():
             await client._request_json(
                 "POST",
                 f"/session/{session_id}/element/{code_id}/value",
-                {"value": list(code)},
+                {"value": [code]},
             )
             actual_code = await read_element_value(code_id)
             if actual_code != code and actual_code and code.startswith(actual_code):
@@ -2129,7 +2132,7 @@ async def main():
             await client._request_json(
                 "POST",
                 f"/session/{session_id}/element/{code_id}/value",
-                {"value": list(code)},
+                {"value": [code]},
             )
             actual_code = await read_wait_element_value(code_id)
             if actual_code != code and actual_code and code.startswith(actual_code):
@@ -3986,6 +3989,7 @@ async function mobileActionUnlocked(payload) {
       startY: start.y,
       endX: end.x,
       endY: end.y,
+      duration: Number(payload.duration ?? 0.2),
       bundleId: payload.bundleId,
       systemUi: payload.systemUi,
       authorizeXCTest: payload.authorizeXCTest,
