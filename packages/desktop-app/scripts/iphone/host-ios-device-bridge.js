@@ -1062,14 +1062,12 @@ async function unlockWithoutPasscode(udid, bundleId) {
   const steps = [{ name: 'wake', result: await wakeDevice(udid) }];
   await sleep(350);
 
-  const beforeSource = await runWdaPythonAction(
-    udid,
-    { action: 'source', bundleId },
-    ''
-  ).catch(error => ({
-    ok: false,
-    error: error?.message || String(error),
-  }));
+  const beforeSource = await runWdaPythonAction(udid, { action: 'source', bundleId }, '').catch(
+    error => ({
+      ok: false,
+      error: error?.message || String(error),
+    })
+  );
   steps.push({ name: 'source-before-swipe', result: beforeSource });
   if (beforeSource?.ok === true && !sourceLooksLocked(beforeSource.source)) {
     return {
@@ -1090,14 +1088,12 @@ async function unlockWithoutPasscode(udid, bundleId) {
   steps.push({ name: 'swipe-up-no-passcode', result: swipe });
   await sleep(1000);
 
-  const afterSource = await runWdaPythonAction(
-    udid,
-    { action: 'source', bundleId },
-    ''
-  ).catch(error => ({
-    ok: false,
-    error: error?.message || String(error),
-  }));
+  const afterSource = await runWdaPythonAction(udid, { action: 'source', bundleId }, '').catch(
+    error => ({
+      ok: false,
+      error: error?.message || String(error),
+    })
+  );
   steps.push({ name: 'source-after-swipe', result: afterSource });
   const stillLocked = afterSource?.ok === true && sourceLooksLocked(afterSource.source);
   const verified = afterSource?.ok === true && !stillLocked;
@@ -2365,9 +2361,14 @@ async def main():
                     await client._request_json(
                         "POST",
                         f"/session/{session_id}/element/{element_id}/value",
-                        {"value": list(text)},
+                        # Send one value token so React Native controlled inputs cannot
+                        # re-render between WDA's individual array entries and drop keys.
+                        {"value": [text]},
                     )
                 else:
+                    # send_keys targets the focused element, not element_id. Clearing can
+                    # rebind a controlled input, so explicitly focus the fresh element.
+                    await client.click(element_id, session_id=session_id)
                     await client.send_keys(text, session_id=session_id)
                 actual = await read_value()
                 attempts.append({"method": method, "actualValue": actual})

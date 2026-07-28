@@ -24,10 +24,7 @@ test('Home prefers WDA homescreen on Face ID devices and keeps HID as fallback',
     bridgeSource,
     /f"\/session\/\{session_id\}\/wda\/deactivateApp"[\s\S]*\{"duration": -1\}/
   );
-  assert.match(
-    bridgeSource,
-    /"POST", f"\/session\/\{session_id\}\/wda\/homescreen", \{\}/
-  );
+  assert.match(bridgeSource, /"POST", f"\/session\/\{session_id\}\/wda\/homescreen", \{\}/);
   assert.match(
     bridgeSource,
     /f"\/session\/\{session_id\}\/wda\/pressButton"[\s\S]*\{"name": "home"\}/
@@ -87,17 +84,20 @@ test('Metro proxy prefers and validates the device-specific USB developer tunnel
   assert.match(bridgeSource, /validateMetroProxyState\(state\)/);
   assert.match(bridgeSource, /getUsbTunnelHostAddress\(state\.udid, 1\)/);
   assert.match(bridgeSource, /state\.server\?\.address\(\)\?\.address/);
-  assert.match(bridgeSource, /validateMetroUpstreamFromHost\(state\.targetHost, state\.targetPort\)/);
+  assert.match(
+    bridgeSource,
+    /validateMetroUpstreamFromHost\(state\.targetHost, state\.targetPort\)/
+  );
   assert.match(bridgeSource, /proxyServer\.on\('clientError'/);
 });
 
 test('Metro proxy replaces listeners created for an incompatible transport or device', () => {
-  assert.match(bridgeSource, /function isMetroProxyStateCompatible\(state, \{ transport, udid \}\)/);
-  assert.match(bridgeSource, /state\.transport === transport/);
   assert.match(
     bridgeSource,
-    /transport !== 'usb-developer-tunnel' \|\| state\.udid === udid/
+    /function isMetroProxyStateCompatible\(state, \{ transport, udid \}\)/
   );
+  assert.match(bridgeSource, /state\.transport === transport/);
+  assert.match(bridgeSource, /transport !== 'usb-developer-tunnel' \|\| state\.udid === udid/);
   assert.match(
     bridgeSource,
     /if \(\s*existingState &&\s*!isMetroProxyStateCompatible\(existingState, \{ transport, udid: normalizedUdid \}\)\s*\)/
@@ -137,6 +137,12 @@ test('indexed text entry preserves visual order across regular and secure fields
   const clearEnd = setValueSource.indexOf('\n            attempts = []', clearStart);
   assert.doesNotMatch(setValueSource.slice(clearStart, clearEnd), /client\.click/);
   assert.match(setValueSource, /payload\.get\("clearBeforeSet", True\)/);
+  assert.match(setValueSource, /\{"value": \[text\]\}/);
+  assert.doesNotMatch(setValueSource, /\{"value": list\(text\)\}/);
+  assert.match(
+    setValueSource,
+    /else:\s+# send_keys targets[\s\S]*await client\.click\(element_id, session_id=session_id\)[\s\S]*await client\.send_keys\(text, session_id=session_id\)/
+  );
   assert.match(setValueSource, /actual == text/);
   assert.match(
     bridgeSource,
@@ -156,10 +162,7 @@ test('indexed text entry preserves visual order across regular and secure fields
 test('screenshot capture preserves time for the working tunneled DVT fallback', () => {
   assert.match(bridgeSource, /timeoutMs: Math\.min\(deadline\.remaining\(\), 3000\)/);
   assert.match(bridgeSource, /timeoutMs: Math\.min\(deadline\.remaining\(\), 4000\)/);
-  assert.match(
-    bridgeSource,
-    /\['developer', 'dvt', 'screenshot', '--tunnel', udid, outputPath\]/
-  );
+  assert.match(bridgeSource, /\['developer', 'dvt', 'screenshot', '--tunnel', udid, outputPath\]/);
   assert.doesNotMatch(
     bridgeSource,
     /\['developer', 'dvt', 'screenshot', outputPath, '--udid', udid\]/
@@ -175,7 +178,7 @@ test('physical app launch closes stale SpringBoard WDA focus first', () => {
   assert.match(launchSource, /stopWdaRunner\(udid, staleWdaRunner\)/);
   assert.ok(
     launchSource.indexOf('stopWdaRunner(udid, staleWdaRunner)') <
-      launchSource.indexOf("if (payloadUrl)"),
+      launchSource.indexOf('if (payloadUrl)'),
     'stale WDA focus must be released before either launch backend runs'
   );
 });
