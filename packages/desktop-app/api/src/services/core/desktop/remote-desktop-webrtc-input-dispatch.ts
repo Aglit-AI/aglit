@@ -89,11 +89,10 @@ const getDesktopInputBindingKey = (sessionId: string, target: WebRtcInputTarget)
   if (chatSessionId !== sessionId.trim()) {
     throw new Error('WebRTC input chatSessionId does not match the dispatch session');
   }
-  // Viewer/control WebRTC sessions are recreated after reconnects. Keep the
-  // clicked-window authorization bound to the stable authenticated chat stream
-  // so input survives transport rotation; each packet still has to provide an
-  // explicit WebRTC session above.
-  return `${chatSessionId}\u0000${streamId}`;
+  // A click authorizes keyboard ownership for one explicit remote target.
+  // Reconnects must click again so a stale WebRTC session cannot reuse the PID
+  // selected by a newer controller on the same chat stream.
+  return `${chatSessionId}\u0000${streamId}\u0000${webrtcSessionId}`;
 };
 
 const isAglitDesktopWindow = (appId: string): boolean =>
@@ -1690,17 +1689,13 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       case 'mouseDrag':
       case 'mouseUp': {
         const point = await pointFor(message);
-        await dispatchMacWebRtcInput(
-          {
-            type: message.type,
-            x: point.x,
-            y: point.y,
-            clickType: message.clickType ?? 'left',
-            pid: target.processId,
-          },
-          undefined,
-          message.type === 'mouseDrag' ? { waitForResponse: false } : undefined
-        );
+        await dispatchMacWebRtcInput({
+          type: message.type,
+          x: point.x,
+          y: point.y,
+          clickType: message.clickType ?? 'left',
+          pid: target.processId,
+        });
         return true;
       }
       case 'drag': {
@@ -1735,23 +1730,20 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         return true;
       }
       case 'type':
-        await dispatchMacWebRtcInput(
-          { type: 'type', text: message.text, pid: target.processId },
-          undefined,
-          { waitForResponse: false }
-        );
+        await dispatchMacWebRtcInput({
+          type: 'type',
+          text: message.text,
+          pid: target.processId,
+          windowNumber: target.windowId,
+        });
         return true;
       case 'key':
-        await dispatchMacWebRtcInput(
-          {
-            type: 'key',
-            key: message.key,
-            modifiers: message.modifiers,
-            pid: target.processId,
-          },
-          undefined,
-          { waitForResponse: false }
-        );
+        await dispatchMacWebRtcInput({
+          type: 'key',
+          key: message.key,
+          modifiers: message.modifiers,
+          pid: target.processId,
+        });
         return true;
       case 'clipboard':
         await writeRemoteClipboardText(message.text);
@@ -1873,16 +1865,12 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       });
     }
     try {
-      await dispatchMacWebRtcInput(
-        {
-          type: message.type,
-          x: point.x,
-          y: point.y,
-          clickType: message.clickType ?? 'left',
-        },
-        undefined,
-        message.type === 'mouseDrag' ? { waitForResponse: false } : undefined
-      );
+      await dispatchMacWebRtcInput({
+        type: message.type,
+        x: point.x,
+        y: point.y,
+        clickType: message.clickType ?? 'left',
+      });
       return true;
     } catch (error) {
       console.warn(
@@ -1939,15 +1927,12 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
   if (message.type === 'type') {
     try {
       const binding = await resolveDesktopInputBinding(sessionId, message.target);
-      await dispatchMacWebRtcInput(
-        {
-          type: 'type',
-          text: message.text,
-          pid: binding.processId,
-        },
-        undefined,
-        { waitForResponse: false }
-      );
+      await dispatchMacWebRtcInput({
+        type: 'type',
+        text: message.text,
+        pid: binding.processId,
+        windowNumber: binding.windowId,
+      });
       return true;
     } catch (error) {
       console.warn('[remote-desktop-webrtc-input] targeted desktop type failed', error);
@@ -1971,16 +1956,12 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
   if (message.type === 'key') {
     try {
       const binding = await resolveDesktopInputBinding(sessionId, message.target);
-      await dispatchMacWebRtcInput(
-        {
-          type: 'key',
-          key: message.key,
-          modifiers: message.modifiers,
-          pid: binding.processId,
-        },
-        undefined,
-        { waitForResponse: false }
-      );
+      await dispatchMacWebRtcInput({
+        type: 'key',
+        key: message.key,
+        modifiers: message.modifiers,
+        pid: binding.processId,
+      });
       return true;
     } catch (error) {
       console.warn('[remote-desktop-webrtc-input] targeted desktop key failed', error);
