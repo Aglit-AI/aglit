@@ -2177,7 +2177,7 @@ export class TaskSchedulerService {
   }
 
   private async reconcileLiveProviderPersistedRun(run: DurableTaskRun): Promise<void> {
-    const task = await this.taskService.getTask(run.taskId).catch(() => null);
+    const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
     if (task?.status !== 'active') return;
     const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
     if (
@@ -2225,6 +2225,7 @@ export class TaskSchedulerService {
     this.updateDurableRecoveryProjection(runs);
     const liveRunsByTaskSession = new Map<string, (typeof runs)[number]>();
     const liveRunsByTask = new Map<string, (typeof runs)[number]>();
+    const liveProviderRunIds = new Set<string>();
     for (const run of runs) {
       if (
         !run.sessionId ||
@@ -2235,6 +2236,7 @@ export class TaskSchedulerService {
         continue;
       }
       const key = `${run.taskId}\u0000${run.sessionId}`;
+      liveProviderRunIds.add(run.id);
       const current = liveRunsByTaskSession.get(key);
       if (!current || run.enqueuedAt > current.enqueuedAt) {
         liveRunsByTaskSession.set(key, run);
@@ -2270,9 +2272,19 @@ export class TaskSchedulerService {
     // historical running/failed projections: those projections may require bounded timeline reads
     // or a provider reattach wait, and one slow old session must never strand a free execution
     // slot. Durable claim remains the atomic boundary, so this ordering cannot duplicate a run.
+    // A prior generation can leave a run in `starting`/`running` after its provider has died.
+    // Treat that projection like `waiting` for admission ordering; otherwise a lower-priority
+    // waiting run starts first and the stale higher-priority owner can sit behind the entire
+    // historical recovery scan. Live providers were identified above without another process
+    // or filesystem scan and remain behind launchable work because their leases are already
+    // renewed synchronously before this detached maintenance pass.
+    const recoveryRank = (run: DurableTaskRun): number =>
+      run.state === 'waiting' ||
+      ((run.state === 'starting' || run.state === 'running') && !liveProviderRunIds.has(run.id))
+        ? 0
+        : DURABLE_RECOVERY_STATE_RANK[run.state] + 1;
     const maintenanceRuns = [...runs].sort((left, right) => {
-      const stateDelta =
-        DURABLE_RECOVERY_STATE_RANK[left.state] - DURABLE_RECOVERY_STATE_RANK[right.state];
+      const stateDelta = recoveryRank(left) - recoveryRank(right);
       if (stateDelta !== 0) return stateDelta;
       if (left.priority !== right.priority) {
         const priorityRank = { p0: 0, p1: 1, p2: 2 } as const;
@@ -2323,7 +2335,7 @@ export class TaskSchedulerService {
             Number.isFinite(priorOwnerPid) &&
             this.isManagedProviderProcessAlive(priorOwnerPid);
           if (!durableProviderAlive && !persistedProviderAlive && !priorOwnerStillEligible) {
-            task = await this.taskService.getTask(run.taskId).catch(() => null);
+            task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
             const persistedRun = await this.taskService
               .getTaskRun(run.taskId, run.id)
               .catch(() => null);
@@ -2397,7 +2409,7 @@ export class TaskSchedulerService {
           continue;
         }
         if (run.state === 'failed' && run.sessionId) {
-          task = await this.taskService.getTask(run.taskId).catch(() => null);
+          task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
           const latestRun = task ? await this.getLatestTaskRun(run.taskId) : null;
           if (
             task?.status === 'active' &&
@@ -2436,7 +2448,7 @@ export class TaskSchedulerService {
         if (admissionProbe.accepted) {
           admissionProbe.reservation.release();
         }
-        task ??= await this.taskService.getTask(run.taskId).catch(() => null);
+        task ??= await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
         if (await this.reconcileDurableRunTerminalHandoff(run, 'durable-maintenance')) {
           continue;
         }
@@ -2457,7 +2469,9 @@ export class TaskSchedulerService {
           // The task may be reactivated while this asynchronous maintenance pass is inspecting a
           // stale snapshot. Re-read immediately before changing durable state so resume cannot be
           // undone after it has atomically reopened the same run/session.
-          const currentTask = await this.taskService.getTask(run.taskId).catch(() => null);
+          const currentTask = await this.taskService
+            .getTaskForExecution(run.taskId)
+            .catch(() => null);
           if (currentTask?.status !== 'paused') continue;
           await this.durableRuntime.setState(run.id, 'paused');
           appendTaskSchedulerDebugLog('durable_runtime.paused_task_run_reconciled', {
