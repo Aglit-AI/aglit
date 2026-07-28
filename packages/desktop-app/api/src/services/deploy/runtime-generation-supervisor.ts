@@ -1162,12 +1162,7 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
       if (sourcePath.endsWith('.app')) {
         const requiredBundleEntries = [
           path.join('Contents', 'MacOS', 'Aglit AI'),
-          path.join(
-            'Contents',
-            'Frameworks',
-            'Electron Framework.framework',
-            'Electron Framework'
-          ),
+          path.join('Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework'),
           path.join(
             'Contents',
             'Frameworks',
@@ -5085,7 +5080,28 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         });
       } catch (error) {
         const failedGeneration = generation ? this.failGeneration(generation.id, error) : null;
-        await preparedApp?.rollback();
+        // Fail the promotion request closed before doing potentially slow filesystem cleanup.
+        // Removing an immutable app bundle can take minutes under VM I/O pressure. Keeping the
+        // HTTP response open for that cleanup makes the deploy client look live, while leaving
+        // active-generation recovery suppressed for the entire removal. Publish the preserved
+        // active generation immediately, restore recovery, and let cleanup finish afterward.
+        this.suppressActiveHealthRecoveryUntil = previousActiveRecoverySuppressionUntil;
+        if (this.promotionInFlightGenerationId === generationId) {
+          this.promotionInFlightGenerationId = null;
+        }
+        jsonResponse(res, 500, {
+          success: false,
+          error: 'Generation promotion failed; active generation was preserved',
+          generation: failedGeneration,
+          activeGenerationId: this.state.activeGenerationId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        await preparedApp?.rollback().catch(rollbackError => {
+          console.error(
+            `[DeploySupervisor] Failed to clean up rejected generation ${generationId}:`,
+            rollbackError
+          );
+        });
         if (persistentPublisherSuspended) {
           await this.options.persistentPublisherLifecycle?.resume?.().catch(resumeError => {
             console.error(
@@ -5095,13 +5111,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           });
           persistentPublisherSuspended = false;
         }
-        jsonResponse(res, 500, {
-          success: false,
-          error: 'Generation promotion failed; active generation was preserved',
-          generation: failedGeneration,
-          activeGenerationId: this.state.activeGenerationId,
-          message: error instanceof Error ? error.message : String(error),
-        });
       } finally {
         if (this.promotionInFlightGenerationId === generationId) {
           this.promotionInFlightGenerationId = null;
