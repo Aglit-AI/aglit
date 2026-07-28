@@ -367,17 +367,94 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     ]);
     await dispatchWebRtcInput('agent-1', 'session-1', typeMessage);
 
-    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith(
-      {
-        type: 'type',
-        text: 'hello',
-        pid: 4242,
-      },
-      undefined,
-      { waitForResponse: false }
-    );
+    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith({
+      type: 'type',
+      text: 'hello',
+      pid: 4242,
+      windowNumber: 72,
+    });
     expect(dispatchMacWebRtcInput).toHaveBeenCalledTimes(2);
     expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for native type completion per stream while independent streams continue', async () => {
+    setProcessPlatform('darwin');
+    const desktopService = {
+      getWindowById: jest.fn(async (windowId: number) => ({
+        bounds: { x: 0, y: 0, width: 800, height: 600 },
+        ownerName: windowId === 101 ? 'TextEdit' : 'Notes',
+        ownerProcessId: windowId === 101 ? 5101 : 5202,
+      })),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    let releaseFirst: (() => void) | undefined;
+    const firstNativeDispatch = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    (dispatchMacWebRtcInput as jest.Mock)
+      .mockImplementationOnce(() => firstNativeDispatch)
+      .mockResolvedValue(undefined);
+
+    const firstTarget = {
+      streamType: 'app' as const,
+      chatSessionId: 'session-1',
+      streamId: 'app-stream-1',
+      webrtcSessionId: 'webrtc-app-1',
+      appId: 'com.apple.TextEdit',
+      windowId: '101',
+    };
+    const secondTarget = {
+      ...firstTarget,
+      streamId: 'app-stream-2',
+      webrtcSessionId: 'webrtc-app-2',
+      appId: 'com.apple.Notes',
+      windowId: '202',
+    };
+
+    const first = dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target: firstTarget,
+      text: 'first-a',
+    });
+    const queuedBehindFirst = dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target: firstTarget,
+      text: 'first-b',
+    });
+    const independent = dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target: secondTarget,
+      text: 'second-a',
+    });
+
+    await independent;
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledTimes(2);
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(1, {
+      type: 'type',
+      text: 'first-a',
+      pid: 5101,
+      windowNumber: 101,
+    });
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(2, {
+      type: 'type',
+      text: 'second-a',
+      pid: 5202,
+      windowNumber: 202,
+    });
+
+    releaseFirst?.();
+    await Promise.all([first, queuedBehindFirst]);
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(3, {
+      type: 'type',
+      text: 'first-b',
+      pid: 5101,
+      windowNumber: 101,
+    });
   });
 
   it('preserves Shift+Enter modifiers for macOS desktop WebRTC key dispatch', async () => {
@@ -431,16 +508,12 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       modifiers: { shift: true },
     });
 
-    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith(
-      {
-        type: 'key',
-        key: 'enter',
-        modifiers: { shift: true },
-        pid: 4343,
-      },
-      undefined,
-      { waitForResponse: false }
-    );
+    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith({
+      type: 'key',
+      key: 'enter',
+      modifiers: { shift: true },
+      pid: 4343,
+    });
     expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
   });
 
@@ -503,11 +576,12 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       isFrontmost: true,
     });
     await typeDispatch;
-    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith(
-      { type: 'type', text: 'after click', pid: 4848 },
-      undefined,
-      { waitForResponse: false }
-    );
+    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith({
+      type: 'type',
+      text: 'after click',
+      pid: 4848,
+      windowNumber: 78,
+    });
   });
 
   it('does not let an older slow click capture overwrite a newer binding', async () => {
@@ -573,11 +647,12 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       text: 'newest target',
     });
 
-    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith(
-      { type: 'type', text: 'newest target', pid: 5050 },
-      undefined,
-      { waitForResponse: false }
-    );
+    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith({
+      type: 'type',
+      text: 'newest target',
+      pid: 5050,
+      windowNumber: 80,
+    });
   });
 
   it('keeps desktop typing pinned to the clicked PID without looking up the frontmost window', async () => {
@@ -636,16 +711,18 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     });
 
     expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
-    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
-      { type: 'type', text: 'fast path', pid: 4444 },
-      undefined,
-      { waitForResponse: false }
-    );
-    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
-      { type: 'key', key: 'enter', modifiers: undefined, pid: 4444 },
-      undefined,
-      { waitForResponse: false }
-    );
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
+      type: 'type',
+      text: 'fast path',
+      pid: 4444,
+      windowNumber: 74,
+    });
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
+      type: 'key',
+      key: 'enter',
+      modifiers: undefined,
+      pid: 4444,
+    });
   });
 
   it('rejects desktop typing from a different chat session without emitting keys', async () => {
