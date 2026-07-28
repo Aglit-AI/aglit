@@ -402,6 +402,7 @@ export const useWebRtcLiveStreamInteractions = ({
     y: number;
   } | null>(null);
   const pointerMouseButtonDownRef = useRef(false);
+  const touchDragAtomicFallbackRef = useRef(false);
   const mouseFallbackButtonDownRef = useRef(false);
   const lastDesktopPrimaryClickRef = useRef<{
     x: number;
@@ -2175,6 +2176,9 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       if (event.pointerType === 'touch') {
+        if (event.isPrimary !== false) {
+          touchDragAtomicFallbackRef.current = false;
+        }
         // A primary pointer starts a new touch sequence. Recover if iOS omitted
         // the terminal event for the previous sequence during reconnect,
         // rotation, or replacement of the interactive container.
@@ -3444,20 +3448,8 @@ export const useWebRtcLiveStreamInteractions = ({
               };
               if (!pendingTouchDrag.active) {
                 pendingTouchDrag.active = true;
-                pointerMouseButtonDownRef.current = true;
-                void interaction.mouseDown({
-                  x: pendingTouchDrag.x,
-                  y: pendingTouchDrag.y,
-                  clickType: 'left',
-                  coordinateSystem: pendingTouchDrag.coordinateSystem,
-                });
+                touchDragAtomicFallbackRef.current = true;
               }
-              queueMouseDrag({
-                x: target.x,
-                y: target.y,
-                clickType: 'left',
-                coordinateSystem,
-              });
               activeTouchGestureRef.current = {
                 kind: 'tap',
                 startX: firstTouch.clientX,
@@ -3833,6 +3825,39 @@ export const useWebRtcLiveStreamInteractions = ({
       }
 
       const touch = event.changedTouches[0] ?? event.touches[0];
+      const atomicDragStart = touchDragStartRef.current;
+      const atomicDragEnd = pointerDragLastTargetRef.current;
+      if (
+        touch &&
+        touchDragAtomicFallbackRef.current &&
+        atomicDragStart?.active &&
+        atomicDragEnd
+      ) {
+        touchDragAtomicFallbackRef.current = false;
+        suppressNextSyntheticClick();
+        void interaction.drag({
+          fromX: atomicDragStart.x,
+          fromY: atomicDragStart.y,
+          toX: atomicDragEnd.x,
+          toY: atomicDragEnd.y,
+          coordinateSystem: atomicDragEnd.coordinateSystem,
+        });
+        pointerDragStartRef.current = null;
+        pointerDragStartClientRef.current = null;
+        pointerDragLastTargetRef.current = null;
+        pointerDragMovedRef.current = false;
+        pointerCaptureRef.current = null;
+        touchDragStartRef.current = null;
+        activeTouchGestureRef.current = null;
+        resetTrackedTouchSequence();
+        updateLocalCursorOverlay(touch.clientX, touch.clientY, {
+          visible: true,
+          pressed: false,
+          source: 'touch',
+        });
+        preventDefaultIfAllowed(event);
+        return;
+      }
       if (touch && (touchDragStartRef.current?.active || pointerMouseButtonDownRef.current)) {
         releaseActiveTouchMouseButton(touch.clientX, touch.clientY);
         activeTouchGestureRef.current = null;
@@ -3936,6 +3961,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const handleTouchCancel = useCallback(
     (event?: TouchEvent<HTMLDivElement>) => {
       const touch = event?.changedTouches[0] ?? event?.touches[0];
+      touchDragAtomicFallbackRef.current = false;
       resetTrackedTouchSequence();
       releaseActiveRemoteMouseButton('touch cancel', touch?.clientX, touch?.clientY);
       if (event && shouldDeferSingleTouchToPointerPath(event.touches.length)) {
