@@ -2666,6 +2666,23 @@ export const useWebRtcLiveStreamInteractions = ({
   const handlePointerCancel = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       if (event.pointerType === 'touch') {
+        const atomicDragStart = touchDragStartRef.current;
+        const atomicDragEnd = pointerDragLastTargetRef.current;
+        if (
+          touchDragAtomicFallbackRef.current &&
+          atomicDragStart?.active &&
+          atomicDragEnd &&
+          !suppressRemoteTouchPointerUntilReleaseRef.current
+        ) {
+          touchDragAtomicFallbackRef.current = false;
+          void interactionRef.current.drag({
+            fromX: atomicDragStart.x,
+            fromY: atomicDragStart.y,
+            toX: atomicDragEnd.x,
+            toY: atomicDragEnd.y,
+            coordinateSystem: atomicDragEnd.coordinateSystem,
+          });
+        }
         releaseTrackedTouchPointer(event.pointerId);
         if (activeTouchPointerIdsRef.current.size === 0) {
           resetTrackedTouchSequence();
