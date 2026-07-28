@@ -9347,7 +9347,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     const pnpmExecutable = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
     execFileSync(
       pnpmExecutable,
-      ['install', '--offline', '--frozen-lockfile', '--filter', '@aglit-ai/desktop-app...'],
+      ['install', '--prefer-offline', '--frozen-lockfile', '--filter', '@aglit-ai/desktop-app...'],
       {
         cwd: sourceRoot,
         env: deployCommandEnv(process.env),
