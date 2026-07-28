@@ -9345,14 +9345,21 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     log(`Materialized committed deploy source ${sourceCommit} at ${sourceRoot}.`);
     log(`Committed-source manifest: ${manifestPath}`);
     const pnpmExecutable = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
-    // This checkout only builds the managed bundle for the current macOS host. Explicitly fence
-    // pnpm's optional dependency graph to that host architecture; otherwise a frozen workspace
-    // install fetches every Codex, Claude, Copilot, FFmpeg, Sharp, and Nx binary variant recorded
-    // in the shared cross-platform lockfile. Besides adding minutes to an API-only rollout, those
-    // unused Linux/Windows payloads repopulate the content store by several gigabytes and can
-    // exhaust the deploy host before promotion.
+    const canUseScopedRuntimeOnlyBuild =
+      args.includes('--managed-unpacked-runtime-only') &&
+      isManagedUnpackedRuntimeOnlyEligible(changedFiles);
+    // This checkout only builds the managed bundle for the current macOS host. The architecture
+    // fence controls package linking, while API-only runtime deltas additionally omit optional
+    // native providers entirely: the existing signed bundle already owns those binaries and the
+    // delta only replaces compiled API files. Without --no-optional pnpm fetches every Codex,
+    // Claude, Copilot, FFmpeg, Sharp, SWC, and Nx variant in the cross-platform lockfile before
+    // compatibility pruning, repopulating the content store by several gigabytes per rollout.
     const installPlatformArgs = ['--os', process.platform, '--cpu', process.arch];
-    log(`Installing committed-source dependencies for ${process.platform}-${process.arch} only.`);
+    const optionalDependencyArgs = canUseScopedRuntimeOnlyBuild ? ['--no-optional'] : [];
+    log(
+      `Installing committed-source dependencies for ${process.platform}-${process.arch}` +
+        (canUseScopedRuntimeOnlyBuild ? ' without optional native provider payloads.' : '.')
+    );
     execFileSync(
       pnpmExecutable,
       [
@@ -9362,6 +9369,9 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
         '--filter',
         '@aglit-ai/desktop-app...',
         ...installPlatformArgs,
+        ...optionalDependencyArgs,
+        '--network-concurrency',
+        '4',
       ],
       {
         cwd: sourceRoot,
@@ -9370,9 +9380,6 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       }
     );
 
-    const canUseScopedRuntimeOnlyBuild =
-      args.includes('--managed-unpacked-runtime-only') &&
-      isManagedUnpackedRuntimeOnlyEligible(changedFiles);
     const needsFullCommittedSourceBuild =
       !changedFilesOverride &&
       !canUseScopedRuntimeOnlyBuild &&
