@@ -49,6 +49,8 @@ const recentInputDispatches = new Map<
   string,
   { promise: Promise<void>; completedAt: number | null }
 >();
+const orderedInputDispatchQueues = new Map<string, { tail: Promise<void>; pendingCount: number }>();
+const ORDERED_INPUT_DISPATCH_MAX_PENDING = 64;
 
 type PersistedWebRtcUserAction = {
   timestamp: string;
@@ -1472,6 +1474,78 @@ const dispatchWebRtcInputOnce = async (
   return dispatchWebRtcInputOnceUnarbitrated(agentId, sessionId, message);
 };
 
+const UNORDERED_WEBRTC_INPUT_TYPES = new Set<WebRtcInputMessage['type']>([
+  'move',
+  'mouseDrag',
+  'scroll',
+]);
+
+const getOrderedInputDispatchKey = (sessionId: string, target: WebRtcInputTarget): string => {
+  const chatSessionId = target.chatSessionId?.trim() || sessionId.trim();
+  const streamId = target.streamId?.trim();
+  if (streamId) {
+    // WebRTC sessions rotate during reconnects, but the authenticated chat
+    // stream remains the same target. Keep all reliable input for that stream
+    // on one queue while unrelated streams continue independently.
+    return `${chatSessionId}\u0000${streamId}`;
+  }
+
+  // Legacy/local callers may not carry a stream id yet. Keep their queue
+  // scoped to the narrowest explicit target instead of serializing the whole
+  // chat globally.
+  return [
+    chatSessionId,
+    target.streamType,
+    typeof target.displayId === 'number' ? String(target.displayId) : '',
+    target.appId?.trim() ?? '',
+    target.windowId?.trim() ?? '',
+    typeof target.tabId === 'number' ? String(target.tabId) : '',
+  ].join('\u0000');
+};
+
+const dispatchWebRtcInputSerialized = (
+  agentId: string | null | undefined,
+  sessionId: string,
+  message: WebRtcInputMessage
+): Promise<void> => {
+  if (UNORDERED_WEBRTC_INPUT_TYPES.has(message.type)) {
+    return dispatchWebRtcInputOnce(agentId, sessionId, message);
+  }
+
+  const queueKey = getOrderedInputDispatchKey(sessionId, message.target);
+  const existingQueue = orderedInputDispatchQueues.get(queueKey);
+  const queue = existingQueue ?? { tail: Promise.resolve(), pendingCount: 0 };
+  if (!existingQueue) {
+    orderedInputDispatchQueues.set(queueKey, queue);
+  }
+  if (queue.pendingCount >= ORDERED_INPUT_DISPATCH_MAX_PENDING) {
+    return Promise.reject(
+      new Error(
+        `Reliable WebRTC input queue reached its ${ORDERED_INPUT_DISPATCH_MAX_PENDING}-item bound`
+      )
+    );
+  }
+
+  queue.pendingCount += 1;
+  const dispatch = queue.tail
+    .catch(() => {
+      // A failed action must not poison later input for this target.
+    })
+    .then(() => dispatchWebRtcInputOnce(agentId, sessionId, message));
+  const queueTail = dispatch.catch(() => {
+    // Keep the serialized tail fulfilled while returning the original rejection
+    // to this caller below.
+  });
+  queue.tail = queueTail;
+
+  return dispatch.finally(() => {
+    queue.pendingCount = Math.max(0, queue.pendingCount - 1);
+    if (queue.pendingCount === 0 && queue.tail === queueTail) {
+      orderedInputDispatchQueues.delete(queueKey);
+    }
+  });
+};
+
 const getInputDispatchDedupKey = (
   sessionId: string,
   message: WebRtcInputMessage
@@ -1517,7 +1591,7 @@ export const dispatchWebRtcInput = (
 ): Promise<void> => {
   const dedupKey = getInputDispatchDedupKey(sessionId, message);
   if (!dedupKey) {
-    return dispatchWebRtcInputOnce(agentId, sessionId, message);
+    return dispatchWebRtcInputSerialized(agentId, sessionId, message);
   }
 
   const now = Date.now();
@@ -1534,7 +1608,7 @@ export const dispatchWebRtcInput = (
     promise: Promise.resolve(),
     completedAt: null,
   };
-  entry.promise = dispatchWebRtcInputOnce(agentId, sessionId, message).then(
+  entry.promise = dispatchWebRtcInputSerialized(agentId, sessionId, message).then(
     () => {
       entry.completedAt = Date.now();
     },

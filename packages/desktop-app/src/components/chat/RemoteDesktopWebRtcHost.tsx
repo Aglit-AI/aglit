@@ -2390,28 +2390,31 @@ export function RemoteDesktopWebRtcHostProvider({
           if (inputAgeMs != null && inputAgeMs > WEBRTC_RELIABLE_INPUT_MAX_AGE_MS) {
             return;
           }
-          let timeoutId: number | null = null;
+          let slowDispatchTimer: number | null = null;
           try {
-            await Promise.race([
-              dispatchWebRtcInputMessage(
-                message,
-                currentSessionId,
-                connection.agentId,
-                connection.request
-              ),
-              new Promise<never>((_, reject) => {
-                timeoutId = window.setTimeout(() => {
-                  reject(
-                    new Error(
-                      `Reliable WebRTC input dispatch timed out after ${WEBRTC_RELIABLE_INPUT_DISPATCH_TIMEOUT_MS}ms`
-                    )
-                  );
-                }, WEBRTC_RELIABLE_INPUT_DISPATCH_TIMEOUT_MS);
-              }),
-            ]);
+            slowDispatchTimer = window.setTimeout(() => {
+              console.warn('[RemoteDesktopWebRtcHost] Reliable input dispatch is still pending', {
+                type: message.type,
+                seq: message.seq,
+                inputDebugId: message.inputDebugId,
+                elapsedMs: WEBRTC_RELIABLE_INPUT_DISPATCH_TIMEOUT_MS,
+                streamId: connection.request.streamId,
+                webrtcSessionId: connection.request.webrtcSessionId,
+              });
+            }, WEBRTC_RELIABLE_INPUT_DISPATCH_TIMEOUT_MS);
+            // Never release the per-connection queue while the underlying input is
+            // still running. Promise.race timeouts let a second type/key dispatch
+            // overlap the first under host load, which can reorder characters even
+            // though the RTCDataChannel itself is ordered.
+            await dispatchWebRtcInputMessage(
+              message,
+              currentSessionId,
+              connection.agentId,
+              connection.request
+            );
           } finally {
-            if (timeoutId != null) {
-              window.clearTimeout(timeoutId);
+            if (slowDispatchTimer != null) {
+              window.clearTimeout(slowDispatchTimer);
             }
           }
           logWebRtcInputPerf(connection, message, {
