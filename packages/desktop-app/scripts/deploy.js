@@ -4512,7 +4512,25 @@ function buildManagedFastPathArtifacts({
   } else {
     log('Skipping build-api for managed fast path; no relevant tracked changes.');
   }
-  if (shouldRunManagedDesktopTarget('build-electron', targetChangedFiles)) {
+  const runtimeOnlyElectronInputsChanged =
+    Array.isArray(targetChangedFiles) &&
+    targetChangedFiles.some(filePath =>
+      [
+        'packages/desktop-app/electron/',
+        'packages/desktop-app/electron-bootstrap.js',
+        'packages/desktop-app/shared/',
+        'packages/desktop-app/tsconfig.electron.json',
+        'packages/desktop-app/scripts/build-electron-main.js',
+        'packages/enterprise-workspace/',
+        'packages/public-api-client/',
+        'packages/crypto/',
+        'packages/types/',
+      ].some(prefix => filePath.startsWith(prefix))
+    );
+  const shouldBuildElectron =
+    shouldRunManagedDesktopTarget('build-electron', targetChangedFiles) &&
+    (!useUnpackedRuntimeOnly || runtimeOnlyElectronInputsChanged);
+  if (shouldBuildElectron) {
     removeManagedBuildOutput(
       'managed Electron build output',
       path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'electron')
@@ -4522,7 +4540,11 @@ function buildManagedFastPathArtifacts({
       cwd: DESKTOP_APP_DIR,
     });
   } else {
-    log('Skipping build-electron for managed fast path; no relevant tracked changes.');
+    log(
+      useUnpackedRuntimeOnly
+        ? 'Skipping build-electron for runtime-only API delta; Electron main inputs are unchanged.'
+        : 'Skipping build-electron for managed fast path; no relevant tracked changes.'
+    );
   }
 
   log(

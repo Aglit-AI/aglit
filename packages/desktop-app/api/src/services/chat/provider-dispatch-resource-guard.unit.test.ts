@@ -43,11 +43,7 @@ const buildMetrics = (
 
 describe('provider dispatch resource guard', () => {
   it('allows healthy hosts without an alert', () => {
-    const decision = evaluateProviderDispatchResourcePressure(
-      buildMetrics(),
-      'block',
-      thresholds
-    );
+    const decision = evaluateProviderDispatchResourcePressure(buildMetrics(), 'block', thresholds);
 
     expect(decision.pressured).toBe(false);
     expect(decision.shouldAlert).toBe(false);
