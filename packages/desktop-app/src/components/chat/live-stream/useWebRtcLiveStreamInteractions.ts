@@ -74,12 +74,22 @@ const TOUCH_HOLD_DRAG_DELAY_MS = 180;
 const KEYBOARD_TYPE_BATCH_DELAY_MS = 8;
 const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 16;
 const KEYBOARD_TYPE_BATCH_MAX_CHARS = 24;
+const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
 const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 2 * 1024;
 const DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS = 500;
 const DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX = 8;
 const REMOTE_CLIPBOARD_READ_DELAY_MS = 140;
+type PendingKeyboardTypeDispatch = {
+  text: string;
+  dispatch: (text: string) => Promise<void>;
+};
+type KeyboardTypeDispatchQueue = {
+  inFlight: boolean;
+  pendingCharacters: number;
+  jobs: PendingKeyboardTypeDispatch[];
+};
 const isPositiveFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
 
@@ -440,6 +450,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
   const pendingKeyboardBatchStartedAtRef = useRef<number | null>(null);
   const pendingKeyboardBatchGenerationRef = useRef(0);
+  const keyboardTypeDispatchQueuesRef = useRef(new Map<string, KeyboardTypeDispatchQueue>());
   const lastKeyboardInputForwardedAtRef = useRef(0);
   const fnProxyActiveRef = useRef(false);
   const trackpadTouchStartTimerRef = useRef<number | null>(null);
@@ -715,6 +726,67 @@ export const useWebRtcLiveStreamInteractions = ({
     pendingKeyboardBatchGenerationRef.current += 1;
   }, []);
 
+  const enqueueKeyboardTypeDispatch = useCallback(
+    (targetIdentity: string, text: string, dispatch: (text: string) => Promise<void>): boolean => {
+      const queues = keyboardTypeDispatchQueuesRef.current;
+      let queue = queues.get(targetIdentity);
+      if (!queue) {
+        queue = { inFlight: false, pendingCharacters: 0, jobs: [] };
+        queues.set(targetIdentity, queue);
+      }
+      if (queue.pendingCharacters + text.length > KEYBOARD_TYPE_MAX_PENDING_CHARACTERS) {
+        console.warn('[WebRtcLiveStreamInteractions] Keyboard type queue reached its bound', {
+          targetIdentity,
+          pendingCharacters: queue.pendingCharacters,
+          rejectedCharacters: text.length,
+        });
+        return false;
+      }
+
+      const lastJob = queue.jobs[queue.jobs.length - 1];
+      if (lastJob) {
+        lastJob.text += text;
+        lastJob.dispatch = dispatch;
+      } else {
+        queue.jobs.push({ text, dispatch });
+      }
+      queue.pendingCharacters += text.length;
+      if (queue.inFlight) {
+        return true;
+      }
+
+      queue.inFlight = true;
+      void (async () => {
+        try {
+          while (queue.jobs.length > 0) {
+            const job = queue.jobs.shift();
+            if (!job) {
+              continue;
+            }
+            try {
+              await job.dispatch(job.text);
+            } catch (error) {
+              console.warn('[WebRtcLiveStreamInteractions] Keyboard type dispatch failed', {
+                targetIdentity,
+                textLength: job.text.length,
+                error,
+              });
+            } finally {
+              queue.pendingCharacters = Math.max(0, queue.pendingCharacters - job.text.length);
+            }
+          }
+        } finally {
+          queue.inFlight = false;
+          if (queue.jobs.length === 0) {
+            queues.delete(targetIdentity);
+          }
+        }
+      })();
+      return true;
+    },
+    []
+  );
+
   const flushPendingKeyboardType = useCallback(
     (expectedGeneration?: number) => {
       if (
@@ -732,9 +804,12 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!currentInteraction.isReady) {
         return;
       }
-      void currentInteraction.type({ text });
+      const targetIdentity = `${sessionId ?? ''}\u0000${streamId ?? ''}`;
+      enqueueKeyboardTypeDispatch(targetIdentity, text, nextText =>
+        currentInteraction.type({ text: nextText })
+      );
     },
-    [clearPendingKeyboardType]
+    [clearPendingKeyboardType, enqueueKeyboardTypeDispatch, sessionId, streamId]
   );
 
   const queueKeyboardType = useCallback(
@@ -3346,6 +3421,57 @@ export const useWebRtcLiveStreamInteractions = ({
       }
 
       if (shouldDeferSingleTouchToPointerPath(event.touches.length)) {
+        const firstTouch = event.touches[0];
+        const pendingTouchDrag = touchDragStartRef.current;
+        if (firstTouch && pendingTouchDrag && !pointerDragMovedRef.current) {
+          const movementFromDragStart = Math.hypot(
+            firstTouch.clientX - pendingTouchDrag.clientX,
+            firstTouch.clientY - pendingTouchDrag.clientY
+          );
+          if (movementFromDragStart > TOUCH_DRAG_THRESHOLD_PX) {
+            if (touchDragHoldTimerRef.current != null) {
+              window.clearTimeout(touchDragHoldTimerRef.current);
+              touchDragHoldTimerRef.current = null;
+            }
+            const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
+            const { target, coordinateSystem } = resolveInteractionPoints(coords);
+            if (target) {
+              pointerDragMovedRef.current = true;
+              pointerDragLastTargetRef.current = {
+                x: target.x,
+                y: target.y,
+                coordinateSystem,
+              };
+              if (!pendingTouchDrag.active) {
+                pendingTouchDrag.active = true;
+                pointerMouseButtonDownRef.current = true;
+                void interaction.mouseDown({
+                  x: pendingTouchDrag.x,
+                  y: pendingTouchDrag.y,
+                  clickType: 'left',
+                  coordinateSystem: pendingTouchDrag.coordinateSystem,
+                });
+              }
+              queueMouseDrag({
+                x: target.x,
+                y: target.y,
+                clickType: 'left',
+                coordinateSystem,
+              });
+              activeTouchGestureRef.current = {
+                kind: 'tap',
+                startX: firstTouch.clientX,
+                startY: firstTouch.clientY,
+                moved: true,
+              };
+              updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
+                visible: true,
+                pressed: true,
+                source: 'touch',
+              });
+            }
+          }
+        }
         preventDefaultIfAllowed(event);
         return;
       }
