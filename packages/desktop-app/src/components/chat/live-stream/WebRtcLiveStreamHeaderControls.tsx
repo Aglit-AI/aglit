@@ -320,7 +320,7 @@ export function WebRtcLiveStreamHeaderControls({
     panelPlacement === 'dock-left'
       ? useHorizontalDockLayout
         ? 'relative flex h-full w-full min-w-0 justify-center'
-        : 'relative flex w-full min-w-0 justify-center'
+        : 'relative flex h-full w-full min-w-0 justify-center'
       : 'relative min-w-0 pr-1';
   const stopControlEvent = (event: React.SyntheticEvent<HTMLElement>) => {
     event.stopPropagation();

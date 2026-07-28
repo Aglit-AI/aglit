@@ -1546,6 +1546,19 @@ export const useWebRtcLiveStreamInteractions = ({
     void interactionRef.current.mouseDrag(pending);
   }, []);
 
+  const flushPendingMouseDragReliably = useCallback(() => {
+    if (pendingMouseDragFrameRef.current != null) {
+      window.cancelAnimationFrame(pendingMouseDragFrameRef.current);
+      pendingMouseDragFrameRef.current = null;
+    }
+    const pending = pendingMouseDragEventRef.current;
+    pendingMouseDragEventRef.current = null;
+    if (!pending || !interactionRef.current.isReady) {
+      return;
+    }
+    void interactionRef.current.mouseDrag({ ...pending, reliable: true });
+  }, []);
+
   const queueMouseDrag = useCallback(
     (event: {
       x: number;
@@ -2257,6 +2270,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
       const currentInteraction = interactionRef.current;
       if (releaseTarget && currentInteraction.isReady) {
+        flushPendingMouseDragReliably();
         void currentInteraction.mouseUp({
           x: releaseTarget.x,
           y: releaseTarget.y,
@@ -2276,7 +2290,12 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       return true;
     },
-    [convertToVideoCoordinates, resolveInteractionPoints, updateLocalCursorOverlay]
+    [
+      convertToVideoCoordinates,
+      flushPendingMouseDragReliably,
+      resolveInteractionPoints,
+      updateLocalCursorOverlay,
+    ]
   );
 
   const handlePointerUp = useCallback(

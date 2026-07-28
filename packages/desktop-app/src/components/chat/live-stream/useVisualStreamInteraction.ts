@@ -150,7 +150,7 @@ export interface UseVisualStreamInteractionResult {
   /** Press the primary mouse button at a coordinate */
   mouseDown: (params: Omit<ClickParams, 'reason'>) => Promise<void>;
   /** Move the pointer while the primary mouse button is held */
-  mouseDrag: (params: Omit<ClickParams, 'reason'>) => Promise<void>;
+  mouseDrag: (params: Omit<ClickParams, 'reason'> & { reliable?: boolean }) => Promise<void>;
   /** Release the primary mouse button at a coordinate */
   mouseUp: (params: Omit<ClickParams, 'reason'>) => Promise<void>;
   /** Send a click event */
@@ -530,7 +530,13 @@ export function useVisualStreamInteraction({
   );
 
   const mouseDown = useCallback(
-    async ({ x, y, clickType = 'left', coordinateSystem }: Omit<ClickParams, 'reason'>) => {
+    async ({
+      x,
+      y,
+      clickType = 'left',
+      coordinateSystem,
+      reliable = false,
+    }: Omit<ClickParams, 'reason'> & { reliable?: boolean }) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
@@ -634,7 +640,7 @@ export function useVisualStreamInteraction({
         clickType: clickType === 'right' ? 'right' : 'left',
         coordinateSystem: resolvedCoordinateSystem,
       };
-      if (sendDirectInput(payload, { transport: 'volatile' })) {
+      if (sendDirectInput(payload, reliable ? {} : { transport: 'volatile' })) {
         logDirectInputDispatch('mouseDrag', {
           streamType: effectiveDirectInputStreamType,
           x: normalizedX,
@@ -644,12 +650,18 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (queueVolatileFallbackInput(payload)) {
+      if (reliable ? await sendFallbackInput(payload) : queueVolatileFallbackInput(payload)) {
         return;
       }
       warnDirectInputUnavailable('move', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, queueVolatileFallbackInput, sendDirectInput]
+    [
+      effectiveDirectInputStreamType,
+      isReady,
+      queueVolatileFallbackInput,
+      sendDirectInput,
+      sendFallbackInput,
+    ]
   );
 
   const drag = useCallback(
