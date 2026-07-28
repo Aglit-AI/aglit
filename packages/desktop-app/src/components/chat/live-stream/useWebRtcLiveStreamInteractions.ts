@@ -2411,6 +2411,31 @@ export const useWebRtcLiveStreamInteractions = ({
         const coords = convertToVideoCoordinates(event.clientX, event.clientY);
         const { target, coordinateSystem } = resolveInteractionPoints(coords);
         const activeTouchDrag = touchDragStartRef.current;
+        if (
+          touchDragAtomicFallbackRef.current &&
+          activeTouchDrag?.active &&
+          target
+        ) {
+          touchDragAtomicFallbackRef.current = false;
+          suppressNextSyntheticClick();
+          void interaction.drag({
+            fromX: activeTouchDrag.x,
+            fromY: activeTouchDrag.y,
+            toX: target.x,
+            toY: target.y,
+            coordinateSystem,
+          });
+          activeTouchGestureRef.current = null;
+          touchDragStartRef.current = null;
+          cleanupTouchPointer();
+          updateLocalCursorOverlay(event.clientX, event.clientY, {
+            visible: true,
+            pressed: false,
+            source: 'touch',
+          });
+          preventDefaultIfAllowed(event);
+          return;
+        }
         if (activeTouchDrag?.active || pointerMouseButtonDownRef.current) {
           suppressNextSyntheticClick();
           releaseActiveTouchMouseButton(event.clientX, event.clientY);
