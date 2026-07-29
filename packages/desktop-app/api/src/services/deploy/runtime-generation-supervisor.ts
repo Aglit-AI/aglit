@@ -3693,13 +3693,19 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async promoteGenerationWithRollback(id: string): Promise<PromotionOutcome> {
     const previousId = this.state.activeGenerationId;
+    const liveProviderAgentIds = await this.resolveLiveProviderMcpCanaryAgentIds(previousId);
     await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
-    await this.verifyCandidateMcp(id);
+    await this.verifyCandidateMcp(id, undefined, 'candidate', liveProviderAgentIds);
     await this.verifyPublicCandidateCanary(id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
     await this.verifyDesktopCaptureReadyBeforePromotion(id, previousId);
     await this.promoteGeneration(id);
     try {
-      await this.verifyCandidateMcp(id, this.stableRemotePort, 'post-promotion');
+      await this.verifyCandidateMcp(
+        id,
+        this.stableRemotePort,
+        'post-promotion',
+        liveProviderAgentIds
+      );
       // Promotion is only complete after the canonical runtime proves that a newly spawned
       // helper can capture a real frame. A helper warmed before the bundle swap can otherwise
       // leave the generation marked ready even though its next capture fails TCC.
@@ -3757,6 +3763,64 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   private async verifyCandidateMcp(
     id: string,
     targetPort?: number,
+    phase: 'candidate' | 'post-promotion' = 'candidate',
+    agentIds: string[] = ['root-agent']
+  ): Promise<void> {
+    for (const agentId of [...new Set(['root-agent', ...agentIds])]) {
+      await this.verifyCandidateMcpForAgent(id, agentId, targetPort, phase);
+    }
+  }
+
+  private async resolveLiveProviderMcpCanaryAgentIds(
+    generationId: string | null
+  ): Promise<string[]> {
+    if (!generationId) return ['root-agent'];
+    const generation = this.state.generations[generationId];
+    if (!generation || !this.isGenerationRoutable(generation)) return ['root-agent'];
+
+    const drainStatus = await this.getDrainStatus(generation, ROUTING_HEALTH_TIMEOUT_MS).catch(
+      () => null
+    );
+    const providerSessionIds = [...new Set(drainStatus?.activeProviderSessionIds ?? [])].filter(
+      sessionId => typeof sessionId === 'string' && sessionId.trim().length > 0
+    );
+    if (providerSessionIds.length === 0) return ['root-agent'];
+
+    const agentsRoot = path.join(PathManager.getUserDataPath(), 'agents');
+    let agentIds: string[] = [];
+    try {
+      agentIds = fs
+        .readdirSync(agentsRoot, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name);
+    } catch (error) {
+      console.warn(
+        '[DeploySupervisor] Could not enumerate live provider agents for MCP canary:',
+        error instanceof Error ? error.message : String(error)
+      );
+      return ['root-agent'];
+    }
+
+    const owners = new Set<string>(['root-agent']);
+    for (const sessionId of providerSessionIds) {
+      for (const agentId of agentIds) {
+        if (
+          fs.existsSync(
+            path.join(agentsRoot, agentId, 'sessions', sessionId, 'session-config.json')
+          )
+        ) {
+          owners.add(agentId);
+          break;
+        }
+      }
+    }
+    return [...owners];
+  }
+
+  private async verifyCandidateMcpForAgent(
+    id: string,
+    agentId: string,
+    targetPort?: number,
     phase: 'candidate' | 'post-promotion' = 'candidate'
   ): Promise<void> {
     const generation = this.state.generations[id];
@@ -3790,7 +3854,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
     const child = spawn(
       nodePath,
-      [mcpServerPath, '--agent-id', 'root-agent', '--session-id', `deploy-mcp-canary-${id}`],
+      [mcpServerPath, '--agent-id', agentId, '--session-id', `deploy-mcp-canary-${id}-${agentId}`],
       {
         env: {
           ...process.env,
@@ -3913,11 +3977,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           `Candidate MCP read-only tool call failed: ${JSON.stringify(called.error ?? called.result)}`
         );
       }
-      console.log(`[DeploySupervisor] MCP verified for ${id} (${phase})`);
+      console.log(`[DeploySupervisor] MCP verified for ${id} (${phase}, agent=${agentId})`);
     } catch (error) {
       const detail = stderr.trim().split('\n').slice(-8).join(' | ');
       throw new Error(
-        `MCP verification failed for ${id} (${phase}): ${
+        `MCP verification failed for ${id} (${phase}, agent=${agentId}): ${
           error instanceof Error ? error.message : String(error)
         }${detail ? ` (${detail})` : ''}`
       );
