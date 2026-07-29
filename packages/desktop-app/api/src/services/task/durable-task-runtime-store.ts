@@ -356,6 +356,15 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime('event.append', input);
   }
 
+  claimEvent(input: {
+    runId: string;
+    type: string;
+    idempotencyKey: string;
+    payload?: Record<string, unknown>;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('event.claim', input);
+  }
+
   claimNotification(eventKey: string): Promise<boolean> {
     return this.storage.taskRuntime<boolean>('notification.claim', { eventKey });
   }

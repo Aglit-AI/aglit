@@ -40,6 +40,7 @@ import {
   readRecentSessionTimelineEntries,
 } from '../chat/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
+import { SessionTodoService } from '../chat/session-todo-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { DesktopService } from '../core/desktop-automation-service';
 import {
@@ -1653,6 +1654,7 @@ export class TaskSchedulerService {
   private scheduledTaskSnapshot: Task[] = [];
   private scheduledTaskSnapshotAt = 0;
   private taskTruthMaintenanceInFlight: Promise<void> | null = null;
+  private readonly compactedLegacyTodoScaffoldSessions = new Set<string>();
   private backfillRequested = false;
   private backfillTimer: NodeJS.Timeout | null = null;
 
@@ -1671,7 +1673,9 @@ export class TaskSchedulerService {
     @inject(TaskRunEnqueueService)
     private readonly taskRunEnqueue: TaskRunEnqueueService = container.resolve(
       TaskRunEnqueueService
-    )
+    ),
+    @inject(SessionTodoService)
+    private readonly sessionTodoService: SessionTodoService = container.resolve(SessionTodoService)
   ) {
     const intervalOverride = Number.parseInt(process.env.AGLIT_TASK_POLL_INTERVAL_MS ?? '', 10);
     // A scheduler tick currently evaluates the persisted task catalogue. Allowing a five-second
@@ -1930,18 +1934,56 @@ export class TaskSchedulerService {
     const agentId = task ? getConfiguredTaskAgentId(task) : undefined;
     if (!task || !agentId) return;
 
+    if (!this.compactedLegacyTodoScaffoldSessions.has(run.sessionId)) {
+      const discarded = await this.sessionTodoService.discardMessagesMatchingPrefixes(
+        agentId,
+        run.sessionId,
+        [TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX, TASK_PROGRESS_MESSAGE_PREFIX]
+      );
+      this.compactedLegacyTodoScaffoldSessions.add(run.sessionId);
+      if (discarded > 0) {
+        appendTaskSchedulerDebugLog('task.todo_scaffolds.compacted', {
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          discarded,
+        });
+      }
+    }
+
     const nudgeEvent = await this.durableRuntime.getEvent(nudgeEventKey);
     if (nudgeEvent) {
       if (Date.now() - nudgeEvent.createdAt < TASK_PROGRESS_NOTIFICATION_FALLBACK_GRACE_MS) {
         return;
       }
 
+      const fallbackAttempt = Math.max(
+        1,
+        Math.floor(
+          (Date.now() - nudgeEvent.createdAt) / TASK_PROGRESS_NOTIFICATION_FALLBACK_GRACE_MS
+        )
+      );
+      const fallbackAttemptEventKey = `${progressEventKey}:fallback-attempt:${fallbackAttempt}`;
+      const fallbackAttemptType = 'task.progress_notification_fallback_attempt';
+      const claimedFallbackAttempt = await this.durableRuntime.claimEvent({
+        runId: run.id,
+        type: fallbackAttemptType,
+        idempotencyKey: fallbackAttemptEventKey,
+        payload: {
+          taskId: run.taskId,
+          interval,
+          fallbackAttempt,
+          sessionId: run.sessionId,
+        },
+      });
+      if (!claimedFallbackAttempt) return;
+
       // A queued follow-up is only a request for the busy provider to report progress. Providers
       // can reject that invocation while a turn is active, leaving the durable nudge recorded but
       // no notification delivered. After a bounded grace period, execute the canonical avatar
-      // checkpoint directly with task/run metadata. The avatar tool owns the same durable
-      // progress claim as agent-authored updates, so this remains exactly-once and requires no
-      // session projection or giant-history read.
+      // checkpoint directly with task/run metadata. The durable, grace-windowed attempt claim
+      // above closes overlap between scheduler heartbeats and bounds retries after a failed send;
+      // the avatar tool still owns the canonical delivery claim shared with agent-authored updates.
       await this.toolsProviderService.executeTool(
         TOOL_IDS.avatar,
         {
@@ -1961,12 +2003,24 @@ export class TaskSchedulerService {
           },
         }
       );
+      if (!(await this.durableRuntime.getEvent(progressEventKey))) {
+        appendTaskSchedulerDebugLog('task.progress_notification.fallback_not_delivered', {
+          source,
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          interval,
+          fallbackAttempt,
+        });
+        return;
+      }
       appendTaskSchedulerDebugLog('task.progress_notification.fallback', {
         source,
         taskId: run.taskId,
         runId: run.id,
         sessionId: run.sessionId,
         interval,
+        fallbackAttempt,
       });
       return;
     }
@@ -1981,51 +2035,17 @@ export class TaskSchedulerService {
       payload: { taskId: run.taskId, interval, sessionId: run.sessionId },
     });
 
-    try {
-      this.pendingUserMessageService.discardMatching(run.sessionId, {
-        messagePrefix: TASK_PROGRESS_MESSAGE_PREFIX,
-      });
-      await this.toolsProviderService.executeTool(
-        TOOL_IDS.chat,
-        {
-          action: 'send_message',
-          agent_id: agentId,
-          session_id: run.sessionId,
-          message: `${TASK_PROGRESS_MESSAGE_PREFIX} First call p1_avatar action="speak" with one concise, useful sentence covering completed work, the current blocker (if any), and the next step. Then continue the existing task without creating another task or session.`,
-          completion_mode: 'queued',
-          hidden: true,
-          focus: false,
-        },
-        {
-          id: nudgeEventKey,
-          agentId,
-          sessionId: run.sessionId,
-          metadata: {
-            taskId: run.taskId,
-            taskRunId: run.id,
-            taskName: task.name,
-            taskProgressInterval: interval,
-            hiddenFromConversation: true,
-          },
-        }
-      );
-      appendTaskSchedulerDebugLog('task.progress_nudge.queued', {
-        source,
-        taskId: run.taskId,
-        runId: run.id,
-        sessionId: run.sessionId,
-        interval,
-      });
-    } catch (error) {
-      appendTaskSchedulerDebugLog('task.progress_nudge.failed', {
-        source,
-        taskId: run.taskId,
-        runId: run.id,
-        sessionId: run.sessionId,
-        interval,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+    // Normal tool results already carry the durable progress hint. Do not launch a second provider
+    // turn disguised as user input: that used quota, restarted otherwise healthy providers, and
+    // persisted scheduler text as queue-message items. If the live provider misses the hint, the
+    // bounded fallback above sends the checkpoint after the grace period.
+    appendTaskSchedulerDebugLog('task.progress_nudge.awaiting_tool_hint', {
+      source,
+      taskId: run.taskId,
+      runId: run.id,
+      sessionId: run.sessionId,
+      interval,
+    });
   }
 
   private readPersistedProviderInvocationPid(
@@ -2084,11 +2104,6 @@ export class TaskSchedulerService {
       this.pendingUserMessageService.discardMatching(run.sessionId, {
         messagePrefix: TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
       });
-      const taskIdentity = [task.ticketId, task.name].filter(Boolean).join(' — ');
-      const taskObjective = (task.description || task.name || '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 2_000);
       // queue_message resumes an inactive provider through an SSE request whose promise remains
       // open until the resumed task reaches a terminal handoff. Recovery only needs dispatch and
       // PID attachment; awaiting the whole tool promise serializes durable maintenance behind the
@@ -2100,14 +2115,7 @@ export class TaskSchedulerService {
             action: 'queue_message',
             agent_id: agentId,
             session_id: run.sessionId,
-            message: [
-              `${TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX} Continue the existing task and unresolved todos in this exact session; do not create a replacement task, run, or session.`,
-              `Task: ${taskIdentity || task.id}`,
-              `Internal task ID: ${task.id}`,
-              taskObjective ? `Objective: ${taskObjective}` : null,
-            ]
-              .filter((line): line is string => Boolean(line))
-              .join('\n'),
+            message: 'Continue.',
             resume_inactive_session: true,
             hidden: true,
             focus: false,

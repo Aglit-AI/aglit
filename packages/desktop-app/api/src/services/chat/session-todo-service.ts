@@ -112,6 +112,34 @@ export class SessionTodoService {
     return todoList.items.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   }
 
+  /**
+   * Remove legacy scheduler control messages that were persisted in the session queue before
+   * task recovery/progress dispatch became durable. This deliberately matches only message items;
+   * user-authored todos are never eligible for compaction even if their text is similar.
+   */
+  async discardMessagesMatchingPrefixes(
+    agentId: string,
+    sessionId: string,
+    prefixes: string[]
+  ): Promise<number> {
+    const normalizedPrefixes = prefixes.map(prefix => prefix.trim()).filter(Boolean);
+    if (normalizedPrefixes.length === 0) return 0;
+
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoList = await this.loadTodoList(todoPath);
+    const retained = todoList.items.filter(item => {
+      if (item.type !== 'message') return true;
+      const content = item.content?.trimStart() ?? '';
+      return !normalizedPrefixes.some(prefix => content.startsWith(prefix));
+    });
+    const discarded = todoList.items.length - retained.length;
+    if (discarded === 0) return 0;
+
+    todoList.items = retained;
+    await this.saveTodoList(todoPath, todoList);
+    return discarded;
+  }
+
   hasUnresolvedTodosSync(agentId: string, sessionId: string): boolean {
     const todoPath = this.getTodoPath(agentId, sessionId);
     try {

@@ -941,6 +941,21 @@ function executeTaskRuntime(action, payload) {
       .prepare('SELECT * FROM task_runtime_events WHERE idempotency_key = ?')
       .get(String(payload.idempotencyKey));
   }
+  if (action === 'event.claim') {
+    const result = database
+      .prepare(
+        `INSERT INTO task_runtime_events(run_id, type, idempotency_key, payload, created_at)
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT(idempotency_key) DO NOTHING`
+      )
+      .run(
+        String(payload.runId),
+        String(payload.type),
+        String(payload.idempotencyKey),
+        payload.payload == null ? null : JSON.stringify(payload.payload),
+        now
+      );
+    return Number(result.changes) > 0;
+  }
   if (action === 'notification.claim') {
     const result = database
       .prepare(
