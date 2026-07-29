@@ -9027,6 +9027,7 @@ function findReusableCommittedSourceDependencies({
       const candidateSourceRoot = manifest.sourceRoot;
       return (
         manifest.schemaVersion === COMMITTED_SOURCE_CACHE_SCHEMA_VERSION &&
+        manifest.status === 'completed' &&
         manifest.sourceLockfileSha256 === sourceLockfileSha256 &&
         typeof candidateSourceRoot === 'string' &&
         fs.existsSync(path.join(candidateSourceRoot, 'node_modules')) &&
@@ -9101,6 +9102,7 @@ function isCommittedSourceCacheValid({
   if (
     !manifest ||
     manifest.schemaVersion !== COMMITTED_SOURCE_CACHE_SCHEMA_VERSION ||
+    manifest.status !== 'completed' ||
     manifest.cacheProvenanceHash !== provenanceHash ||
     manifest.sourceCommit !== sourceCommit ||
     manifest.sourceTree !== sourceTree ||
@@ -9298,6 +9300,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     });
     let archivedDeployScriptSha256 = manifest?.toolingOverlay?.deployScript?.archivedSha256;
     let archivedBuildInfoScriptSha256 = manifest?.toolingOverlay?.buildInfoScript?.archivedSha256;
+    let reusedDependencyTree = cacheHit;
 
     if (!cacheHit) {
       fs.rmSync(sourceRoot, { recursive: true, force: true });
@@ -9312,6 +9315,8 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
         sourceRoot,
         reusableSourceRoot,
       });
+      reusedDependencyTree =
+        seededDependencyTrees > 0 && fs.existsSync(path.join(sourceRoot, 'node_modules'));
       if (seededDependencyTrees > 0) {
         log(
           `Seeded ${seededDependencyTrees} isolated dependency trees from a committed-source cache with the same lockfile.`
@@ -9363,36 +9368,36 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       args.includes('--managed-unpacked-runtime-only') &&
       isManagedUnpackedRuntimeOnlyEligible(changedFiles);
     // This checkout only builds the managed bundle for the current macOS host. The architecture
-    // fence controls package linking, while API-only runtime deltas additionally omit optional
-    // native providers entirely: the existing signed bundle already owns those binaries and the
-    // delta only replaces compiled API files. Without --no-optional pnpm fetches every Codex,
-    // Claude, Copilot, FFmpeg, Sharp, SWC, and Nx variant in the cross-platform lockfile before
-    // compatibility pruning, repopulating the content store by several gigabytes per rollout.
+    // fence controls package linking. Runtime-only deltas can reuse a completed dependency tree
+    // with the exact same lockfile because the cloned pnpm links are relative to the isolated
+    // source root. Avoid rerunning pnpm with --no-optional here: pnpm 11 filters required package
+    // snapshots before validating their optional platform children and can incorrectly report a
+    // present lockfile entry as missing. A cold cache performs the normal frozen install once;
+    // later runtime-only revisions clone and reuse that completed dependency tree.
     const installPlatformArgs = ['--os', process.platform, '--cpu', process.arch];
-    const optionalDependencyArgs = canUseScopedRuntimeOnlyBuild ? ['--no-optional'] : [];
-    log(
-      `Installing committed-source dependencies for ${process.platform}-${process.arch}` +
-        (canUseScopedRuntimeOnlyBuild ? ' without optional native provider payloads.' : '.')
-    );
-    execFileSync(
-      pnpmExecutable,
-      [
-        'install',
-        '--prefer-offline',
-        '--frozen-lockfile',
-        '--filter',
-        '@aglit-ai/desktop-app...',
-        ...installPlatformArgs,
-        ...optionalDependencyArgs,
-        '--network-concurrency',
-        '4',
-      ],
-      {
-        cwd: sourceRoot,
-        env: deployCommandEnv(process.env),
-        stdio: 'inherit',
-      }
-    );
+    if (canUseScopedRuntimeOnlyBuild && reusedDependencyTree) {
+      log('Reusing completed same-lockfile dependencies for the runtime-only committed source.');
+    } else {
+      log(`Installing committed-source dependencies for ${process.platform}-${process.arch}.`);
+      execFileSync(
+        pnpmExecutable,
+        [
+          'install',
+          '--prefer-offline',
+          '--frozen-lockfile',
+          '--filter',
+          '@aglit-ai/desktop-app...',
+          ...installPlatformArgs,
+          '--network-concurrency',
+          '4',
+        ],
+        {
+          cwd: sourceRoot,
+          env: deployCommandEnv(process.env),
+          stdio: 'inherit',
+        }
+      );
+    }
 
     const needsFullCommittedSourceBuild =
       !changedFilesOverride &&
