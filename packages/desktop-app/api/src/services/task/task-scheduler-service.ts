@@ -31,6 +31,7 @@ import {
 } from '../chat/chat-orchestrator-service';
 import { getAutomaticProviderConcurrencyLimit } from '../chat/automatic-provider-admission';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
+import { writeSessionConfigFile } from '../chat/session-config-utils';
 import {
   clearSessionPausedByUser,
   persistSessionPausedByUser,
@@ -1655,6 +1656,7 @@ export class TaskSchedulerService {
   private scheduledTaskSnapshotAt = 0;
   private taskTruthMaintenanceInFlight: Promise<void> | null = null;
   private readonly compactedLegacyTodoScaffoldSessions = new Set<string>();
+  private readonly repairedRecoveredSessionScopes = new Set<string>();
   private backfillRequested = false;
   private backfillTimer: NodeJS.Timeout | null = null;
 
@@ -2206,6 +2208,75 @@ export class TaskSchedulerService {
     return `${run.id}:provider-restart-requested:${getTaskPriority(task)}:${retryBucket}`;
   }
 
+  private async repairRecoveredTaskSessionScope(run: DurableTaskRun): Promise<void> {
+    if (!run.sessionId || this.repairedRecoveredSessionScopes.has(run.sessionId)) return;
+
+    const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
+    const agentId = task ? getConfiguredTaskAgentId(task) : undefined;
+    const workspaceId = task
+      ? coerceOptionalString((task as Task & { workspaceId?: unknown }).workspaceId)
+      : undefined;
+    if (!task || !agentId || !workspaceId) return;
+
+    const configPaths = [
+      path.join(PathManager.getUserDataPath(), 'sessions', run.sessionId, 'session-config.json'),
+      path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        run.sessionId,
+        'session-config.json'
+      ),
+    ];
+    let repairedFiles = 0;
+    for (const configPath of configPaths) {
+      let config: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(await fs.promises.readFile(configPath, 'utf8')) as unknown;
+        if (!isRecord(parsed)) continue;
+        config = parsed;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          console.warn(
+            `[TaskSchedulerService] Failed to inspect recovered session scope ${configPath}:`,
+            error
+          );
+        }
+        continue;
+      }
+
+      const missingSessionId = !coerceOptionalString(config.sessionId);
+      const missingAgentId = !coerceOptionalString(config.agentId);
+      const missingWorkspaceId = !coerceOptionalString(config.workspaceId);
+      const missingTaskRunId = !coerceOptionalString(config.taskRunId);
+      if (!missingSessionId && !missingAgentId && !missingWorkspaceId && !missingTaskRunId) {
+        continue;
+      }
+      await writeSessionConfigFile(configPath, {
+        ...config,
+        ...(missingSessionId ? { sessionId: run.sessionId } : {}),
+        ...(missingAgentId ? { agentId } : {}),
+        ...(missingWorkspaceId ? { workspaceId } : {}),
+        ...(missingTaskRunId ? { taskRunId: run.id } : {}),
+        updatedAt: new Date().toISOString(),
+      });
+      repairedFiles += 1;
+    }
+
+    this.repairedRecoveredSessionScopes.add(run.sessionId);
+    if (repairedFiles > 0) {
+      appendTaskSchedulerDebugLog('durable_runtime.session_scope_repaired', {
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        agentId,
+        workspaceId,
+        repairedFiles,
+      });
+    }
+  }
+
   private async reconcileLiveProviderPersistedRun(run: DurableTaskRun): Promise<void> {
     const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
     if (task?.status !== 'active') return;
@@ -2292,6 +2363,7 @@ export class TaskSchedulerService {
           discardedProgressMessages,
         });
       }
+      await this.repairRecoveredTaskSessionScope(run);
       if (run.ownerId && run.ownerId !== this.leaseOwnerId) {
         const adopted = await this.durableRuntime.adoptProviderOwner({
           runId: run.id,
