@@ -52,15 +52,6 @@ interface ToolPresentationStore {
   ) => boolean;
 }
 
-const ACTION_PRESENTATION_EXTENSION = 'x_aglit_ai_action_presentation';
-
-type ToolActionPresentation = {
-  displayName?: string;
-  actionLabel?: string;
-  appIcon?: string;
-  resolvedToolId?: string;
-};
-
 const toRecord = (value: unknown): Record<string, unknown> | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
@@ -82,78 +73,6 @@ const normalizePresentationToolName = (value: unknown): string | null => {
     return normalized;
   }
   return normalizeOptionalString(value);
-};
-
-const getCaseInsensitiveRecordValue = (
-  record: Record<string, unknown> | null,
-  key: string | null
-): unknown => {
-  if (!record || !key) {
-    return undefined;
-  }
-  const normalizedKey = key.trim().toLowerCase();
-  for (const [entryKey, entryValue] of Object.entries(record)) {
-    if (entryKey.trim().toLowerCase() === normalizedKey) {
-      return entryValue;
-    }
-  }
-  return undefined;
-};
-
-const getClientPlatformKey = (): 'darwin' | 'win32' | 'linux' => {
-  if (typeof navigator !== 'undefined') {
-    const platform = navigator.platform.toLowerCase();
-    if (platform.includes('mac')) {
-      return 'darwin';
-    }
-    if (platform.includes('win')) {
-      return 'win32';
-    }
-  }
-  return 'linux';
-};
-
-const coerceActionPresentation = (value: unknown): ToolActionPresentation | null => {
-  const record = toRecord(value);
-  if (!record) {
-    return null;
-  }
-  const displayName = normalizeOptionalString(record.displayName);
-  const actionLabel = normalizeOptionalString(record.actionLabel);
-  const appIcon = normalizeOptionalString(record.appIcon);
-  const resolvedToolId = normalizeOptionalString(record.resolvedToolId);
-  if (!displayName && !actionLabel && !appIcon && !resolvedToolId) {
-    return null;
-  }
-  return {
-    ...(displayName ? { displayName } : {}),
-    ...(actionLabel ? { actionLabel } : {}),
-    ...(appIcon ? { appIcon } : {}),
-    ...(resolvedToolId ? { resolvedToolId } : {}),
-  };
-};
-
-const resolveSchemaActionPresentation = (
-  toolName: string,
-  args: Record<string, unknown> | null | undefined
-): ToolActionPresentation | null => {
-  const action = normalizeOptionalString(args?.action);
-  if (!action) {
-    return null;
-  }
-  const actionSchema = toRecord(getToolSchema(toolName)?.inputSchema?.properties?.action);
-  const presentationMap = toRecord(actionSchema?.[ACTION_PRESENTATION_EXTENSION]);
-  const actionEntry = getCaseInsensitiveRecordValue(presentationMap, action);
-  const actionRecord = toRecord(actionEntry);
-  if (!actionRecord) {
-    return null;
-  }
-  const platformKey = getClientPlatformKey();
-  const platformEntry =
-    getCaseInsensitiveRecordValue(actionRecord, platformKey) ??
-    getCaseInsensitiveRecordValue(actionRecord, 'default') ??
-    getCaseInsensitiveRecordValue(actionRecord, 'all');
-  return coerceActionPresentation(platformEntry) ?? coerceActionPresentation(actionRecord);
 };
 
 const formatOperationLabel = (operation: string): string => {
@@ -371,7 +290,6 @@ export const resolveToolPresentationModel = ({
     normalizePresentationToolName(pendingApproval?.tool?.name) ??
     'Tool';
 
-  const schemaActionPresentation = resolveSchemaActionPresentation(rawToolName, executionArgs);
   const todoActionLabel = resolveTodoActionLabel(rawToolName, executionArgs);
   const waitActionLabel = resolveWaitActionLabel(rawToolName, executionArgs);
   const customToolName = resolveCustomToolDisplayName(normalizedExecution, pendingApproval);
@@ -380,10 +298,8 @@ export const resolveToolPresentationModel = ({
     pendingApproval?.tool?.presentation ??
     createToolPresentation({
       toolName: rawToolName,
-      resolvedToolId: schemaActionPresentation?.resolvedToolId ?? rawToolName,
-      displayName: customToolName ?? schemaActionPresentation?.displayName ?? rawToolName,
-      actionLabel: schemaActionPresentation?.actionLabel,
-      appIcon: schemaActionPresentation?.appIcon,
+      resolvedToolId: rawToolName,
+      displayName: customToolName ?? rawToolName,
     });
 
   const ensuredExecution = normalizedExecution
@@ -398,7 +314,6 @@ export const resolveToolPresentationModel = ({
     todoActionLabel ??
     customToolName ??
     presentation.displayName ??
-    schemaActionPresentation?.displayName ??
     getToolSchema(rawToolName)?.displayName?.trim() ??
     rawToolName;
 
@@ -406,7 +321,6 @@ export const resolveToolPresentationModel = ({
     todoActionLabel ??
     waitActionLabel ??
     presentation.actionLabel ??
-    schemaActionPresentation?.actionLabel ??
     (() => {
       const action = normalizeOptionalString(executionArgs?.action);
       return action ? formatOperationLabel(action) : null;
@@ -417,9 +331,7 @@ export const resolveToolPresentationModel = ({
   const schemaRecord = toRecord(getToolSchema(rawToolName) as unknown);
   const icon = ensuredExecution
     ? resolveToolAppIcon(ensuredExecution, pendingApproval)
-    : (presentation.appIcon ??
-      schemaActionPresentation?.appIcon ??
-      normalizeOptionalString(schemaRecord?.appIcon));
+    : (presentation.appIcon ?? normalizeOptionalString(schemaRecord?.appIcon));
 
   const actionGlyph = isWaitSystemAction(rawToolName, executionArgs)
     ? '⏳'

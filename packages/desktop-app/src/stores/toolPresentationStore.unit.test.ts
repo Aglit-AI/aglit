@@ -173,4 +173,28 @@ describe('resolveToolPresentationModel wait glyph', () => {
 
     expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current');
   });
+
+  it.each([
+    ['create', 'Task Create'],
+    ['continue', 'Task Continue'],
+  ])('renders the backend action label for p1_task %s', (action, actionLabel) => {
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'p1_task',
+        toolId: 'p1_task',
+        presentation: {
+          resolvedToolId: 'p1_task',
+          displayName: 'Task',
+          actionLabel,
+          appIcon: null,
+          appId: null,
+        },
+        arguments: { action },
+      } as any,
+    });
+
+    expect(presentation.displayName).toBe('Task');
+    expect(presentation.operationLabel).toBe(actionLabel);
+    expect(presentation.label).toBe(actionLabel);
+  });
 });
