@@ -19,9 +19,9 @@ import {
 
 import { SecureImage } from '../../../../shared/SecureMedia';
 import {
+  SplitDiffPreview,
   extractPatchFilePath,
   sanitizeDiffDisplayText,
-  SplitDiffPreview,
 } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface, inferPreviewKind } from '../../../shared/FilePreviewSurface';
 import { KeyValueGrid } from '../../browserPreviewUtils';
@@ -133,7 +133,7 @@ export const FileViewResponse = memo(
     }
 
     return (
-      <div className="space-y-2 rounded-lg border border-border/70 bg-card/60 p-2 text-foreground">
+      <div className="min-w-0 space-y-2 text-foreground">
         <ToolPreviewHeader
           icon={hasError ? <XCircle size={12} /> : <Eye size={12} />}
           title={t('toolResponse.fileView')}
@@ -145,7 +145,7 @@ export const FileViewResponse = memo(
           {mimeType ? <span>{mimeType}</span> : null}
         </div>
         {content && !show3dPreview ? (
-          <pre className="max-h-[160px] overflow-x-auto rounded-lg border border-border/70 bg-card/60 px-3 py-2 font-mono text-[10px] text-foreground">
+          <pre className="max-h-[160px] w-full min-w-0 overflow-auto rounded-lg bg-muted/35 px-3 py-2 font-mono text-[10px] text-foreground">
             {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
           </pre>
         ) : sourceUrl && hasSourcePreview && !show3dPreview ? (
@@ -231,7 +231,15 @@ export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolRe
   return (
     <div className="space-y-1.5 rounded border border-border/60 bg-card/60 p-2 text-foreground">
       <ToolPreviewHeader
-        icon={hasError ? <XCircle size={12} /> : isPatchAction ? <FileText size={12} /> : <FileEdit size={12} />}
+        icon={
+          hasError ? (
+            <XCircle size={12} />
+          ) : isPatchAction ? (
+            <FileText size={12} />
+          ) : (
+            <FileEdit size={12} />
+          )
+        }
         title={success ? t('toolResponse.fileUpdated') : t('toolResponse.updateFailed')}
       />
       <FilePathLabel filePath={displayFilePath} />
