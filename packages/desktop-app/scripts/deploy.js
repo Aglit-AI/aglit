@@ -9538,6 +9538,9 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       fs.writeFileSync(sourceBuildInfoScript, orchestratorBuildInfoScript);
     } else if (resumableCache) {
       log('Resuming the interrupted committed-source dependency install in place.');
+      reusedDependencyTree =
+        manifest?.dependenciesStatus === 'completed' &&
+        fs.existsSync(path.join(sourceRoot, 'node_modules'));
     }
 
     manifest = {

@@ -132,12 +132,20 @@ const gatherExecutionReasonSources = (
 };
 
 export const resolveToolReason = (execution: ToolExecutionRecord): string | null => {
+  const canonicalActionLabel = toNonEmptyString(execution.presentation?.actionLabel);
   const sources = gatherExecutionReasonSources(execution);
   for (const source of sources) {
     // Completed tool presentation consumes backend-owned metadata only. Raw model arguments may
     // contain chain-of-thought-like implementation detail and must never become UI copy.
     const reason = extractReasonString(source.toolReason);
     if (reason) {
+      if (canonicalActionLabel) {
+        const normalizedReason = reason.toLowerCase();
+        const normalizedActionLabel = canonicalActionLabel.toLowerCase();
+        if (normalizedActionLabel.endsWith(` ${normalizedReason}`)) {
+          return canonicalActionLabel;
+        }
+      }
       return reason;
     }
   }
