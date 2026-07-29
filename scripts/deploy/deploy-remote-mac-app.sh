@@ -1075,6 +1075,17 @@ else
           rmdir \"\$incoming_dir/node_modules/@openai\" 2>/dev/null || true
           rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
         fi
+        if [ -d \"\$incoming_dir/node_modules/@aglit-ai\" ]; then
+          mkdir -p \"\$target_parent/node_modules/@aglit-ai\"
+          for package_dir in \"\$incoming_dir\"/node_modules/@aglit-ai/*; do
+            [ -d \"\$package_dir\" ] || continue
+            package_name=\$(basename \"\$package_dir\")
+            rm -rf \"\$target_parent/node_modules/@aglit-ai/\$package_name\"
+            mv \"\$package_dir\" \"\$target_parent/node_modules/@aglit-ai/\$package_name\"
+          done
+          rmdir \"\$incoming_dir/node_modules/@aglit-ai\" 2>/dev/null || true
+          rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
+        fi
         workspace_delta_dir=\$(find \"\$incoming_dir\" -maxdepth 1 -type d -name '__aglit_bundled_workspaces*' -print -quit)
         if [ -n \"\$workspace_delta_dir\" ]; then
           rm -rf \"\$target_resources/workspaces\"
