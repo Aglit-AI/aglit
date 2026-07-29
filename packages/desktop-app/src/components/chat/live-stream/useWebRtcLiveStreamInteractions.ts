@@ -4004,32 +4004,10 @@ export const useWebRtcLiveStreamInteractions = ({
     (event?: TouchEvent<HTMLDivElement>) => {
       const touch = event?.changedTouches[0] ?? event?.touches[0];
       const atomicDragStart = touchDragStartRef.current;
-      const terminalCoords = touch
-        ? convertToVideoCoordinates(touch.clientX, touch.clientY)
-        : null;
-      const terminalTarget = resolveInteractionPoints(terminalCoords);
-      const trackedDragEnd = pointerDragLastTargetRef.current;
-      const atomicDragEnd =
-        pointerDragMovedRef.current && trackedDragEnd
-          ? trackedDragEnd
-          : terminalTarget.target
-            ? {
-                x: terminalTarget.target.x,
-                y: terminalTarget.target.y,
-                coordinateSystem: terminalTarget.coordinateSystem,
-              }
-            : trackedDragEnd;
-      const terminalMovedEnough = Boolean(
-        touch &&
-          atomicDragStart &&
-          Math.hypot(
-            touch.clientX - atomicDragStart.clientX,
-            touch.clientY - atomicDragStart.clientY
-          ) > TOUCH_DRAG_THRESHOLD_PX
-      );
+      const atomicDragEnd = pointerDragLastTargetRef.current;
       if (
-        (touchDragAtomicFallbackRef.current || terminalMovedEnough) &&
-        atomicDragStart &&
+        touchDragAtomicFallbackRef.current &&
+        atomicDragStart?.active &&
         atomicDragEnd &&
         !suppressRemoteTouchPointerUntilReleaseRef.current
       ) {
@@ -4063,10 +4041,8 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [
       clearPendingTouchTap,
-      convertToVideoCoordinates,
       releaseActiveRemoteMouseButton,
       resetTrackedTouchSequence,
-      resolveInteractionPoints,
       shouldDeferSingleTouchToPointerPath,
       suppressNextSyntheticClick,
     ]
