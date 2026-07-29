@@ -4442,7 +4442,10 @@ function buildManagedFastPathArtifacts({
 
   if (
     !shouldRunManagedWorkspacePackageBuilds(targetChangedFiles, {
-      requireOutputs: !useUnpackedRuntimeOnly,
+      // The API/runtime bundle imports generated workspace package outputs too. A cold committed-
+      // source runtime delta cannot skip them merely because the installed guest preserves its UI
+      // and native assets; doing so makes prepare:runtime fail on missing @aglit-ai/types output.
+      requireOutputs: true,
     })
   ) {
     log(
