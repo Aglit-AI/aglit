@@ -1646,8 +1646,11 @@ export class TaskSchedulerService {
   private includeFailedDurableRecoveryCandidates = true;
   private inactiveGenerationLogAt = 0;
   private liveTaskProcessSessionIds = new Set<string>();
+  private liveTaskProcessPidBySessionId = new Map<string, number>();
   private liveTaskProcessScanStartedAt = 0;
   private liveTaskProcessScanInFlight: Promise<void> | null = null;
+  private scheduledTaskSnapshot: Task[] = [];
+  private scheduledTaskSnapshotAt = 0;
   private taskTruthMaintenanceInFlight: Promise<void> | null = null;
   private backfillRequested = false;
   private backfillTimer: NodeJS.Timeout | null = null;
@@ -1821,7 +1824,14 @@ export class TaskSchedulerService {
               this.isManagedProviderProcessAlive(providerPid))
           : false;
       if (run.sessionId && !providerAlive) {
-        const replacementPid = this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
+        // The session-scoped MCP process is part of the provider process tree and exits with it.
+        // Unlike the persisted invocation row, it cannot retain a PID from an earlier provider
+        // launch. Prefer that live process when adopting a durable run after a wrapper/PID swap;
+        // otherwise the scheduler can requeue healthy work and launch a duplicate provider into
+        // the same task session.
+        const replacementPid =
+          this.liveTaskProcessPidBySessionId.get(run.sessionId) ??
+          this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
         const priorProviderIsDead =
           !providerPid || !this.isManagedProviderProcessAlive(providerPid);
         if (replacementPid && replacementPid !== providerPid && priorProviderIsDead) {
@@ -3177,7 +3187,7 @@ export class TaskSchedulerService {
     const output = await new Promise<string>(resolve => {
       execFile(
         '/bin/ps',
-        ['-axo', 'command='],
+        ['-axo', 'pid=,command='],
         { encoding: 'utf8', timeout: 1_000, maxBuffer: 1024 * 1024 },
         (error, stdout) => {
           if (error) {
@@ -3206,7 +3216,14 @@ export class TaskSchedulerService {
       }
     }
     const sessionIds = new Set<string>();
-    for (const sessionId of extractLiveProviderSessionIds(output)) {
+    const processPidBySessionId = new Map<string, number>();
+    const sessionPattern = /--session-id\s+([^\s]+)/i;
+    for (const line of output.split('\n')) {
+      if (!line.includes('mcp-stdio-server') || !line.includes('--session-id')) continue;
+      const match = /^\s*(\d+)\s+([\s\S]+)$/.exec(line);
+      const pid = match ? Number.parseInt(match[1], 10) : Number.NaN;
+      const sessionId = sessionPattern.exec(match?.[2] ?? '')?.[1]?.trim();
+      if (!sessionId || !Number.isFinite(pid) || pid <= 0) continue;
       if (residentCapacityBySessionId.get(sessionId) === false) {
         continue;
       }
@@ -3215,9 +3232,11 @@ export class TaskSchedulerService {
       // lastActivity timestamp, which legitimately goes quiet during long tools and model waits.
       if (this.isScheduledTaskSession(sessionId)) {
         sessionIds.add(sessionId);
+        processPidBySessionId.set(sessionId, pid);
       }
     }
     this.liveTaskProcessSessionIds = sessionIds;
+    this.liveTaskProcessPidBySessionId = processPidBySessionId;
   }
 
   private hasActiveProviderForTask(task: Task): boolean {
@@ -4768,21 +4787,37 @@ export class TaskSchedulerService {
       return;
     }
 
-    let tasks: Task[] = [];
-    try {
-      appendTaskSchedulerDebugLog('tick.list_tasks.start');
-      tasks = await this.taskService.listTasks({
-        includeLatestRuns: false,
-        includeFastRunState: false,
-        includeSessionMetadata: false,
-      });
-      appendTaskSchedulerDebugLog('tick.list_tasks.end', { taskCount: tasks.length });
-    } catch (error) {
-      appendTaskSchedulerDebugLog('tick.list_tasks.error', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      console.error('❌ [TaskScheduler] Failed to list tasks:', error);
-      return;
+    let tasks = this.scheduledTaskSnapshot;
+    const snapshotAgeMs = Date.now() - this.scheduledTaskSnapshotAt;
+    if (tasks.length === 0 || snapshotAgeMs >= 60_000) {
+      try {
+        appendTaskSchedulerDebugLog('tick.list_tasks.start', {
+          cachedTaskCount: tasks.length,
+          snapshotAgeMs,
+        });
+        const refreshedTasks = await this.taskService.listTasks({
+          includeLatestRuns: false,
+          includeFastRunState: false,
+          includeSessionMetadata: false,
+        });
+        tasks = refreshedTasks;
+        this.scheduledTaskSnapshot = refreshedTasks;
+        this.scheduledTaskSnapshotAt = Date.now();
+        appendTaskSchedulerDebugLog('tick.list_tasks.end', { taskCount: tasks.length });
+      } catch (error) {
+        appendTaskSchedulerDebugLog('tick.list_tasks.error', {
+          error: error instanceof Error ? error.message : String(error),
+          fallbackTaskCount: tasks.length,
+          snapshotAgeMs,
+        });
+        if (tasks.length === 0) {
+          console.error('❌ [TaskScheduler] Failed to list tasks:', error);
+          return;
+        }
+        // A transient storage/cache timeout must not stop lease renewal, progress checkpoints, or
+        // admission for the already-known schedule. Exact create/run/continue actions still use
+        // their direct task path and do not wait for this bounded background refresh.
+      }
     }
 
     this.runEmailTriggersIfIdle(tasks);
@@ -6195,11 +6230,26 @@ export class TaskSchedulerService {
     const chatSessionId = coerceNativeSessionId(runRecord.chatSessionId);
     const workflowSessionId = coerceNativeSessionId(workflowContext?.sessionId);
     const nodeSessionId = this.getTaskRunNodeSessionId(run);
-    const runSessionId = coerceNativeSessionId(run.id);
-    const candidates = [chatSessionId, workflowSessionId, nodeSessionId, runSessionId].filter(
+    const canonicalCandidates = [chatSessionId, workflowSessionId, nodeSessionId].filter(
       (value): value is string => typeof value === 'string' && value.trim().length > 0
     );
-    return Array.from(new Set(candidates.map(value => value.trim())));
+    if (canonicalCandidates.length > 0) {
+      return Array.from(new Set(canonicalCandidates.map(value => value.trim())));
+    }
+
+    // Some legacy runs used the run UUID as the chat session ID. Preserve only those that have
+    // an actual session directory. Treating every run UUID as a provider session makes exact
+    // continuation clear the wrong pause record while leaving the canonical task session stopped.
+    const legacyRunSessionId = coerceNativeSessionId(run.id);
+    if (
+      legacyRunSessionId &&
+      this.getTaskRunSessionPaths(legacyRunSessionId).some(sessionPath =>
+        fs.existsSync(sessionPath)
+      )
+    ) {
+      return [legacyRunSessionId];
+    }
+    return [];
   }
 
   private getRecentTaskRunSessionActivityMs(run: TaskRunDetail): number {

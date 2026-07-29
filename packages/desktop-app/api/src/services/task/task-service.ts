@@ -1070,6 +1070,20 @@ export class TaskService {
     this.taskListCache.clear();
   }
 
+  private setTaskListCacheEntry(cacheKey: string, entry: CachedTaskList): void {
+    // Workspace-scoped Tasks pages can generate many distinct option keys. Each value may contain
+    // hundreds of task definitions and hydrated run summaries, so an unbounded map retains a
+    // large duplicate object graph long after the requester disappears.
+    this.taskListCache.delete(cacheKey);
+    this.taskListCache.set(cacheKey, entry);
+    const maxEntries = 6;
+    while (this.taskListCache.size > maxEntries) {
+      const oldestKey = this.taskListCache.keys().next().value as string | undefined;
+      if (!oldestKey) break;
+      this.taskListCache.delete(oldestKey);
+    }
+  }
+
   private refreshDelegatedRepairProviderQuota(): void {
     const now = Date.now();
     if (
@@ -1104,7 +1118,7 @@ export class TaskService {
       const cacheRevision = this.taskListCacheRevision;
       const startedComputation = this.computeListTasks(options).then(tasks => {
         if (this.taskListCacheRevision === cacheRevision) {
-          this.taskListCache.set(cacheKey, {
+          this.setTaskListCacheEntry(cacheKey, {
             tasks,
             expiresAt: Date.now() + TASK_LIST_CACHE_TTL_MS,
           });
@@ -1123,7 +1137,7 @@ export class TaskService {
       const current = this.taskListCache.get(cacheKey);
       if (current?.promise === promise) {
         if (current.tasks.length > 0) {
-          this.taskListCache.set(cacheKey, {
+          this.setTaskListCacheEntry(cacheKey, {
             tasks: current.tasks,
             expiresAt: Date.now() + Math.min(TASK_LIST_CACHE_TTL_MS, 2_000),
           });
@@ -1134,7 +1148,7 @@ export class TaskService {
       throw error;
     });
 
-    this.taskListCache.set(cacheKey, {
+    this.setTaskListCacheEntry(cacheKey, {
       tasks: cached?.tasks ?? [],
       expiresAt: cached?.expiresAt ?? 0,
       promise,
