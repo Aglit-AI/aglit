@@ -523,6 +523,69 @@ export class PushNotificationService {
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     console.log('🔔 [PushNotificationService] Initialized');
   }
+
+  public canUseManagedDeviceIdentity(): boolean {
+    const deviceId =
+      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+      process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
+    if (!deviceId) return false;
+    return fs.existsSync(this.storageManager.getFullFilePath(['app-rsa-key.pem']));
+  }
+
+  private createManagedDeviceRequestHeaders(
+    rawUrl: string,
+    method: 'GET' | 'POST',
+    body: string
+  ): Record<string, string> | null {
+    const deviceId =
+      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+      process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
+    if (!deviceId) return null;
+    const keyPath = this.storageManager.getFullFilePath(['app-rsa-key.pem']);
+    if (!fs.existsSync(keyPath)) return null;
+
+    const url = new URL(rawUrl);
+    const signedPath = `${url.pathname}${url.search}`;
+    const timestamp = new Date().toISOString();
+    const nonce = crypto.randomUUID();
+    const bodySha256 = crypto.createHash('sha256').update(body).digest('hex');
+    const canonical = [
+      `method=${method}`,
+      `path=${signedPath}`,
+      `timestamp=${timestamp}`,
+      `nonce=${nonce}`,
+      `deviceId=${deviceId}`,
+      `bodySha256=${bodySha256}`,
+    ].join('\n');
+    const signature = crypto
+      .sign('RSA-SHA256', Buffer.from(canonical, 'utf8'), {
+        key: fs.readFileSync(keyPath, 'utf8'),
+        padding: crypto.constants.RSA_PKCS1_PADDING,
+      })
+      .toString('base64url');
+    return {
+      'x-aglit-device-id': deviceId,
+      'x-aglit-request-timestamp': timestamp,
+      'x-aglit-request-nonce': nonce,
+      'x-aglit-signed-path': signedPath,
+      'x-aglit-body-sha256': bodySha256,
+      'x-aglit-signature-version': 'v1',
+      'x-aglit-signature-algorithm': 'RSA-SHA256',
+      'x-aglit-request-signature': signature,
+    };
+  }
+
+  private createRelayAuthHeaders(
+    rawUrl: string,
+    method: 'GET' | 'POST',
+    body: string,
+    accessToken?: string | null
+  ): Record<string, string> {
+    const managedHeaders = this.createManagedDeviceRequestHeaders(rawUrl, method, body);
+    if (managedHeaders) return managedHeaders;
+    const token = accessToken?.trim();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }
   async issueNotificationActionCredential(
     allowedActions: PushNotificationActionKind[],
     scope: NotificationActionScope
@@ -649,6 +712,10 @@ export class PushNotificationService {
       results: params.results.map(result => ({
         deviceId: result.deviceId,
         success: result.success,
+        suppressed: result.suppressed,
+        selected: result.selected,
+        reason: truncateAuditText(result.reason),
+        selectedDeviceId: result.selectedDeviceId,
         error: truncateAuditText(result.error),
       })),
       error: truncateAuditText(params.error),
@@ -830,22 +897,22 @@ export class PushNotificationService {
       const restSegments = segments
         .slice(sessionAssetsIndex + 3)
         .map(segment => decodeURIComponent(segment));
-      if (restSegments.length === 0) {
+      if (
+        restSegments.length === 0 ||
+        restSegments.some(segment => !segment || segment === '.' || segment === '..')
+      ) {
         return null;
       }
 
-      const localPath = isScopedSessionAsset
-        ? this.storageManager.getFullFilePath(['sessions', sessionId, ...restSegments], {
+      const sessionRoot = isScopedSessionAsset
+        ? this.storageManager.getFullFilePath(['sessions', sessionId], {
             ensureDirectory: false,
           })
-        : path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            scopeSegment,
-            'sessions',
-            sessionId,
-            ...restSegments
-          );
+        : path.join(PathManager.getUserDataPath(), 'agents', scopeSegment, 'sessions', sessionId);
+      const localPath = path.resolve(sessionRoot, ...restSegments);
+      if (!localPath.startsWith(`${path.resolve(sessionRoot)}${path.sep}`)) {
+        return null;
+      }
       if (!fs.existsSync(localPath)) {
         console.warn(
           `🔔 [PushNotificationService] Local notification image file missing: ${localPath}`
@@ -1142,7 +1209,7 @@ export class PushNotificationService {
    * via access token, reads device tokens from KV storage, and sends via APNs.
    */
   async sendToUser(
-    accessToken: string,
+    accessToken: string | null,
     payload: PushNotificationPayload,
     sensitivePayload?: Record<string, unknown>,
     options?: { recipientEmails?: string[] }
@@ -1291,9 +1358,7 @@ export class PushNotificationService {
       if (sensitivePayload) {
         const devicesResponse = await fetch(devicesUrl.toString(), {
           method: 'GET',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
+          headers: this.createRelayAuthHeaders(devicesUrl.toString(), 'GET', '', accessToken),
         });
 
         if (!devicesResponse.ok) {
@@ -1436,16 +1501,17 @@ export class PushNotificationService {
         }
       }
 
+      const sendBody = JSON.stringify({
+        ...(perDevicePayloads ? { perDevicePayloads } : { payload }),
+        ...(recipientEmails.length > 0 ? { recipientEmails } : {}),
+      });
       const response = await fetch(sendUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+          ...this.createRelayAuthHeaders(sendUrl, 'POST', sendBody, accessToken),
         },
-        body: JSON.stringify({
-          ...(perDevicePayloads ? { perDevicePayloads } : { payload }),
-          ...(recipientEmails.length > 0 ? { recipientEmails } : {}),
-        }),
+        body: sendBody,
       });
 
       if (!response.ok) {
@@ -1457,7 +1523,15 @@ export class PushNotificationService {
       const responseData = (await response.json()) as {
         success: boolean;
         sent: number;
-        results: Array<{ deviceId: string; success: boolean; error?: string }>;
+        results: Array<{
+          deviceId: string;
+          success: boolean;
+          error?: string;
+          suppressed?: boolean;
+          selected?: boolean;
+          reason?: string;
+          selectedDeviceId?: string;
+        }>;
       };
 
       console.log(`✅ [PushNotificationService] Cloud API sent ${responseData.sent} notifications`);
@@ -1468,6 +1542,10 @@ export class PushNotificationService {
           deviceId: result.deviceId,
           success: result.success,
           error: result.error,
+          suppressed: result.suppressed,
+          selected: result.selected,
+          reason: result.reason,
+          selectedDeviceId: result.selectedDeviceId,
           timestamp: new Date().toISOString(),
         });
       }
@@ -1496,7 +1574,7 @@ export class PushNotificationService {
    * Send a tool approval notification
    */
   async sendToolApprovalNotification(
-    accessToken: string,
+    accessToken: string | null,
     agentId: string,
     sessionId: string,
     toolExecutionId: string,
@@ -1533,9 +1611,7 @@ export class PushNotificationService {
     // Generic title/body for unencrypted envelope (what Apple servers see)
     const agentLabel = notificationFallbackBody(options?.agentName, 'Agent');
     const taskTicketId = options?.taskTicketId?.trim();
-    const taskName = options?.taskName?.trim();
-    const taskIdentity = [taskTicketId, taskName].filter(Boolean).join(': ');
-    const genericTitle = taskIdentity ? `⚠️ ${taskIdentity}` : `⚠️ ${agentLabel} needs approval`;
+    const genericTitle = `${agentLabel} needs approval${taskTicketId ? ` (${taskTicketId})` : ''}`;
     const genericBody = 'Needs your approval';
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
@@ -1616,7 +1692,7 @@ export class PushNotificationService {
   }
 
   async sendTaskClarificationRequiredNotification(
-    accessToken: string,
+    accessToken: string | null,
     agentId: string,
     sessionId: string,
     summary: string,
@@ -1726,7 +1802,7 @@ export class PushNotificationService {
   }
 
   async sendTaskCreatedNotification(
-    accessToken: string,
+    accessToken: string | null,
     agentId: string,
     taskId: string,
     options: {
@@ -1845,7 +1921,7 @@ export class PushNotificationService {
   }
 
   async sendTaskUpdatedNotification(
-    accessToken: string,
+    accessToken: string | null,
     agentId: string,
     taskId: string,
     options: {
@@ -1944,7 +2020,7 @@ export class PushNotificationService {
    * Send a session completed notification
    */
   async sendSessionCompletedNotification(
-    accessToken: string,
+    accessToken: string | null,
     agentId: string,
     sessionId: string,
     options?: {
@@ -2063,7 +2139,7 @@ export class PushNotificationService {
   }
 
   async sendTodoCompletedNotification(
-    accessToken: string,
+    accessToken: string | null,
     agentId: string,
     sessionId: string,
     options: {
@@ -2165,7 +2241,7 @@ export class PushNotificationService {
   }
 
   async sendTodoCancelledNotification(
-    accessToken: string,
+    accessToken: string | null,
     agentId: string,
     sessionId: string,
     options: {
@@ -2247,7 +2323,7 @@ export class PushNotificationService {
    * Send a session error notification
    */
   async sendSessionErrorNotification(
-    accessToken: string,
+    accessToken: string | null,
     agentId: string,
     sessionId: string
   ): Promise<PushNotificationDeliveryResult[]> {

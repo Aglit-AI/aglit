@@ -189,10 +189,14 @@ const authenticateManagedDeviceRealtimeRequest = async (
   const method = c.req.method.toUpperCase();
   const pathname = new URL(c.req.url).pathname;
   const routeMatch = matchManagedDeviceRealtimeAuthRoute(method, pathname);
+  const isManagedNotificationDelivery =
+    (method === 'GET' &&
+      (pathname === '/me/push/devices' || pathname === '/api/users/me/push/devices')) ||
+    (method === 'POST' && (pathname === '/me/push/send' || pathname === '/api/users/me/push/send'));
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
   if (
-    (!routeMatch && !isDeviceConnectorRegistration) ||
+    (!routeMatch && !isDeviceConnectorRegistration && !isManagedNotificationDelivery) ||
     !c.req.header('x-aglit-request-signature')?.trim()
   ) {
     return false;
@@ -217,7 +221,9 @@ const authenticateManagedDeviceRealtimeRequest = async (
   const deviceAuth = await verifyThirdPartyDeviceRequest({
     request: c.req.raw,
     bodySha256: createHash('sha256').update(rawBody).digest('hex'),
-    expectedPath: pathname,
+    expectedPath: isManagedNotificationDelivery
+      ? `${pathname}${new URL(c.req.url).search}`
+      : pathname,
     env: c.env,
   });
   if (!deviceAuth.ok) {
@@ -227,7 +233,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
     );
   }
 
-  if (deviceAuth.deviceId !== expectedDeviceId) {
+  if (expectedDeviceId && deviceAuth.deviceId !== expectedDeviceId) {
     return c.json(
       { error: 'device_signature_mismatch', message: 'Signed device scope mismatch.' },
       403
@@ -235,6 +241,24 @@ const authenticateManagedDeviceRealtimeRequest = async (
   }
 
   c.set('managedDeviceAuth', deviceAuth);
+  if (isManagedNotificationDelivery) {
+    if (!deviceAuth.ownerUserId || !deviceAuth.ownerEmail) {
+      return c.json(
+        {
+          error: 'managed_device_owner_missing',
+          message: 'Managed device notification delivery requires a registered owner.',
+        },
+        403
+      );
+    }
+    (c as Context).set('authenticatedUser', {
+      id: deviceAuth.ownerUserId,
+      userId: deviceAuth.ownerUserId,
+      email: deviceAuth.ownerEmail,
+      firstName: '',
+      lastName: '',
+    });
+  }
   return true;
 };
 

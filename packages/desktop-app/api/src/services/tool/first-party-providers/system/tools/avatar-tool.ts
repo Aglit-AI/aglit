@@ -84,7 +84,7 @@ const emitTaskProgressNotification = async (
     if (!claimed) return;
 
     const agentManagement = container.resolve(AgentManagementService);
-    await agentManagement.sendTaskUpdatedPushNotification(
+    const delivered = await agentManagement.sendTaskUpdatedPushNotification(
       agentId,
       '',
       checkpoint.taskId,
@@ -98,6 +98,21 @@ const emitTaskProgressNotification = async (
         taskUpdateInterval: checkpoint.interval,
       }
     );
+    if (!delivered) {
+      await runtime.releaseProgressUpdate({
+        eventKey: checkpoint.eventKey,
+        nudgeEventKey: `task-progress-nudge:${checkpoint.taskId}:${checkpoint.runId}:${checkpoint.interval}`,
+      });
+      console.warn(
+        '[AvatarTool] Task progress notification was not delivered; released retry claim',
+        {
+          taskId: checkpoint.taskId,
+          runId: checkpoint.runId,
+          interval: checkpoint.interval,
+        }
+      );
+      return;
+    }
     console.log('[AvatarTool] Task progress notification recorded', {
       taskId: checkpoint.taskId,
       runId: checkpoint.runId,

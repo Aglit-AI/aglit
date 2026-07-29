@@ -9898,7 +9898,7 @@ export class AgentManagementService {
     console.log(
       `🔔 [AgentManagementService] Access token for notification: ${accessToken ? 'present' : 'none'}`
     );
-    if (!accessToken) {
+    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
       console.log('🔔 [AgentManagementService] No access token available for push notification');
       return;
     }
@@ -9970,7 +9970,7 @@ export class AgentManagementService {
   ): Promise<void> {
     if (!this.pushNotificationService) return;
     const accessToken = await this.getCurrentUserAccessToken();
-    if (!accessToken) return;
+    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) return;
     try {
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
         agentId,
@@ -10020,7 +10020,7 @@ export class AgentManagementService {
     }
 
     const accessToken = await this.getCurrentUserAccessToken();
-    if (!accessToken) {
+    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
       console.log(
         '🔔 [AgentManagementService] No access token available for todo push notification'
       );
@@ -10125,7 +10125,7 @@ export class AgentManagementService {
     }
 
     const accessToken = options?.accessToken?.trim() || (await this.getCurrentUserAccessToken());
-    if (!accessToken) {
+    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
       console.log(
         '🔔 [AgentManagementService] No access token available for task push notification'
       );
@@ -10189,10 +10189,13 @@ export class AgentManagementService {
       taskRunId?: string;
       taskUpdateInterval?: number;
     }
-  ): Promise<void> {
-    if (!this.pushNotificationService) return;
+  ): Promise<boolean> {
+    if (!this.pushNotificationService) return false;
     const accessToken = options?.accessToken?.trim() || (await this.getCurrentUserAccessToken());
-    if (!accessToken) return;
+    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
+      console.warn('⚠️ [AgentManagementService] No active access token for task update push');
+      return false;
+    }
     try {
       const sessionScope = options?.sessionId
         ? this.resolveNotificationSessionScope(agentId, options.sessionId)
@@ -10201,22 +10204,29 @@ export class AgentManagementService {
         sessionId: options?.sessionId,
         workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
       });
-      await this.pushNotificationService.sendTaskUpdatedNotification(accessToken, agentId, taskId, {
-        agentName: notificationAgentName,
-        taskName,
-        ticketId: options?.ticketId,
-        status: options?.status,
-        imageUrl: options?.imageUrl,
-        isRecurring: options?.isRecurring,
-        progressMessage: options?.progressMessage,
-        taskRunId: options?.taskRunId,
-        taskUpdateInterval: options?.taskUpdateInterval,
-        deviceId: sessionScope.deviceId,
-        workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
-        sessionId: options?.sessionId,
-      });
+      const results = await this.pushNotificationService.sendTaskUpdatedNotification(
+        accessToken,
+        agentId,
+        taskId,
+        {
+          agentName: notificationAgentName,
+          taskName,
+          ticketId: options?.ticketId,
+          status: options?.status,
+          imageUrl: options?.imageUrl,
+          isRecurring: options?.isRecurring,
+          progressMessage: options?.progressMessage,
+          taskRunId: options?.taskRunId,
+          taskUpdateInterval: options?.taskUpdateInterval,
+          deviceId: sessionScope.deviceId,
+          workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
+          sessionId: options?.sessionId,
+        }
+      );
+      return results.some(result => result.success && result.suppressed !== true);
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to send task update push:', error);
+      return false;
     }
   }
 
@@ -10239,7 +10249,7 @@ export class AgentManagementService {
     }
 
     const accessToken = await this.getCurrentUserAccessToken();
-    if (!accessToken) {
+    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
       console.log(
         '🔔 [AgentManagementService] No access token available for todo push notification'
       );
@@ -10310,7 +10320,7 @@ export class AgentManagementService {
 
     // Get the current user's access token
     const accessToken = await this.getCurrentUserAccessToken();
-    if (!accessToken) {
+    if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
       verboseLog('🔔 [AgentManagementService] No access token available for push notification');
       return;
     }

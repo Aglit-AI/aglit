@@ -329,6 +329,13 @@ export interface PushNotificationDeliveryResult {
   deviceId: string;
   success: boolean;
   error?: string;
+  /** The relay intentionally did not attempt delivery (for example a disabled preference). */
+  suppressed?: boolean;
+  /** Whether this registration was selected as the canonical physical installation target. */
+  selected?: boolean;
+  /** Machine-readable relay selection/suppression reason. */
+  reason?: string;
+  selectedDeviceId?: string;
   timestamp: string;
 }
 

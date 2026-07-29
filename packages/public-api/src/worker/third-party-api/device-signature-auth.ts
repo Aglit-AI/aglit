@@ -11,7 +11,14 @@ export type ThirdPartyDeviceAuthEnv = {
 };
 
 export type DeviceAuthResult =
-  | { ok: true; deviceId: string; signedPath: string; publicKeyFingerprint?: string }
+  | {
+      ok: true;
+      deviceId: string;
+      signedPath: string;
+      publicKeyFingerprint?: string;
+      ownerUserId?: string;
+      ownerEmail?: string;
+    }
   | { ok: false; status: number; code: string; message: string };
 
 const SIGNATURE_VERSION = 'v1';
@@ -157,6 +164,16 @@ export const verifyThirdPartyDeviceRequest = async (input: {
     signedPath,
     publicKeyFingerprint:
       MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.deviceIdentity?.publicKeyFingerprint,
+    ownerUserId:
+      MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.remoteAccess?.ownerUserId?.trim() ||
+      MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.remoteAccess?.registeredByUserId?.trim() ||
+      undefined,
+    ownerEmail:
+      MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.remoteAccess?.ownerEmail?.trim().toLowerCase() ||
+      MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)
+        ?.remoteAccess?.registeredByEmail?.trim()
+        .toLowerCase() ||
+      undefined,
   };
 };
 
