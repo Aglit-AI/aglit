@@ -1074,6 +1074,7 @@ const useCompactStreamViewport = (targetRef: React.RefObject<HTMLElement | null>
 
 type NewChatFocusedStreamStageProps = {
   primaryStream: LiveStream | null;
+  streamControlSessionId: string | null;
   primaryConfiguredStream: WorkspaceConfiguredStream | null;
   primaryLaunchState?: 'starting' | 'error' | null;
   primaryLaunchMessage?: string | null;
@@ -1093,6 +1094,7 @@ type NewChatFocusedStreamStageProps = {
 
 const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage({
   primaryStream,
+  streamControlSessionId,
   primaryConfiguredStream,
   primaryLaunchState,
   primaryLaunchMessage,
@@ -1109,6 +1111,16 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
   onOpenComputer,
   onRetry,
 }: NewChatFocusedStreamStageProps) {
+  const normalizedStreamControlSessionId =
+    typeof streamControlSessionId === 'string' && streamControlSessionId.trim().length > 0
+      ? streamControlSessionId.trim()
+      : null;
+  const interactivePrimaryStream =
+    primaryStream &&
+    normalizedStreamControlSessionId &&
+    primaryStream.sessionId !== normalizedStreamControlSessionId
+      ? { ...primaryStream, sessionId: normalizedStreamControlSessionId }
+      : primaryStream;
   const hasPrimarySurface = Boolean(primaryStream || primaryConfiguredStream);
   React.useEffect(() => {
     debugNewChatStreams('focused-stage-render', {
@@ -1159,27 +1171,27 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
   ].filter((entry): entry is { label: string; value: string } => Boolean(entry.value));
   return (
     <div className="aglit-new-chat-stream-focused-layout">
-      {primaryStream ? (
+      {interactivePrimaryStream ? (
         <div className="aglit-new-chat-stream-primary">
           <LiveStreamWindow
-            event={primaryStream}
+            event={interactivePrimaryStream}
             attachmentSessionId={attachmentSessionId ?? undefined}
-            signalingSessionId={primaryStream.sessionId ?? attachmentSessionId ?? undefined}
-            deferWebRtc={
-              attachmentSessionId === PENDING_NEW_CHAT_SESSION_KEY && !primaryStream.sessionId
-            }
+            signalingSessionId={normalizedStreamControlSessionId ?? undefined}
+            deferWebRtc={!normalizedStreamControlSessionId}
             variant="full"
             showControls={true}
             borderless={true}
             interactionBlocked={false}
             suppressInteractionBlockedNotice={false}
             onToggleFullscreen={() => {
-              onToggleFullscreen(primaryStream.streamId);
+              onToggleFullscreen(interactivePrimaryStream.streamId);
             }}
-            isFullscreenOverride={fullscreenLiveStreamId === primaryStream.streamId}
+            isFullscreenOverride={fullscreenLiveStreamId === interactivePrimaryStream.streamId}
             fullBleed={true}
-            suppressInternalLandscapeRotation={fullscreenLiveStreamId !== primaryStream.streamId}
-            showDesktopActionControls={fullscreenLiveStreamId === primaryStream.streamId}
+            suppressInternalLandscapeRotation={
+              fullscreenLiveStreamId !== interactivePrimaryStream.streamId
+            }
+            showDesktopActionControls={fullscreenLiveStreamId === interactivePrimaryStream.streamId}
             showAppPickerControl={false}
             workspaceId={workspaceId}
             deviceId={deviceId}
@@ -3148,9 +3160,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const preferredLiveStreamMap = useLiveStreamStore(state =>
     preferredStreamSessionId ? (state.streams[preferredStreamSessionId] ?? null) : null
   );
-  const streamSessionId = hasLiveStreamEntries(preferredLiveStreamMap)
-    ? preferredStreamSessionId
-    : (preservedStreamSessionId ?? preferredStreamSessionId);
+  const preservedLiveStreamMap = useLiveStreamStore(state =>
+    preservedStreamSessionId ? (state.streams[preservedStreamSessionId] ?? null) : null
+  );
+  const hasPreservedRemoteDesktop = Boolean(
+    isRemoteScopedRoute &&
+    preservedLiveStreamMap &&
+    Object.values(preservedLiveStreamMap).some(
+      stream => isDesktopLiveStream(stream) && stream.status === 'running'
+    )
+  );
+  const streamSessionId = hasPreservedRemoteDesktop
+    ? preservedStreamSessionId
+    : hasLiveStreamEntries(preferredLiveStreamMap)
+      ? preferredStreamSessionId
+      : (preservedStreamSessionId ?? preferredStreamSessionId);
   const todoSessionId = activeRouteSessionId ?? draftSessionId;
   const attachmentSessionId =
     activeRouteSessionId ?? draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
@@ -5255,10 +5279,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
           });
           await ensureRemoteScopedSession();
         }
-        const sessionId =
-          concreteRouteSessionId ??
-          (isRemoteScopedLocation() ? await ensureDraftSession() : null) ??
-          streamOnlySessionId;
+        // Remote desktop transport is independent of chat creation. A failed
+        // draft chat must never replace or disable the authorized stream input
+        // scope while the visual stream remains connected.
+        const sessionId = isRemoteScopedLocation()
+          ? streamOnlySessionId
+          : (concreteRouteSessionId ?? streamOnlySessionId);
         if (!sessionId) {
           if (!sessionId) {
             desktopStreamAutostartSessionRef.current = null;
@@ -5483,7 +5509,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const shouldSuppressErrorToast = options?.suppressErrorToast === true;
       const existingDesktopStream =
         desktopLiveStream?.status === 'running' ? desktopLiveStream : null;
-      const preferredDesktopSignalingSessionId = null;
+      const preferredDesktopSignalingSessionId = isRemoteScopedRoute
+        ? (existingDesktopStream?.sessionId ?? preservedStreamSessionId ?? streamOnlySessionId)
+        : null;
       if (existingDesktopStream?.streamId) {
         const sessionId =
           preferredDesktopSignalingSessionId ||
@@ -7972,6 +8000,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
               >
                 <NewChatFocusedStreamStage
                   primaryStream={streamStagePrimaryStream}
+                  streamControlSessionId={
+                    streamStagePrimaryStream?.sessionId ??
+                    preservedStreamSessionId ??
+                    streamOnlySessionId
+                  }
                   primaryConfiguredStream={streamStagePrimaryConfiguredStream}
                   primaryLaunchState={streamStagePrimaryLaunchState}
                   primaryLaunchMessage={desktopStreamStartMessage}
