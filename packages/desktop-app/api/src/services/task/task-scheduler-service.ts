@@ -1823,6 +1823,41 @@ export class TaskSchedulerService {
     const runs = await this.durableRuntime.listOwnedProviderRuns(this.leaseOwnerId);
     const liveTaskProcessSessionIds = this.liveTaskProcessSessionIds;
     for (const run of runs) {
+      const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
+      if (task?.status === 'paused') {
+        this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
+        const paused = await this.durableRuntime.pause(run.id, this.leaseOwnerId);
+        appendTaskSchedulerDebugLog('durable_runtime.paused_provider_stopped', {
+          source,
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          providerPid: run.providerPid,
+          paused,
+        });
+        continue;
+      }
+      if (task && run.providerPid) {
+        const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
+        if (incompleteDependencyIds.length > 0) {
+          this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
+          const requeued = await this.durableRuntime.requeueOwnedProviderRun({
+            runId: run.id,
+            ownerId: this.leaseOwnerId,
+            providerPid: run.providerPid,
+          });
+          appendTaskSchedulerDebugLog('durable_runtime.blocked_provider_stopped', {
+            source,
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+            providerPid: run.providerPid,
+            incompleteDependencyIds,
+            requeued,
+          });
+          continue;
+        }
+      }
       let providerPid = run.providerPid;
       let providerAlive =
         run.sessionId && providerPid
