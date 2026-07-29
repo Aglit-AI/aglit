@@ -5769,19 +5769,68 @@ async function prepareManagedMacFastPayload({
         recursive: true,
       }
     );
-    // Native helpers are intentionally absent from ordinary JS/runtime deltas. The guest merges
-    // missing bin entries from its active signed generation, while a helper-source change keeps
-    // the freshly built and signed helper in the payload so it can replace the old bytes.
+    // A runtime candidate must be self-describing at the native boundary. Carry unchanged signed
+    // helpers from the packaged baseline instead of relying on guest-side inference/merging, then
+    // bind build-info.json to the exact bytes in this payload.
     if (
       !forceRebuild &&
       !shouldRunManagedDesktopTarget('build-screen-capture-helper', changedFiles)
     ) {
       const payloadBinDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'bin');
-      fs.rmSync(path.join(payloadBinDir, 'screen-capture-helper'), { force: true });
-      fs.rmSync(path.join(payloadBinDir, 'screen-capture-helper.app'), {
-        recursive: true,
-        force: true,
-      });
+      const reusableBundle = tryReuseManagedMacBundle({ allowDirtyWorkingTree: true });
+      const baselineRuntimeRoot = reusableBundle
+        ? [
+            path.join(reusableBundle.appPath, 'Contents', 'Resources', 'app.asar.unpacked'),
+            path.join(reusableBundle.appPath, 'Contents', 'Resources', 'app'),
+          ].find(candidate =>
+            fs.existsSync(
+              path.join(candidate, 'dist-electron', 'desktop-app', 'bin', 'screen-capture-helper')
+            )
+          )
+        : null;
+      if (!baselineRuntimeRoot) {
+        throw new Error(
+          'Managed macOS runtime delta requires a packaged native-helper baseline; refusing an incomplete candidate.'
+        );
+      }
+      fs.mkdirSync(payloadBinDir, { recursive: true });
+      for (const entryName of ['screen-capture-helper', 'screen-capture-helper.app']) {
+        const sourcePath = path.join(
+          baselineRuntimeRoot,
+          'dist-electron',
+          'desktop-app',
+          'bin',
+          entryName
+        );
+        const destinationPath = path.join(payloadBinDir, entryName);
+        fs.rmSync(destinationPath, { recursive: true, force: true });
+        fs.cpSync(sourcePath, destinationPath, { recursive: true });
+      }
+      const buildInfoPath = path.join(
+        unpackedDir,
+        'dist-electron',
+        'desktop-app',
+        'build-info.json'
+      );
+      const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+      const requiredNativeArtifacts = [
+        path.join('bin', 'screen-capture-helper'),
+        path.join('bin', 'screen-capture-helper.app', 'Contents', 'MacOS', 'screen-capture-helper'),
+      ];
+      const requiredSet = new Set(requiredNativeArtifacts);
+      const files = Array.isArray(buildInfo.files)
+        ? buildInfo.files.filter(entry => !requiredSet.has(entry?.path))
+        : [];
+      for (const relativePath of requiredNativeArtifacts) {
+        const artifactPath = path.join(unpackedDir, 'dist-electron', 'desktop-app', relativePath);
+        files.push({
+          path: relativePath,
+          sha256: computeFileSha256(artifactPath),
+          bytes: fs.statSync(artifactPath).size,
+        });
+      }
+      buildInfo.files = files.sort((left, right) => left.path.localeCompare(right.path));
+      fs.writeFileSync(buildInfoPath, `${JSON.stringify(buildInfo, null, 2)}\n`, 'utf8');
     }
     if (fs.existsSync(path.join(DESKTOP_APP_DIR, 'dist'))) {
       fs.cpSync(path.join(DESKTOP_APP_DIR, 'dist'), path.join(unpackedDir, 'dist'), {
