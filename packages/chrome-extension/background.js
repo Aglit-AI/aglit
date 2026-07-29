@@ -27,6 +27,7 @@ let nextNetworkPolicyRuleId = 1;
 const SCRIPT_STORAGE_KEY = 'aglitUserScripts';
 const SCRIPT_BADGE_COLOR = '#2563EB';
 const DEBUGGER_IDLE_MS = 15000;
+const DEBUGGER_COMMAND_TIMEOUT_MS = 15000;
 const NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS = 8000;
 const NATIVE_MESSAGE_TIMEOUT_MAX_MS = 120000;
 const debuggerDetachTimers = new Map(); // Map<tabId, timer> for per-tab idle detach
@@ -2651,7 +2652,23 @@ function detachDebugger(tabId) {
 
 function sendDebuggerCommand(tabId, method, params) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(
+        new Error(`Debugger command ${method} timed out after ${DEBUGGER_COMMAND_TIMEOUT_MS}ms`)
+      );
+    }, DEBUGGER_COMMAND_TIMEOUT_MS);
+
     chrome.debugger.sendCommand({ tabId }, method, params || {}, result => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
       const err = chrome.runtime.lastError;
       if (err) {
         reject(new Error(err.message));
