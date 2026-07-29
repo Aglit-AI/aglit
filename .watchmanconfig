@@ -1,0 +1,11 @@
+{
+  "ignore_dirs": [
+    ".build-logs",
+    "packages/desktop-app/.cache",
+    "packages/desktop-app/coverage",
+    "packages/mobile-app/ios/build-host-device",
+    "proof",
+    "release",
+    "release-proof"
+  ]
+}
