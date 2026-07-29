@@ -179,6 +179,44 @@ function deployCommandEnv(env = process.env) {
   };
 }
 
+function managedUiBuildEnv(env = process.env) {
+  const nextEnv = {
+    ...env,
+    // UI bundling is the largest transient allocation in a managed rollout. Keep it below the
+    // serving runtime and pause it when the stable supervisor stops answering instead of letting
+    // Vite push every generation into swap and take MCP/task execution down with the deploy.
+    AGLIT_LOW_RESOURCE_THROTTLE: env.AGLIT_LOW_RESOURCE_THROTTLE || '1',
+    AGLIT_LOW_RESOURCE_MEMORY_GUARD: env.AGLIT_LOW_RESOURCE_MEMORY_GUARD || '1',
+    AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS: env.AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS || '1',
+    AGLIT_LOW_RESOURCE_HEALTH_URL:
+      env.AGLIT_LOW_RESOURCE_HEALTH_URL || 'http://127.0.0.1:49118/health',
+    AGLIT_LOW_RESOURCE_HEALTH_POLL_MS: env.AGLIT_LOW_RESOURCE_HEALTH_POLL_MS || '1000',
+    AGLIT_LOW_RESOURCE_HEALTH_TIMEOUT_MS: env.AGLIT_LOW_RESOURCE_HEALTH_TIMEOUT_MS || '750',
+    AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB: env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB || '2048',
+    AGLIT_LOW_RESOURCE_HIGH_RUN_MS: env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS || '500',
+    AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS: env.AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS || '500',
+    AGLIT_LOW_RESOURCE_EXTREME_RUN_MS: env.AGLIT_LOW_RESOURCE_EXTREME_RUN_MS || '200',
+    AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS: env.AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS || '1000',
+  };
+  const nodeOptions = String(nextEnv.NODE_OPTIONS || '');
+  if (!nodeOptions.includes('--max-old-space-size=')) {
+    const oldSpaceMb = Math.max(
+      512,
+      Number.parseInt(String(env.AGLIT_DEPLOY_UI_OLD_SPACE_MB || '1280'), 10) || 1280
+    );
+    nextEnv.NODE_OPTIONS = `${nodeOptions} --max-old-space-size=${oldSpaceMb}`.trim();
+  }
+  return nextEnv;
+}
+
+function runManagedUiBuild({ env, cwd, timeoutMs }) {
+  run('pnpm run build:ui', {
+    env: managedUiBuildEnv(env),
+    cwd,
+    timeoutMs,
+  });
+}
+
 function parseDeployNumber(value, fallback) {
   const parsed = Number.parseFloat(String(value ?? '').trim());
   return Number.isFinite(parsed) ? parsed : fallback;
@@ -3851,7 +3889,7 @@ function buildManagedMacBundleArtifacts({
     if (!fs.existsSync(distIndexHtml)) {
       log('Running build-ui because dist/index.html is missing after clean:dist.');
     }
-    run('pnpm run build:ui:raw', {
+    runManagedUiBuild({
       env,
       cwd: DESKTOP_APP_DIR,
       timeoutMs: DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS,
@@ -3868,7 +3906,7 @@ function buildManagedMacBundleArtifacts({
     log(
       'dist/index.html still missing after the conditional build:ui; forcing another build:ui to unblock packaging...'
     );
-    run('pnpm run build:ui:raw', {
+    runManagedUiBuild({
       env,
       cwd: DESKTOP_APP_DIR,
       timeoutMs: DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS,
@@ -4494,7 +4532,7 @@ function buildManagedFastPathArtifacts({
       projects: ['@aglit-ai/aglit-workspace', '@aglit-ai/enterprise-workspace'],
       env,
     });
-    run('pnpm run build:ui:raw', {
+    runManagedUiBuild({
       env,
       cwd: DESKTOP_APP_DIR,
       timeoutMs: DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS,
