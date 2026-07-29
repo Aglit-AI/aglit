@@ -4008,13 +4008,17 @@ export const useWebRtcLiveStreamInteractions = ({
         ? convertToVideoCoordinates(touch.clientX, touch.clientY)
         : null;
       const terminalTarget = resolveInteractionPoints(terminalCoords);
-      const atomicDragEnd = terminalTarget.target
-        ? {
-            x: terminalTarget.target.x,
-            y: terminalTarget.target.y,
-            coordinateSystem: terminalTarget.coordinateSystem,
-          }
-        : pointerDragLastTargetRef.current;
+      const trackedDragEnd = pointerDragLastTargetRef.current;
+      const atomicDragEnd =
+        pointerDragMovedRef.current && trackedDragEnd
+          ? trackedDragEnd
+          : terminalTarget.target
+            ? {
+                x: terminalTarget.target.x,
+                y: terminalTarget.target.y,
+                coordinateSystem: terminalTarget.coordinateSystem,
+              }
+            : trackedDragEnd;
       const terminalMovedEnough = Boolean(
         touch &&
           atomicDragStart &&
