@@ -9046,8 +9046,7 @@ function findReusableCommittedSourceDependencies({
   return candidate
     ? {
         sourceRoot: candidate.sourceRoot,
-        completed:
-          candidate.status === 'completed' || candidate.dependenciesStatus === 'completed',
+        completed: candidate.status === 'completed' || candidate.dependenciesStatus === 'completed',
       }
     : null;
 }
@@ -9256,12 +9255,56 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
       .map(({ entry }) => entry.name)
   );
   retainedSources.add(activeStageId);
+  const detachedRemovalPaths = [];
   for (const { entry, stageRoot } of stages) {
     if (!retainedSources.has(entry.name)) {
-      fs.rmSync(path.join(stageRoot, 'source'), { recursive: true, force: true });
+      const sourceRoot = path.join(stageRoot, 'source');
+      if (fs.existsSync(sourceRoot)) {
+        const detachedSourceRoot = path.join(
+          stageRoot,
+          `.source-prune-${process.pid}-${Date.now()}`
+        );
+        try {
+          fs.renameSync(sourceRoot, detachedSourceRoot);
+          detachedRemovalPaths.push(detachedSourceRoot);
+        } catch (error) {
+          warn(`Unable to detach stale committed-source payload ${sourceRoot}: ${error.message}`);
+        }
+      }
     }
-    fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
+    for (const child of fs.readdirSync(stageRoot, { withFileTypes: true })) {
+      if (child.name.startsWith('.source-prune-')) {
+        detachedRemovalPaths.push(path.join(stageRoot, child.name));
+      }
+    }
+    const sourceTarPath = path.join(stageRoot, 'source.tar');
+    if (fs.existsSync(sourceTarPath)) {
+      detachedRemovalPaths.push(sourceTarPath);
+    }
   }
+  if (detachedRemovalPaths.length === 0) {
+    return;
+  }
+  const uniqueRemovalPaths = [...new Set(detachedRemovalPaths)];
+  const removalScript = `
+const fs = require('node:fs');
+const paths = JSON.parse(process.argv[1]);
+Promise.all(paths.map(target => fs.promises.rm(target, { recursive: true, force: true })))
+  .then(() => process.exit(0))
+  .catch(() => process.exit(1));
+`;
+  const removalArgs = [process.execPath, '-e', removalScript, JSON.stringify(uniqueRemovalPaths)];
+  const command = process.platform === 'win32' ? removalArgs.shift() : 'nice';
+  const args = process.platform === 'win32' ? removalArgs : ['-n', '20', ...removalArgs];
+  const cleanup = spawn(command, args, {
+    detached: true,
+    stdio: 'ignore',
+    env: deployCommandEnv(process.env),
+  });
+  cleanup.unref();
+  log(
+    `Detached ${uniqueRemovalPaths.length} stale committed-source payload(s) for low-priority cleanup.`
+  );
 }
 
 function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completedEntriesToKeep = 1) {
