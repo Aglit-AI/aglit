@@ -202,7 +202,7 @@ function managedUiBuildEnv(env = process.env) {
   if (!nodeOptions.includes('--max-old-space-size=')) {
     const oldSpaceMb = Math.max(
       512,
-      Number.parseInt(String(env.AGLIT_DEPLOY_UI_OLD_SPACE_MB || '1280'), 10) || 1280
+      Number.parseInt(String(env.AGLIT_DEPLOY_UI_OLD_SPACE_MB || '2048'), 10) || 2048
     );
     nextEnv.NODE_OPTIONS = `${nodeOptions} --max-old-space-size=${oldSpaceMb}`.trim();
   }
