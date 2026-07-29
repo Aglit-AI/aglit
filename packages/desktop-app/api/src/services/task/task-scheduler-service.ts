@@ -1926,30 +1926,36 @@ export class TaskSchedulerService {
     const interval = Math.floor((Date.now() - run.startedAt) / intervalMs);
     if (interval < 1) return;
 
+    let task: Task | null = null;
+    let agentId: string | undefined;
+    if (!this.compactedLegacyTodoScaffoldSessions.has(run.sessionId)) {
+      task = await this.taskService.getTaskForExecution(run.taskId);
+      agentId = task ? getConfiguredTaskAgentId(task) : undefined;
+      if (task && agentId) {
+        const discarded = await this.sessionTodoService.discardMessagesMatchingPrefixes(
+          agentId,
+          run.sessionId,
+          [TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX, TASK_PROGRESS_MESSAGE_PREFIX]
+        );
+        this.compactedLegacyTodoScaffoldSessions.add(run.sessionId);
+        if (discarded > 0) {
+          appendTaskSchedulerDebugLog('task.todo_scaffolds.compacted', {
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+            discarded,
+          });
+        }
+      }
+    }
+
     const progressEventKey = `task-progress:${run.taskId}:${run.id}:${interval}`;
     if (await this.durableRuntime.getEvent(progressEventKey)) return;
 
     const nudgeEventKey = `task-progress-nudge:${run.taskId}:${run.id}:${interval}`;
-    const task = await this.taskService.getTaskForExecution(run.taskId);
-    const agentId = task ? getConfiguredTaskAgentId(task) : undefined;
+    task ??= await this.taskService.getTaskForExecution(run.taskId);
+    agentId ??= task ? getConfiguredTaskAgentId(task) : undefined;
     if (!task || !agentId) return;
-
-    if (!this.compactedLegacyTodoScaffoldSessions.has(run.sessionId)) {
-      const discarded = await this.sessionTodoService.discardMessagesMatchingPrefixes(
-        agentId,
-        run.sessionId,
-        [TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX, TASK_PROGRESS_MESSAGE_PREFIX]
-      );
-      this.compactedLegacyTodoScaffoldSessions.add(run.sessionId);
-      if (discarded > 0) {
-        appendTaskSchedulerDebugLog('task.todo_scaffolds.compacted', {
-          taskId: run.taskId,
-          runId: run.id,
-          sessionId: run.sessionId,
-          discarded,
-        });
-      }
-    }
 
     const nudgeEvent = await this.durableRuntime.getEvent(nudgeEventKey);
     if (nudgeEvent) {
