@@ -11430,7 +11430,14 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
       ).length === 0;
     const providerPayload = await callCloudflareRealtime(env, {
       action: 'create-session',
-      correlationId: participantId,
+      // A participant can own a media session, a control session, and one
+      // input transport per viewer at the same time. Cloudflare treats the
+      // correlation id as an idempotency key, so reusing the participant id
+      // aliases those peers onto one SFU session and makes their DataChannel
+      // adds race (`repeated_local_track_error` / `not_found_track_error`).
+      // Keep participantId stable for authorization and discovery, while
+      // giving every actual peer connection its own provider session.
+      correlationId: `${participantId}:${nonce}`,
     });
     const realtimeSessionId = trimOptionalString(providerPayload.sessionId);
     if (!realtimeSessionId) {
