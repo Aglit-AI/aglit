@@ -2620,6 +2620,22 @@ export class TaskSchedulerService {
           });
           continue;
         }
+        if (task) {
+          const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
+          if (incompleteDependencyIds.length > 0) {
+            // Durable recovery must honor the same dependency boundary as fresh scheduling. A
+            // waiting row may predate a newly-added blocker or survive a deploy; restarting it
+            // here bypasses the normal due-task gate and lets dependent mobile tasks contend for
+            // the same device before their prerequisite has completed.
+            appendTaskSchedulerDebugLog('durable_runtime.dependency_blocked', {
+              taskId: run.taskId,
+              runId: run.id,
+              sessionId: run.sessionId,
+              incompleteDependencyIds,
+            });
+            continue;
+          }
+        }
         const liveRun = run.sessionId
           ? liveRunsByTaskSession.get(`${run.taskId}\u0000${run.sessionId}`)
           : null;
@@ -6515,6 +6531,20 @@ export class TaskSchedulerService {
         const entries = readRecentSessionTimelineEntries(sessionPath, {
           limit: 200,
           newestFirst: true,
+          roles: ['user', 'tool'],
+          // A busy task can emit hundreds of screenshots, waits, and tool updates between asking
+          // for clarification and the provider exiting. Count only user turns and terminal
+          // handoffs toward this bounded tail; otherwise unrelated tool traffic evicts the
+          // clarification marker and durable recovery immediately relaunches the blocked task.
+          predicate: event => {
+            if (event.role === 'user') return true;
+            if (event.role !== 'tool' || event.tool_name !== 'p1_system') return false;
+            const args =
+              event.arguments && typeof event.arguments === 'object'
+                ? (event.arguments as Record<string, unknown>)
+                : {};
+            return args.action === 'respond_to_user' || args.action === 'request_clarification';
+          },
         });
         for (const event of entries) {
           const eventTimestampMs = Date.parse(event.timestamp);
