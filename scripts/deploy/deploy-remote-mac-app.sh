@@ -3403,6 +3403,22 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
   mv "$temp_asar" "$target_asar"
 fi
 mv "$temp_unpack_root/dist-electron" "$target_unpacked_subtree"
+if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
+  # The currently installed supervisor predates the manifest-root verifier and validates native
+  # helpers through app.asar.unpacked/bin. Keep that compatibility root byte-identical to the
+  # canonical dist-electron helper tree so this candidate can safely promote the supervisor that
+  # removes the legacy lookup. This is a copy of the same attested artifact, not a second source.
+  canonical_bin="$target_unpacked_subtree/desktop-app/bin"
+  compatibility_bin="$target_unpacked_parent/bin"
+  rm -rf "$compatibility_bin"
+  mkdir -p "$compatibility_bin"
+  for source_entry in "$canonical_bin"/*; do
+    [ -e "$source_entry" ] || continue
+    if ! /bin/cp -cR "$source_entry" "$compatibility_bin/$(basename "$source_entry")"; then
+      /usr/bin/ditto "$source_entry" "$compatibility_bin/$(basename "$source_entry")"
+    fi
+  done
+fi
 if [ -d "$temp_unpack_root/dist" ]; then
   rm -rf "$target_unpacked_parent/dist"
   mv "$temp_unpack_root/dist" "$target_unpacked_parent/dist"
@@ -7571,6 +7587,22 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
   mv "$temp_asar" "$target_asar"
 fi
 mv "$temp_unpack_root/dist-electron" "$target_unpacked_subtree"
+if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
+  # The currently installed supervisor predates the manifest-root verifier and validates native
+  # helpers through app.asar.unpacked/bin. Keep that compatibility root byte-identical to the
+  # canonical dist-electron helper tree so this candidate can safely promote the supervisor that
+  # removes the legacy lookup. This is a copy of the same attested artifact, not a second source.
+  canonical_bin="$target_unpacked_subtree/desktop-app/bin"
+  compatibility_bin="$target_unpacked_parent/bin"
+  rm -rf "$compatibility_bin"
+  mkdir -p "$compatibility_bin"
+  for source_entry in "$canonical_bin"/*; do
+    [ -e "$source_entry" ] || continue
+    if ! /bin/cp -cR "$source_entry" "$compatibility_bin/$(basename "$source_entry")"; then
+      /usr/bin/ditto "$source_entry" "$compatibility_bin/$(basename "$source_entry")"
+    fi
+  done
+fi
 if [ -d "$temp_unpack_root/dist" ]; then
   rm -rf "$target_unpacked_parent/dist"
   mv "$temp_unpack_root/dist" "$target_unpacked_parent/dist"
