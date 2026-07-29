@@ -5009,19 +5009,22 @@ function shouldRunManagedWorkspacePackageBuilds(changedFiles, { requireOutputs =
   if (!Array.isArray(changedFiles)) {
     return true;
   }
+  if (
+    requireOutputs &&
+    MANAGED_NX_WORKSPACE_BUILD_RULES.some(
+      rule =>
+        typeof rule.outputMarker === 'string' &&
+        !fs.existsSync(path.join(REPO_ROOT, rule.outputMarker))
+    )
+  ) {
+    return true;
+  }
   if (changedFiles.length === 0) {
     return false;
   }
   return MANAGED_NX_WORKSPACE_BUILD_RULES.some(rule => {
-    const outputMissing =
-      requireOutputs &&
-      typeof rule.outputMarker === 'string' &&
-      !fs.existsSync(path.join(REPO_ROOT, rule.outputMarker));
-    return (
-      outputMissing ||
-      changedFiles.some(filePath =>
-        rule.trackedPrefixes.some(prefix => filePath.startsWith(prefix))
-      )
+    return changedFiles.some(filePath =>
+      rule.trackedPrefixes.some(prefix => filePath.startsWith(prefix))
     );
   });
 }
