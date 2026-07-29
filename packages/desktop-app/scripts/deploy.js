@@ -9189,6 +9189,47 @@ function readCommittedSourceManifest(manifestPath) {
   }
 }
 
+function findLatestCompletedCommittedSourceCommit(committedSourceRoot, sourceCommit) {
+  if (!fs.existsSync(committedSourceRoot)) {
+    return null;
+  }
+  const candidates = fs
+    .readdirSync(committedSourceRoot, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('cache-'))
+    .map(entry =>
+      readCommittedSourceManifest(
+        path.join(committedSourceRoot, entry.name, 'committed-source-manifest.json')
+      )
+    )
+    .filter(
+      manifest =>
+        manifest?.status === 'completed' &&
+        typeof manifest.sourceCommit === 'string' &&
+        manifest.sourceCommit.trim().length > 0
+    )
+    .sort(
+      (left, right) =>
+        Date.parse(right.completedAt || right.createdAt || '') -
+        Date.parse(left.completedAt || left.createdAt || '')
+    );
+
+  for (const manifest of candidates) {
+    const candidate = manifest.sourceCommit.trim();
+    if (candidate === sourceCommit) {
+      return candidate;
+    }
+    const ancestorCheck = spawnSync(
+      'git',
+      ['merge-base', '--is-ancestor', candidate, sourceCommit],
+      { cwd: REPO_ROOT, stdio: 'ignore' }
+    );
+    if (ancestorCheck.status === 0) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 function isCommittedSourceCacheValid({
   manifest,
   sourceRoot,
@@ -9448,16 +9489,31 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     { cwd: REPO_ROOT, encoding: 'utf8' }
   ).trim();
   const sourceBranch = getCurrentBranch();
+  const committedSourceRoot = path.join(DEPLOY_STATE_DIR, 'committed-source');
   const requestedBaseCommit = normalizeOptionalString(process.env.AGLIT_DEPLOY_BASE_REVISION);
+  const latestCompletedSourceCommit = findLatestCompletedCommittedSourceCommit(
+    committedSourceRoot,
+    sourceCommit
+  );
   const baseCommit =
-    requestedBaseCommit || normalizeOptionalString(managedBundleMetadata?.commitSha);
+    requestedBaseCommit ||
+    latestCompletedSourceCommit ||
+    normalizeOptionalString(managedBundleMetadata?.commitSha);
+  if (
+    !requestedBaseCommit &&
+    latestCompletedSourceCommit &&
+    latestCompletedSourceCommit !== normalizeOptionalString(managedBundleMetadata?.commitSha)
+  ) {
+    log(
+      `Using last successful committed-source rollout ${latestCompletedSourceCommit} as the managed delta base.`
+    );
+  }
   const changedFilesOverride = getManagedRolloutChangedFilesOverride();
   const changedFiles =
     changedFilesOverride ??
     (baseCommit
       ? getGitDiffFiles(baseCommit, sourceCommit)
       : getGitDiffFiles(`${sourceCommit}^`, sourceCommit));
-  const committedSourceRoot = path.join(DEPLOY_STATE_DIR, 'committed-source');
   const sourceTree = runGit(`git rev-parse ${quote(`${sourceCommit}^{tree}`)}`);
   const sourceLockfile = execFileSync('git', ['show', `${sourceCommit}:pnpm-lock.yaml`], {
     cwd: REPO_ROOT,
