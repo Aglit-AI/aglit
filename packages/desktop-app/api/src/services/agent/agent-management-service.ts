@@ -9940,12 +9940,6 @@ export class AgentManagementService {
         notificationAgentId,
         sessionId
       );
-      if (notificationRecipientEmails.length === 0) {
-        console.log(
-          `🔔 [AgentManagementService] Skipping push notification because no authorized recipients were resolved for session: ${sessionId}`
-        );
-        return;
-      }
       if (taskContext.taskId) {
         // A task completion notification is the persisted respond_to_user handoff itself.
         // Never manufacture one from task metadata: the final response and its validated
@@ -10005,9 +9999,6 @@ export class AgentManagementService {
         agentId,
         sessionId
       );
-      if (notificationRecipientEmails.length === 0) {
-        return;
-      }
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
         sessionId,
@@ -10070,12 +10061,6 @@ export class AgentManagementService {
         notificationAgentId,
         sessionId
       );
-      if (notificationRecipientEmails.length === 0) {
-        console.log(
-          `🔔 [AgentManagementService] Skipping todo completed push because no authorized recipients were resolved for session: ${sessionId}`
-        );
-        return;
-      }
       const notificationAgent =
         notificationAgentId === agentId
           ? null
@@ -10290,12 +10275,6 @@ export class AgentManagementService {
         agentId,
         sessionId
       );
-      if (notificationRecipientEmails.length === 0) {
-        console.log(
-          `🔔 [AgentManagementService] Skipping todo cancelled push because no authorized recipients were resolved for session: ${sessionId}`
-        );
-        return;
-      }
       const results = await this.pushNotificationService.sendTodoCancelledNotification(
         accessToken,
         agentId,
