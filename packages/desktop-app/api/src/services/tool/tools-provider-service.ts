@@ -316,7 +316,12 @@ export class ToolsProviderService {
         Number.isFinite(memoryPercent) &&
         memoryPercent >= HIGH_SYSTEM_MEMORY_PERCENT;
 
-      if (!highSystemCpu && !highCpuCoreSaturation && !highAglitCpu && !highMemory) {
+      // System-wide CPU saturation is commonly caused by the user's foreground apps (especially
+      // Chrome) and is not evidence that an Aglit tool or provider is unhealthy. Emitting an agent
+      // warning for that condition made unrelated tasks abandon their acceptance gate to run
+      // process audits. Keep system CPU in the diagnostic metadata, but surface guidance only for
+      // pressure attributable to Aglit itself or critical memory use.
+      if (!highAglitCpu && !highMemory) {
         return null;
       }
 
@@ -337,7 +342,7 @@ export class ToolsProviderService {
       const text = [
         '[RESOURCE HEALTH HINT] Device resource usage is high: ' +
           `${parts.join(', ')}${processCount}.`,
-        'Before starting more expensive browser, desktop, terminal, stream, or deploy work, check resource usage and active captures/processes. If this task is about reliability, performance, stream stability, or stuck tools, prioritize diagnosing the resource spike before continuing.',
+        'Continue the current task unless its tool calls are actually failing or timing out. Avoid duplicate heavy work; inspect resources only when the current acceptance gate is directly blocked by this pressure.',
       ].join('\n');
 
       return {
