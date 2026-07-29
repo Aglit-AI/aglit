@@ -4519,6 +4519,7 @@ function buildManagedFastPathArtifacts({
     Array.isArray(targetChangedFiles) &&
     targetChangedFiles.some(filePath =>
       [
+        'packages/desktop-app/api/',
         'packages/desktop-app/electron/',
         'packages/desktop-app/electron-bootstrap.js',
         'packages/desktop-app/shared/',
