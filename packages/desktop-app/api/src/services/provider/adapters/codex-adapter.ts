@@ -185,6 +185,11 @@ function ensureCodexMemoryGitBaseline(workspacePath: string): void {
 
 export function redactCodexDiagnostic(value: string): string {
   return value
+    .replace(
+      /data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([a-z0-9+/_=-]{20,})/gi,
+      (_match, mimeType: string, encoded: string) =>
+        `data:${mimeType};base64,[REDACTED_${encoded.length}_CHARS]`
+    )
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
     .replace(/(AGLIT_PUBLIC_API_ACCESS_TOKEN=)[^\s]+/gi, '$1[REDACTED]')
     .replace(/(OPENAI_API_KEY=)[^\s]+/gi, '$1[REDACTED]')
@@ -1634,13 +1639,17 @@ class CodexInvocationRuntime {
       return;
     }
 
-    this.writeProviderLog('[STDOUT]', chunk);
-
     this.codexLineBuffer += chunk;
     let newlineIndex = this.codexLineBuffer.indexOf('\n');
     while (newlineIndex !== -1) {
       const line = this.codexLineBuffer.slice(0, newlineIndex);
       this.codexLineBuffer = this.codexLineBuffer.slice(newlineIndex + 1);
+      // Log complete provider events rather than arbitrary stdout chunks. Tool results can contain
+      // data-URL images that span many process chunks; redacting each chunk independently leaks the
+      // middle of the payload and turns resumable session logs into multi-megabyte image stores.
+      // Parsing still receives the original line, while the diagnostic log keeps only metadata and
+      // the session-scoped proof paths returned alongside the image.
+      this.writeProviderLog('[STDOUT]', line);
       this.processCodexOutputLine(line);
       newlineIndex = this.codexLineBuffer.indexOf('\n');
     }
@@ -2199,12 +2208,13 @@ class CodexInvocationRuntime {
   }
 
   handleProcessExit(): ProcessExitResult | void {
-    this.writeProviderLog('[EXIT]', `Codex process exited ${new Date().toISOString()}`);
-
     if (this.codexLineBuffer.trim()) {
+      this.writeProviderLog('[STDOUT]', this.codexLineBuffer);
       this.processCodexOutputLine(this.codexLineBuffer);
       this.codexLineBuffer = '';
     }
+
+    this.writeProviderLog('[EXIT]', `Codex process exited ${new Date().toISOString()}`);
 
     if (this.codexPendingTool && this.codexPendingTool.resultLines.length > 0) {
       const parsed = this.safeParseJson(this.codexPendingTool.resultLines.join('\n'));
