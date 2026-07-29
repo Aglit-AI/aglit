@@ -3869,7 +3869,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
           NODE_ENV: 'production',
           NODE_PATH: [
-            path.join(resourcesRoot, 'node_modules'),
+            // Runtime-only bundles keep JavaScript in app.asar.unpacked while Electron's
+            // platform-native optional dependencies (notably Sharp) remain in app/node_modules.
+            // A fresh MCP must see both roots or it can initialize from source successfully but
+            // crash before its first protocol response when the native module is required.
+            path.join(resourcesDirectory, 'app', 'node_modules'),
+            path.join(resourcesDirectory, 'app.asar.unpacked', 'node_modules'),
             path.join(defaultAppPath(), 'Contents', 'Resources', 'app', 'node_modules'),
             process.env.NODE_PATH,
           ]
