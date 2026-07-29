@@ -1575,7 +1575,10 @@ export const verifyNativeArtifactProvenance = (
     return { ok: false, reason: 'missing_build_info' };
   }
   const runtimeRoot = path.resolve(resolveRuntimeRootForAppPath(appPath));
-  const runtimeRootPrefix = `${runtimeRoot}${path.sep}`;
+  const artifactRoot = fs.existsSync(path.join(runtimeRoot, 'build-info.json'))
+    ? runtimeRoot
+    : path.join(runtimeRoot, 'dist-electron', 'desktop-app');
+  const artifactRootPrefix = `${artifactRoot}${path.sep}`;
   for (const requiredArtifactPath of REQUIRED_MAC_NATIVE_ARTIFACT_PATHS) {
     const manifestEntry = buildInfo.files?.find(file => file.path === requiredArtifactPath);
     if (!manifestEntry || !/^[a-f0-9]{64}$/i.test(manifestEntry.sha256)) {
@@ -1585,8 +1588,8 @@ export const verifyNativeArtifactProvenance = (
         artifactPath: requiredArtifactPath,
       };
     }
-    const artifactPath = path.resolve(runtimeRoot, requiredArtifactPath);
-    if (!artifactPath.startsWith(runtimeRootPrefix)) {
+    const artifactPath = path.resolve(artifactRoot, requiredArtifactPath);
+    if (!artifactPath.startsWith(artifactRootPrefix)) {
       return {
         ok: false,
         reason: 'invalid_path',
