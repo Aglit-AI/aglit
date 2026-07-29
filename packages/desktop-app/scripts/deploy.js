@@ -757,6 +757,7 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',
   'packages/shared-ui/',
+  'packages/sdk/',
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
@@ -784,6 +785,7 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'scripts/deploy/deploy-remote-linux-app.sh',
   'packages/desktop-app/electron-bootstrap.js',
   'packages/shared-ui/',
+  'packages/sdk/',
   'packages/aglit-workspace/',
   'packages/enterprise-workspace/',
   'packages/public-api-client/',
@@ -5769,6 +5771,21 @@ async function prepareManagedMacFastPayload({
         recursive: true,
       }
     );
+    if (
+      Array.isArray(changedFiles) &&
+      changedFiles.some(filePath => filePath.startsWith('packages/sdk/'))
+    ) {
+      const sdkSourceDir = path.join(REPO_ROOT, 'packages', 'sdk');
+      const sdkTargetDir = path.join(unpackedDir, 'node_modules', '@aglit-ai', 'sdk');
+      fs.mkdirSync(sdkTargetDir, { recursive: true });
+      fs.copyFileSync(
+        path.join(sdkSourceDir, 'package.json'),
+        path.join(sdkTargetDir, 'package.json')
+      );
+      fs.cpSync(path.join(sdkSourceDir, 'dist'), path.join(sdkTargetDir, 'dist'), {
+        recursive: true,
+      });
+    }
     // A runtime candidate must be self-describing at the native boundary. Carry unchanged signed
     // helpers from the packaged baseline instead of relying on guest-side inference/merging, then
     // bind build-info.json to the exact bytes in this payload.
