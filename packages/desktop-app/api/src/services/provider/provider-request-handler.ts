@@ -5849,7 +5849,41 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               if (sessionConfigTaskId && sessionConfigTaskRunId) {
                 try {
                   const durableRuntime = container.resolve(DurableTaskRuntimeStore);
-                  const currentRun = await durableRuntime.get(sessionConfigTaskRunId);
+                  let currentRun = await durableRuntime.get(sessionConfigTaskRunId);
+                  // A direct exact-session continuation can reach the provider before the
+                  // scheduler has reclaimed a recovered waiting run. The session config still
+                  // contains the prior generation owner, but the durable row has already
+                  // relinquished ownership. Atomically claim that exact row here instead of
+                  // killing a correctly resumed provider because of the stale file projection.
+                  // If another scheduler/provider wins the claim, this returns null and the
+                  // normal owner mismatch guard below continues to reject the duplicate launch.
+                  if (
+                    currentRun?.taskId === sessionConfigTaskId &&
+                    currentRun.sessionId === actualSessionId &&
+                    currentRun.state === 'waiting' &&
+                    currentRun.ownerId === null
+                  ) {
+                    const claimedRun = await durableRuntime.claim(
+                      sessionConfigTaskRunId,
+                      localTaskRunOwnerId,
+                      5 * 60_000
+                    );
+                    if (claimedRun) {
+                      currentRun = claimedRun;
+                      appendSessionProviderDebugLog(
+                        sessionPath,
+                        'provider_task_waiting_run_claimed',
+                        {
+                          taskId: sessionConfigTaskId,
+                          runId: sessionConfigTaskRunId,
+                          sessionId: actualSessionId,
+                          priorConfiguredOwnerId: sessionConfigTaskRunOwnerId ?? null,
+                          ownerId: localTaskRunOwnerId,
+                          providerPid,
+                        }
+                      );
+                    }
+                  }
                   const durableOwnerMatchesLocalLaunch =
                     currentRun?.taskId === sessionConfigTaskId &&
                     currentRun.sessionId === actualSessionId &&
