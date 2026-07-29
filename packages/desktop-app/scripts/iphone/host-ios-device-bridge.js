@@ -119,7 +119,6 @@ const screenshotRefreshByUdid = new Map();
 const wdaRunnerByUdid = new Map();
 const activeMobileActionUdids = new Set();
 const runDeviceOperation = createKeyedOperationGate();
-const runMobileActionOperation = createKeyedOperationGate();
 const metroProxyStates = new Map();
 const MAX_METRO_PROXY_LISTENERS = Math.max(
   1,
@@ -1431,13 +1430,33 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
   };
 }
 
-function stopWdaRunner(udid, expectedState) {
+async function stopWdaRunner(udid, expectedState) {
   const state = wdaRunnerByUdid.get(udid);
   if (!state || (expectedState && state !== expectedState)) return;
   wdaRunnerByUdid.delete(udid);
   if (state.idleTimer) clearTimeout(state.idleTimer);
   signalChildTree(state.child, 'SIGTERM');
-  setTimeout(() => signalChildTree(state.child, 'SIGKILL'), CHILD_KILL_GRACE_MS).unref?.();
+  const waitForExit = timeoutMs =>
+    new Promise(resolve => {
+      if (state.child.exitCode !== null || state.child.signalCode !== null) {
+        resolve(true);
+        return;
+      }
+      let settled = false;
+      const finish = exited => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        state.child.off('exit', onExit);
+        resolve(exited);
+      };
+      const onExit = () => finish(true);
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      state.child.once('exit', onExit);
+    });
+  if (await waitForExit(CHILD_KILL_GRACE_MS)) return;
+  signalChildTree(state.child, 'SIGKILL');
+  await waitForExit(1000);
 }
 
 function scheduleWdaRunnerIdleStop(udid, state) {
@@ -1445,7 +1464,7 @@ function scheduleWdaRunnerIdleStop(udid, state) {
   if (state.idleTimer) clearTimeout(state.idleTimer);
   state.idleTimer = setTimeout(() => {
     if (state.inUse === 0 && Date.now() - state.lastUsedAt >= WDA_RUNNER_IDLE_TTL_MS) {
-      stopWdaRunner(udid, state);
+      void stopWdaRunner(udid, state);
     } else {
       scheduleWdaRunnerIdleStop(udid, state);
     }
@@ -1498,7 +1517,11 @@ function startWdaRunner(udid, passcode) {
     state.stderr = appendBounded(state.stderr, chunk);
   });
   child.once('exit', () => {
-    if (wdaRunnerByUdid.get(udid) === state) {
+    // The host-side xcuitest launcher can exit after WDA is established while
+    // the on-device WDA session remains valid. Keep that negotiated session as
+    // a lightweight reusable state; the next action will invalidate/restart it
+    // only if WDA says the session no longer exists.
+    if (wdaRunnerByUdid.get(udid) === state && !state.sessionId) {
       wdaRunnerByUdid.delete(udid);
     }
     if (state.idleTimer) clearTimeout(state.idleTimer);
@@ -1517,9 +1540,13 @@ function startWdaRunner(udid, passcode) {
 
 async function withWdaRunner(udid, fn, passcode) {
   let state = wdaRunnerByUdid.get(udid);
-  const reused = Boolean(state && state.child.exitCode === null && !state.child.killed);
+  const reused = Boolean(
+    state &&
+    ((state.child.exitCode === null && !state.child.killed) ||
+      (state.sessionId && state.sessionTarget))
+  );
   if (!reused) {
-    if (state) stopWdaRunner(udid, state);
+    if (state) await stopWdaRunner(udid, state);
     state = startWdaRunner(udid, passcode);
   }
   state.inUse += 1;
@@ -1536,7 +1563,7 @@ async function withWdaRunner(udid, fn, passcode) {
       })),
     ]);
     if (!ready.ok) {
-      if (!ready.pending) stopWdaRunner(udid, state);
+      if (!ready.pending) await stopWdaRunner(udid, state);
       return { ...ready, stdout: state.stdout, stderr: state.stderr, outputLog: state.outputLog };
     }
     const result = await fn(state);
@@ -1651,6 +1678,9 @@ async def main():
             "shouldWaitForQuiescence": False,
             "waitForIdleTimeout": 0,
             "animationCoolOffTimeout": 0,
+            # Session cleanup must never terminate the application whose state
+            # the physical test is validating.
+            "shouldTerminateApp": False,
         }
         if bundle_id:
             caps["bundleId"] = bundle_id
@@ -2696,7 +2726,12 @@ async function runWdaAction(udid, payload) {
         const canReuseSession =
           payload.forceFreshSession !== true &&
           runnerState.sessionId &&
-          runnerState.sessionTarget === sessionTarget;
+          // An attach-only action is deliberately app-neutral. Reusing the live
+          // WDA session avoids deleting/recreating a session merely to tap the
+          // application that is already in front.
+          ((sessionTarget === '__active_application__' &&
+            runnerState.sessionTarget !== 'com.apple.springboard') ||
+            runnerState.sessionTarget === sessionTarget);
         const result = await runWdaPythonAction(
           udid,
           {
@@ -2712,6 +2747,10 @@ async function runWdaAction(udid, payload) {
         if (result.ok && result.sessionId) {
           runnerState.sessionId = result.sessionId;
           runnerState.sessionTarget = sessionTarget;
+          if (wdaRunnerByUdid.get(udid) !== runnerState) {
+            wdaRunnerByUdid.set(udid, runnerState);
+            scheduleWdaRunnerIdleStop(udid, runnerState);
+          }
         } else if (
           /session does not exist|invalid session/i.test(String(result.error || result.stderr))
         ) {
@@ -2730,12 +2769,15 @@ async function runWdaAction(udid, payload) {
   }
 
   const staleRunner = wdaRunnerByUdid.get(udid);
-  const requiresRunnerRestart = /failed to connect to service port/i.test(firstError);
+  const requiresRunnerRestart =
+    /failed to connect to service port|timed out after|usbmux|ConnectionFailedError/i.test(
+      firstError
+    );
   if (staleRunner) {
     if (requiresRunnerRestart) {
       // The XCTest service provider itself is gone. Reusing this runner makes
       // every later action fail even though USB enumeration still succeeds.
-      stopWdaRunner(udid, staleRunner);
+      await stopWdaRunner(udid, staleRunner);
     } else {
       // Each action creates a fresh usbmux service provider, so an incomplete
       // HTTP response usually invalidates only that WDA session—not the healthy
@@ -3495,7 +3537,7 @@ async function launchAppUnlocked(payload, deadline) {
   // the foreground; a later control action can start a fresh WDA runner.
   const staleWdaRunner = wdaRunnerByUdid.get(udid);
   if (staleWdaRunner) {
-    stopWdaRunner(udid, staleWdaRunner);
+    await stopWdaRunner(udid, staleWdaRunner);
   }
   if (payloadUrl) {
     const result = await run(
@@ -4038,7 +4080,7 @@ async function mobileActionUnlocked(payload) {
       // accepting no further commands even after a successful response. End
       // this runner deterministically so the next tap gets a fresh session
       // instead of hanging until the outer action timeout.
-      stopWdaRunner(udid, pinchRunner);
+      await stopWdaRunner(udid, pinchRunner);
     }
     return {
       ...result,
@@ -4154,15 +4196,16 @@ async function mobileAction(payload) {
       : (payload.action === 'verify-email-code' || payload.action === 'verifyEmailCode') &&
           payload.targetUrl
         ? 120_000
-        : 120_000;
-  return await runMobileActionOperation(payload.udid, async () => {
+        : 25_000;
+  // Launch, capture, and input all use the same physical usbmux/CoreDevice
+  // transport. Serialize them through one per-device gate.
+  return await runDeviceOperation(payload.udid, async () => {
     activeMobileActionUdids.add(payload.udid);
     try {
-      return await withTimeout(
-        mobileActionUnlocked(payload),
-        operationTimeoutMs,
-        `physical iPhone ${payload.action || 'action'}`
-      );
+      // The subprocess helpers own their deadlines, terminate their child
+      // process trees, and wait for exit. An outer Promise.race would release
+      // this gate while the device operation kept running.
+      return await mobileActionUnlocked({ ...payload, timeoutMs: operationTimeoutMs });
     } finally {
       activeMobileActionUdids.delete(payload.udid);
     }

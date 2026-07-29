@@ -367,7 +367,7 @@ export class IphoneTool extends BaseTool {
         ...args,
         action: 'set-value',
         udid,
-        bundleId: this.interactiveBundleId(args.bundleId),
+        ...this.optionalInteractiveBundle(args.bundleId),
         text: this.requiredString(args.text, 'text'),
         clearBeforeSet: true,
         verifyExact: true,
@@ -388,7 +388,7 @@ export class IphoneTool extends BaseTool {
           action: 'set-orientation',
           udid,
           orientation,
-          bundleId: this.interactiveBundleId(args.bundle_id),
+          ...this.optionalInteractiveBundle(args.bundle_id),
         },
         { timeoutMs: INTERACTIVE_REQUEST_TIMEOUT_MS }
       );
@@ -413,14 +413,11 @@ export class IphoneTool extends BaseTool {
           ...args,
           action,
           udid,
-          // WDA sessions are intentionally persistent and reusable. Always bind
-          // app interactions to the requested app instead of whichever process
-          // happened to be active after a prior Home/System UI action. Without
-          // this, a later tap can be sent to SpringBoard and appear to have
-          // terminated the app even though the app was never the tap target.
-          ...(action === 'lock' || action === 'wake' || action === 'unlock'
-            ? {}
-            : { bundleId: this.interactiveBundleId(args.bundleId) }),
+          // Omitting bundleId means attach to the already-active application.
+          // Never silently launch the Aglit app during a coordinate action: that
+          // mutates the route under test and can make a destructive relaunch look
+          // like successful input validation.
+          ...this.optionalInteractiveBundle(args.bundleId),
         },
         { timeoutMs: INTERACTIVE_REQUEST_TIMEOUT_MS }
       );
@@ -742,7 +739,10 @@ export class IphoneTool extends BaseTool {
       bridgeUrl,
       'POST',
       '/screenshot',
-      { udid, allowWda: true, systemUi: true },
+      // Proof capture must be passive. A SpringBoard-bound WDA fallback can
+      // background the application being validated when native capture is
+      // merely slow, invalidating every subsequent interaction check.
+      { udid, allowWda: false, systemUi: false },
       { timeoutMs: WATCH_REQUEST_TIMEOUT_MS }
     );
     const explicitOutputPath =
@@ -878,6 +878,10 @@ export class IphoneTool extends BaseTool {
     return typeof value === 'string' && value.trim().length > 0
       ? value.trim()
       : DEFAULT_AGLE_IOS_DEVICE.bundleId;
+  }
+
+  private optionalInteractiveBundle(value: unknown): { bundleId?: string } {
+    return typeof value === 'string' && value.trim().length > 0 ? { bundleId: value.trim() } : {};
   }
 
   private successMessage(action: string, payload: Record<string, unknown>): string {
