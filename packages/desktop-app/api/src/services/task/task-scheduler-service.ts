@@ -258,6 +258,7 @@ const DEFAULT_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
 const P0_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
 const TASK_PROGRESS_NOTIFICATION_FALLBACK_GRACE_MS = 2 * 60_000;
 const TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX = 'The task provider was interrupted.';
+const TASK_PROGRESS_MESSAGE_PREFIX = 'A scheduled task progress update is due.';
 // Token resolution and provider bootstrap can exceed 20 seconds under deploy/build pressure.
 // Keep the claimed owner long enough for a legitimately launched provider to attach, while
 // remaining below the two-minute startup grace used to recover genuinely dead launches.
@@ -1981,14 +1982,16 @@ export class TaskSchedulerService {
     });
 
     try {
+      this.pendingUserMessageService.discardMatching(run.sessionId, {
+        messagePrefix: TASK_PROGRESS_MESSAGE_PREFIX,
+      });
       await this.toolsProviderService.executeTool(
         TOOL_IDS.chat,
         {
           action: 'send_message',
           agent_id: agentId,
           session_id: run.sessionId,
-          message:
-            'A scheduled task progress update is due. First call p1_avatar action="speak" with one concise, useful sentence covering completed work, the current blocker (if any), and the next step. Then continue the existing task without creating another task or session.',
+          message: `${TASK_PROGRESS_MESSAGE_PREFIX} First call p1_avatar action="speak" with one concise, useful sentence covering completed work, the current blocker (if any), and the next step. Then continue the existing task without creating another task or session.`,
           completion_mode: 'queued',
           hidden: true,
           focus: false,
@@ -2078,6 +2081,9 @@ export class TaskSchedulerService {
 
     let dispatchFailure: string | null = null;
     try {
+      this.pendingUserMessageService.discardMatching(run.sessionId, {
+        messagePrefix: TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
+      });
       const taskIdentity = [task.ticketId, task.name].filter(Boolean).join(' — ');
       const taskObjective = (task.description || task.name || '')
         .replace(/\s+/g, ' ')
@@ -2254,6 +2260,23 @@ export class TaskSchedulerService {
       const currentForTask = liveRunsByTask.get(run.taskId);
       if (!currentForTask || run.enqueuedAt > currentForTask.enqueuedAt) {
         liveRunsByTask.set(run.taskId, run);
+      }
+      const discardedRecoveryMessages = this.pendingUserMessageService.discardMatching(
+        run.sessionId,
+        { messagePrefix: TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX }
+      );
+      const discardedProgressMessages = this.pendingUserMessageService.discardMatching(
+        run.sessionId,
+        { messagePrefix: TASK_PROGRESS_MESSAGE_PREFIX, keepNewest: true }
+      );
+      if (discardedRecoveryMessages > 0 || discardedProgressMessages > 0) {
+        appendTaskSchedulerDebugLog('durable_runtime.pending_scaffolds_compacted', {
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          discardedRecoveryMessages,
+          discardedProgressMessages,
+        });
       }
       if (run.ownerId && run.ownerId !== this.leaseOwnerId) {
         const adopted = await this.durableRuntime.adoptProviderOwner({

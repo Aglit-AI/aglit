@@ -309,12 +309,27 @@ export class PendingUserMessageService {
    * Task recovery uses this when a paused run is explicitly resumed so stale recovery scaffolds
    * cannot each launch another provider after the durable owner has changed.
    */
-  discardMatching(sessionId: string, input: { messagePrefix: string }): number {
+  discardMatching(
+    sessionId: string,
+    input: { messagePrefix: string; keepNewest?: boolean }
+  ): number {
     const prefix = input.messagePrefix.trim();
     if (!sessionId || !prefix) return 0;
     const queued = this.pendingMessages.get(sessionId);
     if (!queued?.length) return 0;
-    const remaining = queued.filter(entry => !entry.message.trimStart().startsWith(prefix));
+    let newestMatchingIndex = -1;
+    if (input.keepNewest) {
+      for (let index = queued.length - 1; index >= 0; index -= 1) {
+        if (queued[index]?.message.trimStart().startsWith(prefix)) {
+          newestMatchingIndex = index;
+          break;
+        }
+      }
+    }
+    const remaining = queued.filter(
+      (entry, index) =>
+        !entry.message.trimStart().startsWith(prefix) || index === newestMatchingIndex
+    );
     const discarded = queued.length - remaining.length;
     if (discarded === 0) return 0;
     if (remaining.length > 0) {
