@@ -2644,7 +2644,7 @@ function getGitDiffFiles(baseRef, headRef = 'HEAD') {
   const normalizedBase = normalizeOptionalString(baseRef);
   const normalizedHead = normalizeOptionalString(headRef) || 'HEAD';
   if (!normalizedBase) {
-    return [];
+    return null;
   }
 
   try {
@@ -2663,7 +2663,10 @@ function getGitDiffFiles(baseRef, headRef = 'HEAD') {
       .map(line => line.trim())
       .filter(Boolean);
   } catch {
-    return [];
+    warn(
+      `Unable to calculate managed rollout changes for ${normalizedBase}..${normalizedHead}; forcing a full build.`
+    );
+    return null;
   }
 }
 
@@ -9417,7 +9420,9 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
       AGLIT_DEPLOY_SOURCE_MANIFEST: manifestPath,
       AGLIT_MANAGED_FAST_REUSE_BUILD: '0',
-      AGLIT_MANAGED_ROLLOUT_CHANGED_FILES: JSON.stringify(changedFiles),
+      ...(Array.isArray(changedFiles)
+        ? { AGLIT_MANAGED_ROLLOUT_CHANGED_FILES: JSON.stringify(changedFiles) }
+        : {}),
     };
     const managedDevicesSecretsRoot = path.join(
       REPO_ROOT,
