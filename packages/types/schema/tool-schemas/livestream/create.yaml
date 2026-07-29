@@ -5,8 +5,6 @@ $defs:
     required:
       - action
       - stream_id
-      - appId
-      - appName
     properties:
       action:
         type: string
@@ -18,39 +16,30 @@ $defs:
         type: string
         minLength: 1
         description: Stable live stream ID.
-      streamId:
-        type: string
-        minLength: 1
-        description: Alternate camelCase live stream ID.
       display_name:
         type: string
         minLength: 1
         maxLength: 80
         description: Human-readable display name for the stream.
-      displayName:
-        type: string
-        minLength: 1
-        maxLength: 80
-        description: Alternate camelCase human-readable display name.
       alias:
         type: string
         minLength: 1
         maxLength: 80
         pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]*$'
         description: Stable stream alias for tracking and reuse.
-      appId:
+      app_id:
         type: string
         minLength: 1
-      appName:
+        description: Optional application identifier. Defaults to stream_type or proof.
+      app_name:
         type: string
         minLength: 1
-      windowId:
+        description: Optional application name. Defaults to display_name or Live Stream.
+      window_id:
         type: string
-      windowName:
+      window_name:
         type: string
-      streamType:
-        type: string
-      type:
+      stream_type:
         type: string
       status:
         type: string
@@ -58,13 +47,13 @@ $defs:
           - running
           - ended
           - error
-      tabId:
+      tab_id:
         type: string
-      tabName:
+      tab_name:
         type: string
       url:
         type: string
-      tabUrl:
+      tab_url:
         type: string
   P1LivestreamCreateOutput:
     type: object
@@ -78,11 +67,7 @@ $defs:
         type: boolean
       stream_id:
         type: string
-      streamId:
-        type: string
       display_name:
-        type: string
-      displayName:
         type: string
       alias:
         type: string
@@ -98,6 +83,5 @@ $defs:
       - action
       - success
       - stream_id
-      - streamId
       - status
     additionalProperties: true

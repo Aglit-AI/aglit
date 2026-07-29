@@ -2362,6 +2362,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         _meta: {
           'x-type-subtype': 'image',
           sessionAssetUri: framePath,
+          imageAssetUri: framePath,
           ...(frameHostPath ? { localPath: frameHostPath } : {}),
           appId,
           windowId,
@@ -2373,7 +2374,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (frameHostPath) {
       content.push({
         type: 'text',
-        text: `Local browser frame path: \`${frameHostPath}\`. Read this image file first for visual understanding before DOM/JS follow-up.`,
+        text: `Proof imageAssetUri: ${framePath}\nLocal browser frame path: \`${frameHostPath}\`. Read this image file first for visual understanding before DOM/JS follow-up.`,
       });
     }
 
@@ -2385,6 +2386,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         ...(appId ? { appId } : {}),
         ...(windowId ? { windowId } : {}),
         ...(streamId ? { streamId } : {}),
+        imageAssetUri: framePath,
         latestFramePath: framePath,
         ...(frameHostPath ? { latestFrameHostPath: frameHostPath } : {}),
       },

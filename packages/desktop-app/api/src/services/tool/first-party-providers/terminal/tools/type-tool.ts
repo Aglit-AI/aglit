@@ -279,6 +279,15 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
         );
       }
 
+      // A previous partial-input action or interrupted write can leave characters at the shell
+      // prompt even though no command is active. Submitting the next command without clearing that
+      // line corrupts the command (for example `pnpm` becomes `ppnpm`). Ctrl+U is the canonical
+      // readline/zsh clear-line sequence. Partial input remains append-only via submit_command=false.
+      const clearedPendingInput = submitCommand && !commandAlreadyRunning;
+      if (clearedPendingInput) {
+        await terminalService.sendInput(resolvedTerminalId, '\u0015', false, resolvedSessionId);
+      }
+
       const waitForOutput = processedInput.includes('\n') || processedInput.includes('\r');
       const sendResult = await terminalService.sendInput(
         resolvedTerminalId,
@@ -415,6 +424,7 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
           // This means the input was NOT executed as a new command
           commandAlreadyRunning,
           inputAppendedNotExecuted: commandAlreadyRunning && submitCommand,
+          clearedPendingInput,
         },
       };
       response.metadata = {
@@ -452,6 +462,7 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
         submitCommandExplicitlyDisabled,
         commandAlreadyRunning,
         inputAppendedNotExecuted: commandAlreadyRunning && submitCommand,
+        clearedPendingInput,
       };
       if (!targetMeta.action) {
         targetMeta.action = 'type';

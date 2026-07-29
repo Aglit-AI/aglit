@@ -29,21 +29,18 @@ type SnapshotEntry = {
 
 type UpsertLiveStreamArgs = {
   stream_id?: unknown;
-  streamId?: unknown;
   display_name?: unknown;
-  displayName?: unknown;
   alias?: unknown;
-  appId?: unknown;
-  appName?: unknown;
-  windowId?: unknown;
-  windowName?: unknown;
-  streamType?: unknown;
-  type?: unknown;
+  app_id?: unknown;
+  app_name?: unknown;
+  window_id?: unknown;
+  window_name?: unknown;
+  stream_type?: unknown;
   status?: unknown;
-  tabId?: unknown;
-  tabName?: unknown;
+  tab_id?: unknown;
+  tab_name?: unknown;
   url?: unknown;
-  tabUrl?: unknown;
+  tab_url?: unknown;
 };
 
 type SerializedStream = {
@@ -315,29 +312,35 @@ export class ViewLiveStreamsTool extends BaseTool {
     action: 'create' | 'upsert'
   ) {
     const streamId =
-      (typeof args?.stream_id === 'string' && args.stream_id.trim()) ||
-      (typeof args?.streamId === 'string' && args.streamId.trim()) ||
-      '';
+      typeof args?.stream_id === 'string' && args.stream_id.trim() ? args.stream_id.trim() : '';
     if (!streamId) {
       return this.createErrorResult('stream_id is required.');
     }
 
-    const appId = typeof args?.appId === 'string' && args.appId.trim() ? args.appId.trim() : '';
+    const streamType =
+      typeof args?.stream_type === 'string' && args.stream_type.trim()
+        ? args.stream_type.trim()
+        : 'proof';
+    const appId =
+      typeof args?.app_id === 'string' && args.app_id.trim() ? args.app_id.trim() : streamType;
     const appName =
-      typeof args?.appName === 'string' && args.appName.trim() ? args.appName.trim() : '';
+      typeof args?.app_name === 'string' && args.app_name.trim()
+        ? args.app_name.trim()
+        : typeof args?.display_name === 'string' && args.display_name.trim()
+          ? args.display_name.trim()
+          : 'Live Stream';
     const windowId =
-      typeof args?.windowId === 'string' && args.windowId.trim() ? args.windowId.trim() : streamId;
+      typeof args?.window_id === 'string' && args.window_id.trim()
+        ? args.window_id.trim()
+        : streamId;
     const displayName =
-      (typeof args?.display_name === 'string' && args.display_name.trim()) ||
-      (typeof args?.displayName === 'string' && args.displayName.trim()) ||
-      undefined;
+      typeof args?.display_name === 'string' && args.display_name.trim()
+        ? args.display_name.trim()
+        : undefined;
     const windowName =
-      typeof args?.windowName === 'string' && args.windowName.trim()
-        ? args.windowName.trim()
+      typeof args?.window_name === 'string' && args.window_name.trim()
+        ? args.window_name.trim()
         : displayName || streamId;
-    if (!appId || !appName) {
-      return this.createErrorResult('appId and appName are required.');
-    }
 
     const alias =
       typeof args?.alias === 'string' && args.alias.trim() ? args.alias.trim() : undefined;
@@ -345,12 +348,6 @@ export class ViewLiveStreamsTool extends BaseTool {
       args?.status === 'ended' || args?.status === 'error' || args?.status === 'running'
         ? args.status
         : 'running';
-    const streamType =
-      typeof args?.streamType === 'string' && args.streamType.trim()
-        ? args.streamType.trim()
-        : typeof args?.type === 'string' && args.type.trim()
-          ? args.type.trim()
-          : appId;
     const now = Date.now();
 
     const state = this.liveStreamStateService.loadStateWithFrames(
@@ -372,13 +369,15 @@ export class ViewLiveStreamsTool extends BaseTool {
         appName,
         windowId,
         windowName,
-        ...(typeof args?.tabId === 'string' && args.tabId.trim() ? { tabId: args.tabId.trim() } : {}),
-        ...(typeof args?.tabName === 'string' && args.tabName.trim()
-          ? { tabName: args.tabName.trim() }
+        ...(typeof args?.tab_id === 'string' && args.tab_id.trim()
+          ? { tabId: args.tab_id.trim() }
+          : {}),
+        ...(typeof args?.tab_name === 'string' && args.tab_name.trim()
+          ? { tabName: args.tab_name.trim() }
           : {}),
         ...(typeof args?.url === 'string' && args.url.trim() ? { url: args.url.trim() } : {}),
-        ...(typeof args?.tabUrl === 'string' && args.tabUrl.trim()
-          ? { tabUrl: args.tabUrl.trim() }
+        ...(typeof args?.tab_url === 'string' && args.tab_url.trim()
+          ? { tabUrl: args.tab_url.trim() }
           : {}),
         sessionId: context.sessionId!,
         agentId: context.agentId!,
@@ -396,8 +395,7 @@ export class ViewLiveStreamsTool extends BaseTool {
         action,
         success: true,
         stream_id: streamId,
-        streamId,
-        ...(displayName ? { display_name: displayName, displayName } : {}),
+        ...(displayName ? { display_name: displayName } : {}),
         ...(alias ? { alias } : {}),
         status,
         x_aglit_ai_hint: LIVE_STREAM_AGENT_HINT,

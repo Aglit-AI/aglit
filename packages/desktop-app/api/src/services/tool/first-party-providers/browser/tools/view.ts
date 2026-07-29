@@ -265,6 +265,7 @@ export class BrowserViewTool extends BaseBrowserTool {
         : undefined;
 
     const guidanceLines: string[] = ['🖼️ Captured browser view.'];
+    guidanceLines.push(`Proof imageAssetUri: ${sharedScreenshotPath}`);
     // Provide a local path so vision-capable providers with native file tools (e.g., Gemini read_file)
     // can load the image without base64.
     guidanceLines.push(`Local screenshot path: ${sessionRelativeScreenshotPath}`);
@@ -289,6 +290,7 @@ export class BrowserViewTool extends BaseBrowserTool {
           _meta: {
             'x-type-subtype': 'image',
             sessionAssetUri: sharedScreenshotPath,
+            imageAssetUri: sharedScreenshotPath,
             appId,
             windowId: metadataWindowId,
             streamId,
@@ -324,6 +326,7 @@ export class BrowserViewTool extends BaseBrowserTool {
         streamId,
         screenshotPath: sharedScreenshotPath,
         sessionAssetUri: sharedScreenshotPath,
+        imageAssetUri: sharedScreenshotPath,
         thumbnailPath: previewImageUrl ?? sharedScreenshotPath,
         ...(previewImageUrl ? { previewImageUrl } : {}),
         localScreenshotPath: screenshot.screenshotPath,
