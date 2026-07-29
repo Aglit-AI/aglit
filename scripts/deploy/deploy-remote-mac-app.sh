@@ -3383,7 +3383,7 @@ build_info["files"] = sorted(files, key=lambda entry: entry.get("path", ""))
 temporary_path = f"{{build_info_path}}.native-artifacts.tmp"
 with open(temporary_path, "w", encoding="utf-8") as handle:
     json.dump(build_info, handle, indent=2)
-    handle.write("\n")
+    handle.write("\\n")
 os.replace(temporary_path, build_info_path)
 AGLIT_NATIVE_MANIFEST_PY
 fi
@@ -7545,7 +7545,7 @@ build_info["files"] = sorted(files, key=lambda entry: entry.get("path", ""))
 temporary_path = f"{{build_info_path}}.native-artifacts.tmp"
 with open(temporary_path, "w", encoding="utf-8") as handle:
     json.dump(build_info, handle, indent=2)
-    handle.write("\n")
+    handle.write("\\n")
 os.replace(temporary_path, build_info_path)
 AGLIT_NATIVE_MANIFEST_PY
 fi
