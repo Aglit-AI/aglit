@@ -2123,6 +2123,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       return;
     }
 
+    let queueInvocationAccepted = false;
     try {
       const agentConfig = await agentManagementService.getAgent(agentId).catch(() => null);
 
@@ -2248,6 +2249,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       if (!queueResponse.ok || !queueResponse.body) {
         throw new Error(`Queue invocation failed with status ${queueResponse.status}`);
       }
+      // This record tracks delivery of the queued message, not completion of all work requested
+      // by that message. Once the provider accepts the stream, durable task/provider recovery owns
+      // later interruptions. Replaying accepted text after an ordinary tool boundary duplicates
+      // work and can grow a session every few seconds while the original provider is still alive.
+      queueInvocationAccepted = true;
 
       const reader = queueResponse.body.getReader();
       // Drain the SSE stream; stop once the session returns to a waiting state.
@@ -2282,6 +2288,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             break drainLoop;
           }
           if (type === 'session_stop') {
+            queuedMessageHandled = queueInvocationAccepted;
             stopped = true;
             // eslint-disable-next-line no-labels
             break drainLoop;
@@ -2340,6 +2347,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       queuedMessageHandled =
         queuedMessageHandled ||
+        queueInvocationAccepted ||
         wasSessionFinalized(sessionId) ||
         wasSessionClarificationRequested(sessionId);
       if (queuedMessageHandled) {
@@ -2364,13 +2372,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
     } catch (error) {
       console.error('âŒ [ChatQueue] Failed to process queued message:', error);
-      await sessionTodoService.markPending(agentId, sessionId, claimed.id);
+      if (queueInvocationAccepted) {
+        await sessionTodoService.markCompleted(agentId, sessionId, claimed.id);
+      } else {
+        await sessionTodoService.markPending(agentId, sessionId, claimed.id);
+      }
       queueProcessingSessions.delete(queueKey);
       await broadcastQueueState(agentId, sessionId);
-      // Delay retry on error to prevent tight loops
-      setTimeout(() => {
-        void maybeProcessQueuedMessages(agentId, sessionId, 'error-retry');
-      }, 5000);
+      if (!queueInvocationAccepted) {
+        // Retry only when dispatch itself failed. Accepted messages must never be replayed.
+        setTimeout(() => {
+          void maybeProcessQueuedMessages(agentId, sessionId, 'error-retry');
+        }, 5000);
+      }
     }
   };
 
