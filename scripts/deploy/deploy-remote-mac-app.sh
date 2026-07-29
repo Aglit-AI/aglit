@@ -3983,7 +3983,10 @@ if matching_active:
     print(json.dumps(matching_active))
     success = True
 
-attempts = range(1, 3) if not success else ()
+# Promotion is non-idempotent: the supervisor may have consumed the staged app even when the
+# client sees a timeout or error response. Inspect persisted supervisor state once, but never
+# submit the same staged path a second time and mask the original failure.
+attempts = range(1, 2) if not success else ()
 for attempt in attempts:
     try:
         body = json.dumps(payload).encode("utf-8")
@@ -4026,9 +4029,6 @@ for attempt in attempts:
             }))
             success = True
             break
-        if attempt < 2:
-            time.sleep(5 * attempt)  # backoff for transient load after heavy copy
-            continue
         if isinstance(error, urllib.error.HTTPError):
             text = error.read().decode()
             try:
@@ -8178,7 +8178,10 @@ if matching_active:
     print(json.dumps(matching_active))
     success = True
 
-attempts = range(1, 3) if not success else ()
+# Promotion is non-idempotent: the supervisor may have consumed the staged app even when the
+# client sees a timeout or error response. Inspect persisted supervisor state once, but never
+# submit the same staged path a second time and mask the original failure.
+attempts = range(1, 2) if not success else ()
 for attempt in attempts:
     try:
         body = json.dumps(payload).encode("utf-8")
@@ -8205,9 +8208,22 @@ for attempt in attempts:
             break
     except Exception as error:
         last_err = error
-        if attempt < 2:
-            time.sleep(5 * attempt)  # backoff for transient load after heavy copy
-            continue
+        snapshot = read_status_snapshot()
+        requested_id = payload.get("generationId")
+        active_generation = (snapshot.get("generations") or {}).get(requested_id) or {}
+        if (
+            snapshot.get("activeGenerationId") == requested_id
+            and active_generation.get("status") in ("ready", "draining")
+        ):
+            print(json.dumps({
+                "success": True,
+                "requestedGenerationId": requested_id,
+                "activeGenerationId": requested_id,
+                "generation": active_generation,
+                "promotionResponseRecovered": True,
+            }))
+            success = True
+            break
         if isinstance(error, urllib.error.HTTPError):
             text = error.read().decode()
             try:
@@ -8228,7 +8244,7 @@ for attempt in attempts:
                         "generationLastError": response_generation.get("lastError"),
                     },
                     "body": text[:4000],
-                    "statusSnapshot": read_status_snapshot(),
+                    "statusSnapshot": snapshot,
                 }
             }))
             raise RuntimeError(f"status={error.code} body={text[:4000]!r}")
@@ -8236,7 +8252,7 @@ for attempt in attempts:
             "promotionClientError": {
                 "type": type(error).__name__,
                 "message": str(error),
-                "statusSnapshot": read_status_snapshot(),
+                "statusSnapshot": snapshot,
             }
         }))
         raise
