@@ -52,6 +52,7 @@ const SENSITIVE_URL_QUERY_KEYS = new Set([
   'authorization',
   'client_secret',
   'code',
+  'consent_challenge',
   'credential',
   'dsh',
   'id_token',

@@ -15,6 +15,46 @@ const normalizeExtensionNumericId = (value: unknown): number | undefined => {
   return undefined;
 };
 
+const SENSITIVE_TAB_URL_QUERY_KEYS = new Set([
+  'access_token',
+  'assertion',
+  'authorization',
+  'client_secret',
+  'code',
+  'consent_challenge',
+  'credential',
+  'id_token',
+  'oauth_token',
+  'password',
+  'refresh_token',
+  'samlresponse',
+  'secret',
+  'state',
+  'ticket',
+  'token',
+]);
+
+const sanitizeListedTabUrl = (rawUrl: string): string => {
+  if (/^data:/i.test(rawUrl)) {
+    const mediaType = rawUrl.slice(5).split(/[;,]/, 1)[0]?.trim() || 'text/plain';
+    return `data:${mediaType},[REDACTED]`;
+  }
+  try {
+    const url = new URL(rawUrl);
+    if (url.password) {
+      url.password = '[REDACTED]';
+    }
+    for (const key of Array.from(url.searchParams.keys())) {
+      if (SENSITIVE_TAB_URL_QUERY_KEYS.has(key.toLowerCase())) {
+        url.searchParams.set(key, '[REDACTED]');
+      }
+    }
+    return url.toString();
+  } catch {
+    return rawUrl;
+  }
+};
+
 /**
  * List Tabs tool - displays all open tabs in a browser session
  */
@@ -102,7 +142,7 @@ export class ListTabsTool extends BaseBrowserTool {
             typeof tab?.index === 'number' && Number.isFinite(tab.index)
               ? Math.trunc(tab.index)
               : 0,
-          url: typeof tab?.url === 'string' ? tab.url : '',
+          url: typeof tab?.url === 'string' ? sanitizeListedTabUrl(tab.url) : '',
           title: typeof tab?.title === 'string' ? tab.title : 'Browser Window',
           isActive: Boolean(tab?.active),
           ...(tabId !== undefined ? { tabId } : {}),
@@ -333,6 +373,11 @@ export class ListTabsTool extends BaseBrowserTool {
           'Chrome extension tab identity is unavailable; refusing unaddressable desktop fallback'
         );
       }
+
+      tabs = tabs.map(tab => ({
+        ...tab,
+        url: sanitizeListedTabUrl(tab.url),
+      }));
 
       const activeTabIndex = tabs.findIndex(tab => tab.isActive);
 
