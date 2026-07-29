@@ -5072,6 +5072,27 @@ function deployPublicApiRemoteAccessBundle({ isDryRun = false } = {}) {
   });
 }
 
+function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}) {
+  const enterpriseDefaults = path.join(
+    REPO_ROOT,
+    'packages',
+    'enterprise-workspace',
+    'dist',
+    'defaults',
+    'workspaces'
+  );
+  if (!fs.existsSync(enterpriseDefaults)) {
+    log('Materializing enterprise workspace exports required by the Public API build...');
+    runManagedWorkspacePackageBuilds({
+      projects: ['@aglit-ai/enterprise-workspace'],
+      env,
+    });
+  }
+  if (!fs.existsSync(enterpriseDefaults)) {
+    throw new Error(`Public API deploy prerequisite is missing after build: ${enterpriseDefaults}`);
+  }
+}
+
 function getNewestMtimeMs(filePath) {
   const stat = fs.statSync(filePath);
   let newest = stat.mtimeMs;
@@ -10184,6 +10205,16 @@ async function main() {
         success(`Managed build-only complete! Payloads: ${buildPaths}`);
         await continuousHealthSampler?.stop({ failOnOutage: true });
         return;
+      }
+
+      if (
+        !skipPublicApiRemoteAccessDeploy &&
+        shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
+      ) {
+        // A committed-source deploy excludes gitignored package outputs. Validate and materialize
+        // the Public API's generated workspace dependency before touching a managed host so a
+        // missing dist tree cannot turn a successful desktop promotion into a failed rollout.
+        ensurePublicApiRemoteAccessBuildDependencies({ env: process.env });
       }
 
       const rolloutResults = await deployManagedHosts({

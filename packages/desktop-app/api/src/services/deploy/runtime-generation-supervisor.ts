@@ -2917,13 +2917,10 @@ export class RuntimeGenerationSupervisor {
     health: RuntimeHealth
   ): boolean {
     const currentTime = now();
-    if (health.publicAliasOk === true && isPidAlive(failedGeneration.pid)) {
-      console.warn(
-        `[DeploySupervisor] Keeping active generation ${failedGeneration.id}; its process and public alias remain viable while localhost probes are saturated`
-      );
-      this.activeHealthFailures.delete(failedGeneration.id);
-      return false;
-    }
+    // The public alias terminates at this supervisor and can remain healthy while the promoted
+    // generation's own event loops are completely wedged. A live PID and a green alias therefore
+    // cannot override failed main + remote localhost probes. Doing so routed every MCP, SDK, and
+    // remote request into a black hole indefinitely.
     if (
       health.mainOk &&
       health.remoteOk &&
@@ -3008,6 +3005,20 @@ export class RuntimeGenerationSupervisor {
       return this.activeRecoveryPromise;
     }
 
+    // Prefer an already-running, healthy generation over spawning another Electron runtime. This
+    // restores task scheduling and request routing atomically while preserving the wedged process
+    // as draining, including any provider children that still need to finish.
+    const healthyFallback = await this.selectHealthyFallbackGeneration(failedGeneration.id, 'both');
+    if (healthyFallback && this.state.activeGenerationId === failedGeneration.id) {
+      console.warn(
+        `[DeploySupervisor] Active generation ${failedGeneration.id} ${reason}; promoting healthy fallback ${healthyFallback.id}`
+      );
+      await this.promoteGeneration(healthyFallback.id);
+      failedGeneration.lastError = `demoted after ${reason}`;
+      this.persistState();
+      return;
+    }
+
     // A timed-out localhost health probe is not evidence that a live Electron process is safe
     // to replace. In particular, model/provider calls deliberately outlive deploy rotations.
     // Starting another full generation while one of those calls is active multiplies memory and
@@ -3028,18 +3039,15 @@ export class RuntimeGenerationSupervisor {
           ),
         }))
       );
-      const unreadable = drainStatuses.find(item => !item.status);
       const activeWorkCount = drainStatuses.reduce(
         (total, item) => total + (item.status ? countRuntimeActiveWork(item.status) : 0),
         0
       );
-      if (activeWorkCount > 0 || unreadable) {
+      if (activeWorkCount > 0) {
         this.activeHealthFailures.delete(failedGeneration.id);
         console.warn(
           `[DeploySupervisor] Preserving live generation ${failedGeneration.id} after health uncertainty; ` +
-            (unreadable
-              ? `work state is unreadable for ${unreadable.generation.id}`
-              : `${activeWorkCount} provider/task/tool operation(s) are still active`)
+            `${activeWorkCount} provider/task/tool operation(s) are still active`
         );
         return;
       }
@@ -4547,6 +4555,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   ): Promise<boolean> {
     const lastHealth = generation.lastHealth;
     const healthAgeMs = lastHealth ? now() - lastHealth.checkedAt : Number.POSITIVE_INFINITY;
+    if (
+      lastHealth?.mainOk === false &&
+      lastHealth.remoteOk === false &&
+      healthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS
+    ) {
+      this.refreshActiveGenerationHealthInBackground(generation);
+      return false;
+    }
     if (lastHealth && isRemoteAccessHealthAvailable(lastHealth)) {
       if (healthAgeMs <= ACTIVE_ROUTING_HEALTH_MAX_AGE_MS) {
         return true;
@@ -4614,6 +4630,45 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
   }
 
+  private async selectHealthyFallbackGeneration(
+    excludeId: string | undefined,
+    requiredSurface: 'main' | 'remote' | 'both'
+  ): Promise<RuntimeGeneration | null> {
+    const candidates = Object.values(this.state.generations)
+      .filter(
+        generation =>
+          generation.id !== excludeId &&
+          generation.status === 'draining' &&
+          this.isGenerationRoutable(generation)
+      )
+      .sort((a, b) => {
+        const aTime = a.promotedAt ?? a.startedAt ?? 0;
+        const bTime = b.promotedAt ?? b.startedAt ?? 0;
+        return bTime - aTime;
+      });
+
+    for (const generation of candidates) {
+      const cached = generation.lastHealth;
+      const health =
+        cached && now() - cached.checkedAt <= ACTIVE_ROUTING_HEALTH_MAX_AGE_MS
+          ? cached
+          : await this.checkGenerationHealth(generation, {
+              includePublicAlias: false,
+              timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
+              recoveryMode: 'none',
+            }).catch(() => null);
+      if (!health) continue;
+      if (
+        (requiredSurface === 'main' && health.mainOk) ||
+        (requiredSurface === 'remote' && health.remoteOk) ||
+        (requiredSurface === 'both' && health.mainOk && health.remoteOk)
+      ) {
+        return generation;
+      }
+    }
+    return null;
+  }
+
   private async selectCaptureReadyGeneration(
     excludeId?: string
   ): Promise<RuntimeGeneration | null> {
@@ -4662,6 +4717,24 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           }).catch(() => null);
     if (health?.mainOk === true) {
       return active;
+    }
+
+    const fallback = await this.selectHealthyFallbackGeneration(active.id, 'main');
+    if (fallback) {
+      console.warn(
+        `[DeploySupervisor] Routing SDK request to healthy fallback ${fallback.id}; active ${active.id} failed main health`
+      );
+      void this.recoverActiveGenerationAfterHealthFailure(
+        active,
+        health ?? {
+          ok: false,
+          mainOk: false,
+          remoteOk: false,
+          checkedAt: now(),
+          error: 'main health probe failed',
+        }
+      );
+      return fallback;
     }
 
     // A localhost health deadline can be missed while the VM is signing/copying a candidate or
@@ -4813,6 +4886,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         }
       }
       if (!(await this.isActiveGenerationHealthyForRouting(active))) {
+        const fallback = await this.selectHealthyFallbackGeneration(active.id, 'remote');
+        if (fallback) {
+          console.warn(
+            `[DeploySupervisor] Routing remote request to healthy fallback ${fallback.id}; active ${active.id} failed remote health`
+          );
+          return fallback;
+        }
         console.warn(
           `[DeploySupervisor] Refusing to route request to unhealthy active generation ${active.id}`
         );
