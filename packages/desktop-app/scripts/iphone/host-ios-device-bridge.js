@@ -2786,7 +2786,13 @@ async function runWdaAction(udid, payload) {
       staleRunner.sessionTarget = null;
     }
   }
-  if (!isSafeWdaRetryAction(payload.action)) {
+  const selectorTapFailedBeforeSideEffect =
+    payload.action === 'tap' &&
+    typeof payload.selector === 'string' &&
+    payload.selector.trim().length > 0 &&
+    /find_element/i.test(firstError) &&
+    !/client\.click/i.test(firstError);
+  if (!isSafeWdaRetryAction(payload.action) && !selectorTapFailedBeforeSideEffect) {
     return {
       ...firstResult,
       wdaRecovery: {
@@ -2807,6 +2813,7 @@ async function runWdaAction(udid, payload) {
     ...recoveredResult,
     wdaRecovery: {
       refreshedSession: true,
+      ...(selectorTapFailedBeforeSideEffect ? { retriedBeforeSideEffect: true } : {}),
       firstError: firstError.slice(0, 2000),
     },
   };
