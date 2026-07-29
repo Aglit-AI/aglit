@@ -4003,6 +4003,22 @@ export const useWebRtcLiveStreamInteractions = ({
   const handleTouchCancel = useCallback(
     (event?: TouchEvent<HTMLDivElement>) => {
       const touch = event?.changedTouches[0] ?? event?.touches[0];
+      const atomicDragStart = touchDragStartRef.current;
+      const atomicDragEnd = pointerDragLastTargetRef.current;
+      if (
+        touchDragAtomicFallbackRef.current &&
+        atomicDragStart?.active &&
+        atomicDragEnd &&
+        !suppressRemoteTouchPointerUntilReleaseRef.current
+      ) {
+        void interactionRef.current.drag({
+          fromX: atomicDragStart.x,
+          fromY: atomicDragStart.y,
+          toX: atomicDragEnd.x,
+          toY: atomicDragEnd.y,
+          coordinateSystem: atomicDragEnd.coordinateSystem,
+        });
+      }
       touchDragAtomicFallbackRef.current = false;
       resetTrackedTouchSequence();
       releaseActiveRemoteMouseButton('touch cancel', touch?.clientX, touch?.clientY);
