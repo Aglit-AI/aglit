@@ -1646,6 +1646,7 @@ export class TaskTool extends BaseTool {
     const categories = readStringList((args as Record<string, unknown>).categories) ?? [];
     const taskId = parseOptionalNonEmptyString((args as Record<string, unknown>).task_id);
     const sessionId = parseOptionalNonEmptyString((args as Record<string, unknown>).session_id);
+    const runId = parseOptionalNonEmptyString((args as Record<string, unknown>).run_id);
     const explicitIdentifiers = Array.from(
       new Set([taskId, sessionId].filter((value): value is string => Boolean(value)))
     );
@@ -1704,31 +1705,16 @@ export class TaskTool extends BaseTool {
         return this.createErrorResult(`Task not found or inaccessible: ${top.taskId}`);
       }
       const scheduler = container.resolve(TaskSchedulerService);
-      await scheduler.prepareTaskForContinuation(continuedTask, {
+      continuationRun = await scheduler.continueTaskRun(continuedTask, {
         sessionId: top.chatSessionId,
+        message: followUpMessage,
+        ...(runId ? { runId } : {}),
+        focus,
       });
-      continuationRun = await scheduler.runTaskNow(continuedTask.id, {
-        triggerSource: 'manual',
-        runtime: {
-          sessionId: top.chatSessionId,
-          toolArguments: {
-            action: 'send_message',
-            session_id: top.chatSessionId,
-            message: followUpMessage,
-            completion_mode: 'queued',
-            resume_inactive_session: true,
-            focus,
-          },
-          toolExecutionContext: {
-            sessionId: top.chatSessionId,
-            metadata: {
-              continuationTaskId: continuedTask.id,
-              continuationTicketId: top.ticketId,
-            },
-          },
-        },
-      });
-      followUpQueued = true;
+      followUpQueued = Boolean(continuationRun);
+      if (!continuationRun) {
+        rationale = `Matched ${top.ticketId || top.taskId}, but no durable run could be reopened for its existing chat session.`;
+      }
     } else if (decision === 'continued' && sendFollowUp && top && !top.chatSessionId) {
       rationale = `Matched ${top.ticketId || top.taskId}, but it has no chat session to receive a follow-up.`;
     } else if (decision === 'continued' && sendFollowUp && top && !top.agentId) {

@@ -3627,6 +3627,77 @@ export class TaskSchedulerService {
     };
   }
 
+  /**
+   * Continue the exact durable task run and chat session selected by the user.
+   *
+   * A continuation is another turn in an existing run, not a new manual execution. Creating a
+   * new run here loses the original durable identity and can also launch a fresh provider thread.
+   * Reopen the selected row first, then route the follow-up through the existing chat session.
+   */
+  public async continueTaskRun(
+    task: Task,
+    input: { sessionId: string; message: string; runId?: string; focus?: boolean }
+  ): Promise<{ runId: string; sessionId: string; agentId: string } | null> {
+    const sessionId = input.sessionId.trim();
+    const agentId = getConfiguredTaskAgentId(task);
+    if (!sessionId || !agentId) return null;
+
+    const run = (await this.durableRuntime.list(500))
+      .filter(
+        candidate =>
+          candidate.taskId === task.id &&
+          candidate.sessionId === sessionId &&
+          (!input.runId || candidate.id === input.runId)
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!run) return null;
+
+    const activeRun =
+      run.state === 'starting' || run.state === 'running'
+        ? run
+        : await this.resumeTaskRun(task, run.id, {
+            explicitContinuation: true,
+            deferTick: true,
+          });
+    if (!activeRun) return null;
+
+    const result = await this.toolsProviderService.executeTool(
+      TOOL_IDS.chat,
+      {
+        action: 'queue_message',
+        agent_id: agentId,
+        session_id: sessionId,
+        message: input.message,
+        resume_inactive_session: true,
+        focus: input.focus === true,
+      },
+      {
+        id: `task-continuation:${task.id}:${activeRun.id}:${randomUUID()}`,
+        agentId,
+        sessionId,
+        metadata: {
+          taskId: task.id,
+          taskRunId: activeRun.id,
+          taskRunOwnerId: this.leaseOwnerId,
+          explicitTaskContinuation: true,
+        },
+      }
+    );
+    if (result.isError) {
+      void this.tick();
+      throw new Error(`Task ${task.id} continuation chat dispatch failed.`);
+    }
+
+    void this.tick();
+    appendTaskSchedulerDebugLog('task.continuation.dispatched', {
+      taskId: task.id,
+      ticketId: task.ticketId,
+      runId: activeRun.id,
+      sessionId,
+    });
+    return { runId: activeRun.id, sessionId, agentId };
+  }
+
   public async pauseTaskUntil(input: {
     task: Task;
     runId?: string;
@@ -3676,7 +3747,11 @@ export class TaskSchedulerService {
     return run ? this.taskService.getTask(run.taskId) : null;
   }
 
-  public async resumeTaskRun(task: Task, runId?: string): Promise<DurableTaskRun | null> {
+  public async resumeTaskRun(
+    task: Task,
+    runId?: string,
+    options: { explicitContinuation?: boolean; deferTick?: boolean } = {}
+  ): Promise<DurableTaskRun | null> {
     const runs = await this.durableRuntime.list(500);
     const run = runs
       .filter(
@@ -3739,10 +3814,11 @@ export class TaskSchedulerService {
       run.state === 'succeeded' &&
       persistedRun.status === 'succeeded' &&
       run.sessionId &&
-      succeededHandoffState?.handoff === null &&
-      succeededHandoffState?.latestUserMessageAtMs !== null &&
-      Number.isFinite(persistedFinishedAtMs) &&
-      succeededHandoffState!.latestUserMessageAtMs! > persistedFinishedAtMs
+      (options.explicitContinuation === true ||
+        (succeededHandoffState?.handoff === null &&
+          succeededHandoffState?.latestUserMessageAtMs !== null &&
+          Number.isFinite(persistedFinishedAtMs) &&
+          succeededHandoffState!.latestUserMessageAtMs! > persistedFinishedAtMs))
     );
     if (run.state === 'failed' && !wasInterruptedFailure) {
       return null;
@@ -3808,7 +3884,9 @@ export class TaskSchedulerService {
         ? 'newer_unanswered_continuation'
         : 'paused_or_interrupted',
     });
-    void this.tick();
+    if (!options.deferTick) {
+      void this.tick();
+    }
     return (await this.durableRuntime.get(run.id))!;
   }
 

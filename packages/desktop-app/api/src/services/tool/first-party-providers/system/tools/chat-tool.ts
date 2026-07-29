@@ -470,8 +470,12 @@ export class ChatTool extends ChatInvocationTool {
               resolvedAgentProviderSettings.chatModel ??
               systemDefaults.model ??
               null;
+            // `aglit` is a routing provider, not a native conversation runtime. It commonly
+            // resolves to Codex after this tool has already built the provider request. Preserve
+            // an existing native Codex thread for both direct Codex and Aglit-routed follow-ups;
+            // non-Codex route candidates ignore this field downstream.
             const codexResumeSessionId =
-              provider === 'codex'
+              provider === 'codex' || provider === 'aglit'
                 ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
                 : null;
             if (!hasConversationHistory) {
@@ -599,7 +603,7 @@ export class ChatTool extends ChatInvocationTool {
     const focusInput = (args as { focus?: unknown }).focus;
     const focusRequested =
       typeof focusInput === 'undefined'
-        ? context?.isRemoteSession !== true
+        ? false
         : parseSessionFocusFlag(focusInput);
     const requestedMode =
       (args as { mode?: string }).mode === 'voice' || (args as { mode?: string }).mode === 'text'
@@ -1381,7 +1385,7 @@ export class ChatTool extends ChatInvocationTool {
     }
     await replaceMismatchedProviderInvocation(sessionId, provider);
     const codexResumeSessionId =
-      provider === 'codex'
+      provider === 'codex' || provider === 'aglit'
         ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
         : null;
     // Provider runtimes own their native conversation state. Replaying a synthesized transcript
