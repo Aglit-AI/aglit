@@ -151,9 +151,11 @@ const resolveHttpFallbackBaseUrls = (): string[] => {
     }
   };
 
-  for (const port of ['49118', '49117', '49218', '49217']) {
-    add(`http://127.0.0.1:${port}`);
-  }
+  // The stable supervisor is the only implicit localhost target. Generation ports are ephemeral,
+  // and the legacy canonical ports can still belong to a draining runtime after promotion. A
+  // caller that deliberately needs a generation endpoint must provide it explicitly; otherwise a
+  // transient supervisor auth/route miss could execute a mutating request once against stale code.
+  add('http://127.0.0.1:49118');
   return urls;
 };
 
