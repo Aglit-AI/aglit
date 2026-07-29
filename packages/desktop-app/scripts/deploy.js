@@ -641,11 +641,9 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     project: '@aglit-ai/sdk',
     trackedPrefixes: ['packages/sdk/'],
     dependents: [],
-    // The desktop/API bundle does not consume the SDK's production dist. Building a clean
-    // committed-source deploy tree therefore must not trigger the SDK's expensive minification
-    // and obfuscation merely because its gitignored dist directory is absent. Still rebuild it
-    // when SDK sources are part of the rollout so genuine SDK changes remain validated.
-    outputMarker: null,
+    // vite.config.ts imports the SDK while loading the desktop build configuration, so a clean
+    // committed-source checkout must materialize its package entry before any UI build starts.
+    outputMarker: 'packages/sdk/dist/index.js',
   },
   {
     project: '@aglit-ai/public-api-client',

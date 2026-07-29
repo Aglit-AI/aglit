@@ -628,7 +628,11 @@ export function WebRtcLiveStreamHeaderControls({
           onKeyDown={event => {
             if (event.key === 'Enter') {
               event.preventDefault();
-              handleTypeSubmit();
+              if (typeInput.length > 0) {
+                handleTypeSubmit();
+              } else {
+                handleReturnKeySubmit();
+              }
             }
           }}
           aria-label="Native keyboard input"
@@ -732,7 +736,11 @@ export function WebRtcLiveStreamHeaderControls({
                     onKeyDown={event => {
                       if (event.key === 'Enter') {
                         event.preventDefault();
-                        handleTypeSubmit();
+                        if (typeInput.length > 0) {
+                          handleTypeSubmit();
+                        } else {
+                          handleReturnKeySubmit();
+                        }
                       }
                     }}
                     placeholder={
@@ -750,8 +758,11 @@ export function WebRtcLiveStreamHeaderControls({
                     enterKeyHint="send"
                     className={typePanelInputClass}
                   />
-                  <button onClick={handleTypeSubmit} className={panelActionButtonClass}>
-                    {sendPreviewLabel}
+                  <button
+                    onClick={typeInput.length > 0 ? handleTypeSubmit : handleReturnKeySubmit}
+                    className={panelActionButtonClass}
+                  >
+                    {typeInput.length > 0 ? sendPreviewLabel : 'Return'}
                   </button>
                   <button
                     type="button"
