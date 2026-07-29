@@ -133,6 +133,14 @@ const gatherExecutionReasonSources = (
 
 export const resolveToolReason = (execution: ToolExecutionRecord): string | null => {
   const canonicalActionLabel = toNonEmptyString(execution.presentation?.actionLabel);
+  const canonicalDisplayName = toNonEmptyString(execution.presentation?.displayName);
+  if (
+    canonicalActionLabel &&
+    canonicalDisplayName &&
+    canonicalActionLabel.toLowerCase().startsWith(`${canonicalDisplayName.toLowerCase()} `)
+  ) {
+    return canonicalActionLabel;
+  }
   const sources = gatherExecutionReasonSources(execution);
   for (const source of sources) {
     // Completed tool presentation consumes backend-owned metadata only. Raw model arguments may
