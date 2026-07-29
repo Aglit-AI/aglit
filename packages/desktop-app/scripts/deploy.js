@@ -9098,7 +9098,9 @@ function findReusableCommittedSourceDependencies({
       const candidateSourceRoot = manifest.sourceRoot;
       return (
         manifest.schemaVersion === COMMITTED_SOURCE_CACHE_SCHEMA_VERSION &&
-        (manifest.status === 'completed' || manifest.status === 'preparing') &&
+        (manifest.status === 'completed' ||
+          manifest.status === 'preparing' ||
+          manifest.dependenciesStatus === 'completed') &&
         !fs.existsSync(`${stageRoot}.lock`) &&
         manifest.sourceLockfileSha256 === sourceLockfileSha256 &&
         typeof candidateSourceRoot === 'string' &&
