@@ -9034,7 +9034,8 @@ function findReusableCommittedSourceDependencies({
       const candidateSourceRoot = manifest.sourceRoot;
       return (
         manifest.schemaVersion === COMMITTED_SOURCE_CACHE_SCHEMA_VERSION &&
-        manifest.status === 'completed' &&
+        (manifest.status === 'completed' || manifest.status === 'preparing') &&
+        !fs.existsSync(`${stageRoot}.lock`) &&
         manifest.sourceLockfileSha256 === sourceLockfileSha256 &&
         typeof candidateSourceRoot === 'string' &&
         fs.existsSync(path.join(candidateSourceRoot, 'node_modules')) &&
@@ -9043,7 +9044,10 @@ function findReusableCommittedSourceDependencies({
       );
     })
     .sort((left, right) => right.mtimeMs - left.mtimeMs);
-  return candidates[0]?.manifest?.sourceRoot || null;
+  const candidate = candidates[0]?.manifest;
+  return candidate
+    ? { sourceRoot: candidate.sourceRoot, completed: candidate.status === 'completed' }
+    : null;
 }
 
 function seedCommittedSourceDependencies({ sourceRoot, reusableSourceRoot }) {
@@ -9414,20 +9418,24 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       fs.rmSync(sourceRoot, { recursive: true, force: true });
       fs.mkdirSync(sourceRoot, { recursive: true });
       await extractCommittedSource(sourceCommit, sourceRoot);
-      const reusableSourceRoot = findReusableCommittedSourceDependencies({
+      const reusableDependencies = findReusableCommittedSourceDependencies({
         committedSourceRoot,
         sourceLockfileSha256,
         excludedStageRoot: stageRoot,
       });
       const seededDependencyTrees = seedCommittedSourceDependencies({
         sourceRoot,
-        reusableSourceRoot,
+        reusableSourceRoot: reusableDependencies?.sourceRoot,
       });
       reusedDependencyTree =
-        seededDependencyTrees > 0 && fs.existsSync(path.join(sourceRoot, 'node_modules'));
+        reusableDependencies?.completed === true &&
+        seededDependencyTrees > 0 &&
+        fs.existsSync(path.join(sourceRoot, 'node_modules'));
       if (seededDependencyTrees > 0) {
         log(
-          `Seeded ${seededDependencyTrees} isolated dependency trees from a committed-source cache with the same lockfile.`
+          `Seeded ${seededDependencyTrees} isolated dependency trees from a ${
+            reusableDependencies?.completed ? 'completed' : 'recoverable interrupted'
+          } committed-source cache with the same lockfile.`
         );
       }
       archivedDeployScriptSha256 = sha256Path(sourceDeployScript);
