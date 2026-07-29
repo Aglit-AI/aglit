@@ -2465,6 +2465,9 @@ def build_http_payload():
         for entry in sorted(os.listdir(openai_node_modules)):
             if entry.startswith('codex-darwin-') and os.path.isdir(os.path.join(openai_node_modules, entry)):
                 runtime_entries.append(os.path.join('node_modules', '@openai', entry))
+    aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
+    if os.path.isdir(aglit_sdk_package):
+        runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
     bundled_workspaces = os.path.join(
         host_payload_root,
         host_payload_name,
@@ -3446,6 +3449,17 @@ if [ -d "$temp_unpack_root/node_modules/@openai" ]; then
     mv "$package_dir" "$target_unpacked_parent/node_modules/@openai/$package_name"
   done
   rmdir "$temp_unpack_root/node_modules/@openai" 2>/dev/null || true
+  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
+fi
+if [ -d "$temp_unpack_root/node_modules/@aglit-ai" ]; then
+  mkdir -p "$target_unpacked_parent/node_modules/@aglit-ai"
+  for package_dir in "$temp_unpack_root"/node_modules/@aglit-ai/*; do
+    [ -d "$package_dir" ] || continue
+    package_name="$(basename "$package_dir")"
+    rm -rf "$target_unpacked_parent/node_modules/@aglit-ai/$package_name"
+    mv "$package_dir" "$target_unpacked_parent/node_modules/@aglit-ai/$package_name"
+  done
+  rmdir "$temp_unpack_root/node_modules/@aglit-ai" 2>/dev/null || true
   rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
 workspace_delta_dir=""
@@ -6651,6 +6665,9 @@ def build_http_payload():
         for entry in sorted(os.listdir(openai_node_modules)):
             if entry.startswith('codex-darwin-') and os.path.isdir(os.path.join(openai_node_modules, entry)):
                 runtime_entries.append(os.path.join('node_modules', '@openai', entry))
+    aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
+    if os.path.isdir(aglit_sdk_package):
+        runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
     bundled_workspaces = os.path.join(
         host_payload_root,
         host_payload_name,
@@ -7630,6 +7647,17 @@ if [ -d "$temp_unpack_root/node_modules/@openai" ]; then
     mv "$package_dir" "$target_unpacked_parent/node_modules/@openai/$package_name"
   done
   rmdir "$temp_unpack_root/node_modules/@openai" 2>/dev/null || true
+  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
+fi
+if [ -d "$temp_unpack_root/node_modules/@aglit-ai" ]; then
+  mkdir -p "$target_unpacked_parent/node_modules/@aglit-ai"
+  for package_dir in "$temp_unpack_root"/node_modules/@aglit-ai/*; do
+    [ -d "$package_dir" ] || continue
+    package_name="$(basename "$package_dir")"
+    rm -rf "$target_unpacked_parent/node_modules/@aglit-ai/$package_name"
+    mv "$package_dir" "$target_unpacked_parent/node_modules/@aglit-ai/$package_name"
+  done
+  rmdir "$temp_unpack_root/node_modules/@aglit-ai" 2>/dev/null || true
   rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
 workspace_delta_dir=""

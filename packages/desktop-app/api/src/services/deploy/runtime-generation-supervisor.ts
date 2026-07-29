@@ -1529,17 +1529,30 @@ const getSupervisorBuildIdentity = (): {
   };
 };
 
-const readBuildInfoForAppPath = (appPath: string): ReturnType<typeof getDesktopBuildInfo> => {
-  const runtimeRoot = resolveRuntimeRootForAppPath(appPath);
-  const candidates = [
-    path.join(runtimeRoot, 'build-info.json'),
-    path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'build-info.json'),
-  ];
+type AppBuildInfoRecord = {
+  buildInfo: NonNullable<ReturnType<typeof getDesktopBuildInfo>>;
+  artifactRoot: string;
+};
+
+const readBuildInfoRecordForAppPath = (appPath: string): AppBuildInfoRecord | null => {
+  const runtimeRoots = appPath.endsWith('.app')
+    ? [
+        path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked'),
+        path.join(appPath, 'Contents', 'Resources', 'app'),
+      ]
+    : [resolveRuntimeRootForAppPath(appPath)];
+  const candidates = runtimeRoots.flatMap(runtimeRoot => [
+    { buildInfoPath: path.join(runtimeRoot, 'build-info.json'), artifactRoot: runtimeRoot },
+    {
+      buildInfoPath: path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'build-info.json'),
+      artifactRoot: path.join(runtimeRoot, 'dist-electron', 'desktop-app'),
+    },
+  ]);
   for (const candidate of candidates) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(candidate.buildInfoPath, 'utf8'));
       if (parsed && typeof parsed === 'object') {
-        return parsed;
+        return { buildInfo: parsed, artifactRoot: candidate.artifactRoot };
       }
     } catch {
       // Try the next packaged/dev layout.
@@ -1547,6 +1560,9 @@ const readBuildInfoForAppPath = (appPath: string): ReturnType<typeof getDesktopB
   }
   return null;
 };
+
+const readBuildInfoForAppPath = (appPath: string): ReturnType<typeof getDesktopBuildInfo> =>
+  readBuildInfoRecordForAppPath(appPath)?.buildInfo ?? null;
 
 const REQUIRED_MAC_NATIVE_ARTIFACT_PATHS = [
   path.join('bin', 'screen-capture-helper'),
@@ -1575,14 +1591,12 @@ export const verifyNativeArtifactProvenance = (
   if (platform !== 'darwin') {
     return { ok: true };
   }
-  const buildInfo = readBuildInfoForAppPath(appPath);
-  if (!buildInfo) {
+  const buildInfoRecord = readBuildInfoRecordForAppPath(appPath);
+  if (!buildInfoRecord) {
     return { ok: false, reason: 'missing_build_info' };
   }
-  const runtimeRoot = path.resolve(resolveRuntimeRootForAppPath(appPath));
-  const artifactRoot = fs.existsSync(path.join(runtimeRoot, 'build-info.json'))
-    ? runtimeRoot
-    : path.join(runtimeRoot, 'dist-electron', 'desktop-app');
+  const { buildInfo } = buildInfoRecord;
+  const artifactRoot = path.resolve(buildInfoRecord.artifactRoot);
   const artifactRootPrefix = `${artifactRoot}${path.sep}`;
   for (const requiredArtifactPath of REQUIRED_MAC_NATIVE_ARTIFACT_PATHS) {
     const manifestEntry = buildInfo.files?.find(file => file.path === requiredArtifactPath);
