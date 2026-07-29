@@ -9212,6 +9212,48 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   }
 }
 
+function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completedEntriesToKeep = 1) {
+  if (!fs.existsSync(committedSourceRoot)) {
+    return { removed: 0, retained: 0, skippedLocked: 0 };
+  }
+  const keepCount = Math.max(0, Number.parseInt(String(completedEntriesToKeep), 10) || 0);
+  const stages = fs
+    .readdirSync(committedSourceRoot, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('cache-'))
+    .map(entry => {
+      const stageRoot = path.join(committedSourceRoot, entry.name);
+      return {
+        stageRoot,
+        manifest: readCommittedSourceManifest(
+          path.join(stageRoot, 'committed-source-manifest.json')
+        ),
+        mtimeMs: fs.statSync(stageRoot).mtimeMs,
+      };
+    })
+    .sort((left, right) => right.mtimeMs - left.mtimeMs);
+  let retained = 0;
+  let removed = 0;
+  let skippedLocked = 0;
+  for (const { stageRoot, manifest } of stages) {
+    if (fs.existsSync(`${stageRoot}.lock`)) {
+      skippedLocked += 1;
+      continue;
+    }
+    const retainCompleted = manifest?.status === 'completed' && retained < keepCount;
+    if (retainCompleted) {
+      retained += 1;
+      continue;
+    }
+    const sourceRoot = path.join(stageRoot, 'source');
+    if (fs.existsSync(sourceRoot)) {
+      fs.rmSync(sourceRoot, { recursive: true, force: true });
+      removed += 1;
+    }
+    fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
+  }
+  return { removed, retained, skippedLocked };
+}
+
 async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
   const orchestratorCommit = runGit('git rev-parse HEAD');
   const requestedSourceCommit =
@@ -9456,6 +9498,19 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
 async function main() {
   const args = process.argv.slice(2);
+
+  if (args.includes('--prune-committed-source-cache')) {
+    const keepIndex = args.indexOf('--keep-completed-committed-source-cache');
+    const keepCount = keepIndex >= 0 ? args[keepIndex + 1] : 1;
+    const result = pruneCommittedSourceCacheForDiskPressure(
+      path.join(DEPLOY_STATE_DIR, 'committed-source'),
+      keepCount
+    );
+    success(
+      `Pruned ${result.removed} committed-source payload(s); retained ${result.retained} completed payload(s); skipped ${result.skippedLocked} locked payload(s).`
+    );
+    return;
+  }
 
   if (args.includes('--help') || args.includes('-h')) {
     showHelp();
