@@ -1155,7 +1155,12 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
       // unavailable (for example, across filesystems).
       try {
         await runProcess(cpPath, ['-cR', sourcePath, tempPath], { timeoutMs: 300_000 });
-      } catch {
+      } catch (error) {
+        console.warn(
+          `[DeploySupervisor] APFS clone-copy failed for ${sourcePath}; falling back to ditto: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
         await removePathRecursive(tempPath).catch(() => undefined);
         await runProcess('/usr/bin/ditto', [sourcePath, tempPath], { timeoutMs: 300_000 });
       }
@@ -3194,7 +3199,22 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       requestedAppPath,
       this.appPath
     );
-    if (isCanonicalManagedApp && !options.preserveCanonicalApp) {
+    const isolatedManagedStagePath = path.join(
+      deployRoot,
+      `${safeGenerationId}.stage`,
+      path.basename(this.appPath)
+    );
+    const canConsumeIsolatedManagedStage =
+      options.preserveCanonicalApp === true &&
+      normalizePathForCompare(requestedAppPath) ===
+        normalizePathForCompare(isolatedManagedStagePath);
+    if (canConsumeIsolatedManagedStage) {
+      // The managed deployer created this generation-specific bundle solely for this promotion.
+      // The active generation runs from a different immutable path, so retaining a duplicate gives
+      // rollback no additional safety. Rename it into place on the same deploy volume and let
+      // movePathReplacing retain its cross-volume copy fallback for nonstandard installations.
+      await this.movePathReplacing(requestedAppPath, immutableGenerationPath);
+    } else if (isCanonicalManagedApp && !options.preserveCanonicalApp) {
       await this.movePathReplacing(requestedAppPath, incomingPath);
       await this.movePathReplacing(incomingPath, immutableGenerationPath);
     } else {
