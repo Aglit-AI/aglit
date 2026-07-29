@@ -567,6 +567,15 @@ const getGenericActionPresentation = (
   return getActionPresentationFromInputSchema(inputSchema, args, platform);
 };
 
+const toolInputDeclaresProperty = (toolName: string, propertyName: string): boolean => {
+  const inputSchema = getToolSchema(toolName)?.inputSchema as Record<string, unknown> | undefined;
+  if (!isRecord(inputSchema)) {
+    return false;
+  }
+  const properties = isRecord(inputSchema.properties) ? inputSchema.properties : null;
+  return Boolean(properties && Object.prototype.hasOwnProperty.call(properties, propertyName));
+};
+
 const getCodeActionPresentation = (
   args: Record<string, any>
 ): ToolActionPresentationOverride | null => {
@@ -4410,10 +4419,18 @@ export class AgentManagementService {
       // Extract browser and terminal profile IDs from request body
       // These are sent when testing tools via the UI to override agent defaults
       if (profiles && typeof profiles === 'object') {
-        if (profiles.browser && typeof profiles.browser === 'string') {
+        if (
+          profiles.browser &&
+          typeof profiles.browser === 'string' &&
+          toolInputDeclaresProperty(rawToolName, 'browserProfileId')
+        ) {
           args.browserProfileId = profiles.browser;
         }
-        if (profiles.terminal && typeof profiles.terminal === 'string') {
+        if (
+          profiles.terminal &&
+          typeof profiles.terminal === 'string' &&
+          toolInputDeclaresProperty(rawToolName, 'terminalProfileId')
+        ) {
           args.terminalProfileId = profiles.terminal;
         }
       }
@@ -4850,13 +4867,25 @@ export class AgentManagementService {
           ? agentSecurity.desktopAppProfileId.trim()
           : undefined;
 
-      if (!args.browserProfileId && inheritedBrowserProfileId) {
+      if (
+        !args.browserProfileId &&
+        inheritedBrowserProfileId &&
+        toolInputDeclaresProperty(tool.id || tool.name || toolName, 'browserProfileId')
+      ) {
         args.browserProfileId = inheritedBrowserProfileId;
       }
-      if (!args.terminalProfileId && inheritedTerminalProfileId) {
+      if (
+        !args.terminalProfileId &&
+        inheritedTerminalProfileId &&
+        toolInputDeclaresProperty(tool.id || tool.name || toolName, 'terminalProfileId')
+      ) {
         args.terminalProfileId = inheritedTerminalProfileId;
       }
-      if (!args.desktopAppProfileId && inheritedDesktopAppProfileId) {
+      if (
+        !args.desktopAppProfileId &&
+        inheritedDesktopAppProfileId &&
+        toolInputDeclaresProperty(tool.id || tool.name || toolName, 'desktopAppProfileId')
+      ) {
         args.desktopAppProfileId = inheritedDesktopAppProfileId;
       }
 
@@ -4865,11 +4894,11 @@ export class AgentManagementService {
           browserProfileId:
             typeof args.browserProfileId === 'string' && args.browserProfileId.trim().length > 0
               ? args.browserProfileId.trim()
-              : undefined,
+              : inheritedBrowserProfileId,
           terminalProfileId:
             typeof args.terminalProfileId === 'string' && args.terminalProfileId.trim().length > 0
               ? args.terminalProfileId.trim()
-              : undefined,
+              : inheritedTerminalProfileId,
         });
       }
 
