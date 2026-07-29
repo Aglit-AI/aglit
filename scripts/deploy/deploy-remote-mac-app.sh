@@ -2962,6 +2962,10 @@ test -d "$stage_app"
 test -x "$stage_app/Contents/MacOS/Aglit AI"
 test -d "$stage_app/Contents/Resources"
 test -f "$stage_app/Contents/Resources/app/dist/index.html"
+test -x "$stage_app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
+test -x "$stage_app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+test -x "$stage_app/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
+test -x "$stage_app/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
@@ -6008,10 +6012,6 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                             vm_name,
                             'recover-supervisor-unavailable-after-failed-promote',
                         )
-                    try:
-                        tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
-                    except Exception:
-                        pass
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
                         guest_lock_acquired = False
@@ -7131,6 +7131,11 @@ stage_app={q(stage_app)}
 test -d "$stage_app"
 test -x "$stage_app/Contents/MacOS/Aglit AI"
 test -d "$stage_app/Contents/Resources"
+test -f "$stage_app/Contents/Resources/app/dist/index.html"
+test -x "$stage_app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
+test -x "$stage_app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+test -x "$stage_app/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
+test -x "$stage_app/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
@@ -10142,10 +10147,6 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                             vm_name,
                             'recover-supervisor-unavailable-after-failed-promote',
                         )
-                    try:
-                        tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
-                    except Exception:
-                        pass
                     if guest_lock_acquired:
                         release_guest_deploy_lock(vm_name, slug)
                         guest_lock_acquired = False
