@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import Database from 'better-sqlite3';
 import { container, inject, singleton } from 'tsyringe';
 import { Agent } from 'undici';
 import {
@@ -2029,7 +2030,61 @@ const readJsonObjectFile = (filePath: string): Record<string, unknown> | null =>
   }
 };
 
+const CODEX_RECOVERY_ONLY_PROMPT = /^(?:continue|resume|keep going|proceed)[.!\s]*$/i;
+
+const extractOriginalSubstantiveCodexSessionId = (logPath: string): string | null => {
+  const sessionPath = path.dirname(logPath);
+  const statePath = path.join(sessionPath, '.codex-home', '.codex', 'state_5.sqlite');
+  if (!fs.existsSync(statePath)) {
+    return null;
+  }
+
+  let database: Database.Database | null = null;
+  try {
+    database = new Database(statePath, { readonly: true, fileMustExist: true, timeout: 100 });
+    const candidates = database
+      .prepare(
+        `SELECT id, first_user_message
+           FROM threads
+          WHERE archived = 0
+            AND length(trim(first_user_message)) > 0
+          ORDER BY created_at ASC, id ASC`
+      )
+      .iterate();
+    for (const candidate of candidates) {
+      if (!candidate || typeof candidate !== 'object') continue;
+      const { id, first_user_message: prompt } = candidate as {
+        id?: unknown;
+        first_user_message?: unknown;
+      };
+      if (
+        typeof id === 'string' &&
+        id.trim() &&
+        typeof prompt === 'string' &&
+        !CODEX_RECOVERY_ONLY_PROMPT.test(prompt.trim())
+      ) {
+        return id.trim();
+      }
+    }
+    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'SQLITE_BUSY') {
+      console.warn(
+        `⚠️ [ChatOrchestratorService] Failed to inspect native Codex thread state ${statePath}:`,
+        error
+      );
+    }
+    return null;
+  } finally {
+    database?.close();
+  }
+};
+
 export const extractLatestCodexSessionIdFromLog = (logPath: string): string | null => {
+  const originalSubstantiveThreadId = extractOriginalSubstantiveCodexSessionId(logPath);
+  if (originalSubstantiveThreadId) {
+    return originalSubstantiveThreadId;
+  }
   try {
     const stats = fs.statSync(logPath);
     if (!stats.isFile() || stats.size <= 0) {
@@ -2900,7 +2955,17 @@ export function setProviderNativeSessionId(params: {
       continue;
     }
     if (params.provider === 'codex') {
-      entry.codexSessionId = nativeSessionId;
+      // A single Aglit session owns one native Codex thread. Recovery processes may emit a
+      // different thread.started id if native resume fails and Codex creates a shell thread.
+      // Never let that recovery artifact replace the durable original thread identity.
+      if (entry.codexSessionId && entry.codexSessionId !== nativeSessionId) {
+        console.warn(
+          `[ProviderInvocationRegistry] Ignoring replacement Codex thread id for ${sessionId}; ` +
+            `preserving ${entry.codexSessionId} instead of ${nativeSessionId}`
+        );
+      } else {
+        entry.codexSessionId = nativeSessionId;
+      }
     }
     entry.provider = params.provider;
     entry.lastActivity = Date.now();
