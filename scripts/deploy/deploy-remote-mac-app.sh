@@ -2814,10 +2814,14 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 check=check,
             )
         except Exception as exc:
-            print(
-                f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
-                file=sys.stderr,
-            )
+            # The remote shell can keep running after the local SSH client times out. Retrying the
+            # same mutation through Tart races two transports against one candidate directory and
+            # can delete files after they were verified. Fail this attempt and let the serialized
+            # deploy lock govern a later retry.
+            raise RuntimeError(
+                f'direct guest shell failed for {vm_name} via {ssh_target}; refusing concurrent '
+                f'Tart fallback: {exc}'
+            ) from exc
     return run(
         [tart, 'exec', vm_name, '/bin/sh', '-lc', shell_command],
         input_bytes=input_bytes,
@@ -6980,10 +6984,14 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 check=check,
             )
         except Exception as exc:
-            print(
-                f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
-                file=sys.stderr,
-            )
+            # The remote shell can keep running after the local SSH client times out. Retrying the
+            # same mutation through Tart races two transports against one candidate directory and
+            # can delete files after they were verified. Fail this attempt and let the serialized
+            # deploy lock govern a later retry.
+            raise RuntimeError(
+                f'direct guest shell failed for {vm_name} via {ssh_target}; refusing concurrent '
+                f'Tart fallback: {exc}'
+            ) from exc
     return run(
         [tart, 'exec', vm_name, '/bin/sh', '-lc', shell_command],
         input_bytes=input_bytes,
@@ -7283,17 +7291,18 @@ nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 
         timeout=20,
     )
 
-def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
+def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_path=None):
     if delta_unpacked_runtime_only:
         stage_app_path = os.path.join(guest_stage_dir, 'Aglit AI.app')
+        base_app_path = delta_base_app_path or target_app
         tart_shell(
             vm_name,
             f'''set -e
 rm -rf {q(stage_app_path)}
 mkdir -p {q(guest_stage_dir)}
-if ! /bin/cp -cR {q(target_app)} {q(stage_app_path)}; then
+if ! /bin/cp -cR {q(base_app_path)} {q(stage_app_path)}; then
   rm -rf {q(stage_app_path)}
-  /usr/bin/ditto {q(target_app)} {q(stage_app_path)}
+  /usr/bin/ditto {q(base_app_path)} {q(stage_app_path)}
 fi''',
             timeout=60 * 30,
         )
@@ -9812,7 +9821,41 @@ mkdir -p {q(stage_dir)}
                     timeout=30,
                 )
                 try:
-                    sync_host_app_to_guest(vm_name, stage_dir, http_port)
+                    delta_base_app_path = target_app
+                    if delta_unpacked_runtime_only:
+                        base_status = supervisor_status(vm_name, supervisor_port) or {}
+                        base_supervisor = base_status.get('supervisor') or base_status
+                        base_active_id = base_supervisor.get('activeGenerationId')
+                        base_active = (
+                            (base_supervisor.get('generations') or {}).get(base_active_id) or {}
+                        )
+                        candidate_base_path = base_active.get('appPath')
+                        if (
+                            not base_active_id
+                            or base_active.get('status') not in ('ready', 'draining')
+                            or not candidate_base_path
+                        ):
+                            raise RuntimeError(
+                                'runtime delta requires the supervisor active generation as its '
+                                f'base; status did not provide a ready immutable app path '
+                                f'(activeGenerationId={base_active_id!r})'
+                            )
+                        if not guest_path_exists(vm_name, candidate_base_path):
+                            raise RuntimeError(
+                                'runtime delta active-generation base is missing from the guest: '
+                                f'{candidate_base_path}'
+                            )
+                        delta_base_app_path = candidate_base_path
+                        print(
+                            'basing runtime delta on active immutable generation '
+                            f'{base_active_id} instead of stale canonical app'
+                        )
+                    sync_host_app_to_guest(
+                        vm_name,
+                        stage_dir,
+                        http_port,
+                        delta_base_app_path=delta_base_app_path,
+                    )
                 except Exception as sync_exc:
                     if delta_unpacked_runtime_only:
                         raise
