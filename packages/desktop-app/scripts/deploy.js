@@ -9044,7 +9044,11 @@ function findReusableCommittedSourceDependencies({
     .sort((left, right) => right.mtimeMs - left.mtimeMs);
   const candidate = candidates[0]?.manifest;
   return candidate
-    ? { sourceRoot: candidate.sourceRoot, completed: candidate.status === 'completed' }
+    ? {
+        sourceRoot: candidate.sourceRoot,
+        completed:
+          candidate.status === 'completed' || candidate.dependenciesStatus === 'completed',
+      }
     : null;
 }
 
@@ -9447,6 +9451,10 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     manifest = {
       schemaVersion: COMMITTED_SOURCE_CACHE_SCHEMA_VERSION,
       status: 'preparing',
+      dependenciesStatus:
+        cacheHit || (resumableCache && manifest?.dependenciesStatus === 'completed')
+          ? 'completed'
+          : 'preparing',
       createdAt: new Date().toISOString(),
       cacheProvenanceHash: provenanceHash,
       sourceCommit,
@@ -9514,6 +9522,9 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
         }
       );
     }
+    manifest.dependenciesStatus = 'completed';
+    manifest.dependenciesCompletedAt = new Date().toISOString();
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
     const needsFullCommittedSourceBuild =
       !changedFilesOverride &&
