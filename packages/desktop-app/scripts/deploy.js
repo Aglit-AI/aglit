@@ -9141,6 +9141,52 @@ function isCommittedSourceCacheValid({
   );
 }
 
+function isCommittedSourceCacheResumable({
+  manifest,
+  sourceRoot,
+  provenanceHash,
+  sourceCommit,
+  sourceTree,
+  sourceLockfileSha256,
+  orchestratorCommit,
+  orchestratorDeployScriptSha256,
+  orchestratorBuildInfoScriptSha256,
+}) {
+  if (
+    !manifest ||
+    manifest.schemaVersion !== COMMITTED_SOURCE_CACHE_SCHEMA_VERSION ||
+    manifest.status !== 'preparing' ||
+    manifest.cacheProvenanceHash !== provenanceHash ||
+    manifest.sourceCommit !== sourceCommit ||
+    manifest.sourceTree !== sourceTree ||
+    manifest.sourceLockfileSha256 !== sourceLockfileSha256 ||
+    manifest.orchestratorCommit !== orchestratorCommit ||
+    manifest.toolingOverlay?.deployScript?.orchestratorSha256 !== orchestratorDeployScriptSha256 ||
+    manifest.toolingOverlay?.buildInfoScript?.orchestratorSha256 !==
+      orchestratorBuildInfoScriptSha256
+  ) {
+    return false;
+  }
+  const lockfilePath = path.join(sourceRoot, 'pnpm-lock.yaml');
+  const deployScriptPath = path.join(sourceRoot, 'packages', 'desktop-app', 'scripts', 'deploy.js');
+  const buildInfoScriptPath = path.join(
+    sourceRoot,
+    'packages',
+    'desktop-app',
+    'scripts',
+    'write-build-info.js'
+  );
+  return (
+    fs.existsSync(sourceRoot) &&
+    fs.existsSync(lockfilePath) &&
+    fs.existsSync(deployScriptPath) &&
+    fs.existsSync(buildInfoScriptPath) &&
+    sha256Path(lockfilePath) === sourceLockfileSha256 &&
+    sha256Path(deployScriptPath) === orchestratorDeployScriptSha256 &&
+    sha256Path(buildInfoScriptPath) === orchestratorBuildInfoScriptSha256
+  );
+}
+
 async function acquireCommittedSourceCacheLock(lockPath) {
   const deadline = Date.now() + COMMITTED_SOURCE_CACHE_LOCK_WAIT_MS;
   while (true) {
@@ -9347,11 +9393,24 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       orchestratorDeployScriptSha256,
       orchestratorBuildInfoScriptSha256,
     });
+    const resumableCache =
+      !cacheHit &&
+      isCommittedSourceCacheResumable({
+        manifest,
+        sourceRoot,
+        provenanceHash,
+        sourceCommit,
+        sourceTree,
+        sourceLockfileSha256,
+        orchestratorCommit,
+        orchestratorDeployScriptSha256,
+        orchestratorBuildInfoScriptSha256,
+      });
     let archivedDeployScriptSha256 = manifest?.toolingOverlay?.deployScript?.archivedSha256;
     let archivedBuildInfoScriptSha256 = manifest?.toolingOverlay?.buildInfoScript?.archivedSha256;
     let reusedDependencyTree = cacheHit;
 
-    if (!cacheHit) {
+    if (!cacheHit && !resumableCache) {
       fs.rmSync(sourceRoot, { recursive: true, force: true });
       fs.mkdirSync(sourceRoot, { recursive: true });
       await extractCommittedSource(sourceCommit, sourceRoot);
@@ -9375,6 +9434,8 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       archivedBuildInfoScriptSha256 = sha256Path(sourceBuildInfoScript);
       fs.writeFileSync(sourceDeployScript, orchestratorDeployScript);
       fs.writeFileSync(sourceBuildInfoScript, orchestratorBuildInfoScript);
+    } else if (resumableCache) {
+      log('Resuming the interrupted committed-source dependency install in place.');
     }
 
     manifest = {
