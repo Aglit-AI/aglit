@@ -298,6 +298,24 @@ export class CloudflareRealtimePublisher {
     });
     let transport: ViewerInputTransport | null = null;
     try {
+      const hasDiscoveredChannelId =
+        typeof sourceDataChannelId === 'number' &&
+        Number.isInteger(sourceDataChannelId) &&
+        sourceDataChannelId >= 0 &&
+        sourceDataChannelId <= 65_534;
+      // Create the negotiated input channel before the browser-authored offer
+      // whenever discovery gave us its SCTP id. Per-viewer peers previously
+      // established their SCTP association with only the bootstrap channel and
+      // added the real negotiated channel afterward; Cloudflare could open that
+      // local channel without binding it to the source viewer, so control hellos
+      // were sent forever but never reached the publisher.
+      let channel = hasDiscoveredChannelId
+        ? peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
+            negotiated: true,
+            id: sourceDataChannelId,
+            ordered: true,
+          })
+        : null;
       await establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId);
       const response = await this.options.api.addDataChannels({
         sessionId: session.sessionId,
@@ -335,10 +353,23 @@ export class CloudflareRealtimePublisher {
           sourceDataChannelId: negotiatedId,
         });
       }
-      const channel = peer.createDataChannel(
-        `${CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL}-${viewerSessionId}`,
-        { negotiated: true, id: negotiatedId, ordered: true }
-      );
+      if (channel && negotiatedId !== sourceDataChannelId) {
+        channel.close();
+        channel = null;
+        console.warn(
+          '[CloudflareRealtimePublisher] Viewer input channel id changed during attach',
+          {
+            viewerSessionId,
+            sourceDataChannelId,
+            negotiatedId,
+          }
+        );
+      }
+      channel ??= peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
+        negotiated: true,
+        id: negotiatedId,
+        ordered: true,
+      });
       transport = { channel, peer, sessionId: session.sessionId };
       this.inputTransports.set(viewerSessionId, transport);
     } catch (error) {
