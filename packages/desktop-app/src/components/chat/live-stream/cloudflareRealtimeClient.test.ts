@@ -137,12 +137,24 @@ describe('Cloudflare Realtime remote desktop client', () => {
     expect(api.addTracks).toHaveBeenCalledTimes(1);
     expect(api.addDataChannels).toHaveBeenCalledWith(
       expect.objectContaining({
-        dataChannels: [expect.objectContaining({ sessionId: 'viewer-1', waitForAck: true })],
+        dataChannels: [
+          {
+            location: 'remote',
+            sessionId: 'viewer-1',
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+          },
+        ],
       })
     );
     expect(api.addDataChannels).toHaveBeenCalledWith(
       expect.objectContaining({
-        dataChannels: [expect.objectContaining({ sessionId: 'viewer-2', waitForAck: true })],
+        dataChannels: [
+          {
+            location: 'remote',
+            sessionId: 'viewer-2',
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+          },
+        ],
       })
     );
 

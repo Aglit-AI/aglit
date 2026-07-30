@@ -306,7 +306,6 @@ export class CloudflareRealtimePublisher {
             location: 'remote',
             sessionId: viewerSessionId,
             dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
-            waitForAck: true,
           },
         ],
       });
