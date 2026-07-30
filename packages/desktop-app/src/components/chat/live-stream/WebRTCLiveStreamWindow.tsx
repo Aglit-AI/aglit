@@ -443,6 +443,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   });
   const webRtcViewerOwnerTokenRef = useRef(Symbol('WebRTC live stream viewer'));
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
+  const [webRtcInputReady, setWebRtcInputReady] = useState(false);
   const handleToggleSpeakerAudio = useCallback(() => {
     setSpeakerAudioEnabled(value => {
       const nextValue = !value;
@@ -566,10 +567,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     deviceId,
     hasInteractionContext,
     isPreview,
-    isInteractive: isRtcInteractive && Boolean(webRtcSignalingSessionId),
+    isInteractive: isRtcInteractive && Boolean(webRtcSignalingSessionId) && webRtcInputReady,
     remotePlatform: event.desktopPlatform ?? null,
-    // Input fallback is routed by the persisted chat session. The Cloudflare viewer session is
-    // transport-only and must never replace the chat scope at the runtime API boundary.
     sessionId,
     streamId,
     webrtcSessionId: webRtcSignalingSessionId,
@@ -636,6 +635,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setRestartNonce,
     setWebRtcBootstrapping,
     setWebRtcConnected,
+    setWebRtcInputReady,
     setRemoteCursorOverlay,
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,

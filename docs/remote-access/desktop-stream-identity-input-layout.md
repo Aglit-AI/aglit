@@ -17,10 +17,12 @@ device identity with its own managed keypair, runtime registration, last frame, 
 Browser key events are coalesced for at most 16 ms. Cloudflare Realtime carries them over a
 persistent reliable data channel negotiated on a dedicated control peer and session. The video
 peer is never renegotiated for data channels: a failed control negotiation closes only the control
-peer and falls back to the authenticated runtime interaction API while video continues. The host
+peer, marks the combined stream unhealthy for interaction, and rebuilds that same control session
+while video continues. Clicks, keys, and text never switch to the legacy chat-scoped HTTP input
+route. The host
 requests Cloudflare's server offer first, answers it immediately, and only then creates the
 negotiated channels. The worker must preserve Cloudflare's exact `dataChannel` request spelling;
-an unknown field is rejected and would silently strand input on the HTTP fallback. The host
+an unknown field is rejected and leaves interaction disabled until the control session recovers. The host
 coalesces input for at most another 8 ms. macOS type and key packets are written to the
 persistent native helper without waiting for an acknowledgement; stdin ordering preserves key/type
 order while preventing a delayed helper acknowledgement from blocking the reliable-input queue for
@@ -36,15 +38,13 @@ to an unrelated or previously selected application.
 sequenceDiagram
   participant UI as Stream viewer
   participant Control as Dedicated SFU control peer
-  participant API as Authenticated HTTP fallback
   participant Host as Desktop WebRTC host
   participant Helper as Native input helper
   participant App as Click-bound remote app PID
   UI->>Control: type(text, clientSentAtEpochMs)
   Control->>Host: reliable input data channel
   opt control peer unavailable
-    UI->>API: authenticated type fallback
-    API->>Host: authorized input packet
+    UI->>UI: disable input and rebuild the same control session
   end
   Host->>Host: resolve session-bound PID (memory only)
   Host->>Helper: ordered fire-and-forget type/key packet + PID
@@ -61,17 +61,11 @@ Persisted input actions include `clientSentAtEpochMs`, `viewerToHostDispatchMs`,
 delay without adding another input transport. A healthy run should pair the persisted action with
 the first decoded video frame containing the same unique marker.
 
-The authenticated HTTP fallback preserves `seq`, `sentAt`, `clientSentAtEpochMs`, and
-`inputDebugId` when it validates and reconstructs the input packet. Unknown fields remain rejected.
-Supervisor forwarding logs correlation-safe metadata for dispatches slower than 250 ms without
-logging typed text. Stale volatile pointer/scroll forwarding is bounded to 750 ms, while reliable
-click/key/type forwarding is bounded to 3 seconds; this prevents dead fallback requests from
-holding the ordered input queue for the former 5-second timeout while keeping reliable input a
-larger recovery window. The host also emits a slow reliable-input warning when queue time, dispatch
-time, or end-to-end input age reaches 250 ms, even when verbose input debugging is disabled. The
-warning includes current queue depth. A host dispatch that has not settled after 3 seconds releases
-the ordered queue, and stream teardown marks the queue closed and discards buffered input so a
-refresh-equivalent remount is not required to recover from one stalled call.
+The host preserves `seq`, `sentAt`, `clientSentAtEpochMs`, and `inputDebugId` from the negotiated
+control channel. Unknown fields remain rejected. It emits a slow reliable-input warning when queue
+time, dispatch time, or end-to-end input age reaches 250 ms, even when verbose input debugging is
+disabled. The warning includes current queue depth. Stream teardown marks the queue closed and
+discards buffered input so a delayed packet cannot cross a recovery boundary.
 
 An `open` DataChannel is not sufficient health evidence because an SFU path can remain nominally
 open while buffering ordered messages. The viewer first sends `inputControlHello` and enables the
@@ -80,7 +74,8 @@ viewer/publisher releases compatible. It then sends an ordered `inputPing` every
 publisher answers with `inputPong` on the same channel. Each reliable action also requires a
 correlated `inputAck`. If neither the expected pong nor action acknowledgement returns within three
 seconds, the viewer closes and recreates only the dedicated control peer/session while preserving
-the live video peer. Input uses the authenticated HTTP fallback during that bounded rebuild.
+the live video peer. Input stays disabled during that bounded rebuild; it is never rerouted through
+a second transport.
 Publisher and runtime dispatch boundaries independently reject pointer state older than two seconds
 and reliable actions older than three seconds before side effects, ensuring a delayed click can
 never execute after the recovery boundary.
@@ -91,8 +86,8 @@ reused as the publisher id. The publisher first asks Cloudflare to attach the re
 uses the returned publisher-local id to create its negotiated channel, and only then creates the
 browser-authored offer. That real application channel supplies the offer's data m-line; adding a
 second bootstrap channel can collide with the reserved id and is prohibited on this path. A missing
-or invalid target-side id fails the control peer and uses the authenticated HTTP fallback rather
-than silently negotiating a mismatched channel.
+or invalid target-side id fails closed and rebuilds the control peer rather than silently
+negotiating a mismatched channel or switching transports.
 
 ```mermaid
 sequenceDiagram
@@ -109,7 +104,7 @@ sequenceDiagram
   SFU-->>V: matching pong
   alt pong or reliable action ack missing for 3 seconds
     V->>V: close stale control peer/session
-    V->>API: authenticated HTTP input fallback
+    V->>V: disable input
     V->>SFU: create replacement control peer/session
   end
   P->>P: reject stale packet before forwarding
@@ -135,8 +130,8 @@ injected or persisted again, while a failed first dispatch releases the key for 
 ## Viewer and transport lifecycle
 
 The Cloudflare Realtime transport is keyed only by `deviceId + streamId`. Workspace, chat session,
-and agent values may accompany the request so the UI can navigate and the desktop can route legacy
-input fallbacks, but they are not stream identity and are never authorization evidence. Viewers pass
+and agent values may accompany the request so the UI can navigate and the desktop can retain audit
+context, but they are not stream identity and are never authorization evidence. Viewers pass
 the consolidated user-to-device authorization boundary; publishers pass the managed-device
 signature boundary. After those checks, one persistent publisher can fan out to every authorized
 viewer of that device stream, including viewers opened from different chats or workspace pages.
@@ -322,10 +317,10 @@ because that content is the result rather than redundant image metadata.
   cookie, verify the consolidated middleware accepts it, and verify an unsigned request still
   receives `401`/`403` before the supervisor handler.
 - Media/control isolation: force Cloudflare's data-channel endpoint to return `502`, verify the
-  dedicated control peer closes without mutating the media peer, video continues advancing, and an
-  authenticated runtime-API click still reaches the device. In the healthy case, verify the
+  dedicated control peer closes without mutating the media peer, video continues advancing, input
+  is visibly unavailable, and no click/type HTTP request is issued. In the healthy case, verify the
   viewer's local input channel is attached by the publisher's separate control session and typing
-  does not issue one HTTP request per batch.
+  issues no HTTP input requests.
 - Signaling load: with no pending events, verify one 25–30 second request replaces the previous
   250 ms polling loop and that a new answer/ICE event releases the request immediately.
 - Layout: verify a 900×700 desktop window keeps the large stream, then constrain the actual stream

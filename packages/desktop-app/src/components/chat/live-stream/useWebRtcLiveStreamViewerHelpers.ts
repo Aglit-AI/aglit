@@ -20,6 +20,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   setRestartNonce: React.Dispatch<React.SetStateAction<number>>;
   setWebRtcBootstrapping: React.Dispatch<React.SetStateAction<boolean>>;
   setWebRtcConnected: React.Dispatch<React.SetStateAction<boolean>>;
+  setWebRtcInputReady: React.Dispatch<React.SetStateAction<boolean>>;
   setRemoteCursorOverlay?: React.Dispatch<React.SetStateAction<LocalCursorOverlayState>>;
   setWebRtcRemoteStream: React.Dispatch<React.SetStateAction<MediaStream | null>>;
   setWebRtcUnavailableMessage: React.Dispatch<React.SetStateAction<string | null>>;

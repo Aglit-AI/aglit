@@ -580,6 +580,7 @@ export const useWebRtcLiveStreamViewer = ({
   setRestartNonce,
   setWebRtcBootstrapping,
   setWebRtcConnected,
+  setWebRtcInputReady,
   setRemoteCursorOverlay,
   setWebRtcRemoteStream,
   setWebRtcUnavailableMessage,
@@ -866,6 +867,7 @@ export const useWebRtcLiveStreamViewer = ({
       }
       webRtcInputReliableChannelRef.current = null;
       webRtcInputVolatileChannelRef.current = null;
+      setWebRtcInputReady(false);
       webRtcSessionIdRef.current = null;
       webRtcSinceRef.current = 0;
       webRtcStartAttemptStartedAtRef.current = 0;
@@ -1167,6 +1169,11 @@ export const useWebRtcLiveStreamViewer = ({
               webRtcPeerRef.current = peer;
             }
           },
+          onInputStateChange: ready => {
+            if (instanceToken === webRtcInstanceTokenRef.current) {
+              setWebRtcInputReady(ready);
+            }
+          },
           onSession: realtimeSessionId => {
             if (instanceToken === webRtcInstanceTokenRef.current) {
               webRtcSessionIdRef.current = realtimeSessionId;
@@ -1218,6 +1225,7 @@ export const useWebRtcLiveStreamViewer = ({
           : null;
         webRtcInputReliableChannelRef.current = realtimeInputTransport;
         webRtcInputVolatileChannelRef.current = realtimeInputTransport;
+        setWebRtcInputReady(realtimeInputTransport?.readyState === 'open');
         await viewer.connect();
         return;
       }
@@ -1300,6 +1308,7 @@ export const useWebRtcLiveStreamViewer = ({
         webRtcPeerRef.current = peer;
         webRtcInputReliableChannelRef.current = null;
         webRtcInputVolatileChannelRef.current = null;
+        setWebRtcInputReady(false);
         const remoteStream = new MediaStream();
         peer.addTransceiver('video', { direction: 'recvonly' });
         peer.addTransceiver('audio', { direction: 'recvonly' });
@@ -1398,6 +1407,7 @@ export const useWebRtcLiveStreamViewer = ({
       });
       webRtcInputReliableChannelRef.current = reliableInputChannel;
       webRtcInputVolatileChannelRef.current = volatileInputChannel;
+      setWebRtcInputReady(false);
       peer.ondatachannel = event => {
         const channel = event.channel;
         if (channel.label !== WEBRTC_HOST_CURSOR_CHANNEL_LABEL) {
@@ -1684,8 +1694,13 @@ export const useWebRtcLiveStreamViewer = ({
             kind,
             webrtcSessionId,
           });
+          setWebRtcInputReady(
+            webRtcInputReliableChannelRef.current?.readyState === 'open' &&
+              webRtcInputVolatileChannelRef.current?.readyState === 'open'
+          );
         };
         channel.onclose = () => {
+          setWebRtcInputReady(false);
           console.warn('[WebRTCLiveStreamWindow] Input data channel closed', {
             label,
             kind,
@@ -1707,6 +1722,7 @@ export const useWebRtcLiveStreamViewer = ({
           scheduleInputChannelRestart(`${kind}-input-channel-closed`);
         };
         channel.onerror = error => {
+          setWebRtcInputReady(false);
           console.warn('[WebRTCLiveStreamWindow] Input data channel error', {
             label,
             kind,

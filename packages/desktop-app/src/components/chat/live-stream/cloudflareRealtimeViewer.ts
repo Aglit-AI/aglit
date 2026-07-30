@@ -43,6 +43,7 @@ export type CloudflareRealtimeViewerOptions = {
   getSource: () => Promise<CloudflareRealtimeSource>;
   onCursor?: (cursor: unknown) => void;
   onDisconnectDiagnostic?: (diagnostic: CloudflareRealtimeDisconnectDiagnostic) => void;
+  onInputStateChange?: (ready: boolean) => void;
   onPeer?: (peer: RTCPeerConnection | null) => void;
   onSession?: (sessionId: string) => void;
   onStateChange?: (state: CloudflareRealtimeState) => void;
@@ -490,6 +491,7 @@ export class CloudflareRealtimeViewer {
         this.inputControlReadyTimer = null;
       }
       this.inputControlProtocolEnabled = true;
+      this.options.onInputStateChange?.(true);
       console.info('[CloudflareRealtimeViewer] Input heartbeat protocol enabled', {
         correlationId: this.options.correlationId,
         controlSessionId: this.controlSessionId,
@@ -599,6 +601,7 @@ export class CloudflareRealtimeViewer {
     }
     this.clearInputHeartbeat();
     this.inputControlProtocolEnabled = false;
+    this.options.onInputStateChange?.(false);
     this.pendingReliableInputAcks.clear();
     this.inputChannel?.close();
     this.cursorChannel?.close();

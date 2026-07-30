@@ -566,35 +566,14 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame?.captureHeight ??
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
-    directInputFallback: async payload => {
-      if (!sessionId || !agentId) {
-        throw new Error('Remote desktop input fallback requires a chat session and agent');
-      }
-      await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
-        input: {
-          sessionId,
-          body: {
-            ...payload,
-            agentId,
-          },
-        },
-        query: {
-          agentId,
-          ...(workspaceId ? { workspaceId } : {}),
-          ...(deviceId ? { deviceId } : {}),
-        },
-        transport: 'http',
-      });
-    },
     directInputTransport: {
       isReady: transport => {
         if (transport === 'volatile') {
           const volatileChannel = webRtcInputVolatileChannelRef.current;
           // Cloudflare Realtime exposes one ordered input DataChannel for the
           // viewer. It is intentionally shared by reliable clicks/keys and
-          // coalesced pointer motion. Treating that alias as unavailable sent
-          // every move and scroll sample over the HTTP fallback, which made the
-          // remote pointer trail input by seconds under even modest latency.
+          // coalesced pointer motion. Both traffic classes must share the same
+          // session lifecycle so media cannot silently outlive input.
           return volatileChannel?.readyState === 'open';
         }
         return webRtcInputReliableChannelRef.current?.readyState === 'open';
@@ -607,7 +586,7 @@ export const useWebRtcLiveStreamInteractions = ({
         if (channel.bufferedAmount > WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT) {
           logInputDebug('transport-backpressure', {
             transport: 'reliable',
-            outcome: 'fallback',
+            outcome: 'backpressured',
             type: payload.type,
             seq: payload.seq,
             inputDebugId: payload.inputDebugId,
