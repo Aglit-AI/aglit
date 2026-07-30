@@ -1044,7 +1044,11 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'remoteSessionWebRepairFailed') {
-        console.warn('[remote auth] WebView remote session repair failed', {
+        // This is an expected handoff to the native authenticated repair path
+        // when an embedded/local WebView does not own the public auth cookie.
+        // Keep it as diagnostic telemetry without triggering the Expo warning
+        // overlay, which can cover the mobile stream controls during real QA.
+        console.log('[remote auth] WebView remote session repair deferred', {
           reason: parsed.reason ?? null,
           status: parsed.status ?? null,
           payloadReason: parsed.payloadReason ?? null,
