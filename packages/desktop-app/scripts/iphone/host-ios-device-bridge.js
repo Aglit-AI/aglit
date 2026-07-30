@@ -101,6 +101,16 @@ const STREAM_FIRST_FRAME_TIMEOUT_MS = Number.parseInt(
 const SCREENSHOT_CACHE_DIR =
   process.env.AGLIT_IOS_SCREENSHOT_CACHE_DIR ||
   path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI', 'host-ios-bridge', 'cache');
+const METRO_PROXY_STATE_PATH =
+  process.env.AGLIT_IOS_METRO_PROXY_STATE_PATH ||
+  path.join(
+    os.homedir(),
+    'Library',
+    'Application Support',
+    'Aglit AI',
+    'host-ios-bridge',
+    'metro-proxies.json'
+  );
 const SCREENSHOT_STREAM_CACHE_TTL_MS = Number.parseInt(
   process.env.AGLIT_IOS_SCREENSHOT_STREAM_CACHE_TTL_MS || '30000',
   10
@@ -124,6 +134,7 @@ const MAX_METRO_PROXY_LISTENERS = Math.max(
   1,
   Math.min(8, Number.parseInt(process.env.AGLIT_IOS_METRO_PROXY_MAX_LISTENERS || '4', 10) || 4)
 );
+let metroProxyRestoreStarted = false;
 
 const isLoopbackBind = host => ['127.0.0.1', '::1', 'localhost'].includes(host);
 const isTartHostOnlyBind = host => host === '192.168.64.1';
@@ -595,6 +606,59 @@ async function closeMetroProxyState(proxyKey, state) {
   await new Promise(resolve => state.server.close(resolve));
 }
 
+function serializableMetroProxyConfigurations() {
+  return [...metroProxyStates.values()].map(state => ({
+    targetHost: state.targetHost,
+    targetPort: state.targetPort,
+    listenPort: state.listenPort,
+    udid: state.udid || undefined,
+    // USB tunnel addresses may change when tunneld reconnects. Resolve them
+    // again from the device identity instead of persisting a stale interface.
+    listenHost: state.transport === 'usb-developer-tunnel' ? undefined : state.listenHost,
+    advertisedHost: state.transport === 'usb-developer-tunnel' ? undefined : state.advertisedHost,
+  }));
+}
+
+function persistMetroProxyConfigurations() {
+  const directory = path.dirname(METRO_PROXY_STATE_PATH);
+  const temporaryPath = `${METRO_PROXY_STATE_PATH}.${process.pid}.tmp`;
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(
+    temporaryPath,
+    `${JSON.stringify(serializableMetroProxyConfigurations(), null, 2)}\n`,
+    { mode: 0o600 }
+  );
+  fs.renameSync(temporaryPath, METRO_PROXY_STATE_PATH);
+}
+
+async function restoreMetroProxyConfigurations() {
+  if (metroProxyRestoreStarted) return;
+  metroProxyRestoreStarted = true;
+  let configurations = [];
+  try {
+    configurations = JSON.parse(fs.readFileSync(METRO_PROXY_STATE_PATH, 'utf8'));
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      console.warn('[host-ios-device-bridge] Failed to read saved proxy configuration:', error);
+    }
+    return;
+  }
+  if (!Array.isArray(configurations)) {
+    console.warn('[host-ios-device-bridge] Ignoring invalid saved proxy configuration.');
+    return;
+  }
+  for (const configuration of configurations.slice(0, MAX_METRO_PROXY_LISTENERS)) {
+    try {
+      await startMetroProxy(configuration);
+    } catch (error) {
+      console.warn(
+        '[host-ios-device-bridge] Failed to restore saved proxy listener:',
+        error?.message || error
+      );
+    }
+  }
+}
+
 async function validateMetroProxyState(state) {
   if (state.transport !== 'usb-developer-tunnel') {
     return await validateMetroProxyFromHost(state.url);
@@ -736,6 +800,7 @@ async function startMetroProxy(payload) {
     existingState.targetPort = targetPort;
     existingState.advertisedHost = advertisedHost;
     existingState.url = url;
+    persistMetroProxyConfigurations();
     return {
       ok: true,
       reused: true,
@@ -805,6 +870,7 @@ async function startMetroProxy(payload) {
   console.log(
     `[host-ios-device-bridge] Metro proxy listening on ${url} -> http://${targetHost}:${targetPort}`
   );
+  persistMetroProxyConfigurations();
   return {
     ok: true,
     url,
@@ -1599,13 +1665,22 @@ async function toWdaPointCoordinates(udid, x, y, coordinateSpaceWidth, coordinat
   const pointHeight = nativeSize[1] ? nativeSize[1] / pointScale : 0;
   const sourceWidth = Number.parseFloat(String(coordinateSpaceWidth || ''));
   const sourceHeight = Number.parseFloat(String(coordinateSpaceHeight || ''));
+  // CoreDevice reports the panel's native portrait dimensions even while the
+  // application and screenshot are landscape. Map explicit screenshot-space
+  // coordinates into the matching oriented point space; otherwise a valid
+  // landscape tap is silently projected into portrait and lands elsewhere.
+  const sourceIsLandscape =
+    Number.isFinite(sourceWidth) && Number.isFinite(sourceHeight) && sourceWidth > sourceHeight;
+  const nativeIsLandscape = pointWidth > pointHeight;
+  const orientedPointWidth = sourceIsLandscape !== nativeIsLandscape ? pointHeight : pointWidth;
+  const orientedPointHeight = sourceIsLandscape !== nativeIsLandscape ? pointWidth : pointHeight;
   const hasExplicitCoordinateSpace =
     Number.isFinite(sourceWidth) &&
     sourceWidth > 0 &&
     Number.isFinite(sourceHeight) &&
     sourceHeight > 0 &&
-    pointWidth > 0 &&
-    pointHeight > 0;
+    orientedPointWidth > 0 &&
+    orientedPointHeight > 0;
   const fallbackLooksLikeScreenshotPixels =
     pointWidth <= 0 && pointHeight <= 0 && (numericX > 430 || numericY > 932);
   const effectiveScale = fallbackLooksLikeScreenshotPixels ? 3 : pointScale;
@@ -1615,14 +1690,14 @@ async function toWdaPointCoordinates(udid, x, y, coordinateSpaceWidth, coordinat
   return {
     x: Math.round(
       hasExplicitCoordinateSpace
-        ? (numericX / sourceWidth) * pointWidth
+        ? (numericX / sourceWidth) * orientedPointWidth
         : shouldScale
           ? numericX / effectiveScale
           : numericX
     ),
     y: Math.round(
       hasExplicitCoordinateSpace
-        ? (numericY / sourceHeight) * pointHeight
+        ? (numericY / sourceHeight) * orientedPointHeight
         : shouldScale
           ? numericY / effectiveScale
           : numericY
@@ -1633,7 +1708,13 @@ async function toWdaPointCoordinates(udid, x, y, coordinateSpaceWidth, coordinat
     coordinateSpace: hasExplicitCoordinateSpace
       ? { width: sourceWidth, height: sourceHeight, explicit: true }
       : null,
-    display: { pointWidth, pointHeight, nativeSize },
+    display: {
+      pointWidth,
+      pointHeight,
+      orientedPointWidth,
+      orientedPointHeight,
+      nativeSize,
+    },
   };
 }
 
@@ -1673,6 +1754,17 @@ async def main():
         except Exception:
             pass
     action = payload["action"]
+    expected_bundle_id = payload.get("expectedBundleId") or None
+    async def assert_active_application():
+        if not expected_bundle_id:
+            return
+        data = await client._request_json("GET", "/wda/activeAppInfo")
+        value = data.get("value") if isinstance(data, dict) else None
+        active_bundle_id = value.get("bundleId") if isinstance(value, dict) else None
+        if active_bundle_id != expected_bundle_id:
+            raise RuntimeError(
+                f"Expected active app {expected_bundle_id}, but {active_bundle_id or 'no application'} is foreground"
+            )
     async def start_session(bundle_id=None):
         caps = {
             "shouldWaitForQuiescence": False,
@@ -2060,20 +2152,40 @@ async def main():
                 raise ValueError("completeEmailLoginWait requires email and codePath")
             await asyncio.sleep(2.0)
             email_id = None
-            try:
-                login_id = await client.find_element(
-                    "accessibility id", "mobile-login-email-button", session_id=session_id
+            login_id = None
+            for _ in range(120):
+                try:
+                    login_id = await client.find_element(
+                        "accessibility id", "mobile-login-email-button", session_id=session_id
+                    )
+                    break
+                except Exception:
+                    try:
+                        # Never fall back to a screen coordinate here: the unauthenticated
+                        # card is responsive, and a shifted Y coordinate can launch Google
+                        # or Apple OAuth instead of the corporate-email flow.
+                        login_id = await client.find_element(
+                            "xpath",
+                            "//*[contains(translate(@label, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'corporate email')]",
+                            session_id=session_id,
+                        )
+                        break
+                    except Exception:
+                        await asyncio.sleep(0.5)
+            if login_id:
+                await client.click(login_id, session_id=session_id)
+            else:
+                login_tap_x = payload.get("loginTapX")
+                login_tap_y = payload.get("loginTapY")
+                if login_tap_x is None or login_tap_y is None:
+                    raise RuntimeError("corporate email login button did not appear")
+                # Coordinate fallback is opt-in and proof-driven. Never guess a point:
+                # the responsive login card places Google and Apple directly below.
+                await client._request_json(
+                    "POST",
+                    f"/session/{session_id}/wda/tap",
+                    {"x": int(login_tap_x), "y": int(login_tap_y)},
                 )
-            except Exception:
-                # Never fall back to a screen coordinate here: the unauthenticated
-                # card is responsive, and a shifted Y coordinate can launch Google
-                # or Apple OAuth instead of the corporate-email flow.
-                login_id = await client.find_element(
-                    "xpath",
-                    "//*[contains(translate(@label, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'corporate email')]",
-                    session_id=session_id,
-                )
-            await client.click(login_id, session_id=session_id)
             for _ in range(60):
                 try:
                     email_id = await client.find_element(
@@ -2649,11 +2761,13 @@ async def main():
             # discards synthesized input on physical iOS 26 devices.
             session_id = await start_session(bundle_id="com.apple.springboard")
         else:
+            await assert_active_application()
             session_id = await start_session(bundle_id=bundle_id)
         try:
             settle_seconds = max(0.0, float(payload.get("settleSeconds", 0)))
             if settle_seconds:
                 await asyncio.sleep(settle_seconds)
+            await assert_active_application()
             returned = await run_action(session_id)
             if not returned:
                 print(json.dumps({"ok": True, "sessionId": session_id, "attempt": attempt + 1}), flush=True)
@@ -2713,6 +2827,18 @@ asyncio.run(main())
 }
 
 async function runWdaAction(udid, payload) {
+  const attachToActiveApplication =
+    !payload.systemUi &&
+    payload.bundleId &&
+    payload.bundleId !== 'com.apple.springboard' &&
+    !['openUrl', 'openExpoDevClient', 'unlockPasscode'].includes(payload.action);
+  const executionPayload = attachToActiveApplication
+    ? {
+        ...payload,
+        expectedBundleId: payload.bundleId,
+        bundleId: undefined,
+      }
+    : payload;
   const passcodeForRunner =
     typeof payload.passcode === 'string' && payload.passcode.length > 0 ? payload.passcode : '';
   const execute = async () =>
@@ -2720,9 +2846,9 @@ async function runWdaAction(udid, payload) {
       udid,
       async runnerState => {
         const sessionTarget =
-          payload.systemUi || payload.bundleId === 'com.apple.springboard'
+          executionPayload.systemUi || executionPayload.bundleId === 'com.apple.springboard'
             ? 'com.apple.springboard'
-            : payload.bundleId || '__active_application__';
+            : executionPayload.bundleId || '__active_application__';
         const canReuseSession =
           payload.forceFreshSession !== true &&
           runnerState.sessionId &&
@@ -2735,14 +2861,14 @@ async function runWdaAction(udid, payload) {
         const result = await runWdaPythonAction(
           udid,
           {
-            ...payload,
+            ...executionPayload,
             keepSession: true,
             ...(canReuseSession ? { sessionId: runnerState.sessionId } : {}),
             ...(!canReuseSession && runnerState.sessionId
               ? { staleSessionId: runnerState.sessionId }
               : {}),
           },
-          payload.passcode
+          executionPayload.passcode
         );
         if (result.ok && result.sessionId) {
           runnerState.sessionId = result.sessionId;
@@ -2792,7 +2918,15 @@ async function runWdaAction(udid, payload) {
     payload.selector.trim().length > 0 &&
     /find_element/i.test(firstError) &&
     !/client\.click/i.test(firstError);
-  if (!isSafeWdaRetryAction(payload.action) && !selectorTapFailedBeforeSideEffect) {
+  const transportFailedBeforeSideEffect =
+    /ServiceConnection\.create_using_usbmux|await target_device\.connect|ConnectionFailedError/i.test(
+      firstError
+    ) && !/headers terminator|response.*timed out/i.test(firstError);
+  if (
+    !isSafeWdaRetryAction(payload.action) &&
+    !selectorTapFailedBeforeSideEffect &&
+    !transportFailedBeforeSideEffect
+  ) {
     return {
       ...firstResult,
       wdaRecovery: {
@@ -2813,7 +2947,9 @@ async function runWdaAction(udid, payload) {
     ...recoveredResult,
     wdaRecovery: {
       refreshedSession: true,
-      ...(selectorTapFailedBeforeSideEffect ? { retriedBeforeSideEffect: true } : {}),
+      ...(selectorTapFailedBeforeSideEffect || transportFailedBeforeSideEffect
+        ? { retriedBeforeSideEffect: true }
+        : {}),
       firstError: firstError.slice(0, 2000),
     },
   };
@@ -2901,6 +3037,9 @@ async function listDevices() {
 async function getCapabilities() {
   const devicectl = await run('/usr/bin/xcrun', ['-f', 'devicectl']);
   const pmd3 = hasPymobiledevice3();
+  const tunneldPort = Number.parseInt(process.env.AGLIT_IOS_TUNNELD_PORT || '49151', 10);
+  const tunnelMap = pmd3 ? await readPymobiledeviceTunnelMap() : null;
+  const developerTunnelReady = tunnelMap !== null;
   return {
     enumerate: commandExists('/opt/homebrew/bin/idevice_id') || commandExists('idevice_id'),
     screenshot:
@@ -2912,6 +3051,9 @@ async function getCapabilities() {
     install: devicectl.code === 0 || pmd3,
     launch: devicectl.code === 0 || pmd3,
     interactiveControl: pmd3,
+    interactiveControlReady: pmd3 && developerTunnelReady,
+    developerTunnelReady,
+    developerTunnelEndpoint: `http://127.0.0.1:${tunneldPort}`,
     interactiveControlBackend: pmd3 ? 'pymobiledevice3 WebDriverAgent' : null,
     interactiveControlRequires: pmd3
       ? 'Developer Mode, mounted DeveloperDiskImage, WebDriverAgent for touch/type/unlock, or host-authorized CoreDevice HID for lock/wake/passcode'
@@ -4017,6 +4159,8 @@ async function mobileActionUnlocked(payload) {
         postPinchTapX: payload.postPinchTapX,
         postPinchTapY: payload.postPinchTapY,
         tapSettleSeconds: payload.tapSettleSeconds,
+        loginTapX: payload.loginTapX,
+        loginTapY: payload.loginTapY,
         timeoutMs: Math.max(
           300_000,
           Math.min(960_000, Number(payload.codeWaitSeconds || 900) * 1000 + 60_000)
@@ -4389,6 +4533,7 @@ server.on('listening', () => {
   if (token) {
     console.log('[host-ios-device-bridge] Token authentication enabled.');
   }
+  void restoreMetroProxyConfigurations();
 });
 
 server.on('error', error => {
