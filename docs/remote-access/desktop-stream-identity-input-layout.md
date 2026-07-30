@@ -85,6 +85,15 @@ Publisher and runtime dispatch boundaries independently reject pointer state old
 and reliable actions older than three seconds before side effects, ensuring a delayed click can
 never execute after the recovery boundary.
 
+Each viewer input subscription uses a dedicated publisher-side peer. SCTP channel ids are scoped to
+one peer connection, so the viewer's local channel id is discovery metadata only and must never be
+reused as the publisher id. The publisher first asks Cloudflare to attach the remote viewer channel,
+uses the returned publisher-local id to create its negotiated channel, and only then creates the
+browser-authored offer. That real application channel supplies the offer's data m-line; adding a
+second bootstrap channel can collide with the reserved id and is prohibited on this path. A missing
+or invalid target-side id fails the control peer and uses the authenticated HTTP fallback rather
+than silently negotiating a mismatched channel.
+
 ```mermaid
 sequenceDiagram
   participant V as Viewer
@@ -107,6 +116,13 @@ sequenceDiagram
   P->>API: current input only
   API->>API: reject stale packet again before side effects
 ```
+
+Mobile gesture cleanup follows the same fail-closed rule. The second touch immediately suppresses
+remote pointer input, cancels queued animation-frame drag samples and any atomic fallback, and
+releases an already-latched remote button before local pinch/pan begins. `pointercancel`,
+`touchcancel`, and lost pointer capture are cleanup boundaries: they may release an existing button
+but never commit a new drag. Suppression remains active until every touch in the multi-touch
+sequence has ended, preventing the surviving first finger from becoming a remote click or drag.
 
 Every printable batch receives one monotonically increasing client `seq` and one `inputDebugId`.
 Viewer rerenders may preserve a batch only while the explicit chat, stream, and WebRTC session
