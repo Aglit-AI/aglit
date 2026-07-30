@@ -163,9 +163,11 @@ const runExactViewerInputWait = async (
             channel.dataChannelName === CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL &&
             typeof channel.id === 'number'
         )?.id;
-      if (typeof sourceDataChannelId !== 'number') {
-        throw new Error('Exact viewer local input descriptor is not available yet');
-      }
+      // The publisher attaches the viewer by its scoped Cloudflare session and
+      // reserves the publisher-local SCTP id before creating its offer. The
+      // viewer's local id belongs to a different peer connection and is only a
+      // diagnostic hint; waiting for it here prevents a valid viewer from ever
+      // reaching the actual attachment path when discovery omits descriptors.
       await attachPersistentCloudflareRealtimeViewerInput(viewerSessionId, sourceDataChannelId);
       pendingExactViewers.delete(viewerSessionId);
       attachedViewers.add(viewerSessionId);

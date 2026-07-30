@@ -117,28 +117,36 @@ const startDesktopInputBindingCapture = (
 ): void => {
   const startedAt = Date.now();
   const capture: Promise<void> = (async () => {
-    const window = await getDesktopService().getFrontmostWindow();
-    if (desktopInputBindingGenerations.get(invalidation.key) !== invalidation.generation) {
-      return;
-    }
-    const processId = window?.ownerProcessId;
-    if (
-      !window ||
-      typeof processId !== 'number' ||
-      processId <= 0 ||
-      isAglitDesktopWindow(window.appId)
-    ) {
-      return;
-    }
-    desktopInputBindings.set(invalidation.key, {
-      appId: window.appId,
-      windowId: window.id,
-      processId,
-      ownerName: window.ownerName || window.appId,
-    });
-    target.resolvedAppId = window.appId;
-    target.resolvedWindowId = window.id;
-    target.resolvedProcessId = processId;
+    const deadline = startedAt + DESKTOP_INPUT_BINDING_WAIT_MS;
+    do {
+      const window = await getDesktopService().getFrontmostWindow();
+      if (desktopInputBindingGenerations.get(invalidation.key) !== invalidation.generation) {
+        return;
+      }
+      const processId = window?.ownerProcessId;
+      if (
+        window &&
+        typeof processId === 'number' &&
+        processId > 0 &&
+        !isAglitDesktopWindow(window.appId)
+      ) {
+        desktopInputBindings.set(invalidation.key, {
+          appId: window.appId,
+          windowId: window.id,
+          processId,
+          ownerName: window.ownerName || window.appId,
+        });
+        target.resolvedAppId = window.appId;
+        target.resolvedWindowId = window.id;
+        target.resolvedProcessId = processId;
+        return;
+      }
+      // HID click delivery completes before macOS necessarily commits the new
+      // frontmost window. Keep the binding capture alive for the same bounded
+      // interval that a following type packet already waits, so an immediate
+      // click-then-type cannot race and silently lose keyboard ownership.
+      await new Promise<void>(resolve => setTimeout(resolve, 50));
+    } while (Date.now() < deadline);
   })()
     .catch(error => {
       console.warn('[remote-desktop-webrtc-input] could not bind clicked desktop window', {
