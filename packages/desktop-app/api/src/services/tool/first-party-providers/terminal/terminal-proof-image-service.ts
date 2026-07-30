@@ -4,6 +4,10 @@ import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
 import { PathManager } from '../../../../utils/path-manager';
+import {
+  getTerminalProofQualityWarnings,
+  writeTerminalProofQualityMetadata,
+} from '../../terminal-proof-quality';
 
 const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
 const TERMINAL_PROOF_RELATIVE_PATH = path.join('proofs', 'pty-proof.png');
@@ -498,7 +502,7 @@ const buildExplicitTerminalSnapshotSvg = (options: {
   previewLines: string[];
 }): string => {
   const lines = options.previewLines.length > 0 ? options.previewLines : ['(terminal is empty)'];
-  const height = Math.max(720, 150 + lines.length * 24);
+  const height = Math.max(216, 132 + lines.length * 24);
   const text = lines.map((line, index) => {
     const y = 112 + index * 24;
     return `<text x="32" y="${y}" fill="#DDE6FF" font-size="17" font-family="Menlo, Monaco, monospace">${escapeHtml(
@@ -513,7 +517,7 @@ const buildExplicitTerminalSnapshotSvg = (options: {
     '<circle cx="84" cy="52" r="8" fill="#FFD166"/>',
     '<circle cx="112" cy="52" r="8" fill="#06D6A0"/>',
     `<text x="136" y="59" fill="#FFFFFF" font-size="20" font-family="Menlo, Monaco, monospace">${escapeHtml(options.title)}</text>`,
-    `<text x="32" y="84" fill="#8AA0D6" font-size="15" font-family="Menlo, Monaco, monospace">Terminal ${escapeHtml(options.windowId)}</text>`,
+    '<text x="32" y="84" fill="#8AA0D6" font-size="15" font-family="Menlo, Monaco, monospace">Terminal output</text>',
     ...text,
     '</svg>',
   ].join('');
@@ -545,6 +549,7 @@ export const createTerminalSnapshotProofImage = async (options: {
   });
   const sharp = require('sharp') as typeof import('sharp');
   await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toFile(localPath);
+  await writeTerminalProofQualityMetadata(localPath, getTerminalProofQualityWarnings(previewLines));
   return {
     localPath,
     sessionAssetUri: sessionProofAssetPath(

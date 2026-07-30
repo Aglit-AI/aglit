@@ -21,6 +21,7 @@ import {
   isEffectivelyBlackProofImage,
   normalizeProofBoundingBox,
 } from '../../../proof-image-quality';
+import { readTerminalProofQualityWarnings } from '../../../terminal-proof-quality';
 
 // All valid actions for p1_todo
 type TodoAction = 'add' | 'mark_done' | 'view';
@@ -81,12 +82,13 @@ export const isTerminalProofAsset = (imageAssetUri: string, localImagePath: stri
 export const requiresFocusedPreviewCrop = (todoContent: string): boolean =>
   FOCUSED_PREVIEW_OUTCOME_PATTERN.test(todoContent.trim());
 
-export const isFocusedPreviewCrop = (
-  boundingBox?: { x: number; y: number; width: number; height: number }
-): boolean =>
-  Boolean(
-    boundingBox && boundingBox.width * boundingBox.height <= MAX_FOCUSED_PREVIEW_CROP_AREA
-  );
+export const isFocusedPreviewCrop = (boundingBox?: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): boolean =>
+  Boolean(boundingBox && boundingBox.width * boundingBox.height <= MAX_FOCUSED_PREVIEW_CROP_AREA);
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined => {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -797,6 +799,16 @@ export class TodoTool extends BaseTool {
           error:
             'This todo describes a visual product outcome, so terminal output or test results cannot be its completion proof. Capture the actual finished UI, screen, page, dialog, form, or app state and use that rendered screenshot instead. Terminal results may remain supporting evidence.',
         };
+      }
+      if (isTerminalProofAsset(imageAssetUri, localImagePath)) {
+        const qualityWarnings = await readTerminalProofQualityWarnings(localImagePath);
+        if (qualityWarnings.length > 0) {
+          return {
+            proof: null,
+            error:
+              'The terminal proof contains an interrupted command, shell continuation prompt, or command error. Produce a clean successful terminal result and capture a fresh compact snapshot before completing this todo.',
+          };
+        }
       }
       if (requiresFocusedPreviewCrop(todoContent) && !isFocusedPreviewCrop(boundingBox)) {
         return {

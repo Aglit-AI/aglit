@@ -5284,36 +5284,53 @@ export class TaskSchedulerService {
         continue;
       }
 
-      const reservationId = `task-scheduler:${task.id}:time:${now.getTime()}`;
+      // The tick-wide task list is intentionally cached, but a manual run may finish and mark the
+      // task terminal while this scheduler pass is still waiting on other candidates. Re-read the
+      // canonical task at the launch boundary so a stale P0 snapshot cannot start a second run
+      // immediately after the durable single-flight owner is released.
+      const launchTask = await this.taskService.getTask(task.id);
+      if (!launchTask || isTaskTerminalForAutomaticScheduling(launchTask)) {
+        dueCandidates[dueCandidates.length - 1].reason = 'terminal_status_refresh';
+        if (launchTask?.nextRunAt) {
+          await this.taskService.updateTask(launchTask.id, { nextRunAt: null });
+        }
+        continue;
+      }
+      if (isTaskSchedulingDisabled(launchTask)) {
+        dueCandidates[dueCandidates.length - 1].reason = 'scheduling_disabled_refresh';
+        continue;
+      }
+
+      const reservationId = `task-scheduler:${launchTask.id}:time:${now.getTime()}`;
       const admission = reserveAutomaticProviderStart({
         source: 'task-scheduler',
         reservationId,
-        sessionIds: [this.getExistingTaskSessionId(task)].filter(
+        sessionIds: [this.getExistingTaskSessionId(launchTask)].filter(
           (value): value is string => typeof value === 'string' && value.length > 0
         ),
-        taskIds: [task.id, task.ticketId].filter(
+        taskIds: [launchTask.id, launchTask.ticketId].filter(
           (value): value is string => typeof value === 'string' && value.length > 0
         ),
-        priority: getTaskPriority(task),
+        priority: getTaskPriority(launchTask),
         p0TaskIds,
       });
       const admissionDecision: TaskAdmissionDecision = {
         outcome: 'accepted',
-        priority: getTaskPriority(task),
+        priority: getTaskPriority(launchTask),
         reason: 'capacity_available',
       };
       if (!admission.accepted) {
         dueCandidates[dueCandidates.length - 1].reason = admission.reason;
         continue;
       }
-      this.incrementActiveRun(task.id);
+      this.incrementActiveRun(launchTask.id);
       scheduledStartsReservedThisTick += 1;
       dueCandidates[dueCandidates.length - 1].reason = 'launching';
       let execution: Awaited<ReturnType<TaskSchedulerService['startTaskExecution']>>;
       try {
-        execution = await this.startTaskExecution(task, {
+        execution = await this.startTaskExecution(launchTask, {
           triggerSource: 'time',
-          ...(getTaskPriority(task) === 'p0'
+          ...(getTaskPriority(launchTask) === 'p0'
             ? {
                 runtime: { admission: admissionDecision },
               }
