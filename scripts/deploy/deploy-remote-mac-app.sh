@@ -479,11 +479,12 @@ install_host_ios_bridge_for_guest_targets() {
   if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
     local existing_bridge_url="http://${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}:${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}"
     if run_host_shell "curl -fsS -m 3 $(shell_quote "$existing_bridge_url/health") >/dev/null" && \
-      run_host_shell "$installed_bridge_fingerprint_check"; then
-      echo "Host iOS bridge is healthy and matches source fingerprint $bridge_runtime_fingerprint; preserving it during desktop runtime-only rollout."
+      run_host_shell "$installed_bridge_fingerprint_check" && \
+      run_host_shell "$tunneld_check"; then
+      echo "Host iOS bridge and tunneld are healthy, and the bridge matches source fingerprint $bridge_runtime_fingerprint; preserving them during desktop runtime-only rollout."
       return 0
     fi
-    echo "Host iOS bridge is missing, unhealthy, or stale; refreshing it during desktop runtime-only rollout."
+    echo "Host iOS bridge or tunneld is missing, unhealthy, or stale; refreshing the physical-iPhone toolchain during desktop runtime-only rollout."
   fi
 
   echo "Installing host iOS bridge for $GUEST_IOS_DEVICE_TARGET_COUNT managed guest target(s) with physical iOS devices..."
