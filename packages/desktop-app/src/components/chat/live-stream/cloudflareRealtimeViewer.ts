@@ -308,8 +308,6 @@ export class CloudflareRealtimeViewer {
     this.controlSessionId = session.sessionId;
     const sessionId = session.sessionId;
     try {
-      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId);
-      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
       const dataResponse = await this.options.api.addDataChannels({
         sessionId,
         dataChannels: [
@@ -369,6 +367,14 @@ export class CloudflareRealtimeViewer {
       } else {
         inputChannel.addEventListener('open', sendControlHello, { once: true });
       }
+      // The negotiated input channel must exist before the browser-authored offer so the
+      // offer's SCTP section contains the real channel. A synthetic bootstrap channel here
+      // consumes an SCTP stream id and can leave both negotiated endpoints open but unable
+      // to exchange the input-control hello/ready handshake.
+      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId, {
+        createBootstrapChannel: false,
+      });
+      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
     } catch (error) {
       if (peer === this.controlPeer) this.controlPeer = null;
       if (sessionId === this.controlSessionId) this.controlSessionId = null;
