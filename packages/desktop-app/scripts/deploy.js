@@ -5835,13 +5835,33 @@ async function prepareManagedMacFastPayload({
       }
     );
     const stagedElectronDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'electron');
-    const hasRuntimeEntrypoint = ['main.js', 'main.real.js'].some(entryName =>
+    let hasRuntimeEntrypoint = ['main.js', 'main.real.js'].some(entryName =>
       fs.existsSync(path.join(stagedElectronDir, entryName))
     );
     if (!hasRuntimeEntrypoint) {
       log(
-        '⚠️ Managed macOS runtime delta is missing the Electron main entrypoint; rebuilding a coherent full bundle instead.'
+        'Managed macOS runtime delta is missing the Electron main entrypoint; building only the required Electron entries.'
       );
+      run('pnpm run build:electron', { cwd: DESKTOP_APP_DIR, stdio: 'inherit' });
+      run('node scripts/write-build-info.js', { cwd: DESKTOP_APP_DIR, stdio: 'inherit' });
+      const builtElectronDir = path.join(
+        DESKTOP_APP_DIR,
+        'dist-electron',
+        'desktop-app',
+        'electron'
+      );
+      fs.rmSync(stagedElectronDir, { recursive: true, force: true });
+      fs.cpSync(builtElectronDir, stagedElectronDir, { recursive: true });
+      fs.copyFileSync(
+        path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'build-info.json'),
+        path.join(unpackedDir, 'dist-electron', 'desktop-app', 'build-info.json')
+      );
+      hasRuntimeEntrypoint = ['main.js', 'main.real.js'].some(entryName =>
+        fs.existsSync(path.join(stagedElectronDir, entryName))
+      );
+    }
+    if (!hasRuntimeEntrypoint) {
+      log('⚠️ Targeted Electron build did not produce a runtime entrypoint; rebuilding fully.');
       fs.rmSync(MANAGED_FAST_MAC_RUNTIME_APP_PATH, { recursive: true, force: true });
       return prepareManagedMacFastPayload({
         changedFiles,
