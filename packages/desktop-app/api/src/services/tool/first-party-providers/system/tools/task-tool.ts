@@ -2471,8 +2471,11 @@ export class TaskTool extends BaseTool {
     }
 
     const scheduler = container.resolve(TaskSchedulerService);
-    const providerCancelled = scheduler.terminateTaskProviderInvocations(task);
     const schedulerCancelled = scheduler.requestCancel(task.id);
+    // Publish cancellation before terminating the provider. Provider exit recovery can run
+    // immediately; killing first leaves a race where it observes `running` and relaunches the
+    // exact task the user just cancelled.
+    const providerCancelled = scheduler.terminateTaskProviderInvocations(task);
     const orphanCancelled = schedulerCancelled
       ? false
       : await scheduler.reconcileOrphanedRunningRunCancellation(task);

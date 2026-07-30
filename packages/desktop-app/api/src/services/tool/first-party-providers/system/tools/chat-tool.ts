@@ -235,6 +235,7 @@ import {
 } from '../../../../voice/cartesia-speech-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task-service';
+import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
 import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
 import { shouldResumeInactiveChatSession } from './chat-inactive-resume-policy';
@@ -411,10 +412,11 @@ export class ChatTool extends ChatInvocationTool {
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
       let resumedInactiveSession = false;
+      let resumedPausedTaskRun = false;
       const sessionPath = agentId
         ? (resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId))
         : null;
-      const taskRunIdentity = this.resolveTaskRuntimeIdentity(context);
+      let taskRunIdentity = this.resolveTaskRuntimeIdentity(context);
 
       // Task recovery ownership must be durable before inspecting or starting a provider. A
       // concurrent invocation can become visible between those operations; persisting only in
@@ -446,77 +448,90 @@ export class ChatTool extends ChatInvocationTool {
           });
 
           if (shouldResumeInactiveSession) {
-            const agentConfig = await this.agentService.getAgent(agentId);
-            if (!sessionPath) {
-              throw new Error(`Unable to resolve session path for ${sessionId}`);
+            if (!taskRunIdentity) {
+              taskRunIdentity = await this.resolveOrResumeTaskRuntimeIdentity(sessionId, context);
+              resumedPausedTaskRun = Boolean(taskRunIdentity);
+              if (taskRunIdentity && sessionPath) {
+                await this.persistTaskRuntimeIdentity(sessionPath, context, taskRunIdentity);
+              }
             }
-            const hasConversationHistory = this.sessionExists(sessionPath);
-            const sessionConfig = readSessionConfig(sessionPath);
-            const sessionProvider = normalizeProviderInput(
-              sessionConfig?.providerSettings?.chatProvider
-            );
-            const systemDefaults = await this.getSystemChatDefaults();
-            const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
-            const provider =
-              sessionProvider ??
-              (normalizeProviderInput(
-                resolvedAgentProviderSettings.chatProvider ?? undefined
-              ) as Provider | null) ??
-              systemDefaults.provider;
-            const model =
-              (typeof sessionConfig?.providerSettings?.chatModel === 'string'
-                ? sessionConfig.providerSettings.chatModel
-                : null) ??
-              resolvedAgentProviderSettings.chatModel ??
-              systemDefaults.model ??
-              null;
-            // `aglit` is a routing provider, not a native conversation runtime. It commonly
-            // resolves to Codex after this tool has already built the provider request. Preserve
-            // an existing native Codex thread for both direct Codex and Aglit-routed follow-ups;
-            // non-Codex route candidates ignore this field downstream.
-            const codexResumeSessionId =
-              provider === 'codex' || provider === 'aglit'
-                ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
-                : null;
-            if (!hasConversationHistory) {
+            if (resumedPausedTaskRun) {
               console.log(
-                `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
+                `▶️ [ChatTool] Resumed paused durable task run for ${sessionId}; scheduler owns provider launch`
               );
-            } else if (provider) {
-              const resumed = await invokeSession({
-                agentId,
-                sessionId,
-                query: message,
-                provider,
-                model,
-                requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
-                suppressUserMessageLog: true,
-                recordUserMessage: false,
-                isSubInvocation: true,
-                isRecoverySession: Boolean(taskRunIdentity),
-                taskRunIdentity: taskRunIdentity ?? undefined,
-                codexResumeSessionId,
-              }).catch(error => {
-                console.warn(
-                  `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
-                  error
-                );
-                return false;
-              });
-              resumedInactiveSession = resumed;
-              if (resumedInactiveSession) {
+            } else {
+              const agentConfig = await this.agentService.getAgent(agentId);
+              if (!sessionPath) {
+                throw new Error(`Unable to resolve session path for ${sessionId}`);
+              }
+              const hasConversationHistory = this.sessionExists(sessionPath);
+              const sessionConfig = readSessionConfig(sessionPath);
+              const sessionProvider = normalizeProviderInput(
+                sessionConfig?.providerSettings?.chatProvider
+              );
+              const systemDefaults = await this.getSystemChatDefaults();
+              const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
+              const provider =
+                sessionProvider ??
+                (normalizeProviderInput(
+                  resolvedAgentProviderSettings.chatProvider ?? undefined
+                ) as Provider | null) ??
+                systemDefaults.provider;
+              const model =
+                (typeof sessionConfig?.providerSettings?.chatModel === 'string'
+                  ? sessionConfig.providerSettings.chatModel
+                  : null) ??
+                resolvedAgentProviderSettings.chatModel ??
+                systemDefaults.model ??
+                null;
+              // `aglit` is a routing provider, not a native conversation runtime. It commonly
+              // resolves to Codex after this tool has already built the provider request. Preserve
+              // an existing native Codex thread for both direct Codex and Aglit-routed follow-ups;
+              // non-Codex route candidates ignore this field downstream.
+              const codexResumeSessionId =
+                provider === 'codex' || provider === 'aglit'
+                  ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
+                  : null;
+              if (!hasConversationHistory) {
                 console.log(
-                  `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
+                  `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
                 );
+              } else if (provider) {
+                const resumed = await invokeSession({
+                  agentId,
+                  sessionId,
+                  query: message,
+                  provider,
+                  model,
+                  requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
+                  suppressUserMessageLog: true,
+                  recordUserMessage: false,
+                  isSubInvocation: true,
+                  isRecoverySession: Boolean(taskRunIdentity),
+                  taskRunIdentity: taskRunIdentity ?? undefined,
+                  codexResumeSessionId,
+                }).catch(error => {
+                  console.warn(
+                    `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
+                    error
+                  );
+                  return false;
+                });
+                resumedInactiveSession = resumed;
+                if (resumedInactiveSession) {
+                  console.log(
+                    `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
+                  );
+                } else {
+                  console.warn(
+                    `⚠️ [ChatTool] Session ${sessionId} inactive; follow-up invocation did not start. Keeping message queued.`
+                  );
+                }
               } else {
                 console.warn(
-                  `⚠️ [ChatTool] Session ${sessionId} inactive; follow-up invocation did not start. Keeping message queued.`
+                  `⚠️ [ChatTool] Session ${sessionId} inactive, but no provider resolved. Falling back to queue_message behavior.`
                 );
               }
-            } else {
-              console.warn(
-                `⚠️ [ChatTool] Session ${sessionId} inactive, but no provider resolved. Falling back to queue_message behavior.`
-              );
             }
           } else if (!allowInactiveResume && !hasRunningInvocation) {
             console.log(
@@ -602,9 +617,7 @@ export class ChatTool extends ChatInvocationTool {
     const awaitFinalMessage = completionMode === 'finalized';
     const focusInput = (args as { focus?: unknown }).focus;
     const focusRequested =
-      typeof focusInput === 'undefined'
-        ? false
-        : parseSessionFocusFlag(focusInput);
+      typeof focusInput === 'undefined' ? false : parseSessionFocusFlag(focusInput);
     const requestedMode =
       (args as { mode?: string }).mode === 'voice' || (args as { mode?: string }).mode === 'text'
         ? ((args as { mode?: 'text' | 'voice' }).mode ?? 'text')
@@ -1345,7 +1358,12 @@ export class ChatTool extends ChatInvocationTool {
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionPath = this.assertSessionExists(agentId, sessionId);
-    await this.persistTaskRuntimeIdentity(sessionPath, context);
+    const contextTaskRunIdentity = this.resolveTaskRuntimeIdentity(context);
+    const resumedTaskRunIdentity = contextTaskRunIdentity
+      ? null
+      : await this.resolveOrResumeTaskRuntimeIdentity(sessionId, context);
+    const taskRunIdentity = contextTaskRunIdentity ?? resumedTaskRunIdentity;
+    await this.persistTaskRuntimeIdentity(sessionPath, context, taskRunIdentity);
     if (this.isAutopilotEnabled(args)) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
@@ -1429,6 +1447,42 @@ export class ChatTool extends ChatInvocationTool {
         windowTitle: message,
       }
     );
+    if (resumedTaskRunIdentity) {
+      container.resolve(PendingUserMessageService).queue(sessionId, message, {
+        source: 'resumed_task_follow_up',
+      });
+      const focusResult = await this.maybeFocusSession(
+        agentId,
+        sessionId,
+        focusRequested,
+        focusMode
+      );
+      return {
+        content: [
+          {
+            type: 'text',
+            text: this.buildQueuedFollowUpSummary(sessionId, message, attachments.length),
+          },
+        ],
+        isError: false,
+        _meta: {
+          agentId,
+          sessionId,
+          provider,
+          attachmentCount: attachments.length,
+          awaitResponse: false,
+          completionMode: 'queued',
+          queued: true,
+          resumedTaskRun: true,
+          taskRunId: resumedTaskRunIdentity.runId,
+          focusRequested: focusResult.requested,
+          focusMode,
+          focusOpened: focusResult.opened,
+          focusDeepLinkUrl: focusResult.deepLinkUrl,
+          focusError: focusResult.error,
+        },
+      };
+    }
     const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
 
     if (awaitFinalMessage) {
@@ -1455,6 +1509,8 @@ export class ChatTool extends ChatInvocationTool {
             recordUserMessage: false,
             imageAttachment,
             codexResumeSessionId,
+            isRecoverySession: Boolean(taskRunIdentity),
+            taskRunIdentity: taskRunIdentity ?? undefined,
             signal,
           });
           return success;
@@ -1527,6 +1583,7 @@ export class ChatTool extends ChatInvocationTool {
         model,
         agentConfig,
         context,
+        taskRunIdentity,
         imageAttachment,
         reasoningEffort,
         codexResumeSessionId,
@@ -1580,6 +1637,8 @@ export class ChatTool extends ChatInvocationTool {
           recordUserMessage: false,
           imageAttachment,
           codexResumeSessionId,
+          isRecoverySession: Boolean(taskRunIdentity),
+          taskRunIdentity: taskRunIdentity ?? undefined,
           signal,
         });
         return success;
@@ -2837,11 +2896,21 @@ export class ChatTool extends ChatInvocationTool {
     return { taskId, runId: taskRunId, ownerId: taskRunOwnerId };
   }
 
+  private async resolveOrResumeTaskRuntimeIdentity(
+    sessionId: string,
+    context?: ToolExecutionContext
+  ): Promise<{ taskId: string; runId: string; ownerId: string } | null> {
+    const existing = this.resolveTaskRuntimeIdentity(context);
+    if (existing) return existing;
+    return container.resolve(TaskSchedulerService).resumePausedTaskRunForSession(sessionId);
+  }
+
   private async persistTaskRuntimeIdentity(
     sessionPath: string,
-    context?: ToolExecutionContext
+    context?: ToolExecutionContext,
+    resolvedIdentity?: { taskId: string; runId: string; ownerId: string } | null
   ): Promise<void> {
-    const identity = this.resolveTaskRuntimeIdentity(context);
+    const identity = resolvedIdentity ?? this.resolveTaskRuntimeIdentity(context);
     if (!identity) return;
 
     const configPath = path.join(sessionPath, 'session-config.json');
@@ -2925,6 +2994,7 @@ export class ChatTool extends ChatInvocationTool {
     title?: string | null;
     workspaceId?: string | null;
     context?: ToolExecutionContext;
+    taskRunIdentity?: { taskId: string; runId: string; ownerId: string } | null;
   }): Promise<ChatSessionTaskMetadata | null> {
     // Internal workspace-quality reviews summarize existing task records. Creating a Task for the
     // review chat changes the review fingerprint, which schedules another review and creates an
@@ -3804,6 +3874,11 @@ export class ChatTool extends ChatInvocationTool {
           recordUserMessage: false,
           imageAttachment: params.imageAttachment,
           codexResumeSessionId: params.codexResumeSessionId,
+          isRecoverySession: Boolean(
+            params.taskRunIdentity ?? this.resolveTaskRuntimeIdentity(params.context)
+          ),
+          taskRunIdentity:
+            params.taskRunIdentity ?? this.resolveTaskRuntimeIdentity(params.context) ?? undefined,
         });
         if (!success) {
           throw new Error('invokeSession returned false');

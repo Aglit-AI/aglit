@@ -3798,6 +3798,32 @@ export class TaskSchedulerService {
     return run ? this.taskService.getTask(run.taskId) : null;
   }
 
+  /**
+   * Reopen the exact paused durable run bound to a chat before a direct chat follow-up launches
+   * its provider. The durable state and owner identity must be published first; otherwise the
+   * provider starts against a `paused` row and is immediately rejected by ownership attachment.
+   */
+  public async resumePausedTaskRunForSession(sessionId: string): Promise<{
+    taskId: string;
+    runId: string;
+    ownerId: string;
+  } | null> {
+    const normalizedSessionId = sessionId.trim();
+    if (!normalizedSessionId) return null;
+    const run = (await this.durableRuntime.list(500))
+      .filter(
+        candidate => candidate.sessionId === normalizedSessionId && candidate.state === 'paused'
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!run) return null;
+    const task = await this.taskService.getTask(run.taskId);
+    if (!task) return null;
+    const resumedRun = await this.resumeTaskRun(task, run.id);
+    return resumedRun
+      ? { taskId: task.id, runId: resumedRun.id, ownerId: this.leaseOwnerId }
+      : null;
+  }
+
   public async resumeTaskRun(
     task: Task,
     runId?: string,
