@@ -5834,6 +5834,21 @@ async function prepareManagedMacFastPayload({
         recursive: true,
       }
     );
+    const stagedElectronDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'electron');
+    const hasRuntimeEntrypoint = ['main.js', 'main.real.js'].some(entryName =>
+      fs.existsSync(path.join(stagedElectronDir, entryName))
+    );
+    if (!hasRuntimeEntrypoint) {
+      log(
+        '⚠️ Managed macOS runtime delta is missing the Electron main entrypoint; rebuilding a coherent full bundle instead.'
+      );
+      fs.rmSync(MANAGED_FAST_MAC_RUNTIME_APP_PATH, { recursive: true, force: true });
+      return prepareManagedMacFastPayload({
+        changedFiles,
+        forceRebuild: true,
+        preferUnpackedRuntimeOnly: false,
+      });
+    }
     if (
       Array.isArray(changedFiles) &&
       changedFiles.some(filePath => filePath.startsWith('packages/sdk/'))
