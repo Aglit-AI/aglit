@@ -260,7 +260,19 @@ const MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS =
   configuredMaxInFlightShortProxyRequests > 0
     ? configuredMaxInFlightShortProxyRequests
     : 64;
-const PROMOTE_TIMEOUT_MS = 180_000;
+const configuredPromoteTimeoutMs = Number.parseInt(
+  process.env.AGLIT_DEPLOY_PROMOTE_TIMEOUT_MS || '',
+  10
+);
+// Managed macOS guests can legitimately need more than three minutes to create Electron's first
+// window while capture, Chrome, and task providers remain live. A short fixed deadline kills a
+// healthy candidate and reports a false rollback. Keep the old generation serving while allowing
+// the isolated candidate enough time to prove health; operators may raise this further, but may
+// not lower it below the historical safety floor.
+const PROMOTE_TIMEOUT_MS =
+  Number.isFinite(configuredPromoteTimeoutMs) && configuredPromoteTimeoutMs >= 180_000
+    ? configuredPromoteTimeoutMs
+    : 600_000;
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
 const PUBLIC_CANARY_VERIFY_TIMEOUT_MS = 120_000;

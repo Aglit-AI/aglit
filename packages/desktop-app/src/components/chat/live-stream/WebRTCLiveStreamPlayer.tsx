@@ -78,6 +78,7 @@ type WebRTCLiveStreamPlayerProps = {
   onPointerMove?: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerUp?: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerCancel?: (event: PointerEvent<HTMLDivElement>) => void;
+  onLostPointerCapture?: (event: PointerEvent<HTMLDivElement>) => void;
   onDoubleClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void;
   onWheel?: (event: WheelEvent<HTMLDivElement>) => void;
@@ -310,6 +311,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onPointerMove,
   onPointerUp,
   onPointerCancel,
+  onLostPointerCapture,
   onDoubleClick,
   onContextMenu,
   onWheel,
@@ -1669,6 +1671,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onLostPointerCapture}
         onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
         onWheelCapture={isInteractive ? onWheel : undefined}

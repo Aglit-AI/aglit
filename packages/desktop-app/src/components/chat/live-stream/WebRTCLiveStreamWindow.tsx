@@ -344,7 +344,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   );
 
   const canToggleFramesVisible =
-    !isPreview && auditFrames.length > 0 && typeof onChangeStartFrame === 'function';
+    !isPreview && auditFrames.length > 1 && typeof onChangeStartFrame === 'function';
   const showTimeline = canToggleFramesVisible && framesVisible;
 
   useEffect(() => {
@@ -524,6 +524,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handlePointerDown,
     handlePointerEnter,
     handlePointerLeave,
+    handleLostPointerCapture,
     handlePointerMove,
     handlePointerCancel,
     handlePointerUp,
@@ -1115,6 +1116,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onPointerUp={isRtcInteractive && !appControlPickerOpen ? handlePointerUp : undefined}
         onPointerCancel={
           isRtcInteractive && !appControlPickerOpen ? handlePointerCancel : undefined
+        }
+        onLostPointerCapture={
+          isRtcInteractive && !appControlPickerOpen ? handleLostPointerCapture : undefined
         }
         onDoubleClick={isRtcInteractive && !appControlPickerOpen ? handleDoubleClick : undefined}
         onContextMenu={isRtcInteractive && !appControlPickerOpen ? handleContextMenu : undefined}

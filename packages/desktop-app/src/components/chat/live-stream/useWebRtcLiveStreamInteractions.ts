@@ -1235,6 +1235,40 @@ export const useWebRtcLiveStreamInteractions = ({
           };
         }
 
+        if (shouldLogInputDebug()) {
+          const mediaRect = media.getBoundingClientRect();
+          logInputDebug('coordinateMapping.liveDesktop', {
+            client: { x: clientX, y: clientY },
+            relative: {
+              x: roundDebugNumber(relX),
+              y: roundDebugNumber(relY),
+              width: roundDebugNumber(position.width),
+              height: roundDebugNumber(position.height),
+            },
+            normalized: {
+              x: roundDebugNumber(normalizedX),
+              y: roundDebugNumber(normalizedY),
+            },
+            mediaRect: {
+              left: roundDebugNumber(mediaRect.left),
+              top: roundDebugNumber(mediaRect.top),
+              width: roundDebugNumber(mediaRect.width),
+              height: roundDebugNumber(mediaRect.height),
+            },
+            video: {
+              width: media.videoWidth,
+              height: media.videoHeight,
+            },
+            display: {
+              width: displayWidth,
+              height: displayHeight,
+              offsetX,
+              offsetY,
+            },
+            coords,
+          });
+        }
+
         return coords;
       }
 
@@ -2103,6 +2137,10 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const releaseActiveRemoteMouseButton = useCallback(
     (reason: string, clientX?: number, clientY?: number): boolean => {
+      // A release boundary must retire queued motion before sending mouseUp. Otherwise a
+      // requestAnimationFrame queued by the first finger can run after a second finger starts a
+      // local pinch and re-latch or move the remote pointer after it was released.
+      cancelPendingMouseDrag();
       const touchDragStart = touchDragStartRef.current;
       const hadActiveDown =
         pointerMouseButtonDownRef.current ||
@@ -2167,7 +2205,12 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       return true;
     },
-    [convertToVideoCoordinates, resolveInteractionPoints, updateLocalCursorOverlay]
+    [
+      cancelPendingMouseDrag,
+      convertToVideoCoordinates,
+      resolveInteractionPoints,
+      updateLocalCursorOverlay,
+    ]
   );
 
   const handlePointerDown = useCallback(
@@ -2202,6 +2245,8 @@ export const useWebRtcLiveStreamInteractions = ({
           activeTouchPointerIdsRef.current.size >= 2
         ) {
           suppressRemoteTouchPointerUntilReleaseRef.current = true;
+          touchDragAtomicFallbackRef.current = false;
+          cancelPendingMouseDrag();
           suppressNextSyntheticClick();
           releaseActiveRemoteMouseButton('multi-touch pointer start', event.clientX, event.clientY);
           preventDefaultIfAllowed(event);
@@ -2311,6 +2356,7 @@ export const useWebRtcLiveStreamInteractions = ({
       event.currentTarget.setPointerCapture?.(event.pointerId);
     },
     [
+      cancelPendingMouseDrag,
       convertToVideoCoordinates,
       interaction,
       isInteractive,
@@ -2411,11 +2457,7 @@ export const useWebRtcLiveStreamInteractions = ({
         const coords = convertToVideoCoordinates(event.clientX, event.clientY);
         const { target, coordinateSystem } = resolveInteractionPoints(coords);
         const activeTouchDrag = touchDragStartRef.current;
-        if (
-          touchDragAtomicFallbackRef.current &&
-          activeTouchDrag?.active &&
-          target
-        ) {
+        if (touchDragAtomicFallbackRef.current && activeTouchDrag?.active && target) {
           touchDragAtomicFallbackRef.current = false;
           suppressNextSyntheticClick();
           void interaction.drag({
@@ -2666,23 +2708,9 @@ export const useWebRtcLiveStreamInteractions = ({
   const handlePointerCancel = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       if (event.pointerType === 'touch') {
-        const atomicDragStart = touchDragStartRef.current;
-        const atomicDragEnd = pointerDragLastTargetRef.current;
-        if (
-          touchDragAtomicFallbackRef.current &&
-          atomicDragStart?.active &&
-          atomicDragEnd &&
-          !suppressRemoteTouchPointerUntilReleaseRef.current
-        ) {
-          touchDragAtomicFallbackRef.current = false;
-          void interactionRef.current.drag({
-            fromX: atomicDragStart.x,
-            fromY: atomicDragStart.y,
-            toX: atomicDragEnd.x,
-            toY: atomicDragEnd.y,
-            coordinateSystem: atomicDragEnd.coordinateSystem,
-          });
-        }
+        // Cancellation is cleanup, never a gesture commit. Converting a cancelled touch into an
+        // atomic drag creates a ghost action during rotation, capture loss, and pinch takeover.
+        touchDragAtomicFallbackRef.current = false;
         releaseTrackedTouchPointer(event.pointerId);
         if (activeTouchPointerIdsRef.current.size === 0) {
           resetTrackedTouchSequence();
@@ -2706,6 +2734,40 @@ export const useWebRtcLiveStreamInteractions = ({
       releaseTrackedTouchPointer,
       resetTrackedTouchSequence,
       updateHoverFocus,
+    ]
+  );
+
+  const handleLostPointerCapture = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      const ownsCapture = pointerCaptureRef.current === event.pointerId;
+      const hasLatchedPointer =
+        pointerMouseButtonDownRef.current ||
+        mouseFallbackButtonDownRef.current ||
+        touchDragStartRef.current?.active === true;
+      // Normal pointerup clears pointerCaptureRef before intentionally releasing capture. Ignore
+      // that follow-on event; only unexpected capture loss needs recovery.
+      if (!ownsCapture && !hasLatchedPointer) {
+        return;
+      }
+      cancelPendingMouseDrag();
+      touchDragAtomicFallbackRef.current = false;
+      releaseActiveRemoteMouseButton('lost pointer capture', event.clientX, event.clientY);
+      if (event.pointerType === 'touch') {
+        releaseTrackedTouchPointer(event.pointerId);
+        if (activeTouchPointerIdsRef.current.size === 0) {
+          resetTrackedTouchSequence();
+        }
+      }
+      pointerCaptureRef.current = null;
+      activeTouchGestureRef.current = null;
+      clearPendingTouchTap();
+    },
+    [
+      cancelPendingMouseDrag,
+      clearPendingTouchTap,
+      releaseActiveRemoteMouseButton,
+      releaseTrackedTouchPointer,
+      resetTrackedTouchSequence,
     ]
   );
 
@@ -3298,6 +3360,8 @@ export const useWebRtcLiveStreamInteractions = ({
 
       if (event.touches.length >= 2) {
         suppressRemoteTouchPointerUntilReleaseRef.current = true;
+        touchDragAtomicFallbackRef.current = false;
+        cancelPendingMouseDrag();
         suppressNextSyntheticClick();
       }
 
@@ -3447,6 +3511,7 @@ export const useWebRtcLiveStreamInteractions = ({
       preventDefaultIfAllowed(event);
     },
     [
+      cancelPendingMouseDrag,
       clearPendingTouchTap,
       convertToVideoCoordinates,
       interaction.isReady,
@@ -3869,12 +3934,7 @@ export const useWebRtcLiveStreamInteractions = ({
       const touch = event.changedTouches[0] ?? event.touches[0];
       const atomicDragStart = touchDragStartRef.current;
       const atomicDragEnd = pointerDragLastTargetRef.current;
-      if (
-        touch &&
-        touchDragAtomicFallbackRef.current &&
-        atomicDragStart?.active &&
-        atomicDragEnd
-      ) {
+      if (touch && touchDragAtomicFallbackRef.current && atomicDragStart?.active && atomicDragEnd) {
         touchDragAtomicFallbackRef.current = false;
         suppressNextSyntheticClick();
         void interaction.drag({
@@ -4003,23 +4063,8 @@ export const useWebRtcLiveStreamInteractions = ({
   const handleTouchCancel = useCallback(
     (event?: TouchEvent<HTMLDivElement>) => {
       const touch = event?.changedTouches[0] ?? event?.touches[0];
-      const atomicDragStart = touchDragStartRef.current;
-      const atomicDragEnd = pointerDragLastTargetRef.current;
-      if (
-        touchDragAtomicFallbackRef.current &&
-        atomicDragStart?.active &&
-        atomicDragEnd &&
-        !suppressRemoteTouchPointerUntilReleaseRef.current
-      ) {
-        suppressNextSyntheticClick();
-        void interactionRef.current.drag({
-          fromX: atomicDragStart.x,
-          fromY: atomicDragStart.y,
-          toX: atomicDragEnd.x,
-          toY: atomicDragEnd.y,
-          coordinateSystem: atomicDragEnd.coordinateSystem,
-        });
-      }
+      // touchcancel is a lifecycle interruption, not touchend. Never synthesize a drag from it.
+      cancelPendingMouseDrag();
       touchDragAtomicFallbackRef.current = false;
       resetTrackedTouchSequence();
       releaseActiveRemoteMouseButton('touch cancel', touch?.clientX, touch?.clientY);
@@ -4040,11 +4085,11 @@ export const useWebRtcLiveStreamInteractions = ({
       pointerMouseButtonDownRef.current = false;
     },
     [
+      cancelPendingMouseDrag,
       clearPendingTouchTap,
       releaseActiveRemoteMouseButton,
       resetTrackedTouchSequence,
       shouldDeferSingleTouchToPointerPath,
-      suppressNextSyntheticClick,
     ]
   );
 
@@ -4825,6 +4870,7 @@ export const useWebRtcLiveStreamInteractions = ({
     handlePointerDown,
     handlePointerEnter,
     handlePointerLeave,
+    handleLostPointerCapture,
     handlePointerMove,
     handlePointerCancel,
     handlePointerUp,

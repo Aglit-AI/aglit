@@ -298,25 +298,10 @@ export class CloudflareRealtimePublisher {
     });
     let transport: ViewerInputTransport | null = null;
     try {
-      const hasDiscoveredChannelId =
-        typeof sourceDataChannelId === 'number' &&
-        Number.isInteger(sourceDataChannelId) &&
-        sourceDataChannelId >= 0 &&
-        sourceDataChannelId <= 65_534;
-      // Create the negotiated input channel before the browser-authored offer
-      // whenever discovery gave us its SCTP id. Per-viewer peers previously
-      // established their SCTP association with only the bootstrap channel and
-      // added the real negotiated channel afterward; Cloudflare could open that
-      // local channel without binding it to the source viewer, so control hellos
-      // were sent forever but never reached the publisher.
-      let channel = hasDiscoveredChannelId
-        ? peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
-            negotiated: true,
-            id: sourceDataChannelId,
-            ordered: true,
-          })
-        : null;
-      await establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId);
+      // Reserve the remote subscription first so Cloudflare returns the SCTP id for this
+      // publisher peer. The viewer/source id belongs to a different peer connection and cannot
+      // be reused here. Creating the negotiated browser channel with the target-side id before
+      // the offer ensures the only offer already contains the real input channel.
       const response = await this.options.api.addDataChannels({
         sessionId: session.sessionId,
         dataChannels: [
@@ -338,7 +323,7 @@ export class CloudflareRealtimePublisher {
           : typeof rawDescriptorId === 'string' && rawDescriptorId.trim() !== ''
             ? Number(rawDescriptorId)
             : Number.NaN;
-      const negotiatedId = Number.isInteger(responseId) ? responseId : sourceDataChannelId;
+      const negotiatedId = responseId;
       if (
         typeof negotiatedId !== 'number' ||
         !Number.isInteger(negotiatedId) ||
@@ -347,28 +332,24 @@ export class CloudflareRealtimePublisher {
       ) {
         throw new Error('Cloudflare Realtime returned an invalid viewer input channel id');
       }
-      if (!Number.isInteger(responseId)) {
-        console.warn('[CloudflareRealtimePublisher] Reusing discovered viewer input channel id', {
+      if (
+        typeof sourceDataChannelId === 'number' &&
+        Number.isInteger(sourceDataChannelId) &&
+        sourceDataChannelId !== negotiatedId
+      ) {
+        console.warn('[CloudflareRealtimePublisher] Using publisher-local input channel id', {
           viewerSessionId,
-          sourceDataChannelId: negotiatedId,
+          sourceDataChannelId,
+          negotiatedId,
         });
       }
-      if (channel && negotiatedId !== sourceDataChannelId) {
-        channel.close();
-        channel = null;
-        console.warn(
-          '[CloudflareRealtimePublisher] Viewer input channel id changed during attach',
-          {
-            viewerSessionId,
-            sourceDataChannelId,
-            negotiatedId,
-          }
-        );
-      }
-      channel ??= peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
+      const channel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
         negotiated: true,
         id: negotiatedId,
         ordered: true,
+      });
+      await establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId, {
+        createBootstrapChannel: false,
       });
       transport = { channel, peer, sessionId: session.sessionId };
       this.inputTransports.set(viewerSessionId, transport);
