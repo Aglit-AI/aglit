@@ -5842,7 +5842,10 @@ async function prepareManagedMacFastPayload({
       log(
         'Managed macOS runtime delta is missing the Electron main entrypoint; building only the required Electron entries.'
       );
-      run('pnpm run build:electron', { cwd: DESKTOP_APP_DIR, stdio: 'inherit' });
+      run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron', {
+        cwd: DESKTOP_APP_DIR,
+        stdio: 'inherit',
+      });
       run('node scripts/write-build-info.js', { cwd: DESKTOP_APP_DIR, stdio: 'inherit' });
       const builtElectronDir = path.join(
         DESKTOP_APP_DIR,
