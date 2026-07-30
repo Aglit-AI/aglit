@@ -226,7 +226,12 @@ const importLegacy = runTransaction((namespace, legacyPath, legacyMtimeMs) => {
   return entries.length;
 });
 
+// SQLite is authoritative after the one-time legacy import. Re-statting legacy JSON on every
+// request lets filesystem pressure stall the single worker and starve durable task heartbeats.
+const checkedLegacyNamespaces = new Set();
+
 function ensureLegacyImported(namespace, legacyPath) {
+  if (checkedLegacyNamespaces.has(namespace)) return 0;
   let legacyMtimeMs = 0;
   try {
     legacyMtimeMs = Math.trunc(fs.statSync(legacyPath).mtimeMs);
@@ -234,12 +239,18 @@ function ensureLegacyImported(namespace, legacyPath) {
     if (error && error.code !== 'ENOENT') throw error;
   }
   const migration = selectMigration.get(namespace);
-  if (migration && Number(migration.legacy_mtime_ms) >= legacyMtimeMs) return 0;
-  if (legacyMtimeMs === 0) {
-    upsertMigration.run(namespace, 0, Date.now());
+  if (migration && Number(migration.legacy_mtime_ms) >= legacyMtimeMs) {
+    checkedLegacyNamespaces.add(namespace);
     return 0;
   }
-  return importLegacy(namespace, legacyPath, legacyMtimeMs);
+  if (legacyMtimeMs === 0) {
+    upsertMigration.run(namespace, 0, Date.now());
+    checkedLegacyNamespaces.add(namespace);
+    return 0;
+  }
+  const imported = importLegacy(namespace, legacyPath, legacyMtimeMs);
+  checkedLegacyNamespaces.add(namespace);
+  return imported;
 }
 
 const selectEntry = database.prepare(`
@@ -965,7 +976,7 @@ function executeTaskRuntime(action, payload) {
     return Number(result.changes) > 0;
   }
   if (action === 'progress.claim') {
-    return database.transaction(() => {
+    return runTransaction(() => {
       const notification = database
         .prepare(
           'INSERT INTO task_runtime_notifications(event_key, claimed_at) VALUES (?, ?) ON CONFLICT(event_key) DO NOTHING'
@@ -987,7 +998,7 @@ function executeTaskRuntime(action, payload) {
     })();
   }
   if (action === 'progress.release') {
-    return database.transaction(() => {
+    return runTransaction(() => {
       const eventKey = String(payload.eventKey);
       const nudgeEventKey = String(payload.nudgeEventKey);
       const notification = database
