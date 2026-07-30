@@ -1630,6 +1630,7 @@ export class TaskSchedulerService {
   private readonly leaseOwnerId = `${process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local'}:${process.pid}`;
   private readonly leaseStaleMs: number;
   private timer: NodeJS.Timeout | null = null;
+  private taskProgressTimer: NodeJS.Timeout | null = null;
   private taskTruthMaintenanceTimer: NodeJS.Timeout | null = null;
   private disposed = false;
   private tickInFlight: Promise<void> | null = null;
@@ -1655,6 +1656,7 @@ export class TaskSchedulerService {
   private scheduledTaskSnapshot: Task[] = [];
   private scheduledTaskSnapshotAt = 0;
   private taskTruthMaintenanceInFlight: Promise<void> | null = null;
+  private taskProgressInFlight: Promise<void> | null = null;
   private readonly compactedLegacyTodoScaffoldSessions = new Set<string>();
   private readonly repairedRecoveredSessionScopes = new Set<string>();
   private backfillRequested = false;
@@ -1707,9 +1709,17 @@ export class TaskSchedulerService {
       leaseKey: this.leaseKey,
     });
     this.runTickIfIdle('Initial');
+    this.runTaskProgressCadenceIfIdle('Initial');
     this.timer = setInterval(() => {
       this.runTickIfIdle('Scheduled');
     }, this.intervalMs);
+    const taskProgressScanIntervalMs = Math.min(
+      this.intervalMs,
+      Math.max(1_000, Math.floor(getTaskProgressIntervalMs() / 4))
+    );
+    this.taskProgressTimer = setInterval(() => {
+      this.runTaskProgressCadenceIfIdle('Scheduled');
+    }, taskProgressScanIntervalMs);
     this.taskTruthMaintenanceTimer = setInterval(() => {
       this.runTaskTruthMaintenanceIfIdle();
     }, DEFAULT_TASK_TRUTH_MAINTENANCE_INTERVAL_MS);
@@ -1755,7 +1765,7 @@ export class TaskSchedulerService {
           source,
           currentGenerationId,
           currentPid: process.pid,
-          activeGenerationPid: activeGeneration.pid,
+          activeGenerationPid: activeGeneration?.pid ?? null,
         });
       }
       return false;
@@ -3044,6 +3054,10 @@ export class TaskSchedulerService {
       clearInterval(this.timer);
       this.timer = null;
     }
+    if (this.taskProgressTimer) {
+      clearInterval(this.taskProgressTimer);
+      this.taskProgressTimer = null;
+    }
     if (this.taskTruthMaintenanceTimer) {
       clearInterval(this.taskTruthMaintenanceTimer);
       this.taskTruthMaintenanceTimer = null;
@@ -3069,6 +3083,52 @@ export class TaskSchedulerService {
       }
     });
     this.leaseCheckInFlight = leaseCheck;
+  }
+
+  private runTaskProgressCadenceIfIdle(source: 'Initial' | 'Scheduled'): void {
+    if (this.disposed || this.taskProgressInFlight) return;
+    const progress = this.runTaskProgressCadence(source)
+      .catch(error => {
+        appendTaskSchedulerDebugLog('task.progress_cadence.failed', {
+          source,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        if (this.taskProgressInFlight === progress) {
+          this.taskProgressInFlight = null;
+        }
+      });
+    this.taskProgressInFlight = progress;
+  }
+
+  private async runTaskProgressCadence(source: 'Initial' | 'Scheduled'): Promise<void> {
+    const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || null;
+    if (currentGenerationId) {
+      const activeGeneration = await getActiveRuntimeGenerationIdentity();
+      if (
+        activeGeneration?.generationId !== currentGenerationId ||
+        (activeGeneration.pid !== null && activeGeneration.pid !== process.pid)
+      ) {
+        return;
+      }
+    }
+
+    const runs = await this.durableRuntime.listActive(500);
+    appendTaskSchedulerDebugLog('task.progress_cadence.scan', {
+      source,
+      activeRuns: runs.length,
+    });
+    for (const run of runs) {
+      if (
+        !run.sessionId ||
+        !run.providerPid ||
+        !this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
+      ) {
+        continue;
+      }
+      await this.nudgeOverdueTaskProgress(run, `progress-cadence:${source}`);
+    }
   }
 
   private requestBackfillTick(): void {

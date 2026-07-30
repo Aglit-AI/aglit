@@ -896,6 +896,17 @@ function executeTaskRuntime(action, payload) {
       .prepare('SELECT * FROM task_runtime_runs ORDER BY enqueued_at DESC LIMIT ?')
       .all(limit);
   }
+  if (action === 'run.list-active') {
+    const limit = Math.max(1, Math.min(500, Number(payload.limit || 100)));
+    return database
+      .prepare(
+        `SELECT * FROM task_runtime_runs
+         WHERE state IN ('starting', 'running')
+         ORDER BY started_at ASC, updated_at ASC
+         LIMIT ?`
+      )
+      .all(limit);
+  }
   if (action === 'run.get') {
     return database
       .prepare('SELECT * FROM task_runtime_runs WHERE id = ?')

@@ -386,6 +386,11 @@ export class DurableTaskRuntimeStore {
     return rows.map(row => mapRun(row)!);
   }
 
+  async listActive(limit = 100): Promise<DurableTaskRun[]> {
+    const rows = await this.storage.taskRuntime<RuntimeRunRow[]>('run.list-active', { limit });
+    return rows.map(row => mapRun(row)!);
+  }
+
   async listRecoveryCandidates(
     limit = 500,
     options: { includeFailed?: boolean } = {}
