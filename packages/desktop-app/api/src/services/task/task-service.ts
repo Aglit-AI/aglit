@@ -1614,8 +1614,15 @@ export class TaskService {
     if (!normalizedSessionId) {
       return null;
     }
-    const localTasks = await this.listLocalTasks();
-    const matches = localTasks.filter(task => getTaskChatSessionId(task) === normalizedSessionId);
+    // Notification and lifecycle callers must resolve the same task catalogue surfaced on the
+    // Tasks page. Workspace-managed tasks keep their mutable chat/run binding in managed runtime
+    // state, so a local-only lookup silently drops their ticket identity and suppresses todo
+    // completion notifications even though the todo itself persists successfully.
+    const tasks = await this.listTasks({
+      includeLatestRuns: false,
+      includeSessionMetadata: false,
+    });
+    const matches = tasks.filter(task => getTaskChatSessionId(task) === normalizedSessionId);
     // Session ids are not task ids. Long-lived native sessions may legitimately be reused by
     // several task objectives, so mutating the first match would make lifecycle events from one
     // task rename, pause, complete, or cancel another task. Ambiguous callers must provide a
