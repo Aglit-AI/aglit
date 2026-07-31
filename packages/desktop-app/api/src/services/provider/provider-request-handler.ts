@@ -6013,6 +6013,11 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     sessionId: actualSessionId,
                     ownerId: sessionConfigTaskRunOwnerId,
                     providerPid,
+                    // Ordinary launches may claim only an empty provider slot (or idempotently
+                    // reattach their own PID). Replacing a different PID is scheduler-owned
+                    // recovery so two resumes cannot run the same task session concurrently.
+                    expectedProviderPid:
+                      currentRun?.providerPid === providerPid ? providerPid : null,
                   });
                   appendSessionProviderDebugLog(sessionPath, 'provider_durable_owner_attached', {
                     taskId: sessionConfigTaskId,

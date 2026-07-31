@@ -867,6 +867,13 @@ export const createPushNotificationManagementWorker = (
 
         const payloadForDevice = perDevicePayloadMap.get(deviceId) ?? body.payload;
         if (!payloadForDevice) {
+          results.push({
+            deviceId,
+            success: false,
+            selected: false,
+            reason: 'missing_per_device_payload',
+            error: 'No encrypted notification payload was supplied for this target',
+          });
           continue;
         }
         const preferences = await getPreferences(recipientUserId);

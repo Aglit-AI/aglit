@@ -236,6 +236,7 @@ export class DurableTaskRuntimeStore {
     sessionId: string;
     ownerId: string;
     providerPid: number;
+    expectedProviderPid: number | null;
   }): Promise<boolean> {
     return this.storage.taskRuntime<boolean>('run.attach-provider-for-run', input);
   }

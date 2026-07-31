@@ -1427,6 +1427,12 @@ export class PushNotificationService {
               console.warn(
                 `🔔 [PushNotificationService] Device missing encryption key, skipping: ${device.deviceId}`
               );
+              results.push({
+                deviceId: device.deviceId,
+                success: false,
+                error: 'missing_encryption_public_key',
+                timestamp: new Date().toISOString(),
+              });
               return [];
             }
 
@@ -1489,6 +1495,12 @@ export class PushNotificationService {
                 `🔔 [PushNotificationService] Failed to encrypt payload for device ${device.deviceId}:`,
                 error
               );
+              results.push({
+                deviceId: device.deviceId,
+                success: false,
+                error: 'notification_payload_encryption_failed',
+                timestamp: new Date().toISOString(),
+              });
               return [];
             }
           });

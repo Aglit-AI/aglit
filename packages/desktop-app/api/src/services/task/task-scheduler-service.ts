@@ -1732,6 +1732,30 @@ export class TaskSchedulerService {
     const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || null;
     const activeGeneration = await getActiveRuntimeGenerationIdentity();
     const activeGenerationId = activeGeneration?.generationId ?? null;
+    // A bundled/HMR runtime can share the packaged app's production user-data directory while
+    // still lacking a supervised generation identity. Treating that unnamed process as an
+    // ordinary local scheduler lets it claim durable runs that the stable supervisor routes to
+    // the active packaged generation; provider launch then fails forever on the owner mismatch.
+    // Local development with its own user-data remains eligible when there is no active
+    // supervised generation. Once a supervised generation is present, only that named process
+    // may own the shared scheduler lease.
+    if (
+      !currentGenerationId &&
+      process.env.AGLIT_RUNTIME_MODE?.trim().toLowerCase() === 'bundled'
+    ) {
+      await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);
+      const nowMs = Date.now();
+      if (nowMs - this.inactiveGenerationLogAt >= DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS) {
+        this.inactiveGenerationLogAt = nowMs;
+        appendTaskSchedulerDebugLog('tick.skip.unnamed_bundled_runtime', {
+          source,
+          currentPid: process.pid,
+          activeGenerationId,
+          activeGenerationPid: activeGeneration?.pid ?? null,
+        });
+      }
+      return false;
+    }
     if (currentGenerationId && currentGenerationId !== activeGenerationId) {
       await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);
       const nowMs = Date.now();
@@ -1893,6 +1917,7 @@ export class TaskSchedulerService {
             sessionId: run.sessionId,
             ownerId: this.leaseOwnerId,
             providerPid: replacementPid,
+            expectedProviderPid: providerPid ?? null,
           });
           if (adopted) {
             appendTaskSchedulerDebugLog('durable_runtime.provider_replacement_adopted', {
@@ -2031,32 +2056,61 @@ export class TaskSchedulerService {
       });
       if (!claimedFallbackAttempt) return;
 
-      // A queued follow-up is only a request for the busy provider to report progress. Providers
-      // can reject that invocation while a turn is active, leaving the durable nudge recorded but
-      // no notification delivered. After a bounded grace period, execute the canonical avatar
-      // checkpoint directly with task/run metadata. The durable, grace-windowed attempt claim
-      // above closes overlap between scheduler heartbeats and bounds retries after a failed send;
-      // the avatar tool still owns the canonical delivery claim shared with agent-authored updates.
-      await this.toolsProviderService.executeTool(
-        TOOL_IDS.avatar,
-        {
-          action: 'speak',
-          text: `${task.name} is still running. The agent has not emitted a detailed checkpoint yet and is continuing the current acceptance gate.`,
+      // The live provider gets the first chance to author a useful checkpoint through p1_avatar.
+      // If it misses the grace window, deliver the generic fallback through the notification
+      // service itself. Running the full avatar/TTS tool here couples a durable scheduler heartbeat
+      // to audio generation and tool soft timeouts; the push could be healthy while the fallback
+      // was repeatedly recorded as undelivered.
+      const fallbackBody = `${task.name} is still running. The agent has not emitted a detailed checkpoint yet and is continuing the current acceptance gate.`;
+      const ticketId = (task as Task & { ticketId?: string }).ticketId?.trim() || undefined;
+      const claimedProgress = await this.durableRuntime.claimProgressUpdate({
+        runId: run.id,
+        eventKey: progressEventKey,
+        payload: {
+          taskId: run.taskId,
+          runId: run.id,
+          interval,
+          taskName: task.name,
+          ticketId,
+          body: fallbackBody,
         },
-        {
-          id: `${progressEventKey}:fallback`,
+      });
+      if (!claimedProgress) return;
+
+      let delivered = false;
+      try {
+        const { AgentManagementService } = await import('../agent/agent-management-service');
+        const agentManagementService = container.resolve(AgentManagementService);
+        delivered = await agentManagementService.sendTaskUpdatedPushNotification(
           agentId,
-          sessionId: run.sessionId,
-          metadata: {
-            taskId: run.taskId,
+          '',
+          run.taskId,
+          task.name,
+          {
+            ticketId,
+            sessionId: run.sessionId,
+            status: 'progress',
+            progressMessage: fallbackBody,
             taskRunId: run.id,
-            taskName: task.name,
-            taskProgressInterval: interval,
-            taskProgressFallback: true,
-          },
-        }
-      );
-      if (!(await this.durableRuntime.getEvent(progressEventKey))) {
+            taskUpdateInterval: interval,
+          }
+        );
+      } catch (error) {
+        appendTaskSchedulerDebugLog('task.progress_notification.fallback_send_failed', {
+          source,
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          interval,
+          fallbackAttempt,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      if (!delivered) {
+        await this.durableRuntime.releaseProgressUpdate({
+          eventKey: progressEventKey,
+          nudgeEventKey,
+        });
         appendTaskSchedulerDebugLog('task.progress_notification.fallback_not_delivered', {
           source,
           taskId: run.taskId,
@@ -2861,6 +2915,7 @@ export class TaskSchedulerService {
           sessionId: run.sessionId,
           ownerId: this.leaseOwnerId,
           providerPid: recoveredProviderPid,
+          expectedProviderPid: claimed.providerPid,
         });
         if (!attached) {
           await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
