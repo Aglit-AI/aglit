@@ -154,11 +154,21 @@ const runExactViewerInputWait = async (
       );
     }
     try {
-      // The scoped orchestration request already supplies the exact viewer session. Attach it
-      // directly: discovery is a reconciliation path and may be slow or temporarily unavailable,
-      // while the publisher-side addDataChannels response is the source of truth for the SCTP id
-      // on this peer connection. Blocking here on discovery leaves video connected but input dead.
-      await attachPersistentCloudflareRealtimeViewerInput(viewerSessionId);
+      const state = await window.persistentDesktopPublisher.discoverOrchestration(request);
+      const sourceDataChannelId = state.sessions
+        .find(session => session.sessionId === viewerSessionId)
+        ?.dataChannels?.find(
+          channel =>
+            channel.location === 'local' &&
+            channel.dataChannelName === CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL &&
+            typeof channel.id === 'number'
+        )?.id;
+      // The publisher attaches the viewer by its scoped Cloudflare session and
+      // reserves the publisher-local SCTP id before creating its offer. The
+      // viewer's local id belongs to a different peer connection and is only a
+      // diagnostic hint; waiting for it here prevents a valid viewer from ever
+      // reaching the actual attachment path when discovery omits descriptors.
+      await attachPersistentCloudflareRealtimeViewerInput(viewerSessionId, sourceDataChannelId);
       pendingExactViewers.delete(viewerSessionId);
       attachedViewers.add(viewerSessionId);
       attachedViewerScopes.set(viewerSessionId, request);
