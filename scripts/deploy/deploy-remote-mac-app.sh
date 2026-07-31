@@ -5813,6 +5813,27 @@ codesign --verify --deep --strict {q(stage_app)}''',
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
                 verify_staged_app_bundle(vm_name, stage_app)
+                if delta_unpacked_runtime_only:
+                    # The managed guest may be under severe disk pressure. Promotion gives the
+                    # supervisor-owned MCP canary a bounded startup window, so fault the candidate
+                    # Node runtime and both MCP entry files into the guest page cache before that
+                    # timer starts. The active generation continues serving throughout this read.
+                    tart_shell(
+                        vm_name,
+                        f'''set -e
+for runtime_file in \
+  {q(os.path.join(stage_app, 'Contents', 'MacOS', 'Aglit AI'))} \
+  {q(os.path.join(stage_app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'))} \
+  {q(os.path.join(stage_app, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'electron', 'main.js'))} \
+  {q(os.path.join(stage_app, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'))} \
+  {q(os.path.join(stage_app, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'))} \
+  {q(os.path.join(stage_app, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.bundle.js'))}; do
+  test -r "$runtime_file"
+  /bin/cat "$runtime_file" >/dev/null
+done''',
+                        timeout=300,
+                    )
+                    print('prewarmed candidate Electron, Node, and MCP runtime before promotion gate')
                 repair_guest_managed_capture_permissions(vm_name, signing_app_path=stage_app)
 
                 if supervisor_recovery_required or not supervisor_available(
@@ -9994,6 +10015,27 @@ codesign --verify --deep --strict {q(stage_app)}''',
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
                 verify_staged_app_bundle(vm_name, stage_app)
+                if delta_unpacked_runtime_only:
+                    # The managed guest may be under severe disk pressure. Promotion gives the
+                    # supervisor-owned MCP canary a bounded startup window, so fault the candidate
+                    # Node runtime and both MCP entry files into the guest page cache before that
+                    # timer starts. The active generation continues serving throughout this read.
+                    tart_shell(
+                        vm_name,
+                        f'''set -e
+for runtime_file in \
+  {q(os.path.join(stage_app, 'Contents', 'MacOS', 'Aglit AI'))} \
+  {q(os.path.join(stage_app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'))} \
+  {q(os.path.join(stage_app, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'electron', 'main.js'))} \
+  {q(os.path.join(stage_app, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'))} \
+  {q(os.path.join(stage_app, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'))} \
+  {q(os.path.join(stage_app, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.bundle.js'))}; do
+  test -r "$runtime_file"
+  /bin/cat "$runtime_file" >/dev/null
+done''',
+                        timeout=300,
+                    )
+                    print('prewarmed candidate Electron, Node, and MCP runtime before promotion gate')
                 repair_guest_managed_capture_permissions(vm_name, signing_app_path=stage_app)
 
                 if supervisor_recovery_required or not supervisor_available(
