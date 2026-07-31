@@ -671,6 +671,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       chatSessionId: 'chat-1',
       agentId: 'agent-1',
       createdAt: now,
+      dataChannels: [{ location: 'local', dataChannelName: 'publisher-cursor', id: 7 }],
     });
     await storeCloudflareRealtimeSession(env, {
       realtimeSessionId: 'viewer-session',
@@ -816,6 +817,85 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       );
       expect(response.status).toBe(403);
       expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('retries a remote DataChannel only after its source local channel is registered', async () => {
+    const env = await createEnv();
+    const now = new Date().toISOString();
+    const publisher: CloudflareRealtimeSessionRecord = {
+      realtimeSessionId: 'publisher-session',
+      participantId: 'publisher-id',
+      participantRole: 'publisher',
+      participantSubject: 'device-1',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      createdAt: now,
+    };
+    await storeCloudflareRealtimeSession(env, publisher);
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'viewer-session',
+      participantId: 'viewer-id',
+      participantRole: 'viewer',
+      participantSubject: 'google_viewer',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      createdAt: now,
+    });
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ dataChannels: [{ id: 4 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    const subscribe = () =>
+      createApp().request(
+        `https://app.aglit.ai${basePath}/viewer-session/datachannels`,
+        viewerRequest({
+          agentId: 'agent-1',
+          dataChannels: [
+            {
+              location: 'remote',
+              sessionId: 'publisher-session',
+              dataChannelName: 'publisher-cursor',
+              waitForAck: true,
+            },
+          ],
+        }),
+        env
+      );
+    try {
+      const beforeReady = await subscribe();
+      expect(beforeReady.status).toBe(409);
+      await expect(beforeReady.json()).resolves.toMatchObject({
+        error: 'source_datachannel_not_ready',
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      await storeCloudflareRealtimeSession(env, {
+        ...publisher,
+        dataChannels: [{ location: 'local', dataChannelName: 'publisher-cursor', id: 3 }],
+      });
+
+      const afterReady = await subscribe();
+      expect(afterReady.status).toBe(200);
+      await expect(afterReady.json()).resolves.toMatchObject({
+        dataChannels: [
+          {
+            location: 'remote',
+            sessionId: 'publisher-session',
+            dataChannelName: 'publisher-cursor',
+            id: 4,
+          },
+        ],
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
     } finally {
       fetchSpy.mockRestore();
     }

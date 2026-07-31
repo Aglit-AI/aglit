@@ -12127,6 +12127,21 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
         403
       );
     }
+    const dataChannelName = trimOptionalString(channel.dataChannelName);
+    const sourceChannelReady = (source.dataChannels ?? []).some(
+      sourceChannel =>
+        sourceChannel.location === 'local' &&
+        trimOptionalString(sourceChannel.dataChannelName) === dataChannelName
+    );
+    if (!sourceChannelReady) {
+      return respond(
+        {
+          error: 'source_datachannel_not_ready',
+          message: 'The source DataChannel is not ready. Retry the subscription.',
+        },
+        409
+      );
+    }
   }
 
   try {
