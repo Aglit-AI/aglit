@@ -74,6 +74,16 @@ export const isProviderProcessCommand = (command: string): boolean => {
     return true;
   }
 
+  // Root Codex sessions can be launched from the managed/global native binary with top-level
+  // configuration flags before the resume command (for example `/bin/codex -c ... resume`).
+  // Their MCP stdio child is just as live as a task provider's `codex exec` child. Recognize the
+  // executable basename rather than only one subcommand shape, otherwise the restart-resource
+  // reaper eventually kills the root session's healthy MCP bridge and Codex reports a permanent
+  // `Transport closed` for the rest of that chat.
+  if (/(?:^|\s)(?:[^\s]*[\\/])?codex(?:\.exe)?(?:\s|$)/i.test(command)) {
+    return true;
+  }
+
   // Codex uses a small Node launcher which then execs the platform-native binary. MCP stdio is
   // parented by that native process, not by the launcher. Treat the native `codex exec` process as
   // a provider owner so the periodic stale-resource reaper never kills a live task's MCP child.
@@ -97,6 +107,9 @@ export const isMcpStdioProcessCommand = (command: string): boolean => {
     normalized.includes('mcp-stdio-server') || normalized.includes('standalone/mcp-stdio-server.js')
   );
 };
+
+export const isDeployMcpCanaryProcessCommand = (command: string): boolean =>
+  isMcpStdioProcessCommand(command) && normalizeProcessCommand(command).includes('--deploy-canary');
 
 export const isPreservedProviderProcessCommand = (command: string): boolean =>
   shouldPreserveRestartResourcesOnAppRestart() && isProviderProcessCommand(command);
@@ -124,6 +137,13 @@ export const selectStaleBridgeResourcePids = (entries: RestartResourceProcessEnt
     .filter(entry => isBridgeResourceProcessCommand(entry.command))
     .filter(entry => {
       if (isMcpStdioProcessCommand(entry.command)) {
+        // Runtime promotion owns this short-lived process directly. Its parent is the stable
+        // supervisor rather than a provider, so the ordinary provider-parent test would reap it
+        // while the promotion gate is still waiting for initialize/tools/call. The supervisor
+        // closes stdin and terminates the canary after verification.
+        if (isDeployMcpCanaryProcessCommand(entry.command)) {
+          return false;
+        }
         // The stdio bridge belongs to exactly one provider process. Preserve it only while that
         // parent is still a live provider; after provider replacement its inherited stdin can
         // never be rebound, so retaining it only leaves a dead "Transport closed" endpoint.

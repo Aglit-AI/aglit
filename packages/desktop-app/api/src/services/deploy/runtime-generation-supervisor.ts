@@ -3879,7 +3879,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
     const child = spawn(
       nodePath,
-      [mcpServerPath, '--agent-id', agentId, '--session-id', `deploy-mcp-canary-${id}-${agentId}`],
+      [
+        mcpServerPath,
+        '--agent-id',
+        agentId,
+        '--session-id',
+        `deploy-mcp-canary-${id}-${agentId}`,
+        '--deploy-canary',
+      ],
       {
         env: {
           ...process.env,
