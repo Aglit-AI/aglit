@@ -43,6 +43,11 @@ class ExactViewerReadinessError extends Error {
   }
 }
 
+const isPeerConnectionCapacityError = (error: unknown): boolean =>
+  /cannot create so many peerconnections/i.test(
+    error instanceof Error ? error.message : String(error)
+  );
+
 const waitWithTimeout = async (promise: Promise<void>, timeoutMs: number): Promise<void> => {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -107,8 +112,11 @@ export class PersistentDesktopPublisherLifecycle {
     request: PersistentDesktopPublisherOrchestration | null
   ): PersistentDesktopPublisherOrchestration | null {
     if (!request) return null;
-    const { viewerSessionId: _viewerSessionId, forceRestart: _forceRestart, ...publisherScope } =
-      request;
+    const {
+      viewerSessionId: _viewerSessionId,
+      forceRestart: _forceRestart,
+      ...publisherScope
+    } = request;
     return publisherScope;
   }
 
@@ -259,9 +267,24 @@ export class PersistentDesktopPublisherLifecycle {
       })
       .catch(async error => {
         if (revision !== this.orchestrationRevisions.get(scopeKey)) return;
-        // Exact-viewer readiness is isolated to that request. Restarting the
-        // shared publisher here would tear down healthy channels in other chats.
-        if (error instanceof ExactViewerReadinessError) throw error.original;
+        // Exact-viewer readiness is normally isolated to that request. PeerConnection
+        // capacity exhaustion is different: Chromium rejects every subsequent viewer in
+        // the shared hidden renderer, so only replacing that renderer can recover input.
+        if (error instanceof ExactViewerReadinessError) {
+          if (!isPeerConnectionCapacityError(error.original)) throw error.original;
+          const recovery = this.operationTail.then(async () => {
+            if (revision !== this.orchestrationRevisions.get(scopeKey)) return;
+            const current = this.current;
+            if (!current) throw error.original;
+            await this.replaceCurrent(current.release, request);
+          });
+          this.operationTail = recovery.then(
+            () => undefined,
+            () => undefined
+          );
+          await recovery;
+          return;
+        }
         const recovery = this.operationTail.then(async () => {
           if (revision !== this.orchestrationRevisions.get(scopeKey)) return;
           const current = this.current;

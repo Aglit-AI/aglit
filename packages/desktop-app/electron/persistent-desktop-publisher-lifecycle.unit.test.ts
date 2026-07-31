@@ -188,6 +188,51 @@ describe('PersistentDesktopPublisherLifecycle', () => {
     expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 601, alive: true });
   });
 
+  it('replaces a publisher renderer that exhausts its PeerConnection capacity', async () => {
+    const events: string[] = [];
+    const exhausted = makeProcess(625, events);
+    exhausted.orchestrate = async request => {
+      events.push(`orchestrate:625:${request.viewerSessionId ?? 'publisher'}`);
+    };
+    exhausted.waitUntilReady = async request => {
+      if (request?.viewerSessionId) {
+        throw new Error(
+          "Failed to construct 'RTCPeerConnection': Cannot create so many PeerConnections"
+        );
+      }
+      events.push('ready:625');
+    };
+    const replacement = makeProcess(626, events);
+    replacement.orchestrate = async request => {
+      events.push(`orchestrate:626:${request.viewerSessionId ?? 'publisher'}`);
+    };
+    let attempt = 0;
+    const lifecycle = new PersistentDesktopPublisherLifecycle(() =>
+      attempt++ === 0 ? exhausted : replacement
+    );
+    const request = {
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      streamId: 'display-1',
+      streamType: 'desktop' as const,
+      sessionId: 'chat-1',
+      workspaceId: 'workspace-1',
+      viewerSessionId: 'viewer-1',
+    };
+
+    await lifecycle.reconcile(release('publisher-v1'));
+    await lifecycle.orchestrate(request);
+
+    expect(events).toEqual([
+      'ready:625',
+      'orchestrate:625:viewer-1',
+      'orchestrate:626:viewer-1',
+      'ready:626',
+      'stop:625',
+    ]);
+    expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 626, alive: true });
+  });
+
   it('supersedes a hung viewer orchestration with the newest control session', async () => {
     const events: string[] = [];
     const process = makeProcess(650, events);
