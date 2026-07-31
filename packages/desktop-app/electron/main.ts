@@ -770,8 +770,11 @@ const cleanupArchivedLogs = (
 };
 
 const ORPHAN_PROCESS_LIST_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
-const ORPHAN_PROCESS_LIST_COMMAND =
-  '/bin/ps -ax -o pid=,ppid=,stat=,command= | /usr/bin/cut -c 1-240';
+// Immutable generation paths plus the packaged Node and MCP script paths can exceed 360
+// characters before their first semantic argument. Keep the process snapshot bounded, but retain
+// enough of each command to classify session IDs and deploy-canary markers reliably.
+const ORPHAN_PROCESS_COMMAND_MAX_CHARS = 2048;
+const ORPHAN_PROCESS_LIST_COMMAND = `/bin/ps -ax -o pid=,ppid=,stat=,command= | /usr/bin/cut -c 1-${ORPHAN_PROCESS_COMMAND_MAX_CHARS}`;
 const STALE_RESTART_RESOURCE_REAPER_INITIAL_DELAY_MS = Math.max(
   15_000,
   Number.parseInt(process.env.AGLIT_STALE_RESTART_RESOURCE_REAPER_INITIAL_DELAY_MS || '', 10) ||
@@ -1075,7 +1078,7 @@ const reapStaleRestartResourceProcesses = async (): Promise<number> => {
 
   try {
     const { stdout } = await execAsync(
-      '/bin/ps -ax -o pid=,ppid=,stat=,command= | /usr/bin/cut -c 1-360',
+      `/bin/ps -ax -o pid=,ppid=,stat=,command= | /usr/bin/cut -c 1-${ORPHAN_PROCESS_COMMAND_MAX_CHARS}`,
       {
         maxBuffer: ORPHAN_PROCESS_LIST_MAX_BUFFER_BYTES,
       }
