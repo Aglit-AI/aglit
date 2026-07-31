@@ -26,6 +26,10 @@ import {
 const RECONNECT_DELAY_MS = 1_500;
 const VOLATILE_INPUT_MAX_AGE_MS = 2_000;
 const RELIABLE_INPUT_MAX_AGE_MS = 3_000;
+// Exact viewer ids change across reconnects. Keep enough independent input peers for real
+// concurrent viewers, but never let abandoned/reconnecting viewers exhaust Chromium's global
+// RTCPeerConnection limit and disable input for every subsequent stream.
+const MAX_VIEWER_INPUT_TRANSPORTS = 8;
 
 type ViewerInputTransport = {
   channel: RTCDataChannel;
@@ -69,6 +73,7 @@ export class CloudflareRealtimePublisher {
   private cursorChannel: RTCDataChannel | null = null;
   private inputTransports = new Map<string, ViewerInputTransport>();
   private inputChannelAttachments = new Map<string, Promise<void>>();
+  private inputAttachmentTail: Promise<void> = Promise.resolve();
   private controlPlanePromise: Promise<void> | null = null;
   private connectPromise: Promise<CloudflareRealtimeSource> | null = null;
   private reconnectTimer: number | null = null;
@@ -250,14 +255,19 @@ export class CloudflareRealtimePublisher {
   async attachViewerInput(viewerSessionId: string, sourceDataChannelId?: number): Promise<void> {
     const pending = this.inputChannelAttachments.get(viewerSessionId);
     if (pending) return pending;
-    const attachment = this.attachViewerInputInternal(viewerSessionId, sourceDataChannelId).finally(
-      () => {
+    // Cloudflare attachment retries for multiple reconnecting viewer ids used to construct peers
+    // concurrently. Chromium retains recently closed peers long enough for that burst to hit its
+    // process-wide limit. Serialize creation while preserving per-viewer deduplication.
+    const attachment = this.inputAttachmentTail
+      .catch(() => undefined)
+      .then(() => this.attachViewerInputInternal(viewerSessionId, sourceDataChannelId))
+      .finally(() => {
         if (this.inputChannelAttachments.get(viewerSessionId) === attachment) {
           this.inputChannelAttachments.delete(viewerSessionId);
         }
-      }
-    );
+      });
     this.inputChannelAttachments.set(viewerSessionId, attachment);
+    this.inputAttachmentTail = attachment.catch(() => undefined);
     return attachment;
   }
 
@@ -276,12 +286,28 @@ export class CloudflareRealtimePublisher {
     viewerSessionId: string,
     sourceDataChannelId?: number
   ): Promise<void> {
+    for (const [candidateSessionId, candidate] of [...this.inputTransports]) {
+      if (
+        candidate.channel.readyState === 'closed' ||
+        candidate.peer.connectionState === 'closed' ||
+        candidate.peer.connectionState === 'failed'
+      ) {
+        this.disposeViewerInput(candidateSessionId, candidate);
+      }
+    }
     const existingTransport = this.inputTransports.get(viewerSessionId);
     if (existingTransport?.channel.readyState === 'open') {
       return;
     }
     if (existingTransport) {
       this.disposeViewerInput(viewerSessionId, existingTransport);
+    }
+    while (this.inputTransports.size >= MAX_VIEWER_INPUT_TRANSPORTS) {
+      const oldest = this.inputTransports.entries().next().value as
+        | [string, ViewerInputTransport]
+        | undefined;
+      if (!oldest) break;
+      this.disposeViewerInput(oldest[0], oldest[1]);
     }
     // A negotiated SCTP stream id is unique only within one peer connection.
     // Cloudflare viewers commonly expose the same local input id, so sharing a
