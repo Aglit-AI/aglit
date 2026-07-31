@@ -2809,7 +2809,7 @@ export class TaskSchedulerService {
           await this.taskService.updateTask(task.id, {
             status: 'active',
             nextRunAt: new Date().toISOString(),
-            chatSessionId: null,
+            chatSessionId: undefined,
           });
           appendTaskSchedulerDebugLog('durable_runtime.shared_session_retired', {
             taskId: run.taskId,
