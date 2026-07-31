@@ -276,7 +276,20 @@ const PROMOTE_TIMEOUT_MS =
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
 const PUBLIC_CANARY_VERIFY_TIMEOUT_MS = 120_000;
-const MCP_CANARY_VERIFY_TIMEOUT_MS = 30_000;
+const configuredMcpCanaryVerifyTimeoutMs = Number.parseInt(
+  process.env.AGLIT_DEPLOY_MCP_CANARY_VERIFY_TIMEOUT_MS || '',
+  10
+);
+// MCP runs from the packaged Node runtime and must cold-load its bundled schemas before it can
+// answer initialize. During a managed promotion, APFS cloning, signing, and Spotlight can make
+// even tiny reads take tens of seconds while the old generation remains healthy. Keep the strict
+// readiness gate, but give cold initialization the same realistic window as the other candidate
+// probes instead of killing a healthy MCP at the historical 30-second boundary.
+const MCP_CANARY_VERIFY_TIMEOUT_MS =
+  Number.isFinite(configuredMcpCanaryVerifyTimeoutMs) &&
+  configuredMcpCanaryVerifyTimeoutMs >= 30_000
+    ? configuredMcpCanaryVerifyTimeoutMs
+    : 120_000;
 const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
 const GENERATION_SWAP_GRACE_MS = 15_000;
 const PROVIDER_IDLE_HANDOFF_GRACE_MS = 15_000;
