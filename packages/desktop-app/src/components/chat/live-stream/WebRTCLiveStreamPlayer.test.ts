@@ -1,5 +1,5 @@
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
-import { shouldUseEmbeddedDesktopFullscreenActivation } from './embeddedDesktopStreamActivation';
+import { shouldUseEmbeddedDesktopFullBleedLayout } from './embeddedDesktopStreamActivation';
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 import { shouldShowWebRtcFallbackFrame } from './webRtcLiveStreamRenderState';
 import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCursorOverlay';
@@ -103,13 +103,12 @@ describe('resolveTinyLandscapeContentGeometry', () => {
       top: 426,
     });
   });
-
 });
 
-describe('shouldUseEmbeddedDesktopFullscreenActivation', () => {
-  it('uses click-to-fullscreen mode for embedded desktop streams in compact viewports', () => {
+describe('shouldUseEmbeddedDesktopFullBleedLayout', () => {
+  it('uses the full-bleed embedded layout for desktop streams in compact viewports', () => {
     expect(
-      shouldUseEmbeddedDesktopFullscreenActivation({
+      shouldUseEmbeddedDesktopFullBleedLayout({
         hasParentFullscreenToggle: true,
         isFullscreenLike: false,
         isPreview: false,
@@ -119,9 +118,9 @@ describe('shouldUseEmbeddedDesktopFullscreenActivation', () => {
     ).toBe(true);
   });
 
-  it('does not hijack clicks once the embedded desktop stream is already fullscreen', () => {
+  it('does not use the embedded full-bleed layout once the stream is already fullscreen', () => {
     expect(
-      shouldUseEmbeddedDesktopFullscreenActivation({
+      shouldUseEmbeddedDesktopFullBleedLayout({
         hasParentFullscreenToggle: true,
         isFullscreenLike: true,
         isPreview: false,
@@ -133,7 +132,7 @@ describe('shouldUseEmbeddedDesktopFullscreenActivation', () => {
 
   it('does not change normal large desktop control surfaces', () => {
     expect(
-      shouldUseEmbeddedDesktopFullscreenActivation({
+      shouldUseEmbeddedDesktopFullBleedLayout({
         hasParentFullscreenToggle: false,
         isFullscreenLike: false,
         isPreview: false,

@@ -5,7 +5,7 @@ export const EMBEDDED_DESKTOP_FULLSCREEN_MAX_HEIGHT = 560;
 
 type ViewportSize = { width: number; height: number } | null;
 
-type EmbeddedDesktopFullscreenActivationOptions = {
+type EmbeddedDesktopFullBleedLayoutOptions = {
   hasParentFullscreenToggle: boolean;
   isFullscreenLike: boolean;
   isPreview: boolean;
@@ -13,13 +13,17 @@ type EmbeddedDesktopFullscreenActivationOptions = {
   viewportSize: ViewportSize;
 };
 
-export const shouldUseEmbeddedDesktopFullscreenActivation = ({
+/**
+ * Keeps compact embedded desktop video readable without changing pointer behavior.
+ * Fullscreen is entered only through the player's explicit expand controls.
+ */
+export const shouldUseEmbeddedDesktopFullBleedLayout = ({
   hasParentFullscreenToggle,
   isFullscreenLike,
   isPreview,
   streamType,
   viewportSize,
-}: EmbeddedDesktopFullscreenActivationOptions): boolean => {
+}: EmbeddedDesktopFullBleedLayoutOptions): boolean => {
   if (!hasParentFullscreenToggle || isFullscreenLike || isPreview || streamType !== 'desktop') {
     return false;
   }

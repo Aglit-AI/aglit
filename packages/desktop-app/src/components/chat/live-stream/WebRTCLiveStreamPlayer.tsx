@@ -25,7 +25,7 @@ import { Loader2, Maximize, Minimize } from 'lucide-react';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { MobileDraggableActionRail } from './MobileDraggableActionRail';
-import { shouldUseEmbeddedDesktopFullscreenActivation } from './embeddedDesktopStreamActivation';
+import { shouldUseEmbeddedDesktopFullBleedLayout } from './embeddedDesktopStreamActivation';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCursorOverlay';
 import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
@@ -1057,14 +1057,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   });
   const shouldUseMobileDesktopFullBleed =
     isMobileDesktopStreamSurface && !suppressInternalLandscapeRotation;
-  // Mobile touch intent is not known on pointer-down: the first finger may
-  // become a pinch. Entering fullscreen from the capture phase would remount
-  // the stream before the interaction layer sees the second finger, producing
-  // a reconnect and a synthetic/phantom click. Mobile already exposes an
-  // explicit fullscreen action, so surface-click activation is mouse-only.
-  const shouldUseEmbeddedDesktopFullscreenMode =
+  // Compact embedded streams use a full-bleed layout, but surface interactions
+  // must remain remote input. Fullscreen is available through the explicit
+  // expand control so a user's first click can focus the remote target.
+  const useEmbeddedDesktopFullBleedLayout =
     !mobileClient &&
-    shouldUseEmbeddedDesktopFullscreenActivation({
+    shouldUseEmbeddedDesktopFullBleedLayout({
       hasParentFullscreenToggle: Boolean(onToggleFullscreen),
       isFullscreenLike,
       isPreview,
@@ -1225,49 +1223,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       </span>
     </div>
   ) : null;
-
-  const activateEmbeddedDesktopFullscreen = useCallback(
-    (event: PointerEvent<HTMLDivElement> | MouseEvent<HTMLDivElement>) => {
-      if (!shouldUseEmbeddedDesktopFullscreenMode) {
-        return false;
-      }
-      const target = event.target;
-      if (target instanceof HTMLElement && target.closest('[data-dock-action="true"]')) {
-        return false;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      if ('pointerId' in event) {
-        lastFullscreenPointerActivationRef.current = Date.now();
-      } else if (Date.now() - lastFullscreenPointerActivationRef.current < 750) {
-        return true;
-      }
-      void toggleFullScreen();
-      return true;
-    },
-    [shouldUseEmbeddedDesktopFullscreenMode, toggleFullScreen]
-  );
-
-  const handleInteractivePointerDownCapture = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      activateEmbeddedDesktopFullscreen(event);
-    },
-    [activateEmbeddedDesktopFullscreen]
-  );
-
-  const handleInteractiveClickCapture = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      activateEmbeddedDesktopFullscreen(event);
-    },
-    [activateEmbeddedDesktopFullscreen]
-  );
-
-  const handleInteractiveMouseDownCapture = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      activateEmbeddedDesktopFullscreen(event);
-    },
-    [activateEmbeddedDesktopFullscreen]
-  );
 
   const floatingDesktopControls = useMemo(() => {
     if (!showControls || isPreview) {
@@ -1565,7 +1520,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       data-aglit-stream-fullscreen={isFullscreenLike ? 'true' : undefined}
       data-aglit-fixed-action-rail={floatingRightContent ? 'true' : undefined}
       data-aglit-stream-full-bleed={
-        shouldUseEmbeddedDesktopFullscreenMode ||
+        useEmbeddedDesktopFullBleedLayout ||
         shouldUseMobileDesktopFullBleed ||
         shouldUseFullBleedDesktopSurface
           ? 'true'
@@ -1659,13 +1614,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           cursor: localCursorCss,
         }}
         onClick={onClick}
-        onClickCapture={handleInteractiveClickCapture}
         onMouseDown={onMouseDown}
-        onMouseDownCapture={handleInteractiveMouseDownCapture}
         onMouseMove={onMouseMove}
         onMouseUp={onMouseUp}
         onPointerDown={onPointerDown}
-        onPointerDownCapture={handleInteractivePointerDownCapture}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
         onPointerMove={onPointerMove}
