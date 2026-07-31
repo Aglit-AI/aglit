@@ -567,7 +567,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     deviceId,
     hasInteractionContext,
     isPreview,
-    isInteractive: isRtcInteractive && Boolean(webRtcSignalingSessionId) && webRtcInputReady,
+    // Media readiness makes the surface interactive. The input handshake only
+    // selects DataChannel vs authenticated HTTP fallback; it must not disable input.
+    isInteractive: isRtcInteractive && Boolean(webRtcSignalingSessionId),
     remotePlatform: event.desktopPlatform ?? null,
     sessionId,
     streamId,
@@ -575,6 +577,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     streamType,
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,
+    webRtcInputReady,
     webRtcVideoRef,
     workspaceId,
   });

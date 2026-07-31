@@ -47,6 +47,7 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   remotePlatform?: string | null;
   webRtcInputReliableChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
   webRtcInputVolatileChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
+  webRtcInputReady?: boolean;
   webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
   workspaceId?: string | null;
 };
@@ -332,6 +333,7 @@ export const useWebRtcLiveStreamInteractions = ({
   remotePlatform,
   webRtcInputReliableChannelRef,
   webRtcInputVolatileChannelRef,
+  webRtcInputReady = true,
   webRtcVideoRef,
   workspaceId,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
@@ -566,8 +568,31 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame?.captureHeight ??
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
+    directInputFallback: async payload => {
+      if (!sessionId || !agentId) {
+        throw new Error('Remote desktop input fallback requires a chat session and agent');
+      }
+      await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
+        input: {
+          sessionId,
+          body: {
+            ...payload,
+            agentId,
+          },
+        },
+        query: {
+          agentId,
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(deviceId ? { deviceId } : {}),
+        },
+        transport: 'http',
+      });
+    },
     directInputTransport: {
       isReady: transport => {
+        if (!webRtcInputReady) {
+          return false;
+        }
         if (transport === 'volatile') {
           const volatileChannel = webRtcInputVolatileChannelRef.current;
           // Cloudflare Realtime exposes one ordered input DataChannel for the

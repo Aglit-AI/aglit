@@ -118,6 +118,7 @@ const InteractionHarness = ({
   videoObjectFit = 'fill',
   currentFrame = frame,
   directInputReady = true,
+  inputHandshakeReady = true,
   volatileInputMode = 'dedicated',
   deviceId,
   sessionId = 'session-1',
@@ -133,6 +134,7 @@ const InteractionHarness = ({
   videoObjectFit?: string;
   currentFrame?: VisualFrame | null;
   directInputReady?: boolean;
+  inputHandshakeReady?: boolean;
   volatileInputMode?: 'dedicated' | 'aliased' | 'unavailable';
   deviceId?: string;
   sessionId?: string;
@@ -168,6 +170,7 @@ const InteractionHarness = ({
     remotePlatform,
     webRtcInputReliableChannelRef: reliableChannelRef,
     webRtcInputVolatileChannelRef: volatileChannelRef,
+    webRtcInputReady: inputHandshakeReady,
     webRtcVideoRef: videoRef,
     workspaceId,
   });
@@ -276,6 +279,40 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
             agentId: 'agent-1',
             workspaceId: 'workspace-1',
             deviceId: 'device-1',
+          },
+          transport: 'http',
+        })
+      );
+    });
+    expect(payloads).toHaveLength(0);
+  });
+
+  it('falls back while an open input channel is waiting for its control handshake', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        directInputReady: true,
+        inputHandshakeReady: false,
+        deviceId: 'device-1',
+        workspaceId: 'workspace-1',
+      })
+    );
+
+    fireEvent.click(screen.getByTestId('stream'), { button: 0, clientX: 50, clientY: 60 });
+
+    await waitFor(() => {
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
+        expect.objectContaining({
+          input: {
+            sessionId: 'session-1',
+            body: expect.objectContaining({
+              agentId: 'agent-1',
+              type: 'click',
+              x: 50,
+              y: 60,
+            }),
           },
           transport: 'http',
         })
