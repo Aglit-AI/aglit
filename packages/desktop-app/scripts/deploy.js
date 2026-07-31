@@ -4512,7 +4512,11 @@ function buildManagedFastPathArtifacts({
     log('Skipping sync-interfaces for managed fast path; no relevant tracked changes.');
   }
   let cleanedDist = false;
-  const skipManagedUiBuild = process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1';
+  // Runtime-only payloads never replace the guest's signed UI baseline. Rebuilding Vite here adds
+  // tens of minutes of CPU and filesystem churn without changing the deployed payload, and made
+  // API-only canary rollouts look hung unless every caller remembered a private environment flag.
+  const skipManagedUiBuild =
+    useUnpackedRuntimeOnly || process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1';
   if (skipManagedUiBuild) {
     const existingUiIndex = path.join(DESKTOP_APP_DIR, 'dist', 'index.html');
     if (!fs.existsSync(existingUiIndex) && !useUnpackedRuntimeOnly) {
