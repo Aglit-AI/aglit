@@ -4581,11 +4581,18 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           });
           const active = document.activeElement;
           let editable = isEditable(active);
+          const explicitlyInteractiveRemoteStream =
+            isElementNode(active) &&
+            String(
+              active.getAttribute &&
+                active.getAttribute('data-aglit-remote-stream-interactive') ||
+                ''
+            ).toLowerCase() === 'true';
           let remoteControlSurface =
             isElementNode(active) &&
             String(active.getAttribute && active.getAttribute('role') || '').toLowerCase() === 'application' &&
-            typeof active.querySelector === 'function' &&
-            Boolean(active.querySelector('video'));
+            (explicitlyInteractiveRemoteStream ||
+              (typeof active.querySelector === 'function' && Boolean(active.querySelector('video'))));
           let activeDescriptor = describe(active);
 
           if (!editable && active instanceof HTMLIFrameElement) {
