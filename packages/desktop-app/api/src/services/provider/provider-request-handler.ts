@@ -5901,7 +5901,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                         runId: sessionConfigTaskRunId,
                         sessionId: actualSessionId,
                         configuredOwnerId: sessionConfigTaskRunOwnerId ?? null,
-                        durableOwnerId: currentRun.ownerId,
+                        durableOwnerId: currentRun?.ownerId ?? null,
                         providerPid,
                       }
                     );
@@ -6007,6 +6007,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               ) {
                 try {
                   const durableRuntime = container.resolve(DurableTaskRuntimeStore);
+                  const currentRun = await durableRuntime.get(sessionConfigTaskRunId);
                   const attached = await durableRuntime.attachProviderForRun({
                     runId: sessionConfigTaskRunId,
                     taskId: sessionConfigTaskId,

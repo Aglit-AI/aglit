@@ -7,6 +7,7 @@ import { resolveSessionPath } from '../chat/session-path-resolver';
 
 export const MAX_TASK_IMAGE_ATTACHMENTS = 4;
 export const MAX_TASK_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_TASK_IMAGE_DATA_URL_LENGTH = Math.ceil((MAX_TASK_IMAGE_BYTES * 4) / 3) + 128;
 
 const SUPPORTED_IMAGE_TYPES = new Map([
   ['image/png', 'png'],
@@ -18,7 +19,7 @@ const SUPPORTED_IMAGE_TYPES = new Map([
 export type TaskImageAttachment = {
   imageAssetUri: string;
   name: string;
-  mimeType: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
   sizeBytes: number;
   agentId: string;
   sessionId: string;
@@ -74,7 +75,10 @@ const detectMimeType = (buffer: Buffer): string | null => {
   return null;
 };
 
-const validateImageBuffer = (buffer: Buffer, declaredMimeType?: string): string => {
+const validateImageBuffer = (
+  buffer: Buffer,
+  declaredMimeType?: string
+): TaskImageAttachment['mimeType'] => {
   if (buffer.length === 0 || buffer.length > MAX_TASK_IMAGE_BYTES) {
     throw new Error(`Task images must be between 1 byte and ${MAX_TASK_IMAGE_BYTES} bytes.`);
   }
@@ -85,7 +89,7 @@ const validateImageBuffer = (buffer: Buffer, declaredMimeType?: string): string 
   if (declaredMimeType && declaredMimeType !== detectedMimeType) {
     throw new Error('Task image MIME type does not match its file content.');
   }
-  return detectedMimeType;
+  return detectedMimeType as TaskImageAttachment['mimeType'];
 };
 
 const parseScopedAssetUri = (
@@ -156,6 +160,9 @@ const materializeDataUrlImage = (input: {
   sessionId: string;
 }): TaskImageAttachment => {
   const dataUrl = readString(input.image.dataUrl);
+  if (dataUrl && dataUrl.length > MAX_TASK_IMAGE_DATA_URL_LENGTH) {
+    throw new Error(`Task images must be between 1 byte and ${MAX_TASK_IMAGE_BYTES} bytes.`);
+  }
   const match = dataUrl?.match(
     /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\r\n]+)$/
   );

@@ -28,6 +28,10 @@ type ViewInput = Extract<P1ChatInput, { action: 'view' }>;
 type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
 type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
+type ChatHistoryInput = Extract<
+  P1ChatInput,
+  { action: 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors' }
+>;
 type SetAgentModeArgs = SetAgentModeInput;
 type FinalMessagePartial = { type: string; text?: string; timestamp: string };
 type AwaitFinalizedMessageResult = {
@@ -378,7 +382,7 @@ export class ChatTool extends ChatInvocationTool {
       case 'delete_all':
       case 'refresh':
       case 'errors':
-        return this.chatHistoryTool.execute(normalizedArgs, context);
+        return this.chatHistoryTool.execute(normalizedArgs as ChatHistoryInput, context);
 
       default:
         return this.createErrorResult(
@@ -3857,6 +3861,7 @@ export class ChatTool extends ChatInvocationTool {
     reasoningEffort?: ProviderReasoningEffort | null;
     agentConfig?: AgentConfig | null;
     context?: ToolExecutionContext;
+    taskRunIdentity?: { taskId: string; runId: string; ownerId: string } | null;
     imageAttachment?: { path: string; mimeType: string };
     codexResumeSessionId?: string | null;
   }): void {

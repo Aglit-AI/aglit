@@ -3519,7 +3519,7 @@ export class TaskService {
           ? existing.systemTaskKey
           : toOptionalSystemTaskKey(updates.systemTaskKey),
       ...(workspaceId ? { workspaceId } : {}),
-      ...(chatSessionId ? { chatSessionId } : {}),
+      chatSessionId: chatSessionId ?? undefined,
       ...(requestedByEmail ? { requestedByEmail } : {}),
       ...(allowedNotificationRecipientEmails.length > 0
         ? { allowedNotificationRecipientEmails }

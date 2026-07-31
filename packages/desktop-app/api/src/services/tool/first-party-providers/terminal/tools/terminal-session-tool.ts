@@ -292,7 +292,7 @@ export class TerminalSessionTool {
           result = {
             ...openResult,
             content: [
-              ...openResult.content,
+              ...(Array.isArray(openResult.content) ? openResult.content : []),
               {
                 type: 'text',
                 text: 'The terminal was opened, but its command was not submitted because no terminal window ID was returned.',
@@ -316,7 +316,10 @@ export class TerminalSessionTool {
         const commandMeta = (commandResult._meta ?? {}) as Record<string, any>;
         result = {
           ...commandResult,
-          content: [...openResult.content, ...commandResult.content],
+          content: [
+            ...(Array.isArray(openResult.content) ? openResult.content : []),
+            ...(Array.isArray(commandResult.content) ? commandResult.content : []),
+          ],
           _meta: {
             ...openMeta,
             commandResult: commandMeta.result ?? commandMeta,

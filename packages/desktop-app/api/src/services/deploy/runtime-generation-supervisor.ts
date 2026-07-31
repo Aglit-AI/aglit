@@ -12,7 +12,6 @@ import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
-import { signedManagedDeviceRequest } from '../../../../electron/persistent-desktop-publisher-signing';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
 import { getDesktopBuildInfo } from '../../build-info';
@@ -26,6 +25,21 @@ import {
   type ManagedChromeExtensionMetadata,
 } from './managed-chrome-extension';
 import { countDrainBlockingToolExecutions } from './runtime-drain-accounting';
+
+const { signedManagedDeviceRequest } = require(
+  '../../../../electron/persistent-desktop-publisher-signing'
+) as {
+  signedManagedDeviceRequest: (options: {
+    baseUrl: string;
+    body?: Record<string, unknown>;
+    deviceId: string;
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    method: 'GET' | 'POST' | 'PUT';
+    path: string;
+    privateKey: string;
+  }) => Promise<Record<string, unknown>>;
+};
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 

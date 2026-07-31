@@ -1200,10 +1200,7 @@ export class TaskTool extends BaseTool {
                 uiPreview: {
                   kind: 'article',
                   title: titleRaw || undefined,
-                  subtitle:
-                    descriptionRaw ||
-                    (isWeatherTask ? weatherSubtitleFallback : sourceRaw) ||
-                    undefined,
+                  subtitle: descriptionRaw || sourceRaw || undefined,
                   imageUrl: imageUrlRaw || undefined,
                   url: normalizedUrl,
                   source: sourceRaw || undefined,
