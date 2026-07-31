@@ -213,7 +213,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
       realtimeSessionId: 'publisher-session',
       participantRole: 'publisher',
       participantSubject: 'device-id',
-      tracks: [{ trackName: 'desktop' }],
+      tracks: [{ location: 'local', trackName: 'desktop' }],
     });
     expect(putSpy).toHaveBeenCalledTimes(2);
 
@@ -225,7 +225,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
     ).resolves.toEqual([
       expect.objectContaining({
         realtimeSessionId: 'publisher-session',
-        tracks: [{ trackName: 'desktop' }],
+        tracks: [{ location: 'local', trackName: 'desktop' }],
       }),
     ]);
     expect(listSpy).not.toHaveBeenCalled();

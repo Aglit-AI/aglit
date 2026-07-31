@@ -6,6 +6,8 @@ import { Hono } from 'hono';
 import path from 'path';
 import { applyRemoteAccessApiRoutes } from '../remote-access-api-worker';
 import {
+  type CloudflareRealtimeSessionRecord,
+  createCloudflareRealtimeSession,
   listCloudflareRealtimeSessionsForSourceScope,
   loadCloudflareRealtimeSession,
   storeCloudflareRealtimeSession,
@@ -911,7 +913,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     expect(userResponse.status).toBe(401);
     await expect(userResponse.json()).resolves.toMatchObject({ error: 'missing_device_signature' });
 
-    await storeCloudflareRealtimeSession(env, {
+    const managedViewerSession: CloudflareRealtimeSessionRecord = {
       realtimeSessionId: 'managed-viewer-session',
       participantId: 'managed-viewer-id',
       participantRole: 'viewer',
@@ -922,7 +924,9 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       agentId: 'agent-1',
       createdAt: new Date().toISOString(),
       dataChannels: [{ location: 'local', dataChannelName: 'viewer-input', id: 3 }],
-    });
+    };
+    await createCloudflareRealtimeSession(env, managedViewerSession);
+    await storeCloudflareRealtimeSession(env, managedViewerSession);
     const requestUrl = `https://app.aglit.ai${orchestrationPath}`;
     const managedResponse = await createApp().request(
       requestUrl,
