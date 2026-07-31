@@ -108,8 +108,17 @@ export const isMcpStdioProcessCommand = (command: string): boolean => {
   );
 };
 
-export const isDeployMcpCanaryProcessCommand = (command: string): boolean =>
-  isMcpStdioProcessCommand(command) && normalizeProcessCommand(command).includes('--deploy-canary');
+export const isDeployMcpCanaryProcessCommand = (command: string): boolean => {
+  if (!isMcpStdioProcessCommand(command)) {
+    return false;
+  }
+
+  const normalized = normalizeProcessCommand(command);
+  return (
+    normalized.includes('--deploy-canary') ||
+    /(?:^|\s)--session-id(?:=|\s+)deploy-mcp-canary-[^\s]+/i.test(normalized)
+  );
+};
 
 export const isPreservedProviderProcessCommand = (command: string): boolean =>
   shouldPreserveRestartResourcesOnAppRestart() && isProviderProcessCommand(command);
