@@ -10,6 +10,8 @@ const DEFAULT_REALTIME_STREAM_ID = 'display-1';
 const CLOUDFLARE_REALTIME_REQUEST_TIMEOUT_MS = 15_000;
 const REALTIME_KV_METRIC_SAMPLE_RATE = 0.01;
 const REALTIME_READ_CACHE_TTL_SECONDS = 1;
+const REALTIME_SCOPE_READ_LIMIT = 32;
+const REALTIME_MEMBERSHIP_TIME_CEILING = 9_999_999_999_999;
 
 type RealtimeReadCache = {
   match(request: Request): Promise<Response | undefined>;
@@ -270,8 +272,32 @@ const buildCloudflareRealtimeSourceActiveKey = (scope: CloudflareRealtimeSourceS
   return `${REALTIME_SOURCE_ACTIVE_KEY_PREFIX}${digest}`;
 };
 
-const scopeMembershipKey = (scope: CloudflareRealtimeScope, realtimeSessionId: string): string =>
-  `${buildCloudflareRealtimeScopePrefix(scope)}${realtimeSessionId}`;
+const scopeMembershipKey = (
+  scope: CloudflareRealtimeScope & { createdAt?: string },
+  realtimeSessionId: string
+): string => {
+  const createdAt = Date.parse(scope.createdAt ?? '');
+  const invertedCreatedAt = String(
+    REALTIME_MEMBERSHIP_TIME_CEILING - (Number.isFinite(createdAt) ? createdAt : Date.now())
+  ).padStart(13, '0');
+  return `${buildCloudflareRealtimeScopePrefix(scope)}!${invertedCreatedAt}:${realtimeSessionId}`;
+};
+
+const realtimeSessionIdFromMembershipKey = (key: string, prefix: string): string => {
+  const membership = key.slice(prefix.length);
+  if (!membership.startsWith('!')) return membership;
+  const separator = membership.indexOf(':');
+  return separator >= 0 ? membership.slice(separator + 1) : '';
+};
+
+const selectRecentMembershipKeys = (
+  keys: Array<{ name: string }>,
+  prefix: string
+): Array<{ name: string }> => {
+  const sorted = [...keys].sort((left, right) => left.name.localeCompare(right.name));
+  const current = sorted.filter(key => key.name.slice(prefix.length).startsWith('!'));
+  return (current.length > 0 ? current : sorted).slice(0, REALTIME_SCOPE_READ_LIMIT);
+};
 
 const sourceScopeMembershipKey = (
   scope: CloudflareRealtimeSourceScope,
@@ -417,42 +443,27 @@ export const listCloudflareRealtimeSessionsForScope = async (
 ): Promise<CloudflareRealtimeSessionRecord[]> => {
   const prefix = buildCloudflareRealtimeScopePrefix(scope);
   const records: CloudflareRealtimeSessionRecord[] = [];
-  let cursor: string | undefined;
-  let listCount = 0;
-  do {
-    listCount += 1;
-    const listed = await env.USER_SESSIONS.list({
-      prefix,
-      limit: 1000,
-      ...(cursor ? { cursor } : {}),
-    });
-    const page = await Promise.all(
-      listed.keys.map(async key => {
-        const realtimeSessionId = key.name.slice(prefix.length);
-        const record = realtimeSessionId
-          ? await loadCloudflareRealtimeSession(env, realtimeSessionId, {
-              readOnlyCache: true,
-              caller: 'realtime-scope-member-load',
-            })
-          : null;
-        if (!record || !scopeMatches(record, scope)) {
-          await env.USER_SESSIONS.delete(key.name);
-          return null;
-        }
-        return record;
-      })
-    );
-    records.push(
-      ...page.filter((record): record is CloudflareRealtimeSessionRecord => Boolean(record))
-    );
-    cursor = listed.list_complete === false ? listed.cursor : undefined;
-  } while (cursor);
+  const listed = await env.USER_SESSIONS.list({ prefix, limit: 1000 });
+  const page = await Promise.all(
+    selectRecentMembershipKeys(listed.keys, prefix).map(async key => {
+      const realtimeSessionId = realtimeSessionIdFromMembershipKey(key.name, prefix);
+      const record = realtimeSessionId
+        ? await loadCloudflareRealtimeSession(env, realtimeSessionId, {
+            caller: 'realtime-scope-member-load',
+          })
+        : null;
+      return record && scopeMatches(record, scope) ? record : null;
+    })
+  );
+  records.push(
+    ...page.filter((record): record is CloudflareRealtimeSessionRecord => Boolean(record))
+  );
   logRealtimeKvMetric({
     caller: 'realtime-scope-query',
     flow: 'shared',
     keyPrefix: REALTIME_SCOPE_KEY_PREFIX,
     reads: records.length,
-    lists: listCount,
+    lists: 1,
     cache: 'not_applicable',
   });
   return records;

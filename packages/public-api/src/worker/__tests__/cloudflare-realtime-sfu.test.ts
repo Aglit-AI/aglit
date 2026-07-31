@@ -231,6 +231,40 @@ describe('Cloudflare Realtime SFU adapter', () => {
     expect(listSpy).not.toHaveBeenCalled();
   });
 
+  it('bounds exact-scope reads and prioritizes the newest session', async () => {
+    const env = createEnv();
+    const baseCreatedAt = Date.parse('2026-07-31T00:00:00.000Z');
+    for (let index = 0; index < 60; index += 1) {
+      await createCloudflareRealtimeSession(env, {
+        realtimeSessionId: `viewer-session-${index}`,
+        participantId: `participant-${index}`,
+        participantRole: 'viewer',
+        participantSubject: 'subject-id',
+        deviceId: 'device-id',
+        workspaceId: 'workspace-id',
+        chatSessionId: 'chat-id',
+        agentId: 'agent-id',
+        streamId: 'display-1',
+        createdAt: new Date(baseCreatedAt + index).toISOString(),
+      });
+    }
+    const getSpy = jest.spyOn(env.USER_SESSIONS, 'get');
+    const listSpy = jest.spyOn(env.USER_SESSIONS, 'list');
+
+    const sessions = await listCloudflareRealtimeSessionsForScope(env, {
+      deviceId: 'device-id',
+      workspaceId: 'workspace-id',
+      chatSessionId: 'chat-id',
+      agentId: 'agent-id',
+      streamId: 'display-1',
+    });
+
+    expect(sessions).toHaveLength(32);
+    expect(sessions[0]).toMatchObject({ realtimeSessionId: 'viewer-session-59' });
+    expect(getSpy).toHaveBeenCalledTimes(32);
+    expect(listSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('deletes publisher records and both scope indexes atomically', async () => {
     const env = createEnv();
     await createCloudflareRealtimeSession(env, {
@@ -260,7 +294,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
     ).resolves.toEqual([]);
   });
 
-  it('queries only the deterministic exact-scope index and lazily removes stale members', async () => {
+  it('queries only the deterministic exact-scope index without spending cleanup subrequests', async () => {
     const env = createEnv();
     const scope = {
       deviceId: 'device-a',
@@ -294,7 +328,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
     ]);
     expect(listSpy).toHaveBeenCalledWith(expect.objectContaining({ prefix: scopePrefix }));
     expect(listSpy.mock.calls.every(([options]) => Boolean(options?.prefix))).toBe(true);
-    expect(env.USER_SESSIONS.store.has(`${scopePrefix}stale-session`)).toBe(false);
+    expect(env.USER_SESSIONS.store.has(`${scopePrefix}stale-session`)).toBe(true);
   });
 
   it('merges multiple viewer channels and replaces only a matching reconnect', () => {
