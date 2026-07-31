@@ -822,7 +822,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     }
   });
 
-  it('retries a remote DataChannel only after its source local channel is registered', async () => {
+  it('uses provider readiness for an authorized remote DataChannel source', async () => {
     const env = await createEnv();
     const now = new Date().toISOString();
     const publisher: CloudflareRealtimeSessionRecord = {
@@ -854,8 +854,8 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         headers: { 'Content-Type': 'application/json' },
       })
     );
-    const subscribe = () =>
-      createApp().request(
+    try {
+      const response = await createApp().request(
         `https://app.aglit.ai${basePath}/viewer-session/datachannels`,
         viewerRequest({
           agentId: 'agent-1',
@@ -870,22 +870,8 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         }),
         env
       );
-    try {
-      const beforeReady = await subscribe();
-      expect(beforeReady.status).toBe(409);
-      await expect(beforeReady.json()).resolves.toMatchObject({
-        error: 'source_datachannel_not_ready',
-      });
-      expect(fetchSpy).not.toHaveBeenCalled();
-
-      await storeCloudflareRealtimeSession(env, {
-        ...publisher,
-        dataChannels: [{ location: 'local', dataChannelName: 'publisher-cursor', id: 3 }],
-      });
-
-      const afterReady = await subscribe();
-      expect(afterReady.status).toBe(200);
-      await expect(afterReady.json()).resolves.toMatchObject({
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
         dataChannels: [
           {
             location: 'remote',

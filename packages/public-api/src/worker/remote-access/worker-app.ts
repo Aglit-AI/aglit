@@ -12127,26 +12127,20 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
         403
       );
     }
-    const dataChannelName = trimOptionalString(channel.dataChannelName);
-    const sourceChannelReady = (source.dataChannels ?? []).some(
-      sourceChannel =>
-        sourceChannel.location === 'local' &&
-        trimOptionalString(sourceChannel.dataChannelName) === dataChannelName
-    );
-    if (!sourceChannelReady) {
-      return respond(
-        {
-          error: 'source_datachannel_not_ready',
-          message: 'The source DataChannel is not ready. Retry the subscription.',
-        },
-        409
-      );
-    }
+    // The source record is the authorization boundary, but KV is not a safe readiness
+    // signal for this handshake. A viewer creates its provider-side local DataChannel and
+    // updates this record while the managed publisher is already retrying from another
+    // request/colo. Requiring that mutable field here can therefore reject a channel that
+    // Cloudflare already considers ready and deadlock the exact-viewer attachment. Let the
+    // provider response below be the readiness source of truth while retaining the strict
+    // participant/scope checks above.
   }
 
   try {
     const isRemoteSubscription = normalizedChannels.every(channel => channel.location === 'remote');
-    const retryDelaysMs = isRemoteSubscription ? [0, 100, 250, 500, 1_000, 2_000] : [0];
+    const retryDelaysMs = isRemoteSubscription
+      ? [0, 100, 250, 500, 1_000, 2_000, 4_000, 6_000]
+      : [0];
     let payload: Record<string, unknown> = {};
     for (const [attempt, retryDelayMs] of retryDelaysMs.entries()) {
       if (retryDelayMs > 0) {
