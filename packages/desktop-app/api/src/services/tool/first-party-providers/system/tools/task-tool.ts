@@ -2117,7 +2117,13 @@ export class TaskTool extends BaseTool {
     const tasks = await this.taskService.listTasks({
       ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
       ...(defaultWorkspaceId && !strictWorkspaceScope ? { defaultWorkspaceId } : {}),
-      ...(fastList ? { includeLatestRuns: false, includeFastRunState: false } : {}),
+      ...(fastList
+        ? {
+            includeLatestRuns: false,
+            includeFastRunState: false,
+            includeSessionMetadata: false,
+          }
+        : {}),
     });
     const filtered = tasks.filter(task => {
       if (

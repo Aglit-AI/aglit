@@ -1928,6 +1928,19 @@ export class TaskService {
     return runtime;
   }
 
+  private async getManagedTaskRuntimeStates(): Promise<Map<string, ManagedTaskRuntimeState>> {
+    const entries = await this.storageManager.entries<ManagedTaskRuntimeState>(
+      MANAGED_TASK_RUNTIME_DATABASE,
+      MANAGED_TASK_RUNTIME_KEY_PREFIX
+    );
+    return new Map(
+      entries.flatMap(([key, runtime]) => {
+        const taskId = key.slice(MANAGED_TASK_RUNTIME_KEY_PREFIX.length).trim();
+        return taskId && runtime && typeof runtime === 'object' ? [[taskId, runtime]] : [];
+      })
+    );
+  }
+
   private async putManagedTaskRuntimeState(
     taskId: string,
     state: ManagedTaskRuntimeState
@@ -2759,11 +2772,14 @@ export class TaskService {
       phase: 'load_managed_runtime',
       scopedManagedTaskCount: scopedManagedEntries.length,
     });
-    const managedTasksWithRuntime = await Promise.all(
-      scopedManagedEntries.map(async entry => {
-        const runtimeState = await this.getManagedTaskRuntimeState(entry.task.id);
-        return normalizeTask(this.applyManagedTaskRuntimeState(entry.task, runtimeState));
-      })
+    const managedRuntimeStates = await this.getManagedTaskRuntimeStates();
+    const managedTasksWithRuntime = scopedManagedEntries.map(entry =>
+      normalizeTask(
+        this.applyManagedTaskRuntimeState(
+          entry.task,
+          managedRuntimeStates.get(entry.task.id) ?? null
+        )
+      )
     );
     const managedRuntimeLoadedAt =
       typeof performance !== 'undefined' ? performance.now() : Date.now();

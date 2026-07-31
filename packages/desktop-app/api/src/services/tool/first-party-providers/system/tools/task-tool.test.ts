@@ -1284,6 +1284,7 @@ describe('TaskTool', () => {
       expect.objectContaining({
         includeLatestRuns: false,
         includeFastRunState: false,
+        includeSessionMetadata: false,
       })
     );
     expect(result._meta?.result).toMatchObject({
