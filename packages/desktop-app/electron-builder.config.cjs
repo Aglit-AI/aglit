@@ -167,6 +167,15 @@ if (!config.asarUnpack.includes(managedBuildIdentityPattern)) {
   config.asarUnpack.push(managedBuildIdentityPattern);
 }
 
+// The storage backend also runs from the standalone MCP/Node runtime, which cannot read files
+// through Electron's virtual app.asar filesystem. Keep its worker on the real filesystem so both
+// Electron main and candidate-generation MCP verification resolve the same packaged artifact.
+const sqliteStorageWorkerPattern =
+  'dist-electron/desktop-app/api/src/services/core/sqlite-storage-worker.cjs';
+if (!config.asarUnpack.includes(sqliteStorageWorkerPattern)) {
+  config.asarUnpack.push(sqliteStorageWorkerPattern);
+}
+
 const desktopDistSourceOverride = (process.env.AGLIT_DESKTOP_DIST_SOURCE || '').trim();
 if (desktopDistSourceOverride) {
   const resolvedDesktopDistSource = path.isAbsolute(desktopDistSourceOverride)
