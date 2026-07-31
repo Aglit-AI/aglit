@@ -11,6 +11,7 @@ const srcFile = path.join(apiDir, 'src', 'standalone', 'mcp-stdio-server.ts');
 const distDir = resolveElectronDistDir({ packageDir });
 const outDir = path.join(distDir, 'desktop-app', 'standalone');
 const outFile = path.join(outDir, 'mcp-stdio-server.js');
+const bundledOutFile = path.join(outDir, 'mcp-stdio-server.bundle.js');
 const schemaSrcDir = path.resolve(packageDir, '..', 'types', 'schema');
 const schemaOutDir = path.join(distDir, 'types', 'schema');
 const sdkSrcEntry = path.resolve(packageDir, '..', 'sdk', 'src', 'index.ts');
@@ -57,7 +58,7 @@ async function build() {
       platform: 'node',
       target: 'node20',
       format: 'cjs',
-      outfile: outFile,
+      outfile: bundledOutFile,
       minify: isProd,
       treeShaking: true,
       sourcemap: false,
@@ -77,8 +78,35 @@ async function build() {
       ],
     });
 
-    // Make the output file executable (shebang is preserved by esbuild)
+    // Keep the stable MCP entrypoint tiny so a supervisor-owned deploy canary can publish a
+    // process identity before loading the bundled server and its dependency graph. Older active
+    // generations may still run the legacy stale-resource reaper during a zero-downtime
+    // promotion. That reaper treats any command containing `mcp-stdio-server` whose parent is not
+    // a provider as orphaned; the canary is intentionally parented by the stable supervisor. A
+    // canary-specific process title makes the short-lived verifier invisible to those legacy
+    // reapers without weakening ordinary MCP cleanup or relying on deploy timing.
+    const launcher = `#!/usr/bin/env node
+'use strict';
+
+const args = process.argv.slice(2);
+const sessionIdIndex = args.indexOf('--session-id');
+const sessionId = sessionIdIndex >= 0 ? args[sessionIdIndex + 1] : undefined;
+const isDeployCanary =
+  args.includes('--deploy-canary') ||
+  (typeof sessionId === 'string' && sessionId.startsWith('deploy-mcp-canary-'));
+
+if (isDeployCanary) {
+  process.title = 'aglit-deploy-canary';
+}
+
+require('./mcp-stdio-server.bundle.js');
+`;
+    fs.writeFileSync(outFile, launcher, { mode: 0o755 });
+
+    // Make both outputs executable. The stable entrypoint is invoked by Codex and the deploy
+    // supervisor; the bundle remains directly runnable for bounded diagnostics.
     fs.chmodSync(outFile, 0o755);
+    fs.chmodSync(bundledOutFile, 0o755);
 
     if (!fs.existsSync(schemaSrcDir)) {
       throw new Error(`Schema source directory not found: ${schemaSrcDir}`);
