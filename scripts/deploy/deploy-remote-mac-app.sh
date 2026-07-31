@@ -2979,11 +2979,16 @@ stage_app={q(stage_app)}
 test -d "$stage_app"
 test -x "$stage_app/Contents/MacOS/Aglit AI"
 test -d "$stage_app/Contents/Resources"
-test -f "$stage_app/Contents/Resources/app/dist/index.html"
-test -x "$stage_app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
-test -x "$stage_app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
-test -x "$stage_app/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
-test -x "$stage_app/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+if [ -f "$stage_app/Contents/Resources/app.asar" ]; then
+  runtime_root="$stage_app/Contents/Resources/app.asar.unpacked"
+elif [ -f "$stage_app/Contents/Resources/app/dist/index.html" ]; then
+  runtime_root="$stage_app/Contents/Resources/app"
+else
+  echo "Staged app contains neither packaged app.asar nor unpacked app runtime" >&2
+  exit 1
+fi
+test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper"
+test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
@@ -7200,11 +7205,16 @@ stage_app={q(stage_app)}
 test -d "$stage_app"
 test -x "$stage_app/Contents/MacOS/Aglit AI"
 test -d "$stage_app/Contents/Resources"
-test -f "$stage_app/Contents/Resources/app/dist/index.html"
-test -x "$stage_app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
-test -x "$stage_app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
-test -x "$stage_app/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
-test -x "$stage_app/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+if [ -f "$stage_app/Contents/Resources/app.asar" ]; then
+  runtime_root="$stage_app/Contents/Resources/app.asar.unpacked"
+elif [ -f "$stage_app/Contents/Resources/app/dist/index.html" ]; then
+  runtime_root="$stage_app/Contents/Resources/app"
+else
+  echo "Staged app contains neither packaged app.asar nor unpacked app runtime" >&2
+  exit 1
+fi
+test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper"
+test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
