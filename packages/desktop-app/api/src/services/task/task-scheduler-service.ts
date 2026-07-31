@@ -3991,7 +3991,20 @@ export class TaskSchedulerService {
     // This method only selects an explicitly requested durable `paused` row. If its paired task
     // run was projected as cancelled by the legacy pause path, that terminal projection is pause
     // bookkeeping—not a user cancellation—and must be reopened with the same run/session.
-    const wasFinalizedForPause = persistedRun?.status === 'cancelled';
+    const wasFinalizedForPause = persistedRun.status === 'cancelled';
+    // Clarification handoffs intentionally release the provider slot by projecting the task run
+    // as succeeded while the durable row is paused. An explicit continuation must reopen both
+    // halves of that state. Reopening only the durable row leaves the persisted projection
+    // terminal, so maintenance immediately marks the row succeeded again without launching a
+    // provider. The same rule applies to an explicitly continued paused row whose projection was
+    // finalized as failed or cancelled: the user selected this exact task/run/session to continue.
+    const wasTerminalProjectionForExplicitContinuation = Boolean(
+      options.explicitContinuation === true &&
+      run.state === 'paused' &&
+      (persistedRun.status === 'succeeded' ||
+        persistedRun.status === 'failed' ||
+        persistedRun.status === 'cancelled')
+    );
     const wasInterruptedFailure =
       run.state === 'failed' &&
       persistedRun.status === 'failed' &&
@@ -4021,7 +4034,12 @@ export class TaskSchedulerService {
     if (wasInterruptedFailure && !(await this.durableRuntime.setState(run.id, 'paused'))) {
       return null;
     }
-    if (wasFinalizedForPause || wasInterruptedFailure || wasSucceededBeforeNewContinuation) {
+    if (
+      wasFinalizedForPause ||
+      wasTerminalProjectionForExplicitContinuation ||
+      wasInterruptedFailure ||
+      wasSucceededBeforeNewContinuation
+    ) {
       const {
         finishedAt: _finishedAt,
         errorDetails: _errorDetails,
@@ -4030,9 +4048,10 @@ export class TaskSchedulerService {
       const reopenedRun = await this.taskService.recordTaskRun(task.id, {
         ...reopenedPersistedRun,
         status: 'running',
-        summary: wasSucceededBeforeNewContinuation
-          ? `Task "${task.name || task.id}" resumed its newer unanswered continuation in the existing run and session.`
-          : `Task "${task.name || task.id}" resumed in its existing run and session.`,
+        summary:
+          wasSucceededBeforeNewContinuation || wasTerminalProjectionForExplicitContinuation
+            ? `Task "${task.name || task.id}" resumed its newer unanswered continuation in the existing run and session.`
+            : `Task "${task.name || task.id}" resumed in its existing run and session.`,
       });
       if (reopenedRun.status !== 'running') {
         throw new Error(
@@ -4059,7 +4078,12 @@ export class TaskSchedulerService {
       ? await this.durableRuntime.reopenSucceededContinuation(run.id)
       : await this.durableRuntime.resume(run.id);
     if (!durableReopened) {
-      if (wasFinalizedForPause || wasInterruptedFailure || wasSucceededBeforeNewContinuation) {
+      if (
+        wasFinalizedForPause ||
+        wasTerminalProjectionForExplicitContinuation ||
+        wasInterruptedFailure ||
+        wasSucceededBeforeNewContinuation
+      ) {
         await this.taskService.recordTaskRun(task.id, persistedRun);
       }
       await this.taskService.updateTask(task.id, {
@@ -4072,9 +4096,10 @@ export class TaskSchedulerService {
       taskId: task.id,
       runId: run.id,
       sessionId: run.sessionId,
-      source: wasSucceededBeforeNewContinuation
-        ? 'newer_unanswered_continuation'
-        : 'paused_or_interrupted',
+      source:
+        wasSucceededBeforeNewContinuation || wasTerminalProjectionForExplicitContinuation
+          ? 'newer_unanswered_continuation'
+          : 'paused_or_interrupted',
     });
     if (!options.deferTick) {
       void this.tick();
