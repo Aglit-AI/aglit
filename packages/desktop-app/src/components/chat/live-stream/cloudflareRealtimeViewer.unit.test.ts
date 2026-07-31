@@ -86,18 +86,22 @@ describe('CloudflareRealtimeViewer control plane', () => {
     });
 
     await viewer.connect();
-    for (
-      let attempt = 0;
-      attempt < 10 && viewer.inputTransport.readyState !== 'open';
-      attempt += 1
-    ) {
+    for (let attempt = 0; attempt < 10 && controlPeer.channels.length === 0; attempt += 1) {
       await Promise.resolve();
     }
+    controlPeer.channels[0]?.channel.emit('message', {
+      data: JSON.stringify({
+        type: 'inputControlReady',
+        protocolVersion: 2,
+        heartbeatIntervalMs: 1_000,
+        heartbeatTimeoutMs: 3_000,
+      }),
+    });
     expect(viewer.inputTransport.readyState).toBe('open');
     expect(controlPeer.channels[0]?.channel.send).toHaveBeenCalledWith(
       expect.stringContaining('"type":"inputControlHello"')
     );
-    expect(controlPeer.channels[0]?.channel.send).not.toHaveBeenCalledWith(
+    expect(controlPeer.channels[0]?.channel.send).toHaveBeenCalledWith(
       expect.stringContaining('"type":"inputPing"')
     );
     await viewer.close();
@@ -106,8 +110,9 @@ describe('CloudflareRealtimeViewer control plane', () => {
     expect(controlPeer.channels.map(item => item.label)).toEqual(['aglit-remote-desktop-input-v1']);
     expect(api.establishDataChannelTransport).toHaveBeenCalledWith({
       sessionId: 'viewer-control',
+      sessionDescription: { type: 'offer', sdp: 'offer' },
     });
-    expect(controlPeer.createOffer).not.toHaveBeenCalled();
+    expect(controlPeer.createOffer).toHaveBeenCalledTimes(1);
     expect(controlPeer.createAnswer).toHaveBeenCalledTimes(1);
     expect(api.renegotiate).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'viewer-control' })
@@ -166,6 +171,18 @@ describe('CloudflareRealtimeViewer control plane', () => {
       for (let attempt = 0; attempt < 10 && firstControlPeer.channels.length === 0; attempt += 1) {
         await Promise.resolve();
       }
+      const firstChannel = firstControlPeer.channels[0]!.channel;
+      const controlHelloCount = () =>
+        firstChannel.send.mock.calls.filter(([value]) => {
+          try {
+            return JSON.parse(String(value)).type === 'inputControlHello';
+          } catch {
+            return false;
+          }
+        }).length;
+      expect(controlHelloCount()).toBe(1);
+      await jest.advanceTimersByTimeAsync(2_000);
+      expect(controlHelloCount()).toBe(3);
       firstControlPeer.channels[0]?.channel.emit('message', {
         data: JSON.stringify({
           type: 'inputControlReady',
@@ -177,7 +194,9 @@ describe('CloudflareRealtimeViewer control plane', () => {
       expect(firstControlPeer.channels[0]?.channel.send).toHaveBeenCalledWith(
         expect.stringContaining('"type":"inputPing"')
       );
-      const firstChannel = firstControlPeer.channels[0]!.channel;
+      const helloCountAfterReady = controlHelloCount();
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(controlHelloCount()).toBe(helloCountAfterReady);
       const answerLatestHeartbeat = () => {
         const payloads = firstChannel.send.mock.calls
           .map(([value]) => {
@@ -217,6 +236,14 @@ describe('CloudflareRealtimeViewer control plane', () => {
       ) {
         await Promise.resolve();
       }
+      replacementControlPeer.channels[0]?.channel.emit('message', {
+        data: JSON.stringify({
+          type: 'inputControlReady',
+          protocolVersion: 2,
+          heartbeatIntervalMs: 1_000,
+          heartbeatTimeoutMs: 3_000,
+        }),
+      });
 
       expect(api.closeSession).toHaveBeenCalledWith('viewer-control-1');
       expect(firstControlPeer.close).toHaveBeenCalled();

@@ -2,35 +2,57 @@ import { CloudflareRealtimePublisher } from './cloudflareRealtimePublisher';
 
 describe('CloudflareRealtimePublisher', () => {
   it('acknowledges an attached input channel that is already open', async () => {
+    const offer = { type: 'offer' as const, sdp: 'offer-sdp' };
+    const answer = { type: 'answer' as const, sdp: 'answer-sdp' };
     const send = jest.fn();
     const channel = {
       readyState: 'open',
       send,
       addEventListener: jest.fn(),
     };
-    const controlPeer = {
+    const inputPeer = {
+      iceGatheringState: 'complete',
+      localDescription: offer,
       createDataChannel: jest.fn(() => channel),
+      createOffer: jest.fn(async () => offer),
+      setLocalDescription: jest.fn(async () => undefined),
+      setRemoteDescription: jest.fn(async () => undefined),
+      close: jest.fn(),
     };
     const api = {
+      createSession: jest.fn(async () => ({ sessionId: 'publisher-input-session' })),
       addDataChannels: jest.fn(async () => ({
         dataChannels: [
           { dataChannelName: 'aglit-remote-desktop-input-v1', id: 7, location: 'remote' },
         ],
       })),
+      establishDataChannelTransport: jest.fn(async () => ({
+        requiresImmediateRenegotiation: false,
+        sessionDescription: answer,
+      })),
+      closeSession: jest.fn(async () => undefined),
     };
     const publisher = new CloudflareRealtimePublisher({
       api: api as any,
       correlationId: 'publisher:device-1:display-1',
+      createPeer: jest.fn(() => inputPeer as any),
       onInput: async () => undefined,
-    });
-    Object.assign(publisher as any, {
-      controlPeer,
-      controlSessionId: 'publisher-control-session',
     });
 
     await publisher.attachViewerInput('viewer-session');
 
     expect(send).toHaveBeenCalledWith('ack');
+    expect(send).toHaveBeenCalledWith(expect.stringContaining('"type":"inputControlReady"'));
+    expect(api.addDataChannels).toHaveBeenCalledWith({
+      sessionId: 'publisher-input-session',
+      dataChannels: [
+        {
+          location: 'remote',
+          sessionId: 'viewer-session',
+          dataChannelName: 'aglit-remote-desktop-input-v1',
+        },
+      ],
+    });
     expect(channel.addEventListener).not.toHaveBeenCalledWith(
       'open',
       expect.any(Function),
@@ -110,12 +132,12 @@ describe('CloudflareRealtimePublisher', () => {
     });
     expect(published).toEqual(['publisher-session']);
     expect(states).toEqual(['connecting', 'connected']);
-    await Promise.resolve();
-    await Promise.resolve();
+    await (publisher as any).ensureControlPlane();
     expect(api.establishDataChannelTransport).toHaveBeenCalledWith({
       sessionId: 'publisher-control-session',
+      sessionDescription: offer,
     });
-    expect(controlPeer.createOffer).not.toHaveBeenCalled();
+    expect(controlPeer.createOffer).toHaveBeenCalledTimes(1);
     expect(controlPeer.createAnswer).toHaveBeenCalledTimes(1);
     expect(api.renegotiate).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'publisher-control-session' })

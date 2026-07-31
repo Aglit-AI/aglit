@@ -26,6 +26,7 @@ const SOURCE_RETRY_DELAYS_MS = [0, 300, 750, 1_500, 3_000] as const;
 const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000] as const;
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
+const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
 // Publisher attachment can take several seconds on a cold managed runtime.
 // Avoid rotating the control session while the publisher is still attaching it.
 const INPUT_CONTROL_READY_TIMEOUT_MS = 30_000;
@@ -65,6 +66,7 @@ export class CloudflareRealtimeViewer {
   private reconnectAttempt = 0;
   private closed = false;
   private inputHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+  private inputControlHelloTimer: ReturnType<typeof setTimeout> | null = null;
   private inputControlReadyTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingInputHeartbeat: { nonce: string; sentAt: number } | null = null;
   private controlRestartPromise: Promise<void> | null = null;
@@ -348,9 +350,13 @@ export class CloudflareRealtimeViewer {
           sentAt: Date.now(),
         };
         inputChannel.send(JSON.stringify(hello));
-        if (this.inputControlReadyTimer != null) {
-          globalThis.clearTimeout(this.inputControlReadyTimer);
-        }
+        this.inputControlHelloTimer = globalThis.setTimeout(
+          sendControlHello,
+          INPUT_CONTROL_HELLO_RETRY_MS
+        );
+      };
+      const startControlHandshake = () => {
+        sendControlHello();
         this.inputControlReadyTimer = globalThis.setTimeout(() => {
           if (
             !this.closed &&
@@ -363,9 +369,9 @@ export class CloudflareRealtimeViewer {
         }, INPUT_CONTROL_READY_TIMEOUT_MS);
       };
       if (inputChannel.readyState === 'open') {
-        sendControlHello();
+        startControlHandshake();
       } else {
-        inputChannel.addEventListener('open', sendControlHello, { once: true });
+        inputChannel.addEventListener('open', startControlHandshake, { once: true });
       }
       // The negotiated input channel must exist before the browser-authored offer so the
       // offer's SCTP section contains the real channel. A synthetic bootstrap channel here
@@ -496,6 +502,10 @@ export class CloudflareRealtimeViewer {
         globalThis.clearTimeout(this.inputControlReadyTimer);
         this.inputControlReadyTimer = null;
       }
+      if (this.inputControlHelloTimer != null) {
+        globalThis.clearTimeout(this.inputControlHelloTimer);
+        this.inputControlHelloTimer = null;
+      }
       this.inputControlProtocolEnabled = true;
       this.options.onInputStateChange?.(true);
       console.info('[CloudflareRealtimeViewer] Input heartbeat protocol enabled', {
@@ -601,6 +611,10 @@ export class CloudflareRealtimeViewer {
   }
 
   private disposeControlPlane(): void {
+    if (this.inputControlHelloTimer != null) {
+      globalThis.clearTimeout(this.inputControlHelloTimer);
+      this.inputControlHelloTimer = null;
+    }
     if (this.inputControlReadyTimer != null) {
       globalThis.clearTimeout(this.inputControlReadyTimer);
       this.inputControlReadyTimer = null;
