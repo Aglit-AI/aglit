@@ -1,5 +1,7 @@
 /// <reference types="jest" />
 
+import 'reflect-metadata';
+
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -1743,6 +1745,40 @@ describe('BrowserAutomationService browser profile session modes', () => {
       expect.objectContaining({ tabId: 42, type: 'char', text: 'a' })
     );
     expect(service.chromeExtensionService.sendDebuggerCommand).not.toHaveBeenCalled();
+  });
+
+  it('dispatches keys to a focused remote desktop control surface', async () => {
+    const service = createService();
+    service.chromeExtensionService = {
+      executeJavaScript: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+        result: {
+          hasActive: true,
+          isEditable: false,
+          isRemoteControlSurface: true,
+          tagName: 'div',
+          id: '',
+          role: 'application',
+        },
+      }),
+      dispatchKeyEvent: jest.fn().mockResolvedValue({ success: true, tabId: 42 }),
+      insertText: jest.fn().mockResolvedValue({ success: true, tabId: 42 }),
+    };
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '42',
+      browserType: 'chrome',
+      tabId: 42,
+      browserWindowId: 7,
+    });
+    service.extensionSessionsByTabId.set('42', 'session-1');
+
+    const result = await service.typeWithSpecialKeys('session-1', 'Z8', { tabId: 42 });
+
+    expect(result).toMatchObject({ success: true, typingMethod: 'cdp-dispatch' });
+    expect(service.chromeExtensionService.dispatchKeyEvent).toHaveBeenCalledTimes(6);
   });
 
   it('keeps typing parallel across different extension tabs', async () => {

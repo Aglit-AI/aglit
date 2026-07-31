@@ -4581,6 +4581,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           });
           const active = document.activeElement;
           let editable = isEditable(active);
+          let remoteControlSurface =
+            isElementNode(active) &&
+            String(active.getAttribute && active.getAttribute('role') || '').toLowerCase() === 'application' &&
+            typeof active.querySelector === 'function' &&
+            Boolean(active.querySelector('video'));
           let activeDescriptor = describe(active);
 
           if (!editable && active instanceof HTMLIFrameElement) {
@@ -4606,6 +4611,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           return {
             hasActive: Boolean(active),
             isEditable: editable,
+            isRemoteControlSurface: remoteControlSurface,
             tagName: activeDescriptor.tagName,
             id: activeDescriptor.id,
             role: activeDescriptor.role,
@@ -4624,7 +4630,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           typeof activeEditableCheck.result === 'object'
             ? (activeEditableCheck.result as Record<string, unknown>)
             : null;
-        if (!activeEditablePayload || activeEditablePayload.isEditable !== true) {
+        if (
+          !activeEditablePayload ||
+          (activeEditablePayload.isEditable !== true &&
+            activeEditablePayload.isRemoteControlSurface !== true)
+        ) {
           const activeDescriptor = activeEditablePayload
             ? `${String(activeEditablePayload.tagName || 'unknown')}${String(activeEditablePayload.id || '') ? `#${String(activeEditablePayload.id)}` : ''}`
             : 'unknown';
