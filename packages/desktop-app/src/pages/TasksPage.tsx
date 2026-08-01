@@ -45,6 +45,10 @@ import {
   getTaskStatusBucket,
   isOnDemandTaskSummary,
 } from '../components/tasks/taskStatus';
+import {
+  getLatestTaskActivity,
+  shouldPreferTaskDefinition,
+} from '../components/tasks/taskSummaryFreshness';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
@@ -345,6 +349,24 @@ const mergeTaskDefinitionWithSessionSummary = (
   const taskPreviewFramePath = readTrimmedString(taskContext.recentPreviewFramePath);
   const sessionPreviewFramePath = readTrimmedString(sessionContext.recentPreviewFramePath);
   const sessionId = sessionSummary.id?.trim();
+  const preferTaskDefinition = shouldPreferTaskDefinition(
+    taskSummary.lastActivity,
+    sessionSummary.lastActivity
+  );
+  const preferredLatestMessage = preferTaskDefinition
+    ? meaningfulTaskLatestMessage || sessionLatestMessage
+    : sessionLatestMessage || meaningfulTaskLatestMessage;
+  const preferredFirstMessage = preferTaskDefinition
+    ? meaningfulTaskFirstMessage || sessionFirstMessage
+    : sessionFirstMessage || meaningfulTaskFirstMessage;
+  const preferredLatestKind = preferTaskDefinition
+    ? taskLatestKind || sessionLatestKind
+    : sessionLatestKind || taskLatestKind;
+  const preferredPreviewFramePath = preferTaskDefinition
+    ? taskPreviewFramePath || sessionPreviewFramePath
+    : sessionPreviewFramePath || taskPreviewFramePath;
+  const preferredContext = preferTaskDefinition ? taskContext : sessionContext;
+  const fallbackContext = preferTaskDefinition ? sessionContext : taskContext;
   const taskOwnedContextValue = (key: string) =>
     readContextValue(taskContext, key) ?? readContextValue(sessionContext, key);
 
@@ -358,17 +380,22 @@ const mergeTaskDefinitionWithSessionSummary = (
       sessionFirstMessage,
       sessionLatestMessage
     ),
-    lastActivity: sessionSummary.lastActivity || taskSummary.lastActivity,
+    lastActivity:
+      getLatestTaskActivity(taskSummary.lastActivity, sessionSummary.lastActivity) ||
+      taskSummary.lastActivity,
     messageCount: sessionSummary.messageCount ?? taskSummary.messageCount,
     toolExecutionCount: sessionSummary.toolExecutionCount ?? taskSummary.toolExecutionCount,
     hasErrors: taskSummary.hasErrors || sessionSummary.hasErrors,
     hasPendingApproval: taskSummary.hasPendingApproval || sessionSummary.hasPendingApproval,
-    preview:
-      sessionSummary.preview?.trim() ||
-      sessionLatestMessage ||
-      sessionFirstMessage ||
-      (isGenericChatTaskText(taskSummary.preview) ? undefined : taskSummary.preview),
-    status: sessionSummary.status || taskSummary.status,
+    preview: preferTaskDefinition
+      ? (isGenericChatTaskText(taskSummary.preview) ? undefined : taskSummary.preview) ||
+        preferredLatestMessage ||
+        preferredFirstMessage
+      : sessionSummary.preview?.trim() ||
+        preferredLatestMessage ||
+        preferredFirstMessage ||
+        (isGenericChatTaskText(taskSummary.preview) ? undefined : taskSummary.preview),
+    status: taskSummary.status || sessionSummary.status,
     sessionContext: {
       ...taskContext,
       ...sessionContext,
@@ -388,18 +415,16 @@ const mergeTaskDefinitionWithSessionSummary = (
       repairMonitor: taskOwnedContextValue('repairMonitor'),
       repairMonitorSummary: taskOwnedContextValue('repairMonitorSummary'),
       ...(sessionId ? { chatSessionId: sessionId } : {}),
-      recentPreviewFirstMessage: sessionFirstMessage || meaningfulTaskFirstMessage || '',
-      recentPreviewLatestMessage: sessionLatestMessage || meaningfulTaskLatestMessage || '',
+      recentPreviewFirstMessage: preferredFirstMessage || '',
+      recentPreviewLatestMessage: preferredLatestMessage || '',
       recentPreviewLatestKind:
-        sessionLatestKind ||
-        (sessionPreviewFramePath || taskPreviewFramePath ? 'visual_proof' : taskLatestKind) ||
-        '',
-      ...(typeof sessionContext.recentPreviewLatestIsReasoning === 'boolean'
-        ? { recentPreviewLatestIsReasoning: sessionContext.recentPreviewLatestIsReasoning }
-        : {}),
-      ...(sessionPreviewFramePath || taskPreviewFramePath
-        ? { recentPreviewFramePath: sessionPreviewFramePath || taskPreviewFramePath }
-        : {}),
+        preferredLatestKind || (preferredPreviewFramePath ? 'visual_proof' : '') || '',
+      ...(typeof preferredContext.recentPreviewLatestIsReasoning === 'boolean'
+        ? { recentPreviewLatestIsReasoning: preferredContext.recentPreviewLatestIsReasoning }
+        : typeof fallbackContext.recentPreviewLatestIsReasoning === 'boolean'
+          ? { recentPreviewLatestIsReasoning: fallbackContext.recentPreviewLatestIsReasoning }
+          : {}),
+      ...(preferredPreviewFramePath ? { recentPreviewFramePath: preferredPreviewFramePath } : {}),
     } as P1ChatConversationSummary['sessionContext'],
   };
 };
