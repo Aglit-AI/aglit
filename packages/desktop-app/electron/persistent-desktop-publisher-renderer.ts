@@ -11,6 +11,7 @@ import {
   CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
 } from '../src/components/chat/live-stream/cloudflareRealtimeProtocol';
 import type { PersistentDesktopPublisherBridge } from './persistent-desktop-publisher-contract';
+import { capturePersistentDesktopWithRetry } from './persistent-desktop-publisher-capture';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 
 declare global {
@@ -37,6 +38,7 @@ const orchestrationScopeSeenAt = new Map<string, number>();
 // managed macOS VM. Do not abort a healthy first capture and trigger a retry
 // loop just before the native picker resolves.
 const CAPTURE_START_TIMEOUT_MS = 40_000;
+const CAPTURE_START_RETRY_DELAY_MS = 250;
 const EXACT_VIEWER_INPUT_READY_TIMEOUT_MS = 20_000;
 const EXACT_VIEWER_INPUT_RETRY_DELAY_MS = 500;
 const ORCHESTRATION_POLL_INTERVAL_MS = 5_000;
@@ -108,7 +110,7 @@ const startHeartbeat = (
   heartbeatTimer = window.setInterval(emit, 5_000);
 };
 
-const captureTarget = async (request: PersistentDesktopPublisherOrchestration) => {
+const captureTargetOnce = async (request: PersistentDesktopPublisherOrchestration) => {
   await window.persistentDesktopPublisher.prepareCapture(request);
   const capturePromise = navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
   let timeoutId: number | null = null;
@@ -133,6 +135,16 @@ const captureTarget = async (request: PersistentDesktopPublisherOrchestration) =
     if (timeoutId != null) window.clearTimeout(timeoutId);
   }
 };
+
+const captureTarget = (request: PersistentDesktopPublisherOrchestration) =>
+  capturePersistentDesktopWithRetry(() => captureTargetOnce(request), {
+    delayMs: CAPTURE_START_RETRY_DELAY_MS,
+    onRetry: error =>
+      logPublisherEvent('capture-start-retry', {
+        ...publisherScopeDetails(request),
+        message: error instanceof Error ? error.message : String(error),
+      }),
+  });
 
 const runExactViewerInputWait = async (
   request: PersistentDesktopPublisherOrchestration
