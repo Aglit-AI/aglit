@@ -58,6 +58,21 @@ export const isEffectivelyBlackProofImage = async (imagePath: string): Promise<b
   return brightestMean < 8 && highestDeviation < 8;
 };
 
+/**
+ * Reject frames with no meaningful visual variation, regardless of their
+ * background color. This is stricter than the black-frame guard because an
+ * all-white or single-color image is also unusable as approval context.
+ */
+export const isEffectivelyBlankProofImage = async (imagePath: string): Promise<boolean> => {
+  const stats = await sharp(imagePath).stats();
+  const colorChannels = stats.channels.slice(0, 3);
+  if (colorChannels.length === 0) {
+    return true;
+  }
+
+  return Math.max(...colorChannels.map(channel => channel.stdev)) < 2;
+};
+
 export const cropProofImage = async (options: {
   sourcePath: string;
   sessionPath: string;

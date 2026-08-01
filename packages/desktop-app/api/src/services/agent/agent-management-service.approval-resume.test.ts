@@ -33,6 +33,55 @@ describe('AgentManagementService approval resume handling', () => {
     jest.restoreAllMocks();
   });
 
+  it('fails closed when durable approval state is missing', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    await expect(
+      service.approvePendingTool('root-agent', 'missing-approval', {
+        toolName: 'p1_terminal',
+        arguments: {
+          action: 'type',
+          command: 'rm -f /tmp/aglit-approval-context-never-exists',
+        },
+        sessionId: 'task-missing-approval',
+      })
+    ).rejects.toThrow('Pending approval entry not found');
+  });
+
+  it("fails closed without consuming another agent's pending approval", async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const pendingEntry: PendingApprovalEntry = {
+      id: 'approval-agent-mismatch',
+      agentId: 'root-agent',
+      toolName: 'p1_memory',
+      presentation: {
+        resolvedToolId: 'p1_memory',
+        displayName: 'Memory',
+      },
+      arguments: {
+        action: 'search',
+        query: 'approval ownership',
+      },
+      sessionId: 'task-approval-agent-mismatch',
+      sessionPath: '/tmp/task-approval-agent-mismatch',
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+    };
+    service.toolApprovalService.registerPendingApproval(pendingEntry);
+
+    await expect(service.approvePendingTool('different-agent', pendingEntry.id)).rejects.toThrow(
+      'Pending approval agent mismatch'
+    );
+
+    expect(service.toolApprovalService.getPendingApproval(pendingEntry.id)).toMatchObject({
+      id: pendingEntry.id,
+      agentId: pendingEntry.agentId,
+      status: 'pending',
+    });
+  });
+
   it('resumes approved background tool executions when no live SSE response exists', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
