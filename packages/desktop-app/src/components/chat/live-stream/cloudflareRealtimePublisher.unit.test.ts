@@ -50,6 +50,7 @@ describe('CloudflareRealtimePublisher', () => {
           location: 'remote',
           sessionId: 'viewer-session',
           dataChannelName: 'aglit-remote-desktop-input-v1',
+          waitForAck: true,
         },
       ],
     });
@@ -58,6 +59,91 @@ describe('CloudflareRealtimePublisher', () => {
       expect.any(Function),
       expect.anything()
     );
+  });
+
+  it('bounds viewer input peers and prunes sessions outside the active set', async () => {
+    const offer = { type: 'offer' as const, sdp: 'offer-sdp' };
+    const answer = { type: 'answer' as const, sdp: 'answer-sdp' };
+    const channels: Array<{
+      readyState: string;
+      send: jest.Mock;
+      addEventListener: jest.Mock;
+      close: jest.Mock;
+    }> = [];
+    const peers: Array<{
+      connectionState: string;
+      createDataChannel: jest.Mock;
+      createOffer: jest.Mock;
+      setLocalDescription: jest.Mock;
+      setRemoteDescription: jest.Mock;
+      close: jest.Mock;
+      iceGatheringState: string;
+      localDescription: typeof offer;
+    }> = [];
+    const createPeer = jest.fn(() => {
+      const channel = {
+        readyState: 'open',
+        send: jest.fn(),
+        addEventListener: jest.fn(),
+        close: jest.fn(),
+      };
+      const peer = {
+        connectionState: 'connected',
+        iceGatheringState: 'complete',
+        localDescription: offer,
+        createDataChannel: jest.fn(() => channel),
+        createOffer: jest.fn(async () => offer),
+        setLocalDescription: jest.fn(async () => undefined),
+        setRemoteDescription: jest.fn(async () => undefined),
+        close: jest.fn(),
+      };
+      channels.push(channel);
+      peers.push(peer);
+      return peer as any;
+    });
+    let sessionSequence = 0;
+    const api = {
+      createSession: jest.fn(async () => ({
+        sessionId: `publisher-input-${++sessionSequence}`,
+      })),
+      addDataChannels: jest.fn(async () => ({
+        dataChannels: [
+          {
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            id: 7,
+            location: 'remote',
+          },
+        ],
+      })),
+      establishDataChannelTransport: jest.fn(async () => ({
+        requiresImmediateRenegotiation: false,
+        sessionDescription: answer,
+      })),
+      closeSession: jest.fn(async () => undefined),
+    };
+    const publisher = new CloudflareRealtimePublisher({
+      api: api as any,
+      correlationId: 'publisher:device-1:display-1',
+      createPeer,
+      onInput: async () => undefined,
+    });
+
+    for (let viewer = 1; viewer <= 9; viewer += 1) {
+      await publisher.attachViewerInput(`viewer-${viewer}`);
+    }
+
+    expect(publisher.hasViewerInput('viewer-1')).toBe(false);
+    expect(publisher.hasViewerInput('viewer-9')).toBe(true);
+    expect(channels[0]?.close).toHaveBeenCalledTimes(1);
+    expect(peers[0]?.close).toHaveBeenCalledTimes(1);
+    expect(api.closeSession).toHaveBeenCalledWith('publisher-input-1');
+
+    publisher.pruneViewerInputs(new Set(['viewer-9']));
+    for (let viewer = 1; viewer <= 8; viewer += 1) {
+      expect(publisher.hasViewerInput(`viewer-${viewer}`)).toBe(false);
+    }
+    expect(publisher.hasViewerInput('viewer-9')).toBe(true);
+    expect(api.closeSession).toHaveBeenCalledTimes(8);
   });
 
   it('publishes video while negotiating control on an independent peer', async () => {
