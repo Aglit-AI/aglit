@@ -42,7 +42,7 @@ import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { isTaskSummaryFocused } from './taskFocus';
-import { type TaskPriority, getTaskPriority } from './taskMetadata';
+import { type TaskPriority, getTaskPriority, isTaskRunActive } from './taskMetadata';
 import { sanitizeTaskPresentationText } from './taskPresentation';
 import { resolvePreviewFramePathFromToolExecutions } from './taskProofPreview';
 import {
@@ -416,7 +416,7 @@ const getTaskCardPreviewParts = (
   let agentUpdate = pickNonEmptyString(context?.recentPreviewLatestMessage) ?? '';
   const repairMonitorSummary = pickNonEmptyString(context?.repairMonitorSummary) ?? '';
   if (repairMonitorSummary) {
-    agentUpdate = agentUpdate ? `${repairMonitorSummary} — ${agentUpdate}` : repairMonitorSummary;
+    agentUpdate = agentUpdate ? `${agentUpdate} — ${repairMonitorSummary}` : repairMonitorSummary;
   }
   const fallbackText = pickNonEmptyString(summary.preview);
   const latestKind =
@@ -1407,7 +1407,9 @@ export function TaskBoardPanel({
                     );
                     const todoProgress = getTaskTodoProgress(summary, conversation);
                     const canRunTask = Boolean(onRunTask && taskActionId && column.id === 'draft');
-                    const isRunningTask = Boolean(taskActionId && runningTaskId === taskActionId);
+                    const isRunningTask =
+                      isTaskRunActive(summary) ||
+                      Boolean(taskActionId && runningTaskId === taskActionId);
                     return (
                       <div
                         key={summary.id}
@@ -1478,8 +1480,14 @@ export function TaskBoardPanel({
                             <Settings2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                        {triggerTags.length > 0 ? (
+                        {isRunningTask || triggerTags.length > 0 ? (
                           <div className="mt-2 flex flex-wrap gap-1.5">
+                            {isRunningTask ? (
+                              <span className="inline-flex h-5 items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 text-[10px] font-semibold uppercase tracking-wide text-cyan-700">
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                                Running
+                              </span>
+                            ) : null}
                             {triggerTags.map(tag => (
                               <span
                                 key={tag}

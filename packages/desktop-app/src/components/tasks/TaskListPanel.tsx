@@ -8,6 +8,7 @@ import {
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
 import { isTaskSummaryFocused } from './taskFocus';
+import { isTaskRunActive } from './taskMetadata';
 import { getTaskDependencyIds } from './taskStatus';
 
 type TaskListPanelProps = {
@@ -247,7 +248,8 @@ export function TaskListPanel({
             const triggerTags = getTaskTriggerTags(summary);
             const taskActionId = getTaskActionId(summary);
             const canRunTask = Boolean(onRunTask && taskActionId && triggerTags.length > 0);
-            const isRunningTask = Boolean(taskActionId && runningTaskId === taskActionId);
+            const isRunningTask =
+              isTaskRunActive(summary) || Boolean(taskActionId && runningTaskId === taskActionId);
             const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
             const blockedByTaskIds = getTaskDependencyIds(summary).map(
               taskId => issueKeyBySummaryId.get(taskId) ?? taskId
@@ -325,8 +327,14 @@ export function TaskListPanel({
                   <div className="mt-1 hidden truncate text-xs font-medium text-neutral-400 md:block">
                     {issueKey}
                   </div>
-                  {triggerTags.length > 0 ? (
+                  {isRunningTask || triggerTags.length > 0 ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
+                      {isRunningTask ? (
+                        <span className="inline-flex h-5 items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 text-[10px] font-semibold uppercase tracking-wide text-cyan-700">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          Running
+                        </span>
+                      ) : null}
                       {triggerTags.map(tag => (
                         <span
                           key={tag}

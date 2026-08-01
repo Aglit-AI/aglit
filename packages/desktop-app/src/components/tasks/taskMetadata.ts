@@ -52,3 +52,29 @@ export const getTaskPriority = (summary: P1ChatConversationSummary): TaskPriorit
   }
   return null;
 };
+
+const ACTIVE_RUN_STATUSES = new Set(['queued', 'pending', 'running', 'in_progress', 'processing']);
+
+export const isTaskRunActive = (summary: P1ChatConversationSummary): boolean => {
+  const context = getSummaryContext(summary);
+  const task = asRecord(context?.task);
+  const runCandidates = [
+    asRecord(context?.run),
+    asRecord(context?.currentRun),
+    asRecord(context?.latestRun),
+    asRecord(task?.run),
+    asRecord(task?.currentRun),
+    asRecord(task?.latestRun),
+  ];
+  const statusCandidates = [
+    context?.latestRunStatus,
+    context?.runStatus,
+    task?.latestRunStatus,
+    task?.runStatus,
+    ...runCandidates.map(run => run?.status),
+  ];
+
+  return statusCandidates.some(
+    status => typeof status === 'string' && ACTIVE_RUN_STATUSES.has(status.trim().toLowerCase())
+  );
+};

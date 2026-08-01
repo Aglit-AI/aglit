@@ -1,6 +1,6 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 
-import { getTaskPriority } from './taskMetadata';
+import { getTaskPriority, isTaskRunActive } from './taskMetadata';
 
 type TaskSummaryOverrides = Partial<Omit<P1ChatConversationSummary, 'sessionContext'>> & {
   sessionContext?: Record<string, unknown>;
@@ -73,5 +73,31 @@ describe('getTaskPriority', () => {
         })
       )
     ).toBeNull();
+  });
+});
+
+describe('isTaskRunActive', () => {
+  it('recognizes live run state nested on the task definition', () => {
+    expect(
+      isTaskRunActive(
+        makeSummary({
+          sessionContext: {
+            task: { status: 'active', latestRunStatus: 'running' },
+          },
+        })
+      )
+    ).toBe(true);
+  });
+
+  it('does not treat an active durable task with a finished run as currently running', () => {
+    expect(
+      isTaskRunActive(
+        makeSummary({
+          sessionContext: {
+            task: { status: 'active', latestRunStatus: 'succeeded' },
+          },
+        })
+      )
+    ).toBe(false);
   });
 });
