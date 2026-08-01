@@ -71,6 +71,25 @@ const buildMissingDisplayNameWarning = (streams: SerializedStream[]): string | n
   return `Some live streams are missing display names: ${names}. Set display_name with p1_livestream action="update" so the user and future debugging can understand why each resource is open.`;
 };
 
+const normalizeAgentScopedFramePath = (
+  framePath: string | null,
+  agentId: string,
+  sessionId: string
+): string | null => {
+  if (!framePath) {
+    return null;
+  }
+
+  const legacyPrefix = `/session-assets/sessions/${encodeURIComponent(sessionId)}/`;
+  if (!framePath.startsWith(legacyPrefix)) {
+    return framePath;
+  }
+
+  return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+    sessionId
+  )}/${framePath.slice(legacyPrefix.length)}`;
+};
+
 export class ViewLiveStreamsTool extends BaseTool {
   constructor(private readonly liveStreamStateService: StreamStateRepository) {
     super();
@@ -157,7 +176,11 @@ export class ViewLiveStreamsTool extends BaseTool {
 
         const frames = Array.isArray(stream.frames) ? stream.frames : [];
         const lastFrame = frames[frames.length - 1];
-        const latestFramePath = lastFrame?.path ?? null;
+        const latestFramePath = normalizeAgentScopedFramePath(
+          lastFrame?.path ?? null,
+          context.agentId!,
+          context.sessionId!
+        );
         const visible = status === 'running' || frames.length > 0;
         const missingDisplayName = !displayName;
 
