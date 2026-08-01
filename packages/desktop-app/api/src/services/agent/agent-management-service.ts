@@ -5201,39 +5201,44 @@ export class AgentManagementService {
 
           let argsWithPreview = args;
           let pendingToolPreviewPayload: Record<string, unknown> | null = null;
-          try {
-            const toolsProvider = this.requireToolsProviderService();
-            const previewMeta = await toolsProvider.getToolPreview(
-              resolvedToolId,
-              args,
-              requestSessionId
-            );
-            if (previewMeta) {
-              customToolPreviewDebugLog('single-tool pending preview hit', {
+          const hasExplicitApprovalImage = Boolean(
+            normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
+          );
+          if (!hasExplicitApprovalImage) {
+            try {
+              const toolsProvider = this.requireToolsProviderService();
+              const previewMeta = await toolsProvider.getToolPreview(
+                resolvedToolId,
+                args,
+                requestSessionId
+              );
+              if (previewMeta) {
+                customToolPreviewDebugLog('single-tool pending preview hit', {
+                  toolName,
+                  resolvedToolId,
+                  previewKeys: Object.keys(previewMeta),
+                });
+                const { previewPayload, argsPatch } = splitToolPreviewPayloadMeta(previewMeta);
+                if (previewPayload) {
+                  pendingToolPreviewPayload = previewPayload;
+                }
+                if (argsPatch) {
+                  argsWithPreview = { ...args, ...argsPatch };
+                }
+              }
+              if (!previewMeta) {
+                customToolPreviewDebugLog('single-tool pending preview miss', {
+                  toolName,
+                  resolvedToolId,
+                });
+              }
+            } catch {
+              // Preview computation is best-effort, ignore failures
+              customToolPreviewDebugLog('single-tool pending preview error', {
                 toolName,
                 resolvedToolId,
-                previewKeys: Object.keys(previewMeta),
-              });
-              const { previewPayload, argsPatch } = splitToolPreviewPayloadMeta(previewMeta);
-              if (previewPayload) {
-                pendingToolPreviewPayload = previewPayload;
-              }
-              if (argsPatch) {
-                argsWithPreview = { ...args, ...argsPatch };
-              }
-            }
-            if (!previewMeta) {
-              customToolPreviewDebugLog('single-tool pending preview miss', {
-                toolName,
-                resolvedToolId,
               });
             }
-          } catch {
-            // Preview computation is best-effort, ignore failures
-            customToolPreviewDebugLog('single-tool pending preview error', {
-              toolName,
-              resolvedToolId,
-            });
           }
           argsWithPreview = await this.enrichPendingApprovalPreviewArgs({
             agentId,
@@ -5485,39 +5490,44 @@ export class AgentManagementService {
         // Compute preview metadata (e.g., diff for file updates) before approval
         let argsWithPreview = args;
         let pendingToolPreviewPayload: Record<string, unknown> | null = null;
-        try {
-          const toolsProvider = this.requireToolsProviderService();
-          const previewMeta = await toolsProvider.getToolPreview(
-            resolvedToolId,
-            args,
-            requestSessionId
-          );
-          if (previewMeta) {
-            customToolPreviewDebugLog('approval pending preview hit', {
+        const hasExplicitApprovalImage = Boolean(
+          normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
+        );
+        if (!hasExplicitApprovalImage) {
+          try {
+            const toolsProvider = this.requireToolsProviderService();
+            const previewMeta = await toolsProvider.getToolPreview(
+              resolvedToolId,
+              args,
+              requestSessionId
+            );
+            if (previewMeta) {
+              customToolPreviewDebugLog('approval pending preview hit', {
+                toolName,
+                resolvedToolId,
+                previewKeys: Object.keys(previewMeta),
+              });
+              const { previewPayload, argsPatch } = splitToolPreviewPayloadMeta(previewMeta);
+              if (previewPayload) {
+                pendingToolPreviewPayload = previewPayload;
+              }
+              if (argsPatch) {
+                argsWithPreview = { ...args, ...argsPatch };
+              }
+            }
+            if (!previewMeta) {
+              customToolPreviewDebugLog('approval pending preview miss', {
+                toolName,
+                resolvedToolId,
+              });
+            }
+          } catch {
+            // Preview computation is best-effort, ignore failures
+            customToolPreviewDebugLog('approval pending preview error', {
               toolName,
               resolvedToolId,
-              previewKeys: Object.keys(previewMeta),
-            });
-            const { previewPayload, argsPatch } = splitToolPreviewPayloadMeta(previewMeta);
-            if (previewPayload) {
-              pendingToolPreviewPayload = previewPayload;
-            }
-            if (argsPatch) {
-              argsWithPreview = { ...args, ...argsPatch };
-            }
-          }
-          if (!previewMeta) {
-            customToolPreviewDebugLog('approval pending preview miss', {
-              toolName,
-              resolvedToolId,
             });
           }
-        } catch {
-          // Preview computation is best-effort, ignore failures
-          customToolPreviewDebugLog('approval pending preview error', {
-            toolName,
-            resolvedToolId,
-          });
         }
         argsWithPreview = await this.enrichPendingApprovalPreviewArgs({
           agentId,
