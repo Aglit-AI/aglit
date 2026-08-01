@@ -383,7 +383,7 @@ test('successful promotion preserves the live listener while staging a changed s
   }
 });
 
-test('supervisor status falls back to Tart when guest SSH is saturated', () => {
+test('supervisor status falls back directly to Tart when guest SSH is saturated', () => {
   const statusDefinitions = macDeployScript.match(
     /def supervisor_status[\s\S]*?(?=\ndef supervisor_available)/g
   );
@@ -391,6 +391,18 @@ test('supervisor status falls back to Tart when guest SSH is saturated', () => {
   for (const definition of statusDefinitions) {
     assert.match(definition, /allow_tart_fallback=True/);
     assert.doesNotMatch(definition, /allow_tart_fallback=False/);
+  }
+
+  const supervisorDefinitions = macDeployScript.match(
+    /def supervisor_python[\s\S]*?(?=\ndef guest_deploy_lock_dir)/g
+  );
+  assert.equal(supervisorDefinitions?.length, 2);
+  for (const definition of supervisorDefinitions) {
+    assert.match(
+      definition,
+      /\[tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, \*argv\]/
+    );
+    assert.doesNotMatch(definition, /return tart_python\(/);
   }
 });
 

@@ -2968,7 +2968,17 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
                     f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
                     file=sys.stderr,
                 )
-    return tart_python(vm_name, argv, script_bytes, timeout=timeout)
+    encoded_script = base64.b64encode(script_bytes).decode('ascii')
+    runner = (
+        'import base64, sys; '
+        'encoded = sys.argv[1]; '
+        'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
+        'exec(compile(base64.b64decode(encoded), "<supervisor-tart-python>", "exec"))'
+    )
+    return run(
+        [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv],
+        timeout=timeout,
+    )
 
 def guest_deploy_lock_dir(slug):
     return os.path.join(deploy_root, f'.guest-deploy-lock-{slug}')
@@ -7297,7 +7307,17 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
                     f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
                     file=sys.stderr,
                 )
-    return tart_python(vm_name, argv, script_bytes, timeout=timeout)
+    encoded_script = base64.b64encode(script_bytes).decode('ascii')
+    runner = (
+        'import base64, sys; '
+        'encoded = sys.argv[1]; '
+        'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
+        'exec(compile(base64.b64decode(encoded), "<supervisor-tart-python>", "exec"))'
+    )
+    return run(
+        [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv],
+        timeout=timeout,
+    )
 
 def guest_deploy_lock_dir(slug):
     return os.path.join(deploy_root, f'.guest-deploy-lock-{slug}')
