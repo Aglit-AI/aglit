@@ -740,16 +740,25 @@ export class ToolsProviderService {
           toolName: toolNameForMetrics,
         }
       );
+      const resultMetadata =
+        finalResult.metadata && typeof finalResult.metadata === 'object'
+          ? (finalResult.metadata as Record<string, unknown>)
+          : {};
+      const resultMeta = finalResult._meta ?? {};
+      const presentationActionLabel =
+        (typeof resultMetadata.actionLabel === 'string' && resultMetadata.actionLabel.trim()) ||
+        (typeof resultMeta.actionLabel === 'string' && resultMeta.actionLabel.trim()) ||
+        presentationToolReason;
       finalResult = {
         ...finalResult,
         metadata: {
-          ...(finalResult.metadata && typeof finalResult.metadata === 'object'
-            ? (finalResult.metadata as Record<string, unknown>)
-            : {}),
+          ...resultMetadata,
+          actionLabel: presentationActionLabel,
           toolReason: presentationToolReason,
         },
         _meta: {
-          ...finalResult._meta,
+          ...resultMeta,
+          actionLabel: presentationActionLabel,
           toolReason: presentationToolReason,
         },
       };

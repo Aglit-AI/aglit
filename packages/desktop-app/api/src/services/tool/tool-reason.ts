@@ -28,6 +28,37 @@ const GENERIC_ACTION_REASONS: Record<string, string> = {
   view: 'Viewing',
 };
 
+const TOOL_ACTION_REASONS: Record<string, Record<string, string>> = {
+  p1_chat: {
+    get: 'Getting chat details',
+    list: 'Listing chats',
+    search: 'Searching chats',
+    view: 'Viewing chat',
+  },
+  p1_desktop: {
+    accessibility: 'Reading desktop controls',
+    get_displays: 'Listing displays',
+    get_menu: 'Reading app menus',
+    list: 'Listing open windows',
+    list_apps: 'Listing open apps',
+    screenshot: 'Capturing desktop',
+    view: 'Viewing desktop',
+  },
+  p1_task: {
+    continue: 'Finding matching tasks',
+    get: 'Getting task details',
+    get_run: 'Getting task run details',
+    list: 'Listing tasks',
+    list_runs: 'Listing task runs',
+    summarize_workspace: 'Summarizing workspace tasks',
+  },
+  p1_todo: {
+    add: 'Adding todos',
+    mark_done: 'Completing a todo',
+    view: 'Listing todos',
+  },
+};
+
 /** Build a bounded presentation label from the canonical action only. */
 export function buildDefaultToolReason(actionType: string, meta: Record<string, any> = {}): string {
   const pickString = (...candidates: Array<unknown>): string | null => {
@@ -47,6 +78,11 @@ export function buildDefaultToolReason(actionType: string, meta: Record<string, 
       .trim()
       .toLowerCase()
       .replace(/[-\s]+/g, '_');
+    const toolName = pickString(meta?.toolName)?.toLowerCase() ?? '';
+    const toolReason = TOOL_ACTION_REASONS[toolName]?.[actionKey];
+    if (toolReason) {
+      return toolReason;
+    }
     const genericReason = GENERIC_ACTION_REASONS[actionKey];
     if (genericReason) {
       if (genericReason === 'Searching') {
