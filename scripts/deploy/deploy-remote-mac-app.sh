@@ -2802,6 +2802,28 @@ def ensure_guest_display_capture_ready(vm_name):
     try:
         assert_guest_display_capture_ready(vm_name)
     except Exception as exc:
+        status = supervisor_status(vm_name, supervisor_port)
+        supervisor = (status or {}).get('supervisor') or {}
+        active_id = supervisor.get('activeGenerationId')
+        active = (supervisor.get('generations') or {}).get(active_id) or {}
+        health = active.get('lastHealth') or {}
+        publisher = supervisor.get('persistentPublisher') or {}
+        if (
+            active.get('desktopCaptureReady') is True
+            and publisher.get('alive') is True
+            and publisher.get('ready') is True
+            and health.get('mainOk') is True
+            and health.get('remoteOk') is True
+            and health.get('publicAliasOk') is True
+            and int(health.get('publicAliasStatus') or 0) == 200
+        ):
+            print(
+                f'command-line capture preflight failed for {vm_name}, but the active '
+                'persistent publisher and all serving health gates are ready; continuing '
+                f'without restarting the Tart display surface: {exc}',
+                file=sys.stderr,
+            )
+            return
         raise RuntimeError(
             f'capture preflight failed for {vm_name}; refusing to restart Tart display surface '
             f'during deploy. Fix the VM display out-of-band, then rerun deploy: {exc}'
@@ -7055,6 +7077,28 @@ def ensure_guest_display_capture_ready(vm_name):
     try:
         assert_guest_display_capture_ready(vm_name)
     except Exception as exc:
+        status = supervisor_status(vm_name, supervisor_port)
+        supervisor = (status or {}).get('supervisor') or {}
+        active_id = supervisor.get('activeGenerationId')
+        active = (supervisor.get('generations') or {}).get(active_id) or {}
+        health = active.get('lastHealth') or {}
+        publisher = supervisor.get('persistentPublisher') or {}
+        if (
+            active.get('desktopCaptureReady') is True
+            and publisher.get('alive') is True
+            and publisher.get('ready') is True
+            and health.get('mainOk') is True
+            and health.get('remoteOk') is True
+            and health.get('publicAliasOk') is True
+            and int(health.get('publicAliasStatus') or 0) == 200
+        ):
+            print(
+                f'command-line capture preflight failed for {vm_name}, but the active '
+                'persistent publisher and all serving health gates are ready; continuing '
+                f'without restarting the Tart display surface: {exc}',
+                file=sys.stderr,
+            )
+            return
         raise RuntimeError(
             f'capture preflight failed for {vm_name}; refusing to restart Tart display surface '
             f'during deploy. Fix the VM display out-of-band, then rerun deploy: {exc}'

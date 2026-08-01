@@ -558,6 +558,23 @@ test('managed mac rollout upgrades changed supervisor only to bootstrap safe pro
   );
 });
 
+test('managed mac display preflight accepts only a fully healthy active publisher fallback', () => {
+  const capturePreflights = macDeployScript.match(
+    /def ensure_guest_display_capture_ready\(vm_name\):[\s\S]*?(?=\ndef tart_shell)/g
+  );
+  assert.equal(capturePreflights?.length, 2);
+  for (const preflight of capturePreflights) {
+    assert.match(preflight, /active\.get\('desktopCaptureReady'\) is True/);
+    assert.match(preflight, /publisher\.get\('alive'\) is True/);
+    assert.match(preflight, /publisher\.get\('ready'\) is True/);
+    assert.match(preflight, /health\.get\('mainOk'\) is True/);
+    assert.match(preflight, /health\.get\('remoteOk'\) is True/);
+    assert.match(preflight, /health\.get\('publicAliasOk'\) is True/);
+    assert.match(preflight, /int\(health\.get\('publicAliasStatus'\) or 0\) == 200/);
+    assert.match(preflight, /without restarting the Tart display surface/);
+  }
+});
+
 test('managed mac rollout skips a duplicate healthy build promotion', () => {
   const matchingBuildChecks = macDeployScript.match(
     /def matching_active_generation\(\):[\s\S]*?promotionSkippedMatchingBuild[\s\S]*?attempts = range\(1, 3\) if not success else \(\)/g
