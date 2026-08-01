@@ -564,6 +564,11 @@ test('managed mac display preflight accepts only a fully healthy active publishe
   );
   assert.equal(capturePreflights?.length, 2);
   for (const preflight of capturePreflights) {
+    assert.match(
+      preflight,
+      /guest = next\(\(item for item in guest_targets if item\.get\('vmName'\) == vm_name\)/
+    );
+    assert.match(preflight, /guest\.get\('supervisorPort'\)/);
     assert.match(preflight, /active\.get\('desktopCaptureReady'\) is True/);
     assert.match(preflight, /publisher\.get\('alive'\) is True/);
     assert.match(preflight, /publisher\.get\('ready'\) is True/);

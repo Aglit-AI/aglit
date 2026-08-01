@@ -2802,7 +2802,11 @@ def ensure_guest_display_capture_ready(vm_name):
     try:
         assert_guest_display_capture_ready(vm_name)
     except Exception as exc:
-        status = supervisor_status(vm_name, supervisor_port)
+        guest = next((item for item in guest_targets if item.get('vmName') == vm_name), {})
+        status = supervisor_status(
+            vm_name,
+            int(guest.get('supervisorPort') or os.environ.get('HOST_FANOUT_SUPERVISOR_PORT', '49118')),
+        )
         supervisor = (status or {}).get('supervisor') or {}
         active_id = supervisor.get('activeGenerationId')
         active = (supervisor.get('generations') or {}).get(active_id) or {}
@@ -7077,7 +7081,11 @@ def ensure_guest_display_capture_ready(vm_name):
     try:
         assert_guest_display_capture_ready(vm_name)
     except Exception as exc:
-        status = supervisor_status(vm_name, supervisor_port)
+        guest = next((item for item in guest_targets if item.get('vmName') == vm_name), {})
+        status = supervisor_status(
+            vm_name,
+            int(guest.get('supervisorPort') or os.environ.get('HOST_FANOUT_SUPERVISOR_PORT', '49118')),
+        )
         supervisor = (status or {}).get('supervisor') or {}
         active_id = supervisor.get('activeGenerationId')
         active = (supervisor.get('generations') or {}).get(active_id) or {}
