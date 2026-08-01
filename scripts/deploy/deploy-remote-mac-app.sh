@@ -4531,28 +4531,11 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
 def supervisor_supports_safe_promotion(vm_name, remote_port):
     status = supervisor_status(vm_name, remote_port)
     capabilities = ((status or {}).get('supervisor') or {}).get('capabilities') or {}
-    if (
+    return (
         capabilities.get('preservesUnpromotedCandidates') is True
         and capabilities.get('durablePromotionState') is True
-    ):
-        return True
-    script = r'''
-import os
-import subprocess
-
-service = f'gui/{os.getuid()}/ai.aglit.desktop.managed'
-result = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True)
-if result.returncode != 0:
-    raise RuntimeError(result.stderr.strip() or 'managed supervisor LaunchAgent is not loaded')
-for line in result.stdout.splitlines():
-    stripped = line.strip()
-    if stripped.startswith('program = '):
-        print(stripped[len('program = '):])
-        break
-'''.encode('utf-8')
-    result = supervisor_python(vm_name, [], script, timeout=10)
-    loaded_program = result.stdout.decode('utf-8').strip()
-    return '/.aglit-deploys/generations/' in loaded_program
+        and int(capabilities.get('mcpCanaryVerifyTimeoutMs') or 0) >= 120000
+    )
 
 def reap_supervisor(vm_name, remote_port, force=False):
     script = r'''
@@ -5859,10 +5842,9 @@ done''',
                     f'promoting canonical app through managed runtime supervisor for {generation_id}; '
                     'the replacement must pass health and desktop-capture gates'
                 )
-                # The stable supervisor owns the localhost controller listener. It must remain
-                # alive through candidate validation and promotion, even when the staged bundle
-                # contains newer supervisor code. Controller updates are staged for the next
-                # natural start; a routine rollout must never take chat/MCP/task routing offline.
+                # The stable supervisor owns the localhost controller listener. It remains alive when it
+                # satisfies the current readiness contract. If it does not, use the supervisor's durable
+                # generation-preserving restart contract to activate the new controller bytes.
                 active_before_handoff = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('activeGenerationId')
                 if not active_before_handoff:
                     raise RuntimeError('managed supervisor has no active generation before promotion')
@@ -5875,10 +5857,49 @@ done''',
                 )
                 promotion_app_path = stage_app
                 if supervisor_lacks_safe_promotion:
-                    raise RuntimeError(
-                        'running supervisor lacks zero-downtime safe-promotion support; refusing '
-                        'to restart the stable listener during a managed rollout'
+                    if not supervisor_fingerprint_changed:
+                        raise RuntimeError(
+                            'running supervisor lacks the current safe-promotion readiness contract '
+                            'and the staged build does not provide a newer controller'
+                        )
+                    previous_supervisor_app = pre_promotion_handoff['currentAppPath']
+                    previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                    candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                    print(
+                        'bootstrapping the current safe-promotion readiness contract from the staged '
+                        f'supervisor ({previous_fingerprint} -> {candidate_fingerprint})'
                     )
+                    install_staged_app_for_supervised_promotion(
+                        vm_name, stage_app, target_app, backup_app
+                    )
+                    supervised_canonical_replaced = True
+                    promotion_app_path = target_app
+                    set_managed_supervisor_app_path(vm_name, target_app)
+                    try:
+                        restart_supervisor(vm_name, supervisor_port)
+                        verify_managed_supervisor_handoff(
+                            vm_name,
+                            supervisor_port,
+                            active_before_handoff,
+                            candidate_fingerprint,
+                        )
+                    except Exception as handoff_error:
+                        restore_supervised_canonical_app(vm_name, target_app, backup_app)
+                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
+                        reload_managed_supervisor_launch_agent(vm_name)
+                        verify_managed_supervisor_handoff(
+                            vm_name,
+                            supervisor_port,
+                            active_before_handoff,
+                            previous_fingerprint,
+                        )
+                        raise RuntimeError(
+                            f'safe-promotion supervisor bootstrap failed and was rolled back: {handoff_error}'
+                        ) from handoff_error
+                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                        raise RuntimeError(
+                            'upgraded supervisor did not report the current safe-promotion readiness contract'
+                        )
                 if supervisor_fingerprint_changed:
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
@@ -8752,28 +8773,11 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
 def supervisor_supports_safe_promotion(vm_name, remote_port):
     status = supervisor_status(vm_name, remote_port)
     capabilities = ((status or {}).get('supervisor') or {}).get('capabilities') or {}
-    if (
+    return (
         capabilities.get('preservesUnpromotedCandidates') is True
         and capabilities.get('durablePromotionState') is True
-    ):
-        return True
-    script = r'''
-import os
-import subprocess
-
-service = f'gui/{os.getuid()}/ai.aglit.desktop.managed'
-result = subprocess.run(['launchctl', 'print', service], capture_output=True, text=True)
-if result.returncode != 0:
-    raise RuntimeError(result.stderr.strip() or 'managed supervisor LaunchAgent is not loaded')
-for line in result.stdout.splitlines():
-    stripped = line.strip()
-    if stripped.startswith('program = '):
-        print(stripped[len('program = '):])
-        break
-'''.encode('utf-8')
-    result = supervisor_python(vm_name, [], script, timeout=10)
-    loaded_program = result.stdout.decode('utf-8').strip()
-    return '/.aglit-deploys/generations/' in loaded_program
+        and int(capabilities.get('mcpCanaryVerifyTimeoutMs') or 0) >= 120000
+    )
 
 def reap_supervisor(vm_name, remote_port, force=False):
     script = r'''
@@ -10066,10 +10070,9 @@ done''',
                     f'promoting canonical app through managed runtime supervisor for {generation_id}; '
                     'the replacement must pass health and desktop-capture gates'
                 )
-                # The stable supervisor owns the localhost controller listener. It must remain
-                # alive through candidate validation and promotion, even when the staged bundle
-                # contains newer supervisor code. Controller updates are staged for the next
-                # natural start; a routine rollout must never take chat/MCP/task routing offline.
+                # The stable supervisor owns the localhost controller listener. It remains alive when it
+                # satisfies the current readiness contract. If it does not, use the supervisor's durable
+                # generation-preserving restart contract to activate the new controller bytes.
                 active_before_handoff = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('activeGenerationId')
                 if not active_before_handoff:
                     raise RuntimeError('managed supervisor has no active generation before promotion')
@@ -10082,10 +10085,49 @@ done''',
                 )
                 promotion_app_path = stage_app
                 if supervisor_lacks_safe_promotion:
-                    raise RuntimeError(
-                        'running supervisor lacks zero-downtime safe-promotion support; refusing '
-                        'to restart the stable listener during a managed rollout'
+                    if not supervisor_fingerprint_changed:
+                        raise RuntimeError(
+                            'running supervisor lacks the current safe-promotion readiness contract '
+                            'and the staged build does not provide a newer controller'
+                        )
+                    previous_supervisor_app = pre_promotion_handoff['currentAppPath']
+                    previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                    candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                    print(
+                        'bootstrapping the current safe-promotion readiness contract from the staged '
+                        f'supervisor ({previous_fingerprint} -> {candidate_fingerprint})'
                     )
+                    install_staged_app_for_supervised_promotion(
+                        vm_name, stage_app, target_app, backup_app
+                    )
+                    supervised_canonical_replaced = True
+                    promotion_app_path = target_app
+                    set_managed_supervisor_app_path(vm_name, target_app)
+                    try:
+                        restart_supervisor(vm_name, supervisor_port)
+                        verify_managed_supervisor_handoff(
+                            vm_name,
+                            supervisor_port,
+                            active_before_handoff,
+                            candidate_fingerprint,
+                        )
+                    except Exception as handoff_error:
+                        restore_supervised_canonical_app(vm_name, target_app, backup_app)
+                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
+                        reload_managed_supervisor_launch_agent(vm_name)
+                        verify_managed_supervisor_handoff(
+                            vm_name,
+                            supervisor_port,
+                            active_before_handoff,
+                            previous_fingerprint,
+                        )
+                        raise RuntimeError(
+                            f'safe-promotion supervisor bootstrap failed and was rolled back: {handoff_error}'
+                        ) from handoff_error
+                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                        raise RuntimeError(
+                            'upgraded supervisor did not report the current safe-promotion readiness contract'
+                        )
                 if supervisor_fingerprint_changed:
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')

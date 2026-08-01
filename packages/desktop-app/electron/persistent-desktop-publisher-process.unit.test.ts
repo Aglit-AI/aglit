@@ -1,6 +1,11 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
 import {
   canReusePersistentDesktopPublisher,
   isPersistentDesktopPublisherReadyStatus,
+  resolvePersistentDesktopPublisherArtifact,
 } from './persistent-desktop-publisher-process';
 
 describe('persistent desktop publisher process readiness', () => {
@@ -47,5 +52,89 @@ describe('persistent desktop publisher process readiness', () => {
         displayId: 2,
       })
     ).toBe(false);
+  });
+
+  it('prefers the runtime delta publisher over the stale app archive', () => {
+    const appPath = path.join(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-publisher-')),
+      'Aglit AI.app'
+    );
+    const relativeArtifact = path.join(
+      'dist-electron',
+      'desktop-app',
+      'electron',
+      'persistent-desktop-publisher.html'
+    );
+    const archivedArtifact = path.join(
+      appPath,
+      'Contents',
+      'Resources',
+      'app.asar',
+      relativeArtifact
+    );
+    const runtimeDeltaArtifact = path.join(
+      appPath,
+      'Contents',
+      'Resources',
+      'app.asar.unpacked',
+      relativeArtifact
+    );
+    fs.mkdirSync(path.dirname(archivedArtifact), { recursive: true });
+    fs.mkdirSync(path.dirname(runtimeDeltaArtifact), { recursive: true });
+    fs.writeFileSync(archivedArtifact, 'stale archive');
+    fs.writeFileSync(runtimeDeltaArtifact, 'current runtime delta');
+
+    try {
+      expect(
+        resolvePersistentDesktopPublisherArtifact(
+          { appPath, fingerprint: 'fingerprint-1' },
+          'persistent-desktop-publisher.html'
+        )
+      ).toBe(runtimeDeltaArtifact);
+    } finally {
+      fs.rmSync(path.dirname(appPath), { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the preload in the signed app archive', () => {
+    const appPath = path.join(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-publisher-')),
+      'Aglit AI.app'
+    );
+    const relativeArtifact = path.join(
+      'dist-electron',
+      'desktop-app',
+      'electron',
+      'persistent-desktop-publisher-preload.js'
+    );
+    const archivedArtifact = path.join(
+      appPath,
+      'Contents',
+      'Resources',
+      'app.asar',
+      relativeArtifact
+    );
+    const runtimeDeltaArtifact = path.join(
+      appPath,
+      'Contents',
+      'Resources',
+      'app.asar.unpacked',
+      relativeArtifact
+    );
+    fs.mkdirSync(path.dirname(archivedArtifact), { recursive: true });
+    fs.mkdirSync(path.dirname(runtimeDeltaArtifact), { recursive: true });
+    fs.writeFileSync(archivedArtifact, 'signed preload');
+    fs.writeFileSync(runtimeDeltaArtifact, 'runtime delta preload');
+
+    try {
+      expect(
+        resolvePersistentDesktopPublisherArtifact(
+          { appPath, fingerprint: 'fingerprint-1' },
+          'persistent-desktop-publisher-preload.js'
+        )
+      ).toBe(archivedArtifact);
+    } finally {
+      fs.rmSync(path.dirname(appPath), { recursive: true, force: true });
+    }
   });
 });

@@ -24,6 +24,14 @@ const entryPoints = {
 };
 const publisherRendererEntry = path.join(electronDir, 'persistent-desktop-publisher-renderer.ts');
 const publisherHtmlEntry = path.join(electronDir, 'persistent-desktop-publisher.html');
+const sqliteStorageWorkerEntry = path.join(
+  packageDir,
+  'api',
+  'src',
+  'services',
+  'core',
+  'sqlite-storage-worker.cjs'
+);
 
 for (const [name, entry] of Object.entries(entryPoints)) {
   if (!fs.existsSync(entry)) {
@@ -141,6 +149,21 @@ async function build() {
       }
     }
     fs.renameSync(tempOutDir, outDir);
+
+    // The SQLite worker runs in a separate worker_thread and therefore cannot be bundled into
+    // main.js. Keep the dev/runtime copy synchronized on every Electron build; otherwise local
+    // task recovery can execute a stale worker contract even while the TypeScript caller is fresh.
+    const sqliteStorageWorkerOut = path.join(
+      distDir,
+      'desktop-app',
+      'api',
+      'src',
+      'services',
+      'core',
+      'sqlite-storage-worker.cjs'
+    );
+    fs.mkdirSync(path.dirname(sqliteStorageWorkerOut), { recursive: true });
+    fs.copyFileSync(sqliteStorageWorkerEntry, sqliteStorageWorkerOut);
 
     console.log(`[build-electron-main] Wrote bundled Electron files to ${outDir}`);
   } catch (error) {

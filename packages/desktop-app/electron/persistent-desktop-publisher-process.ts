@@ -42,13 +42,13 @@ type BrowserWindowConstructor = new (
   options: Electron.BrowserWindowConstructorOptions
 ) => ElectronBrowserWindow;
 
-const publisherArtifact = (
+export const resolvePersistentDesktopPublisherArtifact = (
   release: PersistentDesktopPublisherRelease,
   filename: string
 ): string => {
   const candidates = release.appPath.endsWith('.app')
-    ? [
-        path.join(
+    ? (() => {
+        const archivedArtifact = path.join(
           release.appPath,
           'Contents',
           'Resources',
@@ -57,8 +57,8 @@ const publisherArtifact = (
           'desktop-app',
           'electron',
           filename
-        ),
-        path.join(
+        );
+        const runtimeDeltaArtifact = path.join(
           release.appPath,
           'Contents',
           'Resources',
@@ -67,8 +67,15 @@ const publisherArtifact = (
           'desktop-app',
           'electron',
           filename
-        ),
-      ]
+        );
+        // Hardened packaged builds validate preload code against the signed ASAR. Loading a
+        // runtime-delta preload leaves the bridge undefined even though renderer assets may be
+        // loaded from app.asar.unpacked. Keep the stable preload inside the signed archive while
+        // allowing the HTML/renderer implementation to follow the current runtime delta.
+        return filename === 'persistent-desktop-publisher-preload.js'
+          ? [archivedArtifact, runtimeDeltaArtifact]
+          : [runtimeDeltaArtifact, archivedArtifact];
+      })()
     : [
         path.join(
           path.dirname(release.appPath),
@@ -306,7 +313,10 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
       height: 240,
       title: 'Aglit Desktop Publisher',
       webPreferences: {
-        preload: publisherArtifact(release, 'persistent-desktop-publisher-preload.js'),
+        preload: resolvePersistentDesktopPublisherArtifact(
+          release,
+          'persistent-desktop-publisher-preload.js'
+        ),
         contextIsolation: true,
         nodeIntegration: false,
         backgroundThrottling: false,
@@ -317,7 +327,11 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     const process = new ElectronPublisherProcess(window);
     const webContentsId = window.webContents.id;
     processes.set(webContentsId, process);
-    window.on('closed', () => processes.delete(webContentsId));
+    // BrowserWindow's `closed` event can precede final renderer IPC while Chromium drains the
+    // renderer. Removing trust at that point turns an intentional publisher handoff into noisy
+    // "Untrusted persistent publisher IPC sender" failures. Keep the exact WebContents identity
+    // trusted until Electron confirms that the sender itself is destroyed.
+    window.webContents.once('destroyed', () => processes.delete(webContentsId));
     window.webContents.on('render-process-gone', (_event, details) => {
       console.error('[PersistentDesktopPublisher] renderer-process-gone', {
         pid: process.pid,
@@ -328,7 +342,9 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
       processes.delete(webContentsId);
       if (!window.isDestroyed()) window.destroy();
     });
-    await window.loadFile(publisherArtifact(release, 'persistent-desktop-publisher.html'));
+    await window.loadFile(
+      resolvePersistentDesktopPublisherArtifact(release, 'persistent-desktop-publisher.html')
+    );
     return process;
   });
 };

@@ -533,6 +533,7 @@ test('supervisor handoff preflight is deterministic and defers launch verificati
 });
 
 test('managed mac rollout upgrades changed supervisor only to bootstrap safe promotion', () => {
+  assert.match(macDeployScript, /capabilities\.get\('mcpCanaryVerifyTimeoutMs'\) or 0\) >= 120000/);
   const fingerprintPreflights = macDeployScript.match(
     /pre_promotion_handoff = preflight_managed_supervisor_handoff\([\s\S]*?supervisor_fingerprint_changed = bool\(pre_promotion_handoff\.get\('updateRequired'\)\)/g
   );
@@ -648,11 +649,20 @@ test('managed build identity fingerprints the complete packaged API and Electron
   assert.doesNotMatch(buildInfoScript, /const trackedRuntimeFiles = \[/);
 });
 
-test('managed fast-build reuse fingerprints dirty and untracked working-tree inputs', () => {
+test('managed runtime delta carries the standalone SQLite storage worker', () => {
+  assert.match(deployScript, /sqlite-storage-worker\.cjs/);
   assert.match(
     deployScript,
-    /git diff --name-only --diff-filter=ACDMRTUXB HEAD/
+    /fs\.copyFileSync\(builtSqliteStorageWorkerPath, stagedSqliteStorageWorkerPath\)/
   );
+  assert.match(
+    deployScript,
+    /!hasRuntimeEntrypoint \|\| !fs\.existsSync\(stagedSqliteStorageWorkerPath\)/
+  );
+});
+
+test('managed fast-build reuse fingerprints dirty and untracked working-tree inputs', () => {
+  assert.match(deployScript, /git diff --name-only --diff-filter=ACDMRTUXB HEAD/);
   assert.match(deployScript, /git ls-files --others --exclude-standard/);
   assert.match(deployScript, /managed-fast-build-v4/);
   assert.match(
@@ -661,10 +671,7 @@ test('managed fast-build reuse fingerprints dirty and untracked working-tree inp
   );
   assert.match(deployScript, /hash\.update\(fs\.readFileSync\(absolutePath\)\)/);
   assert.match(deployScript, /hash\.update\('deleted\\0'\)/);
-  assert.doesNotMatch(
-    deployScript,
-    /git ls-tree -r HEAD -- .*MANAGED_FAST_PATH_ALLOWED_PREFIXES/
-  );
+  assert.doesNotMatch(deployScript, /git ls-tree -r HEAD -- .*MANAGED_FAST_PATH_ALLOWED_PREFIXES/);
 });
 
 test('replacement supervisor restores the publisher from the active immutable generation', () => {

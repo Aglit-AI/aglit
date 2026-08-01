@@ -5839,12 +5839,30 @@ async function prepareManagedMacFastPayload({
       }
     );
     const stagedElectronDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'electron');
+    const sqliteStorageWorkerRelativePath = path.join(
+      'desktop-app',
+      'api',
+      'src',
+      'services',
+      'core',
+      'sqlite-storage-worker.cjs'
+    );
+    const stagedSqliteStorageWorkerPath = path.join(
+      unpackedDir,
+      'dist-electron',
+      sqliteStorageWorkerRelativePath
+    );
+    const builtSqliteStorageWorkerPath = path.join(
+      DESKTOP_APP_DIR,
+      'dist-electron',
+      sqliteStorageWorkerRelativePath
+    );
     let hasRuntimeEntrypoint = ['main.js', 'main.real.js'].some(entryName =>
       fs.existsSync(path.join(stagedElectronDir, entryName))
     );
-    if (!hasRuntimeEntrypoint) {
+    if (!hasRuntimeEntrypoint || !fs.existsSync(stagedSqliteStorageWorkerPath)) {
       log(
-        'Managed macOS runtime delta is missing the Electron main entrypoint; building only the required Electron entries.'
+        'Managed macOS runtime delta is missing a required Electron entry or SQLite worker; building the required Electron runtime.'
       );
       run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron', {
         cwd: DESKTOP_APP_DIR,
@@ -5863,12 +5881,16 @@ async function prepareManagedMacFastPayload({
         path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'build-info.json'),
         path.join(unpackedDir, 'dist-electron', 'desktop-app', 'build-info.json')
       );
+      fs.mkdirSync(path.dirname(stagedSqliteStorageWorkerPath), { recursive: true });
+      fs.copyFileSync(builtSqliteStorageWorkerPath, stagedSqliteStorageWorkerPath);
       hasRuntimeEntrypoint = ['main.js', 'main.real.js'].some(entryName =>
         fs.existsSync(path.join(stagedElectronDir, entryName))
       );
     }
-    if (!hasRuntimeEntrypoint) {
-      log('⚠️ Targeted Electron build did not produce a runtime entrypoint; rebuilding fully.');
+    if (!hasRuntimeEntrypoint || !fs.existsSync(stagedSqliteStorageWorkerPath)) {
+      log(
+        '⚠️ Targeted Electron build did not produce the required runtime entrypoint and SQLite worker; rebuilding fully.'
+      );
       fs.rmSync(MANAGED_FAST_MAC_RUNTIME_APP_PATH, { recursive: true, force: true });
       return prepareManagedMacFastPayload({
         changedFiles,

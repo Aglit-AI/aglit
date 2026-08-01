@@ -35,7 +35,26 @@ activity is older than the bounded idle grace, and no WebRTC peer remains connec
 The supervisor fails closed. Active tools never age out. Pending approval or input state remains
 provider work. Missing or unreadable drain/activity state never becomes idle because a timeout
 elapsed. Before changing generation state or clearing routing pins, the supervisor captures the
-generation process tree, requests termination, and verifies that every captured PID has exited.
+generation process tree. If that tree still contains a provider CLI, MCP bridge, or provider-owned
+tool descendant, the entire generation remains running; retaining only an orphaned child is not a
+valid handoff because the runtime still owns event delivery and finalization. After the provider
+tree drains, the supervisor requests generation termination and verifies that every captured PID
+has exited.
+
+Candidate readiness is also controller-versioned. The supervisor status capability includes the
+effective MCP canary timeout, and managed rollout treats controllers below the current 120-second
+contract as legacy even if they support durable generation state. When the staged build contains a
+newer controller, rollout uses the supervisor's generation-preserving restart contract, verifies
+that the same active generation and desktop-capture readiness were restored, and only then runs the
+candidate gate. This prevents a legacy 30-second controller from rejecting a healthy staged MCP
+before the controller containing the corrected readiness policy can become active.
+
+The persistent desktop publisher has a split packaged-code boundary during runtime-only rollout.
+Its preload remains inside the signed `app.asar`, where Electron's ASAR integrity policy permits it
+to create the IPC bridge. The publisher HTML and renderer may resolve from the current
+`app.asar.unpacked` runtime delta so publisher behavior can advance without selecting stale renderer
+assets. Replacement readiness therefore proves both boundaries: the signed preload must expose the
+bridge, and the current renderer must publish a session before the previous publisher is retired.
 
 A registered provider whose resolved session directory has been deleted is a deterministic orphan,
 not an idle-timeout case. Inactive recovery may signal its process group only when no tool is active
@@ -67,7 +86,7 @@ sequenceDiagram
     Provider-->>Runtime: process exit
     Runtime->>Runtime: release admission and memory
     Supervisor->>Runtime: read generation-scoped drain status
-    alt active, recent, or unreadable
+    alt active, recent, unreadable, or provider process still resident
         Supervisor->>Supervisor: preserve generation and pins
     else proven idle after grace
         Supervisor->>Runtime: terminate old generation tree
