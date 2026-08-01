@@ -5076,6 +5076,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             durablePromotionState: true,
             preservesProviderOwnedRuntimeTrees: true,
             standbyPreflight: true,
+            mcpCanaryVerifyTimeoutMs: MCP_CANARY_VERIFY_TIMEOUT_MS,
           },
           process: {
             pid: process.pid,

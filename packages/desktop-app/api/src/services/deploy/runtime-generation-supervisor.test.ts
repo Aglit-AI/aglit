@@ -538,6 +538,7 @@ describe('RuntimeGenerationSupervisor process handoff', () => {
     const body = JSON.parse(res.end.mock.calls[0][0]);
     expect(body.supervisor.capabilities.standbyPreflight).toBe(true);
     expect(body.supervisor.capabilities.preservesProviderOwnedRuntimeTrees).toBe(true);
+    expect(body.supervisor.capabilities.mcpCanaryVerifyTimeoutMs).toBeGreaterThanOrEqual(120_000);
     expect(body.supervisor.process).toMatchObject({ pid: process.pid, standby: true });
     expect(body.supervisor.process).toHaveProperty('appPath');
     expect(body.supervisor.process).toHaveProperty('buildInfo');
