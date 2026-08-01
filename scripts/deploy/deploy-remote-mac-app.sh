@@ -4484,7 +4484,9 @@ raise RuntimeError(f'build-info.json is missing or invalid under {app_path}')
     return json.loads(result.stdout.decode('utf-8'))
 
 def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint):
-    deadline = time.time() + 45
+    # A cold Electron supervisor must hydrate the preserved generation, tunnel, and publisher.
+    # Keep the identity/continuity gates strict while allowing realistic managed-VM startup time.
+    deadline = time.time() + 180
     last_error = None
     last_kickstart_at = 0
     while time.time() < deadline:
@@ -8727,7 +8729,9 @@ raise RuntimeError(f'build-info.json is missing or invalid under {app_path}')
     return json.loads(result.stdout.decode('utf-8'))
 
 def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, expected_fingerprint):
-    deadline = time.time() + 45
+    # A cold Electron supervisor must hydrate the preserved generation, tunnel, and publisher.
+    # Keep the identity/continuity gates strict while allowing realistic managed-VM startup time.
+    deadline = time.time() + 180
     last_error = None
     last_kickstart_at = 0
     while time.time() < deadline:
