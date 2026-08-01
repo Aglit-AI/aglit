@@ -1108,16 +1108,18 @@ else
     rm -rf "$source_runtime_root/$bundled_workspace_delta_entry"
     rm -rf "$source_runtime_root/$bundled_action_tools_delta_entry"
     rm -rf "$source_runtime_root/$bundled_chrome_extension_delta_entry"
-    while IFS= read -r framework_lib; do
-      [[ -n "$framework_lib" ]] || continue
-      rsync_args=(-a --inplace)
-      if [[ "${AGLIT_MANAGED_MAC_RSYNC_ITEMIZE:-0}" == "1" ]]; then
-        rsync_args+=(--itemize-changes)
-      fi
-      "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
-        "$framework_lib" \
-        "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_frameworks_dir")/"
-    done < <(find "$SOURCE_APP/Contents/Frameworks" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' | sort)
+    if [[ -d "$SOURCE_APP/Contents/Frameworks" ]]; then
+      while IFS= read -r framework_lib; do
+        [[ -n "$framework_lib" ]] || continue
+        rsync_args=(-a --inplace)
+        if [[ "${AGLIT_MANAGED_MAC_RSYNC_ITEMIZE:-0}" == "1" ]]; then
+          rsync_args+=(--itemize-changes)
+        fi
+        "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
+          "$framework_lib" \
+          "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_frameworks_dir")/"
+      done < <(find "$SOURCE_APP/Contents/Frameworks" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' | sort)
+    fi
     host_payload_executable_q="$(shell_quote "$host_payload_app/Contents/MacOS/Aglit AI")"
     if ! run_host_shell "test -f $host_payload_executable_q" >/dev/null 2>&1; then
       if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
@@ -4530,8 +4532,9 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
         time.sleep(1)
     raise RuntimeError(f'supervisor handoff verification failed: {last_error}')
 
-def supervisor_supports_safe_promotion(vm_name, remote_port):
-    status = supervisor_status(vm_name, remote_port)
+def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
+    if status is None:
+        status = supervisor_status(vm_name, remote_port)
     capabilities = ((status or {}).get('supervisor') or {}).get('capabilities') or {}
     return (
         capabilities.get('preservesUnpromotedCandidates') is True
@@ -5880,7 +5883,7 @@ done''',
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
                         restart_supervisor(vm_name, supervisor_port)
-                        verify_managed_supervisor_handoff(
+                        handoff_status = verify_managed_supervisor_handoff(
                             vm_name,
                             supervisor_port,
                             active_before_handoff,
@@ -5899,7 +5902,9 @@ done''',
                         raise RuntimeError(
                             f'safe-promotion supervisor bootstrap failed and was rolled back: {handoff_error}'
                         ) from handoff_error
-                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                    if not supervisor_supports_safe_promotion(
+                        vm_name, supervisor_port, status=handoff_status
+                    ):
                         raise RuntimeError(
                             'upgraded supervisor did not report the current safe-promotion readiness contract'
                         )
@@ -8775,8 +8780,9 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
         time.sleep(1)
     raise RuntimeError(f'supervisor handoff verification failed: {last_error}')
 
-def supervisor_supports_safe_promotion(vm_name, remote_port):
-    status = supervisor_status(vm_name, remote_port)
+def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
+    if status is None:
+        status = supervisor_status(vm_name, remote_port)
     capabilities = ((status or {}).get('supervisor') or {}).get('capabilities') or {}
     return (
         capabilities.get('preservesUnpromotedCandidates') is True
@@ -10111,7 +10117,7 @@ done''',
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
                         restart_supervisor(vm_name, supervisor_port)
-                        verify_managed_supervisor_handoff(
+                        handoff_status = verify_managed_supervisor_handoff(
                             vm_name,
                             supervisor_port,
                             active_before_handoff,
@@ -10130,7 +10136,9 @@ done''',
                         raise RuntimeError(
                             f'safe-promotion supervisor bootstrap failed and was rolled back: {handoff_error}'
                         ) from handoff_error
-                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                    if not supervisor_supports_safe_promotion(
+                        vm_name, supervisor_port, status=handoff_status
+                    ):
                         raise RuntimeError(
                             'upgraded supervisor did not report the current safe-promotion readiness contract'
                         )

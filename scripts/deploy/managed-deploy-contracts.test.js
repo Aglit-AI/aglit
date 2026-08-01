@@ -540,7 +540,7 @@ test('managed mac rollout upgrades changed supervisor only to bootstrap safe pro
   assert.equal(fingerprintPreflights?.length, 2);
 
   const guardedPromotions = macDeployScript.match(
-    /if supervisor_lacks_safe_promotion:[\s\S]*?if not supervisor_fingerprint_changed:[\s\S]*?verify_managed_supervisor_handoff\([\s\S]*?if not supervisor_supports_safe_promotion\(vm_name, supervisor_port\):/g
+    /if supervisor_lacks_safe_promotion:[\s\S]*?if not supervisor_fingerprint_changed:[\s\S]*?handoff_status = verify_managed_supervisor_handoff\([\s\S]*?if not supervisor_supports_safe_promotion\([\s\S]*?status=handoff_status[\s\S]*?\):/g
   );
   assert.equal(guardedPromotions?.length, 2);
   assert.doesNotMatch(
@@ -552,6 +552,10 @@ test('managed mac rollout upgrades changed supervisor only to bootstrap safe pro
     assert.match(promotion, /restore_supervised_canonical_app/);
     assert.match(promotion, /safe-promotion supervisor bootstrap failed and was rolled back/);
   }
+  assert.match(
+    macDeployScript,
+    /def supervisor_supports_safe_promotion\(vm_name, remote_port, status=None\):/
+  );
 });
 
 test('managed mac rollout skips a duplicate healthy build promotion', () => {
