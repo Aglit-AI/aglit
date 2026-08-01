@@ -5074,6 +5074,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           capabilities: {
             preservesUnpromotedCandidates: true,
             durablePromotionState: true,
+            preservesProviderOwnedRuntimeTrees: true,
             standbyPreflight: true,
           },
           process: {
