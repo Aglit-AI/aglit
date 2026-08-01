@@ -2591,7 +2591,10 @@ def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
-            tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
+            run(
+                [tart, 'exec', vm_name, '/bin/sh', '-lc', 'true'],
+                timeout=GUEST_METADATA_TIMEOUT_SECONDS,
+            )
             return
         except Exception as exc:
             raise RuntimeError(
@@ -6917,7 +6920,10 @@ def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
-            tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
+            run(
+                [tart, 'exec', vm_name, '/bin/sh', '-lc', 'true'],
+                timeout=GUEST_METADATA_TIMEOUT_SECONDS,
+            )
             return
         except Exception as exc:
             raise RuntimeError(

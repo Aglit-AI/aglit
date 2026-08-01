@@ -585,6 +585,18 @@ test('managed mac display preflight accepts only a fully healthy active publishe
   }
 });
 
+test('managed mac Tart readiness bypasses guest SSH routing', () => {
+  const readinessChecks = macDeployScript.match(
+    /def ensure_vm_running\(vm_name\):[\s\S]*?(?=\ndef ensure_vm_display)/g
+  );
+  assert.equal(readinessChecks?.length, 2);
+  for (const readiness of readinessChecks) {
+    assert.match(readiness, /\[tart, 'exec', vm_name, '\/bin\/sh', '-lc', 'true'\]/);
+    assert.match(readiness, /timeout=GUEST_METADATA_TIMEOUT_SECONDS/);
+    assert.doesNotMatch(readiness, /tart_shell\(vm_name, 'true'/);
+  }
+});
+
 test('managed mac canonical baseline probe retries transient guest shell failures', () => {
   const baselineProbes = macDeployScript.match(
     /def guest_target_app_exists\(vm_name, target_app\):[\s\S]*?(?=\ndef assert_guest_managed_launch_agent)/g
