@@ -5124,11 +5124,24 @@ def guest_target_app_exists(vm_name, target_app):
             last_error = exc
             if attempt < 3:
                 time.sleep(2)
-    print(
-        f'canonical app baseline probe failed for {vm_name} after 3 attempts: {last_error}',
-        file=sys.stderr,
-    )
-    return False
+    try:
+        run(
+            [tart, 'exec', vm_name, '/bin/sh', '-lc', f'test -d {q(target_app)}'],
+            timeout=15,
+        )
+        print(
+            f'direct guest baseline probe failed for {vm_name}; verified the canonical app '
+            'through a read-only Tart fallback',
+            file=sys.stderr,
+        )
+        return True
+    except Exception as fallback_error:
+        print(
+            f'canonical app baseline probe failed for {vm_name} after 3 direct attempts '
+            f'and a read-only Tart fallback: direct={last_error}; tart={fallback_error}',
+            file=sys.stderr,
+        )
+        return False
 
 def assert_guest_managed_launch_agent(vm_name):
     tart_shell(
@@ -9423,11 +9436,24 @@ def guest_target_app_exists(vm_name, target_app):
             last_error = exc
             if attempt < 3:
                 time.sleep(2)
-    print(
-        f'canonical app baseline probe failed for {vm_name} after 3 attempts: {last_error}',
-        file=sys.stderr,
-    )
-    return False
+    try:
+        run(
+            [tart, 'exec', vm_name, '/bin/sh', '-lc', f'test -d {q(target_app)}'],
+            timeout=15,
+        )
+        print(
+            f'direct guest baseline probe failed for {vm_name}; verified the canonical app '
+            'through a read-only Tart fallback',
+            file=sys.stderr,
+        )
+        return True
+    except Exception as fallback_error:
+        print(
+            f'canonical app baseline probe failed for {vm_name} after 3 direct attempts '
+            f'and a read-only Tart fallback: direct={last_error}; tart={fallback_error}',
+            file=sys.stderr,
+        )
+        return False
 
 def assert_guest_managed_launch_agent(vm_name):
     tart_shell(

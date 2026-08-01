@@ -595,7 +595,9 @@ test('managed mac canonical baseline probe retries transient guest shell failure
     assert.match(probe, /timeout=15/);
     assert.match(probe, /if attempt < 3:/);
     assert.match(probe, /time\.sleep\(2\)/);
-    assert.match(probe, /after 3 attempts/);
+    assert.match(probe, /\[tart, 'exec', vm_name/);
+    assert.match(probe, /read-only Tart fallback/);
+    assert.match(probe, /after 3 direct attempts/);
   }
 });
 
