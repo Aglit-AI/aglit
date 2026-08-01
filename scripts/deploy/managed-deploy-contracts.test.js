@@ -585,6 +585,20 @@ test('managed mac display preflight accepts only a fully healthy active publishe
   }
 });
 
+test('managed mac canonical baseline probe retries transient guest shell failures', () => {
+  const baselineProbes = macDeployScript.match(
+    /def guest_target_app_exists\(vm_name, target_app\):[\s\S]*?(?=\ndef assert_guest_managed_launch_agent)/g
+  );
+  assert.equal(baselineProbes?.length, 2);
+  for (const probe of baselineProbes) {
+    assert.match(probe, /for attempt in range\(1, 4\):/);
+    assert.match(probe, /timeout=15/);
+    assert.match(probe, /if attempt < 3:/);
+    assert.match(probe, /time\.sleep\(2\)/);
+    assert.match(probe, /after 3 attempts/);
+  }
+});
+
 test('managed mac rollout skips a duplicate healthy build promotion', () => {
   const matchingBuildChecks = macDeployScript.match(
     /def matching_active_generation\(\):[\s\S]*?promotionSkippedMatchingBuild[\s\S]*?attempts = range\(1, 3\) if not success else \(\)/g

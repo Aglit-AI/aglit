@@ -5115,11 +5115,20 @@ fi
     )
 
 def guest_target_app_exists(vm_name, target_app):
-    try:
-        tart_shell(vm_name, f'test -d {q(target_app)}', timeout=10)
-        return True
-    except Exception:
-        return False
+    last_error = None
+    for attempt in range(1, 4):
+        try:
+            tart_shell(vm_name, f'test -d {q(target_app)}', timeout=15)
+            return True
+        except Exception as exc:
+            last_error = exc
+            if attempt < 3:
+                time.sleep(2)
+    print(
+        f'canonical app baseline probe failed for {vm_name} after 3 attempts: {last_error}',
+        file=sys.stderr,
+    )
+    return False
 
 def assert_guest_managed_launch_agent(vm_name):
     tart_shell(
@@ -9405,11 +9414,20 @@ fi
     )
 
 def guest_target_app_exists(vm_name, target_app):
-    try:
-        tart_shell(vm_name, f'test -d {q(target_app)}', timeout=10)
-        return True
-    except Exception:
-        return False
+    last_error = None
+    for attempt in range(1, 4):
+        try:
+            tart_shell(vm_name, f'test -d {q(target_app)}', timeout=15)
+            return True
+        except Exception as exc:
+            last_error = exc
+            if attempt < 3:
+                time.sleep(2)
+    print(
+        f'canonical app baseline probe failed for {vm_name} after 3 attempts: {last_error}',
+        file=sys.stderr,
+    )
+    return False
 
 def assert_guest_managed_launch_agent(vm_name):
     tart_shell(
