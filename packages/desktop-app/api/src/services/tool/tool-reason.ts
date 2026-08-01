@@ -53,7 +53,7 @@ const TOOL_ACTION_REASONS: Record<string, Record<string, string>> = {
     summarize_workspace: 'Summarizing workspace tasks',
   },
   p1_todo: {
-    add: 'Adding todos',
+    add: 'Adding todo',
     mark_done: 'Completing a todo',
     view: 'Listing todos',
   },

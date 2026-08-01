@@ -4728,6 +4728,7 @@ export function RemoteChatPage({
             .getState()
             .markMessageAsSent(normalizedSessionId, clientMessageId);
         }
+        setError(null);
         useRemoteNewChatLaunchStore.getState().clearLaunch(normalizedSessionId);
         pendingRemoteNewChatLaunchRetryAttemptsRef.current.delete(normalizedSessionId);
         setRemoteNewChatLaunchGateVersion(version => version + 1);
