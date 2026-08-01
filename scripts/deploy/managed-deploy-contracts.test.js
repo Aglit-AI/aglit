@@ -577,6 +577,11 @@ test('managed mac display preflight accepts only a fully healthy active publishe
     assert.match(preflight, /health\.get\('publicAliasOk'\) is True/);
     assert.match(preflight, /int\(health\.get\('publicAliasStatus'\) or 0\) == 200/);
     assert.match(preflight, /without restarting the Tart display surface/);
+    const healthyPublisherSkip = preflight.indexOf('skipping command-line capture preflight');
+    const commandLinePreflight = preflight.indexOf('assert_guest_display_capture_ready(vm_name)');
+    assert.ok(healthyPublisherSkip >= 0);
+    assert.ok(commandLinePreflight >= 0);
+    assert.ok(healthyPublisherSkip < commandLinePreflight);
   }
 });
 

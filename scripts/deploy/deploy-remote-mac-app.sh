@@ -2799,6 +2799,31 @@ exit 64
     raise RuntimeError(detail)
 
 def ensure_guest_display_capture_ready(vm_name):
+    guest = next((item for item in guest_targets if item.get('vmName') == vm_name), {})
+    status = supervisor_status(
+        vm_name,
+        int(guest.get('supervisorPort') or os.environ.get('HOST_FANOUT_SUPERVISOR_PORT', '49118')),
+    )
+    supervisor = (status or {}).get('supervisor') or {}
+    active_id = supervisor.get('activeGenerationId')
+    active = (supervisor.get('generations') or {}).get(active_id) or {}
+    health = active.get('lastHealth') or {}
+    publisher = supervisor.get('persistentPublisher') or {}
+    if (
+        active.get('desktopCaptureReady') is True
+        and publisher.get('alive') is True
+        and publisher.get('ready') is True
+        and health.get('mainOk') is True
+        and health.get('remoteOk') is True
+        and health.get('publicAliasOk') is True
+        and int(health.get('publicAliasStatus') or 0) == 200
+    ):
+        print(
+            f'active persistent publisher and all serving health gates are ready for {vm_name}; '
+            'skipping command-line capture preflight to preserve the live display surface',
+            file=sys.stderr,
+        )
+        return
     try:
         assert_guest_display_capture_ready(vm_name)
     except Exception as exc:
@@ -7078,6 +7103,31 @@ exit 64
     raise RuntimeError(detail)
 
 def ensure_guest_display_capture_ready(vm_name):
+    guest = next((item for item in guest_targets if item.get('vmName') == vm_name), {})
+    status = supervisor_status(
+        vm_name,
+        int(guest.get('supervisorPort') or os.environ.get('HOST_FANOUT_SUPERVISOR_PORT', '49118')),
+    )
+    supervisor = (status or {}).get('supervisor') or {}
+    active_id = supervisor.get('activeGenerationId')
+    active = (supervisor.get('generations') or {}).get(active_id) or {}
+    health = active.get('lastHealth') or {}
+    publisher = supervisor.get('persistentPublisher') or {}
+    if (
+        active.get('desktopCaptureReady') is True
+        and publisher.get('alive') is True
+        and publisher.get('ready') is True
+        and health.get('mainOk') is True
+        and health.get('remoteOk') is True
+        and health.get('publicAliasOk') is True
+        and int(health.get('publicAliasStatus') or 0) == 200
+    ):
+        print(
+            f'active persistent publisher and all serving health gates are ready for {vm_name}; '
+            'skipping command-line capture preflight to preserve the live display surface',
+            file=sys.stderr,
+        )
+        return
     try:
         assert_guest_display_capture_ready(vm_name)
     except Exception as exc:
