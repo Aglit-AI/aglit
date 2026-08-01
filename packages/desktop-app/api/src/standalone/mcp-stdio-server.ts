@@ -791,25 +791,6 @@ const normalizeToolsResponseForMcp = (response: any): any[] => {
 
 type ToolApprovalMode = 'all' | 'read_only' | 'intelligent' | 'none';
 
-const getToolApprovalModeForMcp = async (): Promise<ToolApprovalMode> => {
-  try {
-    const settingsUrl = resolveTargetUrl('/system/settings');
-    const settingsResponse = await makeHttpRequest(settingsUrl.toString());
-    const mode = settingsResponse?.settings?.toolApprovalMode;
-    if (mode === 'all' || mode === 'read_only' || mode === 'intelligent' || mode === 'none') {
-      return mode;
-    }
-  } catch (error) {
-    process.stderr.write(
-      `⚠️ [MCP Stdio] Failed to read tool approval mode; defaulting to intelligent: ${
-        error instanceof Error ? error.message : String(error)
-      }\n`
-    );
-  }
-
-  return 'intelligent';
-};
-
 const withTimeout = async <T>(
   promise: Promise<T>,
   timeoutMs: number,
@@ -828,6 +809,29 @@ const withTimeout = async <T>(
       clearTimeout(timeout);
     }
   }
+};
+
+const getToolApprovalModeForMcp = async (): Promise<ToolApprovalMode> => {
+  try {
+    const settingsUrl = resolveTargetUrl('/system/settings');
+    const settingsResponse = await withTimeout(
+      makeHttpRequest(settingsUrl.toString()),
+      TOOL_METADATA_FETCH_TIMEOUT_MS,
+      `Timed out fetching tool approval mode after ${TOOL_METADATA_FETCH_TIMEOUT_MS}ms`
+    );
+    const mode = settingsResponse?.settings?.toolApprovalMode;
+    if (mode === 'all' || mode === 'read_only' || mode === 'intelligent' || mode === 'none') {
+      return mode;
+    }
+  } catch (error) {
+    process.stderr.write(
+      `⚠️ [MCP Stdio] Failed to read tool approval mode; defaulting to intelligent: ${
+        error instanceof Error ? error.message : String(error)
+      }\n`
+    );
+  }
+
+  return 'intelligent';
 };
 
 const fetchToolsForMcp = async (toolIds: string[]): Promise<any[]> => {
