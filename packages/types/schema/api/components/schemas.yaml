@@ -169,7 +169,7 @@ components:
                   description: A concise, specific description of what this tool call will accomplish. Describe the actual action and purpose, not just "Using a tool". Examples - "Searching for Journal pages in Notion", "Navigating to news.yahoo.com to find today's headlines", "Reading the user's calendar events for today".
                 x_aglit_ai_tool_approval_image:
                   type: string
-                  description: Optional session-scoped image or proof asset shown above the normal approval preview and attached to mobile approval notifications. Use it for opaque actions such as a terminal deploy; avoid it when browser or desktop previews already show the action clearly.
+                  description: Optional approval image that must reference a recent, nonblank, existing /session-assets/<agentId>/<sessionId>/... image from the exact executing agent/session. Required for deployment/release, completed-form submission, and other approval-gated actions without a canonical browser or desktop pre-action preview; shown above the normal approval preview and attached to mobile approval notifications.
         _meta:
           type: object
           description: Optional metadata for the request
@@ -2198,6 +2198,7 @@ components:
           description: Workspace that owns the task and its ticket counter.
         chatSessionId:
           type: string
+          nullable: true
           description: Chat session mapped to this task, when the task represents a chat.
         requestedByEmail:
           type: string
@@ -2217,6 +2218,20 @@ components:
           description: Task or ticket identifiers that must complete before this task should run.
           items:
             type: string
+        requiredResources:
+          type: array
+          description: Exclusive resources that must be acquired before provider launch.
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, id]
+            properties:
+              kind:
+                type: string
+                enum: [physical_iphone]
+              id:
+                type: string
+                minLength: 1
         status:
           type: string
           enum: [draft, active, paused, completed]

@@ -205,6 +205,23 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).not.toContain('agentId=');
   });
 
+  it('routes scoped approval decisions by device and workspace without agentId', () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/devices/device_demo_123/workspaces/ws_demo_123/chats/session_demo_123'
+    );
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
+    const url = (api as any).withRemoteApprovalScope(
+      '/remote-access/api/tools/approval/approval_demo_123/reject'
+    );
+    expect(String(url)).toContain('/remote-access/api/tools/approval/approval_demo_123/reject');
+    expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).toContain('deviceId=device_demo_123');
+    expect(String(url)).not.toContain('agentId=');
+  });
+
   it('does not add the public /api namespace to desktop local runtime init calls', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse(200, { success: true, sessionId: 'session_demo_123' })

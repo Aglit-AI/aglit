@@ -8,6 +8,7 @@ import { applyRemoteAccessApiRoutes } from '../remote-access-api-worker';
 import {
   type CloudflareRealtimeSessionRecord,
   createCloudflareRealtimeSession,
+  listCloudflareRealtimeSessionsForScope,
   listCloudflareRealtimeSessionsForSourceScope,
   loadCloudflareRealtimeSession,
   storeCloudflareRealtimeSession,
@@ -766,6 +767,81 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       expect(observedPaths).toEqual([
         '/v1/apps/realtime-app/sessions/viewer-session/datachannels/establish',
         '/v1/apps/realtime-app/sessions/viewer-session/datachannels/new',
+        '/v1/apps/realtime-app/sessions/viewer-session/datachannels/close',
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('keeps a realtime session retryable until provider cleanup succeeds', async () => {
+    const env = await createEnv();
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'viewer-session',
+      participantId: 'viewer-id',
+      participantRole: 'viewer',
+      participantSubject: 'google_viewer',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      streamId: 'display-1',
+      createdAt: new Date().toISOString(),
+      tracks: [{ location: 'remote', mid: '1', trackName: 'desktop-video' }],
+      dataChannels: [{ location: 'local', dataChannelName: 'viewer-input', id: 2 }],
+    });
+
+    let failTrackCleanup = true;
+    const observedPaths: string[] = [];
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      observedPaths.push(path);
+      if (path.endsWith('/tracks/close') && failTrackCleanup) {
+        return new Response(
+          JSON.stringify({ errors: [{ code: 'cleanup_failed', message: 'retry cleanup' }] }),
+          { status: 503, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ tracks: [], dataChannels: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const closeUrl = `https://app.aglit.ai${basePath}/viewer-session`;
+      const failedClose = await createApp().request(
+        closeUrl,
+        viewerRequest({ agentId: 'agent-1' }, 'DELETE'),
+        env
+      );
+      expect(failedClose.status).toBe(502);
+      await expect(loadCloudflareRealtimeSession(env, 'viewer-session')).resolves.toMatchObject({
+        realtimeSessionId: 'viewer-session',
+      });
+
+      failTrackCleanup = false;
+      const retriedClose = await createApp().request(
+        closeUrl,
+        viewerRequest({ agentId: 'agent-1' }, 'DELETE'),
+        env
+      );
+      expect(retriedClose.status).toBe(200);
+      await expect(retriedClose.json()).resolves.toEqual({ success: true });
+      await expect(loadCloudflareRealtimeSession(env, 'viewer-session')).resolves.toBeNull();
+      await expect(
+        listCloudflareRealtimeSessionsForScope(env, {
+          deviceId: 'device-1',
+          workspaceId: 'workspace-1',
+          chatSessionId: 'chat-1',
+          agentId: 'agent-1',
+        })
+      ).resolves.toEqual([]);
+      expect(observedPaths).toEqual([
+        '/v1/apps/realtime-app/sessions/viewer-session/tracks/close',
+        '/v1/apps/realtime-app/sessions/viewer-session/datachannels/close',
+        '/v1/apps/realtime-app/sessions/viewer-session/tracks/close',
         '/v1/apps/realtime-app/sessions/viewer-session/datachannels/close',
       ]);
     } finally {

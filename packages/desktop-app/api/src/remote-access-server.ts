@@ -25,6 +25,7 @@ import { Readable } from 'stream';
 import { container } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-scheme';
 import { PathManager } from './utils/path-manager';
+import { copyLoopbackAuthorizationHeaders } from './utils/loopback-authorization-headers';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware';
 import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware';
 import {
@@ -62,6 +63,7 @@ import { FileStorageManager } from './services/core/file-storage-manager';
 import { WindowRecordingService } from './services/core/window/window-recording-service';
 import { filterDrainBlockingToolExecutions } from './services/deploy/runtime-drain-accounting';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
+import { TaskService } from './services/task/task-service';
 import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
 import { resolveManagedWorkspacePrimaryAgentId } from './services/workspace/workspace-service';
 import {
@@ -3151,39 +3153,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return;
       }
       const targetUrl = `${getMainServerUrl()}${options.targetPath ?? req.originalUrl}`;
-      const headers: Record<string, string> = {
-        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-        ...(req.headers['x-aglit-authorization']
-          ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
-          : {}),
-        ...(req.headers['x-aglit-user-token']
-          ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
-          : {}),
-        ...(req.headers['x-aglit-model-proxy-token']
-          ? { 'x-aglit-model-proxy-token': req.headers['x-aglit-model-proxy-token'] as string }
-          : {}),
-        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
-      };
-      const cloudflareEmailHeader =
-        (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
-        (req.headers['cf-access-authenticated-user-email'] as string | undefined);
-      if (cloudflareEmailHeader) {
-        headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
-      }
-      if (typeof req.headers['x-aglit-user-email'] === 'string') {
-        headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
-      }
-      for (const headerName of [
-        'x-aglit-worker-email-version',
-        'x-aglit-worker-email-algorithm',
-        'x-aglit-worker-email-timestamp',
-        'x-aglit-worker-email-nonce',
-        'x-aglit-worker-email-signature',
-      ]) {
-        if (typeof req.headers[headerName] === 'string') {
-          headers[headerName] = req.headers[headerName] as string;
-        }
-      }
+      const headers = copyLoopbackAuthorizationHeaders(req.headers);
       if (typeof req.headers['content-type'] === 'string') {
         headers['Content-Type'] = req.headers['content-type'] as string;
       }
@@ -3259,7 +3229,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   const buildSessionAssetProxyHeaders = (req: any): Record<string, string> => {
-    const headers: Record<string, string> = {};
+    const headers = copyLoopbackAuthorizationHeaders(req);
     const setIfPresent = (sourceName: string, targetName?: string) => {
       const value = getFirstHeaderValue(req.headers?.[sourceName]);
       if (value) {
@@ -3590,7 +3560,53 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       collectFromCollection(mapping?.browserSnapshotsBySession);
       collectFromCollection(mapping?.terminalSnapshotsBySession);
 
-      if (allowedSessionIds.size > 0 && !allowedSessionIds.has(requestedSessionId)) {
+      const normalizeSessionAssetPath = (value: unknown): string | null => {
+        if (typeof value !== 'string' || !value.trim().startsWith('/session-assets/')) {
+          return null;
+        }
+        try {
+          return value
+            .trim()
+            .split('?')[0]
+            .split('/')
+            .filter(Boolean)
+            .map(segment => decodeURIComponent(segment))
+            .join('/');
+        } catch {
+          return null;
+        }
+      };
+      const requestedAssetPath = normalizeSessionAssetPath(`/session-assets${normalizedPath}`);
+      const authorizedTaskImagePaths = new Set<string>();
+      const workspaceId =
+        typeof req.aglitAccess?.workspaceId === 'string' && req.aglitAccess.workspaceId.trim()
+          ? req.aglitAccess.workspaceId.trim()
+          : undefined;
+      const taskService = container.resolve(TaskService);
+      const tasks = await taskService.listTasks({
+        ...(workspaceId ? { workspaceId, defaultWorkspaceId: workspaceId } : {}),
+        includeLatestRuns: false,
+        includeFastRunState: false,
+      });
+      for (const task of tasks) {
+        for (const attachment of task.imageAttachments ?? []) {
+          if (attachment.agentId !== agentId) continue;
+          const normalizedAttachmentPath = normalizeSessionAssetPath(attachment.imageAssetUri);
+          if (normalizedAttachmentPath) {
+            authorizedTaskImagePaths.add(normalizedAttachmentPath);
+          }
+        }
+      }
+      const isAuthorizedTaskImage =
+        requestedAssetPath !== null && authorizedTaskImagePaths.has(requestedAssetPath);
+      const isDedicatedTaskImagePath = segments.slice(2).includes('task-images');
+
+      if (
+        (!isAuthorizedTaskImage && isDedicatedTaskImagePath) ||
+        (!isAuthorizedTaskImage &&
+          allowedSessionIds.size > 0 &&
+          !allowedSessionIds.has(requestedSessionId))
+      ) {
         return res.status(403).json({
           error: 'Forbidden',
           message: 'Requested session asset is not available for this remote chat session',

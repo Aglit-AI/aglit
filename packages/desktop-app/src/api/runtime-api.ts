@@ -817,7 +817,10 @@ const isTransientRemoteTunnelErrorValue = (error: unknown): boolean => {
 // Context Detection
 // ============================================================================
 
-const detectContext = (locationOverride?: { hostname?: string; pathname?: string }): ChatContext => {
+const detectContext = (locationOverride?: {
+  hostname?: string;
+  pathname?: string;
+}): ChatContext => {
   if (typeof window === 'undefined') {
     return 'desktop';
   }
@@ -836,8 +839,7 @@ const detectContext = (locationOverride?: { hostname?: string; pathname?: string
   }
 
   const runtimeLocation = locationOverride ?? window.location;
-  const pathname =
-    typeof runtimeLocation?.pathname === 'string' ? runtimeLocation.pathname : '';
+  const pathname = typeof runtimeLocation?.pathname === 'string' ? runtimeLocation.pathname : '';
   // In Electron, prefer desktop context unless we're explicitly on a remote-access route.
   // This prevents leaked remote globals from forcing desktop pages into remote mode.
   if (
@@ -2643,17 +2645,10 @@ export class RuntimeAPI {
   }
 
   private withRemoteApprovalScope(path: string): string {
-    const scopedPath = withScopedRemoteWorkspaceContext(path);
-    if (this.context !== 'remote') {
-      return scopedPath;
-    }
-    const targetAgentId =
-      normalizeRuntimeAgentId(this.agentId) ??
-      normalizeRuntimeAgentId(useRemoteScopeStore.getState().activeContext?.resolvedAgentId) ??
-      getExplicitAgentIdFromLocation();
-    return targetAgentId
-      ? appendQueryParamIfMissing(scopedPath, 'agentId', targetAgentId)
-      : scopedPath;
+    // Approval IDs are resolved against authoritative pending state on the selected device.
+    // Keep remote routing device/workspace scoped; an agent ID is not tunnel identity and can
+    // point the public proxy at stale agent-scoped transport metadata.
+    return withScopedRemoteWorkspaceContext(path);
   }
 
   // ---------------------------------------------------------------------------

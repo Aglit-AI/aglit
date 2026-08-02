@@ -17,17 +17,9 @@ x-aglit-public-api-client:
     - /api/models/
     - /api/subdomains/
     - /api/subscriptions/
+    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/
   includeExact:
     - /api/demo-requests
-    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions
-    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/tracks
-    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/renegotiate
-    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/tracks/close
-    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/establish
-    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels
-    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/close
-    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/agents/{agentId}/viewer-source
-    - /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/agents/{agentId}/orchestration
   exclude:
     - /api/companies/aglits/proposals
     - /api/companies/aglits/proposals/{proposalId}/approve
@@ -106,6 +98,53 @@ paths:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
         '503':
           description: Cloudflare Realtime SFU is not configured or the target runtime cannot be verified.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}:
+    delete:
+      operationId: close_remote_desktop_realtime_session
+      summary: Close a scoped Cloudflare Realtime SFU session
+      description: Authenticates the exact stored viewer or managed-device publisher session, closes its provider tracks and data channels, and removes its scoped session indexes.
+      parameters:
+        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
+        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
+        - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
+      responses:
+        '200':
+          description: Scoped SFU session closed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimeCloseSessionResponse'
+        '400':
+          description: Invalid or incomplete scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '401':
+          description: Authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: Session scope is not authorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '404':
+          description: Scoped SFU session not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '502':
+          description: Cloudflare Realtime SFU rejected provider cleanup.
           content:
             application/json:
               schema:
@@ -2312,6 +2351,16 @@ components:
             - viewer
         sessionDescription:
           $ref: '#/components/schemas/CloudflareRealtimeSessionDescription'
+    RemoteDesktopRealtimeCloseSessionResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
+          enum:
+            - true
     RemoteDesktopRealtimeTracksRequest:
       type: object
       additionalProperties: false

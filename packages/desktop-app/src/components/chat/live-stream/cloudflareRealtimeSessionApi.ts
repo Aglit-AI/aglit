@@ -16,7 +16,7 @@ export type CloudflareRealtimeManagedDeviceTransportRequest = {
   body: Record<string, unknown>;
   deviceId: string;
   keyFingerprint: string;
-  method: 'POST' | 'PUT';
+  method: 'DELETE' | 'POST' | 'PUT';
   path: string;
 };
 
@@ -36,6 +36,7 @@ type ScopedRequestBase = {
 export type CloudflareRealtimeOrchestrationRequest = ScopedRequestBase &
   (
     | { action: 'create-session'; sessionPurpose?: 'control' }
+    | { action: 'close-session'; realtimeSessionId: string }
     | {
         action: 'add-tracks';
         realtimeSessionId: string;
@@ -111,6 +112,12 @@ export const buildCloudflareRealtimePublicApiRequest = (
   }
   const sessionPath = `${scopePath}/sessions/${encodePathPart(request.realtimeSessionId)}`;
   switch (request.action) {
+    case 'close-session':
+      return {
+        method: 'DELETE',
+        path: sessionPath,
+        body: {},
+      };
     case 'add-tracks':
       return {
         method: 'POST',
@@ -192,6 +199,13 @@ export const createCloudflareRealtimeSessionApi = (
         throw new Error('Cloudflare Realtime session bootstrap returned no sessionId');
       }
       return { sessionId: response.sessionId, iceServers: options.iceServers };
+    },
+    async closeSession(sessionId) {
+      await options.invoke({
+        ...base,
+        action: 'close-session',
+        realtimeSessionId: sessionId,
+      });
     },
     async addTracks(input) {
       const response = await options.invoke({

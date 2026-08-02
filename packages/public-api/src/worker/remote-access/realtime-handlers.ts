@@ -19,6 +19,7 @@ export const matchManagedDeviceRealtimeAuthRoute = (
   const normalizedMethod = method.trim().toUpperCase();
   const methodMatches =
     (normalizedMethod === 'POST' && suffix === '/sessions') ||
+    (normalizedMethod === 'DELETE' && /^\/sessions\/[^/]+$/.test(suffix)) ||
     (normalizedMethod === 'GET' && /^\/agents\/[^/]+\/orchestration$/.test(suffix)) ||
     (normalizedMethod === 'POST' &&
       /^\/sessions\/[^/]+\/(tracks|datachannels|datachannels\/establish)$/.test(suffix)) ||
@@ -35,6 +36,7 @@ export const matchManagedDeviceRealtimeAuthRoute = (
 
 export type RemoteDesktopRealtimeHandlers = {
   createSession: any;
+  closeSession: any;
   addTracks: any;
   renegotiateSession: any;
   closeTracks: any;
@@ -50,6 +52,7 @@ export const registerRemoteDesktopRealtimeRoutes = (
   handlers: RemoteDesktopRealtimeHandlers
 ): void => {
   app.post(REMOTE_DESKTOP_REALTIME_SESSIONS_PATH, handlers.createSession);
+  app.delete(REMOTE_DESKTOP_REALTIME_SESSION_PATH, handlers.closeSession);
   app.post(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/tracks`, handlers.addTracks);
   app.put(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/renegotiate`, handlers.renegotiateSession);
   app.put(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/tracks/close`, handlers.closeTracks);

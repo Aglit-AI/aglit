@@ -19,6 +19,8 @@ import {
 const ROUTES = {
   create:
     '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions',
+  session:
+    '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId',
   tracks:
     '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks',
   renegotiate:
@@ -149,6 +151,14 @@ export const createCloudflareRealtimeViewerInvoker =
           sessionDescription: normalizeDescription(response.sessionDescription),
           sessionId: response.sessionId,
         };
+      }
+      case 'close-session': {
+        const input = {
+          ...scopedSession,
+          realtimeSessionId: request.realtimeSessionId,
+        } satisfies PublicApiRouteInput<typeof ROUTES.session>;
+        await client.invoke(ROUTES.session, input);
+        return {};
       }
       case 'add-tracks': {
         const input = {

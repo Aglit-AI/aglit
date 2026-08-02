@@ -2165,10 +2165,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
         ? normalizePrimaryAssistantAgentId(workspaceReferenceResources.agents[0]?.id)
         : null;
     if (!isDefaultSelectedWorkspace) {
+      // Remote code-backed workspaces own their resource contents. A stored workspace
+      // record can lag the package manifest (for example, retaining root-agent after
+      // the workspace primary moved to aglit-agle-agent), so prefer the resolved code
+      // resource before operational metadata from the stored workspace record.
       return (
-        normalizedPrimaryAssistantId ||
-        resolvedRemotePrimaryAssistantId ||
         resourcePrimaryAssistantId ||
+        resolvedRemotePrimaryAssistantId ||
+        normalizedPrimaryAssistantId ||
         ROOT_AGENT_ID
       );
     }
@@ -2437,6 +2441,36 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => workspaceAgents.find(agent => agent.id === selectedAssistantId) || null,
     [selectedAssistantId, workspaceAgents]
   );
+  React.useEffect(() => {
+    if (
+      !isRemoteScopedPage ||
+      isResolvingRoutedWorkspace ||
+      !selectedAssistantId ||
+      selectedAssistant ||
+      workspaceAgents.length === 0
+    ) {
+      return;
+    }
+
+    // A persisted employee or stored workspace primary can lag a code-backed
+    // workspace package. Once the authoritative resource list is available,
+    // recover to its primary/first valid employee instead of trapping the user
+    // behind a repair card for an agent that cannot exist in this workspace.
+    const nextAssistant =
+      workspaceAgents.find(agent =>
+        workspaceReferenceResources.agents.some(resource => resource.id === agent.id)
+      ) ?? workspaceAgents[0];
+    if (nextAssistant?.id && nextAssistant.id !== selectedAssistantId) {
+      setSelectedAssistantId(nextAssistant.id);
+    }
+  }, [
+    isRemoteScopedPage,
+    isResolvingRoutedWorkspace,
+    selectedAssistant,
+    selectedAssistantId,
+    workspaceAgents,
+    workspaceReferenceResources.agents,
+  ]);
   const selectedEmployeeRepairNeeded = Boolean(
     isRemoteScopedPage &&
     selectedAssistantId &&

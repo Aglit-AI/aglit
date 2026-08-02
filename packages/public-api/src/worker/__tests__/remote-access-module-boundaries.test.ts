@@ -99,6 +99,7 @@ describe('remote access module boundaries', () => {
     const respond = (name: string) => (c: any) => c.text(name);
     registerRemoteDesktopRealtimeRoutes(app, {
       createSession: respond('create'),
+      closeSession: respond('close-session'),
       addTracks: respond('tracks'),
       renegotiateSession: respond('renegotiate'),
       closeTracks: respond('close-tracks'),
@@ -113,6 +114,9 @@ describe('remote access module boundaries', () => {
       .replace(':sessionId', 'chat-1');
     expect((await app.request(`${path}/sessions`, { method: 'POST' })).status).toBe(200);
     expect(
+      await (await app.request(`${path}/sessions/realtime-1`, { method: 'DELETE' })).text()
+    ).toBe('close-session');
+    expect(
       await (await app.request(`${path}/agents/agent-1/orchestration`, { method: 'GET' })).text()
     ).toBe('orchestration');
   });
@@ -124,6 +128,9 @@ describe('remote access module boundaries', () => {
     expect(matchManagedDeviceRealtimeAuthRoute('POST', `${path}/sessions`)).toEqual({
       deviceId: 'device-1',
     });
+    expect(
+      matchManagedDeviceRealtimeAuthRoute('DELETE', `${path}/sessions/realtime-1`)
+    ).toEqual({ deviceId: 'device-1' });
     expect(
       matchManagedDeviceRealtimeAuthRoute(
         'POST',

@@ -11644,7 +11644,7 @@ const authorizeRealtimeSessionOperation = async (
   const rawBody = await c.req.text();
   let body: Record<string, unknown> | null = null;
   try {
-    body = asRecord(rawBody ? JSON.parse(rawBody) : null);
+    body = rawBody ? asRecord(JSON.parse(rawBody)) : {};
   } catch {
     body = null;
   }
@@ -11728,6 +11728,51 @@ const authorizeRealtimeSessionOperation = async (
   return { record, body, rawBody };
 };
 
+const handleCloseRemoteDesktopRealtimeSession = async (c: HonoRequestContext) => {
+  const respond = createRealtimeResponse(c);
+  const authorized = await authorizeRealtimeSessionOperation(c);
+  if (authorized instanceof Response) return authorized;
+
+  const tracks = (authorized.record.tracks ?? []).flatMap(track => {
+    const mid = trimOptionalString(track.mid);
+    return mid ? [{ mid }] : [];
+  });
+  const dataChannels = (authorized.record.dataChannels ?? []).flatMap(channel =>
+    typeof channel.id === 'number' ? [{ id: channel.id }] : []
+  );
+  const cleanupOperations: Array<Promise<Record<string, unknown>>> = [];
+  if (tracks.length > 0) {
+    cleanupOperations.push(
+      callCloudflareRealtime(getRemoteEnv(c), {
+        action: 'close-tracks',
+        realtimeSessionId: authorized.record.realtimeSessionId,
+        body: { tracks, force: true },
+      })
+    );
+  }
+  if (dataChannels.length > 0) {
+    cleanupOperations.push(
+      callCloudflareRealtime(getRemoteEnv(c), {
+        action: 'close-datachannels',
+        realtimeSessionId: authorized.record.realtimeSessionId,
+        body: { dataChannels },
+      })
+    );
+  }
+
+  const cleanupResults = await Promise.allSettled(cleanupOperations);
+  const failedCleanup = cleanupResults.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected'
+  );
+  if (failedCleanup) {
+    return handleCloudflareRealtimeError(failedCleanup.reason, respond);
+  }
+  await deleteCloudflareRealtimeSession(
+    getRemoteEnv(c),
+    authorized.record.realtimeSessionId
+  );
+  return respond({ success: true }, 200);
+};
 const normalizeRealtimeTrack = (value: unknown): Record<string, unknown> | null => {
   const track = asRecord(value);
   if (!track || (track.location !== 'local' && track.location !== 'remote')) return null;
@@ -12013,7 +12058,7 @@ const mergeRealtimeDataChannelDescriptors = (
         : typeof rawId === 'string' && rawId.trim() !== ''
           ? Number(rawId)
           : Number.NaN;
-    if (!Number.isInteger(id) || id < 0) return [];
+    if (!Number.isInteger(id) || id < 0 || id > 65_534) return [];
     return [
       {
         ...providerChannel,
@@ -12189,7 +12234,14 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
       providerChannels
     );
     if (responseChannels.length !== normalizedChannels.length) {
-      throw new Error('Cloudflare Realtime returned incomplete DataChannel descriptors');
+      return respond(
+        {
+          error: 'cloudflare_realtime_datachannel_descriptor_missing',
+          message:
+            'Cloudflare Realtime did not return a valid numeric ID for every requested DataChannel.',
+        },
+        502
+      );
     }
     const responsePayload = { ...payload, dataChannels: responseChannels };
     await storeCloudflareRealtimeSession(getRemoteEnv(c), {
@@ -12474,6 +12526,7 @@ export function registerRemoteAccessWorkerApp(
   );
   registerRemoteDesktopRealtimeRoutes(targetApp, {
     createSession: handleCreateRemoteDesktopRealtimeSession,
+    closeSession: handleCloseRemoteDesktopRealtimeSession,
     addTracks: handleAddRemoteDesktopRealtimeTracks,
     renegotiateSession: handleRenegotiateRemoteDesktopRealtimeSession,
     closeTracks: handleCloseRemoteDesktopRealtimeTracks,
