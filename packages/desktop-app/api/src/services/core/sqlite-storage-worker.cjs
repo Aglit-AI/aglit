@@ -610,7 +610,7 @@ function executeTaskRuntime(action, payload) {
         UPDATE task_runtime_runs SET provider_pid = ?, state = 'running', updated_at = ?
         WHERE id = ? AND task_id = ? AND session_id = ?
           AND state IN ('starting', 'running') AND owner_id = ?
-          AND provider_pid IS ?
+          AND (provider_pid IS ? OR provider_pid = ?)
       `
       )
       .run(
@@ -620,7 +620,8 @@ function executeTaskRuntime(action, payload) {
         String(payload.taskId),
         String(payload.sessionId),
         String(payload.ownerId),
-        payload.expectedProviderPid == null ? null : Number(payload.expectedProviderPid)
+        payload.expectedProviderPid == null ? null : Number(payload.expectedProviderPid),
+        Number(payload.providerPid)
       );
     return Number(result.changes) > 0;
   }

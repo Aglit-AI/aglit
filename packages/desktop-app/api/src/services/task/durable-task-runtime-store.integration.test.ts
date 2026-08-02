@@ -302,6 +302,55 @@ describe('durable task runtime SQLite worker integration', () => {
     });
   });
 
+  it('idempotently accepts a provider PID attached concurrently by recovery', async () => {
+    const backend = await createBackend();
+    await enqueue(backend, 'concurrent-provider-attach', 0);
+    await backend.taskRuntime('run.claim-id', {
+      runId: 'concurrent-provider-attach',
+      ownerId: 'generation-a',
+      now: 2_000,
+      expiresAt: 10_000,
+    });
+
+    expect(
+      await backend.taskRuntime<boolean>('run.attach-provider-for-run', {
+        runId: 'concurrent-provider-attach',
+        taskId: 'task:concurrent-provider-attach',
+        sessionId: 'session:concurrent-provider-attach',
+        ownerId: 'generation-a',
+        providerPid: 42_425,
+        expectedProviderPid: null,
+        now: 2_100,
+      })
+    ).toBe(true);
+
+    // The scheduler and provider startup race on this write. A provider must be able to
+    // idempotently confirm its own PID even when its pre-read still observed a null slot.
+    expect(
+      await backend.taskRuntime<boolean>('run.attach-provider-for-run', {
+        runId: 'concurrent-provider-attach',
+        taskId: 'task:concurrent-provider-attach',
+        sessionId: 'session:concurrent-provider-attach',
+        ownerId: 'generation-a',
+        providerPid: 42_425,
+        expectedProviderPid: null,
+        now: 2_101,
+      })
+    ).toBe(true);
+
+    expect(
+      await backend.taskRuntime<boolean>('run.attach-provider-for-run', {
+        runId: 'concurrent-provider-attach',
+        taskId: 'task:concurrent-provider-attach',
+        sessionId: 'session:concurrent-provider-attach',
+        ownerId: 'generation-a',
+        providerPid: 42_426,
+        expectedProviderPid: null,
+        now: 2_102,
+      })
+    ).toBe(false);
+  });
+
   it('persists pause and resumes through the FIFO queue without losing session identity', async () => {
     const backend = await createBackend();
     await enqueue(backend, 'paused-run', 1);
