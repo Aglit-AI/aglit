@@ -24,9 +24,51 @@ const compactObject = (value: unknown, allowedKeys: readonly string[]): Record<s
   );
 };
 
+const compactRepairMonitor = (value: unknown): Record<string, unknown> | undefined => {
+  const monitor = asRecord(value);
+  if (!monitor) return undefined;
+
+  const provider = compactObject(monitor.provider, [
+    'name',
+    'inputTokens',
+    'outputTokens',
+    'totalTokens',
+    'quotaUsedPercent',
+    'quotaWindow',
+    'quotaResetAt',
+    'quotaSource',
+    'quotaStatus',
+  ]);
+  const resources = compactObject(monitor.resources, [
+    'cpuPercent',
+    'memoryPercent',
+    'diskPercent',
+    'aglitCpuPercent',
+    'aglitMemoryBytes',
+  ]);
+  const progress = compactObject(monitor.progress, ['completed', 'total', 'percent']);
+
+  return {
+    ...compactObject(monitor, ['sampledAt', 'severity']),
+    ...(Object.keys(provider).length > 0 ? { provider } : {}),
+    ...(Object.keys(resources).length > 0 ? { resources } : {}),
+    ...(Object.keys(progress).length > 0 ? { progress } : {}),
+    ...(Array.isArray(monitor.warnings)
+      ? {
+          warnings: monitor.warnings
+            .map(boundedText)
+            .filter((warning): warning is string => Boolean(warning))
+            .slice(0, 10),
+        }
+      : {}),
+    ...(boundedText(monitor.summary) ? { summary: boundedText(monitor.summary) } : {}),
+  };
+};
+
 const compactTask = (value: unknown): Record<string, unknown> | null => {
   const task = asRecord(value);
   if (!task || typeof task.id !== 'string') return null;
+  const repairMonitor = compactRepairMonitor(task.repairMonitor);
   return {
     ...compactObject(task, [
       'id',
@@ -47,6 +89,7 @@ const compactTask = (value: unknown): Record<string, unknown> | null => {
       'latestRunStartedAt',
       'latestRunFinishedAt',
       'recentPreviewLatestKind',
+      'recentPreviewLatestIsReasoning',
       'recentPreviewFramePath',
     ]),
     ...(boundedText(task.description) ? { description: boundedText(task.description) } : {}),
@@ -55,6 +98,12 @@ const compactTask = (value: unknown): Record<string, unknown> | null => {
       : {}),
     ...(boundedText(task.recentPreviewLatestMessage)
       ? { recentPreviewLatestMessage: boundedText(task.recentPreviewLatestMessage) }
+      : {}),
+    ...(boundedText(task.recentPreviewFirstMessage)
+      ? { recentPreviewFirstMessage: boundedText(task.recentPreviewFirstMessage) }
+      : {}),
+    ...(boundedText(task.repairMonitorSummary)
+      ? { repairMonitorSummary: boundedText(task.repairMonitorSummary) }
       : {}),
     ...(Array.isArray(task.categories)
       ? { categories: task.categories.filter(item => typeof item === 'string').slice(0, 20) }
@@ -73,6 +122,7 @@ const compactTask = (value: unknown): Record<string, unknown> | null => {
         }
       : {}),
     ...(asRecord(task.todoSummary) ? { todoSummary: task.todoSummary } : {}),
+    ...(repairMonitor ? { repairMonitor } : {}),
   };
 };
 
