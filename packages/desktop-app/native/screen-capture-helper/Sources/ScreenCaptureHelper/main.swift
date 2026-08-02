@@ -437,13 +437,22 @@ private struct ProcessWindowKey: Hashable {
 
 private let processInputElementLock = NSLock()
 private var processInputElements: [ProcessWindowKey: AXUIElement] = [:]
-private struct SecureInputAuthorization {
+private struct InputAuthorization {
     let pid: Int32
     let authorizedAt: Date
 }
-private let secureInputAuthorizationLock = NSLock()
-private var secureInputAuthorization: SecureInputAuthorization?
-private let secureInputAuthorizationLifetime: TimeInterval = 30
+private let inputAuthorizationLock = NSLock()
+private var inputAuthorization: InputAuthorization?
+private let inputAuthorizationLifetime: TimeInterval = 30
+
+private func rememberInputAuthorization(for pid: Int32?) {
+    let authorization = pid.flatMap { targetPid in
+        targetPid > 0 ? InputAuthorization(pid: targetPid, authorizedAt: Date()) : nil
+    }
+    inputAuthorizationLock.lock()
+    inputAuthorization = authorization
+    inputAuthorizationLock.unlock()
+}
 
 private func rememberProcessInputElement(
     _ element: AXUIElement,
@@ -475,7 +484,7 @@ private func hasSecureTextFieldSubrole(_ element: AXUIElement?) -> Bool {
     return subrole == (kAXSecureTextFieldSubrole as String)
 }
 
-private func rememberSecureInputAuthorization(at point: CGPoint) {
+private func rememberInputAuthorization(at point: CGPoint) {
     let systemWide = AXUIElementCreateSystemWide()
     var hitElement: AXUIElement?
     let hitResult = AXUIElementCopyElementAtPosition(
@@ -484,25 +493,23 @@ private func rememberSecureInputAuthorization(at point: CGPoint) {
         Float(point.y),
         &hitElement
     )
-    var authorization: SecureInputAuthorization?
-    if hitResult == .success, let hitElement, hasSecureTextFieldSubrole(hitElement) {
+    if hitResult == .success, let hitElement {
         var targetPid: pid_t = 0
         if AXUIElementGetPid(hitElement, &targetPid) == .success, targetPid > 0 {
-            authorization = SecureInputAuthorization(pid: Int32(targetPid), authorizedAt: Date())
+            rememberInputAuthorization(for: Int32(targetPid))
+            return
         }
     }
-    secureInputAuthorizationLock.lock()
-    secureInputAuthorization = authorization
-    secureInputAuthorizationLock.unlock()
+    rememberInputAuthorization(for: nil)
 }
 
-private func hasRecentSecureInputAuthorization(for pid: Int32) -> Bool {
-    secureInputAuthorizationLock.lock()
-    defer { secureInputAuthorizationLock.unlock() }
-    guard let authorization = secureInputAuthorization,
+private func hasRecentInputAuthorization(for pid: Int32) -> Bool {
+    inputAuthorizationLock.lock()
+    defer { inputAuthorizationLock.unlock() }
+    guard let authorization = inputAuthorization,
           authorization.pid == pid,
-          Date().timeIntervalSince(authorization.authorizedAt) <= secureInputAuthorizationLifetime else {
-        secureInputAuthorization = nil
+          Date().timeIntervalSince(authorization.authorizedAt) <= inputAuthorizationLifetime else {
+        inputAuthorization = nil
         return false
     }
     return true
@@ -771,6 +778,10 @@ private func clickMouse(
 
     try moveMouse(point, source)
     usleep(8_000)
+    // A real global click is the authorization boundary for subsequent HID
+    // keyboard delivery. Record the hit process before Accessibility handling
+    // can return early for editable web/native controls.
+    rememberInputAuthorization(at: point)
     // Explicit user-driven/global clicks retain HID delivery. Background input
     // must return above through an acknowledged Accessibility path.
     if !forceHid, clickType != "right", pressAccessibilityElement(at: point) {
@@ -795,7 +806,6 @@ private func clickMouse(
             usleep(35_000)
         }
     }
-    rememberSecureInputAuthorization(at: point)
 }
 
 private func dragMouse(from start: CGPoint, to end: CGPoint, pid: Int32? = nil) throws {
@@ -925,7 +935,7 @@ private func isSecureTextInputTarget(pid: Int32?, windowNumber: UInt32?) -> Bool
             if AXUIElementGetPid(focusedElement, &focusedPid) == .success, focusedPid > 0 {
                 let normalizedFocusedPid = Int32(focusedPid)
                 if normalizedFocusedPid == pid
-                    || hasRecentSecureInputAuthorization(for: normalizedFocusedPid) {
+                    || hasRecentInputAuthorization(for: normalizedFocusedPid) {
                     return true
                 }
             }
@@ -943,6 +953,38 @@ private func isSecureTextInputTarget(pid: Int32?, windowNumber: UInt32?) -> Bool
     let candidate = focused
         ?? windowNumber.flatMap { rememberedProcessInputElement(pid: pid, windowNumber: $0) }
     return hasSecureTextFieldSubrole(candidate)
+}
+
+private func isRecentlyAuthorizedFocusedEditableInputTarget(
+    pid: Int32?,
+    windowNumber: UInt32?
+) -> Bool {
+    guard let pid, pid > 0, hasRecentInputAuthorization(for: pid) else {
+        return false
+    }
+
+    let systemWide = AXUIElementCreateSystemWide()
+    var focusedValue: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(
+        systemWide,
+        kAXFocusedUIElementAttribute as CFString,
+        &focusedValue
+    ) == .success, let focusedValue else {
+        return false
+    }
+    let focusedElement = focusedValue as! AXUIElement
+    var focusedPid: pid_t = 0
+    guard AXUIElementGetPid(focusedElement, &focusedPid) == .success,
+          Int32(focusedPid) == pid,
+          isEditableAXElement(focusedElement) else {
+        return false
+    }
+    if let windowNumber {
+        guard copyAXWindowNumber(focusedElement) == windowNumber else {
+            return false
+        }
+    }
+    return true
 }
 
 private func replaceSelectedTextUsingAccessibility(
@@ -1281,10 +1323,18 @@ private func selectAllFocusedText(pid: Int32?) -> Bool {
 }
 
 private func sendKeyCommand(_ command: InputCommand) throws {
-    let forceHid = command.forceHid == true
-        && isSecureTextInputTarget(pid: command.pid, windowNumber: command.windowNumber)
+    let secureTarget = isSecureTextInputTarget(
+        pid: command.pid,
+        windowNumber: command.windowNumber
+    )
+    let focusedEditableTarget = isRecentlyAuthorizedFocusedEditableInputTarget(
+        pid: command.pid,
+        windowNumber: command.windowNumber
+    )
+    let forceHid = command.forceHid == true && (secureTarget || focusedEditableTarget)
     if forceHid {
-        sckLog("Delivering authorized secure key through HID system events", force: true)
+        let targetKind = secureTarget ? "secure" : "focused editable"
+        sckLog("Delivering authorized \(targetKind) key through HID system events", force: true)
     }
     if let keyCode = command.keyCode {
         let flags = flagsFor(command.modifiers)
@@ -1438,10 +1488,18 @@ private func dispatchInput(_ command: InputCommand) throws {
         try gestureInput(command)
     case "type":
         let text = command.text ?? ""
-        let forceHid = command.forceHid == true
-            && isSecureTextInputTarget(pid: command.pid, windowNumber: command.windowNumber)
+        let secureTarget = isSecureTextInputTarget(
+            pid: command.pid,
+            windowNumber: command.windowNumber
+        )
+        let focusedEditableTarget = isRecentlyAuthorizedFocusedEditableInputTarget(
+            pid: command.pid,
+            windowNumber: command.windowNumber
+        )
+        let forceHid = command.forceHid == true && (secureTarget || focusedEditableTarget)
         if forceHid {
-            sckLog("Delivering authorized secure text through HID system events", force: true)
+            let targetKind = secureTarget ? "secure" : "focused editable"
+            sckLog("Delivering authorized \(targetKind) text through HID system events", force: true)
             typeText(text, forceHid: true)
             break
         }

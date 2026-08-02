@@ -34,6 +34,6 @@ The helper writes protocol messages to stdout and logs to stderr (and to a log f
 
 ## Remote keyboard delivery
 
-Full-desktop WebRTC input keeps the clicked PID/window binding as its authorization boundary. Normal text remains process-scoped. When that authorized target exposes an `AXSecureTextField`, the helper switches only that input to HID-system keyboard events with physical keycodes so native password and keychain dialogs accept typing. Isolated/background app input never receives this global fallback.
+Full-desktop WebRTC input keeps the most recently clicked PID/window binding as its authorization boundary. For 30 seconds after that global click, a still-focused editable control in the same PID/window may receive HID-system keyboard events with physical keycodes. This covers both native `AXSecureTextField` controls and web/native editors whose accessibility value mutation cannot drive the application input stack. A different click clears the authorization, and isolated/background app input never receives this global fallback.
 
 This is an MVP; future iterations will add persistent streaming, multi-frame support, and richer telemetry.
