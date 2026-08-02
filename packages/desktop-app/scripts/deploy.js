@@ -9808,6 +9808,8 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
           '--frozen-lockfile',
           '--filter',
           '@aglit-ai/desktop-app...',
+          '--filter',
+          '@aglit-ai/public-api...',
           ...installPlatformArgs,
           '--network-concurrency',
           '4',
