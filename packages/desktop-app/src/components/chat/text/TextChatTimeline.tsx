@@ -2300,7 +2300,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     !effectiveIsAwaitingUserMessage &&
     hasUserMessage &&
     (hasLocalPendingRequest ||
-      hasInProgressToolExecution ||
+      (sessionActivityActive && hasInProgressToolExecution) ||
       Boolean(effectiveStreamingText.trim().length));
 
   const isCompactExampleCarousel = effectiveExampleCarouselVariant === 'compact';

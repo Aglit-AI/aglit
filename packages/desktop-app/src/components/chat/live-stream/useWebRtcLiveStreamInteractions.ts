@@ -1012,7 +1012,10 @@ export const useWebRtcLiveStreamInteractions = ({
       clientY: number
     ): { relX: number; relY: number; width: number; height: number } | null => {
       if (!isRotatedSurfaceActive(media)) {
-        const rect = getMediaContentRect(media);
+        const fullRect = getMediaContentRect(media);
+        const rect = fullRect
+          ? clipDesktopMediaContentRectToVisibleSurface(media, fullRect, streamType)
+          : null;
         if (!rect || rect.width === 0 || rect.height === 0) {
           return null;
         }
@@ -1074,7 +1077,7 @@ export const useWebRtcLiveStreamInteractions = ({
         height: contentRect.height,
       };
     },
-    [getMediaContentRect, getMediaContentNaturalSize, isRotatedSurfaceActive]
+    [getMediaContentRect, getMediaContentNaturalSize, isRotatedSurfaceActive, streamType]
   );
 
   const updateLocalCursorOverlay = useCallback(
