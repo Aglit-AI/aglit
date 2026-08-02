@@ -11767,10 +11767,7 @@ const handleCloseRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =>
   if (failedCleanup) {
     return handleCloudflareRealtimeError(failedCleanup.reason, respond);
   }
-  await deleteCloudflareRealtimeSession(
-    getRemoteEnv(c),
-    authorized.record.realtimeSessionId
-  );
+  await deleteCloudflareRealtimeSession(getRemoteEnv(c), authorized.record.realtimeSessionId);
   return respond({ success: true }, 200);
 };
 const normalizeRealtimeTrack = (value: unknown): Record<string, unknown> | null => {
@@ -12183,9 +12180,13 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
 
   try {
     const isRemoteSubscription = normalizedChannels.every(channel => channel.location === 'remote');
-    const retryDelaysMs = isRemoteSubscription
-      ? [0, 100, 250, 500, 1_000, 2_000, 4_000, 6_000]
-      : [0];
+    // Keep one provider session's source-readiness retry bounded. The managed publisher wraps
+    // this request in a longer exact-viewer retry loop that creates a fresh publisher session
+    // after a failure. Spending almost that entire outer budget retrying one stale provider
+    // session races the viewer's control-session rotation and can leave video alive with input
+    // permanently unacknowledged. Short retries absorb normal KV/provider propagation; the outer
+    // loop handles a genuinely stale session with a clean peer and SCTP id.
+    const retryDelaysMs = isRemoteSubscription ? [0, 100, 250, 500, 1_000, 2_000] : [0];
     let payload: Record<string, unknown> = {};
     for (const [attempt, retryDelayMs] of retryDelaysMs.entries()) {
       if (retryDelayMs > 0) {

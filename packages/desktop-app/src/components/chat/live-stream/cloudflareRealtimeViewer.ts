@@ -27,9 +27,10 @@ const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000] as const;
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
 const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
-// Publisher attachment can take several seconds on a cold managed runtime.
-// Avoid rotating the control session while the publisher is still attaching it.
-const INPUT_CONTROL_READY_TIMEOUT_MS = 30_000;
+// Publisher attachment can replace several stale provider sessions on a cold or contended managed
+// runtime. Keep this longer than the publisher's exact-viewer retry budget so the source session
+// remains stable until the host either acknowledges input or reports a terminal failure.
+const INPUT_CONTROL_READY_TIMEOUT_MS = 60_000;
 
 const isMissingPublisherTrackError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? '');

@@ -39,7 +39,9 @@ const orchestrationScopeSeenAt = new Map<string, number>();
 // loop just before the native picker resolves.
 const CAPTURE_START_TIMEOUT_MS = 40_000;
 const CAPTURE_START_RETRY_DELAY_MS = 250;
-const EXACT_VIEWER_INPUT_READY_TIMEOUT_MS = 20_000;
+// The worker keeps each provider-session retry short, while this outer loop is long enough to
+// replace several stale publisher peers without racing the viewer's control-session lifetime.
+const EXACT_VIEWER_INPUT_READY_TIMEOUT_MS = 45_000;
 const EXACT_VIEWER_INPUT_RETRY_DELAY_MS = 500;
 const ORCHESTRATION_POLL_INTERVAL_MS = 5_000;
 const ORCHESTRATION_SCOPE_TTL_MS = 2 * 60_000;
