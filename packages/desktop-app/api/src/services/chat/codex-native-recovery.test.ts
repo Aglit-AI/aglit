@@ -650,6 +650,47 @@ describe('Codex native stale invocation recovery', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('leaves inactive task sessions exclusively to durable task recovery', async () => {
+    const sessionId = 'task-owned-inactive-session';
+    const sessionPath = path.join(tempHome, 'agents', 'aglit-agle-agent', 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        agentId: 'aglit-agle-agent',
+        taskId: 'task-owned-by-durable-runtime',
+        taskRunId: 'run-owned-by-durable-runtime',
+        providerSettings: { chatModel: 'smart-auto' },
+        updatedAt: new Date().toISOString(),
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'todo-list.json'),
+      JSON.stringify({
+        items: [{ id: 'todo-1', status: 'pending', content: 'Finish durable task work' }],
+      }),
+      'utf8'
+    );
+    writeUserTimeline(sessionPath);
+    fs.writeFileSync(
+      path.join(sessionPath, 'codex-cli.log'),
+      '{"type":"thread.started","thread_id":"aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"}\n',
+      'utf8'
+    );
+
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any);
+    const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
+
+    expect(await recoverStaleCodexProviderInvocations()).toEqual({
+      attempted: 0,
+      nativeStarted: 0,
+      fallbackStarted: 0,
+      failed: 0,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('does not restart stale Codex sessions when the provider auth token is expired', async () => {
     const sessionId = 'session-auth-expired';
     const sessionPath = path.join(tempHome, 'sessions', sessionId);

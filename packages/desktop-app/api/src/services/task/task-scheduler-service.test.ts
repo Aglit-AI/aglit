@@ -24,8 +24,12 @@ jest.mock('sharp', () => {
 });
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { TaskSchedulerService, extractLiveProviderSessionIds, readActiveHeavyDeployLease } =
-  require('./task-scheduler-service') as typeof import('./task-scheduler-service');
+const {
+  TaskSchedulerService,
+  extractLiveProviderSessionIds,
+  readActiveHeavyDeployLease,
+  selectRecoveredProviderPid,
+} = require('./task-scheduler-service') as typeof import('./task-scheduler-service');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const chatOrchestratorModule =
   require('../chat/chat-orchestrator-service') as typeof import('../chat/chat-orchestrator-service');
@@ -88,6 +92,11 @@ type PrivateTaskSchedulerService = {
 };
 
 describe('cross-generation task process discovery', () => {
+  it('prefers the persisted provider PID over its MCP sidecar PID', () => {
+    expect(selectRecoveredProviderPid(86642, 76341)).toBe(86642);
+    expect(selectRecoveredProviderPid(null, 76341)).toBe(76341);
+  });
+
   it('counts MCP sidecars because provider commands do not carry the Aglit session id', () => {
     const output = [
       '/Applications/Aglit AI.app/node mcp-stdio-server.js --agent-id aglit-agle-agent --session-id 11111111-1111-4111-8111-111111111111',

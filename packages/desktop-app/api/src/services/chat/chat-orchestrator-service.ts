@@ -855,7 +855,12 @@ function sweepIdleSessions(): void {
   const toKill: string[] = [];
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
-    if (String(entry.provider ?? '').trim().toLowerCase().includes('codex')) {
+    if (
+      String(entry.provider ?? '')
+        .trim()
+        .toLowerCase()
+        .includes('codex')
+    ) {
       continue;
     }
     const lastActive = entry.lastActivity ?? entry.startTime;
@@ -2465,6 +2470,13 @@ const discoverRecoverableInactiveCodexSessions = (
         path.join(sessionPath, 'codex-cli.log')
       );
       const taskIds = readAutomaticProviderTaskIds([sessionId], sessionPath);
+      // Durable task scheduling is the only recovery owner for task-backed sessions. Once the
+      // provider's active record disappears, the generic inactive-session scan must not discover
+      // the same session and launch a second native resume before the durable owner reconciles it.
+      if (taskIds.length > 0) {
+        seenSessionIds.add(sessionId);
+        continue;
+      }
       const candidateOwnership = { sessionIds: [sessionId], taskIds };
       const existingOwnerCount = deduplicateAutomaticProviderOwnerships(selectedOwnerships).length;
       const mergedOwnerCount = deduplicateAutomaticProviderOwnerships([

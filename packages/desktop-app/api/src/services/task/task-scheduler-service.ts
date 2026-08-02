@@ -320,6 +320,11 @@ export function extractLiveProviderSessionIds(processOutput: string): Set<string
   return sessionIds;
 }
 
+export const selectRecoveredProviderPid = (
+  persistedProviderPid: number | null,
+  sidecarPid: number | undefined
+): number | null => persistedProviderPid ?? sidecarPid ?? null;
+
 class TaskCancelledError extends Error {
   constructor(taskId: string) {
     super(`Task ${taskId} was cancelled.`);
@@ -1894,14 +1899,14 @@ export class TaskSchedulerService {
               this.isManagedProviderProcessAlive(providerPid))
           : false;
       if (run.sessionId && !providerAlive) {
-        // The session-scoped MCP process is part of the provider process tree and exits with it.
-        // Unlike the persisted invocation row, it cannot retain a PID from an earlier provider
-        // launch. Prefer that live process when adopting a durable run after a wrapper/PID swap;
-        // otherwise the scheduler can requeue healthy work and launch a duplicate provider into
-        // the same task session.
-        const replacementPid =
-          this.liveTaskProcessPidBySessionId.get(run.sessionId) ??
-          this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
+        // The session-scoped MCP process proves that a provider tree exists, but its PID identifies
+        // the sidecar, not Codex itself. Prefer the live PID from the persisted invocation row and
+        // use the sidecar only when that stronger identity is unavailable; attaching the sidecar
+        // PID makes the scheduler declare a healthy replacement dead when the sidecar exits.
+        const replacementPid = selectRecoveredProviderPid(
+          this.readPersistedProviderInvocationPid(run.sessionId, run.taskId),
+          this.liveTaskProcessPidBySessionId.get(run.sessionId)
+        );
         const priorProviderIsDead =
           !providerPid || !this.isManagedProviderProcessAlive(providerPid);
         if (replacementPid && replacementPid !== providerPid && priorProviderIsDead) {
