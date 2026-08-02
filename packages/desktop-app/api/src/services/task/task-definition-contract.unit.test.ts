@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 
 import {
+  getTaskDefinitionAgentId,
   migrateAndValidatePersistedTaskDefinition,
   migratePersistedTaskDefinitionV0,
   validateTaskDefinition,
@@ -35,6 +36,12 @@ const baseTask = (argumentsValue: Record<string, unknown>) => ({
 });
 
 describe('persisted task definition contract', () => {
+  it('reads the owning agent from the canonical task sequence', () => {
+    expect(getTaskDefinitionAgentId(baseTask({ action: 'send_message' }) as any)).toBe(
+      'aglit-agle-agent'
+    );
+  });
+
   it('migrates only known v0 fields and stamps v1 after full validation', () => {
     const legacy = baseTask({
       action: 'send_message',

@@ -61,6 +61,7 @@ import { TaskRunEnqueueService } from './task-run-enqueue-service';
 import { getTaskProgressIntervalMs } from './task-progress-update-contract';
 import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
+import { getTaskDefinitionAgentId } from './task-definition-contract';
 import {
   readTaskProviderLimitCooldown,
   recordTaskProviderLimitCooldown,
@@ -1187,9 +1188,7 @@ function coerceNativeSessionId(value: unknown): string | undefined {
 }
 
 export function getConfiguredTaskAgentId(task: Pick<Task, 'sequence'>): string | undefined {
-  const toolNode = task.sequence?.tool;
-  const config = isRecord(toolNode?.config) ? toolNode.config : undefined;
-  return coerceOptionalString((config as Record<string, unknown> | undefined)?.agentId);
+  return getTaskDefinitionAgentId(task);
 }
 
 function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {

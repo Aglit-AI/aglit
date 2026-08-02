@@ -30,6 +30,7 @@ import {
 } from './delegated-repair-monitor';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
 import {
+  getTaskDefinitionAgentId,
   migrateAndValidatePersistedTaskDefinition,
   TASK_DEFINITION_SCHEMA_VERSION,
   validateTaskDefinition,
@@ -2144,7 +2145,10 @@ export class TaskService {
     if (!sessionId) {
       return task;
     }
-    const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+    const sessionPath = resolveSessionPath(this.storageManager, {
+      sessionId,
+      agentId: getTaskDefinitionAgentId(task),
+    });
     const todoSummary = readTodoSummaryForSessionPath(sessionPath);
     if (!todoSummary) {
       return task;
