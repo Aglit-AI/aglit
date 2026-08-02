@@ -2294,11 +2294,14 @@ export class TaskSchedulerService {
 
   private getRecoveredTaskProviderRestartEventKey(_task: Task, run: DurableTaskRun): string {
     const generationKey = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || `pid-${process.pid}`;
-    // Recovery is idempotent for one runtime generation. The previous minute bucket relaunched
-    // the same durable run once per minute when attachment was slow or unavailable, producing
-    // hundreds of attempts and repeated "Continue." turns. A new app generation gets one fresh
-    // recovery opportunity, while overlapping ticks in that generation converge on one request.
-    return `${run.id}:provider-restart-requested:${generationKey}`;
+    // Recovery is idempotent for one durable claim attempt in one runtime generation. The previous
+    // minute bucket relaunched the same attempt once per minute when attachment was slow, producing
+    // hundreds of repeated continuation turns. Scoping only to the generation fixed that spam but
+    // permanently stranded a run when its successfully attached provider later died: requeueing
+    // increments `attempt`, yet every later maintenance pass still found the old generation event.
+    // One key per attempt lets a genuine provider death make exactly one forward-progress request,
+    // while overlapping ticks for that attempt still converge on the same request.
+    return `${run.id}:provider-restart-requested:${generationKey}:attempt-${run.attempt}`;
   }
 
   private async repairRecoveredTaskSessionScope(run: DurableTaskRun): Promise<void> {

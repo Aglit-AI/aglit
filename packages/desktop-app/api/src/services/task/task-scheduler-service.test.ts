@@ -107,15 +107,22 @@ describe('cross-generation task process discovery', () => {
     expect(Array.from(extractLiveProviderSessionIds(output))).toEqual(['task-recovery-session-1']);
   });
 
-  it('deduplicates provider restart requests for the current runtime generation', () => {
+  it('deduplicates provider restart requests for one durable attempt', () => {
     const service = createService();
     const task = { id: 'task-restart-dedupe' } as any;
-    const run = { id: 'run-restart-dedupe' } as any;
+    const run = { id: 'run-restart-dedupe', attempt: 2 } as any;
     const first = (service as any).getRecoveredTaskProviderRestartEventKey(task, run);
     const second = (service as any).getRecoveredTaskProviderRestartEventKey(task, run);
 
     expect(first).toBe(second);
     expect(first).toContain('run-restart-dedupe:provider-restart-requested:');
+    expect(first).toContain(':attempt-2');
+    expect(
+      (service as any).getRecoveredTaskProviderRestartEventKey(task, {
+        ...run,
+        attempt: 3,
+      })
+    ).not.toBe(first);
   });
 
   it('does not let a dependency-blocked P0 recovery starve unrelated work', () => {
