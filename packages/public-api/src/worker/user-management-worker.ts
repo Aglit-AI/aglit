@@ -5362,9 +5362,7 @@ app.post('/create-with-oauth', async c => {
               : accessToken || user.xAccessToken;
     const effectiveRefreshToken =
       provider === 'google'
-        ? usedNativeGoogleLoginIdentityToken
-          ? refreshToken
-          : refreshToken || user.googleRefreshToken
+        ? refreshToken || user.googleRefreshToken
         : provider === 'apple'
           ? refreshToken || user.appleRefreshToken
           : provider === 'x'

@@ -872,9 +872,7 @@ describe('User management auth routes', () => {
         }>;
       }>;
     };
-    const agleDevice = listPayload.devices?.find(
-      device => device.deviceId === '6274c588cc041450'
-    );
+    const agleDevice = listPayload.devices?.find(device => device.deviceId === '6274c588cc041450');
     const aglitWorkspace = agleDevice?.managedWorkspaces?.find(
       workspace => workspace.workspaceId === '5c380cb04542b8c3a1d56ae108cd7c7d'
     );
@@ -1226,7 +1224,7 @@ describe('User management auth routes', () => {
     expect(payload.scopes).toEqual(['openid', 'email', 'profile']);
   });
 
-  it('does not return persisted Google OAuth tokens for native identity token login', async () => {
+  it('preserves the persisted Google refresh token for native identity token login', async () => {
     const env = createEnv();
     const nowIso = new Date().toISOString();
     const email = 'native-existing-login@example.com';
@@ -1297,12 +1295,12 @@ describe('User management auth routes', () => {
     expect(payload.sessionId).toBe('session-google-native-existing');
     expect(payload.csrfToken).toBe('csrf-token');
     expect(payload.accessToken).toBeUndefined();
-    expect(payload.refreshToken).toBeUndefined();
+    expect(payload.refreshToken).toBe('stale-google-refresh-token');
     expect(mockAuthService.storeSessionTokens).toHaveBeenCalledWith(
       'session-google-native-existing',
       {
         accessToken: undefined,
-        refreshToken: undefined,
+        refreshToken: 'stale-google-refresh-token',
         expiresInSeconds: undefined,
         expiresAt: undefined,
       }

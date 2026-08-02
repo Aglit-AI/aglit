@@ -10422,8 +10422,23 @@ export class AgentManagementService {
       if (sessions?.userSessions) {
         const sessionValues = Object.values(sessions.userSessions) as any[];
         const activeSession = sessionValues.find(s => s?.session?.isActive);
-        if (activeSession?.tokens?.accessToken) {
-          return activeSession.tokens.accessToken;
+        const accessToken = activeSession?.tokens?.accessToken;
+        if (accessToken) {
+          const expiresAtMs = new Date(activeSession?.tokens?.expiresAt ?? '').getTime();
+          const tokenIsUsable = !Number.isFinite(expiresAtMs) || expiresAtMs - Date.now() > 60_000;
+          if (tokenIsUsable) {
+            return accessToken;
+          }
+        }
+
+        if (activeSession?.tokens?.refreshToken) {
+          const { UserOAuthRouter } = await import('../../routers/user-oauth-router');
+          const refreshedAccessToken = await UserOAuthRouter.refreshAccessToken(
+            this.storageManager
+          );
+          if (refreshedAccessToken) {
+            return refreshedAccessToken;
+          }
         }
       }
       return null;
