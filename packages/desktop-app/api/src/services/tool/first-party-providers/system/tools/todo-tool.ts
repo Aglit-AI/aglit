@@ -60,6 +60,9 @@ const REPAIRABLE_BLOCKER_CONTEXT_PATTERN =
 const REPAIRABLE_BLOCKER_STATE_PATTERN =
   /\b(block(?:ed|er|ing)?|defect|regression|fail(?:ed|ing)?|broken|crash(?:ed)?|unavailable|permission denied|missing (?:permission|credential|authentication)|auth(?:entication)? required|login required|sign in required|reauth(?:entication)? required|mfa required|verification code required|tcc|timeout|timed out|stuck|transient)\b/i;
 
+const AGENT_RESOLUTION_BLOCKER_PATTERN =
+  /\b(?:agent (?:is )?not (?:registered|found)|unregistered agent|missing agent registration|agent (?:lookup|resolution|binding)|session(?:'s)? bound agent)\b/i;
+
 const VAGUE_CANCELLATION_REASON_PATTERN =
   /^(?:because\s+)?(?:placeholder|reason placeholder|cancelled|canceled|cancelled reason|canceled reason|n\/a|na|none|unknown|not applicable|no reason|todo cancelled|todo canceled|other|error)$/i;
 
@@ -646,6 +649,9 @@ export class TodoTool extends BaseTool {
       return false;
     }
     const combined = `${todoContent}\n${reason}`.trim();
+    if (AGENT_RESOLUTION_BLOCKER_PATTERN.test(combined)) {
+      return true;
+    }
     return (
       REPAIRABLE_BLOCKER_CONTEXT_PATTERN.test(combined) &&
       REPAIRABLE_BLOCKER_STATE_PATTERN.test(combined)

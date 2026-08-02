@@ -774,6 +774,39 @@ describe('TodoTool', () => {
     );
     expect(todoService.markCancelled).not.toHaveBeenCalled();
   });
+  it('rejects cancellation when the session agent temporarily fails to resolve', async () => {
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'session-test';
+    const todoId = 'todo-1';
+    const todoService = {
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Preserve tool reason cards',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markCancelled: jest.fn(),
+    } as any;
+    const chatHistoryService = {
+      getConversationById: jest.fn(),
+    } as any;
+    const tool = new TodoTool(todoService, chatHistoryService);
+    const result = await tool.execute(
+      {
+        action: 'mark_done',
+        todoId,
+        cancelledType: 'not_possible',
+        cancelledReason:
+          "The session's bound agent is not registered, so the task endpoint cannot process this record.",
+      } as any,
+      { agentId, sessionId, id: 'exec-1' } as any
+    );
+    expect(result.isError).toBe(true);
+    expect(String((result.content as any[])?.[0]?.text)).toMatch(
+      /repairable runtime\/deploy\/tool blocker/i
+    );
+    expect(todoService.markCancelled).not.toHaveBeenCalled();
+  });
   it('rejects cancellation when reason is a placeholder', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';
