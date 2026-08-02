@@ -1,5 +1,7 @@
 const {
   cpSync,
+  copyFileSync,
+  constants,
   rmSync,
   existsSync,
   statSync,
@@ -8,6 +10,7 @@ const {
   mkdirSync,
   readdirSync,
   renameSync,
+  utimesSync,
 } = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -54,6 +57,12 @@ const removeDirectoryWithRetry = targetPath => {
 const shouldSkipBuild = process.env.AGLIT_SKIP_DESKTOP_CHAT_BUILD === '1';
 const shouldForceBuild = process.env.AGLIT_FORCE_DESKTOP_CHAT_BUILD === '1';
 const shouldForceProductionBuild = process.env.AGLIT_ALWAYS_BUILD_DESKTOP_CHAT === '1';
+const retainedAssetMaxAgeMs = parsePositiveInt(
+  process.env.AGLIT_REMOTE_ACCESS_ASSET_RETENTION_HOURS,
+  72
+) * 60 * 60 * 1000;
+const retainedAssetMaxBytes =
+  parsePositiveInt(process.env.AGLIT_REMOTE_ACCESS_ASSET_RETENTION_MB, 256) * 1024 * 1024;
 
 function parsePositiveInt(value, fallback) {
   const parsed = Number.parseInt(String(value ?? ''), 10);
@@ -72,10 +81,10 @@ const HTML_ENTRY_CANDIDATES = ['index.html'];
 const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 const listRootHtmlEntries = outputDir =>
   readdirSync(outputDir, { withFileTypes: true })
-    .filter(
-      entry => entry.isFile() && entry.name.endsWith('.html') && entry.name !== 'chat.html'
-    )
+    .filter(entry => entry.isFile() && entry.name.endsWith('.html'))
     .map(entry => entry.name);
+const listRootServedHtmlEntries = outputDir =>
+  listRootHtmlEntries(outputDir).filter(entry => entry !== 'chat.html');
 function resolveExistingHtmlEntry(baseDir) {
   for (const filename of HTML_ENTRY_CANDIDATES) {
     const candidate = path.join(baseDir, filename);
@@ -97,15 +106,24 @@ function readFileSafe(filePath) {
 
 function collectRemoteAccessAssetRefs(html) {
   const refs = new Set();
+  const addAssetRef = rawRef => {
+    const cleanRef = rawRef.split(/[?#]/, 1)[0];
+    const relativeMatch = cleanRef.match(/^\.\/(assets\/.*)$/);
+    const remoteAccessMatch = cleanRef.match(/^\/remote-access\/(assets\/.*)$/);
+    const deviceMatch = cleanRef.match(/^\/devices\/(assets\/.*)$/);
+    const normalizedRef = relativeMatch?.[1] || remoteAccessMatch?.[1] || deviceMatch?.[1];
+    if (normalizedRef) {
+      refs.add(normalizedRef);
+    }
+  };
   const attributePattern = /\b(?:src|href)=["']([^"']+)["']/g;
   let match;
   while ((match = attributePattern.exec(html))) {
-    const rawRef = match[1];
-    if (!rawRef.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/assets/`)) {
-      continue;
-    }
-    const cleanRef = rawRef.split(/[?#]/, 1)[0];
-    refs.add(cleanRef.slice(`${REMOTE_ACCESS_PAGE_PREFIX}/`.length));
+    addAssetRef(match[1]);
+  }
+  const assetBaseTemplatePattern = /\$\{assetBase\}([A-Za-z0-9_.-]+)/g;
+  while ((match = assetBaseTemplatePattern.exec(html))) {
+    refs.add(`assets/${match[1]}`);
   }
   return refs;
 }
@@ -209,8 +227,12 @@ function shouldCopyDesktopDistEntry(sourcePath) {
   return true;
 }
 
-function copyDirectoryFiltered(sourceDir, destinationDir) {
+function copyDirectoryFiltered(sourceDir, destinationDir, options = {}) {
   if (!shouldCopyDesktopDistEntry(sourceDir)) {
+    return;
+  }
+  const relativePath = path.relative(desktopDist, sourceDir);
+  if (options.skipTopLevelAssets && relativePath.split(path.sep)[0] === 'assets') {
     return;
   }
   mkdirSync(destinationDir, { recursive: true });
@@ -221,10 +243,71 @@ function copyDirectoryFiltered(sourceDir, destinationDir) {
     }
     const destinationPath = path.join(destinationDir, entry.name);
     if (entry.isDirectory()) {
-      copyDirectoryFiltered(sourcePath, destinationPath);
+      copyDirectoryFiltered(sourcePath, destinationPath, options);
       continue;
     }
-    cpSync(sourcePath, destinationPath);
+    copyFileSync(sourcePath, destinationPath, constants.COPYFILE_FICLONE);
+  }
+}
+
+const isVersionedBuildAsset = filename => {
+  const extensionIndex = filename.lastIndexOf('.');
+  return (
+    extensionIndex > 0 &&
+    /^[A-Za-z0-9_-]{8,}$/.test(filename.slice(0, extensionIndex)) &&
+    /^(?:css|js|map|wasm|woff2?|ttf|otf|png|jpe?g|webp|svg)$/i.test(
+      filename.slice(extensionIndex + 1)
+    )
+  );
+};
+
+function retainRecentVersionedAssets(previousOutputDir, nextOutputDir) {
+  const previousAssetsDir = path.join(previousOutputDir, 'assets');
+  const nextAssetsDir = path.join(nextOutputDir, 'assets');
+  if (!existsSync(previousAssetsDir) || !existsSync(nextAssetsDir)) {
+    return;
+  }
+
+  const cutoff = Date.now() - retainedAssetMaxAgeMs;
+  const candidates = readdirSync(previousAssetsDir, { withFileTypes: true })
+    .filter(entry => entry.isFile() && isVersionedBuildAsset(entry.name))
+    .map(entry => {
+      const sourcePath = path.join(previousAssetsDir, entry.name);
+      const stat = statSync(sourcePath);
+      return {
+        name: entry.name,
+        sourcePath,
+        atime: stat.atime,
+        mtime: stat.mtime,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+      };
+    })
+    .filter(entry => entry.mtimeMs >= cutoff)
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  let retainedBytes = 0;
+  let retainedCount = 0;
+  for (const entry of candidates) {
+    const destinationPath = path.join(nextAssetsDir, entry.name);
+    if (existsSync(destinationPath)) {
+      continue;
+    }
+    if (retainedBytes + entry.size > retainedAssetMaxBytes) {
+      continue;
+    }
+    copyFileSync(entry.sourcePath, destinationPath, constants.COPYFILE_FICLONE);
+    utimesSync(destinationPath, entry.atime, entry.mtime);
+    retainedBytes += entry.size;
+    retainedCount += 1;
+  }
+
+  if (retainedCount > 0) {
+    console.log(
+      `[copy-chat-dist] Retained ${retainedCount} prior hashed assets (${Math.ceil(
+        retainedBytes / 1024 / 1024
+      )} MB) for cached clients`
+    );
   }
 }
 
@@ -308,7 +391,9 @@ if (!reuseExistingChatDist && !existsSync(desktopDist)) {
 if (!reuseExistingChatDist) {
   removeDirectoryWithRetry(stagingDir);
   removeDirectoryWithRetry(backupDir);
-  copyDirectoryFiltered(desktopDist, stagingDir);
+  // Assets are copied once below. Copying them here and then deleting/re-copying the directory
+  // doubled the largest part of every public deploy and amplified memory-pressure page-ins.
+  copyDirectoryFiltered(desktopDist, stagingDir, { skipTopLevelAssets: true });
   const currentDesktopDistIndex = getDesktopDistIndex();
   if (currentDesktopDistIndex && path.basename(currentDesktopDistIndex) !== 'index.html') {
     cpSync(currentDesktopDistIndex, path.join(stagingDir, 'index.html'));
@@ -324,7 +409,7 @@ if (!reuseExistingChatDist) {
 const activeOutputDir = reuseExistingChatDist ? targetDir : stagingDir;
 
 const rewriteRootServedRemoteAccessPageEntries = outputDir => {
-  for (const htmlEntry of listRootHtmlEntries(outputDir)) {
+  for (const htmlEntry of listRootServedHtmlEntries(outputDir)) {
     const htmlPath = path.join(outputDir, htmlEntry);
     if (!existsSync(htmlPath)) {
       continue;
@@ -375,8 +460,53 @@ const rewriteBundledRemoteAccessAssetRefs = outputDir => {
   }
 };
 
+const syncChatBootstrapAssetRefs = outputDir => {
+  const indexPath = path.join(outputDir, 'index.html');
+  const chatPath = path.join(outputDir, 'chat.html');
+  if (!existsSync(indexPath) || !existsSync(chatPath)) {
+    return;
+  }
+
+  const indexHtml = readFileSync(indexPath, 'utf8');
+  const entryMatch = indexHtml.match(
+    /<script\b(?=[^>]*\btype=["']module["'])[^>]*\bsrc=["']\.\/assets\/([^"']+\.js)["'][^>]*>/
+  );
+  const stylesheetMatches = [
+    ...indexHtml.matchAll(
+      /<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*\bhref=["']\.\/assets\/([^"']+\.css)["'][^>]*>/g
+    ),
+  ];
+  if (!entryMatch || stylesheetMatches.length === 0) {
+    console.error('[copy-chat-dist] Could not resolve current chat entry assets from index.html');
+    process.exit(1);
+  }
+
+  const stylesheetLinks = stylesheetMatches
+    .map(match => `    <link rel="stylesheet" href="./assets/${match[1]}" />`)
+    .join('\n');
+  const originalChatHtml = readFileSync(chatPath, 'utf8');
+  const rewrittenChatHtml = originalChatHtml
+    .replace(
+      /(?:\s*<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*>)+/,
+      `\n${stylesheetLinks}`
+    )
+    .replace(/\$\{assetBase\}[A-Za-z0-9_.-]+\.js/g, `\${assetBase}${entryMatch[1]}`);
+  if (rewrittenChatHtml === originalChatHtml) {
+    console.error('[copy-chat-dist] Chat bootstrap asset references were not updated');
+    process.exit(1);
+  }
+  writeFileSync(chatPath, rewrittenChatHtml, 'utf8');
+};
+
+syncChatBootstrapAssetRefs(activeOutputDir);
 rewriteRootServedRemoteAccessPageEntries(activeOutputDir);
 rewriteBundledRemoteAccessAssetRefs(activeOutputDir);
+// Retained bundles were already rewritten when they were first deployed. Add them only after
+// rewriting the new bundle so a deploy never re-reads and regex-processes hundreds of megabytes
+// of historical JS/CSS solely for cached clients.
+if (!reuseExistingChatDist) {
+  retainRecentVersionedAssets(targetDir, stagingDir);
+}
 validateRemoteAccessAssetRefs(activeOutputDir);
 
 const oauthCallbackBridgeSrc = path.join(webAppPublicDir, 'oauth-callback-bridge.js');
