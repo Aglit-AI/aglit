@@ -2694,7 +2694,43 @@ export class TaskSchedulerService {
           });
           continue;
         }
+        const persistedRun = await this.taskService
+          .getTaskRun(run.taskId, run.id)
+          .catch(() => null);
         if (task && isTaskTerminalForAutomaticScheduling(task)) {
+          const completedByOwningSession = Boolean(
+            task.status === 'completed' &&
+            run.sessionId &&
+            persistedRun?.status === 'running' &&
+            persistedRun.chatSessionId === run.sessionId &&
+            (!task.chatSessionId || task.chatSessionId === run.sessionId)
+          );
+          if (completedByOwningSession && persistedRun) {
+            const finishedAt = new Date().toISOString();
+            await this.taskService.recordTaskRun(task.id, {
+              ...persistedRun,
+              status: 'succeeded',
+              finishedAt,
+              summary: `Task "${task.name || task.id}" was completed by its owning session.`,
+            });
+            await this.durableRuntime.finish({
+              runId: run.id,
+              state: 'succeeded',
+              eventType: 'run.succeeded',
+              eventKey: `${run.id}:task-completed-by-owning-session`,
+              payload: {
+                taskId: run.taskId,
+                sessionId: run.sessionId,
+                taskStatus: task.status,
+              },
+            });
+            appendTaskSchedulerDebugLog('durable_runtime.completed_task_run_succeeded', {
+              taskId: run.taskId,
+              runId: run.id,
+              sessionId: run.sessionId,
+            });
+            continue;
+          }
           await this.durableRuntime.finish({
             runId: run.id,
             state: 'cancelled',
@@ -2759,9 +2795,6 @@ export class TaskSchedulerService {
           });
           continue;
         }
-        const persistedRun = await this.taskService
-          .getTaskRun(run.taskId, run.id)
-          .catch(() => null);
         const recoverableProviderFailure = Boolean(
           task?.status === 'active' &&
           persistedRun?.status === 'failed' &&
