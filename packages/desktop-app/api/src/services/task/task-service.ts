@@ -2070,8 +2070,9 @@ export class TaskService {
     if (!latestRun) {
       return this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(task));
     }
-    // Keep the fast list path filesystem-independent. A run changes state only
-    // when its native durable record changes; chat activity is not task state.
+    // Keep the fast list path independent of chat timeline hydration. Todo progress is a small,
+    // task-visible session projection and must be refreshed while the durable run is active;
+    // otherwise the Tasks page freezes forever at the launch-time todo count.
     const effectiveLatestRun = getTaskAwareLatestRun(task, latestRun as TaskRunDetail);
     const latestRunSessionId = getLatestRunSessionId(effectiveLatestRun);
     const latestRunFinalResponse = didTaskRunReceiveFinalResponse(effectiveLatestRun);
@@ -2098,7 +2099,7 @@ export class TaskService {
         ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
         : {}),
     } as Task;
-    return this.attachDelegatedRepairMonitor(attached);
+    return this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(attached));
   }
 
   private async attachFastRunStates(tasks: Task[]): Promise<Task[]> {
