@@ -721,7 +721,9 @@ const getInternalServerUrl = (): string =>
 const emitMissThrottle = new Map<string, number>();
 type SessionEventSubscriber = (event: Record<string, unknown>) => void;
 
-// Idle session inactivity sweep: kill sessions with no activity for 4 hours
+// Idle session inactivity sweep: clean up non-Codex providers with no activity for 4 hours.
+// Codex owns its native thread lifetime and task recovery adopts/resumes it durably; killing a
+// healthy Codex process here turns ordinary long-running work into a synthetic interruption.
 const IDLE_SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000; // 4 hours
 const IDLE_SESSION_SWEEP_INTERVAL_MS = 10 * 60 * 1000; // every 10 minutes
 
@@ -747,10 +749,6 @@ const CODEX_STALL_GUARD_IDLE_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_CODEX_STALL_GUARD_IDLE_MS,
   5 * 60 * 1000
 ); // default 5 minutes
-const CODEX_STALL_GUARD_WITH_ACTIVE_TOOL_IDLE_MS = parsePositiveIntOrFallback(
-  process.env.AGLIT_CODEX_STALL_GUARD_WITH_ACTIVE_TOOL_IDLE_MS,
-  15 * 60 * 1000
-); // default 15 minutes
 const INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS,
   60 * 1000
@@ -857,6 +855,9 @@ function sweepIdleSessions(): void {
   const toKill: string[] = [];
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (String(entry.provider ?? '').trim().toLowerCase().includes('codex')) {
+      continue;
+    }
     const lastActive = entry.lastActivity ?? entry.startTime;
     const idleMs = now - lastActive;
     if (idleMs >= IDLE_SESSION_MAX_AGE_MS) {
@@ -929,18 +930,10 @@ const sweepFinalizationGuard = (): void => {
       .toLowerCase();
     const isCodexInvocation = normalizedProvider.includes('codex');
     if (isCodexInvocation) {
-      const codexIdleThresholdMs =
-        activeTools > 0 ? CODEX_STALL_GUARD_WITH_ACTIVE_TOOL_IDLE_MS : CODEX_STALL_GUARD_IDLE_MS;
-      if (idleMs >= codexIdleThresholdMs) {
-        finalizationGuardTriggered.set(sessionId, now);
-        terminateInvocationForFinalization(
-          streamId,
-          activeTools > 0
-            ? `codex-stalled-with-active-tool idle=${idleMs}ms threshold=${codexIdleThresholdMs}ms activeTools=${activeTools}`
-            : `codex-stalled idle=${idleMs}ms threshold=${codexIdleThresholdMs}ms`
-        );
-        continue;
-      }
+      // Never use inactivity as authority to terminate Codex. A long reasoning/tool turn is
+      // indistinguishable from a stall here. The durable task owner handles an actually exited
+      // process, while native Codex resume preserves non-task chat continuity.
+      continue;
     }
 
     if (activeTools > 0) {
@@ -2580,6 +2573,10 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
         );
         continue;
       }
+      // There must be exactly one recovery owner. Durable task scheduling owns task providers;
+      // the generic inactive-Codex sweep must not race it with a second native resume.
+      inactiveRecoverySkippedSessionIds.add(recordSessionId);
+      continue;
     }
 
     codexSessionId =
@@ -2594,12 +2591,15 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     }
 
     if (isPersistedInvocationOwnerStale(record)) {
-      console.warn(
-        `⚠️ [ProviderInvocationRegistry] Removing orphaned Codex invocation before native resume session=${recordSessionId} pid=${record.pid ?? 'none'} owner=${record.ownerProcessPid ?? 'none'}`
-      );
       if (isProcessAlive(record.pid)) {
-        terminatePersistedInvocationPid(record.pid);
+        // The app owner may have restarted while the detached Codex process remains healthy.
+        // Preserve it; a future provider event or durable task adoption can reclaim ownership.
+        inactiveRecoverySkippedSessionIds.add(recordSessionId);
+        continue;
       }
+      console.warn(
+        `⚠️ [ProviderInvocationRegistry] Removing exited Codex invocation before native resume session=${recordSessionId} pid=${record.pid ?? 'none'} owner=${record.ownerProcessPid ?? 'none'}`
+      );
       removePersistedInvocationRecord(record.streamId);
     } else if (
       record.ownerProcessPid &&
@@ -2682,7 +2682,8 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     const nativeStartedOk = await invokeSession({
       agentId: record.agentId,
       sessionId: recordSessionId,
-      query: 'continue',
+      query:
+        'Resume this same native Codex thread from its persisted state. Continue only unfinished work and preserve the existing session identity.',
       model: recoveryModel,
       provider: 'codex',
       suppressUserMessageLog: true,
@@ -6618,6 +6619,7 @@ export class ChatOrchestratorService {
         !userCancelled &&
         shouldRetryOnError(sessionId);
       const shouldRestart =
+        request.provider !== 'codex' &&
         !hasProviderQuotaFailure &&
         !hasProviderAuthFailure &&
         (shouldRestartForFinalizationFlow || shouldRetryErrorOnce);

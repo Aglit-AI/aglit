@@ -3140,7 +3140,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // Guard: Prevent duplicate providers if session already active (e.g., CF worker retry)
-      if (sessionId && !isRecoverySession) {
+      if (sessionId) {
         const existing = getActiveProviderInvocations().find(
           i => i.sessionId === sessionId && i.status === 'active' && i.provider !== 'task'
         );
@@ -3167,7 +3167,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               return;
             }
           } else {
-            if (query) {
+            // A recovery request is internal orchestration, not a new user turn. If the original
+            // provider is still alive, reuse it without queueing recovery prose into its context.
+            if (query && !isRecoverySession) {
               await queueFollowUpMessage(sessionId, query, 'text_barge_in');
             }
             console.warn(
