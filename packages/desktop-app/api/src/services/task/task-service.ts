@@ -2817,7 +2817,9 @@ export class TaskService {
         ? await this.attachFastRunStates(deduped)
         : options?.includeSessionMetadata === false
           ? deduped
-          : deduped.map(task => this.attachSessionTodoSummary(task));
+          : deduped.map(task =>
+              this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(task))
+            );
     const enrichedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     appendTaskServiceDebugLog('list_tasks.phase.end', {
