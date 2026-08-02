@@ -65,7 +65,10 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
   const removePendingAttachment = useAttachmentStore(state => state.removePendingAttachment);
-  const effectiveDraft = liveDraftValue.length > 0 ? liveDraftValue : draft;
+  // The local value is initialized from and synchronized with the parent draft.
+  // Do not fall back to a briefly stale non-empty prop while the user deletes the
+  // final character; that transition made the mobile send/speak action flicker.
+  const effectiveDraft = liveDraftValue;
   const hasTextDraft = effectiveDraft.trim().length > 0;
   const hasPendingAttachments = pendingAttachments.length > 0;
   const canSendNow = canSend || effectiveDraft.trim().length > 0 || hasPendingAttachments;

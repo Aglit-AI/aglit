@@ -1,0 +1,52 @@
+# Tool approval visual context
+
+Approval-gated tools use one deny-by-default visual-context boundary in the desktop API before a pending approval is persisted, rendered, or relayed to notifications.
+
+## Contract
+
+Every action that crosses the configured approval threshold must provide one of these proof sources:
+
+1. A canonical browser or desktop pre-action preview resolved for the same agent session. The preview must identify the live stream and the exact tab or window, and the action must be a supported visible interaction such as click, type, key, scroll, select, or tap.
+2. An explicit `x_aglit_ai_tool_approval_image` that resolves to an existing `/session-assets/<agentId>/<sessionId>/...` image in the exact executing agent/session scope.
+
+Explicit approval images must be recent, decodable, at least 32 by 32 pixels, and contain meaningful visual variation rather than an effectively solid frame of any color. Global `/session-assets/sessions/...` references, cross-agent references, missing files, stale files, future-dated files, and invalid images are rejected before any approval UI or notification is created.
+
+Deployment/release and completed-form submission approvals always rely on the explicit image path so the captured app/build state or completed form values can be shown above the standard approval preview. Other opaque actions also require explicit proof whenever no canonical browser/desktop target is available.
+
+## Flow
+
+```mermaid
+sequenceDiagram
+    participant Agent
+    participant Gate as Desktop approval gate
+    participant Streams as Live stream registry
+    participant Assets as Session asset store
+    participant UI as Web/Desktop/Mobile UI
+    participant Push as Native notification relay
+
+    Agent->>Gate: Approval-gated tool request
+    Gate->>Streams: Resolve agent/session stream + tab/window
+    alt Exact browser/desktop action preview exists
+        Streams-->>Gate: Canonical visual context
+    else No canonical visual context
+        Gate->>Assets: Validate explicit scoped image
+        Assets-->>Gate: Recent, decodable, nonblank image or rejection
+    end
+    Gate->>Gate: Deny request if neither proof source is valid
+    Gate-->>UI: Pending approval with scoped proof metadata
+    Gate-->>Push: Approval notification with same scoped proof
+    UI-->>Gate: Approve or reject
+```
+
+## Presentation
+
+The approval dialog presents the tool identity, reason, primary preview, and only the approval controls needed for the action. It does not add a redundant “Approval Actions” heading. When an explicit approval image exists, it appears above the standard request/stream preview and its agent/session-scoped URI is preserved end to end. Native notifications use `<Agent> needs approval (<TASK-ID>)`, keep the approval reason in the body, expose only `Approve` and `Reject`, and carry the same scoped image as rich media.
+
+## Regression coverage
+
+Focused policy coverage verifies canonical browser/desktop target requirements, exact agent/session URI matching, rejection of global and cross-agent scope, freshness, image decoding, minimum dimensions, and nonblank pixels. Product E2E validation must additionally prove:
+
+- a browser or desktop action reaches approval using its real pre-action preview;
+- an opaque terminal/deploy action without an image is rejected before presentation;
+- the same action with a valid exact-session image renders that image in web/mobile approval UI and native notification media;
+- approving and rejecting resume or stop the exact persisted tool execution.

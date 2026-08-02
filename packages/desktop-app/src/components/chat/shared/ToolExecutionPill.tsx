@@ -5,8 +5,8 @@ import { AlertCircle, Clock, Loader2 } from 'lucide-react';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { ToolPillDisplay } from './ToolPillDisplay';
-import { useToolPillStoreModel } from './toolPillStoreSelectors';
 import { isToolExecutionPendingOrExecuting } from './toolExecutionStatus';
+import { useToolPillStoreModel } from './toolPillStoreSelectors';
 
 export { isToolExecutionPendingOrExecuting } from './toolExecutionStatus';
 
@@ -159,7 +159,11 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
 
   const content = (
     <>
-      <ToolPillDisplay model={pillModel} maxLabelLength={maxLabelLength} />
+      <ToolPillDisplay
+        model={pillModel}
+        maxLabelLength={maxLabelLength}
+        isPending={showLoadingState}
+      />
       {visualState?.isError ? (
         <AlertCircle size={12} className="text-red-600" aria-hidden="true" />
       ) : visualState?.timedOut ? (
@@ -187,12 +191,7 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
   }
 
   return (
-    <button
-      type="button"
-      className={pillClass}
-      onClick={handleClick}
-      onKeyDown={handleKeyDown}
-    >
+    <button type="button" className={pillClass} onClick={handleClick} onKeyDown={handleKeyDown}>
       {content}
     </button>
   );

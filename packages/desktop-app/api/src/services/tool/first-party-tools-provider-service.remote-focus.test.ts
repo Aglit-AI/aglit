@@ -1,7 +1,7 @@
-import { applyRemoteForegroundDefaults } from './first-party-tools-provider-service';
+import { applyRemoteBackgroundDefaults } from './first-party-tools-provider-service';
 import type { ToolExecutionContext } from './tool-provider-types';
 
-describe('applyRemoteForegroundDefaults', () => {
+describe('applyRemoteBackgroundDefaults', () => {
   const remoteContext: ToolExecutionContext = {
     id: 'tool-1',
     agentId: 'root-agent',
@@ -9,9 +9,9 @@ describe('applyRemoteForegroundDefaults', () => {
     isRemoteSession: true,
   };
 
-  it('foregrounds remote browser navigate by default', () => {
+  it('keeps remote browser navigate in the background by default', () => {
     expect(
-      applyRemoteForegroundDefaults(
+      applyRemoteBackgroundDefaults(
         'p1_browser',
         { action: 'navigate', url: 'https://example.com' },
         remoteContext
@@ -19,13 +19,13 @@ describe('applyRemoteForegroundDefaults', () => {
     ).toMatchObject({
       action: 'navigate',
       url: 'https://example.com',
-      openInBackground: false,
+      openInBackground: true,
     });
   });
 
-  it('foregrounds remote browser open_tab by default', () => {
+  it('keeps remote browser open_tab in the background by default', () => {
     expect(
-      applyRemoteForegroundDefaults(
+      applyRemoteBackgroundDefaults(
         'p1_browser',
         { action: 'open_tab', url: 'https://example.com' },
         remoteContext
@@ -33,13 +33,13 @@ describe('applyRemoteForegroundDefaults', () => {
     ).toMatchObject({
       action: 'open_tab',
       url: 'https://example.com',
-      openInBackground: false,
+      openInBackground: true,
     });
   });
 
   it('preserves explicit remote browser background preference', () => {
     expect(
-      applyRemoteForegroundDefaults(
+      applyRemoteBackgroundDefaults(
         'p1_browser',
         { action: 'navigate', url: 'https://example.com', background: true },
         remoteContext
@@ -51,9 +51,9 @@ describe('applyRemoteForegroundDefaults', () => {
     });
   });
 
-  it('activates remote desktop app open by default', () => {
+  it('does not activate a remote desktop app by default', () => {
     expect(
-      applyRemoteForegroundDefaults(
+      applyRemoteBackgroundDefaults(
         'p1_desktop',
         { action: 'open', appName: 'Notes' },
         remoteContext
@@ -61,13 +61,13 @@ describe('applyRemoteForegroundDefaults', () => {
     ).toMatchObject({
       action: 'open',
       appName: 'Notes',
-      activateApp: true,
+      activateApp: false,
     });
   });
 
   it('preserves explicit remote desktop non-activation preference', () => {
     expect(
-      applyRemoteForegroundDefaults(
+      applyRemoteBackgroundDefaults(
         'p1_desktop',
         { action: 'open', appName: 'Notes', activateApp: false },
         remoteContext
@@ -85,7 +85,7 @@ describe('applyRemoteForegroundDefaults', () => {
       isRemoteSession: false,
     };
     expect(
-      applyRemoteForegroundDefaults(
+      applyRemoteBackgroundDefaults(
         'p1_browser',
         { action: 'navigate', url: 'https://example.com' },
         localContext

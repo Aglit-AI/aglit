@@ -247,8 +247,15 @@ export const resolveToolOperationLabel = (execution: ToolExecutionRecord): strin
   return null;
 };
 
-const shouldPreferCoreToolGlyph = (toolName?: string | null): boolean =>
-  isTodoToolName(toolName) || isTaskToolName(toolName);
+const shouldPreferCoreToolGlyph = (toolName?: string | null): boolean => {
+  const normalizedToolName = normalizeToolIdentifier(toolName);
+  return (
+    isTodoToolName(toolName) ||
+    isTaskToolName(toolName) ||
+    normalizedToolName === 'p1_file' ||
+    normalizedToolName.startsWith('p1_file_')
+  );
+};
 
 const resolveExecutionToolId = (
   execution: ToolExecutionRecord,

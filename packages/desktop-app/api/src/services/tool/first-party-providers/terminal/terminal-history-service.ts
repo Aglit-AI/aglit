@@ -1,5 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
+import * as os from 'node:os';
 import { TerminalService } from '../../../core/terminal/terminal-automation-service';
+import { PathManager } from '../../../../utils/path-manager';
 
 export interface TerminalHistoryPaths {
   sessionId: string;
@@ -14,23 +16,31 @@ export interface TerminalHistoryPaths {
   terminalBufferDir: string;
 }
 
-const SHELL_SESSION_ROOT = '~/Library/Application Support/Aglit AI';
+const getShellSessionRoot = (): string => {
+  const userDataRoot = PathManager.getUserDataPath().replace(/\\/g, '/').replace(/\/+$/, '');
+  const homeRoot = os.homedir().replace(/\\/g, '/').replace(/\/+$/, '');
+  return userDataRoot === homeRoot || userDataRoot.startsWith(`${homeRoot}/`)
+    ? `~${userDataRoot.slice(homeRoot.length)}`
+    : userDataRoot;
+};
 
 const toShellSessionPath = (value?: string): string | undefined => {
   if (!value) {
     return undefined;
   }
 
-  if (value.startsWith(`${SHELL_SESSION_ROOT}/`) || value === SHELL_SESSION_ROOT) {
+  const shellSessionRoot = getShellSessionRoot();
+
+  if (value.startsWith(`${shellSessionRoot}/`) || value === shellSessionRoot) {
     return value;
   }
 
   const trimmed = value.replace(/^\/+/, '');
   if (!trimmed) {
-    return SHELL_SESSION_ROOT;
+    return shellSessionRoot;
   }
 
-  return `${SHELL_SESSION_ROOT}/${trimmed}`;
+  return `${shellSessionRoot}/${trimmed}`;
 };
 
 export function buildTerminalHistoryPaths(

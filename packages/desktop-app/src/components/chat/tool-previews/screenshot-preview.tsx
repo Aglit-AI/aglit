@@ -14,7 +14,8 @@ interface ScreenshotPreviewProps {
 
 export const ScreenshotPreview = memo(
   ({ screenshotUrl, title, icon, description, reason, children }: ScreenshotPreviewProps) => {
-    const [imageError, setImageError] = useState(false);
+    const [failedScreenshotUrl, setFailedScreenshotUrl] = useState<string | null>(null);
+    const imageError = Boolean(screenshotUrl && failedScreenshotUrl === screenshotUrl);
 
     return (
       <div className="space-y-2 text-foreground">
@@ -27,7 +28,7 @@ export const ScreenshotPreview = memo(
               src={screenshotUrl}
               alt={title}
               className="w-full h-auto max-h-[400px] object-contain"
-              onError={() => setImageError(true)}
+              onError={() => setFailedScreenshotUrl(screenshotUrl ?? null)}
             />
           </div>
         )}

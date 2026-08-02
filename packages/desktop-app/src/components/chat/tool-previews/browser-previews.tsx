@@ -1,11 +1,10 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo } from 'react';
+import { type ReactNode, memo } from 'react';
 
 import {
   Camera,
   CheckCircle,
-  Download,
   ExternalLink,
   File,
   Globe,
@@ -371,6 +370,8 @@ BrowserSnapshotPreview.displayName = 'BrowserSnapshotPreview';
 
 interface BrowserDownloadPreviewProps {
   url: string;
+  title?: string;
+  icon?: ReactNode;
   fileName?: string;
   reason?: string;
   screenshotUrl?: string;
@@ -383,6 +384,8 @@ interface BrowserDownloadPreviewProps {
 export const BrowserDownloadPreview = memo(
   ({
     url,
+    title,
+    icon,
     fileName,
     reason,
     screenshotUrl,
@@ -393,6 +396,8 @@ export const BrowserDownloadPreview = memo(
   }: BrowserDownloadPreviewProps) => (
     <BrowserDownloadPreviewInner
       url={url}
+      title={title}
+      icon={icon}
       fileName={fileName}
       reason={reason}
       screenshotUrl={screenshotUrl}
@@ -407,6 +412,8 @@ BrowserDownloadPreview.displayName = 'BrowserDownloadPreview';
 
 const BrowserDownloadPreviewInner = ({
   url,
+  title,
+  icon,
   fileName,
   reason,
   screenshotUrl,
@@ -418,8 +425,8 @@ const BrowserDownloadPreviewInner = ({
   const { t } = useTypedTranslation();
   return (
     <ScreenshotPreview
-      title={t('toolPreviews.browser.downloadFile')}
-      icon={<Download size={12} />}
+      title={title || t('toolPreviews.browser.downloadFile')}
+      icon={icon}
       reason={reason}
       screenshotUrl={screenshotUrl}
     >

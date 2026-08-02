@@ -77,6 +77,7 @@ export const TerminalTypeResponse = memo(
             value={`$ ${normalizedCommand}`}
             language="bash"
             textSize="xs"
+            forceReadableText
             className="w-full max-w-full overflow-x-auto rounded border border-slate-300/80 bg-slate-950 text-slate-100 max-h-[80px]"
           />
         ) : null}
@@ -85,6 +86,7 @@ export const TerminalTypeResponse = memo(
             value={normalizedOutput!}
             language="text"
             textSize="xs"
+            forceReadableText
             className="w-full max-w-full overflow-auto rounded border border-slate-300/80 bg-slate-950 text-slate-100 max-h-[120px]"
           />
         )}

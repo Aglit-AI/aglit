@@ -32,4 +32,38 @@ describe('ToolTitle', () => {
 
     expect(screen.getByText('Super Lon...')).toBeTruthy();
   });
+
+  it('renders clear progressive labels with an ellipsis while pending', () => {
+    const { rerender } = render(
+      <ToolTitle
+        presentation={{
+          operationLabel: 'Add Todos',
+          actionTitle: 'Add Todos',
+          label: 'Todo',
+        }}
+        isPending
+      />
+    );
+
+    expect(screen.getByText('Adding todos…')).toBeTruthy();
+
+    rerender(
+      <ToolTitle
+        presentation={{
+          operationLabel: 'Search Content',
+          actionTitle: 'Search Content',
+          label: 'File',
+        }}
+        isPending
+      />
+    );
+
+    expect(screen.getByText('Searching files…')).toBeTruthy();
+  });
+
+  it('never renders an empty title', () => {
+    render(<ToolTitle presentation={{ operationLabel: null, actionTitle: '', label: '' }} />);
+
+    expect(screen.getByText('Tool')).toBeTruthy();
+  });
 });

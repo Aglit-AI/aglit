@@ -3,6 +3,7 @@ import React from 'react';
 import {
   Bug,
   CalendarClock,
+  FilePenLine,
   Image,
   Layers,
   ListChecks,
@@ -35,6 +36,9 @@ export const resolveCoreToolPillGlyph = (
   if (isTaskToolName(normalized)) {
     return <CalendarClock className={className} aria-hidden="true" />;
   }
+  if (normalized === 'p1_file' || normalized.startsWith('p1_file_')) {
+    return <FilePenLine className={className} aria-hidden="true" />;
+  }
   // p1_custom is a gateway; prefer provider/app icon (ChatGPT, Gemini, etc.) when available.
   if (normalized === 'p1_custom' || normalized.startsWith('p1_custom_')) {
     return null;
@@ -47,10 +51,6 @@ export const resolveCoreToolPillGlyph = (
   if (
     normalized.startsWith('p1_terminal_') ||
     normalized === 'p1_terminal' ||
-    normalized === 'p1_file' ||
-    normalized === 'p1_file_search' ||
-    normalized === 'p1_file_search_content' ||
-    normalized === 'p1_file_search_paths' ||
     normalized.includes('terminal_profile') ||
     normalized.includes('container_profile')
   ) {
@@ -58,9 +58,6 @@ export const resolveCoreToolPillGlyph = (
   }
   if (normalized.startsWith('p1_desktop_') || normalized === 'p1_desktop') {
     return <Monitor className={className} aria-hidden="true" />;
-  }
-  if (normalized.startsWith('p1_file_') || normalized === 'p1_file') {
-    return null;
   }
   if (normalized.startsWith('p1_photos') || normalized === 'p1_photos') {
     return null;

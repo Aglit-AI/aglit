@@ -27,14 +27,19 @@ describe('toolReason utilities', () => {
     expect(extractReasonFromRecord({ x_aglit_ai_tool_reason: 'UI: demo' })).toBe('UI: demo');
   });
 
-  it('resolves tool reason across execution sources', () => {
-    // Execution data should surface the first available reason.
+  it('resolves completed tool reasons from backend presentation metadata only', () => {
+    // Raw model arguments can contain implementation detail and must not become pill copy.
     const execution = {
       arguments: { x_aglit_ai_tool_reason: 'from args' },
-      metadata: { x_aglit_ai_tool_reason: 'from metadata' },
-      result: { _meta: { x_aglit_ai_tool_reason: 'from result' } },
+      metadata: { toolReason: 'from backend metadata' },
+      result: { _meta: { toolReason: 'from backend result' } },
     } as any;
-    expect(resolveToolReason(execution)).toBe('from args');
+    expect(resolveToolReason(execution)).toBe('from backend result');
+    expect(
+      resolveToolReason({
+        arguments: { x_aglit_ai_tool_reason: 'raw model detail' },
+      } as any)
+    ).toBeNull();
   });
 
   it('formats reason text for display', () => {

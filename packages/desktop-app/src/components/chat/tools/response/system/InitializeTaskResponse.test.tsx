@@ -19,10 +19,12 @@ describe('InitializeTaskResponse', () => {
       />
     );
 
-    expect(markup).toContain('Task initialized (AGLE-42)');
+    expect(markup).toContain('Task initialized');
+    expect(markup).not.toContain('Task initialized (AGLE-42)');
     expect(markup).toContain('Task Title:');
     expect(markup).toContain('Keep desktop stream connected');
     expect(markup).toContain('AGLE-42');
     expect(markup).toContain('href="/tasks/807a5191-ac2e-401f-b813-274cc98c298b"');
+    expect(markup).toContain('>AGLE-42</a>');
   });
 });

@@ -5,6 +5,12 @@ $defs:
       action:
         type: string
         const: download_file
+        x_aglit_ai_action_presentation:
+          download_file:
+            default:
+              displayName: Browser
+              actionLabel: Download File
+              resolvedToolId: p1_browser
       url:
         type: string
     required:

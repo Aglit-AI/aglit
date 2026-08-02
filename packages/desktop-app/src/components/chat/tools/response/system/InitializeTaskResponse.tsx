@@ -16,7 +16,7 @@ const TaskIdLink = ({ taskId, displayId }: { taskId?: string; displayId?: string
       className="font-mono text-[10px] text-black/65 underline hover:text-black"
       title={`Open task ${displayId}`}
     >
-      View task
+      {displayId}
     </a>
   );
 };
@@ -38,13 +38,7 @@ export const InitializeTaskResponse = memo(
       <div className="space-y-1 text-black">
         <ToolPreviewHeader
           icon={isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
-          title={
-            isError
-              ? 'Task initialization failed'
-              : displayId
-                ? `Task initialized (${displayId})`
-                : 'Task initialized'
-          }
+          title={isError ? 'Task initialization failed' : 'Task initialized'}
           tone={isError ? 'error' : 'success'}
         />
         {title && (

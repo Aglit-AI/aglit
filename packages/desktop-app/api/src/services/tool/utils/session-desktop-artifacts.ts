@@ -3,7 +3,7 @@ import * as path from 'path';
 
 import type { ToolExecutionContext } from '../tool-provider-types';
 import { FileStorageManager } from '../../core/file-storage-manager';
-import { getCanonicalSessionPath } from '../../chat/session-path-resolver';
+import { resolveSessionPath } from '../../chat/session-path-resolver';
 
 export interface SessionDirectoryInfo {
   sessionPath: string;
@@ -45,35 +45,21 @@ export const resolveSessionDirectories = (
     return null;
   }
 
-  const sessionPath = getCanonicalSessionPath(storageManager, sessionId, {
-    ensureDirectory: true,
-  });
-  const appsDir = storageManager.getFullFilePath(['sessions', sessionId, 'apps'], {
-    ensureDirectory: true,
-  });
-  const screenshotsDir = storageManager.getFullFilePath(
-    ['sessions', sessionId, 'apps', 'screenshots'],
-    { ensureDirectory: true }
-  );
-  const desktopDir = storageManager.getFullFilePath(['sessions', sessionId, 'desktop'], {
-    ensureDirectory: true,
-  });
-  const desktopScreensDir = storageManager.getFullFilePath(
-    ['sessions', sessionId, 'desktop', 'screens'],
-    { ensureDirectory: true }
-  );
-  const latestMetadataPath = storageManager.getFullFilePath([
-    'sessions',
+  const sessionPath = resolveSessionPath(storageManager, {
     sessionId,
-    'apps',
-    'latest-screenshot.json',
-  ]);
-  const latestIndexPath = storageManager.getFullFilePath([
-    'sessions',
-    sessionId,
-    'apps',
-    'latest-screenshots.json',
-  ]);
+    agentId: context?.agentId,
+    ensureDirectory: true,
+  });
+  const appsDir = path.join(sessionPath, 'apps');
+  const screenshotsDir = path.join(appsDir, 'screenshots');
+  const desktopDir = path.join(sessionPath, 'desktop');
+  const desktopScreensDir = path.join(desktopDir, 'screens');
+  const latestMetadataPath = path.join(appsDir, 'latest-screenshot.json');
+  const latestIndexPath = path.join(appsDir, 'latest-screenshots.json');
+
+  fs.mkdirSync(appsDir, { recursive: true });
+  fs.mkdirSync(screenshotsDir, { recursive: true });
+  fs.mkdirSync(desktopScreensDir, { recursive: true });
 
   return {
     sessionPath,

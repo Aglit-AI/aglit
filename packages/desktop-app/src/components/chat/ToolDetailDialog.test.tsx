@@ -258,6 +258,7 @@ describe('ToolDetailDialog', () => {
     expect(approveButton).not.toBeNull();
     expect(rejectButton).not.toBeNull();
     expect(host.textContent).toContain('Wait');
+    expect(host.textContent).not.toContain('Approval Actions');
 
     flushSync(() => {
       rejectButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));

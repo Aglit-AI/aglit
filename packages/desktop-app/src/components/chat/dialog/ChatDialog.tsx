@@ -3102,7 +3102,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleStream,
     queueMessageToSession,
   });
-  const { handleExamplePhraseClick, abortStreaming, clearErrorBanner, reconnectSession } =
+  const { handleExamplePhraseClick, abortStreaming, reconnectSession } =
     useChatSessionControls({
       agentId,
       resolvedAgent: agent,
@@ -7089,23 +7089,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     />
   ) : null;
 
-  const publicErrorBanner =
-    isPublicLayout && errorBanner ? (
-      <div className="px-3 pt-3">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100 shadow-sm">
-          <div className="flex-1 text-left">{errorBanner}</div>
-          <button
-            type="button"
-            onClick={() => clearErrorBanner()}
-            className="inline-flex items-center justify-center rounded-full border border-transparent bg-transparent px-2 py-1 text-xs text-amber-100/70 hover:text-amber-50"
-            aria-label="Dismiss banner"
-          >
-            ✕
-          </button>
-        </div>
-      </div>
-    ) : null;
-
   const mainPanel = (
     <div
       data-aglit-mobile-stream-surface={isPublicLayout ? 'true' : undefined}
@@ -7116,12 +7099,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       !shouldRenderPublicStreamOnlyLayout &&
       !shouldRenderPublicStackedStreamLayout
         ? chatHeader
-        : null}
-      {!shouldRenderPublicSplitLayout &&
-      !shouldRenderPublicStreamOnlyLayout &&
-      !shouldRenderPublicStackedStreamLayout &&
-      enableInlineRemoteStreamLayout
-        ? publicErrorBanner
         : null}
       {shouldRenderPublicStreamOnlyLayout ||
       shouldRenderPublicSplitLayout ||
@@ -7221,13 +7198,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               }}
             >
               {chatHeader}
-              {publicErrorBanner}
               {chatPaneContent}
             </aside>
           ) : shouldRenderPublicStackedStreamLayout ? (
             <div className="aglit-public-chat-pane aglit-public-chat-pane-stacked flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white text-neutral-950">
               {chatHeader}
-              {publicErrorBanner}
               {chatPaneContent}
             </div>
           ) : null}

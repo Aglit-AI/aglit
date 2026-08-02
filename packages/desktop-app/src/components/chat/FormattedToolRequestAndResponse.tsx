@@ -18,6 +18,7 @@ import {
 
 import { isTerminalStream, useLiveStreamStore } from '../../stores/liveStreamStore';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
+import { ToolIcon } from './shared/ToolIcon';
 import { buildExecuteToolsChildren } from './shared/executeToolsModel';
 import { resolveTodoAction } from './shared/todoActions';
 import {
@@ -964,9 +965,19 @@ function FormattedToolRequestAndResponseComponent({
             ?.find(c => c.type === 'text')
             ?.text?.replace(/^❌\s*/, '')
         : undefined;
+    const downloadIcon =
+      toTrimmedString(previewMeta?.appIcon) ??
+      toTrimmedString(execution.presentation?.appIcon) ??
+      null;
     return (
       <BrowserDownloadPreview
         url={args.url || ''}
+        title={
+          toTrimmedString(previewMeta?.actionLabel) ??
+          toTrimmedString(execution.presentation?.actionLabel) ??
+          undefined
+        }
+        icon={downloadIcon ? <ToolIcon src={downloadIcon} /> : null}
         fileName={(meta?.fileName as string | undefined) || args.file_name}
         reason={args.x_aglit_ai_tool_reason}
         screenshotUrl={

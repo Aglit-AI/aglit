@@ -20,11 +20,13 @@ const toRecord = (value: unknown): Record<string, unknown> | null =>
 type ToolPillDisplayBaseProps = {
   model: ToolPillStoreModel;
   maxLabelLength?: number;
+  isPending?: boolean;
 };
 
 const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
   model,
   maxLabelLength = 32,
+  isPending = false,
 }) => {
   const primaryMetadata = toRecord(model.primaryTool.metadata);
   const sessionIdCandidate =
@@ -67,7 +69,11 @@ const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
           {model.executeToolsChildren.length === 1 ? '' : 's'}
         </span>
       ) : (
-        <ToolTitle presentation={model.presentation} maxLength={maxLabelLength} />
+        <ToolTitle
+          presentation={model.presentation}
+          maxLength={maxLabelLength}
+          isPending={isPending}
+        />
       )}
     </>
   );
@@ -75,6 +81,7 @@ const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
 
 type ConnectedToolPillDisplayProps = UseToolPillStoreModelParams & {
   maxLabelLength?: number;
+  isPending?: boolean;
 };
 
 const ConnectedToolPillDisplay: React.FC<ConnectedToolPillDisplayProps> = ({
@@ -82,6 +89,7 @@ const ConnectedToolPillDisplay: React.FC<ConnectedToolPillDisplayProps> = ({
   pendingToolApproval,
   executeToolsChildren = [],
   maxLabelLength = 32,
+  isPending = false,
 }) => {
   const model = useToolPillStoreModel({
     tool,
@@ -89,7 +97,9 @@ const ConnectedToolPillDisplay: React.FC<ConnectedToolPillDisplayProps> = ({
     executeToolsChildren,
   });
 
-  return <ToolPillDisplayBase model={model} maxLabelLength={maxLabelLength} />;
+  return (
+    <ToolPillDisplayBase model={model} maxLabelLength={maxLabelLength} isPending={isPending} />
+  );
 };
 
 type ToolPillDisplayProps =
@@ -102,7 +112,13 @@ type ToolPillDisplayProps =
 
 export const ToolPillDisplay: React.FC<ToolPillDisplayProps> = props => {
   if ('model' in props && props.model) {
-    return <ToolPillDisplayBase model={props.model} maxLabelLength={props.maxLabelLength} />;
+    return (
+      <ToolPillDisplayBase
+        model={props.model}
+        maxLabelLength={props.maxLabelLength}
+        isPending={props.isPending}
+      />
+    );
   }
   return <ConnectedToolPillDisplay {...props} />;
 };

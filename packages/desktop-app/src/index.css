@@ -3090,6 +3090,67 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   }
 }
 
+@media (max-width: 960px) and (orientation: landscape) {
+  html.aglit-mobile-webview-embed .aglit-remote-workspace-header,
+  body.aglit-mobile-webview-embed .aglit-remote-workspace-header {
+    min-height: 44px;
+    height: 44px;
+    padding-inline: max(0.5rem, env(safe-area-inset-left)) max(0.5rem, env(safe-area-inset-right));
+  }
+
+  html.aglit-mobile-webview-embed .aglit-remote-workspace-brand,
+  body.aglit-mobile-webview-embed .aglit-remote-workspace-brand {
+    min-width: max-content;
+    flex-shrink: 0;
+    white-space: nowrap;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .aglit-new-chat-composer-dock {
+    bottom: max(0.125rem, env(safe-area-inset-bottom)) !important;
+    gap: 0.25rem;
+    padding-left: max(0.25rem, env(safe-area-inset-left)) !important;
+    padding-right: max(6.25rem, env(safe-area-inset-right)) !important;
+  }
+
+  .aglit-new-chat-composer {
+    display: block;
+    min-height: 56px !important;
+    border-radius: 18px !important;
+    padding: 6px !important;
+  }
+
+  .aglit-new-chat-composer-actions {
+    position: absolute !important;
+    right: 8px !important;
+    bottom: 8px !important;
+    margin-top: 0 !important;
+    gap: 6px !important;
+  }
+
+  .aglit-new-chat-composer-dock .aglit-new-chat-composer-input,
+  .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
+    box-sizing: border-box;
+    min-height: 44px !important;
+    height: 44px !important;
+    max-height: 44px !important;
+    padding: 10px 6.75rem 10px 12px !important;
+    overflow-y: hidden !important;
+  }
+
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    .aglit-new-chat-stream-focused-layout,
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    .aglit-new-chat-stream-primary,
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-focused-layout,
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-primary {
+    min-height: 0 !important;
+    height: 100% !important;
+    max-height: 100dvh !important;
+  }
+}
+
 .aglit-new-chat-stream-placeholder {
   isolation: isolate;
   background:
