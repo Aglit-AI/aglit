@@ -128,6 +128,13 @@ const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
 };
+
+export const readTaskScopedIdentifier = (
+  args: Record<string, unknown>,
+  canonicalKey: 'task_id' | 'session_id' | 'run_id',
+  legacyKey: 'taskId' | 'sessionId' | 'runId'
+): string | undefined =>
+  parseOptionalNonEmptyString(args[canonicalKey]) ?? parseOptionalNonEmptyString(args[legacyKey]);
 const readToolResultText = (value: unknown, depth = 0): string | undefined => {
   if (depth > 8) return undefined;
   if (typeof value === 'string') {
@@ -1656,9 +1663,10 @@ export class TaskTool extends BaseTool {
     const followUpMessage =
       parseOptionalNonEmptyString((args as Record<string, unknown>).message) ?? objective;
     const categories = readStringList((args as Record<string, unknown>).categories) ?? [];
-    const taskId = parseOptionalNonEmptyString((args as Record<string, unknown>).task_id);
-    const sessionId = parseOptionalNonEmptyString((args as Record<string, unknown>).session_id);
-    const runId = parseOptionalNonEmptyString((args as Record<string, unknown>).run_id);
+    const rawArgs = args as Record<string, unknown>;
+    const taskId = readTaskScopedIdentifier(rawArgs, 'task_id', 'taskId');
+    const sessionId = readTaskScopedIdentifier(rawArgs, 'session_id', 'sessionId');
+    const runId = readTaskScopedIdentifier(rawArgs, 'run_id', 'runId');
     const explicitIdentifiers = Array.from(
       new Set([taskId, sessionId].filter((value): value is string => Boolean(value)))
     );
@@ -2412,10 +2420,10 @@ export class TaskTool extends BaseTool {
   // ─────────────────────────────────────────────────────────────
 
   private async pauseTaskUntil(args: TaskToolArgs): Promise<CallToolResult> {
-    const taskId = parseOptionalNonEmptyString((args as Record<string, unknown>).task_id);
+    const rawArgs = args as Record<string, unknown>;
+    const taskId = readTaskScopedIdentifier(rawArgs, 'task_id', 'taskId');
     const sessionId =
-      parseOptionalNonEmptyString((args as Record<string, unknown>).session_id) ??
-      args._contextSessionId;
+      readTaskScopedIdentifier(rawArgs, 'session_id', 'sessionId') ?? args._contextSessionId;
     const reason = parseOptionalNonEmptyString((args as Record<string, unknown>).reason);
     const condition = (args as Record<string, unknown>).condition;
     if (!reason || !condition || typeof condition !== 'object') {
@@ -2441,7 +2449,7 @@ export class TaskTool extends BaseTool {
         : undefined;
     const run = await scheduler.pauseTaskUntil({
       task,
-      runId: parseOptionalNonEmptyString((args as Record<string, unknown>).run_id),
+      runId: readTaskScopedIdentifier(rawArgs, 'run_id', 'runId'),
       sessionId,
       reason,
       condition: condition as Record<string, unknown>,
@@ -2460,13 +2468,14 @@ export class TaskTool extends BaseTool {
   }
 
   private async resumeTask(args: TaskToolArgs): Promise<CallToolResult> {
-    const taskId = parseOptionalNonEmptyString((args as Record<string, unknown>).task_id);
+    const rawArgs = args as Record<string, unknown>;
+    const taskId = readTaskScopedIdentifier(rawArgs, 'task_id', 'taskId');
     if (!taskId) return this.createErrorResult('task_id is required for resume action.');
     const task = await this.resolveAccessibleTask(taskId, args);
     if (!task) return this.createErrorResult(`Task not found: ${taskId}`);
     const run = await container
       .resolve(TaskSchedulerService)
-      .resumeTaskRun(task, parseOptionalNonEmptyString((args as Record<string, unknown>).run_id));
+      .resumeTaskRun(task, readTaskScopedIdentifier(rawArgs, 'run_id', 'runId'));
     return this.createSuccessResult({
       success: true,
       action: 'resume',
