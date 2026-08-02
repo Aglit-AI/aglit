@@ -979,8 +979,8 @@ private func isRecentlyAuthorizedFocusedEditableInputTarget(
           isEditableAXElement(focusedElement) else {
         return false
     }
-    if let windowNumber {
-        guard copyAXWindowNumber(focusedElement) == windowNumber else {
+    if let windowNumber, let focusedWindowNumber = copyAXWindowNumber(focusedElement) {
+        guard focusedWindowNumber == windowNumber else {
             return false
         }
     }
