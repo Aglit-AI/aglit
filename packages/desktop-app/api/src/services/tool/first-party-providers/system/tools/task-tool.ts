@@ -404,7 +404,7 @@ const buildDefaultChatTaskSequence = (args: TaskToolArgs): CreateTaskRequest['se
         },
         metadata: {
           taskExecution: {
-            openWindowedChat: true,
+            openWindowedChat: false,
             autoApproveTools: true,
           },
         },
@@ -967,9 +967,6 @@ export class TaskTool extends BaseTool {
       )?.map(value => value.toLowerCase()),
       categories: normalizedCategories.length > 0 ? normalizedCategories : undefined,
       ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
-      ...(parseOptionalNonEmptyString(args._contextSessionId)
-        ? { chatSessionId: parseOptionalNonEmptyString(args._contextSessionId) }
-        : {}),
       source: workspaceSource || explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
@@ -1013,6 +1010,7 @@ export class TaskTool extends BaseTool {
       {
         success: true,
         action: 'create',
+        taskId: task.id,
         task,
         ...(continuationCandidates.length > 0
           ? { continuationCandidates, continuationGuidance }
@@ -1455,6 +1453,23 @@ export class TaskTool extends BaseTool {
       (updateRequest as Record<string, unknown>).blockedByTaskIds = readStringList(
         (cleanUpdates as Record<string, unknown>).blockedByTaskIds
       );
+    if ((cleanUpdates as Record<string, unknown>).required_resources !== undefined) {
+      const requiredResources = (cleanUpdates as Record<string, unknown>).required_resources;
+      (updateRequest as Record<string, unknown>).requiredResources = Array.isArray(
+        requiredResources
+      )
+        ? requiredResources
+            .filter((value): value is { kind: 'physical_iphone'; id: string } =>
+              Boolean(
+                value &&
+                typeof value === 'object' &&
+                (value as Record<string, unknown>).kind === 'physical_iphone' &&
+                parseOptionalNonEmptyString((value as Record<string, unknown>).id)
+              )
+            )
+            .map(value => ({ kind: value.kind, id: value.id.trim() }))
+        : [];
+    }
     if (cleanUpdates.status !== undefined) updateRequest.status = cleanUpdates.status as TaskStatus;
     if ((cleanUpdates as Record<string, unknown>).priority !== undefined)
       (updateRequest as Record<string, unknown>).priority =

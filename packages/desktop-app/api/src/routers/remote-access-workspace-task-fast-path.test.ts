@@ -1,5 +1,8 @@
 /// <reference types="jest" />
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 const streamWeb = require('node:stream/web') as {
   ReadableStream?: typeof globalThis.ReadableStream;
@@ -90,6 +93,15 @@ const mockAgentManagementService = {
   sendTaskCreatedPushNotification: jest.fn(async () => undefined),
 };
 
+const taskImageStorageRoots: string[] = [];
+const mockFileStorageManager = {
+  getFullFilePath: jest.fn((segments: string[]) => {
+    const root = taskImageStorageRoots[0];
+    if (!root) throw new Error('Task image test storage is not initialized');
+    return path.join(root, ...segments);
+  }),
+};
+
 jest.mock('../middleware/remote-api-access-security-middleware.js', () => ({
   remoteAccessSecurity: jest.fn(),
 }));
@@ -133,6 +145,9 @@ jest.mock('tsyringe', () => ({
       if (token?.name === 'AgentManagementService' || token === 'AgentManagementService') {
         return mockAgentManagementService;
       }
+      if (token?.name === 'FileStorageManager' || token === 'FileStorageManager') {
+        return mockFileStorageManager;
+      }
       return {};
     }),
     isRegistered: jest.fn(() => false),
@@ -151,6 +166,13 @@ import { __testOnly__ } from './remote-access-workspace-task-fast-path';
 describe('remote-access-workspace-task-fast-path', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    taskImageStorageRoots.push(fs.mkdtempSync(path.join(os.tmpdir(), 'task-fast-path-image-')));
+  });
+
+  afterEach(() => {
+    for (const root of taskImageStorageRoots.splice(0)) {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('persists authenticated origin scope and notifies the exact creating session', async () => {
@@ -204,6 +226,74 @@ describe('remote-access-workspace-task-fast-path', () => {
         workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         sessionId: 'creating-session',
         allowedNotificationRecipientEmails: ['allen@aglit.ai'],
+      })
+    );
+  });
+
+  it('materializes task images and preserves them in task, preview, and notification payloads', async () => {
+    const pngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=';
+    const payload = {
+      jsonrpc: '2.0',
+      id: 'tool:create-image',
+      params: {
+        name: 'p1_task',
+        arguments: {
+          action: 'create',
+          name: 'Verify visual task context',
+          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+          images: [
+            {
+              dataUrl: `data:image/png;base64,${pngBase64}`,
+              name: 'context.png',
+              mimeType: 'image/png',
+            },
+          ],
+        },
+      },
+    };
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as any;
+
+    const handled = await __testOnly__.tryHandleDirectWorkspaceTaskToolExecution(
+      payload as any,
+      '5c380cb04542b8c3a1d56ae108cd7c7d',
+      response,
+      { agentId: 'aglit-agle-agent', sessionId: 'creating-session' }
+    );
+
+    expect(handled).toBe(true);
+    const createPayload = mockTaskService.createTask.mock.calls.at(-1)?.[0] as any;
+    expect(createPayload.imageAttachments).toEqual([
+      expect.objectContaining({
+        imageAssetUri: expect.stringMatching(
+          /^\/session-assets\/aglit-agle-agent\/creating-session\/task-images\/[^/]+\.png$/
+        ),
+        name: 'context.png',
+        mimeType: 'image/png',
+      }),
+    ]);
+    expect(createPayload.sequence.tool.config.metadata).toEqual(
+      expect.objectContaining({
+        taskImageAttachments: createPayload.imageAttachments,
+        uiPreview: expect.objectContaining({
+          imageUrl: createPayload.imageAttachments[0].imageAssetUri,
+        }),
+      })
+    );
+    expect(createPayload.sequence.tool.config.arguments.attachments).toContainEqual({
+      path: createPayload.imageAttachments[0].imageAssetUri,
+      label: 'context.png',
+    });
+    expect(mockAgentManagementService.sendTaskCreatedPushNotification).toHaveBeenCalledWith(
+      'aglit-agle-agent',
+      'Agle',
+      'task-created',
+      'Verify visual task context',
+      expect.objectContaining({
+        imageUrl: createPayload.imageAttachments[0].imageAssetUri,
       })
     );
   });

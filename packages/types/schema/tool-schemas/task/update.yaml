@@ -44,6 +44,20 @@ $defs:
         items:
           type: string
         description: Task or ticket ids that must complete before this task should run.
+      required_resources:
+        type: array
+        description: Exclusive resources that must be acquired before the task provider launches.
+        items:
+          type: object
+          additionalProperties: false
+          required: [kind, id]
+          properties:
+            kind:
+              type: string
+              enum: [physical_iphone]
+            id:
+              type: string
+              minLength: 1
       status:
         type: string
         enum:

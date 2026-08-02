@@ -6,6 +6,11 @@ import { container } from 'tsyringe';
 import type { CreateTaskRequest, Task, TaskStatus } from '@aglit-ai/types';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import {
+  resolveTaskImageAttachments,
+  type TaskImageAttachment,
+} from '../services/task/task-image-context';
 import { TaskService } from '../services/task/task-service';
 import {
   InvalidTaskListCursorError,
@@ -101,7 +106,7 @@ const buildDefaultChatTaskSequence = (params: {
   description?: string;
   workspaceId?: string;
   agentId?: string;
-}): CreateTaskRequest['sequence'] => {
+}): NonNullable<CreateTaskRequest['sequence']> => {
   const message = params.description ? `${params.name}\n\n${params.description}` : params.name;
   const agentId =
     params.agentId ||
@@ -126,6 +131,63 @@ const buildDefaultChatTaskSequence = (params: {
           taskExecution: {
             openWindowedChat: false,
             autoApproveTools: true,
+          },
+        },
+      },
+    },
+  };
+};
+
+const applyTaskImagePreview = (
+  sequence: NonNullable<CreateTaskRequest['sequence']>,
+  imageAttachments: TaskImageAttachment[],
+  params: { name: string; description?: string }
+): NonNullable<CreateTaskRequest['sequence']> => {
+  const primaryImage = imageAttachments[0];
+  if (!primaryImage) {
+    return sequence;
+  }
+
+  const config = sequence.tool.config;
+  if (!config) {
+    return sequence;
+  }
+  const metadata = asRecord(config.metadata) ?? {};
+  const existingPreview = asRecord(metadata.uiPreview) ?? {};
+  const existingArguments = asRecord(config.arguments) ?? {};
+  const nonImageAttachments = Array.isArray(existingArguments.attachments)
+    ? existingArguments.attachments.filter(attachment => {
+        const record = asRecord(attachment);
+        return !record || (record.kind !== 'image' && !String(record.mimeType ?? '').startsWith('image/'));
+      })
+    : [];
+
+  return {
+    ...sequence,
+    tool: {
+      ...sequence.tool,
+      config: {
+        ...config,
+        arguments: {
+          ...existingArguments,
+          attachments: [
+            ...nonImageAttachments,
+            ...imageAttachments.map(attachment => ({
+              path: attachment.imageAssetUri,
+              label: attachment.name,
+            })),
+          ],
+        },
+        metadata: {
+          ...metadata,
+          taskImageAttachments: imageAttachments,
+          uiPreview: {
+            kind: 'article',
+            ...existingPreview,
+            imageUrl: primaryImage.imageAssetUri,
+            title: parseOptionalNonEmptyString(existingPreview.title) ?? params.name,
+            subtitle:
+              parseOptionalNonEmptyString(existingPreview.subtitle) ?? params.description,
           },
         },
       },
@@ -391,6 +453,31 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
         parseOptionalNonEmptyString(args.agentId) ??
         parseOptionalNonEmptyString(args._agentId) ??
         parseOptionalNonEmptyString(origin?.agentId);
+      let imageAttachments: TaskImageAttachment[];
+      try {
+        imageAttachments = resolveTaskImageAttachments({
+          images: args.images,
+          storageManager: container.resolve(FileStorageManager),
+          contextAgentId: agentId,
+          contextSessionId: parseOptionalNonEmptyString(origin?.sessionId),
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Task image validation failed.';
+        res
+          .status(200)
+          .json(buildDirectJsonRpcResponse(requestBody, createDirectToolErrorResult(message)));
+        return true;
+      }
+      const baseSequence = buildDefaultChatTaskSequence({
+        name,
+        description,
+        workspaceId: defaultWorkspaceId,
+        agentId,
+      });
+      const sequence = applyTaskImagePreview(baseSequence, imageAttachments, {
+        name,
+        description,
+      });
       const payload: CreateTaskRequest = {
         name,
         description,
@@ -409,12 +496,8 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
         blockedByTaskIds: parseStringList(args.blockedByTaskIds),
         priority: parseTaskPriority(args.priority),
         trigger: buildDefaultTrigger(),
-        sequence: buildDefaultChatTaskSequence({
-          name,
-          description,
-          workspaceId: defaultWorkspaceId,
-          agentId,
-        }),
+        sequence,
+        ...(imageAttachments.length > 0 ? { imageAttachments } : {}),
       };
       const task = materializeTaskForOutput(await taskService.createTask(payload));
       const taskAgentId =
@@ -434,6 +517,8 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
               ticketId: task.ticketId,
               workspaceId: task.workspaceId,
               sessionId: task.chatSessionId,
+              imageUrl: task.imageAttachments?.[0]?.imageAssetUri,
+              toolReason: parseOptionalNonEmptyString(args.x_aglit_ai_tool_reason),
               allowedNotificationRecipientEmails: task.requestedByEmail
                 ? [task.requestedByEmail]
                 : task.allowedNotificationRecipientEmails,

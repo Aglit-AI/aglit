@@ -50,7 +50,7 @@ type TaskLifecycleMetadata = {
   expiresAt?: string;
 };
 const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
-  openWindowedChat: true,
+  openWindowedChat: false,
   autoApproveTools: true,
 };
 const DEFAULT_TASK_LIFECYCLE_METADATA: TaskLifecycleMetadata = {

@@ -53,6 +53,17 @@ export const getTaskPriority = (summary: P1ChatConversationSummary): TaskPriorit
   return null;
 };
 
+export const getTaskWaitingReason = (summary: P1ChatConversationSummary): string | null => {
+  const context = getSummaryContext(summary);
+  const task = asRecord(context?.task);
+  for (const value of [context?.waitingReason, task?.waitingReason]) {
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+  return null;
+};
+
 const ACTIVE_RUN_STATUSES = new Set(['queued', 'pending', 'running', 'in_progress', 'processing']);
 
 export const isTaskRunActive = (summary: P1ChatConversationSummary): boolean => {

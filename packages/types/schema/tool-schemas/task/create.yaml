@@ -5,9 +5,11 @@ $defs:
     properties:
       imageAssetUri:
         type: string
+        maxLength: 2048
         description: Existing image in the current agent/session scope, using /session-assets/<agentId>/<sessionId>/....
       dataUrl:
         type: string
+        maxLength: 6990635
         description: Base64 PNG, JPEG, WebP, or GIF supplied by the Tasks UI. The backend materializes it into a session-scoped asset before persisting the task.
       name:
         type: string

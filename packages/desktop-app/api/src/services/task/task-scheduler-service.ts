@@ -461,9 +461,6 @@ interface ActiveRuntimeGenerationIdentity {
 }
 
 async function getActiveRuntimeGenerationIdentity(): Promise<ActiveRuntimeGenerationIdentity | null> {
-  if (process.env.AGLIT_SUPERVISED_GENERATION !== '1') {
-    return null;
-  }
   const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT ?? '', 10);
   if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
     return null;
@@ -1741,13 +1738,14 @@ export class TaskSchedulerService {
     // may own the shared scheduler lease.
     if (
       !currentGenerationId &&
-      process.env.AGLIT_RUNTIME_MODE?.trim().toLowerCase() === 'bundled'
+      (Boolean(activeGenerationId) ||
+        process.env.AGLIT_RUNTIME_MODE?.trim().toLowerCase() === 'bundled')
     ) {
       await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);
       const nowMs = Date.now();
       if (nowMs - this.inactiveGenerationLogAt >= DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS) {
         this.inactiveGenerationLogAt = nowMs;
-        appendTaskSchedulerDebugLog('tick.skip.unnamed_bundled_runtime', {
+        appendTaskSchedulerDebugLog('tick.skip.unnamed_runtime', {
           source,
           currentPid: process.pid,
           activeGenerationId,
@@ -7016,32 +7014,39 @@ export class TaskSchedulerService {
           return [nodeId, rawNode];
         }
         const metadata = isRecord(rawNode.metadata) ? rawNode.metadata : null;
-        if (rawNode.status !== 'failed' || metadata?.chatAwaitFinalMessageTimedOut !== true) {
+        const result = isRecord(rawNode.result) ? rawNode.result : null;
+        const resultMeta = isRecord(result?.['_meta']) ? result['_meta'] : null;
+        const repairsTimedOutNode =
+          rawNode.status === 'failed' && metadata?.chatAwaitFinalMessageTimedOut === true;
+        const recordsQueuedTerminalHandoff =
+          action === 'respond_to_user' &&
+          rawNode.status === 'succeeded' &&
+          resultMeta?.queued === true &&
+          resultMeta?.lateTerminalHandoffAction !== action;
+        if (!repairsTimedOutNode && !recordsQueuedTerminalHandoff) {
           return [nodeId, rawNode];
         }
         changed = true;
-        const result = isRecord(rawNode.result) ? rawNode.result : null;
-        const resultMeta = isRecord(result?.['_meta']) ? result['_meta'] : null;
         return [
           nodeId,
           {
             ...rawNode,
-            status: 'succeeded',
+            ...(repairsTimedOutNode ? { status: 'succeeded' } : {}),
             metadata: {
               ...metadata,
-              chatAwaitFinalMessageTimedOut: false,
+              ...(repairsTimedOutNode ? { chatAwaitFinalMessageTimedOut: false } : {}),
               lateTerminalHandoffAction: action,
             },
             ...(result
               ? {
                   result: {
                     ...result,
-                    isError: false,
+                    ...(repairsTimedOutNode ? { isError: false } : {}),
                     ...(resultMeta
                       ? {
                           _meta: {
                             ...resultMeta,
-                            awaitFinalMessageTimedOut: false,
+                            ...(repairsTimedOutNode ? { awaitFinalMessageTimedOut: false } : {}),
                             lateTerminalHandoffAction: action,
                           },
                         }

@@ -283,6 +283,11 @@ const createConstructedService = (): TaskSchedulerServiceType =>
         reason: 'matched',
       })),
       postDeniedAccessReply: jest.fn(async () => ({ sent: true })),
+    } as any,
+    undefined,
+    undefined,
+    {
+      discardMessagesMatchingPrefixes: jest.fn(async () => 0),
     } as any
   );
 
@@ -409,11 +414,10 @@ describe('TaskSchedulerService polling interval', () => {
     process.env.AGLIT_SUPERVISED_GENERATION = '1';
     process.env.AGLIT_DEPLOY_GENERATION_ID = 'active-generation';
     process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
-    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ supervisor: { activeGenerationId: 'active-generation' } }), {
-        status: 200,
-      })
-    );
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ supervisor: { activeGenerationId: 'active-generation' } }),
+    } as any);
     const service = createConstructedService() as any;
 
     await expect(service.tryOwnSchedulerLease('Scheduled')).resolves.toBe(true);
@@ -425,6 +429,31 @@ describe('TaskSchedulerService polling interval', () => {
     service.stop();
     delete process.env.AGLIT_SUPERVISED_GENERATION;
     delete process.env.AGLIT_DEPLOY_GENERATION_ID;
+    delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
+  });
+
+  it('prevents an unnamed local dev scheduler from adopting packaged managed runs', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-scheduler-local-fence-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    delete process.env.AGLIT_DEPLOY_GENERATION_ID;
+    delete process.env.AGLIT_RUNTIME_MODE;
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        supervisor: {
+          activeGenerationId: 'packaged-generation',
+          generations: {
+            'packaged-generation': { id: 'packaged-generation', pid: 4242 },
+          },
+        },
+      }),
+    } as any);
+    const service = createConstructedService() as any;
+
+    await expect(service.tryOwnSchedulerLease('Scheduled')).resolves.toBe(false);
+    expect(fs.existsSync(service.leasePath)).toBe(false);
+
     delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
   });
 
@@ -6573,5 +6602,68 @@ describe('TaskSchedulerService chat task session routing', () => {
         }),
       })
     );
+  });
+
+  it('records canonical handoff evidence on an already queued chat node', async () => {
+    const service = createService();
+    const task = { id: 'task-queued-handoff', name: 'Queued handoff task' } as any;
+    const run = {
+      id: 'run-queued-handoff',
+      taskId: task.id,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+      actionSnapshot: {
+        workflowContext: {
+          nodes: {
+            chat: {
+              id: 'chat',
+              status: 'succeeded',
+              metadata: { chatAwaitFinalMessageTimedOut: false },
+              result: {
+                isError: false,
+                _meta: { queued: true, completionMode: 'queued' },
+              },
+            },
+          },
+        },
+      },
+    } as any;
+    jest.spyOn(service as any, 'terminateTaskProviderInvocations').mockReturnValue(true);
+
+    await (service as any).recordUserHandoffRunningTaskRun(
+      task,
+      run,
+      { type: 'handoff', action: 'respond_to_user' },
+      new Date()
+    );
+
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        status: 'succeeded',
+        actionSnapshot: expect.objectContaining({
+          workflowContext: expect.objectContaining({
+            nodes: expect.objectContaining({
+              chat: expect.objectContaining({
+                status: 'succeeded',
+                metadata: expect.objectContaining({
+                  lateTerminalHandoffAction: 'respond_to_user',
+                }),
+                result: expect.objectContaining({
+                  _meta: expect.objectContaining({
+                    queued: true,
+                    lateTerminalHandoffAction: 'respond_to_user',
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'completed',
+    });
   });
 });

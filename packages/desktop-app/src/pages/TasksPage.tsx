@@ -798,6 +798,7 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }>
 
 const TASK_SESSION_HISTORY_LIMIT = INITIAL_SESSION_HISTORY_PAGE_SIZE;
 const NEW_TASK_ATTACHMENT_SESSION_ID = 'new-task-dialog';
+const MAX_TASK_IMAGE_ATTACHMENTS = 4;
 const MAX_TASK_IMAGE_BYTES = 5 * 1024 * 1024;
 const TASK_IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
 type TaskImageMimeType = (typeof TASK_IMAGE_MIME_TYPES)[number];
@@ -1174,8 +1175,14 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
   const taskName = draft.name.trim();
   const taskDescription = draft.description.trim();
   const defaultColumnLabel = getNewTaskColumnLabel(defaultColumnId);
+  const imageAttachmentCount = pendingAttachments.filter(attachment =>
+    (attachment.mimeType || attachment.file.type || '').startsWith('image/')
+  ).length;
+  const imageLimitExceeded = imageAttachmentCount > MAX_TASK_IMAGE_ATTACHMENTS;
   const canCreateTask =
-    taskName.length > 0 && (taskDescription.length > 0 || pendingAttachments.length > 0);
+    !imageLimitExceeded &&
+    taskName.length > 0 &&
+    (taskDescription.length > 0 || pendingAttachments.length > 0);
   const timeTriggerActive = draft.triggerMode === 'once' || draft.triggerMode === 'recurring';
   const requesterEmail = draft.requestedByEmail.trim().toLowerCase();
   const additionalRecipientOptions = notificationRecipientOptions.filter(
@@ -1379,6 +1386,12 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                     allowVideoCapture={false}
                     allowSketchCapture={false}
                   />
+                  {imageLimitExceeded ? (
+                    <p className="pb-2 text-xs font-medium text-red-600" role="alert">
+                      Tasks support at most {MAX_TASK_IMAGE_ATTACHMENTS} images. Remove{' '}
+                      {imageAttachmentCount - MAX_TASK_IMAGE_ATTACHMENTS} to continue.
+                    </p>
+                  ) : null}
                 </div>
               </div>
             </div>

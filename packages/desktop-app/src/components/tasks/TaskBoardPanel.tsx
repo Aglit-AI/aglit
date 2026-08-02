@@ -42,7 +42,12 @@ import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { isTaskSummaryFocused } from './taskFocus';
-import { type TaskPriority, getTaskPriority, isTaskRunActive } from './taskMetadata';
+import {
+  type TaskPriority,
+  getTaskPriority,
+  getTaskWaitingReason,
+  isTaskRunActive,
+} from './taskMetadata';
 import { sanitizeTaskPresentationText } from './taskPresentation';
 import { resolvePreviewFramePathFromToolExecutions } from './taskProofPreview';
 import {
@@ -545,6 +550,10 @@ const getTaskTodoProgress = (
 };
 
 const getBlockedReason = (summary: P1ChatConversationSummary): string | null => {
+  const waitingReason = getTaskWaitingReason(summary);
+  if (waitingReason) {
+    return waitingReason;
+  }
   const preview = getSummaryPreview(summary).toLowerCase();
   if (
     preview.includes('provider_quota_exceeded') ||
