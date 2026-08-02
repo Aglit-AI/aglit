@@ -987,6 +987,24 @@ private func isRecentlyAuthorizedFocusedEditableInputTarget(
     return true
 }
 
+private func isFrontmostExactInputWindow(pid: Int32?, windowNumber: UInt32?) -> Bool {
+    guard let pid, pid > 0,
+          let windowNumber,
+          NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+        return false
+    }
+    let app = AXUIElementCreateApplication(pid)
+    var focusedWindowValue: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(
+        app,
+        kAXFocusedWindowAttribute as CFString,
+        &focusedWindowValue
+    ) == .success, let focusedWindowValue else {
+        return false
+    }
+    return copyAXWindowNumber(focusedWindowValue as! AXUIElement) == windowNumber
+}
+
 private func replaceSelectedTextUsingAccessibility(
     _ text: String,
     pid: Int32?,
@@ -1331,9 +1349,16 @@ private func sendKeyCommand(_ command: InputCommand) throws {
         pid: command.pid,
         windowNumber: command.windowNumber
     )
-    let forceHid = command.forceHid == true && (secureTarget || focusedEditableTarget)
+    let frontmostExactWindow = isFrontmostExactInputWindow(
+        pid: command.pid,
+        windowNumber: command.windowNumber
+    )
+    let forceHid = command.forceHid == true
+        && (secureTarget || focusedEditableTarget || frontmostExactWindow)
     if forceHid {
-        let targetKind = secureTarget ? "secure" : "focused editable"
+        let targetKind = secureTarget
+            ? "secure"
+            : focusedEditableTarget ? "focused editable" : "frontmost exact-window"
         sckLog("Delivering authorized \(targetKind) key through HID system events", force: true)
     }
     if let keyCode = command.keyCode {
@@ -1496,9 +1521,16 @@ private func dispatchInput(_ command: InputCommand) throws {
             pid: command.pid,
             windowNumber: command.windowNumber
         )
-        let forceHid = command.forceHid == true && (secureTarget || focusedEditableTarget)
+        let frontmostExactWindow = isFrontmostExactInputWindow(
+            pid: command.pid,
+            windowNumber: command.windowNumber
+        )
+        let forceHid = command.forceHid == true
+            && (secureTarget || focusedEditableTarget || frontmostExactWindow)
         if forceHid {
-            let targetKind = secureTarget ? "secure" : "focused editable"
+            let targetKind = secureTarget
+                ? "secure"
+                : focusedEditableTarget ? "focused editable" : "frontmost exact-window"
             sckLog("Delivering authorized \(targetKind) text through HID system events", force: true)
             typeText(text, forceHid: true)
             break
