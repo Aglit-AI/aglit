@@ -1940,6 +1940,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         text: message.text,
         pid: binding.processId,
         windowNumber: binding.windowId,
+        forceHid: true,
       });
       return true;
     } catch (error) {
@@ -1969,6 +1970,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         key: message.key,
         modifiers: message.modifiers,
         pid: binding.processId,
+        forceHid: true,
       });
       return true;
     } catch (error) {

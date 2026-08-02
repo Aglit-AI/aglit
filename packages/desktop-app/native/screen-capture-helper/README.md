@@ -32,4 +32,8 @@ The helper writes protocol messages to stdout and logs to stderr (and to a log f
   - `timeoutMs` (optional)
 - Output: JSON result with base64 PNG payload or error descriptor.
 
+## Remote keyboard delivery
+
+Full-desktop WebRTC input keeps the clicked PID/window binding as its authorization boundary. Normal text remains process-scoped. When that authorized target exposes an `AXSecureTextField`, the helper switches only that input to HID-system keyboard events with physical keycodes so native password and keychain dialogs accept typing. Isolated/background app input never receives this global fallback.
+
 This is an MVP; future iterations will add persistent streaming, multi-frame support, and richer telemetry.

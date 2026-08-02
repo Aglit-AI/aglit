@@ -437,6 +437,13 @@ private struct ProcessWindowKey: Hashable {
 
 private let processInputElementLock = NSLock()
 private var processInputElements: [ProcessWindowKey: AXUIElement] = [:]
+private struct SecureInputAuthorization {
+    let pid: Int32
+    let authorizedAt: Date
+}
+private let secureInputAuthorizationLock = NSLock()
+private var secureInputAuthorization: SecureInputAuthorization?
+private let secureInputAuthorizationLifetime: TimeInterval = 30
 
 private func rememberProcessInputElement(
     _ element: AXUIElement,
@@ -453,6 +460,52 @@ private func rememberedProcessInputElement(pid: Int32, windowNumber: UInt32) -> 
     let element = processInputElements[ProcessWindowKey(pid: pid, windowNumber: windowNumber)]
     processInputElementLock.unlock()
     return element
+}
+
+private func hasSecureTextFieldSubrole(_ element: AXUIElement?) -> Bool {
+    guard let element else { return false }
+    var subroleValue: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(
+        element,
+        kAXSubroleAttribute as CFString,
+        &subroleValue
+    ) == .success, let subrole = subroleValue as? String else {
+        return false
+    }
+    return subrole == (kAXSecureTextFieldSubrole as String)
+}
+
+private func rememberSecureInputAuthorization(at point: CGPoint) {
+    let systemWide = AXUIElementCreateSystemWide()
+    var hitElement: AXUIElement?
+    let hitResult = AXUIElementCopyElementAtPosition(
+        systemWide,
+        Float(point.x),
+        Float(point.y),
+        &hitElement
+    )
+    var authorization: SecureInputAuthorization?
+    if hitResult == .success, let hitElement, hasSecureTextFieldSubrole(hitElement) {
+        var targetPid: pid_t = 0
+        if AXUIElementGetPid(hitElement, &targetPid) == .success, targetPid > 0 {
+            authorization = SecureInputAuthorization(pid: Int32(targetPid), authorizedAt: Date())
+        }
+    }
+    secureInputAuthorizationLock.lock()
+    secureInputAuthorization = authorization
+    secureInputAuthorizationLock.unlock()
+}
+
+private func hasRecentSecureInputAuthorization(for pid: Int32) -> Bool {
+    secureInputAuthorizationLock.lock()
+    defer { secureInputAuthorizationLock.unlock() }
+    guard let authorization = secureInputAuthorization,
+          authorization.pid == pid,
+          Date().timeIntervalSince(authorization.authorizedAt) <= secureInputAuthorizationLifetime else {
+        secureInputAuthorization = nil
+        return false
+    }
+    return true
 }
 
 private func copyAXWindowNumber(_ element: AXUIElement) -> UInt32? {
@@ -742,6 +795,7 @@ private func clickMouse(
             usleep(35_000)
         }
     }
+    rememberSecureInputAuthorization(at: point)
 }
 
 private func dragMouse(from start: CGPoint, to end: CGPoint, pid: Int32? = nil) throws {
@@ -814,29 +868,81 @@ private func postMouseDragMove(_ point: CGPoint, clickType: String?, pid: Int32?
     postMouseEvent(event, pid: pid)
 }
 
-private func postKeyboardEvent(_ event: CGEvent, pid: Int32?) {
-    if let pid = pid, pid > 0 {
+private func postKeyboardEvent(_ event: CGEvent, pid: Int32?, forceHid: Bool = false) {
+    if forceHid {
+        event.post(tap: .cghidEventTap)
+    } else if let pid = pid, pid > 0 {
         event.postToPid(pid_t(pid))
     } else {
         event.post(tap: .cghidEventTap)
     }
 }
 
-private func typeText(_ text: String, pid: Int32? = nil) {
+private func typeText(_ text: String, pid: Int32? = nil, forceHid: Bool = false) {
+    let source = forceHid ? try? inputEventSource() : nil
     for scalar in text.unicodeScalars {
+        if forceHid,
+           let source,
+           let stroke = hardwareKeyStroke(for: String(scalar)) {
+            if let down = CGEvent(keyboardEventSource: source, virtualKey: stroke.keyCode, keyDown: true) {
+                down.flags = stroke.flags
+                postKeyboardEvent(down, pid: nil, forceHid: true)
+            }
+            usleep(8_000)
+            if let up = CGEvent(keyboardEventSource: source, virtualKey: stroke.keyCode, keyDown: false) {
+                up.flags = stroke.flags
+                postKeyboardEvent(up, pid: nil, forceHid: true)
+            }
+            usleep(8_000)
+            continue
+        }
         let characters = Array(String(scalar).utf16)
         characters.withUnsafeBufferPointer { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
-            if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) {
+            if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
                 down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
-                postKeyboardEvent(down, pid: pid)
+                postKeyboardEvent(down, pid: pid, forceHid: forceHid)
             }
-            if let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
+            if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
                 up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
-                postKeyboardEvent(up, pid: pid)
+                postKeyboardEvent(up, pid: pid, forceHid: forceHid)
             }
         }
     }
+}
+
+private func isSecureTextInputTarget(pid: Int32?, windowNumber: UInt32?) -> Bool {
+    let systemWide = AXUIElementCreateSystemWide()
+    var systemFocusedValue: CFTypeRef?
+    if AXUIElementCopyAttributeValue(
+        systemWide,
+        kAXFocusedUIElementAttribute as CFString,
+        &systemFocusedValue
+    ) == .success, let systemFocusedValue {
+        let focusedElement = systemFocusedValue as! AXUIElement
+        if hasSecureTextFieldSubrole(focusedElement) {
+            var focusedPid: pid_t = 0
+            if AXUIElementGetPid(focusedElement, &focusedPid) == .success, focusedPid > 0 {
+                let normalizedFocusedPid = Int32(focusedPid)
+                if normalizedFocusedPid == pid
+                    || hasRecentSecureInputAuthorization(for: normalizedFocusedPid) {
+                    return true
+                }
+            }
+        }
+    }
+
+    guard let pid, pid > 0 else { return false }
+    let app = AXUIElementCreateApplication(pid)
+    var processFocusedValue: CFTypeRef?
+    let focused = AXUIElementCopyAttributeValue(
+        app,
+        kAXFocusedUIElementAttribute as CFString,
+        &processFocusedValue
+    ) == .success ? processFocusedValue as! AXUIElement? : nil
+    let candidate = focused
+        ?? windowNumber.flatMap { rememberedProcessInputElement(pid: pid, windowNumber: $0) }
+    return hasSecureTextFieldSubrole(candidate)
 }
 
 private func replaceSelectedTextUsingAccessibility(
@@ -1012,6 +1118,23 @@ private func keyCodeFor(_ rawKey: String) -> CGKeyCode? {
     return nil
 }
 
+private func hardwareKeyStroke(for rawCharacter: String) -> (keyCode: CGKeyCode, flags: CGEventFlags)? {
+    guard rawCharacter.count == 1 else { return nil }
+    let shiftedCharacters: [String: String] = [
+        "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6",
+        "&": "7", "*": "8", "(": "9", ")": "0", "_": "-", "+": "=",
+        "{": "[", "}": "]", "|": "\\", ":": ";", "\"": "'",
+        "<": ",", ">": ".", "?": "/", "~": "`"
+    ]
+    if let base = shiftedCharacters[rawCharacter], let code = keyCodeFor(base) {
+        return (code, .maskShift)
+    }
+    let lowercase = rawCharacter.lowercased()
+    guard let code = keyCodeFor(lowercase) else { return nil }
+    let needsShift = rawCharacter != lowercase
+    return (code, needsShift ? .maskShift : [])
+}
+
 private func flagsFor(_ modifiers: InputModifiers?) -> CGEventFlags {
     var raw: UInt64 = 0
     if modifiers?.shift == true { raw |= CGEventFlags.maskShift.rawValue }
@@ -1030,15 +1153,29 @@ private func modifierKeyCodes(_ modifiers: InputModifiers?) -> [CGKeyCode] {
     return codes
 }
 
-private func postModifierKey(_ code: CGKeyCode, keyDown: Bool, flags: CGEventFlags, pid: Int32? = nil) throws {
-    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: keyDown) else {
+private func postModifierKey(
+    _ code: CGKeyCode,
+    keyDown: Bool,
+    flags: CGEventFlags,
+    pid: Int32? = nil,
+    forceHid: Bool = false
+) throws {
+    let source = forceHid ? try inputEventSource() : nil
+    guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: keyDown) else {
         throw HelperError.inputFailed("Failed to create modifier key event")
     }
     event.flags = flags
-    postKeyboardEvent(event, pid: pid)
+    postKeyboardEvent(event, pid: pid, forceHid: forceHid)
 }
 
-private func postKey(_ key: String, keyDown: Bool, modifiers: InputModifiers?, pid: Int32? = nil) throws {
+private func postKey(
+    _ key: String,
+    keyDown: Bool,
+    modifiers: InputModifiers?,
+    pid: Int32? = nil,
+    forceHid: Bool = false
+) throws {
+    let source = forceHid ? try inputEventSource() : nil
     let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.count == 1,
        keyCodeFor(trimmed) == nil,
@@ -1046,9 +1183,9 @@ private func postKey(_ key: String, keyDown: Bool, modifiers: InputModifiers?, p
         let characters = Array(trimmed.utf16)
         characters.withUnsafeBufferPointer { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
-            if let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown) {
+            if let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown) {
                 event.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
-                postKeyboardEvent(event, pid: pid)
+                postKeyboardEvent(event, pid: pid, forceHid: forceHid)
             }
         }
         return
@@ -1059,55 +1196,61 @@ private func postKey(_ key: String, keyDown: Bool, modifiers: InputModifiers?, p
             let characters = Array(trimmed.utf16)
             characters.withUnsafeBufferPointer { buffer in
                 guard let baseAddress = buffer.baseAddress else { return }
-                if let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown) {
+                if let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown) {
                     event.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
-                    postKeyboardEvent(event, pid: pid)
+                    postKeyboardEvent(event, pid: pid, forceHid: forceHid)
                 }
             }
             return
         }
         throw HelperError.inputFailed("Unsupported key: \(key)")
     }
-    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: keyDown) else {
+    guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: keyDown) else {
         throw HelperError.inputFailed("Failed to create key event")
     }
     event.flags = flagsFor(modifiers)
-    postKeyboardEvent(event, pid: pid)
+    postKeyboardEvent(event, pid: pid, forceHid: forceHid)
 }
 
-private func pressKey(_ key: String, modifiers: InputModifiers?, pid: Int32? = nil, holdMs: Int? = nil) throws {
+private func pressKey(
+    _ key: String,
+    modifiers: InputModifiers?,
+    pid: Int32? = nil,
+    holdMs: Int? = nil,
+    forceHid: Bool = false
+) throws {
     if key.trimmingCharacters(in: .whitespacesAndNewlines).count == 1,
        keyCodeFor(key) == nil,
        modifiers == nil || (modifiers?.shift != true && modifiers?.control != true && modifiers?.option != true && modifiers?.command != true) {
-        typeText(key, pid: pid)
+        typeText(key, pid: pid, forceHid: forceHid)
         return
     }
     let modifierCodes = modifierKeyCodes(modifiers)
     if modifierCodes.isEmpty {
-        try postKey(key, keyDown: true, modifiers: modifiers, pid: pid)
+        try postKey(key, keyDown: true, modifiers: modifiers, pid: pid, forceHid: forceHid)
         usleep(useconds_t(max(0, holdMs ?? 18) * 1000))
-        try postKey(key, keyDown: false, modifiers: modifiers, pid: pid)
+        try postKey(key, keyDown: false, modifiers: modifiers, pid: pid, forceHid: forceHid)
         return
     }
 
     let modifierFlags = flagsFor(modifiers)
     for code in modifierCodes {
-        try postModifierKey(code, keyDown: true, flags: modifierFlags, pid: pid)
+        try postModifierKey(code, keyDown: true, flags: modifierFlags, pid: pid, forceHid: forceHid)
     }
     usleep(2_000)
     do {
-        try postKey(key, keyDown: true, modifiers: modifiers, pid: pid)
+        try postKey(key, keyDown: true, modifiers: modifiers, pid: pid, forceHid: forceHid)
         usleep(useconds_t(max(0, holdMs ?? 18) * 1000))
-        try postKey(key, keyDown: false, modifiers: modifiers, pid: pid)
+        try postKey(key, keyDown: false, modifiers: modifiers, pid: pid, forceHid: forceHid)
     } catch {
         for code in modifierCodes.reversed() {
-            try? postModifierKey(code, keyDown: false, flags: [], pid: pid)
+            try? postModifierKey(code, keyDown: false, flags: [], pid: pid, forceHid: forceHid)
         }
         throw error
     }
     usleep(2_000)
     for code in modifierCodes.reversed() {
-        try postModifierKey(code, keyDown: false, flags: [], pid: pid)
+        try postModifierKey(code, keyDown: false, flags: [], pid: pid, forceHid: forceHid)
     }
 }
 
@@ -1138,19 +1281,25 @@ private func selectAllFocusedText(pid: Int32?) -> Bool {
 }
 
 private func sendKeyCommand(_ command: InputCommand) throws {
+    let forceHid = command.forceHid == true
+        && isSecureTextInputTarget(pid: command.pid, windowNumber: command.windowNumber)
+    if forceHid {
+        sckLog("Delivering authorized secure key through HID system events", force: true)
+    }
     if let keyCode = command.keyCode {
         let flags = flagsFor(command.modifiers)
         let event = (command.keyEvent ?? "press").lowercased()
         func post(_ keyDown: Bool) throws {
+            let source = forceHid ? try inputEventSource() : nil
             guard let keyEvent = CGEvent(
-                keyboardEventSource: nil,
+                keyboardEventSource: source,
                 virtualKey: CGKeyCode(keyCode),
                 keyDown: keyDown
             ) else {
                 throw HelperError.inputFailed("Failed to create key event")
             }
             keyEvent.flags = flags
-            postKeyboardEvent(keyEvent, pid: command.pid)
+            postKeyboardEvent(keyEvent, pid: command.pid, forceHid: forceHid)
         }
         switch event {
         case "down":
@@ -1177,11 +1326,29 @@ private func sendKeyCommand(_ command: InputCommand) throws {
     }
     switch event {
     case "down":
-        try postKey(key, keyDown: true, modifiers: command.modifiers, pid: command.pid)
+        try postKey(
+            key,
+            keyDown: true,
+            modifiers: command.modifiers,
+            pid: command.pid,
+            forceHid: forceHid
+        )
     case "up":
-        try postKey(key, keyDown: false, modifiers: command.modifiers, pid: command.pid)
+        try postKey(
+            key,
+            keyDown: false,
+            modifiers: command.modifiers,
+            pid: command.pid,
+            forceHid: forceHid
+        )
     case "press":
-        try pressKey(key, modifiers: command.modifiers, pid: command.pid, holdMs: command.holdMs)
+        try pressKey(
+            key,
+            modifiers: command.modifiers,
+            pid: command.pid,
+            holdMs: command.holdMs,
+            forceHid: forceHid
+        )
     default:
         throw HelperError.inputFailed("Unsupported key event: \(event)")
     }
@@ -1271,6 +1438,13 @@ private func dispatchInput(_ command: InputCommand) throws {
         try gestureInput(command)
     case "type":
         let text = command.text ?? ""
+        let forceHid = command.forceHid == true
+            && isSecureTextInputTarget(pid: command.pid, windowNumber: command.windowNumber)
+        if forceHid {
+            sckLog("Delivering authorized secure text through HID system events", force: true)
+            typeText(text, forceHid: true)
+            break
+        }
         if let pid = command.pid, pid > 0 {
             if replaceSelectedTextUsingAccessibility(
                 text,
