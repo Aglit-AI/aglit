@@ -70,6 +70,7 @@ import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
 } from './services/remote/remote-access-service';
+import { buildPersistentPublisherSupervisorUrl } from './services/remote/persistent-publisher-supervisor';
 import { RemoteSessionService } from './services/remote/remote-session-service';
 import { PushNotificationService } from './services/remote/push-notification-service';
 import {
@@ -3324,7 +3325,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
       try {
         const response = await fetch(
-          `http://${process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1'}:${supervisorPort}/__aglit/deploy/publisher/orchestrate`,
+          buildPersistentPublisherSupervisorUrl(
+            process.env.AGLIT_RUNTIME_SUPERVISOR_HOST,
+            supervisorPort
+          ),
           {
             method: 'POST',
             headers: { 'content-type': 'application/json' },

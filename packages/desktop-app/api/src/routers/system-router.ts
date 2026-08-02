@@ -47,6 +47,7 @@ import {
   RemoteAccessService,
   TunnelError,
 } from '../services/remote/remote-access-service';
+import { buildPersistentPublisherSupervisorUrl } from '../services/remote/persistent-publisher-supervisor';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
 import { SystemSettings, SystemSettingsService } from '../services/system-settings-service';
@@ -5251,12 +5252,17 @@ export function createSystemRouter(
     handler: async (req: Request, res: Response) => {
       const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '', 10);
       if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
-        res.status(503).json({ success: false, error: 'Persistent publisher supervisor unavailable' });
+        res
+          .status(503)
+          .json({ success: false, error: 'Persistent publisher supervisor unavailable' });
         return;
       }
       try {
         const response = await fetch(
-          `http://${process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1'}:${supervisorPort}/__aglit/deploy/publisher/orchestrate`,
+          buildPersistentPublisherSupervisorUrl(
+            process.env.AGLIT_RUNTIME_SUPERVISOR_HOST,
+            supervisorPort
+          ),
           {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
