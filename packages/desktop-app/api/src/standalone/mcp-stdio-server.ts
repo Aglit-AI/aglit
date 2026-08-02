@@ -961,7 +961,7 @@ process.stderr.write(
   `📝 [MCP Stdio] Session ID: ${mcpSessionId}${process.env.AGLIT_SESSION_ID ? ' (from AGLIT_SESSION_ID env)' : sessionPath ? ' (from session path)' : ' (random UUID)'}\n`
 );
 
-let resolvedSessionPath: string | null = sessionPath ?? null;
+let resolvedSessionPath: string | null = null;
 let resolvingSessionPath: Promise<string | undefined> | null = null;
 
 async function ensureSessionPath(): Promise<string | undefined> {
@@ -982,7 +982,7 @@ async function ensureSessionPath(): Promise<string | undefined> {
           userDataPath: PathManager.getUserDataPath(),
           agentId,
           sessionId: candidateSessionId,
-          explicitSessionPath: process.env.AGLIT_SESSION_PATH,
+          explicitSessionPath: sessionPath ?? process.env.AGLIT_SESSION_PATH,
         });
         resolvedSessionPath = derivedPath;
         return derivedPath;

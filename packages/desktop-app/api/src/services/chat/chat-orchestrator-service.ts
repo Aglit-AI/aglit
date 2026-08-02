@@ -5312,6 +5312,25 @@ export function shouldRestartForFinalization(
   return attempts < maxAttempts;
 }
 
+export function shouldRestartProviderExitForFinalization(input: {
+  sessionId: string;
+  code: number | null;
+  isGuardTermination: boolean;
+  isUnexpectedSigtermTermination: boolean;
+  hasSafeHandoff: boolean;
+  userCancelled: boolean;
+  hasUnresolvedTodos: boolean;
+}): boolean {
+  return (
+    (input.code === 0 || input.isGuardTermination || input.isUnexpectedSigtermTermination) &&
+    !input.hasSafeHandoff &&
+    !input.userCancelled &&
+    shouldRestartForFinalization(input.sessionId, {
+      hasUnresolvedTodos: input.hasUnresolvedTodos,
+    })
+  );
+}
+
 function hasRecoveryDispatchInFlight(sessionId: string): boolean {
   return recoveryDispatchSessionIds.has(sessionId);
 }
@@ -6245,7 +6264,14 @@ export class ChatOrchestratorService {
     // Provider subprocesses and their MCP stdio bridges know exactly one localhost address.
     // Generation ports are private supervisor implementation details and must never be written
     // into provider config or inherited by a long-running native session.
-    const stableSupervisorPort = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim() || '49118';
+    // Packaged generations must always bind long-running providers to the stable supervisor.
+    // Local dev has no generation supervisor: its real API listener is SERVER_PORT. Letting an
+    // inherited production supervisor value win here sends dev MCP calls to prod with the dev
+    // credential, producing a permanent 401 loop and tasks that run without ever updating todos.
+    const stableSupervisorPort =
+      process.env.NODE_ENV === 'development'
+        ? process.env.SERVER_PORT?.trim() || '49217'
+        : process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim() || '49118';
     providerEnv.AGLIT_RUNTIME_SUPERVISOR_PORT = stableSupervisorPort;
     providerEnv.SERVER_PORT = stableSupervisorPort;
     providerEnv.AGLIT_SDK_TRANSPORT = 'http';
@@ -6568,12 +6594,18 @@ export class ChatOrchestratorService {
       // (missing respond_to_user OR unresolved todos), or if it was terminated by an
       // unexpected SIGTERM mid-run (non-user cancel).
       // If so, restart to steer the agent to respond properly (max 3 attempts).
-      const shouldRestartForFinalizationFlow =
-        (code === 0 || isGuardTermination || isUnexpectedSigtermTermination) &&
-        !hasSafeHandoff &&
-        !userCancelled &&
-        (Boolean(nativeCodexSessionId) ||
-          shouldRestartForFinalization(sessionId, { hasUnresolvedTodos }));
+      // A native Codex thread changes how recovery resumes; it does not grant an unlimited
+      // recovery budget. Bypassing the attempt gate whenever a native id existed turned a
+      // durable-owner rejection into an unbounded provider restart storm.
+      const shouldRestartForFinalizationFlow = shouldRestartProviderExitForFinalization({
+        sessionId,
+        code,
+        isGuardTermination,
+        isUnexpectedSigtermTermination,
+        hasSafeHandoff,
+        userCancelled,
+        hasUnresolvedTodos,
+      });
       const hasProviderQuotaFailure =
         request.provider === 'codex' && hasRecentCodexQuotaFailure(sessionId);
       const hasProviderAuthFailure =

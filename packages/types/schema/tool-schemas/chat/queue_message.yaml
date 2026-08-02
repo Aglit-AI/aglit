@@ -23,6 +23,15 @@ $defs:
       client_message_id:
         type: string
         description: Stable client-generated identifier used to deduplicate delivery retries.
+      resume_inactive_session:
+        type: boolean
+        description: Resume the existing provider for an inactive session instead of only queueing the message.
+      hidden:
+        type: boolean
+        description: Keep this internal continuation out of the user-visible conversation while still delivering it to the provider.
+      focus:
+        type: boolean
+        description: Focus the resumed session UI. Defaults to false for background continuations.
   P1ChatQueueMessageOutput:
     type: object
     additionalProperties: false

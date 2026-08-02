@@ -38,6 +38,7 @@ import {
   setSessionPendingApproval,
   setProviderNativeSessionId,
   shouldRetryOnError,
+  shouldRestartProviderExitForFinalization,
   shouldRestartForFinalization,
   skipScheduledRecoveryRestartIfUserCancelled,
   unregisterProviderInvocation,
@@ -180,6 +181,24 @@ describe('Session Recovery Mechanism', () => {
       // Should NOT allow after third attempt (max is 3)
       getAndIncrementRestartAttempts(testSessionId); // attempt 3
       expect(shouldRestartForFinalization(testSessionId)).toBe(false);
+    });
+
+    it('does not let native-resume provider exits bypass the finalization recovery budget', () => {
+      getAndIncrementRestartAttempts(testSessionId);
+      getAndIncrementRestartAttempts(testSessionId);
+      getAndIncrementRestartAttempts(testSessionId);
+
+      expect(
+        shouldRestartProviderExitForFinalization({
+          sessionId: testSessionId,
+          code: 0,
+          isGuardTermination: false,
+          isUnexpectedSigtermTermination: false,
+          hasSafeHandoff: false,
+          userCancelled: false,
+          hasUnresolvedTodos: false,
+        })
+      ).toBe(false);
     });
 
     it('should keep unresolved todo sessions recovery-eligible for the longer todo budget', () => {

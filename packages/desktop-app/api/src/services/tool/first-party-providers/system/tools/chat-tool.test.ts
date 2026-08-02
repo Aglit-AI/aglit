@@ -60,6 +60,10 @@ const mockPendingUserMessageService = {
   consume: jest.fn(),
   peek: jest.fn(),
 };
+const mockLogUserMessage = jest.fn().mockResolvedValue(undefined);
+class MockChatHistoryService {
+  logUserMessage = mockLogUserMessage;
+}
 const mockSessionTodoService = {
   checkCanFinalize: jest.fn().mockResolvedValue({ canFinalize: true }),
 };
@@ -70,6 +74,9 @@ const mockTaskService = {
     taskSequenceId: 'AGLE-TEST',
     workspaceId: params.workspaceId || null,
   })),
+};
+const mockTaskSchedulerService = {
+  resumePausedTaskRunForSession: jest.fn().mockResolvedValue(null),
 };
 const mockSystemSettingsService = {
   getSettings: jest.fn().mockResolvedValue({}),
@@ -88,6 +95,17 @@ jest.mock('tsyringe', () => ({
     resolve: jest.fn((token: any) => {
       if (token?.name === 'PendingUserMessageService' || token === 'PendingUserMessageService') {
         return mockPendingUserMessageService;
+      }
+      if (
+        token === MockChatHistoryService ||
+        token?.name === 'ChatHistoryService' ||
+        token?.name === 'MockChatHistoryService' ||
+        token === 'ChatHistoryService'
+      ) {
+        return new MockChatHistoryService();
+      }
+      if (token?.name === 'TaskSchedulerService' || token === 'TaskSchedulerService') {
+        return mockTaskSchedulerService;
       }
       if (token?.name === 'SystemSettingsService' || token === 'SystemSettingsService') {
         return mockSystemSettingsService;
@@ -124,6 +142,7 @@ jest.mock('tsyringe', () => ({
 
 // Mock chat-history-service to break Electron chain
 jest.mock('../../../../chat/chat-history-service', () => ({
+  ChatHistoryService: MockChatHistoryService,
   updateSessionAgentMode: jest.fn().mockResolvedValue(undefined),
   updateSessionPrewarmState: jest.fn().mockResolvedValue(undefined),
   updateSessionVoiceMode: jest.fn().mockResolvedValue(undefined),
@@ -2685,6 +2704,7 @@ describe('ChatTool', () => {
   describe('queue_message action', () => {
     beforeEach(() => {
       mockPendingUserMessageService.queue.mockClear();
+      mockLogUserMessage.mockClear();
     });
 
     it('should queue a message successfully', async () => {
@@ -2701,7 +2721,11 @@ describe('ChatTool', () => {
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledTimes(1);
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'test-session-123',
-        'Please do this next.'
+        'Please do this next.',
+        {
+          hiddenFromConversation: false,
+          source: 'queued_user_message',
+        }
       );
       expect(result.content[0]).toMatchObject({
         type: 'text',
@@ -2756,7 +2780,11 @@ describe('ChatTool', () => {
       expect(result.isError).toBe(false);
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'test-session-123',
-        'Hello world'
+        'Hello world',
+        {
+          hiddenFromConversation: false,
+          source: 'queued_user_message',
+        }
       );
     });
 
@@ -2787,7 +2815,11 @@ describe('ChatTool', () => {
       expect(result.isError).toBe(false);
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'context-session-456',
-        'Context session message'
+        'Context session message',
+        {
+          hiddenFromConversation: false,
+          source: 'queued_user_message',
+        }
       );
     });
 
@@ -2807,7 +2839,11 @@ describe('ChatTool', () => {
       expect(result.isError).toBe(false);
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'task-session-123',
-        'Use gmail.com'
+        'Use gmail.com',
+        {
+          hiddenFromConversation: false,
+          source: 'queued_user_message',
+        }
       );
       expect(updateSessionPrewarmState).toHaveBeenCalledWith(
         expect.stringContaining(
@@ -2855,9 +2891,73 @@ describe('ChatTool', () => {
       );
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'task-session-123',
-        'Continue the task.'
+        'Continue the task.',
+        {
+          hiddenFromConversation: false,
+          source: 'queued_user_message',
+        }
       );
       expect(result._meta?.resumedInactiveSession).toBe(false);
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('keeps provider recovery continuations hidden in pending delivery and timeline history', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      (invokeSession as jest.Mock).mockResolvedValueOnce(false);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('recovered-task-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('recovered-task-session')
+      );
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          agent_id: 'test-agent',
+          session_id: 'recovered-task-session',
+          message: 'Continue.',
+          resume_inactive_session: true,
+          hidden: true,
+          focus: false,
+        },
+        {
+          agentId: 'test-agent',
+          sessionId: 'recovered-task-session',
+          hiddenFromConversation: true,
+          metadata: { recoveredProviderRestart: true },
+        }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'recovered-task-session',
+        'Continue.',
+        {
+          hiddenFromConversation: true,
+          source: 'task_provider_recovery',
+        }
+      );
+      expect(mockLogUserMessage).toHaveBeenCalledWith(
+        'recovered-task-session',
+        'test-agent',
+        expect.objectContaining({
+          content: 'Continue.',
+          metadata: {
+            source: 'task_provider_recovery',
+            hiddenFromConversation: true,
+          },
+        })
+      );
+      expect(result._meta).toMatchObject({ hiddenFromConversation: true });
 
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });

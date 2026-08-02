@@ -1,3 +1,5 @@
+import 'reflect-metadata';
+
 import type { ComputerMetricsSnapshot } from '@aglit-ai/types';
 
 import {

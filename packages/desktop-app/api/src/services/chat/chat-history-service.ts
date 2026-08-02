@@ -5998,7 +5998,10 @@ ${toolsList}
     delete (baseMetadata as any).hidden_from_conversation;
     delete (baseMetadata as any).hiddenFromConversation;
 
-    const isQueuedUserMessage = baseMetadata.source === 'queued_user_message';
+    const isQueuedUserMessage =
+      baseMetadata.source === 'queued_user_message' ||
+      baseMetadata.source === 'hidden_queued_user_message' ||
+      baseMetadata.source === 'task_provider_recovery';
     const isResumeUserMessage = baseMetadata.source === 'resume_user_message';
     const excludeFromLLM =
       typeof (baseMetadata as any).excludeFromLLM === 'boolean'
@@ -6030,11 +6033,13 @@ ${toolsList}
         50
       )}...`
     );
-    void this.taskService
-      .applyChatSessionTaskLifecycleEvent(sessionId, 'user_message', message.content)
-      .catch(error => {
-        console.warn('[ChatHistoryService] Failed to sync chat task latest update:', error);
-      });
+    if (!hiddenFromConversation) {
+      void this.taskService
+        .applyChatSessionTaskLifecycleEvent(sessionId, 'user_message', message.content)
+        .catch(error => {
+          console.warn('[ChatHistoryService] Failed to sync chat task latest update:', error);
+        });
+    }
   }
 
   private isConversationEntryHidden(entry: ConversationLogEntry): boolean {

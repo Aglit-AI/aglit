@@ -26,6 +26,36 @@ describe('resolveMcpStdioSessionPath', () => {
     ).resolves.toBe(canonical);
   });
 
+  it('redirects an explicit legacy provider path to an existing agent-scoped chat', async () => {
+    const canonical = path.join(root, 'agents', 'agle', 'sessions', 'session-1');
+    const legacy = path.join(root, 'sessions', 'session-1');
+    fs.mkdirSync(canonical, { recursive: true });
+    fs.mkdirSync(legacy, { recursive: true });
+
+    await expect(
+      resolveMcpStdioSessionPath({
+        userDataPath: root,
+        agentId: 'agle',
+        sessionId: 'session-1',
+        explicitSessionPath: legacy,
+      })
+    ).resolves.toBe(canonical);
+  });
+
+  it('preserves a non-legacy explicit session path', async () => {
+    const explicit = path.join(root, 'provider-workspaces', 'session-1');
+
+    await expect(
+      resolveMcpStdioSessionPath({
+        userDataPath: root,
+        agentId: 'agle',
+        sessionId: 'session-1',
+        explicitSessionPath: explicit,
+      })
+    ).resolves.toBe(explicit);
+    expect(fs.statSync(explicit).isDirectory()).toBe(true);
+  });
+
   it('retains legacy fallback when no agent-scoped session exists', async () => {
     const legacy = path.join(root, 'sessions', 'legacy-session');
     fs.mkdirSync(legacy, { recursive: true });

@@ -856,6 +856,43 @@ describe('ChatHistoryService', () => {
     );
   });
 
+  it('persists provider recovery input for the LLM without exposing it or treating it as user activity', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'session-hidden-provider-recovery';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+
+    const applyChatSessionTaskLifecycleEvent = jest.fn().mockResolvedValue(null);
+    const service = await createService(tmpRoot, undefined, {
+      applyChatSessionTaskLifecycleEvent,
+    });
+    await service.logUserMessage(sessionId, agentId, {
+      content: 'Continue.',
+      timestamp: new Date('2026-08-01T09:22:22.762Z'),
+      metadata: {
+        source: 'task_provider_recovery',
+        hiddenFromConversation: true,
+      },
+    });
+
+    const { readAllSessionTimelineEntries } = await import('./session-timeline-log');
+    const entries = readAllSessionTimelineEntries(sessionPath);
+    expect(entries.at(-1)).toMatchObject({
+      role: 'user',
+      content: 'Continue.',
+      hiddenFromConversation: true,
+      metadata: {
+        source: 'task_provider_recovery',
+        excludeFromLLM: false,
+      },
+    });
+    expect(applyChatSessionTaskLifecycleEvent).not.toHaveBeenCalled();
+
+    const conversation = await service.getConversationById(sessionId, agentId);
+    expect(conversation?.messages ?? []).toEqual([]);
+  });
+
   it('excludes recent sessions that only have lastDialogContent and hidden timeline entries', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';

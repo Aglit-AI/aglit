@@ -10,6 +10,12 @@ the session's `codex-cli.log`. Every later `p1_system_chat` follow-up for that A
 the latest usable native thread and invokes `codex exec resume <thread_id>`. The follow-up sends the
 new user message and attachment context only; Codex retains the earlier conversation in its thread.
 
+Provider workspace artifacts may still use a legacy global session directory, but MCP tool requests
+must persist their timeline and tool-use records to the existing agent-scoped chat directory. The
+MCP bridge therefore treats an explicit legacy path as a workspace hint, not chat ownership, when
+`agents/<agentId>/sessions/<sessionId>` already exists. This keeps live tool cards, backend-provided
+tool reasons, completed results, and later chat hydration on one durable timeline.
+
 If no usable native thread can be recovered—for example, for a legacy session whose provider log is
 missing—the chat tool falls back to bounded Aglit timeline replay. Other providers continue using
 timeline replay when they do not expose an equivalent native resume mechanism.
@@ -19,9 +25,11 @@ sequenceDiagram
     participant User
     participant Chat as p1_system_chat
     participant Log as session codex-cli.log
+    participant Timeline as agent-scoped timeline
     participant Codex
 
     User->>Chat: Follow up with Aglit sessionId
+    Chat->>Timeline: Persist messages and MCP tool records
     Chat->>Log: Resolve latest usable thread_id
     alt Native thread exists
         Chat->>Codex: codex exec resume thread_id + new message

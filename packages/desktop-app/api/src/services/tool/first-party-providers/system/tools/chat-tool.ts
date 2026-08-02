@@ -412,6 +412,16 @@ export class ChatTool extends ChatInvocationTool {
       ? this.resolveExistingSession(requestedAgentId, sessionId)
       : null;
     const agentId = resolvedSession?.agentId ?? requestedAgentId;
+    const hiddenFromConversation =
+      args.hidden === true ||
+      context?.hiddenFromConversation === true ||
+      (context?.metadata as Record<string, unknown> | undefined)?.hiddenFromConversation === true;
+    const queuedMessageSource = hiddenFromConversation
+      ? (context?.metadata as Record<string, unknown> | undefined)?.recoveredProviderRestart ===
+        true
+        ? 'task_provider_recovery'
+        : 'hidden_queued_user_message'
+      : 'queued_user_message';
 
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
@@ -552,7 +562,10 @@ export class ChatTool extends ChatInvocationTool {
       }
 
       if (!resumedInactiveSession) {
-        pendingMessageService.queue(sessionId, message);
+        pendingMessageService.queue(sessionId, message, {
+          hiddenFromConversation,
+          source: queuedMessageSource,
+        });
         console.log(`⏱️ [ChatTool] Queued user message for ${sessionId} (${message.length} chars)`);
       }
       if (agentId) {
@@ -577,7 +590,8 @@ export class ChatTool extends ChatInvocationTool {
             content: message,
             timestamp: new Date(),
             metadata: {
-              source: 'queued_user_message',
+              source: queuedMessageSource,
+              ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
             },
           }
         );
@@ -599,6 +613,7 @@ export class ChatTool extends ChatInvocationTool {
           sessionId,
           action: 'queue_message',
           resumedInactiveSession,
+          hiddenFromConversation,
         },
       };
     } catch (error) {

@@ -3017,12 +3017,11 @@ export class SystemToolsProvider {
       const isHiddenSessionId =
         typeof context?.sessionId === 'string' &&
         context.sessionId.trim().toLowerCase() === 'hidden';
-      const isBackgroundAutomationSession = sessionConfigForNotifications?.userInitiated === false;
       const shouldSkipNotifications = Boolean(
         targetAgent?.hidden === true ||
         isHiddenAgentId ||
         isHiddenSessionId ||
-        isBackgroundAutomationSession
+        hideFinalMessageInConversation
       );
       const shouldSuppressFocusedAppNotifications =
         !shouldSkipNotifications && isDesktopAppFocused();
@@ -5825,6 +5824,17 @@ export class SystemToolsProvider {
       };
     }
 
+    const isSelfStop = !args?.sessionId || args.sessionId === context?.sessionId;
+    const isTaskAgentSession =
+      typeof context?.sessionId === 'string' &&
+      (context.sessionId.startsWith('task-') || typeof context.metadata?.taskId === 'string');
+    const isAgentToolCall = context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio';
+    if (isSelfStop && isTaskAgentSession && isAgentToolCall) {
+      return this.createErrorResult(
+        'Task agents cannot stop their own durable session. Use p1_system action="release_provider" to clear a stale provider turn while keeping the task resumable.'
+      );
+    }
+
     try {
       pauseSessionById(sessionId, { reason: 'user_stopped' });
       const cancelledToolExecutions = this.agentService.cancelActiveToolExecutions(
@@ -7793,7 +7803,6 @@ export class SystemToolsProvider {
     const CONTINUOUS_SESSION_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
     const KEEPALIVE_INTERVAL_MS = 15000;
     const pendingService = container.resolve(PendingUserMessageService);
-    const waitPromise = pendingService.waitForMessage(sessionId, CONTINUOUS_SESSION_TIMEOUT_MS);
 
     try {
       if (context?.sessionId) {
@@ -7931,6 +7940,11 @@ export class SystemToolsProvider {
         },
       };
     }
+
+    // Task-linked clarifications resume through the task lifecycle. Registering a
+    // PendingUserMessageService waiter before the linked-task early return leaves
+    // an orphan waiter that can consume the user's reply before task reactivation.
+    const waitPromise = pendingService.waitForMessage(sessionId, CONTINUOUS_SESSION_TIMEOUT_MS);
 
     const keepAliveTimer = setInterval(() => {
       emitEventToSession(sessionId, {

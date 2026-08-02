@@ -90,6 +90,7 @@ import {
   getRecommendedSkillsForSources,
 } from '../agent/agent-skills-recommendation-service';
 import { listGlobalSkillsForAgent } from '../skills/global-skills-service';
+import { buildAutomaticSpokenReplyInstruction } from '../agent/automatic-spoken-replies';
 import {
   buildSystemPromptWithAssets,
   type DelegationAgent,
@@ -2556,7 +2557,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `If a browser is frontmost, immediately follow with p1_browser to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
           `1b) For image-editing or image-to-3D requests, check recommended skills early and prefer the primary web/image workflow before switching to local terminal image processing (ffmpeg/sips/python/imagemagick/etc.). Only switch to local/offline CLI processing when the user explicitly asks for that or the web workflow is unavailable.\n` +
           `1c) When multiple near-identical screenshots/frames exist, use the latest relevant frame from the active stream; do not stall trying to find an exact historical image match.\n` +
-          `2) Otherwise, your first tool call MUST be p1_avatar action:"speak" to briefly acknowledge the request (e.g. "Sure, I can help with that.").\n` +
+          `2) Otherwise, ${buildAutomaticSpokenReplyInstruction()}\n` +
           `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
           `4) The FINAL tool call for each handled user message MUST usually be p1_system respond_to_user (ALL providers: Codex, Claude, Gemini, Qwen). The exception is when you are intentionally entering an awaiting-user-input state via p1_system wait_for_message or request_clarification. Use p1_system request_clarification only when unresolved todos remain and you need to actively ask a new question.\n\n` +
           `[USER MESSAGE] ${userQuery}`;
@@ -4708,7 +4709,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         systemPromptForSession = `You are ${agentConfig?.name || 'Lucas'}, an AI assistant.
 Your task is simple: immediately call p1_system with action: "wait_for_message". Do not respond, greet, or call any other tools before that.
 When the wait_for_message tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the user's message.
-For that user message, your FIRST tool call MUST be p1_avatar with action: "speak" to briefly acknowledge the request. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.
+${buildAutomaticSpokenReplyInstruction()} If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.
 After completing each user request, you MUST finish with exactly one p1_system action: "respond_to_user". This rule applies to all providers (Codex, Claude, Gemini, Qwen). Use p1_system action: "request_clarification" only when unresolved todos remain and user input is required.
 VISUAL RULE: if any tool returns screenshot/frame/image paths or URIs (screenshotPath, capturePath, sessionAssetUri, latestFramePath, latestFrameHostPath, resource_link URI), your very next tool call must read the newest returned image/frame file first using provider-native core file/image reading tools.
 VISUAL RULE: hard gate: do not call p1_browser query_dom, execute_javascript, click, type_text, or scroll until that image-read step has completed.

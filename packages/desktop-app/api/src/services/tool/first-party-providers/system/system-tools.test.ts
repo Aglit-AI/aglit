@@ -35,6 +35,7 @@ const { PendingUserMessageService } = require('../../../chat/pending-user-messag
   PendingUserMessageService: new (...args: any[]) => {
     queue: (sessionId: string, message: string) => void;
     consumeAll: (sessionId: string) => string[];
+    hasWaiter: (sessionId: string) => boolean;
   };
 };
 const chatOrchestrator = require('../../../chat/chat-orchestrator-service') as {
@@ -270,8 +271,16 @@ function attachRespondProof(
   sessionId: string
 ): { imageAssetUri: string } {
   const imageAssetUri = `/session-assets/${agentId}/${sessionId}/proofs/test-proof.png`;
+  const proofPath = path.join(os.tmpdir(), `${sessionId}-test-proof.png`);
+  fs.writeFileSync(
+    proofPath,
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64'
+    )
+  );
   (provider as any).resolveRespondToUserProofImage = jest.fn().mockResolvedValue({
-    path: path.join(os.tmpdir(), `${sessionId}-test-proof.png`),
+    path: proofPath,
     url: imageAssetUri,
   });
   return { imageAssetUri };
@@ -1479,6 +1488,68 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
+  it('sends mobile push for a background task completion', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-push-task-${Date.now()}-`));
+    const agentId = 'agent-background-task';
+    const sessionId = 'session-background-task';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    const sendSessionCompletedPushNotification = jest.fn().mockResolvedValue(undefined);
+
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString(), userInitiated: false }, null, 2),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs({
+        agentService: {
+          getAgent: jest.fn().mockResolvedValue({ id: agentId, name: 'Agle', hidden: false }),
+          sendSessionCompletedPushNotification,
+        },
+        taskService: {
+          resolveTaskBySessionId: jest.fn().mockResolvedValue({
+            id: 'task-background',
+            name: 'Verify scheduled notification',
+            trigger: [{ type: 'time', frequency: 'once' }],
+          }),
+        },
+      });
+      (provider as any).chatHistoryService = {
+        getConversationById: jest.fn().mockResolvedValue({
+          messages: [{ role: 'user', content: 'Verify the scheduled notification.' }],
+        }),
+      };
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage: 'Scheduled notification verification complete.',
+          proof: attachRespondProof(provider, agentId, sessionId),
+        },
+        { id: 'exec-respond-background-task', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+      await waitForCondition(() => sendSessionCompletedPushNotification.mock.calls.length === 1);
+      expect(sendSessionCompletedPushNotification).toHaveBeenCalledWith(
+        agentId,
+        'Agle',
+        sessionId,
+        'Scheduled notification verification complete.',
+        'Verify the scheduled notification.',
+        undefined,
+        `/session-assets/${agentId}/${sessionId}/proofs/test-proof.png`
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('persists respond_to_user as a visible message when a matching assistant thought exists', async () => {
     const tmpRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), `respond-to-user-thought-dedupe-${Date.now()}-`)
@@ -1764,6 +1835,9 @@ describe('SystemToolsProvider approval gating', () => {
       'request_clarification',
       'Choose the rollout target.'
     );
+    const pendingService =
+      container.resolve<InstanceType<typeof PendingUserMessageService>>(PendingUserMessageService);
+    expect(pendingService.hasWaiter(sessionId)).toBe(false);
   });
 
   it('speaks a concise local acknowledgement for email-backed request_clarification', async () => {

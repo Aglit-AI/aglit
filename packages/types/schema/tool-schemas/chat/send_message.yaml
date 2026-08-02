@@ -116,8 +116,8 @@ $defs:
         description: Hidden mode.
       focus:
         type: boolean
-        default: true
-        description: Open/focus the chat session UI when true. Defaults to true.
+        default: false
+        description: Open/focus the chat session UI when true. Defaults to false so delegated and background work cannot steal focus.
       mode:
         type: string
         enum:

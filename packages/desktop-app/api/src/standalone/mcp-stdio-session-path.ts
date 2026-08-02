@@ -15,12 +15,6 @@ export const resolveMcpStdioSessionPath = async (options: {
   sessionId: string;
   explicitSessionPath?: string | null;
 }): Promise<string> => {
-  const explicitSessionPath = options.explicitSessionPath?.trim();
-  if (explicitSessionPath) {
-    await fs.promises.mkdir(explicitSessionPath, { recursive: true });
-    return explicitSessionPath;
-  }
-
   const canonicalPath = path.join(
     options.userDataPath,
     'agents',
@@ -28,11 +22,26 @@ export const resolveMcpStdioSessionPath = async (options: {
     'sessions',
     options.sessionId
   );
+  const legacyPath = path.join(options.userDataPath, 'sessions', options.sessionId);
+  const explicitSessionPath = options.explicitSessionPath?.trim();
+  if (explicitSessionPath) {
+    // Provider workspaces may still live under the legacy global session tree. Tool/timeline
+    // persistence belongs to the agent-scoped chat whenever that chat already exists; otherwise
+    // live tool cards are emitted from one tree and disappear when the UI hydrates the other.
+    if (
+      path.resolve(explicitSessionPath) === path.resolve(legacyPath) &&
+      (await isDirectory(canonicalPath))
+    ) {
+      return canonicalPath;
+    }
+    await fs.promises.mkdir(explicitSessionPath, { recursive: true });
+    return explicitSessionPath;
+  }
+
   if (await isDirectory(canonicalPath)) {
     return canonicalPath;
   }
 
-  const legacyPath = path.join(options.userDataPath, 'sessions', options.sessionId);
   if (await isDirectory(legacyPath)) {
     return legacyPath;
   }
