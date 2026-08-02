@@ -4149,7 +4149,7 @@ if not success and last_err:
         [str(remote_port), payload, str(promote_timeout)],
         script,
         timeout=promote_timeout + 90,
-        allow_tart_fallback=False,
+        allow_tart_fallback=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
 
@@ -4483,7 +4483,7 @@ raise SystemExit(0)
         ],
         script,
         timeout=50,
-        allow_tart_fallback=False,
+        allow_tart_fallback=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
 
@@ -8483,7 +8483,7 @@ if not success and last_err:
         [str(remote_port), payload, str(promote_timeout)],
         script,
         timeout=promote_timeout + 90,
-        allow_tart_fallback=False,
+        allow_tart_fallback=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
 
@@ -8817,7 +8817,7 @@ raise SystemExit(0)
         ],
         script,
         timeout=50,
-        allow_tart_fallback=False,
+        allow_tart_fallback=True,
     )
     return json.loads(result.stdout.decode('utf-8'))
 

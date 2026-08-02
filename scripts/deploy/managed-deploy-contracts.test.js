@@ -406,6 +406,25 @@ test('supervisor status falls back directly to Tart when guest SSH is saturated'
   }
 });
 
+test('managed supervisor handoff falls back to Tart when guest SSH is saturated', () => {
+  const operationDefinitions = [
+    ...(macDeployScript.match(
+      /def promote_supervised_generation[\s\S]*?(?=\ndef recovered_canonical_generation_is_ready)/g
+    ) || []),
+    ...(macDeployScript.match(
+      /def preflight_managed_supervisor_handoff[\s\S]*?(?=\ndef reload_managed_supervisor_launch_agent)/g
+    ) || []),
+  ];
+  assert.equal(operationDefinitions.length, 4);
+  const operationSource = operationDefinitions.join('\n');
+  assert.match(operationSource, /def promote_supervised_generation/);
+  assert.match(operationSource, /def preflight_managed_supervisor_handoff/);
+  for (const definition of operationDefinitions) {
+    assert.match(definition, /allow_tart_fallback=True/);
+    assert.doesNotMatch(definition, /allow_tart_fallback=False/);
+  }
+});
+
 test('managed guest shell is SSH-first with Tart fallback', () => {
   const shellDefinitions = macDeployScript.match(
     /def tart_shell[\s\S]*?(?=\ndef guest_path_exists)/g
