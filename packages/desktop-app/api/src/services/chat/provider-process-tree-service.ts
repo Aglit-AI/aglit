@@ -7,7 +7,7 @@ type ProviderProcessRow = {
   command: string;
 };
 
-const isProviderProcessCommand = (command: string): boolean =>
+export const isProviderProcessCommand = (command: string): boolean =>
   command.includes('mcp-stdio-server') ||
   /(?:^|[\\/\s])codex(?:\.js)?\s+exec\b/i.test(command) ||
   command.includes('codex-code-mode-host') ||

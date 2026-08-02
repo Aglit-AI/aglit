@@ -184,6 +184,13 @@ async function uploadAPNsSecrets() {
 }
 
 async function main() {
+  const heavyDeployReleaseSignal = String(
+    process.env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH || ''
+  ).trim();
+  if (heavyDeployReleaseSignal) {
+    fs.writeFileSync(heavyDeployReleaseSignal, 'public-api-local-build-complete\n');
+    console.log('Released the local heavy-deploy lease before Cloudflare uploads.');
+  }
   loadProductionEnv();
 
   console.log('='.repeat(60));

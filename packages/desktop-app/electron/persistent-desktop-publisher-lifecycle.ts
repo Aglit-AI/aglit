@@ -178,6 +178,10 @@ export class PersistentDesktopPublisherLifecycle {
       }
       const current = this.current;
       if (current?.process.isAlive() && current.release.fingerprint === release.fingerprint) {
+        // The same publisher build can move with the promoted generation without recycling its
+        // live media session. A changed fingerprint must use the ready-before-stop replacement
+        // below; otherwise the status reports new code while the long-lived renderer continues
+        // executing the prior bundle and never receives publisher-side protocol fixes.
         current.release = release;
         await current.process.updateRelease(release);
         if (this.suspendedRelease && this.orchestration) {

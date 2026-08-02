@@ -32,6 +32,7 @@ let selectAvailableRuntimeGenerationPortPair: RuntimeGenerationSupervisorModule[
 let isAglitAppRootCommand: RuntimeGenerationSupervisorModule['isAglitAppRootCommand'];
 let getPersistentPublisherInputTimeoutMs: RuntimeGenerationSupervisorModule['getPersistentPublisherInputTimeoutMs'];
 let resolveBundledPackageResourcesRootForAppPath: RuntimeGenerationSupervisorModule['resolveBundledPackageResourcesRootForAppPath'];
+let listProviderOwnedProcessPids: RuntimeGenerationSupervisorModule['listProviderOwnedProcessPids'];
 let tempSdkRoot = '';
 
 beforeEach(async () => {
@@ -54,7 +55,32 @@ beforeEach(async () => {
     isAglitAppRootCommand,
     getPersistentPublisherInputTimeoutMs,
     resolveBundledPackageResourcesRootForAppPath,
+    listProviderOwnedProcessPids,
   } = await import('./runtime-generation-supervisor'));
+});
+
+describe('RuntimeGenerationSupervisor provider preservation', () => {
+  it('preserves provider roots and their descendants during a generation swap', () => {
+    const commands = new Map([
+      [100, '/Applications/Aglit AI.app/Contents/MacOS/Aglit AI'],
+      [101, '/usr/local/bin/codex exec --session-id task-session'],
+      [102, 'node mcp-stdio-server.js --session-id task-session'],
+      [103, '/bin/zsh -lc pnpm test'],
+      [104, 'cloudflared tunnel --url http://127.0.0.1:49118'],
+    ]);
+    const trees = new Map([
+      [101, [101, 102, 103]],
+      [102, [102, 103]],
+    ]);
+
+    expect(
+      listProviderOwnedProcessPids(
+        [100, 101, 102, 103, 104],
+        pid => commands.get(pid) ?? '',
+        pid => trees.get(pid) ?? [pid]
+      )
+    ).toEqual(new Set([101, 102, 103]));
+  });
 });
 
 afterEach(() => {
@@ -1519,7 +1545,11 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       'https://6274c588cc041450-api.aglit.ai/remote-access/api/health';
     global.fetch = jest.fn(async (url: URL | RequestInfo) => {
       const target = String(url);
-      if (target.startsWith('http://127.0.0.1:49218/health')) {
+      if (
+        target.startsWith(
+          `http://127.0.0.1:${process.env.REMOTE_ACCESS_SERVER_PORT || '49118'}/health`
+        )
+      ) {
         return { ok: true, status: 200 };
       }
       if (target.includes('/remote-access/api/auth')) {

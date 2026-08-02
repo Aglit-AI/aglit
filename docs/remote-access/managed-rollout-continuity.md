@@ -47,7 +47,9 @@ Operational invariants:
 - Changed supervisor code may require a launchd handoff, but rollback keeps a complete previous
   app bundle available.
 - A generation swap never terminates a live Codex/provider invocation. The retired generation
-  remains routed and running until its runtime reports zero active provider invocations.
+  remains routed and running until its runtime reports zero active provider invocations and its
+  captured process tree contains no provider CLI, MCP bridge, or provider-owned tool descendant.
+  Process-tree residency is a fail-closed backstop for stale or incomplete drain telemetry.
 - A connected desktop WebRTC session pins its signaling routes to the generation that owns its
   renderer peer. Promotion marks that generation as awaiting replacement and the reaper preserves
   it while the peer remains connected; a replacement connection moves the route pin atomically,

@@ -14,6 +14,7 @@ import { PathManager } from '../../utils/path-manager';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
+import { isProviderProcessCommand } from '../chat/provider-process-tree-service';
 import { getDesktopBuildInfo } from '../../build-info';
 import {
   addManagedExtensionOriginToNativeHosts,
@@ -26,20 +27,19 @@ import {
 } from './managed-chrome-extension';
 import { countDrainBlockingToolExecutions } from './runtime-drain-accounting';
 
-const { signedManagedDeviceRequest } = require(
-  '../../../../electron/persistent-desktop-publisher-signing'
-) as {
-  signedManagedDeviceRequest: (options: {
-    baseUrl: string;
-    body?: Record<string, unknown>;
-    deviceId: string;
-    fetchImpl?: typeof fetch;
-    timeoutMs?: number;
-    method: 'GET' | 'POST' | 'PUT';
-    path: string;
-    privateKey: string;
-  }) => Promise<Record<string, unknown>>;
-};
+const { signedManagedDeviceRequest } =
+  require('../../../../electron/persistent-desktop-publisher-signing') as {
+    signedManagedDeviceRequest: (options: {
+      baseUrl: string;
+      body?: Record<string, unknown>;
+      deviceId: string;
+      fetchImpl?: typeof fetch;
+      timeoutMs?: number;
+      method: 'GET' | 'POST' | 'PUT';
+      path: string;
+      privateKey: string;
+    }) => Promise<Record<string, unknown>>;
+  };
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 
@@ -312,6 +312,74 @@ const ORPHAN_GENERATION_PROFILE_MIN_AGE_MS = 30 * 60_000;
 const ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT = 64;
 const RECENTLY_DEMOTED_GENERATION_MIN_OVERLAP_MS = 15 * 60_000;
 const ACTIVE_GENERATION_RESTART_LIMIT = 3;
+
+async function prewarmRuntimeBundleForRecovery(appPath: string): Promise<void> {
+  const startedAt = now();
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  const executablePath = resolveAppExecutable(appPath);
+  const runtimeRoot = resolveRuntimeRootForAppPath(appPath);
+  const resourcesRoot = appPath.endsWith('.app')
+    ? path.join(appPath, 'Contents', 'Resources')
+    : path.join(path.dirname(executablePath), 'resources');
+  const runtimeNodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+  const candidatePaths = [
+    executablePath,
+    path.join(resourcesRoot, 'app.asar'),
+    path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'electron', 'main.js'),
+    path.join(runtimeRoot, 'dist-electron', 'runtime', runtimeNodeName),
+    path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'),
+    path.join(
+      runtimeRoot,
+      'dist-electron',
+      'desktop-app',
+      'standalone',
+      'mcp-stdio-server.bundle.js'
+    ),
+    ...(process.platform === 'darwin'
+      ? [
+          path.join(
+            appPath,
+            'Contents',
+            'Frameworks',
+            'Electron Framework.framework',
+            'Versions',
+            'A',
+            'Electron Framework'
+          ),
+        ]
+      : []),
+  ];
+  let warmedBytes = 0;
+  let warmedFiles = 0;
+
+  for (const filePath of new Set(candidatePaths.map(candidate => path.resolve(candidate)))) {
+    let handle: fs.promises.FileHandle | null = null;
+    try {
+      handle = await fs.promises.open(filePath, 'r');
+      while (true) {
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+        if (bytesRead === 0) {
+          break;
+        }
+        warmedBytes += bytesRead;
+      }
+      warmedFiles += 1;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        throw error;
+      }
+    } finally {
+      await handle?.close().catch(() => undefined);
+    }
+  }
+
+  if (warmedFiles === 0) {
+    throw new Error(`Recovery bundle has no readable runtime files: ${appPath}`);
+  }
+  console.warn(
+    `[DeploySupervisor] Prewarmed ${warmedFiles} recovery runtime files (${warmedBytes} bytes) in ${now() - startedAt}ms`
+  );
+}
 const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
 const MISSING_ACTIVE_RECOVERY_RETRY_MS = 15_000;
 const PINNED_GENERATION_HEALTH_MAX_AGE_MS = 10_000;
@@ -752,13 +820,15 @@ const applyManagedGenerationPriority = (rootPid: number | undefined, niceValue: 
 
 const terminateProcessTree = async (
   rootPid: number | undefined,
-  options: { forceAfterMs?: number } = {}
+  options: { forceAfterMs?: number; preservePids?: ReadonlySet<number> } = {}
 ): Promise<void> => {
   if (!rootPid || !isPidAlive(rootPid)) {
     return;
   }
   const forceAfterMs = options.forceAfterMs ?? 1500;
-  const pids = listProcessTreePids(rootPid).reverse();
+  const pids = listProcessTreePids(rootPid)
+    .filter(pid => !options.preservePids?.has(pid))
+    .reverse();
   for (const pid of pids) {
     try {
       process.kill(pid, 'SIGTERM');
@@ -778,6 +848,26 @@ const terminateProcessTree = async (
     }
   }
   await waitForPidsToExit(pids, 500);
+};
+
+export const listProviderOwnedProcessPids = (
+  generationTreePids: readonly number[],
+  readCommand: (pid: number) => string = getCommandForPid,
+  readProcessTree: (pid: number) => number[] = listProcessTreePids
+): Set<number> => {
+  const generationTree = new Set(generationTreePids);
+  const preserved = new Set<number>();
+  for (const pid of generationTreePids) {
+    if (!isProviderProcessCommand(readCommand(pid))) {
+      continue;
+    }
+    for (const ownedPid of readProcessTree(pid)) {
+      if (generationTree.has(ownedPid)) {
+        preserved.add(ownedPid);
+      }
+    }
+  }
+  return preserved;
 };
 
 const terminateCloudflaredDescendants = async (rootPid: number | undefined): Promise<void> => {
@@ -2872,11 +2962,13 @@ export class RuntimeGenerationSupervisor {
     const recoveryBaselineActiveId = this.state.activeGenerationId;
     this.activeRecoveryPromise = (async () => {
       const seed = this.selectRecoverySeedGeneration();
+      const recoveryAppPath = shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath)
+        ? this.appPath
+        : seed?.appPath || this.appPath;
+      await prewarmRuntimeBundleForRecovery(recoveryAppPath);
       const generation = await this.spawnGeneration({
         id: `gen-${Date.now().toString(36)}-recovery`,
-        appPath: shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath)
-          ? this.appPath
-          : seed?.appPath || this.appPath,
+        appPath: recoveryAppPath,
         mainPort:
           seed?.mainPort ??
           this.options.firstGenerationMainPort ??
@@ -3085,10 +3177,9 @@ export class RuntimeGenerationSupervisor {
       if (activeWorkCount > 0) {
         this.activeHealthFailures.delete(failedGeneration.id);
         console.warn(
-          `[DeploySupervisor] Preserving live generation ${failedGeneration.id} after health uncertainty; ` +
-            `${activeWorkCount} provider/task/tool operation(s) are still active`
+          `[DeploySupervisor] Preserving ${activeWorkCount} provider/task/tool operation(s) in ` +
+            `unhealthy generation ${failedGeneration.id} while starting a healthy replacement`
         );
-        return;
       }
     }
 
@@ -3119,6 +3210,8 @@ export class RuntimeGenerationSupervisor {
       console.warn(
         `[DeploySupervisor] Active generation ${failedGeneration.id} ${reason}; restarting from ${failedGeneration.appPath}`
       );
+
+      await prewarmRuntimeBundleForRecovery(failedGeneration.appPath || this.appPath);
 
       const current = this.getActiveGeneration();
       if (current && current.id !== failedGeneration.id) {
@@ -5984,6 +6077,21 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       try {
         const generationRootPid = child?.pid || generation.pid;
         const processTreePids = generationRootPid ? listProcessTreePids(generationRootPid) : [];
+        // A managed generation swap changes the API/UI owner, not the provider invocation owner.
+        // Keep the whole owning runtime alive while any provider CLI or its MCP/tool descendants
+        // remain. Orphaning only the child process is not sufficient: the old runtime owns its
+        // event stream, finalization, approvals, and durable task handoff, and its shutdown hooks
+        // may terminate children even if the supervisor skips their PIDs. Forced shutdown remains
+        // destructive and intentionally bypasses this guard.
+        const providerOwnedPids =
+          !force && isDraining ? listProviderOwnedProcessPids(processTreePids) : new Set<number>();
+        if (providerOwnedPids.size > 0) {
+          console.log(
+            `[DeploySupervisor] Preserving draining generation ${generation.id}; ` +
+              `${providerOwnedPids.size} provider-owned process(es) remain in its runtime tree.`
+          );
+          continue;
+        }
         await terminateCloudflaredDescendants(generationRootPid);
         await terminateProcessTree(generationRootPid);
         const remainingProcessPids = processTreePids.filter(isPidAlive);
