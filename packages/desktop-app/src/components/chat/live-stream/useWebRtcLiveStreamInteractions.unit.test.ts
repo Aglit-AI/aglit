@@ -196,6 +196,12 @@ const InteractionHarness = ({
       onPointerDown: interactions.handlePointerDown,
       onPointerMove: interactions.handlePointerMove,
       onPointerUp: interactions.handlePointerUp,
+      onPointerCancel: interactions.handlePointerCancel,
+      onLostPointerCapture: interactions.handleLostPointerCapture,
+      onTouchStart: interactions.handleTouchStart,
+      onTouchMove: interactions.handleTouchMove,
+      onTouchEnd: interactions.handleTouchEnd,
+      onTouchCancel: interactions.handleTouchCancel,
       onWheel: interactions.handleWheel,
       onKeyDown: interactions.handleKeyDown,
     },
@@ -229,6 +235,23 @@ const inputTypes = (payloads: SentInputPayload[]): string[] =>
 
 const nonFocusInputTypes = (payloads: SentInputPayload[]): string[] =>
   inputTypes(payloads).filter(type => type !== 'focus');
+
+const fireTouchPointerDown = (
+  target: HTMLElement,
+  input: { pointerId: number; clientX: number; clientY: number }
+): void => {
+  const event = new Event('pointerdown', { bubbles: true, cancelable: true });
+  Object.defineProperties(event, {
+    pointerId: { value: input.pointerId },
+    pointerType: { value: 'touch' },
+    isPrimary: { value: true },
+    button: { value: 0 },
+    buttons: { value: 1 },
+    clientX: { value: input.clientX },
+    clientY: { value: input.clientY },
+  });
+  fireEvent(target, event);
+};
 
 const clickStreamToAcquireKeyboardOwnership = (stream: HTMLElement): void => {
   fireEvent.pointerDown(stream, {
@@ -568,6 +591,41 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         coordinateSystem: 'display',
       })
     );
+  });
+
+  it('treats separated iOS taps as clicks when Safari omits pointerup', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    fireTouchPointerDown(stream, {
+      pointerId: 11,
+      clientX: 25,
+      clientY: 30,
+    });
+    fireEvent.touchEnd(stream, {
+      touches: [],
+      changedTouches: [{ identifier: 11, clientX: 25, clientY: 30 }],
+    });
+
+    fireTouchPointerDown(stream, {
+      pointerId: 12,
+      clientX: 75,
+      clientY: 80,
+    });
+    fireEvent.touchEnd(stream, {
+      touches: [],
+      changedTouches: [{ identifier: 12, clientX: 75, clientY: 80 }],
+    });
+
+    expect(nonFocusInputTypes(payloads)).toEqual(['click', 'click']);
+    expect(
+      payloads.filter(payload => ['drag', 'mouseDown', 'mouseUp'].includes(payload.type))
+    ).toEqual([]);
+    expect(payloads.filter(payload => payload.type === 'click')).toEqual([
+      expect.objectContaining({ x: 25, y: 30, clickType: 'left' }),
+      expect.objectContaining({ x: 75, y: 80, clickType: 'left' }),
+    ]);
   });
 
   it('routes Windows desktop clicks and moves through the direct transport', () => {

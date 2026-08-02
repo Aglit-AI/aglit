@@ -3972,6 +3972,58 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
 
+      // Mobile Safari can omit pointerup while still delivering the final touchend. Leaving the
+      // pointer capture and drag origin alive makes the next independent tap look like the end of
+      // the previous drag, which selects text instead of clicking the new target. When touchend is
+      // the only terminal event, commit the stationary tap once and retire every pointer-owned ref.
+      const deferredPointerId = pointerCaptureRef.current;
+      if (event.touches.length === 0 && deferredPointerId != null) {
+        const clientStart = pointerDragStartClientRef.current;
+        const moved =
+          pointerDragMovedRef.current ||
+          (touch && clientStart?.pointerId === deferredPointerId
+            ? Math.hypot(touch.clientX - clientStart.x, touch.clientY - clientStart.y) >
+              TOUCH_DRAG_THRESHOLD_PX
+            : false);
+        if (touch && !moved) {
+          const coords = convertToVideoCoordinates(touch.clientX, touch.clientY);
+          const { target, coordinateSystem } = resolveInteractionPoints(coords);
+          if (target) {
+            const clickType = getTouchClickType();
+            suppressNextSyntheticClick();
+            void interaction.click({
+              x: target.x,
+              y: target.y,
+              clickType,
+              reason:
+                clickType === 'right'
+                  ? 'User trackpad right tap fallback'
+                  : 'User touch tap fallback',
+              coordinateSystem,
+            });
+          }
+        }
+        pointerCaptureRef.current = null;
+        pointerDragStartRef.current = null;
+        pointerDragStartClientRef.current = null;
+        pointerDragLastTargetRef.current = null;
+        pointerDragMovedRef.current = false;
+        pointerMouseButtonDownRef.current = false;
+        touchDragStartRef.current = null;
+        activeTouchGestureRef.current = null;
+        event.currentTarget.releasePointerCapture?.(deferredPointerId);
+        resetTrackedTouchSequence();
+        if (touch) {
+          updateLocalCursorOverlay(touch.clientX, touch.clientY, {
+            visible: true,
+            pressed: false,
+            source: 'touch',
+          });
+        }
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
       if (shouldDeferSingleTouchToPointerPath(event.touches.length)) {
         preventDefaultIfAllowed(event);
         return;
