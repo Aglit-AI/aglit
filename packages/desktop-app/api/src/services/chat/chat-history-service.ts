@@ -24,6 +24,7 @@ import {
   sanitizeBugReports,
 } from '@aglit-ai/types';
 import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
+import { createHash } from 'node:crypto';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as os from 'os';
@@ -86,6 +87,10 @@ const UPL_RECENT_SLOW_RESPONSE_MS = Number.parseInt(
 );
 const UPL_RECENT_SLOW_COOLDOWN_MS = Number.parseInt(
   process.env.AGLIT_UPL_RECENT_SLOW_COOLDOWN_MS || '30000',
+  10
+);
+const RECENT_PERSISTED_RESPONSE_CACHE_MS = Number.parseInt(
+  process.env.AGLIT_RECENT_PERSISTED_RESPONSE_CACHE_MS || '86400000',
   10
 );
 const RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS = Number.parseInt(
@@ -616,6 +621,9 @@ type RecentConversationResponseCacheEntry = {
   elapsedMs: number;
 };
 
+const recentConversationPersistentCacheKey = (cacheKey: string): string =>
+  `recent:${createHash('sha256').update(cacheKey).digest('hex')}`;
+
 const toNonNegativeInt = (value: unknown, fallback = 0): number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return fallback;
@@ -893,7 +901,14 @@ export class ChatHistoryService {
     const cacheKey = buildRecentConversationCacheKey(query);
     const cached = this.getPressureFallbackRecentConversationResponse(query, cacheKey);
     if (cached) {
-      return cached;
+      return await this.refreshCachedRecentPreviewFrames(cached);
+    }
+
+    const persisted = await this.loadPersistedRecentConversationResponse(query, cacheKey);
+    if (persisted) {
+      this.recentConversationResponseCache.set(cacheKey, persisted);
+      this.refreshRecentConversationResponseInBackground(query, cacheKey);
+      return await this.refreshCachedRecentPreviewFrames(persisted.response);
     }
 
     const inFlight = this.recentConversationInFlight.get(cacheKey);
@@ -986,27 +1001,121 @@ export class ChatHistoryService {
     if (!cached) {
       return null;
     }
-    const cachedEntry = this.recentConversationResponseCache.get(cacheKey);
-    const dependencyChanged =
-      cachedEntry?.response.conversations.some(conversation => {
-        const sessionPath =
-          'sessionPath' in conversation && typeof conversation.sessionPath === 'string'
-            ? conversation.sessionPath
-            : '';
-        return sessionPath && this.getSessionLastModified(sessionPath) > cachedEntry.timestamp;
-      }) === true;
-    if (dependencyChanged) {
-      this.recentConversationResponseCache.delete(cacheKey);
-      return null;
-    }
-    if (!this.isUnderUplPressure() && Date.now() >= this.recentConversationSlowUntil) {
-      return null;
-    }
-    console.log('[SessionHistoryService] Serving cached recent conversations during pressure', {
-      cacheKey,
-      count: cached.conversations.length,
-    });
+    // A live session updates its timeline continuously. Invalidating the entire recent-chat list
+    // on any session mtime change turns every drawer poll into a full archive scan and routinely
+    // exceeds the UI timeout on long-lived installs. Active state is overlaid from the provider
+    // registry by the route, so the bounded list projection can safely use its short TTL.
     return cached;
+  }
+
+  private async loadPersistedRecentConversationResponse(
+    query: SessionHistoryQuery,
+    cacheKey: string
+  ): Promise<RecentConversationResponseCacheEntry | null> {
+    if (!this.isCacheableRecentConversationQuery(query)) return null;
+    try {
+      const stored = await this.storageManager.get<RecentConversationResponseCacheEntry>(
+        'chat-history-cache',
+        recentConversationPersistentCacheKey(cacheKey)
+      );
+      const maxAgeMs = Math.max(
+        0,
+        positiveNumberOr(RECENT_PERSISTED_RESPONSE_CACHE_MS, 86_400_000)
+      );
+      if (
+        !stored ||
+        !Number.isFinite(stored.timestamp) ||
+        Date.now() - stored.timestamp > maxAgeMs
+      ) {
+        return null;
+      }
+      const response = stored.response;
+      if (!response || !Array.isArray(response.conversations)) return null;
+      const conversations = response.conversations as SessionConversation[];
+      return {
+        timestamp: stored.timestamp,
+        elapsedMs: Number.isFinite(stored.elapsedMs) ? stored.elapsedMs : 0,
+        response: {
+          ...response,
+          lastScanTime: response.lastScanTime
+            ? new Date(response.lastScanTime)
+            : new Date(stored.timestamp),
+          conversations: conversations.map(conversation => ({
+            ...conversation,
+            startTime: new Date(conversation.startTime),
+            lastActivity: new Date(conversation.lastActivity),
+            messages: (conversation.messages ?? []).map(message => ({
+              ...message,
+              timestamp: new Date(message.timestamp),
+            })),
+            toolExecutions: (conversation.toolExecutions ?? []).map(execution => ({
+              ...execution,
+              timestamp: new Date(execution.timestamp),
+            })),
+          })),
+        },
+      };
+    } catch (error) {
+      console.warn('[SessionHistoryService] Failed to load persisted recent conversations', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
+  }
+
+  private async refreshCachedRecentPreviewFrames(
+    response: SessionHistoryResponse
+  ): Promise<SessionHistoryResponse> {
+    await Promise.all(
+      response.conversations.map(async conversation => {
+        if (!('sessionPath' in conversation) || typeof conversation.sessionPath !== 'string') {
+          return;
+        }
+        const snapshots = this.loadLiveStreamSnapshots(
+          conversation.sessionPath,
+          conversation.agentId,
+          conversation.id
+        );
+        const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
+          snapshots,
+          conversation.sessionPath
+        );
+        if (!recentPreviewFramePath) return;
+        conversation.sessionContext = {
+          ...(conversation.sessionContext ?? {}),
+          recentPreviewFramePath,
+        } as SessionContext;
+        if (Object.keys(snapshots).length > 0) {
+          conversation.liveStreamSnapshots = snapshots;
+        }
+      })
+    );
+    return response;
+  }
+
+  private refreshRecentConversationResponseInBackground(
+    query: SessionHistoryQuery,
+    cacheKey: string
+  ): void {
+    if (this.recentConversationInFlight.has(cacheKey)) return;
+    const request = this._getRecentConversationsImpl(query)
+      .then(response => {
+        this.rememberRecentConversationResponse(query, cacheKey, response, 0);
+        return response;
+      })
+      .catch(error => {
+        console.warn('[SessionHistoryService] Background recent conversation refresh failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return this.recentConversationResponseCache.get(cacheKey)
+          ?.response as SessionHistoryResponse;
+      })
+      .finally(() => {
+        if (this.recentConversationInFlight.get(cacheKey) === request) {
+          this.recentConversationInFlight.delete(cacheKey);
+        }
+      });
+    this.recentConversationInFlight.set(cacheKey, request);
   }
 
   private rememberRecentConversationResponse(
@@ -1023,6 +1132,17 @@ export class ChatHistoryService {
       timestamp: Date.now(),
       elapsedMs,
     });
+    void this.storageManager
+      .put('chat-history-cache', recentConversationPersistentCacheKey(cacheKey), {
+        response,
+        timestamp: Date.now(),
+        elapsedMs,
+      } satisfies RecentConversationResponseCacheEntry)
+      .catch(error => {
+        console.warn('[SessionHistoryService] Failed to persist recent conversations', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
     if (this.recentConversationResponseCache.size > 20) {
       const oldestKey = this.recentConversationResponseCache.keys().next().value;
       if (oldestKey) {

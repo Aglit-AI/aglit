@@ -22,7 +22,8 @@ const createService = async (
   taskServiceOverride?: {
     syncChatSessionTaskMetadata: jest.Mock;
     applyChatSessionTaskLifecycleEvent?: jest.Mock;
-  }
+  },
+  storageOverride?: Record<string, unknown>
 ) => {
   jest.resetModules();
   // Avoid pulling in the full default agent configuration stack (which drags in undici/web APIs).
@@ -44,6 +45,8 @@ const createService = async (
       return path.join(tmpRoot, ...parts);
     },
     get: async () => null,
+    put: async () => undefined,
+    ...storageOverride,
   } as any;
   const liveStreamController =
     liveStreamControllerOverride ?? ({ getStreamState: () => ({}) } as any);
@@ -64,6 +67,47 @@ const createService = async (
 };
 
 describe('ChatHistoryService', () => {
+  it('serves a persisted recent-chat snapshot immediately after service restart', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const persistedResponse = {
+      conversations: [
+        {
+          id: 'persisted-recent-session',
+          agentId: 'aglit-agle-agent',
+          agentName: 'Agle',
+          sessionPath: path.join(tmpRoot, 'agents', 'aglit-agle-agent', 'sessions', 'persisted'),
+          startTime: '2026-08-02T08:00:00.000Z',
+          lastActivity: '2026-08-02T08:01:00.000Z',
+          title: 'Persisted recent chat',
+          messages: [],
+          toolExecutions: [],
+          sessionContext: {},
+        },
+      ],
+      totalCount: 1,
+      hasMore: false,
+      scannedPaths: [],
+      lastScanTime: '2026-08-02T08:01:00.000Z',
+    };
+    const service = await createService(tmpRoot, undefined, undefined, {
+      get: jest.fn().mockResolvedValue({
+        response: persistedResponse,
+        timestamp: Date.now(),
+        elapsedMs: 20_000,
+      }),
+      put: jest.fn().mockResolvedValue(undefined),
+    });
+    const refreshSpy = jest
+      .spyOn(service as any, '_getRecentConversationsImpl')
+      .mockResolvedValue({ ...persistedResponse, conversations: [] });
+
+    const result = await service.getRecentConversations({ limit: 20 });
+
+    expect(result.conversations[0]?.title).toBe('Persisted recent chat');
+    expect((result.conversations[0] as any).lastActivity).toBeInstanceOf(Date);
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('coalesces concurrent identical recent-conversation scans', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const service = await createService(tmpRoot);
@@ -77,8 +121,7 @@ describe('ChatHistoryService', () => {
 
     const first = service.getRecentConversations({ agentId: 'root-agent', limit: 20 });
     const second = service.getRecentConversations({ agentId: 'root-agent', limit: 20 });
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
     expect(scanSpy).toHaveBeenCalledTimes(1);
 
     const response = {

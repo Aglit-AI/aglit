@@ -1129,9 +1129,18 @@ const createSurfaceApiRouter = (): Router => {
     if (!agentId) {
       return res.status(400).json({ success: false, error: 'agentId is required' });
     }
-    const agent = await container
-      .resolve(AgentManagementService)
-      .getAgent(agentId, { skipProviderHydration: true });
+    const agentService = container.resolve(AgentManagementService);
+    const workspaceId = getRemoteWorkspaceIdFromRequest(req);
+    // Workspace package resources are authoritative and are intentionally not copied into the
+    // mutable global agent registry. Resolve the scoped code-backed agent first so a registry
+    // refresh or app restart cannot turn a valid Tasks -> New Chat transition into a 404.
+    const managedAgent = workspaceId
+      ? await agentService.getManagedAgentForWorkspace(workspaceId, agentId, {
+          skipProviderHydration: true,
+        })
+      : null;
+    const agent =
+      managedAgent ?? (await agentService.getAgent(agentId, { skipProviderHydration: true }));
     if (!agent) {
       return res.status(404).json({ success: false, error: 'Agent not found' });
     }

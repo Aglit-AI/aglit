@@ -253,11 +253,6 @@ const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS = 2 * 60_000;
 const DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS = 60_000;
-// Provider interruption recovery is distinct from ordinary task failure retry. A stopped provider
-// already owns an exact durable run/session and should be reattached promptly at every priority;
-// normal admission limits still decide when P1/P2 work may consume a provider slot.
-const DEFAULT_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
-const P0_TASK_PROVIDER_RESTART_RETRY_MS = 60_000;
 const TASK_PROGRESS_NOTIFICATION_FALLBACK_GRACE_MS = 2 * 60_000;
 const TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX = 'The task provider was interrupted.';
 const TASK_PROGRESS_MESSAGE_PREFIX = 'A scheduled task progress update is due.';
@@ -2220,7 +2215,7 @@ export class TaskSchedulerService {
             action: 'queue_message',
             agent_id: agentId,
             session_id: run.sessionId,
-            message: 'Continue.',
+            message: `${TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX} Resume this exact task and session from its durable state. Inspect the existing timeline and todos, continue only unfinished work, and do not create a replacement task or session.`,
             resume_inactive_session: true,
             hidden: true,
             focus: false,
@@ -2296,13 +2291,13 @@ export class TaskSchedulerService {
     return { providerPid, dispatched: true };
   }
 
-  private getRecoveredTaskProviderRestartEventKey(task: Task, run: DurableTaskRun): string {
-    const restartRetryMs =
-      getTaskPriority(task) === 'p0'
-        ? P0_TASK_PROVIDER_RESTART_RETRY_MS
-        : DEFAULT_TASK_PROVIDER_RESTART_RETRY_MS;
-    const retryBucket = Math.floor(Date.now() / restartRetryMs);
-    return `${run.id}:provider-restart-requested:${getTaskPriority(task)}:${retryBucket}`;
+  private getRecoveredTaskProviderRestartEventKey(_task: Task, run: DurableTaskRun): string {
+    const generationKey = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || `pid-${process.pid}`;
+    // Recovery is idempotent for one runtime generation. The previous minute bucket relaunched
+    // the same durable run once per minute when attachment was slow or unavailable, producing
+    // hundreds of attempts and repeated "Continue." turns. A new app generation gets one fresh
+    // recovery opportunity, while overlapping ticks in that generation converge on one request.
+    return `${run.id}:provider-restart-requested:${generationKey}`;
   }
 
   private async repairRecoveredTaskSessionScope(run: DurableTaskRun): Promise<void> {

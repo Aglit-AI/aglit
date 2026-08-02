@@ -106,6 +106,17 @@ describe('cross-generation task process discovery', () => {
 
     expect(Array.from(extractLiveProviderSessionIds(output))).toEqual(['task-recovery-session-1']);
   });
+
+  it('deduplicates provider restart requests for the current runtime generation', () => {
+    const service = createService();
+    const task = { id: 'task-restart-dedupe' } as any;
+    const run = { id: 'run-restart-dedupe' } as any;
+    const first = (service as any).getRecoveredTaskProviderRestartEventKey(task, run);
+    const second = (service as any).getRecoveredTaskProviderRestartEventKey(task, run);
+
+    expect(first).toBe(second);
+    expect(first).toContain('run-restart-dedupe:provider-restart-requested:');
+  });
 });
 
 describe('heavy deploy task admission', () => {
