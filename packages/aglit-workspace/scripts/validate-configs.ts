@@ -133,10 +133,10 @@ function run(): void {
     assert(config.agentId === 'root-agent', `Task ${taskTemplate.id} should run as root-agent.`);
     assert(args?.agent_id === undefined, `Task ${taskTemplate.id} must not use args.agent_id.`);
     assert(args?.await_final_message === true, `Task ${taskTemplate.id} should await final message.`);
-    assert(args?.focus === true, `Task ${taskTemplate.id} should focus the launched chat.`);
+    assert(args?.focus === false, `Task ${taskTemplate.id} must keep the launched chat backgrounded.`);
     assert(
-      taskExecutionMetadata?.openWindowedChat === true,
-      `Task ${taskTemplate.id} should open a windowed chat.`
+      taskExecutionMetadata?.openWindowedChat === false,
+      `Task ${taskTemplate.id} must not open a windowed chat.`
     );
     assert(
       taskExecutionMetadata?.autoApproveTools === false,

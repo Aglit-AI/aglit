@@ -170,6 +170,12 @@ function syncWorkspacesIntoApp(appPath) {
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (process.env.AGLIT_SKIP_BUNDLED_WORKSPACE_EXPORT === '1') {
+    args.skipExport = true;
+    console.log(
+      '[sync-bundled-workspaces] Reusing existing workspace exports for this incremental build'
+    );
+  }
   if (!args.skipExport) {
     exportWorkspaceDefaults('aglit-workspace', { skipIfCurrent: args.skipExportIfCurrent });
     exportWorkspaceDefaults('enterprise-workspace', { skipIfCurrent: args.skipExportIfCurrent });

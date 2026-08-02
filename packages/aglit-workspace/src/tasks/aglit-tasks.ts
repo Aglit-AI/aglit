@@ -35,12 +35,12 @@ function createAglitChatTask(input: {
               action: 'send_message',
               enable_agent_mode: false,
               await_final_message: true,
-              focus: true,
+              focus: false,
               message: input.message,
             },
             metadata: {
               [TASK_EXECUTION_METADATA_KEY]: {
-                openWindowedChat: true,
+                openWindowedChat: false,
                 autoApproveTools: false,
               },
             },
