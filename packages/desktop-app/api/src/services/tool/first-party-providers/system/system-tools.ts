@@ -112,6 +112,7 @@ import {
   stopRecordingForSessionFromRegistry,
 } from '../../../core/desktop-automation-service';
 import { SessionManager } from '../../../core/session-manager';
+import { FileStorageManager } from '../../../core/file-storage-manager';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import {
@@ -178,6 +179,7 @@ import { requireBiometricToolApproval } from './tools/biometric-approval';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
+import { getAgentWorkspaceId, resolveWorkspaceScope } from './tools/workspace-scope';
 import { WaitForMessageTool } from './tools/wait-for-message-tool';
 import { extractUserInputTodoContents } from './user-input-todo-utils';
 // Debug tools
@@ -5671,12 +5673,33 @@ export class SystemToolsProvider {
     let linkedTicketId: string | undefined;
     if (createTask) {
       const sessionConfig = readSessionConfig(sessionPath);
+      const sessionWorkspaceId =
+        typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim()
+          ? sessionConfig.workspaceId.trim()
+          : undefined;
+      let workspaceId = sessionWorkspaceId;
+      if (!workspaceId) {
+        const workspaceScope = await resolveWorkspaceScope(
+          container.resolve(FileStorageManager),
+          {},
+          context
+        );
+        const contextAgent = await this.agentService.getAgent(agentId).catch(() => null);
+        const agentWorkspaceId =
+          workspaceScope.workspaceIdSource === 'default'
+            ? getAgentWorkspaceId(contextAgent, workspaceScope.defaultWorkspaceId)
+            : undefined;
+        workspaceId =
+          agentWorkspaceId &&
+          (!workspaceScope.workspaceId || agentWorkspaceId !== workspaceScope.defaultWorkspaceId)
+            ? agentWorkspaceId
+            : workspaceScope.workspaceId;
+      }
       const taskMetadata = await this.taskService.ensureTaskForChatSession({
         sessionId,
         agentId,
         title,
-        workspaceId:
-          typeof sessionConfig?.workspaceId === 'string' ? sessionConfig.workspaceId : undefined,
+        workspaceId,
         requestedByEmail:
           typeof sessionConfig?.remoteAuth?.userEmail === 'string'
             ? sessionConfig.remoteAuth.userEmail

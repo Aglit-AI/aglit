@@ -2559,34 +2559,51 @@ describe('SystemToolsProvider approval gating', () => {
     expect(parseToolJson<any>(result)).toMatchObject({ createTask: false });
   });
 
-  it('creates a linked task only when set_chat_title explicitly requests it', async () => {
+  it('creates a linked task in the chat workspace only when explicitly requested', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `set-chat-title-task-${Date.now()}-`));
+    const sessionId = 'session-tracked';
+    const sessionDir = path.join(tmpRoot, 'agents', 'root-agent', 'sessions', sessionId);
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
     const ensureTaskForChatSession = jest
       .fn()
       .mockResolvedValue({ taskId: 'task-explicit', ticketId: 'AGLE-42' });
     const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
-    const provider = createProviderWithStubs({
-      taskService: { ensureTaskForChatSession, syncChatSessionTaskMetadata },
-    });
 
-    const result = await provider.executeTool(
-      'p1_system',
-      { action: 'set_chat_title', title: 'Ship notification repair', createTask: true },
-      { id: 'exec-title-tracked', sessionId: 'session-tracked', agentId: 'root-agent' } as any
-    );
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ workspaceId: 'workspace-current' }),
+        'utf-8'
+      );
+      const provider = createProviderWithStubs({
+        taskService: { ensureTaskForChatSession, syncChatSessionTaskMetadata },
+      });
 
-    expect(result.isError).toBe(false);
-    expect(ensureTaskForChatSession).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sessionId: 'session-tracked',
-        agentId: 'root-agent',
-        title: 'Ship notification repair',
-      })
-    );
-    expect(parseToolJson<any>(result)).toMatchObject({
-      createTask: true,
-      taskId: 'task-explicit',
-      ticketId: 'AGLE-42',
-    });
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'set_chat_title', title: 'Ship notification repair', createTask: true },
+        { id: 'exec-title-tracked', sessionId, agentId: 'root-agent' } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(ensureTaskForChatSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId,
+          agentId: 'root-agent',
+          title: 'Ship notification repair',
+          workspaceId: 'workspace-current',
+        })
+      );
+      expect(parseToolJson<any>(result)).toMatchObject({
+        createTask: true,
+        taskId: 'task-explicit',
+        ticketId: 'AGLE-42',
+      });
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   it('requires biometric approval for local tool approvals', async () => {
