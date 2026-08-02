@@ -81,9 +81,7 @@ const decodeTerminalPayloadChunk = (
     if (typeof window !== 'undefined' && typeof window.atob === 'function') {
       const binary = window.atob(value);
       const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
-      return (decoder ?? new TextDecoder('utf-8', { fatal: false, ignoreBOM: true })).decode(
-        bytes
-      );
+      return (decoder ?? new TextDecoder('utf-8', { fatal: false, ignoreBOM: true })).decode(bytes);
     }
     if (typeof Buffer !== 'undefined') {
       return Buffer.from(value, 'base64').toString('utf-8');
@@ -194,6 +192,32 @@ const buildRemoteTerminalQuery = (
   return query;
 };
 
+const normalizeTerminalSessionIdentifier = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const withoutQuery = trimmed.split(/[?#]/, 1)[0] ?? trimmed;
+  if (withoutQuery.endsWith('.ansi') || withoutQuery.includes('/terminal-assets/')) {
+    const encodedBasename = withoutQuery.split('/').pop() ?? '';
+    let basename = encodedBasename;
+    try {
+      basename = decodeURIComponent(encodedBasename);
+    } catch {
+      // Keep the encoded basename when a legacy path contains malformed escapes.
+    }
+    const terminalId = basename.replace(/\.ansi$/i, '').trim();
+    return terminalId || null;
+  }
+
+  return trimmed;
+};
+
 export const resolveTerminalSessionIdentifier = ({
   sessionId,
   streamId,
@@ -205,18 +229,17 @@ export const resolveTerminalSessionIdentifier = ({
   explicitTerminalSessionId?: string | null;
   metadata?: Record<string, unknown> | null;
 }): string | null => {
-  if (
-    typeof explicitTerminalSessionId === 'string' &&
-    explicitTerminalSessionId.trim().length > 0
-  ) {
-    return explicitTerminalSessionId.trim();
+  const explicitIdentifier = normalizeTerminalSessionIdentifier(explicitTerminalSessionId);
+  if (explicitIdentifier) {
+    return explicitIdentifier;
   }
 
   if (metadata) {
-    const metadataTerminalId = metadata.terminalSessionId ?? metadata.windowId ?? metadata.windowId;
+    const metadataTerminalId = metadata.terminalSessionId ?? metadata.windowId;
 
-    if (typeof metadataTerminalId === 'string' && metadataTerminalId.trim().length > 0) {
-      return metadataTerminalId.trim();
+    const metadataIdentifier = normalizeTerminalSessionIdentifier(metadataTerminalId);
+    if (metadataIdentifier) {
+      return metadataIdentifier;
     }
   }
 
@@ -231,7 +254,7 @@ export const resolveTerminalSessionIdentifier = ({
     }
   }
 
-  return sessionId && sessionId.trim().length > 0 ? sessionId.trim() : null;
+  return normalizeTerminalSessionIdentifier(sessionId);
 };
 
 const extractAgentId = (metadata: Record<string, unknown> | null | undefined): string | null => {
