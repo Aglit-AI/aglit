@@ -360,36 +360,48 @@ export const sanitizeConversationUserMessages = (
 
   const dedupedMessages: ConversationMessage[] = [];
   const clientMessageIndexes = new Map<string, number>();
+  const latestUserMessageIndexesByContent = new Map<string, number>();
   sanitizedMessages.forEach(message => {
     const clientMessageId = getClientMessageId(message);
+    const normalizedUserContent = normalizeUserMessageContent(message);
     if (clientMessageId) {
       const existingIndex = clientMessageIndexes.get(clientMessageId);
       if (existingIndex !== undefined) {
-        dedupedMessages[existingIndex] = mergeDuplicateUserMessages(
-          dedupedMessages[existingIndex],
-          message
-        );
+        const mergedMessage = mergeDuplicateUserMessages(dedupedMessages[existingIndex], message);
+        dedupedMessages[existingIndex] = mergedMessage;
+        const mergedContent = normalizeUserMessageContent(mergedMessage);
+        if (mergedContent) {
+          latestUserMessageIndexesByContent.set(mergedContent, existingIndex);
+        }
         mutated = true;
         return;
       }
     }
 
-    const previousIndex = dedupedMessages.length - 1;
-    const previousMessage = previousIndex >= 0 ? dedupedMessages[previousIndex] : null;
-    if (previousMessage && shouldDedupeUserMessageEcho(previousMessage, message)) {
-      const mergedMessage = mergeDuplicateUserMessages(previousMessage, message);
-      dedupedMessages[previousIndex] = mergedMessage;
+    const matchingUserIndex = normalizedUserContent
+      ? latestUserMessageIndexesByContent.get(normalizedUserContent)
+      : undefined;
+    const matchingUserMessage =
+      matchingUserIndex !== undefined ? dedupedMessages[matchingUserIndex] : null;
+    if (matchingUserMessage && shouldDedupeUserMessageEcho(matchingUserMessage, message)) {
+      const mergedMessage = mergeDuplicateUserMessages(matchingUserMessage, message);
+      dedupedMessages[matchingUserIndex] = mergedMessage;
       const mergedClientId = getClientMessageId(mergedMessage);
       if (mergedClientId) {
-        clientMessageIndexes.set(mergedClientId, previousIndex);
+        clientMessageIndexes.set(mergedClientId, matchingUserIndex);
       }
+      latestUserMessageIndexesByContent.set(normalizedUserContent!, matchingUserIndex);
       mutated = true;
       return;
     }
 
     dedupedMessages.push(message);
+    const insertedIndex = dedupedMessages.length - 1;
     if (clientMessageId) {
-      clientMessageIndexes.set(clientMessageId, dedupedMessages.length - 1);
+      clientMessageIndexes.set(clientMessageId, insertedIndex);
+    }
+    if (normalizedUserContent) {
+      latestUserMessageIndexesByContent.set(normalizedUserContent, insertedIndex);
     }
   });
 

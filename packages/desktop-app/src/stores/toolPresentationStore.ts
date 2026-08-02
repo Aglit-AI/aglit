@@ -67,6 +67,22 @@ const normalizeOptionalString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const isGenericApprovalLabel = (value: string | null): boolean => {
+  if (!value) {
+    return true;
+  }
+  const normalized = value
+    .toLowerCase()
+    .replace(/[^a-z]+/g, ' ')
+    .trim();
+  return (
+    normalized === 'tool' ||
+    normalized === 'approve' ||
+    normalized === 'tool approve' ||
+    normalized === 'tool approval'
+  );
+};
+
 const normalizePresentationToolName = (value: unknown): string | null => {
   const normalized = normalizeToolIdentifier(value);
   if (normalized) {
@@ -235,17 +251,31 @@ export const buildExecutionFromPendingApprovalModel = (
   const pendingSessionId =
     normalizeOptionalString(pendingApproval.sessionId) ??
     normalizeOptionalString(pendingMetadata?.sessionId);
-  const resolvedId = normalizeOptionalString(pendingTool.presentation?.resolvedToolId);
-  const displayName = normalizeOptionalString(pendingTool.presentation?.displayName);
-  if (!resolvedId || !displayName) {
+  const resolvedId =
+    normalizeOptionalString(pendingTool.presentation?.resolvedToolId) ??
+    normalizePresentationToolName(pendingTool.name);
+  if (!resolvedId) {
     return null;
   }
+  const schemaDisplayName = normalizeOptionalString(getToolSchema(resolvedId)?.displayName);
+  const pendingDisplayName = normalizeOptionalString(pendingTool.presentation?.displayName);
+  const displayName =
+    pendingDisplayName && !isGenericApprovalLabel(pendingDisplayName)
+      ? pendingDisplayName
+      : (schemaDisplayName ?? resolvedId);
   const pendingAppIcon =
     normalizeOptionalString(pendingTool.presentation?.appIcon) ??
     normalizeOptionalString(pendingMetadata?.appIcon) ??
     normalizeOptionalString(pendingApprovalRecord?.appIcon);
   const presentation = {
-    ...pendingTool.presentation,
+    ...createToolPresentation({
+      toolName: pendingTool.name,
+      resolvedToolId: resolvedId,
+      displayName,
+    }),
+    ...(pendingTool.presentation ?? {}),
+    resolvedToolId: resolvedId,
+    displayName,
     ...(pendingAppIcon ? { appIcon: pendingAppIcon } : {}),
   };
 
@@ -310,17 +340,23 @@ export const resolveToolPresentationModel = ({
     : null;
 
   const presentation = ensuredExecution?.presentation ?? basePresentation;
+  const presentedDisplayName = normalizeOptionalString(presentation.displayName);
   const displayName =
     todoActionLabel ??
     customToolName ??
-    presentation.displayName ??
-    getToolSchema(rawToolName)?.displayName?.trim() ??
+    (pendingApproval && isGenericApprovalLabel(presentedDisplayName)
+      ? null
+      : presentedDisplayName) ??
+    normalizeOptionalString(getToolSchema(rawToolName)?.displayName) ??
     rawToolName;
 
+  const presentedActionLabel = normalizeOptionalString(presentation.actionLabel);
   const operationLabel =
     todoActionLabel ??
     waitActionLabel ??
-    presentation.actionLabel ??
+    (pendingApproval && isGenericApprovalLabel(presentedActionLabel)
+      ? null
+      : presentedActionLabel) ??
     (() => {
       const action = normalizeOptionalString(executionArgs?.action);
       return action ? formatOperationLabel(action) : null;

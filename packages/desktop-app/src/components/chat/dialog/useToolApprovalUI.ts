@@ -360,7 +360,7 @@ export function useToolApprovalUI({
     [effectivePendingApproval]
   );
 
-  const approvalPreview = useMemo(() => {
+  const resolvedApprovalPreview = useMemo(() => {
     const approvalSource = effectivePendingApproval;
     if (!approvalSource || !shouldShowApprovalDialog) {
       return null;
@@ -489,6 +489,44 @@ export function useToolApprovalUI({
     shouldShowApprovalDialog,
   ]);
 
+  const retainedApprovalPreviewRef = useRef<{
+    approvalId: string;
+    preview: NonNullable<UseToolApprovalUIResult['approvalPreview']>;
+  } | null>(null);
+  const approvalPreview = useMemo(() => {
+    const approvalId = effectivePendingApproval?.id ?? null;
+    if (!approvalId || !resolvedApprovalPreview) {
+      if (!approvalId) {
+        retainedApprovalPreviewRef.current = null;
+      }
+      return resolvedApprovalPreview;
+    }
+
+    const retained = retainedApprovalPreviewRef.current;
+    if (resolvedApprovalPreview.frameSrc) {
+      retainedApprovalPreviewRef.current = {
+        approvalId,
+        preview: resolvedApprovalPreview,
+      };
+      return resolvedApprovalPreview;
+    }
+    if (retained?.approvalId !== approvalId || !retained.preview.frameSrc) {
+      return resolvedApprovalPreview;
+    }
+
+    return {
+      ...resolvedApprovalPreview,
+      frameSrc: retained.preview.frameSrc,
+      overlay: resolvedApprovalPreview.overlay ?? retained.preview.overlay,
+      streamLabel: resolvedApprovalPreview.streamLabel ?? retained.preview.streamLabel,
+      streamIcon: resolvedApprovalPreview.streamIcon ?? retained.preview.streamIcon,
+      streamId: resolvedApprovalPreview.streamId ?? retained.preview.streamId,
+      streamSessionId: resolvedApprovalPreview.streamSessionId ?? retained.preview.streamSessionId,
+      terminalSessionId:
+        resolvedApprovalPreview.terminalSessionId ?? retained.preview.terminalSessionId,
+    };
+  }, [effectivePendingApproval?.id, resolvedApprovalPreview]);
+
   const approvalMockExecution = useMemo<ToolExecutionRecord | null>(() => {
     if (!effectivePendingApproval) return null;
     const pendingTool = effectivePendingApproval.tool;
@@ -544,7 +582,7 @@ export function useToolApprovalUI({
             ? pendingMetadata.actionLabel
             : isManualApproval
               ? (effectivePendingApproval.manualActions?.[0]?.label ?? 'Continue')
-            : undefined,
+              : undefined,
         appIcon: effectivePendingApproval?.appIcon,
         appId: effectivePendingApproval?.appId,
       });

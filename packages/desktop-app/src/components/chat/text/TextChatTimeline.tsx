@@ -611,6 +611,10 @@ export function buildTimelineItems(
   // Track assistant message content for deduplication
   const seenAssistantContent: string[] = [];
   const seenUserSignatures = new Set<string>();
+  const seenUserMessagesByContent = new Map<
+    string,
+    { timestampMs: number; hasClientMessageId: boolean }
+  >();
 
   // Process messages
   if (sourceMessages.length > 0) {
@@ -650,6 +654,17 @@ export function buildTimelineItems(
             : '';
         const timestampMs = toTimestampValue(displayMessage.timestamp) ?? 0;
         const normalizedMessageText = normalizeUserMessageRenderText(messageText);
+        const matchingRenderedMessage = normalizedMessageText
+          ? seenUserMessagesByContent.get(normalizedMessageText)
+          : null;
+        if (
+          matchingRenderedMessage &&
+          Math.abs(timestampMs - matchingRenderedMessage.timestampMs) <=
+            USER_MESSAGE_RENDER_DUPLICATE_WINDOW_MS &&
+          (Boolean(clientMessageId) || matchingRenderedMessage.hasClientMessageId)
+        ) {
+          return;
+        }
         const signatureKey = clientMessageId
           ? `client:${clientMessageId}`
           : normalizedMessageText
@@ -661,6 +676,12 @@ export function buildTimelineItems(
           return;
         }
         seenUserSignatures.add(signatureKey);
+        if (normalizedMessageText) {
+          seenUserMessagesByContent.set(normalizedMessageText, {
+            timestampMs,
+            hasClientMessageId: Boolean(clientMessageId),
+          });
+        }
       }
       if (displayMessage.role === 'assistant' && messageText.length === 0) {
         const fallbackMessage = resolveFallbackToolReason(displayMessage);

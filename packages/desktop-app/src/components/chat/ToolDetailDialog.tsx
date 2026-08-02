@@ -407,8 +407,20 @@ function ToolDetailDialogComponent({
     return { beforeFrame: before, afterFrame: after };
   }, [execution, pendingApproval]);
 
-  // Check if stream preview is available
-  const allowStreamPreview = !(isApprovalMode && isSystemTool);
+  const previewExecutionArgs =
+    previewExecution?.arguments && typeof previewExecution.arguments === 'object'
+      ? (previewExecution.arguments as Record<string, unknown>)
+      : null;
+  const previewAction =
+    typeof previewExecutionArgs?.action === 'string'
+      ? previewExecutionArgs.action.trim().toLowerCase()
+      : null;
+  const isChatSessionRetrieval =
+    (rawToolName === 'p1_chat' && previewAction === 'get') || rawToolName === 'p1_chat_get';
+
+  // Check if stream preview is available. Session retrieval is data-only; session-scoped
+  // image metadata belongs to the retrieved chat and must not become this tool's preview.
+  const allowStreamPreview = !(isApprovalMode && isSystemTool) && !isChatSessionRetrieval;
   const hasStreamPreview =
     allowStreamPreview &&
     Boolean(
@@ -438,10 +450,6 @@ function ToolDetailDialogComponent({
     : false;
   const detailToolArguments = detailExecution?.arguments || {};
   const detailHasArguments = Object.keys(detailToolArguments).length > 0;
-  const previewExecutionArgs =
-    previewExecution?.arguments && typeof previewExecution.arguments === 'object'
-      ? (previewExecution.arguments as Record<string, unknown>)
-      : null;
   const isExecuteToolsDialog =
     (typeof previewExecutionArgs?.action === 'string' &&
       previewExecutionArgs.action.trim().toLowerCase() === 'execute_tools') ||
