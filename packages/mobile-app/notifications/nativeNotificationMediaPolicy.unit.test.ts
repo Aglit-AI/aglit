@@ -30,7 +30,7 @@ test('native rich notifications never promote appIcon presentation metadata to m
   }
 });
 
-test('approval notifications keep decisions background-only and expose explicit session navigation', () => {
+test('approval notifications keep only Approve and Reject as background actions', () => {
   const entrySource = fs.readFileSync(path.join(mobileRoot, 'index.js'), 'utf8');
   const setupSource = fs.readFileSync(
     path.join(mobileRoot, 'notifications/mobileNotificationSetup.ts'),
@@ -51,7 +51,7 @@ test('approval notifications keep decisions background-only and expose explicit 
   assert.match(iosSource, /registerNativeNotificationCategories\(\)/);
   assert.match(
     iosSource,
-    /identifier: "tool_approval"[\s\S]*actions: \[approve, reject, viewSession\]/
+    /identifier: "tool_approval"[\s\S]*actions: \[approve, reject\]/
   );
   const approvalCategorySource = setupSource.match(
     /setNotificationCategoryAsync\('tool_approval', \[([\s\S]*?)\]\);/
@@ -61,22 +61,15 @@ test('approval notifications keep decisions background-only and expose explicit 
     approvalCategorySource.matchAll(/identifier: '([^']+)'/g),
     match => match[1]
   );
-  assert.deepEqual(approvalActions, ['approve', 'reject', 'view_session']);
+  assert.deepEqual(approvalActions, ['approve', 'reject']);
   assert.match(approvalCategorySource, /identifier: 'approve'[\s\S]*buttonTitle: 'Approve'/);
   assert.match(approvalCategorySource, /identifier: 'reject'[\s\S]*buttonTitle: 'Reject'/);
-  assert.match(
-    approvalCategorySource,
-    /identifier: 'view_session'[\s\S]*buttonTitle: 'View Session'/
-  );
+  assert.doesNotMatch(approvalCategorySource, /identifier: 'view_session'/);
   assert.doesNotMatch(setupSource, /identifier: 'approve_all'/);
   assert.doesNotMatch(responseSource, /actionIdentifier === 'approve_all'/);
   assert.doesNotMatch(setupSource, /identifier: 'view'/);
   assert.match(approvalCategorySource, /identifier: 'approve'[\s\S]*opensAppToForeground: false/);
   assert.match(approvalCategorySource, /identifier: 'reject'[\s\S]*opensAppToForeground: false/);
-  assert.match(
-    approvalCategorySource,
-    /identifier: 'view_session'[\s\S]*opensAppToForeground: true/
-  );
   assert.match(iosSource, /removeResolvedNotification/);
   assert.match(androidSource, /\.cancel\(notificationId\)/);
   assert.match(

@@ -99,7 +99,7 @@ public class AppDelegate: ExpoAppDelegate {
     UNUserNotificationCenter.current().setNotificationCategories([
       UNNotificationCategory(
         identifier: "tool_approval",
-        actions: [approve, reject, viewSession],
+        actions: [approve, reject],
         intentIdentifiers: [],
         options: []),
       UNNotificationCategory(

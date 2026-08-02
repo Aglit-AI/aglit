@@ -1062,20 +1062,29 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
   const remoteAccessPort = rootEnv.REMOTE_ACCESS_SERVER_PORT || '49218';
   const localDesktopApiUrl = `http://localhost:${String(desktopApiPort)}/api`;
   const defaultPublicApiBaseUrl = `${
-    rootEnv.AGLIT_LOCAL_PUBLIC_API_ORIGIN?.trim() || 'http://localhost:8787'
+    process.env.AGLIT_LOCAL_PUBLIC_API_ORIGIN?.trim() ||
+    rootEnv.AGLIT_LOCAL_PUBLIC_API_ORIGIN?.trim() ||
+    'http://localhost:8787'
   }/api`;
   const publicApiBaseUrl =
+    process.env.AGLIT_PUBLIC_API_URL?.trim() ||
+    process.env.AGLIT_LOCAL_PUBLIC_API_ORIGIN?.trim() ||
     rootEnv.AGLIT_PUBLIC_API_URL?.trim() ||
     rootEnv.AGLIT_LOCAL_PUBLIC_API_ORIGIN?.trim() ||
     rootEnv.PUBLIC_API_URL?.trim() ||
     rootEnv.AGLIT_REMOTE_MANAGEMENT_URL?.trim() ||
     defaultPublicApiBaseUrl;
   const localRemoteChatUrl =
+    process.env.REMOTE_CHAT_URL?.trim() ||
+    process.env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN?.trim() ||
     rootEnv.REMOTE_CHAT_URL?.trim() ||
     rootEnv.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN?.trim() ||
     `http://localhost:${String(remoteAccessPort)}`;
 
-  let publicOrigin = rootEnv.AGLIT_LOCAL_PUBLIC_API_ORIGIN?.trim() || 'http://localhost:8787';
+  let publicOrigin =
+    process.env.AGLIT_LOCAL_PUBLIC_API_ORIGIN?.trim() ||
+    rootEnv.AGLIT_LOCAL_PUBLIC_API_ORIGIN?.trim() ||
+    'http://localhost:8787';
   try {
     publicOrigin = new URL(publicApiBaseUrl).origin;
   } catch {
@@ -1092,6 +1101,7 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
   const chatHostOrigin = publicOrigin;
   const remoteAccessApiUrl = `${publicOrigin.replace(/\/+$/, '')}/remote-access/api`;
   const remoteSurfaceHostUrl =
+    process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN?.trim() ||
     rootEnv.AGLIT_LOCAL_APP_PUBLIC_ORIGIN?.trim() ||
     `http://app.localhost:${rootEnv.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
 

@@ -1248,6 +1248,13 @@ export function useMobileChatWebViewBridge(props: any) {
         reconnectAttemptRef.current = 0;
         forceNewChallengeRef.current = repairDecision.forceNewChallenge;
 
+        // A client-key mismatch cannot be repaired with the rejected keypair.
+        // Clear it before the silent bootstrap so the native repair path creates
+        // and persists a fresh signing/encryption identity on its first attempt.
+        if (repairDecision.clearDeviceKeys && typeof resetRemoteAccessCredentials === 'function') {
+          resetRemoteAccessCredentials(reason, { clearDeviceKeys: true });
+        }
+
         if (canRepairSilently) {
           const repaired =
             typeof repairRemoteSessionAuth === 'function'

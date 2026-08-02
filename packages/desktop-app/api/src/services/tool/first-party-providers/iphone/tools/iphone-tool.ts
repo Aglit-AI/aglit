@@ -165,8 +165,17 @@ export class IphoneTool extends BaseTool {
       const devices = await this.request(bridgeUrl, 'GET', '/devices', undefined, {
         timeoutMs: STATUS_REQUEST_TIMEOUT_MS,
       });
+      const interactiveControlReady =
+        (status.capabilities as { interactiveControlReady?: unknown } | undefined)
+          ?.interactiveControlReady !== false;
       return await this.withConfiguredDevices(bridgeUrl, {
-        ok: true,
+        ok: status.ok !== false && interactiveControlReady,
+        ...(!interactiveControlReady
+          ? {
+              error:
+                'The iPhone bridge can enumerate the device, but its managed developer tunnel is unavailable. Repair ai.aglit.ios-tunneld before screenshot or interactive validation.',
+            }
+          : {}),
         status,
         devices: devices.devices ?? [],
         deviceDiagnostics: status.deviceDiagnostics,

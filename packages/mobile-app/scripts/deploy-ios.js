@@ -12,6 +12,10 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
+const {
+  formatEvidenceError,
+  requirePhysicalMobileStreamEvidenceForRelease,
+} = require('./physical-mobile-stream-evidence');
 
 const EXPO_PUBLIC_ENV_MAPPINGS = Object.freeze({
   GOOGLE_LOGIN_WEB_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID',
@@ -2761,6 +2765,20 @@ async function main() {
   const uploadOnly = args.includes('--upload-only');
   const submitOnly = args.includes('--submit-only');
   const clearSupersededReleasesOnly = args.includes('--clear-superseded-releases');
+  if (!isDryRun && !clearSupersededReleasesOnly) {
+    try {
+      const evidence = requirePhysicalMobileStreamEvidenceForRelease({ repoRoot });
+      log(
+        `Verified physical iPhone and Android stream evidence from session ${evidence.sessionId}.`
+      );
+    } catch (evidenceError) {
+      error(formatEvidenceError(evidenceError));
+      error(
+        'Release blocked. Complete the authenticated physical-device stream matrix and provide AGLIT_PHYSICAL_MOBILE_STREAM_EVIDENCE.'
+      );
+      process.exit(1);
+    }
+  }
   const skipGit = args.includes('--skip-git');
   const skipVersionBump = args.includes('--skip-version-bump');
   const skipClean = !shouldCleanIosBuild(args);
