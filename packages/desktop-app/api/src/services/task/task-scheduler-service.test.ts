@@ -117,6 +117,21 @@ describe('cross-generation task process discovery', () => {
     expect(first).toBe(second);
     expect(first).toContain('run-restart-dedupe:provider-restart-requested:');
   });
+
+  it('does not let a dependency-blocked P0 recovery starve unrelated work', () => {
+    const service = createService();
+    (service as any).dependencyBlockedDurableRunIds = new Set(['blocked-p0-run']);
+
+    (service as any).updateDurableRecoveryProjection([
+      { id: 'blocked-p0-run', taskId: 'blocked-p0-task', state: 'waiting', priority: 'p0' },
+      { id: 'runnable-p1-run', taskId: 'runnable-p1-task', state: 'waiting', priority: 'p1' },
+    ]);
+
+    expect((service as any).durableRecoveryPriorityBarrier).toBe('p1');
+    expect((service as any).durableRecoveryTaskIds).toEqual(
+      new Set(['blocked-p0-task', 'runnable-p1-task'])
+    );
+  });
 });
 
 describe('heavy deploy task admission', () => {

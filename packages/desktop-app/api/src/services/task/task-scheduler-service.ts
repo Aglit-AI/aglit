@@ -1639,6 +1639,7 @@ export class TaskSchedulerService {
   private readonly inspectedOneTimeTaskRunFingerprints = new Map<string, string>();
   private durableRecoveryTaskIds = new Set<string>();
   private durableRecoveryPriorityBarrier: DurableTaskPriority | null = null;
+  private dependencyBlockedDurableRunIds = new Set<string>();
   private includeFailedDurableRecoveryCandidates = true;
   private inactiveGenerationLogAt = 0;
   private liveTaskProcessSessionIds = new Set<string>();
@@ -2401,6 +2402,7 @@ export class TaskSchedulerService {
 
   private async reconcileRecoveredDurableRuns(): Promise<void> {
     const maintenanceStartedAt = Date.now();
+    this.dependencyBlockedDurableRunIds.clear();
     // Failed projections need a bounded reconciliation once per scheduler generation. Active
     // runs remain in every pass; repeatedly scanning every historical failure amplified SQLite
     // reads and debug-log writes every 30 seconds on long-lived workspaces.
@@ -2725,6 +2727,7 @@ export class TaskSchedulerService {
               sessionId: run.sessionId,
               incompleteDependencyIds,
             });
+            this.dependencyBlockedDurableRunIds.add(run.id);
             continue;
           }
         }
@@ -2982,7 +2985,7 @@ export class TaskSchedulerService {
     const priorityRank: Record<DurableTaskPriority, number> = { p0: 0, p1: 1, p2: 2 };
     this.durableRecoveryPriorityBarrier =
       liveRuns
-        .filter(run => run.state === 'waiting')
+        .filter(run => run.state === 'waiting' && !this.dependencyBlockedDurableRunIds.has(run.id))
         .map(run => run.priority)
         .sort((left, right) => priorityRank[left] - priorityRank[right])[0] ?? null;
   }
