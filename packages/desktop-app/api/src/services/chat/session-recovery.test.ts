@@ -27,6 +27,7 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 import {
   clearFinalizedFlag,
   clearUserCancelledFlag,
+  getActiveProviderInvocations,
   getAndIncrementErrorRetryAttempts,
   getAndIncrementRestartAttempts,
   isSessionActive,
@@ -34,6 +35,7 @@ import {
   markSessionAsFinalized,
   markSessionAsUserCancelled,
   registerProviderInvocation,
+  setSessionPendingApproval,
   setProviderNativeSessionId,
   shouldRetryOnError,
   shouldRestartForFinalization,
@@ -102,6 +104,63 @@ describe('Session Recovery Mechanism', () => {
       unregisterProviderInvocation(testStreamId, { persist: false });
 
       expect(isSessionActive(testSessionId)).toBe(false);
+    });
+
+    it('preserves pending approval state across provider replacement', () => {
+      const replacementStreamId = `${testStreamId}-replacement`;
+      const pausedAction = {
+        id: 'approval-1',
+        type: 'tool',
+        status: 'pending',
+        createdAt: new Date(),
+        agentId: 'test-agent',
+        sessionId: testSessionId,
+        tool: {
+          name: 'p1_terminal',
+          presentation: {
+            displayName: 'Terminal',
+            actionLabel: 'Run command',
+            resolvedToolId: 'p1_terminal',
+          },
+          arguments: {},
+        },
+      } as any;
+
+      registerProviderInvocation(
+        testStreamId,
+        {
+          sessionId: testSessionId,
+          agentId: 'test-agent',
+          provider: 'mock',
+          status: 'active',
+          startTime: Date.now(),
+        },
+        { persist: false }
+      );
+      setSessionPendingApproval(testSessionId, true, { pausedAction });
+
+      registerProviderInvocation(
+        replacementStreamId,
+        {
+          sessionId: testSessionId,
+          agentId: 'test-agent',
+          provider: 'mock',
+          status: 'active',
+          startTime: Date.now(),
+          hasPendingApproval: false,
+          pausedAction: null,
+        },
+        { persist: false }
+      );
+
+      const replacement = getActiveProviderInvocations().find(
+        invocation => invocation.streamId === replacementStreamId
+      );
+      expect(replacement?.hasPendingApproval).toBe(true);
+      expect(replacement?.pausedAction?.id).toBe(pausedAction.id);
+
+      setSessionPendingApproval(testSessionId, false);
+      unregisterProviderInvocation(replacementStreamId, { persist: false });
     });
   });
 

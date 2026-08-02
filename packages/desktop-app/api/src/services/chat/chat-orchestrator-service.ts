@@ -2862,6 +2862,8 @@ export function registerProviderInvocation(
   const existing = activeProviderInvocations.get(streamId);
   const targetSessionId = entry.sessionId ?? existing?.sessionId;
   let inheritedCodexSessionId = existing?.codexSessionId;
+  let inheritedPendingApproval = existing?.hasPendingApproval === true;
+  let inheritedPausedAction = existing?.pausedAction ?? null;
   const overrideAutoApprove =
     targetSessionId && sessionAutoApproveOverrides.has(targetSessionId)
       ? sessionAutoApproveOverrides.get(targetSessionId)
@@ -2876,6 +2878,10 @@ export function registerProviderInvocation(
       }
       if (existingEntry.sessionId === targetSessionId) {
         inheritedCodexSessionId ??= existingEntry.codexSessionId;
+        if (existingEntry.hasPendingApproval === true) {
+          inheritedPendingApproval = true;
+          inheritedPausedAction ??= existingEntry.pausedAction ?? null;
+        }
         existingEntry.suppressStopEvent = true;
         try {
           if (typeof existingEntry.terminate === 'function') {
@@ -2901,6 +2907,12 @@ export function registerProviderInvocation(
     codexSessionId: entry.codexSessionId ?? inheritedCodexSessionId,
     status: entry.status ?? existing?.status ?? 'active',
   };
+  // Provider refreshes are not authoritative approval resolutions. Preserve an
+  // existing pending action until PausedToolService explicitly clears it.
+  if (inheritedPendingApproval) {
+    entryWithStatus.hasPendingApproval = true;
+    entryWithStatus.pausedAction = inheritedPausedAction ?? entryWithStatus.pausedAction ?? null;
+  }
   if (
     typeof entryWithStatus.autoApproveTools !== 'boolean' &&
     typeof overrideAutoApprove === 'boolean'
