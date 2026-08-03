@@ -469,11 +469,11 @@ const syncChatBootstrapAssetRefs = outputDir => {
 
   const indexHtml = readFileSync(indexPath, 'utf8');
   const entryMatch = indexHtml.match(
-    /<script\b(?=[^>]*\btype=["']module["'])[^>]*\bsrc=["']\.\/assets\/([^"']+\.js)["'][^>]*>/
+    /<script\b(?=[^>]*\btype=["']module["'])[^>]*\bsrc=["'](?:\.\/|\/(?:remote-access|devices)\/)assets\/([^"']+\.js)["'][^>]*>/
   );
   const stylesheetMatches = [
     ...indexHtml.matchAll(
-      /<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*\bhref=["']\.\/assets\/([^"']+\.css)["'][^>]*>/g
+      /<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*\bhref=["'](?:\.\/|\/(?:remote-access|devices)\/)assets\/([^"']+\.css)["'][^>]*>/g
     ),
   ];
   if (!entryMatch || stylesheetMatches.length === 0) {
