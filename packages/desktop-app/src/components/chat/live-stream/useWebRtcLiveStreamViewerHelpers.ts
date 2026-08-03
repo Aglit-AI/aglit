@@ -112,6 +112,18 @@ export const shouldReconnectWebRtcAfterMediaStall = ({
   mediaTrackReadyState !== 'live' ||
   mediaTransportStalled === true;
 
+export const shouldReconnectWebRtcAfterInputChannelLoss = ({
+  peerConnectionState,
+  reliableChannelState,
+  volatileChannelState,
+}: {
+  peerConnectionState: RTCPeerConnectionState | null | undefined;
+  reliableChannelState: RTCDataChannelState | null | undefined;
+  volatileChannelState: RTCDataChannelState | null | undefined;
+}): boolean =>
+  peerConnectionState !== 'closed' &&
+  (reliableChannelState !== 'open' || volatileChannelState !== 'open');
+
 export const shouldUseCloudflareRealtimeDesktopFanout = ({
   captureSpeakerAudio,
   deviceId,

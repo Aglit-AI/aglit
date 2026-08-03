@@ -24,6 +24,7 @@ import {
   isWebRtcViewerTransportAuthReady,
   shouldPrimeRemoteSessionAuth,
   shouldPreserveWebRtcViewerWhenHidden,
+  shouldReconnectWebRtcAfterInputChannelLoss,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
   shouldUseCloudflareRealtimeDesktopFanout,
@@ -1609,9 +1610,15 @@ export const useWebRtcLiveStreamViewer = ({
           if (!isCurrentWebRtcInstance(instanceToken, peer)) {
             return;
           }
-          const reliableChannelOpen = webRtcInputReliableChannelRef.current?.readyState === 'open';
-          const volatileChannelOpen = webRtcInputVolatileChannelRef.current?.readyState === 'open';
-          if ((reliableChannelOpen && volatileChannelOpen) || peer.connectionState === 'closed') {
+          const reliableChannelState = webRtcInputReliableChannelRef.current?.readyState ?? null;
+          const volatileChannelState = webRtcInputVolatileChannelRef.current?.readyState ?? null;
+          if (
+            !shouldReconnectWebRtcAfterInputChannelLoss({
+              peerConnectionState: peer.connectionState,
+              reliableChannelState,
+              volatileChannelState,
+            })
+          ) {
             return;
           }
           const mediaStillUsable =
@@ -1632,24 +1639,16 @@ export const useWebRtcLiveStreamViewer = ({
                 connectionState: peer.connectionState,
               })
             );
-            return;
-          }
-          const peerRestartable =
-            peer.connectionState === 'failed' ||
-            peer.iceConnectionState === 'failed' ||
-            peer.iceConnectionState === 'closed';
-          if (!peerRestartable) {
-            return;
           }
           console.warn(
-            '[WebRTCLiveStreamWindow] Restarting WebRTC viewer after input channel loss and peer failure',
+            '[WebRTCLiveStreamWindow] Restarting WebRTC viewer after input channel loss',
             formatWebRtcDebugPayload({
               sessionId,
               streamId,
               webrtcSessionId,
               reason,
-              reliableInputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
-              volatileInputReadyState: webRtcInputVolatileChannelRef.current?.readyState ?? null,
+              reliableInputReadyState: reliableChannelState,
+              volatileInputReadyState: volatileChannelState,
               iceConnectionState: peer.iceConnectionState,
               connectionState: peer.connectionState,
             })

@@ -7,6 +7,7 @@ import {
   isWebRtcViewerTransportAuthReady,
   shouldPrimeRemoteSessionAuth,
   shouldPreserveWebRtcViewerWhenHidden,
+  shouldReconnectWebRtcAfterInputChannelLoss,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
   shouldUseCloudflareRealtimeDesktopFanout,
@@ -76,6 +77,38 @@ describe('WebRTC media-stall recovery', () => {
         mediaTransportStalled: true,
       })
     ).toBe(true);
+  });
+});
+
+describe('WebRTC input-channel recovery', () => {
+  it('reconnects the whole viewer when deploy survival leaves media connected without input', () => {
+    expect(
+      shouldReconnectWebRtcAfterInputChannelLoss({
+        peerConnectionState: 'connected',
+        reliableChannelState: 'closed',
+        volatileChannelState: 'open',
+      })
+    ).toBe(true);
+  });
+
+  it('keeps a viewer whose media and both input channels are ready', () => {
+    expect(
+      shouldReconnectWebRtcAfterInputChannelLoss({
+        peerConnectionState: 'connected',
+        reliableChannelState: 'open',
+        volatileChannelState: 'open',
+      })
+    ).toBe(false);
+  });
+
+  it('does not restart a peer that is already closed', () => {
+    expect(
+      shouldReconnectWebRtcAfterInputChannelLoss({
+        peerConnectionState: 'closed',
+        reliableChannelState: 'closed',
+        volatileChannelState: 'closed',
+      })
+    ).toBe(false);
   });
 });
 
