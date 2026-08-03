@@ -6349,6 +6349,50 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(service.requestBackfillTick).toHaveBeenCalled();
   });
 
+  it('restores task auto-approval before restarting a recovered provider', async () => {
+    const service = createService() as any;
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-recovery-agent-mode-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const sessionId = 'recovered-auto-approve-session';
+    const sessionPath = path.join(
+      tempUserData,
+      'agents',
+      'root-agent',
+      'sessions',
+      sessionId
+    );
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ sessionId, agentId: 'root-agent', autoApproveTools: false })
+    );
+    const task = {
+      id: 'task-recovery-agent-mode',
+      source: 'chat-session',
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'chat',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'root-agent',
+            metadata: {
+              taskExecution: { openWindowedChat: true, autoApproveTools: true },
+            },
+          },
+        },
+      },
+    };
+
+    await service.prepareRecoveredTaskProviderSession(task, sessionId, 'root-agent');
+
+    expect(
+      JSON.parse(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8'))
+        .autoApproveTools
+    ).toBe(true);
+  });
+
   it('resumes an existing persisted chat when a manual task uses create_session_id', async () => {
     const service = createService();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-manual-existing-chat-'));

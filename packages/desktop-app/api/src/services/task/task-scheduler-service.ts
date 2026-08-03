@@ -2232,6 +2232,8 @@ export class TaskSchedulerService {
     const agentId = getConfiguredTaskAgentId(task);
     if (!agentId) return { providerPid: null, dispatched: false };
 
+    await this.prepareRecoveredTaskProviderSession(task, run.sessionId, agentId);
+
     const eventKey = this.getRecoveredTaskProviderRestartEventKey(task, run);
     if (await this.durableRuntime.getEvent(eventKey)) {
       return { providerPid: null, dispatched: false };
@@ -2333,6 +2335,38 @@ export class TaskSchedulerService {
       return { providerPid: null, dispatched: false };
     }
     return { providerPid, dispatched: true };
+  }
+
+  private async prepareRecoveredTaskProviderSession(
+    task: Task,
+    sessionId: string,
+    agentId: string
+  ): Promise<void> {
+    const node = task.sequence?.tool as TaskActionNode | undefined;
+    const taskExecution =
+      node?.type === 'call-tool'
+        ? sanitizeTaskExecutionMetadata(task, getTaskExecutionMetadata(node))
+        : DEFAULT_TASK_EXECUTION_METADATA;
+    const sessionPath = path.join(
+      PathManager.getUserDataPath(),
+      'agents',
+      agentId,
+      'sessions',
+      sessionId
+    );
+
+    clearUserCancelledFlag(sessionId);
+    await clearSessionPausedByUser(sessionId, agentId).catch(() => false);
+    setSessionAutoApproveTools(sessionId, taskExecution.autoApproveTools);
+    await updateSessionAgentMode(sessionPath, {
+      autoApproveTools: taskExecution.autoApproveTools,
+    });
+    appendTaskSchedulerDebugLog('durable_runtime.recovered_session_mode_restored', {
+      taskId: task.id,
+      sessionId,
+      agentId,
+      autoApproveTools: taskExecution.autoApproveTools,
+    });
   }
 
   private getRecoveredTaskProviderRestartEventKey(_task: Task, run: DurableTaskRun): string {
