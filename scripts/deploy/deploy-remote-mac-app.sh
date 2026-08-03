@@ -6225,6 +6225,7 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                         'elapsedMs': elapsed_ms,
                     })
                     continue
+                else:
                     # A canonical swap can restart the launchd-owned supervisor and close the
                     # promotion response. Verify that recovery against the new bundle before
                     # restoring the old canonical app; restoring first makes recovery impossible
@@ -10633,6 +10634,7 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                         'elapsedMs': elapsed_ms,
                     })
                     continue
+                else:
                     # A canonical swap can restart the launchd-owned supervisor and close the
                     # promotion response. Verify that recovery against the new bundle before
                     # restoring the old canonical app; restoring first makes recovery impossible

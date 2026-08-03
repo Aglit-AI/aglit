@@ -45,7 +45,14 @@ Operational invariants:
   interactive desktop: the canonical app must run as the runtime user in active console session 1
   with the highest interactive task principal, never in SSH/service session 0.
 - Changed supervisor code may require a launchd handoff, but rollback keeps a complete previous
-  app bundle available.
+  app bundle available. A handoff is successful only when the relaunched controller reports the
+  requested active generation (not merely any active generation), the expected supervisor build
+  fingerprint, healthy main and remote APIs, and durable desktop-capture readiness.
+- A promotion response may be interrupted by the intentional supervisor handoff after the commit.
+  The deploy treats that transport loss as recoverable only after independently proving the exact
+  requested generation and controller fingerprint, rechecking the stable public alias, and
+  persisting the recovered generation path. Stale stdout and a healthy prior generation never
+  count as promotion success.
 - A generation swap never terminates a live Codex/provider invocation. The retired generation
   remains routed and running until its runtime reports zero active provider invocations and its
   captured process tree contains no provider CLI, MCP bridge, or provider-owned tool descendant.
