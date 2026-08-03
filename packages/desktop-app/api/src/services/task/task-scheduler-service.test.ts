@@ -6305,6 +6305,50 @@ describe('TaskSchedulerService chat task session routing', () => {
     });
   });
 
+  it('requeues a failed durable row when the exact persisted run was reopened', async () => {
+    const service = createService() as any;
+    const durableRun = {
+      id: 'run-reopened-provider',
+      taskId: 'task-reopened-provider',
+      sessionId: 'session-reopened-provider',
+      state: 'failed',
+      providerPid: null,
+      attempt: 1,
+      priority: 'p2',
+      updatedAt: Date.now(),
+      enqueuedAt: Date.now(),
+    };
+    const task = {
+      id: durableRun.taskId,
+      name: 'Reopened provider task',
+      status: 'active',
+      trigger: [],
+    };
+    service.includeFailedDurableRecoveryCandidates = true;
+    service.dependencyBlockedDurableRunIds = new Set();
+    service.durableRecoveryTaskIds = new Set();
+    service.durableRuntime = {
+      listRecoveryCandidates: jest.fn(async () => [durableRun]),
+      resume: jest.fn(async () => true),
+    };
+    service.taskService.getTaskForExecution.mockResolvedValue(task);
+    service.taskService.listTaskRuns.mockResolvedValue([
+      {
+        id: durableRun.id,
+        taskId: durableRun.taskId,
+        chatSessionId: durableRun.sessionId,
+        status: 'running',
+        startedAt: new Date().toISOString(),
+      },
+    ]);
+    service.requestBackfillTick = jest.fn();
+
+    await service.reconcileRecoveredDurableRuns();
+
+    expect(service.durableRuntime.resume).toHaveBeenCalledWith(durableRun.id);
+    expect(service.requestBackfillTick).toHaveBeenCalled();
+  });
+
   it('resumes an existing persisted chat when a manual task uses create_session_id', async () => {
     const service = createService();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-manual-existing-chat-'));

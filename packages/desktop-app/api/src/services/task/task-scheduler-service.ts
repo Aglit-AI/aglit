@@ -2716,8 +2716,8 @@ export class TaskSchedulerService {
           if (
             task?.status === 'active' &&
             latestRun?.id === run.id &&
-            latestRun.status === 'failed' &&
-            this.isRuntimeInterruptionFailure(latestRun)
+            (latestRun.status === 'running' ||
+              (latestRun.status === 'failed' && this.isRuntimeInterruptionFailure(latestRun)))
           ) {
             const resumed = await this.durableRuntime.resume(run.id);
             appendTaskSchedulerDebugLog('durable_runtime.interrupted_run_requeued', {
