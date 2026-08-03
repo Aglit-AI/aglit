@@ -603,6 +603,24 @@ function executeTaskRuntime(action, payload) {
       );
     return Number(result.changes) > 0;
   }
+  if (action === 'run.rebind-providerless-session') {
+    const result = database
+      .prepare(
+        `
+        UPDATE task_runtime_runs SET session_id = ?, updated_at = ?
+        WHERE id = ? AND task_id = ? AND session_id = ?
+          AND provider_pid IS NULL AND state IN ('waiting', 'starting', 'running')
+      `
+      )
+      .run(
+        String(payload.sessionId),
+        now,
+        String(payload.runId),
+        String(payload.taskId),
+        String(payload.priorSessionId)
+      );
+    return Number(result.changes) > 0;
+  }
   if (action === 'run.attach-provider-for-run') {
     const result = database
       .prepare(

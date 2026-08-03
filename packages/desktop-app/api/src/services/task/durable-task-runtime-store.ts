@@ -230,6 +230,15 @@ export class DurableTaskRuntimeStore {
     });
   }
 
+  rebindProviderlessSession(input: {
+    runId: string;
+    taskId: string;
+    priorSessionId: string;
+    sessionId: string;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.rebind-providerless-session', input);
+  }
+
   attachProviderForRun(input: {
     runId: string;
     taskId: string;

@@ -2416,6 +2416,46 @@ export class TaskSchedulerService {
     }
   }
 
+  private async rebindRecoveredDelegatedChatSession(run: DurableTaskRun): Promise<DurableTaskRun> {
+    if (!run.sessionId || !isSyntheticTaskSessionId(run.sessionId) || run.providerPid) return run;
+
+    const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
+    const delegatedSessionId = this.getTaskRunNodeSessionId(persistedRun);
+    if (!persistedRun || !delegatedSessionId || delegatedSessionId === run.sessionId) return run;
+
+    const priorSessionId = run.sessionId;
+    const rebound = await this.durableRuntime.rebindProviderlessSession({
+      runId: run.id,
+      taskId: run.taskId,
+      priorSessionId,
+      sessionId: delegatedSessionId,
+    });
+    if (!rebound) return run;
+
+    const actionSnapshot = isRecord(persistedRun.actionSnapshot)
+      ? { ...persistedRun.actionSnapshot }
+      : {};
+    const workflowContext = isRecord(actionSnapshot.workflowContext)
+      ? { ...actionSnapshot.workflowContext, sessionId: delegatedSessionId }
+      : actionSnapshot.workflowContext;
+    await this.taskService.recordTaskRun(run.taskId, {
+      ...persistedRun,
+      chatSessionId: delegatedSessionId,
+      actionSnapshot: {
+        ...actionSnapshot,
+        ...(workflowContext ? { workflowContext } : {}),
+      },
+    });
+    await this.taskService.updateTask(run.taskId, { chatSessionId: delegatedSessionId });
+    appendTaskSchedulerDebugLog('durable_runtime.delegated_session_rebound', {
+      taskId: run.taskId,
+      runId: run.id,
+      priorSessionId,
+      sessionId: delegatedSessionId,
+    });
+    return { ...run, sessionId: delegatedSessionId, updatedAt: Date.now() };
+  }
+
   private async reconcileLiveProviderPersistedRun(run: DurableTaskRun): Promise<void> {
     const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
     if (task?.status !== 'active') return;
@@ -2454,6 +2494,9 @@ export class TaskSchedulerService {
     // reads and debug-log writes every 30 seconds on long-lived workspaces.
     const includeFailed = this.includeFailedDurableRecoveryCandidates;
     const runs = await this.durableRuntime.listRecoveryCandidates(500, { includeFailed });
+    for (let index = 0; index < runs.length; index += 1) {
+      runs[index] = await this.rebindRecoveredDelegatedChatSession(runs[index]);
+    }
     appendTaskSchedulerDebugLog('durable_runtime.maintenance_started', {
       candidateCount: runs.length,
       waitingCount: runs.filter(run => run.state === 'waiting').length,
@@ -5847,6 +5890,29 @@ export class TaskSchedulerService {
       latestRunNodeSessionId
     );
     const newTaskSessionId = `task-${task.id}-${runId}`;
+    const freshCreateSessionContext: WorkflowContext = {
+      taskId: task.id,
+      taskName: task.name,
+      runId,
+      sessionId: runId,
+      triggeredAt: startedAt.toISOString(),
+      trigger: task.trigger,
+      triggerSource,
+      event: options?.triggerEvent,
+      runtime: options?.runtime,
+      results: {},
+      nodes: {},
+      logs: [],
+    };
+    const freshResolvedArguments = isRecord(executableNode.config.arguments)
+      ? resolveToolArguments(executableNode.config.arguments, freshCreateSessionContext)
+      : null;
+    const freshConfiguredChatSessionId =
+      shouldUseFreshRunSession && isRecord(freshResolvedArguments)
+        ? coerceNativeSessionId(
+            freshResolvedArguments.create_session_id ?? freshResolvedArguments.createSessionId
+          )
+        : null;
     const reusableTaskSessionId =
       (shouldPreferLatestRunSession && !latestRunSessionIsShared ? latestRunNodeSessionId : null) ??
       (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(persistedTask)) ??
@@ -5871,6 +5937,7 @@ export class TaskSchedulerService {
     let taskSessionId =
       options?.runtime?.sessionId ??
       (reusableChatSessionExists ? reusableTaskSessionId : null) ??
+      freshConfiguredChatSessionId ??
       (shouldUseFreshRunSession && !sharedTaskSession ? runId : newTaskSessionId);
     const scheduledTimeTrigger = getTimeTrigger(task.trigger);
     const onceTriggerIdentity =

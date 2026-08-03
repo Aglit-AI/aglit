@@ -224,6 +224,32 @@ describe('durable task runtime SQLite worker integration', () => {
     expect(runs.filter(run => run.task_id === 'task:same-session')).toHaveLength(1);
   });
 
+  it('atomically rebinds a providerless wrapper run to its delegated chat session', async () => {
+    const backend = await createBackend();
+    await backend.taskRuntime<RunRow>('run.enqueue', {
+      id: 'delegated-rebind',
+      taskId: 'task:delegated-rebind',
+      sessionId: 'task-task:delegated-rebind-delegated-rebind',
+      triggerKind: 'manual',
+      triggerKey: 'manual:delegated-rebind',
+      priority: 0,
+      now: 1_000,
+    });
+
+    expect(
+      await backend.taskRuntime<boolean>('run.rebind-providerless-session', {
+        runId: 'delegated-rebind',
+        taskId: 'task:delegated-rebind',
+        priorSessionId: 'task-task:delegated-rebind-delegated-rebind',
+        sessionId: 'real-delegated-session',
+        now: 2_000,
+      })
+    ).toBe(true);
+    expect(
+      await backend.taskRuntime<RunRow>('run.get', { runId: 'delegated-rebind' })
+    ).toMatchObject({ session_id: 'real-delegated-session' });
+  });
+
   it('lets a replacement generation claim the existing waiting run returned by trigger dedupe', async () => {
     const backend = await createBackend();
     const original = await enqueue(backend, 'generation-a', 0, 'time:scheduled-once');

@@ -64,6 +64,7 @@ type PrivateTaskSchedulerService = {
   pendingUserMessageService: {
     hasWaiter: jest.Mock;
     queue: jest.Mock;
+    discardMatching: jest.Mock;
   };
   slackRelayService: {
     parseInboundMessage: jest.Mock;
@@ -357,6 +358,7 @@ const createService = (): PrivateTaskSchedulerService => {
   service.pendingUserMessageService = {
     hasWaiter: jest.fn(() => false),
     queue: jest.fn(),
+    discardMatching: jest.fn(),
   };
   service.slackRelayService = {
     parseInboundMessage: jest.fn(() => null),
@@ -419,6 +421,7 @@ const createConstructedService = (): TaskSchedulerServiceType =>
     {
       hasWaiter: jest.fn(() => false),
       queue: jest.fn(),
+      discardMatching: jest.fn(),
     } as any,
     {
       parseInboundMessage: jest.fn(() => null),
@@ -6206,6 +6209,100 @@ describe('TaskSchedulerService chat task session routing', () => {
         chatSessionId: run.runId,
       })
     );
+  });
+
+  it('uses a literal delegated create_session_id as the durable session identity', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-literal-chat-session',
+      name: 'Literal Chat Session',
+      chatSessionId: 'stale-task-session',
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-literal-chat-session',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'root-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Run task',
+              create_session_id: '865230c7-5b34-4849-b55b-18ed6bfe9ba3',
+              await_final_message: false,
+            },
+          },
+        },
+      },
+    } as any;
+    service.taskService.getTaskForExecution.mockResolvedValue(task);
+    const durableRun = {
+      id: 'run-literal-chat-session',
+      taskId: task.id,
+      sessionId: '865230c7-5b34-4849-b55b-18ed6bfe9ba3',
+      state: 'starting',
+    } as any;
+    (service as any).leaseOwnerId = 'test-owner';
+    (service as any).taskRunEnqueue = {
+      enqueue: jest.fn(async () => ({ run: durableRun, deduplicated: false })),
+    };
+    (service as any).durableRuntime = {
+      claim: jest.fn(async () => durableRun),
+      appendEvent: jest.fn(async () => ({})),
+      finish: jest.fn(async () => true),
+    };
+    jest.spyOn(service as any, 'executeTask').mockResolvedValue(undefined);
+
+    const run = await (service as any).startTaskExecution(task, { triggerSource: 'manual' });
+
+    expect(run.sessionId).toBe('865230c7-5b34-4849-b55b-18ed6bfe9ba3');
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ chatSessionId: '865230c7-5b34-4849-b55b-18ed6bfe9ba3' })
+    );
+  });
+
+  it('rebinds a providerless recovered wrapper run to its delegated chat session', async () => {
+    const service = createService() as any;
+    const persistedRun = {
+      id: 'run-delegated-recovery',
+      taskId: 'task-delegated-recovery',
+      status: 'running',
+      chatSessionId: 'task-task-delegated-recovery-run-delegated-recovery',
+      actionSnapshot: {
+        workflowContext: {
+          sessionId: 'task-task-delegated-recovery-run-delegated-recovery',
+          nodes: {
+            delegated: {
+              metadata: { chatSessionId: 'real-delegated-recovery-session' },
+            },
+          },
+        },
+      },
+    };
+    service.taskService.getTaskRun = jest.fn(async () => persistedRun);
+    service.durableRuntime = {
+      rebindProviderlessSession: jest.fn(async () => true),
+    };
+
+    const rebound = await service.rebindRecoveredDelegatedChatSession({
+      id: persistedRun.id,
+      taskId: persistedRun.taskId,
+      sessionId: persistedRun.chatSessionId,
+      providerPid: null,
+      updatedAt: 1,
+    });
+
+    expect(rebound.sessionId).toBe('real-delegated-recovery-session');
+    expect(service.durableRuntime.rebindProviderlessSession).toHaveBeenCalledWith({
+      runId: persistedRun.id,
+      taskId: persistedRun.taskId,
+      priorSessionId: persistedRun.chatSessionId,
+      sessionId: 'real-delegated-recovery-session',
+    });
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(persistedRun.taskId, {
+      chatSessionId: 'real-delegated-recovery-session',
+    });
   });
 
   it('resumes an existing persisted chat when a manual task uses create_session_id', async () => {
