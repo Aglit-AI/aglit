@@ -1,5 +1,6 @@
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { DurableTaskRuntimeStore } from './durable-task-runtime-store';
+import { createHash } from 'node:crypto';
 
 const DEFAULT_TASK_PROGRESS_INTERVAL_MS = 15 * 60 * 1000;
 const MIN_TASK_PROGRESS_INTERVAL_MS = 1_000;
@@ -79,3 +80,13 @@ export const buildTaskProgressHint = (checkpoint: TaskProgressCheckpoint): strin
     `taskId=${checkpoint.taskId} runId=${checkpoint.runId} interval=${checkpoint.interval}`,
     `startedAt=${checkpoint.startedAt} dueAt=${checkpoint.dueAt} cadenceMs=${checkpoint.intervalMs}`,
   ].join('\n');
+
+export const buildTaskProgressContentEventKey = (input: {
+  taskId: string;
+  runId: string;
+  body: string;
+}): string => {
+  const normalizedBody = input.body.trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
+  const fingerprint = createHash('sha256').update(normalizedBody).digest('hex').slice(0, 24);
+  return `task-progress-content:${input.taskId}:${input.runId}:${fingerprint}`;
+};

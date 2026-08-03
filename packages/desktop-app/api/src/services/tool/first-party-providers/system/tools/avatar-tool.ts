@@ -30,7 +30,10 @@ import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { TaskService } from '../../../../task/task-service';
-import { resolveTaskProgressCheckpoint } from '../../../../task/task-progress-update-contract';
+import {
+  buildTaskProgressContentEventKey,
+  resolveTaskProgressCheckpoint,
+} from '../../../../task/task-progress-update-contract';
 
 /**
  * User info for variable substitution in avatar speak text
@@ -69,9 +72,14 @@ const emitTaskProgressNotification = async (
     if (!task) return;
     const taskRecord = task as typeof task & { ticketId?: string };
     const ticketId = taskRecord.ticketId?.trim() || undefined;
+    const contentEventKey = buildTaskProgressContentEventKey({
+      taskId: checkpoint.taskId,
+      runId: checkpoint.runId,
+      body,
+    });
     const claimed = await runtime.claimProgressUpdate({
       runId: checkpoint.runId,
-      eventKey: checkpoint.eventKey,
+      eventKey: contentEventKey,
       payload: {
         taskId: checkpoint.taskId,
         runId: checkpoint.runId,
@@ -81,7 +89,20 @@ const emitTaskProgressNotification = async (
         body,
       },
     });
-    if (!claimed) return;
+    if (!claimed) {
+      await runtime.appendEvent({
+        runId: checkpoint.runId,
+        type: 'task.progress_interval_suppressed',
+        idempotencyKey: checkpoint.eventKey,
+        payload: {
+          taskId: checkpoint.taskId,
+          interval: checkpoint.interval,
+          reason: 'duplicate_content',
+          contentEventKey,
+        },
+      });
+      return;
+    }
 
     const agentManagement = container.resolve(AgentManagementService);
     const delivered = await agentManagement.sendTaskUpdatedPushNotification(
@@ -100,7 +121,7 @@ const emitTaskProgressNotification = async (
     );
     if (!delivered) {
       await runtime.releaseProgressUpdate({
-        eventKey: checkpoint.eventKey,
+        eventKey: contentEventKey,
         nudgeEventKey: `task-progress-nudge:${checkpoint.taskId}:${checkpoint.runId}:${checkpoint.interval}`,
       });
       console.warn(
@@ -113,6 +134,16 @@ const emitTaskProgressNotification = async (
       );
       return;
     }
+    await runtime.appendEvent({
+      runId: checkpoint.runId,
+      type: 'task.progress_interval_delivered',
+      idempotencyKey: checkpoint.eventKey,
+      payload: {
+        taskId: checkpoint.taskId,
+        interval: checkpoint.interval,
+        contentEventKey,
+      },
+    });
     console.log('[AvatarTool] Task progress notification recorded', {
       taskId: checkpoint.taskId,
       runId: checkpoint.runId,

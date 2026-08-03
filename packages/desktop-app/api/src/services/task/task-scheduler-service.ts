@@ -58,7 +58,10 @@ import {
   type DurableTaskRun,
 } from './durable-task-runtime-store';
 import { TaskRunEnqueueService } from './task-run-enqueue-service';
-import { getTaskProgressIntervalMs } from './task-progress-update-contract';
+import {
+  buildTaskProgressContentEventKey,
+  getTaskProgressIntervalMs,
+} from './task-progress-update-contract';
 import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
 import { getTaskDefinitionAgentId } from './task-definition-contract';
@@ -2061,9 +2064,14 @@ export class TaskSchedulerService {
       // was repeatedly recorded as undelivered.
       const fallbackBody = `${task.name} is still running. The agent has not emitted a detailed checkpoint yet and is continuing the current acceptance gate.`;
       const ticketId = (task as Task & { ticketId?: string }).ticketId?.trim() || undefined;
+      const contentEventKey = buildTaskProgressContentEventKey({
+        taskId: run.taskId,
+        runId: run.id,
+        body: fallbackBody,
+      });
       const claimedProgress = await this.durableRuntime.claimProgressUpdate({
         runId: run.id,
-        eventKey: progressEventKey,
+        eventKey: contentEventKey,
         payload: {
           taskId: run.taskId,
           runId: run.id,
@@ -2073,7 +2081,27 @@ export class TaskSchedulerService {
           body: fallbackBody,
         },
       });
-      if (!claimedProgress) return;
+      if (!claimedProgress) {
+        await this.durableRuntime.appendEvent({
+          runId: run.id,
+          type: 'task.progress_interval_suppressed',
+          idempotencyKey: progressEventKey,
+          payload: {
+            taskId: run.taskId,
+            interval,
+            reason: 'duplicate_content',
+            contentEventKey,
+          },
+        });
+        appendTaskSchedulerDebugLog('task.progress_notification.duplicate_suppressed', {
+          source,
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          interval,
+        });
+        return;
+      }
 
       let delivered = false;
       try {
@@ -2106,7 +2134,7 @@ export class TaskSchedulerService {
       }
       if (!delivered) {
         await this.durableRuntime.releaseProgressUpdate({
-          eventKey: progressEventKey,
+          eventKey: contentEventKey,
           nudgeEventKey,
         });
         appendTaskSchedulerDebugLog('task.progress_notification.fallback_not_delivered', {
@@ -2119,6 +2147,16 @@ export class TaskSchedulerService {
         });
         return;
       }
+      await this.durableRuntime.appendEvent({
+        runId: run.id,
+        type: 'task.progress_interval_delivered',
+        idempotencyKey: progressEventKey,
+        payload: {
+          taskId: run.taskId,
+          interval,
+          contentEventKey,
+        },
+      });
       appendTaskSchedulerDebugLog('task.progress_notification.fallback', {
         source,
         taskId: run.taskId,
