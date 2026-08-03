@@ -6119,6 +6119,41 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect((service as any).getDrainBlockingRunCount()).toBe(0);
   });
 
+  it('denies queue admission when the configured durable agent is not registered', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-missing-agent',
+      name: 'Missing agent task',
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-missing-agent',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'deleted-agent',
+            arguments: { action: 'send_message', message: 'Keep this task durable' },
+          },
+        },
+      },
+    } as any;
+    service.taskService.getTaskForExecution.mockResolvedValue(task);
+    const resolveSpy = jest.spyOn(container, 'resolve').mockReturnValue({
+      getAgent: jest.fn().mockResolvedValue(null),
+    } as any);
+
+    try {
+      await expect(service.runTaskNow(task.id, { triggerSource: 'manual' })).rejects.toThrow(
+        /configured agent deleted-agent is not registered/i
+      );
+      expect(chatOrchestratorModule.reserveAutomaticProviderStart).not.toHaveBeenCalled();
+      expect((service as any).runningTaskCounts.has(task.id)).toBe(false);
+      expect((service as any).startTaskExecution).toBeDefined();
+    } finally {
+      resolveSpy.mockRestore();
+    }
+  });
+
   it('interrupts an in-flight tool wait when cancellation is requested', async () => {
     const service = createService();
     const taskId = 'task-cancel-in-flight';
