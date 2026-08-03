@@ -173,11 +173,18 @@ describe('cross-generation task process discovery', () => {
     service.pendingUserMessageService.discardMatching = jest.fn();
     service.taskService.getTaskRun = jest.fn(async () => persistedRun);
     service.taskService.recordTaskRun.mockImplementation(async (_taskId: string, run: any) => run);
+    let durableState = 'failed';
     service.durableRuntime = {
-      list: jest.fn(async () => [failedRun]),
-      setState: jest.fn(async () => true),
-      resume: jest.fn(async () => true),
-      get: jest.fn(async () => ({ ...failedRun, state: 'running' })),
+      list: jest.fn(async () => []),
+      setState: jest.fn(async () => {
+        durableState = 'paused';
+        return true;
+      }),
+      resume: jest.fn(async () => {
+        durableState = 'running';
+        return true;
+      }),
+      get: jest.fn(async () => ({ ...failedRun, state: durableState })),
     };
     service.toolsProviderService.executeTool.mockResolvedValue({ isError: false, content: [] });
     service.tick = jest.fn();
@@ -196,6 +203,7 @@ describe('cross-generation task process discovery', () => {
       });
       expect(service.durableRuntime.setState).toHaveBeenCalledWith(failedRun.id, 'paused');
       expect(service.durableRuntime.resume).toHaveBeenCalledWith(failedRun.id);
+      expect(service.durableRuntime.list).not.toHaveBeenCalled();
       expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
         task.id,
         expect.objectContaining({ id: failedRun.id, status: 'running' })

@@ -3844,14 +3844,21 @@ export class TaskSchedulerService {
     const agentId = getConfiguredTaskAgentId(task);
     if (!sessionId || !agentId) return null;
 
-    const run = (await this.durableRuntime.list(500))
-      .filter(
-        candidate =>
-          candidate.taskId === task.id &&
-          candidate.sessionId === sessionId &&
-          (!input.runId || candidate.id === input.runId)
-      )
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const persistedRuns = input.runId ? [] : await this.taskService.listTaskRuns(task.id);
+    const persistedRunId = persistedRuns.find(
+      candidate =>
+        candidate.chatSessionId === sessionId ||
+        this.getTaskRunProviderSessionIds(candidate).includes(sessionId)
+    )?.id;
+    const selectedRunId = input.runId || persistedRunId;
+    const directlySelectedRun = selectedRunId ? await this.durableRuntime.get(selectedRunId) : null;
+    const run = selectedRunId
+      ? directlySelectedRun?.taskId === task.id && directlySelectedRun.sessionId === sessionId
+        ? directlySelectedRun
+        : null
+      : (await this.durableRuntime.list(500))
+          .filter(candidate => candidate.taskId === task.id && candidate.sessionId === sessionId)
+          .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!run) return null;
 
     const activeRun =
@@ -3980,7 +3987,8 @@ export class TaskSchedulerService {
     runId?: string,
     options: { explicitContinuation?: boolean; deferTick?: boolean } = {}
   ): Promise<DurableTaskRun | null> {
-    const runs = await this.durableRuntime.list(500);
+    const directRun = runId ? await this.durableRuntime.get(runId) : null;
+    const runs = directRun ? [directRun] : await this.durableRuntime.list(500);
     const run = runs
       .filter(
         candidate =>
