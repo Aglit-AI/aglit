@@ -1382,14 +1382,23 @@ export class PushNotificationService {
             name: device.deviceLabel,
           }));
         const baseData = payload.data ?? {};
-        const resolvedLocalImageSource =
-          typeof payload.imageUrl === 'string' && payload.imageUrl.trim().length > 0
-            ? this.resolveLocalImageSource(payload.imageUrl, {
-                deviceId: typeof baseData.deviceId === 'string' ? baseData.deviceId : undefined,
-                workspaceId:
-                  typeof baseData.workspaceId === 'string' ? baseData.workspaceId : undefined,
-              })
-            : null;
+        // The resolved respond_to_user proof belongs to the encrypted payload. Use
+        // that value as the source of truth for native devices, while retaining the
+        // envelope value as a compatibility fallback for older callers and web push.
+        const resolvedProofImageUrl =
+          typeof sensitivePayload.imageUrl === 'string' &&
+          sensitivePayload.imageUrl.trim().length > 0
+            ? sensitivePayload.imageUrl
+            : typeof payload.imageUrl === 'string' && payload.imageUrl.trim().length > 0
+              ? payload.imageUrl
+              : undefined;
+        const resolvedLocalImageSource = resolvedProofImageUrl
+          ? this.resolveLocalImageSource(resolvedProofImageUrl, {
+              deviceId: typeof baseData.deviceId === 'string' ? baseData.deviceId : undefined,
+              workspaceId:
+                typeof baseData.workspaceId === 'string' ? baseData.workspaceId : undefined,
+            })
+          : null;
 
         perDevicePayloads = devices
           .filter(device => device.status === 'active')
@@ -1456,6 +1465,9 @@ export class PushNotificationService {
                     ...(originalImageUrl ? { proofImageUrl: originalImageUrl } : {}),
                     imageUrl: encryptedImageUrl,
                   };
+                  console.info(
+                    `🔔 [PushNotificationService] Resolved encrypted proof image URL for device ${device.deviceId}: ${this.sanitizeNotificationAuditImage(encryptedImageUrl)}`
+                  );
                 } else {
                   console.warn(
                     `🔔 [PushNotificationService] Could not create encrypted image URL for device ${device.deviceId}`

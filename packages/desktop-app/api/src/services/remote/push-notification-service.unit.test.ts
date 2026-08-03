@@ -1026,8 +1026,6 @@ describe('PushNotificationService session completed notifications', () => {
           type: 'session_completed',
           title: 'Agle replied',
           body: 'Your task is complete',
-          imageUrl:
-            'https://device.example/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           data: { agentId: 'aglit-agle-agent', sessionId: 'session-1' },
         } as any,
         {
@@ -1061,7 +1059,7 @@ describe('PushNotificationService session completed notifications', () => {
       nativePayload.data.encryptedPayload
     );
     expect(decryptedPayload.imageUrl).toMatch(
-      /^https:\/\/device\.example\/notification-assets\/[^?]+\?token=/
+      /^https:\/\/app\.aglit\.ai\/remote-access\/api\/notification-assets\/[^?]+\?token=/
     );
     expect(decryptedPayload.proofImageUrl).toBe(
       'https://device.example/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png'
