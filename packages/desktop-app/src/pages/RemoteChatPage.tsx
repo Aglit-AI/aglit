@@ -5782,7 +5782,17 @@ export function RemoteChatPage({
     remoteWorkspacePrimaryAssistantAgentId ??
     (hasHostedExistingChatRoute ? 'root-agent' : null) ??
     null;
-  const hasChatShellContent = Boolean(isAuthenticated && resolvedAgentId);
+  // Once a concrete chat has resolved its agent, keep that identity stable across
+  // non-destructive auth/bootstrap transitions. Letting a transient refresh clear the
+  // agent remounts ChatDialog, which drops the draft, attachments, and input focus.
+  const stableResolvedAgentIdRef = useRef<string | null>(null);
+  if (resolvedAgentId) {
+    stableResolvedAgentIdRef.current = resolvedAgentId;
+  }
+  const chatShellAgentId = resolvedAgentId ?? stableResolvedAgentIdRef.current;
+  const hasChatShellContent = Boolean(
+    chatShellAgentId && (isAuthenticated || hasHostedExistingChatRoute)
+  );
   const hasMainContent = hasChatShellContent;
   const isWaitingForSessionHydration = Boolean(
     sessionIdParam &&
@@ -6094,7 +6104,7 @@ export function RemoteChatPage({
     remoteRouteView === 'computer' || remoteRouteView === 'terminal';
   const remoteChatDialogKey = isRemoteWorkspaceStreamSurface
     ? `${remoteRouteDeviceId ?? 'device'}:${effectiveWorkspaceId ?? 'workspace'}:${remoteRouteView ?? 'stream'}`
-    : `${agentId ?? resolvedAgentId ?? 'unknown-agent'}:${sessionIdParam ?? 'latest'}`;
+    : `${chatShellAgentId ?? 'unknown-agent'}:${sessionIdParam ?? 'latest'}`;
   const showInitialAuthOverlay =
     isPublicChat && !isScopedRemoteChatRoute() && !hasCompletedInitialAuthValidation;
 
@@ -6114,31 +6124,25 @@ export function RemoteChatPage({
         }
         onSuccess={handleLoginSuccess}
       />
-      {showSessionLoading ? (
-        sessionIdParam ? (
-          <RemoteWorkspaceLoadingState
-            title="Loading conversation"
-            subtitle="Connecting to the selected device"
-          />
-        ) : shouldUseStartupSplashLoader && !suppressEmbeddedLoadingChrome ? (
-          <div className="flex flex-1" aria-hidden="true" />
-        ) : (
-          <div className="flex flex-1 items-center justify-center" role="status" aria-live="polite">
-            <div
-              className="aglit-remote-loading-mark"
-              aria-label={t('webApp.loadingConversations')}
-            />
-          </div>
-        )
-      ) : hasMainContent ? (
+      {hasMainContent ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
+          {showSessionLoading ? (
+            <div
+              className="flex shrink-0 items-center justify-center gap-2 border-b border-neutral-200 bg-white/90 px-3 py-2 text-xs text-neutral-600"
+              role="status"
+              aria-live="polite"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              <span>Loading conversation</span>
+            </div>
+          ) : null}
           <ChatDialog
             key={remoteChatDialogKey}
             isOpen={true}
             onClose={() => {
               onEmbeddedClose?.();
             }}
-            agentId={resolvedAgentId ?? ''}
+            agentId={chatShellAgentId ?? ''}
             sessionId={sessionIdParam ?? null}
             workspaceId={effectiveWorkspaceId}
             mode={chatModeParam}

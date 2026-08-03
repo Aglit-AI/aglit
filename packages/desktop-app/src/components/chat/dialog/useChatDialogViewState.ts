@@ -30,6 +30,22 @@ type UseChatDialogViewStateParams = {
 };
 
 const approvalNotificationCacheGlobalKey = '__aglit_tool_approval_notification_cache__';
+const CHAT_DRAFT_STORAGE_PREFIX = 'aglit:chat-draft:';
+
+const normalizeDraftSessionId = (value?: string | null): string | null =>
+  typeof value === 'string' && value.trim() ? value.trim() : null;
+
+const readSessionDraft = (sessionId?: string | null): string | null => {
+  const normalizedSessionId = normalizeDraftSessionId(sessionId);
+  if (!normalizedSessionId || typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    return window.sessionStorage.getItem(`${CHAT_DRAFT_STORAGE_PREFIX}${normalizedSessionId}`);
+  } catch {
+    return null;
+  }
+};
 
 type GlobalWithApprovalNotificationCache = typeof globalThis & {
   [approvalNotificationCacheGlobalKey]?: Set<string>;
@@ -65,7 +81,9 @@ export const useChatDialogViewState = ({
   autoApproveToolsOverride,
   areEquivalentTextChatFillerPhrases,
 }: UseChatDialogViewStateParams) => {
-  const [message, setMessage] = useState(() => (autoLaunch ? '' : (initialMessage ?? '')));
+  const [message, setMessage] = useState(() =>
+    autoLaunch ? '' : (readSessionDraft(explicitSessionId) ?? initialMessage ?? '')
+  );
   const [loading, setLoading] = useState(false);
   const biometricToolApprovalEnabled = useProviderSettingsStore(
     state => state.biometricToolApprovalEnabled
@@ -94,6 +112,22 @@ export const useChatDialogViewState = ({
     );
   });
   const sessionIdRef = useRef<string | null>(sessionId);
+  const draftSessionId = normalizeSessionId(explicitSessionId) ?? sessionId;
+  useEffect(() => {
+    if (!draftSessionId || typeof window === 'undefined') {
+      return;
+    }
+    const storageKey = `${CHAT_DRAFT_STORAGE_PREFIX}${draftSessionId}`;
+    try {
+      if (message) {
+        window.sessionStorage.setItem(storageKey, message);
+      } else {
+        window.sessionStorage.removeItem(storageKey);
+      }
+    } catch {
+      // Draft persistence is best effort when browser storage is unavailable.
+    }
+  }, [draftSessionId, message]);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
   const [providerQuotaDialog, setProviderQuotaDialog] = useState<any>(null);
   const [providerQuotaDialogOpen, setProviderQuotaDialogOpen] = useState(false);
