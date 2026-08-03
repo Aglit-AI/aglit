@@ -222,6 +222,21 @@ const InteractionHarness = ({
       },
       style: { objectFit: videoObjectFit },
     }),
+    createElement('input', {
+      'data-testid': 'type-input',
+      value: interactions.typeInput,
+      onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+        interactions.setTypeInput(event.target.value),
+    }),
+    createElement(
+      'button',
+      {
+        'data-testid': 'type-submit',
+        type: 'button',
+        onClick: interactions.handleTypeSubmit,
+      },
+      'Type'
+    ),
     createElement(
       'output',
       { 'data-testid': 'cursor-overlay' },
@@ -882,6 +897,47 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
+  it('maps separate taps to the zoomed desktop region instead of the full visible surface', () => {
+    const payloads: SentInputPayload[] = [];
+    const { rerender } = render(
+      createElement(InteractionHarness, {
+        payloads,
+        containerRect: { x: 0, y: 0, width: 100, height: 100 },
+        videoRect: { x: 0, y: 0, width: 100, height: 100 },
+      })
+    );
+    let stream = screen.getByTestId('stream');
+
+    fireEvent.wheel(stream, { ctrlKey: true, deltaY: -1, clientX: 50, clientY: 50 });
+    rerender(
+      createElement(InteractionHarness, {
+        payloads,
+        containerRect: { x: 0, y: 0, width: 100, height: 100 },
+        videoRect: { x: -4, y: -4, width: 108, height: 108 },
+      })
+    );
+    stream = screen.getByTestId('stream');
+
+    fireTouchPointerDown(stream, { pointerId: 21, clientX: 23, clientY: 23 });
+    fireEvent.touchEnd(stream, {
+      touches: [],
+      changedTouches: [{ identifier: 21, clientX: 23, clientY: 23 }],
+    });
+    fireTouchPointerDown(stream, { pointerId: 22, clientX: 77, clientY: 77 });
+    fireEvent.touchEnd(stream, {
+      touches: [],
+      changedTouches: [{ identifier: 22, clientX: 77, clientY: 77 }],
+    });
+
+    expect(payloads.filter(payload => payload.type === 'click')).toEqual([
+      expect.objectContaining({ x: 25, y: 25, coordinateSystem: 'display' }),
+      expect.objectContaining({ x: 75, y: 75, coordinateSystem: 'display' }),
+    ]);
+    expect(
+      payloads.filter(payload => ['drag', 'mouseDown', 'mouseUp'].includes(payload.type))
+    ).toEqual([]);
+  });
+
   it('maps hyper-wide live desktop video through decoded dimensions before frame metadata arrives', () => {
     const payloads: SentInputPayload[] = [];
     render(
@@ -1359,6 +1415,22 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('sends the entire explicit type-mode value in one remote type payload', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const marker = 'AGLIT-ATOMIC-TYPE-0802-all-characters-arrive-together';
+
+    fireEvent.change(screen.getByTestId('type-input'), { target: { value: marker } });
+    fireEvent.click(screen.getByTestId('type-submit'));
+
+    expect(payloads.filter(payload => payload.type === 'type')).toEqual([
+      expect.objectContaining({
+        type: 'type',
+        text: marker,
+      }),
+    ]);
   });
 
   it('updates passthrough cursor and sends remote move on mousemove fallback hover', () => {

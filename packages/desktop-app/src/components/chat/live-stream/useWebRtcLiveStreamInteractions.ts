@@ -193,6 +193,59 @@ const clipDesktopMediaContentRectToVisibleSurface = (
   return intersectMediaContentRect(mediaRect, clipRect) ?? mediaRect;
 };
 
+const resolveDesktopInteractionContentRect = (
+  media: Element,
+  transformedContentRect: MediaContentRect,
+  zoom: number,
+  panOffset: { x: number; y: number }
+): MediaContentRect => {
+  if (zoom <= 1) {
+    return clipDesktopMediaContentRectToVisibleSurface(media, transformedContentRect, 'desktop');
+  }
+
+  const parentRect = media.parentElement?.getBoundingClientRect();
+  const transformedMediaRect = media.getBoundingClientRect();
+  if (
+    !parentRect ||
+    parentRect.width <= 0 ||
+    parentRect.height <= 0 ||
+    transformedMediaRect.width <= 0 ||
+    transformedMediaRect.height <= 0
+  ) {
+    return transformedContentRect;
+  }
+
+  // The desktop stream can already be cropped to its logical display surface before the
+  // viewer's zoom transform is applied. Recover that zoom=1 surface, clip it once, and then
+  // reapply the viewer transform. Clipping the already-zoomed rectangle would incorrectly map
+  // every visible tap across the entire remote display.
+  const transformedOriginX = transformedMediaRect.left + transformedMediaRect.width / 2;
+  const transformedOriginY = transformedMediaRect.top + transformedMediaRect.height / 2;
+  const baseOriginX = transformedOriginX - panOffset.x;
+  const baseOriginY = transformedOriginY - panOffset.y;
+  const baseContentRect: MediaContentRect = {
+    left: baseOriginX + (transformedContentRect.left - transformedOriginX) / zoom,
+    top: baseOriginY + (transformedContentRect.top - transformedOriginY) / zoom,
+    right: baseOriginX + (transformedContentRect.right - transformedOriginX) / zoom,
+    bottom: baseOriginY + (transformedContentRect.bottom - transformedOriginY) / zoom,
+    width: transformedContentRect.width / zoom,
+    height: transformedContentRect.height / zoom,
+  };
+  const baseVisibleRect = intersectMediaContentRect(baseContentRect, parentRect) ?? baseContentRect;
+  const left = baseOriginX + (baseVisibleRect.left - baseOriginX) * zoom + panOffset.x;
+  const top = baseOriginY + (baseVisibleRect.top - baseOriginY) * zoom + panOffset.y;
+  const right = baseOriginX + (baseVisibleRect.right - baseOriginX) * zoom + panOffset.x;
+  const bottom = baseOriginY + (baseVisibleRect.bottom - baseOriginY) * zoom + panOffset.y;
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+  };
+};
+
 const preventDefaultIfAllowed = (event: Pick<Event, 'cancelable' | 'preventDefault'>): void => {
   if (event.cancelable) {
     event.preventDefault();
@@ -1013,9 +1066,15 @@ export const useWebRtcLiveStreamInteractions = ({
     ): { relX: number; relY: number; width: number; height: number } | null => {
       if (!isRotatedSurfaceActive(media)) {
         const fullRect = getMediaContentRect(media);
-        const rect = fullRect
-          ? clipDesktopMediaContentRectToVisibleSurface(media, fullRect, streamType)
-          : null;
+        const rect =
+          fullRect && streamType === 'desktop'
+            ? resolveDesktopInteractionContentRect(
+                media,
+                fullRect,
+                zoomRef.current,
+                panOffsetRef.current
+              )
+            : fullRect;
         if (!rect || rect.width === 0 || rect.height === 0) {
           return null;
         }
