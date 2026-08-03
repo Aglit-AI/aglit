@@ -18,6 +18,7 @@ const PACKAGE_MANIFEST_LOAD_CACHE_TTL_MS = 30_000;
 const BUNDLED_PACKAGE_REFERENCES_CACHE_TTL_MS = 5 * 60_000;
 const FAILED_REFERENCE_RETRY_TTL_MS = 30_000;
 const PACKAGE_CONTEXT_LOAD_TIMEOUT_MS = 7_500;
+const MANAGED_SOURCE_DEFAULT_TIMESTAMP = new Date(0).toISOString();
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
 
@@ -1911,6 +1912,15 @@ function toManagedTaskResource(
   const taskRecord = toRecord(clonedTask) ?? {};
 
   taskRecord.id = scopedId;
+  const sourceCreatedAt =
+    typeof taskRecord.createdAt === 'string' && taskRecord.createdAt.trim().length > 0
+      ? taskRecord.createdAt.trim()
+      : MANAGED_SOURCE_DEFAULT_TIMESTAMP;
+  taskRecord.createdAt = sourceCreatedAt;
+  taskRecord.updatedAt =
+    typeof taskRecord.updatedAt === 'string' && taskRecord.updatedAt.trim().length > 0
+      ? taskRecord.updatedAt.trim()
+      : sourceCreatedAt;
   if (taskRecord.runMode === undefined && rawTask.runMode !== undefined) {
     taskRecord.runMode = deepClone(rawTask.runMode);
   }

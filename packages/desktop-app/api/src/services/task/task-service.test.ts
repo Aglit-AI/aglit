@@ -188,6 +188,13 @@ describe('TaskService email trigger runtime state', () => {
       workspaceId: 'ws_managed_current',
       taskId: 'task-current',
     });
+    const currentTaskPath = path.join(bundleRoot, 'current-workspace', 'tasks', 'tasks.json');
+    const currentTemplates = JSON.parse(fs.readFileSync(currentTaskPath, 'utf8')) as Array<{
+      task: Record<string, unknown>;
+    }>;
+    delete currentTemplates[0].task.createdAt;
+    delete currentTemplates[0].task.updatedAt;
+    fs.writeFileSync(currentTaskPath, JSON.stringify(currentTemplates, null, 2), 'utf8');
     writeBundledWorkspace(bundleRoot, {
       directory: 'other-workspace',
       workspaceId: 'ws_managed_other',
@@ -201,6 +208,10 @@ describe('TaskService email trigger runtime state', () => {
 
     expect(tasks.map(task => task.id)).toEqual(['task-current']);
     expect((tasks[0] as any).managedSource?.workspaceId).toBe('ws_managed_current');
+    expect(tasks[0]).toMatchObject({
+      createdAt: '1970-01-01T00:00:00.000Z',
+      updatedAt: '1970-01-01T00:00:00.000Z',
+    });
   });
 
   it('deduplicates background provider quota refreshes and records live windows', async () => {
