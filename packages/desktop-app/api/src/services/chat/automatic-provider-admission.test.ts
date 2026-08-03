@@ -127,6 +127,6 @@ describe('AutomaticProviderAdmissionController', () => {
       })
     ).toBe(4);
     expect(getAutomaticProviderConcurrencyLimit({ AGLIT_MAX_TASK_CONCURRENCY: '5' })).toBe(5);
-    expect(getAutomaticProviderConcurrencyLimit({})).toBe(3);
+    expect(getAutomaticProviderConcurrencyLimit({})).toBe(5);
   });
 });

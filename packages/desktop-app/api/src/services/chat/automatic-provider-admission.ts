@@ -26,7 +26,7 @@ interface StoredAutomaticProviderReservation {
   expiresAt: number;
 }
 
-const DEFAULT_MAX_AUTOMATIC_PROVIDER_RUNS = 3;
+const DEFAULT_MAX_AUTOMATIC_PROVIDER_RUNS = 5;
 const DEFAULT_RESERVATION_TTL_MS = 4 * 60 * 60 * 1000;
 
 const normalizeIdentity = (value: string): string => value.trim().toLowerCase();
