@@ -345,6 +345,15 @@ class InvalidTaskDefinitionError extends Error {
   }
 }
 
+class TaskAgentUnavailableError extends Error {
+  constructor(taskId: string, agentId: string) {
+    super(
+      `Task ${taskId} cannot start because its configured agent ${agentId} is not registered. The task remains queued until that durable agent binding is available.`
+    );
+    this.name = 'TaskAgentUnavailableError';
+  }
+}
+
 function parseInteger(value: string): number | null {
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) ? parsed : null;
@@ -4698,6 +4707,7 @@ export class TaskSchedulerService {
         `Task "${task.name || task.id}" is blocked by incomplete task(s): ${incompleteDependencyIds.join(', ')}`
       );
     }
+    await this.assertTaskAgentAvailable(task);
     if ((options?.triggerSource ?? 'manual') === 'manual') {
       // A direct Run is explicit continuation authority. Clear stale pause/cancel gates on every
       // known session before single-flight/admission checks so an app restart cannot create a
@@ -4816,6 +4826,21 @@ export class TaskSchedulerService {
   private ensureNotCancelled(taskId: string): void {
     if (this.cancelRequested.has(taskId)) {
       throw new TaskCancelledError(taskId);
+    }
+  }
+
+  private async assertTaskAgentAvailable(task: Task): Promise<void> {
+    const configuredAgentId = getConfiguredTaskAgentId(task);
+    if (!configuredAgentId || configuredAgentId === 'root-agent') {
+      return;
+    }
+    const { AgentManagementService } = await import('../agent/agent-management-service');
+    const agentManagementService = container.resolve(AgentManagementService);
+    const registeredAgent = await agentManagementService.getAgent(configuredAgentId, {
+      skipProviderHydration: true,
+    });
+    if (!registeredAgent) {
+      throw new TaskAgentUnavailableError(task.id, configuredAgentId);
     }
   }
 
@@ -5668,6 +5693,19 @@ export class TaskSchedulerService {
         continue;
       }
 
+      try {
+        await this.assertTaskAgentAvailable(launchTask);
+      } catch (error) {
+        dueCandidates[dueCandidates.length - 1].reason = 'agent_unavailable';
+        appendTaskSchedulerDebugLog('task.launch.agent_unavailable', {
+          taskId: launchTask.id,
+          ticketId: launchTask.ticketId,
+          agentId: getConfiguredTaskAgentId(launchTask) ?? null,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
+
       const reservationId = `task-scheduler:${launchTask.id}:time:${now.getTime()}`;
       const admission = reserveAutomaticProviderStart({
         source: 'task-scheduler',
@@ -5706,9 +5744,12 @@ export class TaskSchedulerService {
       } catch (error) {
         admission.reservation.release();
         const invalidDefinition = error instanceof InvalidTaskDefinitionError;
+        const agentUnavailable = error instanceof TaskAgentUnavailableError;
         dueCandidates[dueCandidates.length - 1].reason = invalidDefinition
           ? 'invalid_definition_paused'
-          : 'launch_error';
+          : agentUnavailable
+            ? 'agent_unavailable'
+            : 'launch_error';
         if (invalidDefinition) {
           await this.taskService.updateTask(task.id, {
             status: 'paused',
@@ -5720,6 +5761,7 @@ export class TaskSchedulerService {
           ticketId: task.ticketId,
           name: task.name,
           paused: invalidDefinition,
+          agentUnavailable,
           error: error instanceof Error ? error.message : String(error),
         });
         this.decrementActiveRun(task.id);

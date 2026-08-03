@@ -6463,7 +6463,13 @@ describe('TaskSchedulerService chat task session routing', () => {
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-recovery-agent-mode-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     const sessionId = 'recovered-auto-approve-session';
-    const sessionPath = path.join(tempUserData, 'agents', 'root-agent', 'sessions', sessionId);
+    const sessionPath = path.join(
+      tempUserData,
+      'agents',
+      'root-agent',
+      'sessions',
+      sessionId
+    );
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
       path.join(sessionPath, 'session-config.json'),
