@@ -434,6 +434,24 @@ const isPlaceholderChatTaskSequence = (sequence: unknown): boolean => {
   );
 };
 
+const isGeneratedDefaultChatTaskSequence = (task: Task): boolean => {
+  const root = readRecord(task.sequence);
+  const toolNode = readRecord(root?.tool);
+  const config = readRecord(toolNode?.config);
+  const args = readRecord(config?.arguments);
+  const expectedMessage = [task.name, task.description]
+    .map(value => parseOptionalNonEmptyString(value))
+    .filter((value): value is string => Boolean(value))
+    .join('\n\n');
+  return (
+    toolNode?.type === 'call-tool' &&
+    parseOptionalNonEmptyString(config?.toolId) === 'p1_chat' &&
+    parseOptionalNonEmptyString(args?.action)?.toLowerCase() === 'send_message' &&
+    parseOptionalNonEmptyString(args?.create_session_id) === '{{workflow.sessionId}}' &&
+    parseOptionalNonEmptyString(args?.message) === expectedMessage
+  );
+};
+
 const getTaskSequenceAgentId = (sequence: unknown): string | undefined => {
   const root = readRecord(sequence);
   const toolNode = readRecord(root?.tool);
@@ -1519,7 +1537,8 @@ export class TaskTool extends BaseTool {
       cleanUpdates.sequence === undefined &&
       updateRequest.sequence === undefined &&
       (updateRequest.name !== undefined || updateRequest.description !== undefined) &&
-      isPlaceholderChatTaskSequence(existingTask.sequence)
+      (isPlaceholderChatTaskSequence(existingTask.sequence) ||
+        isGeneratedDefaultChatTaskSequence(existingTask))
     ) {
       updateRequest.sequence = buildUpdatedDefaultChatTaskSequence(
         existingTask,
@@ -2499,14 +2518,10 @@ export class TaskTool extends BaseTool {
 
     const scheduler = container.resolve(TaskSchedulerService);
     const schedulerCancelled = scheduler.requestCancel(task.id);
-    // Publish cancellation before terminating the provider. Provider exit recovery can run
-    // immediately; killing first leaves a race where it observes `running` and relaunches the
-    // exact task the user just cancelled.
-    const providerCancelled = scheduler.terminateTaskProviderInvocations(task);
     const orphanCancelled = schedulerCancelled
       ? false
       : await scheduler.reconcileOrphanedRunningRunCancellation(task);
-    const cancelled = providerCancelled || schedulerCancelled || orphanCancelled;
+    const cancelled = schedulerCancelled || orphanCancelled;
 
     return this.createSuccessResult({
       success: true,

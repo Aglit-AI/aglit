@@ -325,6 +325,74 @@ describe('TaskTool', () => {
     expect(sendTaskUpdatedPushNotification).not.toHaveBeenCalled();
   });
 
+  it('keeps generated chat execution prompts aligned with updated task objectives', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'workspace-agent-home',
+      defaultWorkspaceId: 'workspace-agent-home',
+    });
+    const existingTask = {
+      id: 'task-generated-chat',
+      name: 'Validate notifications',
+      description: 'Use the old deployment state.',
+      status: 'active',
+      workspaceId: 'workspace-agent-home',
+      sequence: {
+        tool: {
+          id: 'task-chat-node',
+          type: 'call-tool',
+          label: 'Continue task',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Validate notifications\n\nUse the old deployment state.',
+              create_session_id: '{{workflow.sessionId}}',
+              provider: 'aglit',
+            },
+          },
+        },
+      },
+    };
+    const taskService = {
+      getTask: jest.fn().mockResolvedValue(existingTask),
+      updateTask: jest.fn().mockImplementation(async (_id, updates) => ({
+        ...existingTask,
+        ...updates,
+      })),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+
+    const result = await tool.execute(
+      {
+        action: 'update',
+        taskId: existingTask.id,
+        description: 'Use the deployed generation and finish physical E2E.',
+      },
+      { agentId: 'aglit-agle-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(taskService.updateTask).toHaveBeenCalledWith(
+      existingTask.id,
+      expect.objectContaining({
+        description: 'Use the deployed generation and finish physical E2E.',
+        sequence: expect.objectContaining({
+          tool: expect.objectContaining({
+            config: expect.objectContaining({
+              agentId: 'aglit-agle-agent',
+              arguments: expect.objectContaining({
+                message:
+                  'Validate notifications\n\nUse the deployed generation and finish physical E2E.',
+                create_session_id: '{{workflow.sessionId}}',
+              }),
+            }),
+          }),
+        }),
+      })
+    );
+  });
+
   it('keeps task status changes silent so respond_to_user owns completion notifications', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: 'workspace-agent-home',
