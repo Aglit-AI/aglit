@@ -19,6 +19,7 @@ import {
   buildAglitExhaustedMessage,
   buildAglitFailoverThought,
   buildAglitFailoverThoughtMetadata,
+  buildTaskWorkflowContextEnvironment,
   containsRecoveryScaffold,
   createLocalDevModelProxyAccessToken,
   getTransientProviderRetryDirective,
@@ -34,6 +35,25 @@ import {
   shouldUseAglitModelProviderForAttempt,
 } from './provider-request-handler';
 import { PathManager } from '../../utils/path-manager';
+
+describe('task workflow context environment', () => {
+  it('builds invocation-scoped task identity without inheriting another run', () => {
+    const environment = buildTaskWorkflowContextEnvironment({
+      taskId: 'task-1',
+      runId: 'run-1',
+      sessionId: 'session-1',
+    });
+
+    expect(JSON.parse(environment.AGLIT_WORKFLOW_CONTEXT)).toEqual({
+      taskId: 'task-1',
+      runId: 'run-1',
+      sessionId: 'session-1',
+    });
+    expect(
+      buildTaskWorkflowContextEnvironment({ sessionId: 'ordinary-chat' })
+    ).toEqual({});
+  });
+});
 
 describe('provider release tool boundary', () => {
   it('emits a resumable release and SIGTERMs the active invocation without finalizing work', () => {

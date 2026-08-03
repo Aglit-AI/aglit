@@ -7655,6 +7655,9 @@ export class ChatOrchestratorService {
       PYTHONUNBUFFERED: '1',
       NODE_NO_READLINE: '1',
     };
+    // Workflow context is invocation-scoped. Never inherit a task's temporary process-global
+    // value into an unrelated or concurrently launched provider.
+    delete base.AGLIT_WORKFLOW_CONTEXT;
     const logDir = PathManager.getDesktopLogDirectory();
     if (logDir) {
       base.AGLIT_DESKTOP_LOG_DIR = logDir;

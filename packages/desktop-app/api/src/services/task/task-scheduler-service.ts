@@ -6,7 +6,6 @@ import path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
 import {
-  DEFAULT_WORKFLOW_CONTEXT_ENV,
   FirstPartyToolId,
   P1ChatInput,
   Task,
@@ -7878,12 +7877,6 @@ export class TaskSchedulerService {
       `Task "${task.name || task.id}" started ${nodeLabel}.`
     );
 
-    const envVar =
-      (node.type === 'call-tool' && node.config.contextEnvironmentVariable) ||
-      DEFAULT_WORKFLOW_CONTEXT_ENV;
-    const previousValue = process.env[envVar];
-    process.env[envVar] = JSON.stringify(cloneContext(context));
-
     try {
       return await this.executeToolNode(task, node, context);
     } catch (error) {
@@ -7896,12 +7889,6 @@ export class TaskSchedulerService {
         error: err.message,
       };
       return { status: 'failed', error: err };
-    } finally {
-      if (previousValue === undefined) {
-        delete process.env[envVar];
-      } else {
-        process.env[envVar] = previousValue;
-      }
     }
   }
 
@@ -8135,6 +8122,7 @@ export class TaskSchedulerService {
         : {}),
       metadata: {
         ...(isRecord(runtimeExecutionContext.metadata) ? runtimeExecutionContext.metadata : {}),
+        workflowContext: cloneContext(context),
         ...(coerceOptionalString(runtimeExecutionContext.requestedByEmail)
           ? { requestedByEmail: coerceOptionalString(runtimeExecutionContext.requestedByEmail) }
           : {}),

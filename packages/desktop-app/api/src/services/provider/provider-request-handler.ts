@@ -44,6 +44,22 @@ export const shouldHydrateOptionalProviderContextForTest = (
   sessionTaskId: string | undefined
 ): boolean => !sessionTaskId;
 
+export const buildTaskWorkflowContextEnvironment = (input: {
+  taskId?: string;
+  runId?: string;
+  sessionId: string;
+}): Record<string, string> => {
+  const taskId = input.taskId?.trim();
+  if (!taskId) return {};
+  return {
+    AGLIT_WORKFLOW_CONTEXT: JSON.stringify({
+      taskId,
+      ...(input.runId?.trim() ? { runId: input.runId.trim() } : {}),
+      sessionId: input.sessionId,
+    }),
+  };
+};
+
 const TASK_SESSION_ID_PATTERN =
   /^task-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -3401,7 +3417,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const getAdditionalEnvForInvocationAttempt = (
         invocationProvider: Provider
       ): Record<string, string> | undefined => {
-        const additionalEnv: Record<string, string> = {};
+        const additionalEnv: Record<string, string> = buildTaskWorkflowContextEnvironment({
+          taskId: sessionConfigTaskId ?? sessionConfigParentTaskId,
+          runId: sessionConfigTaskRunId,
+          sessionId: actualSessionId,
+        });
         if (sessionAutoApproveTools === true) {
           additionalEnv.AGLIT_AUTO_APPROVE_TOOLS = '1';
         }
