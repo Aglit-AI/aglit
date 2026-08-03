@@ -4671,9 +4671,16 @@ export class TaskSchedulerService {
     }
     const { AgentManagementService } = await import('../agent/agent-management-service');
     const agentManagementService = container.resolve(AgentManagementService);
-    const registeredAgent = await agentManagementService.getAgent(configuredAgentId, {
+    let registeredAgent = await agentManagementService.getAgent(configuredAgentId, {
       skipProviderHydration: true,
     });
+    if (!registeredAgent && task.workspaceId) {
+      registeredAgent = await agentManagementService.getManagedAgentForWorkspace(
+        task.workspaceId,
+        configuredAgentId,
+        { skipProviderHydration: true }
+      );
+    }
     if (!registeredAgent) {
       throw new TaskAgentUnavailableError(task.id, configuredAgentId);
     }

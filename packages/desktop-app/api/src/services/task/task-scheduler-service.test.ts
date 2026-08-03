@@ -6170,6 +6170,43 @@ describe('TaskSchedulerService chat task session routing', () => {
     }
   });
 
+  it('admits a task when its configured agent is provided by the managed workspace', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-managed-agent',
+      name: 'Managed agent task',
+      workspaceId: 'workspace-managed',
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-managed-agent',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'managed-agent',
+            arguments: { action: 'send_message', message: 'Use managed agent' },
+          },
+        },
+      },
+    } as any;
+    const managedAgent = { id: 'managed-agent' } as any;
+    const getManagedAgentForWorkspace = jest.fn().mockResolvedValue(managedAgent);
+    const resolveSpy = jest.spyOn(container, 'resolve').mockReturnValue({
+      getAgent: jest.fn().mockResolvedValue(null),
+      getManagedAgentForWorkspace,
+    } as any);
+    try {
+      await expect((service as any).assertTaskAgentAvailable(task)).resolves.toBeUndefined();
+      expect(getManagedAgentForWorkspace).toHaveBeenCalledWith(
+        'workspace-managed',
+        'managed-agent',
+        { skipProviderHydration: true }
+      );
+    } finally {
+      resolveSpy.mockRestore();
+    }
+  });
+
   it('interrupts an in-flight tool wait when cancellation is requested', async () => {
     const service = createService();
     const taskId = 'task-cancel-in-flight';
