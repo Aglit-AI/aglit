@@ -1859,13 +1859,18 @@ export class TaskSchedulerService {
     const liveTaskProcessSessionIds = this.liveTaskProcessSessionIds;
     for (const run of runs) {
       const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
-      if (task?.status === 'paused') {
+      const attachedProviderAlive = Boolean(
+        run.sessionId &&
+        run.providerPid &&
+        (this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid) ||
+          (liveTaskProcessSessionIds.has(run.sessionId) &&
+            this.isManagedProviderProcessAlive(run.providerPid)))
+      );
+      if (task?.status === 'paused' && attachedProviderAlive) {
         // Pausing controls future scheduling. It must never kill an already-running provider:
         // deploy/auth/task-state races can transiently project an active task as paused, and the
         // provider remains the only owner capable of persisting its terminal handoff and todos.
-        const renewed = run.providerPid
-          ? await this.durableRuntime.heartbeat(run.id, this.leaseOwnerId, leaseMs)
-          : false;
+        const renewed = await this.durableRuntime.heartbeat(run.id, this.leaseOwnerId, leaseMs);
         appendTaskSchedulerDebugLog('durable_runtime.paused_provider_preserved', {
           source,
           taskId: run.taskId,
@@ -1876,7 +1881,7 @@ export class TaskSchedulerService {
         });
         continue;
       }
-      if (task && run.providerPid) {
+      if (task && run.providerPid && attachedProviderAlive) {
         const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
         if (incompleteDependencyIds.length > 0) {
           // Dependencies gate admission before launch. Adding a dependency after launch must not
@@ -1895,12 +1900,7 @@ export class TaskSchedulerService {
         }
       }
       let providerPid = run.providerPid;
-      let providerAlive =
-        run.sessionId && providerPid
-          ? this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, providerPid) ||
-            (liveTaskProcessSessionIds.has(run.sessionId) &&
-              this.isManagedProviderProcessAlive(providerPid))
-          : false;
+      let providerAlive = attachedProviderAlive;
       if (run.sessionId && !providerAlive) {
         // The session-scoped MCP process proves that a provider tree exists, but its PID identifies
         // the sidecar, not Codex itself. Prefer the live PID from the persisted invocation row and
@@ -4005,13 +4005,36 @@ export class TaskSchedulerService {
           .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!run) return null;
 
-    const activeRun =
-      run.state === 'starting' || run.state === 'running'
-        ? run
-        : await this.resumeTaskRun(task, run.id, {
-            explicitContinuation: true,
-            deferTick: true,
+    let activeRun: DurableTaskRun | null = run;
+    if (run.state === 'starting' || run.state === 'running') {
+      const persistedProviderPid = this.readPersistedProviderInvocationPid(sessionId, task.id);
+      const providerAlive = Boolean(
+        (run.providerPid &&
+          this.isPersistedProviderInvocationAlive(sessionId, task.id, run.providerPid)) ||
+        (persistedProviderPid && this.isManagedProviderProcessAlive(persistedProviderPid))
+      );
+      if (!providerAlive && !run.providerPid) {
+        const requeued = await this.durableRuntime.requeueProviderlessActiveRun({
+          runId: run.id,
+          taskId: task.id,
+          sessionId,
+        });
+        if (requeued) {
+          activeRun = await this.durableRuntime.get(run.id);
+          appendTaskSchedulerDebugLog('durable_runtime.providerless_continuation_requeued', {
+            taskId: task.id,
+            runId: run.id,
+            sessionId,
+            priorState: run.state,
           });
+        }
+      }
+    } else {
+      activeRun = await this.resumeTaskRun(task, run.id, {
+        explicitContinuation: true,
+        deferTick: true,
+      });
+    }
     if (!activeRun) return null;
 
     const result = await this.toolsProviderService.executeTool(
@@ -6761,6 +6784,14 @@ export class TaskSchedulerService {
   }
 
   private isNonZombieProcessAlive(pid: number): boolean {
+    // Missing processes are the overwhelmingly common recovery case after a deploy or restart.
+    // Check that without spawning `ps`: under host pressure, repeated synchronous `ps` timeouts
+    // blocked the Electron main loop long enough to make health, remote input, and chat appear down.
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return false;
+    }
     try {
       const stat = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'stat='], {
         encoding: 'utf8',

@@ -289,6 +289,14 @@ export class DurableTaskRuntimeStore {
     });
   }
 
+  requeueProviderlessActiveRun(input: {
+    runId: string;
+    taskId: string;
+    sessionId: string;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.requeue-providerless-active', input);
+  }
+
   markRunning(runId: string, ownerId: string): Promise<boolean> {
     return this.storage.taskRuntime<boolean>('run.mark-running', { runId, ownerId });
   }

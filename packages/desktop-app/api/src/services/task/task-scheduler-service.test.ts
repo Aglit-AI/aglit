@@ -253,6 +253,58 @@ describe('cross-generation task process discovery', () => {
     }
   });
 
+  it('requeues a providerless running row before dispatching an explicit continuation', async () => {
+    const service = createService() as any;
+    const task = {
+      id: 'task-providerless-continuation',
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const run = {
+      id: 'run-providerless-continuation',
+      taskId: task.id,
+      sessionId: 'session-providerless-continuation',
+      state: 'running',
+      providerPid: null,
+      updatedAt: Date.now(),
+    } as any;
+    const persistedRun = {
+      id: run.id,
+      taskId: task.id,
+      chatSessionId: run.sessionId,
+      status: 'running',
+    } as any;
+
+    service.taskService.listTaskRuns.mockResolvedValue([persistedRun]);
+    service.readPersistedProviderInvocationPid = jest.fn(() => null);
+    service.durableRuntime = {
+      get: jest
+        .fn()
+        .mockResolvedValueOnce(run)
+        .mockResolvedValueOnce({ ...run, state: 'waiting' }),
+      requeueProviderlessActiveRun: jest.fn(async () => true),
+    };
+    service.toolsProviderService.executeTool.mockResolvedValue({ isError: false, content: [] });
+    service.tick = jest.fn();
+
+    await expect(
+      service.continueTaskRun(task, {
+        sessionId: run.sessionId,
+        runId: run.id,
+        message: 'Resume the exact run.',
+      })
+    ).resolves.toEqual({
+      runId: run.id,
+      sessionId: run.sessionId,
+      agentId: 'aglit-agle-agent',
+    });
+    expect(service.durableRuntime.requeueProviderlessActiveRun).toHaveBeenCalledWith({
+      runId: run.id,
+      taskId: task.id,
+      sessionId: run.sessionId,
+    });
+    expect(service.tick).toHaveBeenCalled();
+  });
+
   it('does not let a dependency-blocked P0 recovery starve unrelated work', () => {
     const service = createService();
     (service as any).dependencyBlockedDurableRunIds = new Set(['blocked-p0-run']);
@@ -400,6 +452,48 @@ const createService = (): PrivateTaskSchedulerService => {
   service.ensureNotCancelled = jest.fn();
   return service;
 };
+
+describe('durable provider lease renewal', () => {
+  it('rejects a missing provider PID without treating it as live', () => {
+    const service = createService() as any;
+    expect(service.isNonZombieProcessAlive(2_147_483_647)).toBe(false);
+  });
+
+  it('does not heartbeat a dead provider merely because its task is paused', async () => {
+    const service = createService() as any;
+    const run = {
+      id: 'run-dead-paused-provider',
+      taskId: 'task-dead-paused-provider',
+      sessionId: 'session-dead-paused-provider',
+      providerPid: 424242,
+    } as any;
+
+    service.leaseOwnerId = 'test-owner';
+    service.liveTaskProcessSessionIds = new Set();
+    service.liveTaskProcessPidBySessionId = new Map();
+    service.taskService.getTaskForExecution.mockResolvedValue({
+      id: run.taskId,
+      status: 'paused',
+    });
+    service.isPersistedProviderInvocationAlive = jest.fn(() => false);
+    service.isManagedProviderProcessAlive = jest.fn(() => false);
+    service.reconcileDurableRunTerminalHandoff = jest.fn(async () => false);
+    service.durableRuntime = {
+      listOwnedProviderRuns: jest.fn(async () => [run]),
+      heartbeat: jest.fn(async () => true),
+      requeueOwnedProviderRun: jest.fn(async () => true),
+    };
+
+    await service.renewOwnedProviderRunLeases('test');
+
+    expect(service.durableRuntime.heartbeat).not.toHaveBeenCalled();
+    expect(service.durableRuntime.requeueOwnedProviderRun).toHaveBeenCalledWith({
+      runId: run.id,
+      ownerId: 'test-owner',
+      providerPid: run.providerPid,
+    });
+  });
+});
 
 const createConstructedService = (): TaskSchedulerServiceType =>
   new TaskSchedulerService(
@@ -6354,13 +6448,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-recovery-agent-mode-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     const sessionId = 'recovered-auto-approve-session';
-    const sessionPath = path.join(
-      tempUserData,
-      'agents',
-      'root-agent',
-      'sessions',
-      sessionId
-    );
+    const sessionPath = path.join(tempUserData, 'agents', 'root-agent', 'sessions', sessionId);
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
       path.join(sessionPath, 'session-config.json'),

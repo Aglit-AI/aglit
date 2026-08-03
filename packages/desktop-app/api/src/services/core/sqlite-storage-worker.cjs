@@ -750,6 +750,25 @@ function executeTaskRuntime(action, payload) {
       .run(now, now, String(payload.runId), String(payload.ownerId));
     return Number(result.changes) > 0;
   }
+  if (action === 'run.requeue-providerless-active') {
+    const result = database
+      .prepare(
+        `
+        UPDATE task_runtime_runs SET state = 'waiting', owner_id = NULL,
+          lease_expires_at = NULL, available_at = ?, updated_at = ?
+        WHERE id = ? AND task_id = ? AND session_id = ?
+          AND state IN ('starting', 'running') AND provider_pid IS NULL
+      `
+      )
+      .run(
+        now,
+        now,
+        String(payload.runId),
+        String(payload.taskId),
+        String(payload.sessionId)
+      );
+    return Number(result.changes) > 0;
+  }
   if (action === 'run.mark-running') {
     const result = database
       .prepare(
