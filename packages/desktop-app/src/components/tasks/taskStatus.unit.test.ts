@@ -34,7 +34,7 @@ const makeSummary = (overrides: TaskSummaryOverrides = {}): P1ChatConversationSu
 
 describe('getTaskStatusBucket', () => {
   it('treats an active task definition as in progress on the first status update', () => {
-    expect(getTaskStatusBucket(makeSummary())).toBe('in-progress');
+    expect(getTaskStatusBucket(makeSummary())).toBe('active');
   });
 
   it('treats a failed task graph node as blocked even when the task is active', () => {
@@ -59,7 +59,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('blocked');
+    ).toBe('paused');
   });
 
   it('keeps a task with unresolved todos in progress even after a final user response preview', () => {
@@ -90,7 +90,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('in-progress');
+    ).toBe('active');
   });
 
   it('keeps a started draft task out of backlog even when the run status is missing', () => {
@@ -107,7 +107,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('in-progress');
+    ).toBe('active');
   });
 
   it('uses latest running task run status before draft task metadata', () => {
@@ -124,7 +124,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('in-progress');
+    ).toBe('active');
   });
 
   it('keeps a task with incomplete total todo count in progress even when pending counts are missing', () => {
@@ -150,10 +150,37 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('in-progress');
+    ).toBe('active');
   });
 
-  it('treats a task with a final user response as done when todos are resolved', () => {
+  it('uses loaded conversation todos over stale completed summary metadata', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          status: 'completed',
+          sessionContext: {
+            taskId: 'task-1',
+            status: 'completed',
+            recentPreviewLatestKind: 'respond_to_user',
+            task: { id: 'task-1', status: 'completed', trigger: [] },
+          },
+        }),
+        {
+          conversationContext: {
+            todoSummary: {
+              total: 10,
+              completed: 3,
+              cancelled: 0,
+              pending: 7,
+              allResolved: false,
+            },
+          },
+        }
+      )
+    ).toBe('active');
+  });
+
+  it('treats a resolved final user handoff as completed despite stale active lifecycle metadata', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -181,7 +208,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('done');
+    ).toBe('completed');
   });
 
   it('keeps an active task in progress even if stale completion metadata is present', () => {
@@ -214,7 +241,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('in-progress');
+    ).toBe('active');
   });
 
   it('trusts completed task lifecycle metadata even when preview enrichment is stale', () => {
@@ -234,7 +261,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('done');
+    ).toBe('completed');
   });
 
   it('treats completed task metadata as done after the agent responds to the user', () => {
@@ -254,7 +281,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('done');
+    ).toBe('completed');
   });
 
   it('keeps a clarification request in progress even when todos are resolved', () => {
@@ -285,7 +312,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('in-progress');
+    ).toBe('active');
   });
 
   it('keeps draft task definitions in not started', () => {
@@ -305,7 +332,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('not-started');
+    ).toBe('draft');
   });
 
   it('places on-demand task definitions with empty triggers in backlog', () => {
@@ -329,7 +356,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('not-started');
+    ).toBe('draft');
   });
 
   it('recognizes on-demand task definitions from their category metadata', () => {
@@ -350,6 +377,72 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('not-started');
+    ).toBe('draft');
+  });
+
+  it('keeps an approval-gated task in needs attention ahead of active lifecycle metadata', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          hasPendingApproval: true,
+          sessionContext: {
+            recentPreviewLatestKind: 'tool',
+            task: { id: 'task-1', status: 'active', trigger: [] },
+          },
+        })
+      )
+    ).toBe('paused');
+  });
+
+  it('uses current quota failure evidence without classifying task instructions as quota failures', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          sessionContext: {
+            recentPreviewFirstMessage: 'Improve the rate limit error display',
+            recentPreviewLatestKind: 'tool',
+            task: { id: 'task-1', status: 'active', trigger: [] },
+          },
+        })
+      )
+    ).toBe('active');
+
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          sessionContext: {
+            recentPreviewLatestKind: 'tool',
+            recentPreviewLatestMessage: 'Provider quota exceeded; limit resets tomorrow.',
+            task: { id: 'task-1', status: 'active', trigger: [] },
+          },
+        })
+      )
+    ).toBe('paused');
+  });
+
+  it('places a current final-response timeout update in needs attention', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          sessionContext: {
+            recentPreviewFirstMessage: 'Validate the stream input path',
+            recentPreviewLatestKind: 'tool',
+            recentPreviewLatestMessage: 'Timed out waiting for final response.',
+            task: { id: 'task-1', status: 'active', trigger: [] },
+          },
+        })
+      )
+    ).toBe('paused');
+  });
+
+  it('keeps records without active, blocked, or completion evidence out of in progress', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          status: undefined,
+          sessionContext: {},
+        })
+      )
+    ).toBe('draft');
   });
 });

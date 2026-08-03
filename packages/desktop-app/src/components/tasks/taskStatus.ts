@@ -14,15 +14,20 @@ const getTaskRecord = (summary: P1ChatConversationSummary): Record<string, unkno
     : null;
 };
 
-const getTodoSummary = (summary: P1ChatConversationSummary): Record<string, unknown> | null => {
+const getTodoSummary = (
+  summary: P1ChatConversationSummary,
+  supplementalContext?: Record<string, unknown> | null
+): Record<string, unknown> | null => {
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   const candidate =
-    context?.todoSummary && typeof context.todoSummary === 'object'
-      ? context.todoSummary
-      : task?.todoSummary && typeof task.todoSummary === 'object'
-        ? task.todoSummary
-        : null;
+    supplementalContext?.todoSummary && typeof supplementalContext.todoSummary === 'object'
+      ? supplementalContext.todoSummary
+      : context?.todoSummary && typeof context.todoSummary === 'object'
+        ? context.todoSummary
+        : task?.todoSummary && typeof task.todoSummary === 'object'
+          ? task.todoSummary
+          : null;
   return candidate ? (candidate as Record<string, unknown>) : null;
 };
 
@@ -39,8 +44,11 @@ const normalizeText = (value: unknown): string =>
 const toCount = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : 0;
 
-const hasUnresolvedTodos = (summary: P1ChatConversationSummary): boolean => {
-  const todoSummary = getTodoSummary(summary);
+const hasUnresolvedTodos = (
+  summary: P1ChatConversationSummary,
+  supplementalContext?: Record<string, unknown> | null
+): boolean => {
+  const todoSummary = getTodoSummary(summary, supplementalContext);
   if (!todoSummary) {
     return false;
   }
@@ -100,12 +108,7 @@ const getFailedGraphNodeStatus = (value: unknown): string => {
     return '';
   }
   const record = value as Record<string, unknown>;
-  const candidates = [
-    record.nodes,
-    record.graphNodes,
-    record.taskGraphNodes,
-    record.sequenceNodes,
-  ];
+  const candidates = [record.nodes, record.graphNodes, record.taskGraphNodes, record.sequenceNodes];
   for (const candidate of candidates) {
     if (!Array.isArray(candidate)) {
       continue;
@@ -150,7 +153,14 @@ const getSummaryStatus = (summary: P1ChatConversationSummary): string =>
   typeof summary.status === 'string' ? summary.status.trim().toLowerCase() : '';
 
 const ACTIVE_STATUSES = new Set(['active', 'running', 'in-progress', 'in_progress']);
-const COMPLETED_STATUSES = new Set(['completed', 'complete', 'done', 'finished', 'ended', 'succeeded']);
+const COMPLETED_STATUSES = new Set([
+  'completed',
+  'complete',
+  'done',
+  'finished',
+  'ended',
+  'succeeded',
+]);
 const BLOCKED_STATUSES = new Set([
   'blocked',
   'cancelled',
@@ -190,6 +200,15 @@ const QUOTA_LIMIT_TOKENS = [
   'try again at',
 ];
 
+const LATEST_FAILURE_TOKENS = [
+  'timed out waiting for final response',
+  'tool execution failed',
+  'provider request failed',
+  'provider failure',
+  'terminal failure',
+  'production gate failed',
+];
+
 const collectQuotaSignalText = (
   value: unknown,
   output: string[],
@@ -226,10 +245,9 @@ const collectQuotaSignalText = (
     'metadata',
     'providerEventType',
     'recentPreviewLatestMessage',
-    'recentPreviewFirstMessage',
-    'preview',
     'lastError',
     'failureReason',
+    'errorDetails',
     'cancelledReason',
     'blockedReason',
   ]) {
@@ -244,6 +262,66 @@ const hasQuotaLimitSignal = (summary: P1ChatConversationSummary): boolean => {
   const haystack = candidates.join('\n').toLowerCase();
   return QUOTA_LIMIT_TOKENS.some(token => haystack.includes(token));
 };
+
+const hasLatestFailureSignal = (summary: P1ChatConversationSummary): boolean => {
+  const context = getSummaryContext(summary);
+  const task = getTaskRecord(summary);
+  const latestEvidence = [
+    context?.recentPreviewLatestMessage,
+    context?.lastError,
+    context?.failureReason,
+    context?.errorDetails,
+    task?.lastError,
+    task?.failureReason,
+    task?.errorDetails,
+  ]
+    .map(normalizeText)
+    .filter(Boolean)
+    .join('\n');
+  return LATEST_FAILURE_TOKENS.some(token => latestEvidence.includes(token));
+};
+
+const hasBlockedTaskEvidence = (summary: P1ChatConversationSummary): boolean => {
+  const context = getSummaryContext(summary);
+  const task = getTaskRecord(summary);
+  const statusCandidates = [
+    summary.status,
+    context?.status,
+    context?.latestRunStatus,
+    context?.lastRunStatus,
+    task?.status,
+    task?.latestRunStatus,
+    task?.lastRunStatus,
+    getNestedRunStatus(context?.latestRun),
+    getNestedRunStatus(context?.lastRun),
+    getNestedRunStatus(context?.taskRun),
+    getNestedRunStatus(context?.latestTaskRun),
+    getNestedRunStatus(task?.latestRun),
+    getNestedRunStatus(task?.lastRun),
+    getNestedRunStatus(task?.taskRun),
+    getNestedRunStatus(task?.latestTaskRun),
+    getFailedGraphNodeStatus(context?.sequence),
+    getFailedGraphNodeStatus(context?.graph),
+    getFailedGraphNodeStatus(task?.sequence),
+    getFailedGraphNodeStatus(task?.graph),
+  ];
+  if (statusCandidates.some(value => BLOCKED_STATUSES.has(normalizeText(value)))) {
+    return true;
+  }
+  return Boolean(
+    normalizeText(context?.blockedReason) ||
+    normalizeText(context?.failureReason) ||
+    normalizeText(task?.blockedReason) ||
+    normalizeText(task?.failureReason)
+  );
+};
+
+const hasNeedsAttentionEvidence = (summary: P1ChatConversationSummary): boolean =>
+  Boolean(summary.hasErrors) ||
+  Boolean(summary.hasPendingApproval) ||
+  hasQuotaLimitSignal(summary) ||
+  hasLatestFailureSignal(summary) ||
+  hasBlockedTaskEvidence(summary);
 
 const isActiveTaskSummary = (summary: P1ChatConversationSummary): boolean => {
   const taskStatus = getTaskRecordStatus(summary);
@@ -394,14 +472,22 @@ export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): bool
   const contextStatus = getTaskRecordStatus(summary);
   const task = getTaskRecord(summary);
   const taskStatus = normalizeText(task?.status);
+  if (hasUnresolvedTodos(summary)) {
+    return false;
+  }
+  if (hasNeedsAttentionEvidence(summary)) {
+    return false;
+  }
   if (hasTerminalTaskResolution(summary)) {
     return true;
   }
   if (isTaskDefinitionSummary(summary)) {
-    return taskStatus === 'completed';
-  }
-  if (hasUnresolvedTodos(summary)) {
-    return false;
+    if (taskStatus === 'completed') {
+      return true;
+    }
+    if (hasReplyToUser(summary)) {
+      return true;
+    }
   }
   if (BLOCKED_STATUSES.has(status) || BLOCKED_STATUSES.has(contextStatus)) {
     return false;
@@ -512,51 +598,36 @@ export const getTaskStatusBucket = (
   options?: {
     summaries?: P1ChatConversationSummary[];
     issueKeyBySummaryId?: Map<string, string>;
+    conversationContext?: Record<string, unknown> | null;
   }
 ): TaskStatusBucket => {
-  const isRecurringTask = isRecurringTaskSummary(summary);
   const isTaskDefinition = isTaskDefinitionSummary(summary);
-  if (hasTerminalTaskResolution(summary)) {
+  if (isBlockedByIncompleteDependency(summary, options)) {
+    return 'paused';
+  }
+  if (hasNeedsAttentionEvidence(summary)) {
+    return 'paused';
+  }
+  if (hasUnresolvedTodos(summary, options?.conversationContext)) {
+    return 'active';
+  }
+  if (hasTerminalTaskResolution(summary) || isCompletedTaskSummary(summary)) {
     return 'completed';
   }
   if (isTaskDefinition) {
     const persistedStatus = normalizeText(getTaskRecord(summary)?.status);
-    if (persistedStatus === 'completed') {
-      return 'completed';
-    }
     if (persistedStatus === 'paused') {
       return 'paused';
     }
-    if (persistedStatus === 'draft' || persistedStatus === 'pending') {
+    if (isOnDemandTaskSummary(summary) && !hasTaskProgressSignal(summary)) {
       return 'draft';
+    }
+    if (persistedStatus === 'draft' || persistedStatus === 'pending') {
+      return hasTaskProgressSignal(summary) ? 'active' : 'draft';
     }
     if (ACTIVE_STATUSES.has(persistedStatus)) {
       return 'active';
     }
-  }
-  if (isBlockedByIncompleteDependency(summary, options)) {
-    return 'paused';
-  }
-  const status = getSummaryStatus(summary);
-  const contextStatus = getTaskRecordStatus(summary);
-  if (
-    summary.hasErrors ||
-    summary.hasPendingApproval ||
-    hasQuotaLimitSignal(summary) ||
-    summary.status === 'paused' ||
-    BLOCKED_STATUSES.has(status) ||
-    BLOCKED_STATUSES.has(contextStatus)
-  ) {
-    return 'paused';
-  }
-  if (hasUnresolvedTodos(summary)) {
-    return 'active';
-  }
-  if (hasReplyToUser(summary) || isCompletedTaskSummary(summary)) {
-    return 'completed';
-  }
-  if (isRecurringTask && isTaskDefinition) {
-    return 'draft';
   }
   if (isNotStartedTaskSummary(summary)) {
     return 'draft';
@@ -564,7 +635,7 @@ export const getTaskStatusBucket = (
   if (isActiveTaskSummary(summary)) {
     return 'active';
   }
-  return 'active';
+  return 'draft';
 };
 
 export const isUnfinishedTaskSummary = (

@@ -746,7 +746,8 @@ const buildColumns = (
   summaries: P1ChatConversationSummary[],
   issueKeyBySummaryId: Map<string, string>,
   dependencySummaries: P1ChatConversationSummary[] = summaries,
-  sortModes: Partial<Record<TaskStatusBucket, TaskColumnSortMode>> = {}
+  sortModes: Partial<Record<TaskStatusBucket, TaskColumnSortMode>> = {},
+  conversations: Record<string, SessionConversation> = {}
 ): TaskBoardColumn[] => {
   const sorted = [...summaries].sort((a, b) => getLastActivityMs(b) - getLastActivityMs(a));
   const notStarted: P1ChatConversationSummary[] = [];
@@ -755,7 +756,18 @@ const buildColumns = (
   const done: P1ChatConversationSummary[] = [];
 
   for (const summary of sorted) {
-    switch (getTaskStatusBucket(summary, { summaries: dependencySummaries, issueKeyBySummaryId })) {
+    const conversation = conversations[getChatSessionId(summary)] ?? conversations[summary.id];
+    const statusBucket = getTaskStatusBucket(summary, {
+      summaries: dependencySummaries,
+      issueKeyBySummaryId,
+      conversationContext: asRecord(conversation?.sessionContext),
+    });
+    const todoProgress = getTaskTodoProgress(summary, conversation);
+    const resolvedBucket =
+      statusBucket !== 'paused' && todoProgress && todoProgress.completed < todoProgress.total
+        ? 'active'
+        : statusBucket;
+    switch (resolvedBucket) {
       case 'draft':
         notStarted.push(summary);
         break;
@@ -887,9 +899,12 @@ export function TaskBoardPanel({
   );
   const issueKeyBySummaryId = providedIssueKeyBySummaryId ?? fallbackIssueKeyBySummaryId;
   const dependencySummaries = dependencySummariesOverride ?? summaries;
-  const columns = React.useMemo(
-    () => buildColumns(summaries, issueKeyBySummaryId, dependencySummaries, columnSortModes),
-    [columnSortModes, dependencySummaries, issueKeyBySummaryId, summaries]
+  const columns = buildColumns(
+    summaries,
+    issueKeyBySummaryId,
+    dependencySummaries,
+    columnSortModes,
+    conversations
   );
   const showRefreshStatus = loading;
   const refreshStatusLabel = 'Loading tasks';
