@@ -327,7 +327,9 @@ export class CloudflareRealtimePublisher {
       // Reserve the remote subscription first so Cloudflare returns the SCTP id for this
       // publisher peer. The viewer/source id belongs to a different peer connection and cannot
       // be reused here. Creating the negotiated browser channel with the target-side id before
-      // the offer ensures the only offer already contains the real input channel.
+      // the offer ensures the only offer already contains the real input channel. Do not ask the
+      // provider to wait for subscriber acknowledgement here: this peer cannot acknowledge until
+      // the descriptor id is returned and its negotiated channel is included in the first offer.
       const response = await this.options.api.addDataChannels({
         sessionId: session.sessionId,
         dataChannels: [
@@ -335,7 +337,6 @@ export class CloudflareRealtimePublisher {
             location: 'remote',
             sessionId: viewerSessionId,
             dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
-            waitForAck: true,
           },
         ],
       });

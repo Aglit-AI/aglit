@@ -1,7 +1,7 @@
 import { CloudflareRealtimePublisher } from './cloudflareRealtimePublisher';
 
 describe('CloudflareRealtimePublisher', () => {
-  it('acknowledges an attached input channel that is already open', async () => {
+  it('negotiates the subscriber before acknowledging an already-open input channel', async () => {
     const offer = { type: 'offer' as const, sdp: 'offer-sdp' };
     const answer = { type: 'answer' as const, sdp: 'answer-sdp' };
     const send = jest.fn();
@@ -50,7 +50,6 @@ describe('CloudflareRealtimePublisher', () => {
           location: 'remote',
           sessionId: 'viewer-session',
           dataChannelName: 'aglit-remote-desktop-input-v1',
-          waitForAck: true,
         },
       ],
     });
