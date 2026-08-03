@@ -4109,12 +4109,6 @@ export class TaskSchedulerService {
       return null;
     }
     if (
-      (wasInterruptedFailure || wasExplicitContinuationFailure) &&
-      !(await this.durableRuntime.setState(run.id, 'paused'))
-    ) {
-      return null;
-    }
-    if (
       wasFinalizedForPause ||
       wasTerminalProjectionForExplicitContinuation ||
       wasInterruptedFailure ||
