@@ -134,6 +134,94 @@ describe('cross-generation task process discovery', () => {
     ).not.toBe(first);
   });
 
+  it('continues an explicitly selected failed run in its existing session', async () => {
+    const service = createService() as any;
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-failed-continuation-'));
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const task = {
+      id: 'task-failed-continuation',
+      name: 'Recover notification validation',
+      status: 'paused',
+      sequence: {
+        tool: {
+          config: {
+            agentId: 'aglit-agle-agent',
+          },
+        },
+      },
+    } as any;
+    const failedRun = {
+      id: 'run-failed-continuation',
+      taskId: task.id,
+      sessionId: 'session-failed-continuation',
+      state: 'failed',
+      updatedAt: Date.now(),
+    } as any;
+    const persistedRun = {
+      id: failedRun.id,
+      taskId: task.id,
+      chatSessionId: failedRun.sessionId,
+      startedAt: new Date(Date.now() - 1_000).toISOString(),
+      finishedAt: new Date().toISOString(),
+      status: 'failed',
+      summary: 'Timed out waiting for final response',
+      errorDetails: 'Timed out waiting for final response',
+      logs: [],
+    } as any;
+
+    service.leaseOwnerId = 'test-owner';
+    service.pendingUserMessageService.discardMatching = jest.fn();
+    service.taskService.getTaskRun = jest.fn(async () => persistedRun);
+    service.taskService.recordTaskRun.mockImplementation(async (_taskId: string, run: any) => run);
+    service.durableRuntime = {
+      list: jest.fn(async () => [failedRun]),
+      setState: jest.fn(async () => true),
+      resume: jest.fn(async () => true),
+      get: jest.fn(async () => ({ ...failedRun, state: 'running' })),
+    };
+    service.toolsProviderService.executeTool.mockResolvedValue({ isError: false, content: [] });
+    service.tick = jest.fn();
+
+    try {
+      await expect(
+        service.continueTaskRun(task, {
+          sessionId: failedRun.sessionId,
+          runId: failedRun.id,
+          message: 'Finish the existing validation.',
+        })
+      ).resolves.toEqual({
+        runId: failedRun.id,
+        sessionId: failedRun.sessionId,
+        agentId: 'aglit-agle-agent',
+      });
+      expect(service.durableRuntime.setState).toHaveBeenCalledWith(failedRun.id, 'paused');
+      expect(service.durableRuntime.resume).toHaveBeenCalledWith(failedRun.id);
+      expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+        task.id,
+        expect.objectContaining({ id: failedRun.id, status: 'running' })
+      );
+      expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
+        'p1_chat',
+        expect.objectContaining({
+          action: 'queue_message',
+          session_id: failedRun.sessionId,
+          resume_inactive_session: true,
+        }),
+        expect.objectContaining({
+          sessionId: failedRun.sessionId,
+          metadata: expect.objectContaining({
+            taskId: task.id,
+            taskRunId: failedRun.id,
+            explicitTaskContinuation: true,
+          }),
+        })
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+    }
+  });
+
   it('does not let a dependency-blocked P0 recovery starve unrelated work', () => {
     const service = createService();
     (service as any).dependencyBlockedDurableRunIds = new Set(['blocked-p0-run']);

@@ -4045,6 +4045,11 @@ export class TaskSchedulerService {
       run.state === 'failed' &&
       persistedRun.status === 'failed' &&
       this.isRuntimeInterruptionFailure(persistedRun);
+    const wasExplicitContinuationFailure = Boolean(
+      options.explicitContinuation === true &&
+      run.state === 'failed' &&
+      persistedRun.status === 'failed'
+    );
     const succeededHandoffState =
       run.state === 'succeeded' && persistedRun.status === 'succeeded'
         ? this.readTaskRunUserHandoffState(persistedRun)
@@ -4061,19 +4066,23 @@ export class TaskSchedulerService {
           Number.isFinite(persistedFinishedAtMs) &&
           succeededHandoffState!.latestUserMessageAtMs! > persistedFinishedAtMs))
     );
-    if (run.state === 'failed' && !wasInterruptedFailure) {
+    if (run.state === 'failed' && !wasInterruptedFailure && !wasExplicitContinuationFailure) {
       return null;
     }
     if (run.state === 'succeeded' && !wasSucceededBeforeNewContinuation) {
       return null;
     }
-    if (wasInterruptedFailure && !(await this.durableRuntime.setState(run.id, 'paused'))) {
+    if (
+      (wasInterruptedFailure || wasExplicitContinuationFailure) &&
+      !(await this.durableRuntime.setState(run.id, 'paused'))
+    ) {
       return null;
     }
     if (
       wasFinalizedForPause ||
       wasTerminalProjectionForExplicitContinuation ||
       wasInterruptedFailure ||
+      wasExplicitContinuationFailure ||
       wasSucceededBeforeNewContinuation
     ) {
       const {
@@ -4118,6 +4127,7 @@ export class TaskSchedulerService {
         wasFinalizedForPause ||
         wasTerminalProjectionForExplicitContinuation ||
         wasInterruptedFailure ||
+        wasExplicitContinuationFailure ||
         wasSucceededBeforeNewContinuation
       ) {
         await this.taskService.recordTaskRun(task.id, persistedRun);
