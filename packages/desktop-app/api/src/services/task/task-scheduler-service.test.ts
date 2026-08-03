@@ -715,7 +715,9 @@ describe('TaskSchedulerService polling interval', () => {
   });
 
   it('keeps an unnamed local scheduler fenced when supervisor state is temporarily unavailable', async () => {
-    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-scheduler-local-fail-closed-'));
+    const tempUserData = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'task-scheduler-local-fail-closed-')
+    );
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     delete process.env.AGLIT_DEPLOY_GENERATION_ID;
     delete process.env.AGLIT_RUNTIME_MODE;
@@ -932,6 +934,9 @@ describe('TaskSchedulerService polling interval', () => {
 
   it('never launches terminal tasks and clears stale due state', async () => {
     const service = createService();
+    (service as any).resumeSatisfiedWaits = jest.fn();
+    (service as any).scheduledTaskSnapshot = [];
+    (service as any).scheduledTaskSnapshotAt = 0;
     const now = new Date();
     const terminalTasks = [
       {
@@ -950,9 +955,6 @@ describe('TaskSchedulerService polling interval', () => {
       },
     ] as any[];
     service.taskService.listTasks.mockResolvedValue(terminalTasks);
-    const terminateProvider = jest
-      .spyOn(service as any, 'terminateTaskProviderInvocations')
-      .mockReturnValue(false);
     (service as any).startTaskExecution = jest.fn();
 
     await (service as any).tick();
@@ -964,7 +966,6 @@ describe('TaskSchedulerService polling interval', () => {
     expect(service.taskService.updateTask).toHaveBeenCalledWith(terminalTasks[1].id, {
       nextRunAt: null,
     });
-    expect(terminateProvider).toHaveBeenCalledTimes(2);
   });
 
   it('prioritizes already-started task chats over fresh due backlog work after restart', async () => {
@@ -1686,12 +1687,9 @@ describe('TaskSchedulerService polling interval', () => {
     service.taskService.listTaskRuns.mockResolvedValue([runningRun]);
     jest.spyOn(service as any, 'isTaskRunProviderActive').mockReturnValue(true);
     jest.spyOn(service as any, 'getRecentTaskRunSessionActivityMs').mockReturnValue(0);
-    const terminateProvider = jest.spyOn(service, 'terminateTaskProviderInvocations');
-
     const nextRun = await (service as any).ensureNextRun(task, now);
 
     expect(nextRun).toBeNull();
-    expect(terminateProvider).not.toHaveBeenCalled();
     expect(service.taskService.recordTaskRun).not.toHaveBeenCalledWith(
       task.id,
       expect.objectContaining({ status: 'failed' })
@@ -1804,8 +1802,11 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
-  it('keeps completed task state authoritative and reaps a leftover provider', async () => {
+  it('keeps completed task state authoritative without terminating a leftover provider', async () => {
     const service = createService();
+    (service as any).resumeSatisfiedWaits = jest.fn();
+    (service as any).scheduledTaskSnapshot = [];
+    (service as any).scheduledTaskSnapshotAt = 0;
     const now = new Date();
     const task = {
       id: 'task-provider-completed-too-early',
@@ -1837,15 +1838,10 @@ describe('TaskSchedulerService polling interval', () => {
     } as any;
     service.taskService.listTasks.mockResolvedValue([task]);
     service.taskService.listTaskRuns.mockResolvedValue([succeededRun]);
-    const terminateProvider = jest
-      .spyOn(service, 'terminateTaskProviderInvocations')
-      .mockReturnValue(true);
-
     await (service as any).tick();
 
     expect(service.taskService.listTaskRuns).not.toHaveBeenCalled();
     expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
-    expect(terminateProvider).toHaveBeenCalledWith(task, { markSessionCancelled: false });
   });
 
   it('does not inspect runs for an unchanged terminal one-time task', async () => {
@@ -2056,7 +2052,7 @@ describe('TaskSchedulerService polling interval', () => {
     expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
   });
 
-  it('explicitly terminates a matching detached provider before cancelling its stale run', async () => {
+  it('preserves a matching detached provider instead of cancelling its stale run', async () => {
     const service = createService();
     const sessionId = 'detached-provider-session';
     const task = {
@@ -2088,19 +2084,13 @@ describe('TaskSchedulerService polling interval', () => {
       .spyOn(chatOrchestratorModule, 'coldStopPersistedProviderInvocation')
       .mockReturnValue(true);
 
-    await expect(service.reconcileOrphanedRunningRunCancellation(task)).resolves.toBe(true);
+    await expect(service.reconcileOrphanedRunningRunCancellation(task)).resolves.toBe(false);
 
-    expect(coldStopPersistedProviderInvocation).toHaveBeenCalledWith(sessionId);
-    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
-      task.id,
-      expect.objectContaining({
-        status: 'cancelled',
-        errorDetails: expect.stringContaining('terminated the matching active provider'),
-      })
-    );
+    expect(coldStopPersistedProviderInvocation).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
   });
 
-  it('cold-stops a matching old-generation provider=task tree before cancelling its run', async () => {
+  it('preserves a matching old-generation provider task tree', async () => {
     const service = createService();
     const sessionId = 'old-generation-provider-task-session';
     const task = {
@@ -2132,12 +2122,9 @@ describe('TaskSchedulerService polling interval', () => {
     const coldStop = jest
       .spyOn(chatOrchestratorModule, 'coldStopPersistedProviderInvocation')
       .mockReturnValue(true);
-    await expect(service.reconcileOrphanedRunningRunCancellation(task)).resolves.toBe(true);
-    expect(coldStop).toHaveBeenCalledWith(sessionId);
-    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
-      task.id,
-      expect.objectContaining({ status: 'cancelled' })
-    );
+    await expect(service.reconcileOrphanedRunningRunCancellation(task)).resolves.toBe(false);
+    expect(coldStop).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
   });
 
   it('reconciles a running record without reopening a terminal task', async () => {
@@ -2157,11 +2144,9 @@ describe('TaskSchedulerService polling interval', () => {
     } as any;
     service.taskService.listTaskRuns.mockResolvedValue([run]);
     jest.spyOn(service, 'requestCancel').mockReturnValue(true);
-    jest.spyOn(service, 'terminateTaskProviderInvocations').mockReturnValue(true);
-
     await expect(service.stopTaskForTerminalStatus(task)).resolves.toEqual({
       cancelRequested: true,
-      providerTerminated: true,
+      providerTerminated: false,
       runReconciled: true,
     });
     expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
@@ -2215,8 +2200,6 @@ describe('TaskSchedulerService polling interval', () => {
       .spyOn(service as any, 'readActiveTaskSessionIdentityKeys')
       .mockReturnValue(new Set([task.id]));
     const requestCancel = jest.spyOn(service, 'requestCancel');
-    const terminate = jest.spyOn(service, 'terminateTaskProviderInvocations');
-
     await expect(
       service.stopTaskForTerminalStatus(task, { callerSessionId: 'owning-task-session' })
     ).resolves.toEqual({
@@ -2225,7 +2208,6 @@ describe('TaskSchedulerService polling interval', () => {
       runReconciled: false,
     });
     expect(requestCancel).not.toHaveBeenCalled();
-    expect(terminate).not.toHaveBeenCalled();
     expect(service.taskService.listTaskRuns).not.toHaveBeenCalled();
   });
 
@@ -2417,8 +2399,6 @@ describe('TaskSchedulerService polling interval', () => {
       status: 'running',
       chatSessionId: sessionId,
     } as any;
-    const terminate = jest.spyOn(service as any, 'terminateTaskProviderInvocations');
-
     await (service as any).recordUserHandoffRunningTaskRun(
       task,
       run,
@@ -2437,7 +2417,6 @@ describe('TaskSchedulerService polling interval', () => {
       nextRunAt: null,
       status: 'active',
     });
-    expect(terminate).not.toHaveBeenCalled();
   });
 
   it('pauses a task awaiting clarification and releases its running admission slot', async () => {
@@ -6498,13 +6477,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-recovery-agent-mode-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     const sessionId = 'recovered-auto-approve-session';
-    const sessionPath = path.join(
-      tempUserData,
-      'agents',
-      'root-agent',
-      'sessions',
-      sessionId
-    );
+    const sessionPath = path.join(tempUserData, 'agents', 'root-agent', 'sessions', sessionId);
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
       path.join(sessionPath, 'session-config.json'),
@@ -7000,7 +6973,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
   });
 
-  it('cold-reaps terminal handoffs including clarification pauses', async () => {
+  it('records terminal handoffs without terminating their provider sessions', async () => {
     const service = createService();
     const task = { id: 'task-terminal-reap', name: 'Terminal reap task' } as any;
     const run = {
@@ -7009,27 +6982,18 @@ describe('TaskSchedulerService chat task session routing', () => {
       status: 'running',
       startedAt: new Date().toISOString(),
     } as any;
-    const terminateSpy = jest
-      .spyOn(service as any, 'terminateTaskProviderInvocations')
-      .mockReturnValue(true);
-
     await (service as any).recordUserHandoffRunningTaskRun(
       task,
       run,
       { type: 'handoff', action: 'request_clarification' },
       new Date()
     );
-    expect(terminateSpy).toHaveBeenCalledWith(task, { markSessionCancelled: false });
-
-    terminateSpy.mockClear();
-
     await (service as any).recordUserHandoffRunningTaskRun(
       task,
       run,
       { type: 'handoff', action: 'respond_to_user' },
       new Date()
     );
-    expect(terminateSpy).toHaveBeenCalledWith(task, { markSessionCancelled: false });
   });
 
   it('reconciles a timed-out chat node when its live provider later hands off canonically', async () => {
@@ -7056,8 +7020,6 @@ describe('TaskSchedulerService chat task session routing', () => {
         },
       },
     } as any;
-    jest.spyOn(service as any, 'terminateTaskProviderInvocations').mockReturnValue(true);
-
     await (service as any).recordUserHandoffRunningTaskRun(
       task,
       run,
@@ -7117,8 +7079,6 @@ describe('TaskSchedulerService chat task session routing', () => {
         },
       },
     } as any;
-    jest.spyOn(service as any, 'terminateTaskProviderInvocations').mockReturnValue(true);
-
     await (service as any).recordUserHandoffRunningTaskRun(
       task,
       run,

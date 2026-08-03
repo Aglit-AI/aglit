@@ -18,10 +18,7 @@ import {
 } from '@aglit-ai/types';
 
 import {
-  coldStopPersistedProviderInvocation,
   clearUserCancelledFlag,
-  getActiveProviderInvocations,
-  getActiveToolCount,
   getResidentProviderInvocations,
   isResidentProviderCapacityBlocking,
   recordSessionActivity,
@@ -3876,29 +3873,6 @@ export class TaskSchedulerService {
     return true;
   }
 
-  public terminateTaskProviderInvocations(
-    task: Task,
-    options: { markSessionCancelled?: boolean } = {}
-  ): boolean {
-    const taskKeys = this.getTaskIdentityKeys(task);
-    let terminated = false;
-    for (const invocation of getResidentProviderInvocations()) {
-      const streamId = typeof invocation.streamId === 'string' ? invocation.streamId.trim() : '';
-      const sessionId = typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
-      if (!streamId || !sessionId) continue;
-      const invocationTaskId =
-        typeof invocation.taskId === 'string' ? invocation.taskId.trim() : '';
-      if (invocationTaskId) {
-        if (!taskKeys.has(invocationTaskId)) continue;
-      } else {
-        const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
-        if (![...sessionKeys].some(key => taskKeys.has(key))) continue;
-      }
-      terminated = coldStopPersistedProviderInvocation(streamId, options) || terminated;
-    }
-    return terminated;
-  }
-
   /**
    * Reopen the exact durable owner for an explicitly continued task.
    *
@@ -4124,7 +4098,6 @@ export class TaskSchedulerService {
       waitingResourceKey: input.resourceKey ?? null,
       waitingCondition: input.condition,
     });
-    this.terminateTaskProviderInvocations(input.task, { markSessionCancelled: false });
     return (await this.durableRuntime.get(run.id))!;
   }
 
@@ -4379,7 +4352,7 @@ export class TaskSchedulerService {
     );
     const durablyPausedSessionCount = durablePauseResults.filter(Boolean).length;
     const cancelRequested = this.requestCancel(task.id);
-    const providerTerminated = this.terminateTaskProviderInvocations(task);
+    const providerTerminated = false;
     appendTaskSchedulerDebugLog('task.terminal_status.sessions_paused', {
       taskId: task.id,
       ticketId: task.ticketId,
@@ -4450,19 +4423,15 @@ export class TaskSchedulerService {
       return false;
     }
 
-    let terminatedProvider = false;
     if (this.isTaskRunProviderActive(latestRun)) {
-      terminatedProvider = this.terminateTaskRunProviderInvocations(latestRun);
-      if (!terminatedProvider) {
-        appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
-          taskId: task.id,
-          ticketId: task.ticketId,
-          runId: latestRun.id,
-          reason: 'active_run_provider_not_terminable',
-          sessionIds: this.getTaskRunProviderSessionIds(latestRun).slice(0, 10),
-        });
-        return false;
-      }
+      appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
+        taskId: task.id,
+        ticketId: task.ticketId,
+        runId: latestRun.id,
+        reason: 'active_run_provider_preserved',
+        sessionIds: this.getTaskRunProviderSessionIds(latestRun).slice(0, 10),
+      });
+      return false;
     } else if (this.hasActiveProviderForTask(task)) {
       appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
         taskId: task.id,
@@ -4474,9 +4443,8 @@ export class TaskSchedulerService {
     }
 
     const finishedAt = new Date().toISOString();
-    const auditReason = terminatedProvider
-      ? 'Explicit cancellation terminated the matching active provider invocation and reconciled its detached durable run.'
-      : 'Cancellation reconciled an orphaned durable run after no active scheduler execution, provider invocation, or provider process was found.';
+    const auditReason =
+      'Cancellation reconciled an orphaned durable run after no active scheduler execution, provider invocation, or provider process was found.';
     await this.taskService.recordTaskRun(task.id, {
       ...latestRun,
       status: 'cancelled',
@@ -4494,27 +4462,6 @@ export class TaskSchedulerService {
       reason: auditReason,
     });
     return true;
-  }
-
-  private terminateTaskRunProviderInvocations(run: TaskRunDetail): boolean {
-    const candidateIds = new Set(this.getTaskRunProviderSessionIds(run));
-    let terminated = false;
-    for (const invocation of getResidentProviderInvocations()) {
-      const streamId = typeof invocation.streamId === 'string' ? invocation.streamId.trim() : '';
-      const sessionId = typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
-      if (!candidateIds.has(streamId) && !candidateIds.has(sessionId)) {
-        continue;
-      }
-      const invocationTaskId =
-        typeof invocation.taskId === 'string' ? invocation.taskId.trim() : '';
-      if (invocationTaskId && invocationTaskId !== run.taskId) {
-        continue;
-      }
-      if (coldStopPersistedProviderInvocation(streamId || sessionId)) {
-        terminated = true;
-      }
-    }
-    return terminated;
   }
 
   private raceWithTaskCancellation<T>(taskId: string, operation: Promise<T>): Promise<T> {
@@ -4557,136 +4504,16 @@ export class TaskSchedulerService {
     return normalized;
   }
 
-  private hasUnresolvedTodosForSession(sessionId: string): boolean {
-    for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
-      try {
-        const parsed = JSON.parse(
-          fs.readFileSync(path.join(sessionPath, 'todo-list.json'), 'utf8')
-        ) as { items?: unknown; todos?: unknown } | unknown[];
-        const items = Array.isArray(parsed)
-          ? parsed
-          : Array.isArray(parsed.items)
-            ? parsed.items
-            : Array.isArray(parsed.todos)
-              ? parsed.todos
-              : [];
-        if (
-          items.some(
-            item =>
-              item !== null &&
-              typeof item === 'object' &&
-              ((item as Record<string, unknown>).type === undefined ||
-                (item as Record<string, unknown>).type === 'todo') &&
-              !isTodoResolvedForTaskCompletion(item as Record<string, unknown>)
-          )
-        ) {
-          return true;
-        }
-      } catch {
-        // A session without a todo file has no persisted unresolved todo ownership.
-      }
-    }
-    return false;
-  }
-
   private async reclaimCapacityForP0(task: Task): Promise<{
     taskId: string;
     sessionId: string;
     priority: 'p1' | 'p2';
   } | null> {
-    if (getTaskPriority(task) !== 'p0') {
-      return null;
-    }
-    const tasks = await this.taskService.listTasks({
-      includeLatestRuns: false,
-      includeFastRunState: false,
-      includeSessionMetadata: false,
-    });
-    const candidates: Array<{
-      task: Task;
-      sessionId: string;
-      streamId: string;
-      lastActivity: number;
-      handedOff: boolean;
-    }> = [];
-    for (const invocation of getActiveProviderInvocations(true)) {
-      const sessionId = typeof invocation.sessionId === 'string' ? invocation.sessionId.trim() : '';
-      if (
-        !sessionId ||
-        invocation.status !== 'active' ||
-        invocation.hasPendingApproval === true ||
-        invocation.awaitingUserMessage === true ||
-        invocation.pausedByUser === true ||
-        getActiveToolCount(sessionId) > 0 ||
-        this.hasUnresolvedTodosForSession(sessionId)
-      ) {
-        continue;
-      }
-      const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
-      const ownerTask = tasks.find(candidate =>
-        [...this.getTaskIdentityKeys(candidate)].some(key => sessionKeys.has(key))
-      );
-      if (!ownerTask || ownerTask.id === task.id || getTaskPriorityRank(ownerTask) <= 0) {
-        continue;
-      }
-      const latestRun = (await this.taskService.listTaskRuns(ownerTask.id))[0] as
-        | TaskRunDetail
-        | undefined;
-      const handedOff = latestRun ? this.readTaskRunUserHandoff(latestRun) !== null : false;
-      if (
-        !latestRun ||
-        this.readTaskRunTodosUnresolved(latestRun) ||
-        ((latestRun.status === 'pending' || latestRun.status === 'running') && !handedOff)
-      ) {
-        continue;
-      }
-      const lastActivity =
-        typeof invocation.lastActivity === 'number' && Number.isFinite(invocation.lastActivity)
-          ? invocation.lastActivity
-          : 0;
-      candidates.push({
-        task: ownerTask,
-        sessionId,
-        streamId: invocation.streamId,
-        lastActivity,
-        handedOff,
-      });
-    }
-    candidates.sort((a, b) => {
-      const priorityDelta = getTaskPriorityRank(b.task) - getTaskPriorityRank(a.task);
-      if (priorityDelta !== 0) return priorityDelta;
-      if (a.handedOff !== b.handedOff) return a.handedOff ? -1 : 1;
-      if (a.lastActivity !== b.lastActivity) return a.lastActivity - b.lastActivity;
-      return a.sessionId.localeCompare(b.sessionId);
-    });
-    const candidate = candidates[0];
-    if (!candidate) {
-      appendTaskSchedulerDebugLog('task.admission.priority_reclaim.unavailable', {
-        taskId: task.id,
-        priority: getTaskPriority(task),
-      });
-      return null;
-    }
-    const stopped = coldStopPersistedProviderInvocation(candidate.streamId, {
-      markSessionCancelled: false,
-    });
-    if (!stopped) {
-      return null;
-    }
-    appendTaskSchedulerDebugLog('task.admission.priority_reclaimed', {
+    appendTaskSchedulerDebugLog('task.admission.priority_reclaim.disabled', {
       taskId: task.id,
       priority: getTaskPriority(task),
-      reclaimedTaskId: candidate.task.id,
-      reclaimedPriority: getTaskPriority(candidate.task),
-      reclaimedSessionId: candidate.sessionId,
-      handedOff: candidate.handedOff,
-      lastActivity: candidate.lastActivity || null,
     });
-    return {
-      taskId: candidate.task.id,
-      sessionId: candidate.sessionId,
-      priority: getTaskPriority(candidate.task) as 'p1' | 'p2',
-    };
+    return null;
   }
 
   public async runTaskNow(
