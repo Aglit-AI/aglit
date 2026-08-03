@@ -120,6 +120,7 @@ import {
   p1_terminalTools,
   p1_todoTools,
 } from '../generated/tool-client';
+import { isSelectedDeviceUnavailableError } from '../hooks/useRemoteAppBootstrap';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { useToast } from '../hooks/useToast';
 import { RemoteChatPage } from '../pages/RemoteChatPage';
@@ -1975,6 +1976,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     state => state.remoteHeaderSelectedDeviceId
   );
   const remoteRuntimeAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
+  const remoteBootstrapError = useRemoteBootstrapStore(state => state.error);
   const onRefreshRemoteHeaderDevices = useRemoteBootstrapStore(
     state => state.onRefreshRemoteHeaderDevices
   );
@@ -2589,7 +2591,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
       : null,
   });
   const tasks = tasksQuery.data ?? [];
-  const shouldShowWorkspaceLoading = isRemoteScopedPage && !effectiveRemoteWorkspaceTaskScopeId;
+  // Deterministic remote shell precedence after the top-level auth boundary:
+  // concrete chat route > route-scoped recovery/loading > new-chat workspace shell.
+  // A concrete session id is immutable routing context, so asynchronous workspace
+  // discovery must never replace it with the generic workspace/new-chat surface.
+  const hasConcreteChatRoute = Boolean(concreteRouteSessionId);
+  const isConcreteRouteDeviceUnavailable =
+    hasConcreteChatRoute && isSelectedDeviceUnavailableError(remoteBootstrapError);
+  const shouldShowWorkspaceLoading =
+    isRemoteScopedPage && !hasConcreteChatRoute && !effectiveRemoteWorkspaceTaskScopeId;
   React.useEffect(() => {
     if (typeof window === 'undefined' || !isRemoteScopedPage) {
       return;
@@ -7816,7 +7826,52 @@ export const NewChatPage = React.memo(function NewChatPage() {
     />
   );
 
-  if (selectedEmployeeRepairNeeded) {
+  if (isConcreteRouteDeviceUnavailable) {
+    return (
+      <div
+        className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
+        style={{ WebkitAppRegion: 'no-drag', ...pageSurfaceStyle } as React.CSSProperties}
+      >
+        <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
+        <div className="relative z-20 flex h-full min-h-0 w-full items-center justify-center px-5 py-7">
+          <div
+            className="w-full max-w-[560px] rounded-3xl border border-neutral-200 bg-white/95 p-7 text-center shadow-xl"
+            role="alert"
+          >
+            <div className="text-xs font-semibold uppercase tracking-[0.18em] text-neutral-500">
+              Device unavailable
+            </div>
+            <h1 className="mt-3 text-2xl font-semibold text-neutral-950">
+              This conversation is still tied to {routeDeviceId || 'the selected device'}
+            </h1>
+            <p className="mt-3 text-sm leading-6 text-neutral-600">
+              {remoteBootstrapError ||
+                'The selected device could not be reached. Retry it or choose another device.'}
+            </p>
+            <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+              <button
+                type="button"
+                className="rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white"
+                onClick={() => {
+                  void onRefreshRemoteHeaderDevices?.();
+                }}
+              >
+                Retry device
+              </button>
+              <a
+                className="rounded-full border border-neutral-300 bg-white px-5 py-3 text-sm font-semibold text-neutral-900"
+                href="/"
+              >
+                Choose another device
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (selectedEmployeeRepairNeeded && !hasConcreteChatRoute) {
     return (
       <div
         className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}

@@ -63,6 +63,18 @@ describe('NewChatPage stream and composer layout', () => {
     expect(tasksPageSource).not.toContain('mobileReviewSummary=');
   });
 
+  it('keeps concrete chat identity ahead of workspace and employee shell gates', () => {
+    expect(newChatPageSource).toMatch(
+      /isRemoteScopedPage\s*&&\s*!hasConcreteChatRoute\s*&&\s*!effectiveRemoteWorkspaceTaskScopeId/
+    );
+    expect(newChatPageSource).toContain(
+      'if (selectedEmployeeRepairNeeded && !hasConcreteChatRoute)'
+    );
+    expect(newChatPageSource).toContain('if (isConcreteRouteDeviceUnavailable)');
+    expect(newChatPageSource).toContain('Retry device');
+    expect(newChatPageSource).toContain('Choose another device');
+  });
+
   it('keeps existing chats in the established chat-owned stream layout', () => {
     const existingChatBranchIndex = newChatPageSource.indexOf('{activeChatSessionId ? (');
     const remoteChatIndex = newChatPageSource.indexOf('<RemoteChatPage', existingChatBranchIndex);
