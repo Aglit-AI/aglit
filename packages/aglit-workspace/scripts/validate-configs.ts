@@ -118,7 +118,10 @@ function run(): void {
   for (const taskTemplate of resources.tasks) {
     assert(expectedTaskIds.has(taskTemplate.id), `Unexpected task found: ${taskTemplate.id}`);
     assert(taskTemplate.runMode === 'on_demand', `Task ${taskTemplate.id} should be on-demand.`);
-    assert(taskTemplate.task.trigger.length === 0, `Task ${taskTemplate.id} should have no trigger.`);
+    assert(
+      taskTemplate.task.trigger.length === 0,
+      `Task ${taskTemplate.id} should have no trigger.`
+    );
 
     const config = taskTemplate.task.sequence.tool.config;
     const args = config.arguments as Record<string, unknown>;
@@ -132,8 +135,14 @@ function run(): void {
     assert(config.toolId === 'p1_chat', `Task ${taskTemplate.id} should launch chat.`);
     assert(config.agentId === 'root-agent', `Task ${taskTemplate.id} should run as root-agent.`);
     assert(args?.agent_id === undefined, `Task ${taskTemplate.id} must not use args.agent_id.`);
-    assert(args?.await_final_message === true, `Task ${taskTemplate.id} should await final message.`);
-    assert(args?.focus === false, `Task ${taskTemplate.id} must keep the launched chat backgrounded.`);
+    assert(
+      args?.completion_mode === 'queued',
+      `Task ${taskTemplate.id} should use durable queued chat ownership.`
+    );
+    assert(
+      args?.focus === false,
+      `Task ${taskTemplate.id} must keep the launched chat backgrounded.`
+    );
     assert(
       taskExecutionMetadata?.openWindowedChat === false,
       `Task ${taskTemplate.id} must not open a windowed chat.`
@@ -156,13 +165,25 @@ function run(): void {
       );
     }
     if (taskTemplate.id === 'aglit-computer-setup-on-demand') {
-      assert(/Chrome extension: Aglit AI/i.test(message), 'Setup task should mention Aglit AI extension.');
-      assert(/Chrome extension: Codex/i.test(message), 'Setup task should mention Codex extension.');
-      assert(/Chrome extension: Claude/i.test(message), 'Setup task should mention Claude extension.');
+      assert(
+        /Chrome extension: Aglit AI/i.test(message),
+        'Setup task should mention Aglit AI extension.'
+      );
+      assert(
+        /Chrome extension: Codex/i.test(message),
+        'Setup task should mention Codex extension.'
+      );
+      assert(
+        /Chrome extension: Claude/i.test(message),
+        'Setup task should mention Claude extension.'
+      );
       assert(/Desktop app: Aglit AI/i.test(message), 'Setup task should mention Aglit AI app.');
       assert(/Desktop app: Codex App/i.test(message), 'Setup task should mention Codex app.');
       assert(/Desktop app: Claude App/i.test(message), 'Setup task should mention Claude app.');
-      assert(/already installed/i.test(message), 'Setup task should avoid reinstalling existing software.');
+      assert(
+        /already installed/i.test(message),
+        'Setup task should avoid reinstalling existing software.'
+      );
     }
     if (taskTemplate.id === 'aglit-account-login-on-demand') {
       assert(
@@ -173,39 +194,105 @@ function run(): void {
         /Do not search the repository or package secret tree directly/i.test(message),
         'Login task should avoid direct package secret access.'
       );
-      assert(/demo@example\.com/i.test(message), 'Login task should mention allen@aglit.ai.');
+      assert(
+        /demo@example\.com/i.test(message),
+        'Login task should mention allen@aglit.ai.'
+      );
       assert(/Google/i.test(message), 'Login task should mention Google.');
       assert(/GitHub/i.test(message), 'Login task should mention GitHub.');
       assert(/Vercel/i.test(message), 'Login task should mention Vercel.');
-      assert(/Do not print, log, copy, or summarize raw passwords/i.test(message), 'Login task should protect secrets.');
+      assert(
+        /Do not print, log, copy, or summarize raw passwords/i.test(message),
+        'Login task should protect secrets.'
+      );
     }
     if (taskTemplate.id === 'aglit-integrations-sanity-on-demand') {
-      assert(/Computer Setup task/i.test(message), 'Integrations task should require Computer Setup first.');
-      assert(/Account Login task/i.test(message), 'Integrations task should require Account Login first.');
+      assert(
+        /Computer Setup task/i.test(message),
+        'Integrations task should require Computer Setup first.'
+      );
+      assert(
+        /Account Login task/i.test(message),
+        'Integrations task should require Account Login first.'
+      );
       assert(/GitHub/i.test(message), 'Integrations task should mention GitHub.');
       assert(/PR/i.test(message), 'Integrations task should require a PR.');
       assert(/Vercel/i.test(message), 'Integrations task should mention Vercel.');
       assert(/Google Doc/i.test(message), 'Integrations task should mention Google Docs.');
       assert(/Gmail/i.test(message), 'Integrations task should mention Gmail.');
-      assert(/Primary assistant email/i.test(message), 'Integrations task should mention primary assistant email.');
-      assert(/Merdy/i.test(message), 'Integrations task should mention Merdy assistant email coverage.');
-      assert(/Handy/i.test(message), 'Integrations task should mention Handy assistant email coverage.');
-      assert(/Scally/i.test(message), 'Integrations task should mention Scally assistant email coverage.');
-      assert(/Cappy/i.test(message), 'Integrations task should mention Cappy assistant email coverage.');
-      assert(/Opy/i.test(message), 'Integrations task should mention Opy assistant email coverage.');
-      assert(/Xari/i.test(message), 'Integrations task should mention Xari assistant email coverage.');
-      assert(/response email arrives/i.test(message), 'Integrations task should require assistant email responses.');
-      assert(/CUA\/browser Gmail/i.test(message), 'Integrations task should allow visible Gmail CUA fallback.');
-      assert(/allen@aglit\.ai/i.test(message), 'Integrations task should name the visible Gmail sender fallback.');
-      assert(/sent-state proof/i.test(message), 'Integrations task should require visible sent-state proof for Gmail CUA fallback.');
+      assert(
+        /Primary assistant email/i.test(message),
+        'Integrations task should mention primary assistant email.'
+      );
+      assert(
+        /Merdy/i.test(message),
+        'Integrations task should mention Merdy assistant email coverage.'
+      );
+      assert(
+        /Handy/i.test(message),
+        'Integrations task should mention Handy assistant email coverage.'
+      );
+      assert(
+        /Scally/i.test(message),
+        'Integrations task should mention Scally assistant email coverage.'
+      );
+      assert(
+        /Cappy/i.test(message),
+        'Integrations task should mention Cappy assistant email coverage.'
+      );
+      assert(
+        /Opy/i.test(message),
+        'Integrations task should mention Opy assistant email coverage.'
+      );
+      assert(
+        /Xari/i.test(message),
+        'Integrations task should mention Xari assistant email coverage.'
+      );
+      assert(
+        /response email arrives/i.test(message),
+        'Integrations task should require assistant email responses.'
+      );
+      assert(
+        /CUA\/browser Gmail/i.test(message),
+        'Integrations task should allow visible Gmail CUA fallback.'
+      );
+      assert(
+        /allen@aglit\.ai/i.test(message),
+        'Integrations task should name the visible Gmail sender fallback.'
+      );
+      assert(
+        /sent-state proof/i.test(message),
+        'Integrations task should require visible sent-state proof for Gmail CUA fallback.'
+      );
       assert(/Google Sheet/i.test(message), 'Integrations task should mention Google Sheets.');
-      assert(/attachment|image/i.test(message), 'Integrations task should require rich attachments/images.');
-      assert(/inline screenshot/i.test(message), 'Integrations task should require inline screenshots.');
-      assert(/opened Google Doc/i.test(message), 'Integrations task should require opened Google Doc screenshot proof.');
-      assert(/sent email/i.test(message), 'Integrations task should require sent Gmail screenshot proof.');
-      assert(/primary assistant email response/i.test(message), 'Integrations task should require assistant email screenshot proof.');
-      assert(/approval card/i.test(message), 'Integrations task should require approval-card proof.');
-      assert(/opened spreadsheet/i.test(message), 'Integrations task should require opened spreadsheet screenshot proof.');
+      assert(
+        /attachment|image/i.test(message),
+        'Integrations task should require rich attachments/images.'
+      );
+      assert(
+        /inline screenshot/i.test(message),
+        'Integrations task should require inline screenshots.'
+      );
+      assert(
+        /opened Google Doc/i.test(message),
+        'Integrations task should require opened Google Doc screenshot proof.'
+      );
+      assert(
+        /sent email/i.test(message),
+        'Integrations task should require sent Gmail screenshot proof.'
+      );
+      assert(
+        /primary assistant email response/i.test(message),
+        'Integrations task should require assistant email screenshot proof.'
+      );
+      assert(
+        /approval card/i.test(message),
+        'Integrations task should require approval-card proof.'
+      );
+      assert(
+        /opened spreadsheet/i.test(message),
+        'Integrations task should require opened spreadsheet screenshot proof.'
+      );
       assert(
         /aglit-canary-\{\{workflow.runId\}\}/i.test(message),
         'Integrations task should define the canary marker.'

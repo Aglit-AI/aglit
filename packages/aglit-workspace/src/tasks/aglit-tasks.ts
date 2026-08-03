@@ -3,8 +3,7 @@ import type { AglitTaskTemplate } from '../template-types';
 const ROOT_AGENT_ID = 'root-agent';
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 export const AGLIT_MANAGED_DEVICE_CANARY_PRD_TASK_ID = 'aglit-managed-device-canary-qa-on-demand';
-export const AGLIT_MANAGED_DEVICE_CANARY_PRD_PLACEHOLDER =
-  '__AGLIT_MANAGED_DEVICE_CANARY_PRD__';
+export const AGLIT_MANAGED_DEVICE_CANARY_PRD_PLACEHOLDER = '__AGLIT_MANAGED_DEVICE_CANARY_PRD__';
 
 function createAglitChatTask(input: {
   id: string;
@@ -34,7 +33,7 @@ function createAglitChatTask(input: {
             arguments: {
               action: 'send_message',
               enable_agent_mode: false,
-              await_final_message: true,
+              completion_mode: 'queued',
               focus: false,
               message: input.message,
             },

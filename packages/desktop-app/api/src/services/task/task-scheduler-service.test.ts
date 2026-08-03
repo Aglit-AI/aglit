@@ -1518,7 +1518,7 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
-  it('does not treat generic chat result text as completion after final-message timeout', async () => {
+  it('canonicalizes legacy final-message task chats to durable queued ownership', async () => {
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-timeout-generic-text-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     writeTimelineFixture(
@@ -1572,8 +1572,18 @@ describe('TaskSchedulerService polling interval', () => {
 
     const result = await (service as any).executeToolNode(task, node, context);
 
-    expect(result.status).toBe('failed');
-    expect(result.error?.message).toContain('Timed out waiting for final message');
+    expect(result.status).toBe('succeeded');
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      1,
+      'p1_chat',
+      expect.objectContaining({
+        completion_mode: 'queued',
+      }),
+      expect.any(Object)
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[1]).not.toHaveProperty(
+      'await_final_message'
+    );
   });
 
   it('does not treat the synthetic task session marker as an active provider', async () => {
@@ -3627,7 +3637,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
-  it('does not treat timed-out ordinary assistant text as canonical task completion', async () => {
+  it('does not let legacy final-message flags restore scheduler-owned provider timeouts', async () => {
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-final-message-evidence-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     const service = createService();
@@ -3692,9 +3702,15 @@ describe('TaskSchedulerService chat task session routing', () => {
 
     const result = await (service as any).executeToolNode(task, node, context);
 
-    expect(result.status).toBe('failed');
-    expect(context.nodes['node-1']?.status).toBe('failed');
-    expect(context.nodes['node-1']?.metadata?.chatAwaitFinalMessageTimedOut).toBe(true);
+    expect(result.status).toBe('succeeded');
+    expect(context.nodes['node-1']?.status).toBe('succeeded');
+    expect(context.nodes['node-1']?.metadata?.chatAwaitFinalMessageTimedOut).toBe(false);
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({ completion_mode: 'queued' })
+    );
+    expect(service.toolsProviderService.executeTool.mock.calls[0]?.[1]).not.toHaveProperty(
+      'await_final_message'
+    );
   });
 
   it('fails a task chat whose target session has config but no persisted dispatch timeline', async () => {

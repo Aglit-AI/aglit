@@ -7648,8 +7648,10 @@ export class TaskSchedulerService {
       scheduledToolId === TOOL_IDS.chat &&
       typeof toolNodeArgs.action === 'string' &&
       toolNodeArgs.action.trim().toLowerCase() === 'send_message';
-    const isAsyncChatLaunchTask =
-      isChatSendMessageTask && !isAwaitFinalMessageRequested(toolNodeArgs);
+    // executeToolNode canonicalizes every task chat to durable queued ownership, including legacy
+    // records that still advertise await_final_message. Treat all chat launches consistently here
+    // so the run remains active until reconciliation sees a terminal handoff.
+    const isAsyncChatLaunchTask = isChatSendMessageTask;
     if (isChatSendMessageTask && isPlaceholderTaskPrompt(toolNodeArgs.message)) {
       throw new Error(
         `Task "${task.name || task.id}" has no concrete chat prompt. Edit the task description/sequence before running it.`
@@ -8089,19 +8091,17 @@ export class TaskSchedulerService {
         toolArgs.session_id = context.sessionId;
         toolArgs.resume_inactive_session = true;
       }
-      const hasExplicitCompletionMode =
-        typeof toolArgs.completion_mode === 'string' ||
-        typeof toolArgs.completionMode === 'string' ||
-        typeof toolArgs.await_final_message === 'boolean' ||
-        typeof toolArgs.awaitFinalMessage === 'boolean' ||
-        typeof toolArgs.await_response === 'boolean' ||
-        typeof toolArgs.awaitResponse === 'boolean';
-      if (!hasExplicitCompletionMode) {
-        // Task providers own their lifecycle independently of the scheduler generation. Launch
-        // the durable session and let task reconciliation observe its terminal handoff instead of
-        // holding this workflow open on an observation timeout.
-        toolArgs.completion_mode = 'queued';
-      }
+      // Task providers own their lifecycle independently of the scheduler generation. Always
+      // launch the durable session in queued mode and let task reconciliation observe its
+      // terminal handoff. Legacy task records may still contain await_final_message=true; passing
+      // that through couples provider lifetime to a bounded tool observation timeout and can
+      // terminate healthy work during a long task or deploy promotion.
+      delete toolArgs.completionMode;
+      delete toolArgs.await_final_message;
+      delete toolArgs.awaitFinalMessage;
+      delete toolArgs.await_response;
+      delete toolArgs.awaitResponse;
+      toolArgs.completion_mode = 'queued';
       if (taskExecution.autoApproveTools) {
         toolArgs.enable_agent_mode = true;
       }
