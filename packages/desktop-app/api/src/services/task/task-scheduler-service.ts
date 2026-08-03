@@ -6293,11 +6293,22 @@ export class TaskSchedulerService {
     ) {
       return false;
     }
-    return (
-      durableRun.state === 'waiting' ||
-      durableRun.state === 'starting' ||
-      durableRun.state === 'running'
-    );
+    if (durableRun.state === 'waiting') return true;
+    if (durableRun.state !== 'starting' && durableRun.state !== 'running') return false;
+    if (
+      durableRun.providerPid &&
+      this.isPersistedProviderInvocationAlive(
+        durableRun.sessionId,
+        durableRun.taskId,
+        durableRun.providerPid
+      )
+    ) {
+      return true;
+    }
+    // A durable starting/running projection without a provider is only protected during launch.
+    // Treating it as recovery forever strands the task whenever the queued chat request never
+    // attaches (for example during promotion or a paused-session race).
+    return Date.now() - durableRun.updatedAt <= DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS;
   }
   private async preserveDurableProviderRecovery(
     task: Task,
