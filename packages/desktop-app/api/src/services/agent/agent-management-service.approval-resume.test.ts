@@ -387,4 +387,67 @@ describe('AgentManagementService approval resume handling', () => {
       'Lucas'
     );
   });
+
+  it('uses the task workspace primary assistant for clarification notifications', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const sendTaskClarificationRequiredNotification = jest.fn().mockResolvedValue([]);
+    service.setPushNotificationService({
+      canUseManagedDeviceIdentity: () => true,
+      sendTaskClarificationRequiredNotification,
+    });
+    jest.spyOn(service, 'getCurrentUserAccessToken').mockResolvedValue(null);
+    jest.spyOn(service, 'resolveNotificationTaskContext').mockResolvedValue({
+      taskId: 'task-1',
+      taskName: 'Validate stream input',
+      taskTicketId: 'AGLE-1802',
+      workspaceId: 'aglit-workspace',
+      assignedAgentId: 'root-agent',
+    });
+    jest.spyOn(service, 'resolveNotificationSessionOwner').mockReturnValue({
+      agentId: 'root-agent',
+      agentName: 'Lucas',
+    });
+    jest.spyOn(service, 'resolveNotificationRecipientEmails').mockResolvedValue([
+      'owner@example.com',
+    ]);
+    jest.spyOn(service, 'resolveNotificationSessionScope').mockReturnValue({
+      workspaceId: 'aglit-workspace',
+      deviceId: 'device-1',
+    });
+    jest.spyOn(service, 'getManagedSnapshotSafely').mockResolvedValue({
+      references: [
+        {
+          id: 'aglit-workspace',
+          primaryAssistantAgentId: 'aglit-agle-agent',
+          primaryAssistantName: 'Agle',
+        },
+      ],
+      agents: [],
+      tasks: [],
+      customTools: [],
+      skills: [],
+      widgets: [],
+      conflicts: [],
+    });
+
+    await service.sendTaskClarificationRequiredPushNotification(
+      'root-agent',
+      'Lucas',
+      'session-1',
+      'Need input'
+    );
+
+    expect(sendTaskClarificationRequiredNotification).toHaveBeenCalledWith(
+      null,
+      'root-agent',
+      'session-1',
+      'Need input',
+      expect.objectContaining({
+        agentName: 'Agle',
+        workspaceId: 'aglit-workspace',
+        taskTicketId: 'AGLE-1802',
+      })
+    );
+  });
 });

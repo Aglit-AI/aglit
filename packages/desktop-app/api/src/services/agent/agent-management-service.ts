@@ -10022,17 +10022,28 @@ export class AgentManagementService {
     const accessToken = await this.getCurrentUserAccessToken();
     if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) return;
     try {
+      const taskContext = await this.resolveNotificationTaskContext(sessionId);
+      const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
+      const notificationAgentId = taskContext.assignedAgentId || sessionOwner.agentId || agentId;
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
-        agentId,
+        notificationAgentId,
         sessionId
       );
-      const taskContext = await this.resolveNotificationTaskContext(sessionId);
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
-        sessionId,
-      });
+      const fallbackNotificationAgentName =
+        (notificationAgentId === agentId ? agentName : undefined) ||
+        (sessionOwner.agentId === notificationAgentId ? sessionOwner.agentName : undefined) ||
+        notificationAgentId;
+      const notificationAgentName = await this.resolveNotificationAgentName(
+        notificationAgentId,
+        fallbackNotificationAgentName,
+        {
+          sessionId,
+          workspaceId: taskContext.workspaceId,
+        }
+      );
       await this.pushNotificationService.sendTaskClarificationRequiredNotification(
         accessToken,
-        agentId,
+        notificationAgentId,
         sessionId,
         summary,
         {
@@ -10040,7 +10051,7 @@ export class AgentManagementService {
           ...taskContext,
           imageUrl,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
-          ...this.resolveNotificationSessionScope(agentId, sessionId),
+          ...this.resolveNotificationSessionScope(notificationAgentId, sessionId),
         }
       );
     } catch (error) {
