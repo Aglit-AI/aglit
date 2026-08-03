@@ -282,6 +282,15 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime<boolean>('run.requeue-owned-provider', input);
   }
 
+  requeueDeadProviderRun(input: {
+    runId: string;
+    taskId: string;
+    sessionId: string;
+    providerPid: number;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.requeue-dead-provider', input);
+  }
+
   requeueOwnedStartup(runId: string, ownerId: string): Promise<boolean> {
     return this.storage.taskRuntime<boolean>('run.requeue-owned-startup', {
       runId,

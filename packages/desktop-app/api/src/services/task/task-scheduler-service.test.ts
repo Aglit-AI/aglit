@@ -493,6 +493,43 @@ describe('durable provider lease renewal', () => {
       providerPid: run.providerPid,
     });
   });
+
+  it('requeues a dead provider when its stale owner projection rejects the update', async () => {
+    const service = createService() as any;
+    const run = {
+      id: 'run-dead-stale-owner',
+      taskId: 'task-dead-stale-owner',
+      sessionId: 'session-dead-stale-owner',
+      providerPid: 424242,
+    } as any;
+
+    service.leaseOwnerId = 'current-owner';
+    service.liveTaskProcessSessionIds = new Set();
+    service.liveTaskProcessPidBySessionId = new Map();
+    service.taskService.getTaskForExecution.mockResolvedValue({
+      id: run.taskId,
+      status: 'active',
+    });
+    service.isPersistedProviderInvocationAlive = jest.fn(() => false);
+    service.isManagedProviderProcessAlive = jest.fn(() => false);
+    service.reconcileDurableRunTerminalHandoff = jest.fn(async () => false);
+    service.requestBackfillTick = jest.fn();
+    service.durableRuntime = {
+      listOwnedProviderRuns: jest.fn(async () => [run]),
+      requeueOwnedProviderRun: jest.fn(async () => false),
+      requeueDeadProviderRun: jest.fn(async () => true),
+    };
+
+    await service.renewOwnedProviderRunLeases('test');
+
+    expect(service.durableRuntime.requeueDeadProviderRun).toHaveBeenCalledWith({
+      runId: run.id,
+      taskId: run.taskId,
+      sessionId: run.sessionId,
+      providerPid: run.providerPid,
+    });
+    expect(service.requestBackfillTick).toHaveBeenCalled();
+  });
 });
 
 const createConstructedService = (): TaskSchedulerServiceType =>

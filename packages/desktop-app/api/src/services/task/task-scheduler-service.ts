@@ -1955,23 +1955,32 @@ export class TaskSchedulerService {
         ) {
           continue;
         }
-        if (
-          providerPid &&
-          !this.isManagedProviderProcessAlive(providerPid) &&
-          (await this.durableRuntime.requeueOwnedProviderRun({
+        if (providerPid && !this.isManagedProviderProcessAlive(providerPid) && run.sessionId) {
+          const requeuedByOwner = await this.durableRuntime.requeueOwnedProviderRun({
             runId: run.id,
             ownerId: this.leaseOwnerId,
             providerPid,
-          }))
-        ) {
-          appendTaskSchedulerDebugLog('durable_runtime.dead_provider_requeued', {
-            source,
-            taskId: run.taskId,
-            runId: run.id,
-            sessionId: run.sessionId,
-            providerPid,
           });
-          continue;
+          const requeued =
+            requeuedByOwner ||
+            (await this.durableRuntime.requeueDeadProviderRun({
+              runId: run.id,
+              taskId: run.taskId,
+              sessionId: run.sessionId,
+              providerPid,
+            }));
+          if (requeued) {
+            appendTaskSchedulerDebugLog('durable_runtime.dead_provider_requeued', {
+              source,
+              taskId: run.taskId,
+              runId: run.id,
+              sessionId: run.sessionId,
+              providerPid,
+              requeuedByOwner,
+            });
+            this.requestBackfillTick();
+            continue;
+          }
         }
         appendTaskSchedulerDebugLog('durable_runtime.provider_heartbeat_stopped', {
           source,

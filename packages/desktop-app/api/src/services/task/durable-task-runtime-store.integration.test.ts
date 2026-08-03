@@ -250,6 +250,45 @@ describe('durable task runtime SQLite worker integration', () => {
     ).toMatchObject({ session_id: 'real-delegated-session' });
   });
 
+  it('requeues a dead provider even after its scheduler owner projection changed', async () => {
+    const backend = await createBackend();
+    await backend.taskRuntime<RunRow>('run.enqueue', {
+      id: 'dead-provider-requeue',
+      taskId: 'task:dead-provider-requeue',
+      sessionId: 'session:dead-provider-requeue',
+      triggerKind: 'manual',
+      triggerKey: 'manual:dead-provider-requeue',
+      priority: 0,
+      now: 1_000,
+    });
+    await backend.taskRuntime<RunRow>('run.claim-id', {
+      runId: 'dead-provider-requeue',
+      ownerId: 'prior-owner',
+      now: 1_100,
+      expiresAt: 10_000,
+    });
+    await backend.taskRuntime<boolean>('run.attach-provider', {
+      runId: 'dead-provider-requeue',
+      ownerId: 'prior-owner',
+      providerPid: 424242,
+      sessionId: 'session:dead-provider-requeue',
+      now: 1_200,
+    });
+
+    expect(
+      await backend.taskRuntime<boolean>('run.requeue-dead-provider', {
+        runId: 'dead-provider-requeue',
+        taskId: 'task:dead-provider-requeue',
+        sessionId: 'session:dead-provider-requeue',
+        providerPid: 424242,
+        now: 2_000,
+      })
+    ).toBe(true);
+    expect(
+      await backend.taskRuntime<RunRow>('run.get', { runId: 'dead-provider-requeue' })
+    ).toMatchObject({ state: 'waiting', owner_id: null, provider_pid: null });
+  });
+
   it('lets a replacement generation claim the existing waiting run returned by trigger dedupe', async () => {
     const backend = await createBackend();
     const original = await enqueue(backend, 'generation-a', 0, 'time:scheduled-once');
