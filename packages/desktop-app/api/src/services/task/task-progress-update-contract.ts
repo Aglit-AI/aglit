@@ -39,24 +39,31 @@ export const resolveTaskProgressCheckpoint = async (
   const contextTaskId = readContextId(context, 'taskId');
   const contextRunId = readContextId(context, 'taskRunId');
   const sessionId = context?.sessionId?.trim();
-  const run = contextRunId
-    ? await runtime.get(contextRunId)
-    : sessionId
-      ? await runtime.getActiveBySessionId(sessionId)
-      : null;
-  if (
-    !run ||
-    (contextTaskId && run.taskId !== contextTaskId) ||
-    (run.state !== 'starting' && run.state !== 'running') ||
-    typeof run.startedAt !== 'number'
-  ) {
+  const isEligibleRun = (
+    run: Awaited<ReturnType<DurableTaskRuntimeStore['get']>>
+  ): run is NonNullable<typeof run> =>
+    Boolean(
+      run &&
+      (!contextTaskId || run.taskId === contextTaskId) &&
+      (run.state === 'starting' || run.state === 'running') &&
+      typeof run.startedAt === 'number'
+    );
+
+  let run = contextRunId ? await runtime.get(contextRunId) : null;
+  if (!isEligibleRun(run) && sessionId) {
+    const activeSessionRun = await runtime.getActiveBySessionId(sessionId);
+    if (isEligibleRun(activeSessionRun)) run = activeSessionRun;
+  }
+  if (!isEligibleRun(run)) {
     return null;
   }
+  const startedAt = run.startedAt;
+  if (typeof startedAt !== 'number') return null;
   const taskId = run.taskId;
   const runId = run.id;
 
   const intervalMs = getTaskProgressIntervalMs();
-  const interval = Math.floor((now - run.startedAt) / intervalMs);
+  const interval = Math.floor((now - startedAt) / intervalMs);
   if (interval < 1) return null;
 
   const eventKey = `task-progress:${taskId}:${runId}:${interval}`;
@@ -67,8 +74,8 @@ export const resolveTaskProgressCheckpoint = async (
     runId,
     interval,
     intervalMs,
-    startedAt: run.startedAt,
-    dueAt: run.startedAt + interval * intervalMs,
+    startedAt,
+    dueAt: startedAt + interval * intervalMs,
     eventKey,
   };
 };

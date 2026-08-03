@@ -1,4 +1,7 @@
-import { buildTaskProgressContentEventKey } from './task-progress-update-contract';
+import {
+  buildTaskProgressContentEventKey,
+  resolveTaskProgressCheckpoint,
+} from './task-progress-update-contract';
 
 describe('task progress content fingerprint', () => {
   it('deduplicates cosmetic variations of the same update within a durable run', () => {
@@ -44,5 +47,76 @@ describe('task progress content fingerprint', () => {
     });
 
     expect(laterRun).not.toBe(firstRun);
+  });
+});
+
+describe('task progress run resolution', () => {
+  const originalInterval = process.env.AGLIT_TASK_PROGRESS_UPDATE_INTERVAL_MS;
+
+  beforeEach(() => {
+    process.env.AGLIT_TASK_PROGRESS_UPDATE_INTERVAL_MS = '1000';
+  });
+
+  afterAll(() => {
+    if (originalInterval === undefined) {
+      delete process.env.AGLIT_TASK_PROGRESS_UPDATE_INTERVAL_MS;
+    } else {
+      process.env.AGLIT_TASK_PROGRESS_UPDATE_INTERVAL_MS = originalInterval;
+    }
+  });
+
+  it('falls back to the active session run when workflow context names a finished run', async () => {
+    const runtime = {
+      get: jest.fn().mockResolvedValue({
+        id: 'finished-run',
+        taskId: 'task-1',
+        state: 'succeeded',
+        startedAt: 1000,
+      }),
+      getActiveBySessionId: jest.fn().mockResolvedValue({
+        id: 'active-run',
+        taskId: 'task-1',
+        state: 'running',
+        startedAt: 2000,
+      }),
+      getEvent: jest.fn().mockResolvedValue(null),
+    };
+
+    await expect(
+      resolveTaskProgressCheckpoint(
+        runtime as never,
+        {
+          sessionId: 'session-1',
+          metadata: { taskId: 'task-1', taskRunId: 'finished-run' },
+        } as never,
+        4000
+      )
+    ).resolves.toMatchObject({ taskId: 'task-1', runId: 'active-run', interval: 2 });
+    expect(runtime.getActiveBySessionId).toHaveBeenCalledWith('session-1');
+  });
+
+  it('rejects an active session run belonging to another task', async () => {
+    const runtime = {
+      get: jest.fn().mockResolvedValue(null),
+      getActiveBySessionId: jest.fn().mockResolvedValue({
+        id: 'other-run',
+        taskId: 'task-2',
+        state: 'running',
+        startedAt: 2000,
+      }),
+      getEvent: jest.fn(),
+    };
+
+    await expect(
+      resolveTaskProgressCheckpoint(
+        runtime as never,
+        {
+          sessionId: 'session-1',
+          metadata: { taskId: 'task-1', taskRunId: 'missing-run' },
+        } as never,
+        4000
+      )
+    ).resolves.toBeNull();
+    expect(runtime.getEvent).not.toHaveBeenCalled();
   });
 });
