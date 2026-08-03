@@ -1798,7 +1798,29 @@ async def main():
             try:
                 if "selector" in payload and payload["selector"]:
                     element_id = await client.find_element(payload.get("using", "accessibility id"), payload["selector"], session_id=session_id)
-                    await client.click(element_id, session_id=session_id)
+                    # On physical iOS 26 WebViews, XCTest can apply the hosted-view
+                    # screen scale twice when clicking an accessibility element. For
+                    # example, a button centered near x=351 is synthesized near x=117.
+                    # Read the logical element rect, then use WDA's coordinate tap so
+                    # the event lands at the same point reported by page source.
+                    rect_response = await client._request_json(
+                        "GET", f"/session/{session_id}/element/{element_id}/rect"
+                    )
+                    rect = rect_response.get("value") if isinstance(rect_response, dict) else None
+                    if isinstance(rect, dict) and all(
+                        isinstance(rect.get(key), (int, float))
+                        for key in ("x", "y", "width", "height")
+                    ):
+                        await client._request_json(
+                            "POST",
+                            f"/session/{session_id}/wda/tap",
+                            {
+                                "x": int(rect["x"] + rect["width"] / 2),
+                                "y": int(rect["y"] + rect["height"] / 2),
+                            },
+                        )
+                    else:
+                        await client.click(element_id, session_id=session_id)
                 else:
                     await client._request_json("POST", f"/session/{session_id}/wda/tap", {"x": int(payload["x"]), "y": int(payload["y"])})
             except Exception as error:

@@ -159,6 +159,21 @@ test('indexed text entry preserves visual order across regular and secure fields
   assert.match(bridgeSource, /if \(!ready\.pending\) stopWdaRunner/);
 });
 
+test('WebView selector taps use the logical element rect instead of XCTest hosted-view scaling', () => {
+  const tapStart = bridgeSource.indexOf('if action == "tap":');
+  const tapEnd = bridgeSource.indexOf('\n        elif action == "longPress":', tapStart);
+  const tapSource = bridgeSource.slice(tapStart, tapEnd);
+
+  assert.match(tapSource, /element\/\{element_id\}\/rect/);
+  assert.match(tapSource, /rect\["x"\] \+ rect\["width"\] \/ 2/);
+  assert.match(tapSource, /rect\["y"\] \+ rect\["height"\] \/ 2/);
+  assert.match(tapSource, /f"\/session\/\{session_id\}\/wda\/tap"/);
+  assert.ok(
+    tapSource.indexOf('/rect') < tapSource.indexOf('client.click(element_id'),
+    'logical rect coordinate tap must be attempted before element-click fallback'
+  );
+});
+
 test('screenshot capture preserves time for the working tunneled DVT fallback', () => {
   assert.match(bridgeSource, /timeoutMs: Math\.min\(deadline\.remaining\(\), 3000\)/);
   assert.match(bridgeSource, /timeoutMs: Math\.min\(deadline\.remaining\(\), 4000\)/);
