@@ -62,6 +62,16 @@ describe('authenticated mobile shell layout', () => {
     expect(source).not.toContain('cacheEnabled={false}');
   });
 
+  it('reloads the authenticated WebView without destroying its native instance', () => {
+    const source = fs.readFileSync(
+      path.resolve(__dirname, 'components/pages/MobileAuthenticatedWebViewPage.tsx'),
+      'utf8'
+    );
+
+    expect(source).toContain('webViewRef.current?.reload();');
+    expect(source).not.toContain('key={`mobile-auth-webview-${reloadKey}`}');
+  });
+
   it('does not send local Vite navigation through the protected session-sync API', () => {
     const appSource = fs.readFileSync(path.resolve(__dirname, 'App.tsx'), 'utf8');
 

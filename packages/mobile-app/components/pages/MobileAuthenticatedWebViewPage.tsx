@@ -1,4 +1,4 @@
-import { type RefObject, useEffect } from 'react';
+import { type RefObject, useEffect, useRef } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import { ActivityIndicator, Text, View } from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
@@ -48,6 +48,7 @@ export function MobileAuthenticatedWebViewPage({
   onError,
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
+  const appliedReloadKeyRef = useRef(reloadKey);
   const safeTop = Math.max(0, safeAreaInsets?.top ?? 0);
   const safeRight = Math.max(0, safeAreaInsets?.right ?? 0);
   const safeBottom = Math.max(0, safeAreaInsets?.bottom ?? 0);
@@ -122,6 +123,14 @@ export function MobileAuthenticatedWebViewPage({
     webViewRef.current?.injectJavaScript(safeAreaScript);
   }, [safeAreaScript, webViewRef]);
 
+  useEffect(() => {
+    if (appliedReloadKeyRef.current === reloadKey) {
+      return;
+    }
+    appliedReloadKeyRef.current = reloadKey;
+    webViewRef.current?.reload();
+  }, [reloadKey, webViewRef]);
+
   if (!source) {
     return (
       <View style={styles.mobileWebShellLoading}>
@@ -134,7 +143,6 @@ export function MobileAuthenticatedWebViewPage({
   return (
     <View style={styles.mobileWebShellWebView}>
       <WebView
-        key={`mobile-auth-webview-${reloadKey}`}
         ref={webViewRef}
         source={source}
         pointerEvents="auto"
