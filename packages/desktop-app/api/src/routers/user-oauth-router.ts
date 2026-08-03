@@ -1086,27 +1086,13 @@ export class UserOAuthRouter {
    */
   private async refreshSessionIfNeeded(session: UserOAuthSession): Promise<UserOAuthSession> {
     const now = new Date();
-    const publicApiSessionId = session.publicApiSession?.sessionId?.trim();
-
-    if (publicApiSessionId) {
-      const updatedSession: UserOAuthSession = {
-        ...session,
-        session: {
-          ...session.session,
-          lastActivity: now.toISOString(),
-        },
-      };
-
-      if (this.unifiedStorage) {
-        this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, updatedSession);
-      }
-
-      return updatedSession;
-    }
 
     const fiveMinutesFromNow = new Date(now.getTime() + 5 * 60 * 1000);
     const tokenExpiry = new Date(session.tokens.expiresAt);
 
+    // The Public API cookie authenticates app routes, but notification and provider integrations
+    // may still consume this OAuth access token. Refresh it independently instead of treating the
+    // presence of a Public API session as proof that the access token is current.
     // If session expires within 5 minutes, try to refresh
     if (tokenExpiry <= fiveMinutesFromNow && session.tokens.refreshToken) {
       try {

@@ -107,6 +107,64 @@ describe('UserOAuthRouter.refreshAccessToken', () => {
     expect(refreshedToken).toBeNull();
     expect(storageManager.put).not.toHaveBeenCalled();
   });
+
+  it('refreshes an expiring OAuth token even when a public API session exists', async () => {
+    const storageManager = {
+      get: jest.fn(),
+      put: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    const router = new UserOAuthRouter(storageManager);
+    const session = {
+      sessionId: 'session-with-public-api-cookie',
+      publicApiSession: { sessionId: 'public-session', csrfToken: 'csrf' },
+      user: {
+        id: 'google_123',
+        userId: 'user-123',
+        email: 'allen@aglit.ai',
+        firstName: 'Allen',
+        lastName: 'A',
+        provider: 'google' as const,
+        providerId: '123',
+      },
+      tokens: {
+        accessToken: 'expired-token',
+        refreshToken: 'refresh-token',
+        tokenType: 'Bearer' as const,
+        expiresAt: '2000-01-01T00:00:00.000Z',
+        scopes: ['openid'],
+      },
+      session: {
+        createdAt: '2026-04-17T00:00:00.000Z',
+        lastActivity: '2026-04-19T08:00:00.000Z',
+        expiresAt: '2099-04-20T00:00:00.000Z',
+        isActive: true,
+      },
+    };
+    (router as any).unifiedStorage = OAuthStorageHelper.addSession(
+      OAuthStorageHelper.createEmptyStorage(),
+      session
+    );
+    const refreshRequest = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        accessToken: 'fresh-token',
+        expiresIn: 3600,
+        scopes: ['openid'],
+      }),
+    });
+    (createDesktopPublicApiClient as jest.Mock).mockReturnValue({ request: refreshRequest });
+
+    const refreshed = await (router as any).refreshSessionIfNeeded(session);
+
+    expect(refreshRequest).toHaveBeenCalledWith(
+      '/users/refresh-token',
+      expect.objectContaining({ refreshToken: 'refresh-token', userEmail: 'allen@aglit.ai' }),
+      expect.any(Object)
+    );
+    expect(refreshed.tokens.accessToken).toBe('fresh-token');
+    expect(refreshed.tokens.refreshToken).toBe('refresh-token');
+    expect(storageManager.put).toHaveBeenCalled();
+  });
 });
 
 describe('UserOAuthRouter.getGoogleAccessTokenForScopes', () => {
