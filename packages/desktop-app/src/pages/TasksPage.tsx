@@ -2326,10 +2326,13 @@ export const TasksPage = React.memo(function TasksPage() {
           entry.hasPendingApproval === true ? 'approval' : '',
           entry.awaitingUserMessage === true ? 'waiting' : '',
           entry.pausedAction?.id ?? '',
+          entry.recentPreviewFramePath ?? '',
+          entry.previewFramePath ?? '',
+          entry.screenshotPath ?? '',
         ].join(':')
       );
     const endedEntries = Object.keys(state.endedSessions).map(sessionId => `ended:${sessionId}`);
-    return [...activeEntries, ...endedEntries].sort().join('|');
+    return `${state.eventRevision}|${[...activeEntries, ...endedEntries].sort().join('|')}`;
   });
   const taskSessionHistoryLoadKeyRef = React.useRef<string | null>(null);
   const taskLoadingScopeKey = React.useMemo(() => {

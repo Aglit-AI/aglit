@@ -63,6 +63,7 @@ interface SessionStreamingState {
   // Session state - updated by SSE subscription
   activeSessions: Record<string, ActiveSessionEntry>;
   endedSessions: Record<string, boolean>;
+  eventRevision: number;
 
   // Session status check
   isActive: (sessionId: string) => boolean;
@@ -191,12 +192,13 @@ const debugSessionStreamingStore = (source: string, payload: Record<string, unkn
 export const useSessionStreamingStore = create<SessionStreamingState>()(
   crossWindowSync<SessionStreamingState>('session-streaming-store', {
     // Only sync data state, exclude functions
-    include: ['activeSessions', 'endedSessions'],
+    include: ['activeSessions', 'endedSessions', 'eventRevision'],
     debounceMs: 16, // Single-frame sync for instant sidebar updates
   })((set, get) => ({
     // Session state - updated by SSE subscription
     activeSessions: {},
     endedSessions: {},
+    eventRevision: 0,
 
     isActive: (sessionId: string) => {
       if (get().endedSessions[sessionId]) {
@@ -450,12 +452,20 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           // a second timestamp/grace state machine here caused clients to disagree.
           activeSessions: { ...nextActiveSessions },
           endedSessions: nextEnded,
+          // Advance even when the normalized session fields are unchanged. Session events such
+          // as proof-frame persistence and history refreshes still require task surfaces to
+          // reload their durable summary projection.
+          eventRevision: (currentState.eventRevision ?? 0) + 1,
         };
       });
     },
 
     clearAll: () => {
-      set({ activeSessions: {}, endedSessions: {} });
+      set(state => ({
+        activeSessions: {},
+        endedSessions: {},
+        eventRevision: (state.eventRevision ?? 0) + 1,
+      }));
     },
   }))
 );
