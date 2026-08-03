@@ -1860,35 +1860,36 @@ export class TaskSchedulerService {
     for (const run of runs) {
       const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
       if (task?.status === 'paused') {
-        this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
-        const paused = await this.durableRuntime.pause(run.id, this.leaseOwnerId);
-        appendTaskSchedulerDebugLog('durable_runtime.paused_provider_stopped', {
+        // Pausing controls future scheduling. It must never kill an already-running provider:
+        // deploy/auth/task-state races can transiently project an active task as paused, and the
+        // provider remains the only owner capable of persisting its terminal handoff and todos.
+        const renewed = run.providerPid
+          ? await this.durableRuntime.heartbeat(run.id, this.leaseOwnerId, leaseMs)
+          : false;
+        appendTaskSchedulerDebugLog('durable_runtime.paused_provider_preserved', {
           source,
           taskId: run.taskId,
           runId: run.id,
           sessionId: run.sessionId,
           providerPid: run.providerPid,
-          paused,
+          renewed,
         });
         continue;
       }
       if (task && run.providerPid) {
         const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
         if (incompleteDependencyIds.length > 0) {
-          this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
-          const requeued = await this.durableRuntime.requeueOwnedProviderRun({
-            runId: run.id,
-            ownerId: this.leaseOwnerId,
-            providerPid: run.providerPid,
-          });
-          appendTaskSchedulerDebugLog('durable_runtime.blocked_provider_stopped', {
+          // Dependencies gate admission before launch. Adding a dependency after launch must not
+          // terminate Codex mid-turn; preserve the current owner and let it hand off normally.
+          const renewed = await this.durableRuntime.heartbeat(run.id, this.leaseOwnerId, leaseMs);
+          appendTaskSchedulerDebugLog('durable_runtime.blocked_provider_preserved', {
             source,
             taskId: run.taskId,
             runId: run.id,
             sessionId: run.sessionId,
             providerPid: run.providerPid,
             incompleteDependencyIds,
-            requeued,
+            renewed,
           });
           continue;
         }
@@ -4590,6 +4591,12 @@ export class TaskSchedulerService {
         `Task "${task.name || task.id}" is blocked by incomplete task(s): ${incompleteDependencyIds.join(', ')}`
       );
     }
+    if ((options?.triggerSource ?? 'manual') === 'manual') {
+      // A direct Run is explicit continuation authority. Clear stale pause/cancel gates on every
+      // known session before single-flight/admission checks so an app restart cannot create a
+      // `running` task projection whose provider launch is silently rejected as paused.
+      await this.prepareTaskForContinuation(task);
+    }
     const singleFlightKey = this.getTaskSingleFlightKey(task.id);
     if (
       this.hasActiveRun(task.id) ||
@@ -5364,9 +5371,8 @@ export class TaskSchedulerService {
         if (task.nextRunAt) {
           await this.taskService.updateTask(task.id, { nextRunAt: null });
         }
-        // Terminal task state is authoritative even if a stale run/provider record
-        // survived an earlier generation. Reap it without changing the terminal task.
-        this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
+        // Terminal task state blocks future admission. A provider already completing its final
+        // handoff exits naturally; scheduler bookkeeping must not kill it.
         if (task.nextRunAt && Date.parse(task.nextRunAt) <= now.getTime()) {
           dueCandidates.push({
             taskId: task.id,
@@ -6708,40 +6714,59 @@ export class TaskSchedulerService {
     run: TaskRunDetail,
     now: Date
   ): Promise<Date> {
-    // This is a runtime/provider interruption, not a task failure. Keep it immediately eligible;
-    // the scheduler's priority and concurrency admission controls when it actually resumes.
+    // A missing provider is runtime recovery state, not a task failure. Keep the exact persisted
+    // run/session identity open and make its durable owner launchable again. This avoids both the
+    // false failed notification and the replacement-run/"continue" loop after a deploy.
     const retryAt = new Date(now.getTime());
-    const failedRun: TaskRunDetail = {
+    const sessionId = this.getTaskRunResumeSessionId(run);
+    let durableRun = await this.durableRuntime.get(run.id).catch(() => null);
+    if (!durableRun) {
+      durableRun = (
+        await this.taskRunEnqueue.enqueue({
+          taskId: task.id,
+          runId: run.id,
+          sessionId: sessionId ?? undefined,
+          priority: getTaskPriority(task),
+          availableAt: now.getTime(),
+          trigger: {
+            kind: 'manual',
+            key: `recover-orphaned-provider:${run.id}`,
+            occurredAt: now.getTime(),
+            payload: { reason: 'provider_invocation_missing' },
+          },
+        })
+      ).run;
+    } else if (durableRun.state === 'succeeded') {
+      await this.durableRuntime.reopenSucceededContinuation(run.id, now.getTime());
+    } else if (
+      durableRun.state === 'failed' ||
+      durableRun.state === 'cancelled' ||
+      durableRun.state === 'paused'
+    ) {
+      await this.durableRuntime.resume(run.id, now.getTime());
+    } else {
+      // Expired starting/running leases are converted to waiting by the durable store; a live
+      // owner is left untouched and will either attach or expire naturally.
+      await this.durableRuntime.recoverExpired();
+    }
+    await this.taskService.recordTaskRun(task.id, {
       ...run,
-      status: 'failed',
-      finishedAt: now.toISOString(),
-      summary: `Task "${task.name || task.id}" stopped unexpectedly; retry scheduled.`,
-      errorDetails: 'Task run was marked running but no active provider invocation was found.',
-    };
-    await this.taskService.recordTaskRun(task.id, failedRun);
-    await this.durableRuntime.finish({
-      runId: run.id,
-      state: 'failed',
-      eventType: 'run.failed',
-      eventKey: `${run.id}:provider-orphaned:${now.getTime()}`,
-      payload: {
-        taskId: task.id,
-        sessionId: this.getTaskRunNodeSessionId(run),
-        reason: 'provider_invocation_missing',
-      },
+      status: 'running',
+      summary: `Task "${task.name || task.id}" is recovering its provider.`,
     });
-    const retryHold = await this.shouldHoldAutomaticTaskRetry(task, failedRun);
     await this.taskService.updateTask(task.id, {
-      nextRunAt: retryHold.hold ? null : retryAt.toISOString(),
-      status: retryHold.hold ? 'paused' : 'active',
+      nextRunAt: null,
+      status: 'active',
     });
-    appendTaskSchedulerDebugLog(retryHold.hold ? 'task.retry.held' : 'task.retry.scheduled', {
+    appendTaskSchedulerDebugLog('task.provider_recovery_queued', {
       taskId: task.id,
       ticketId: task.ticketId,
       name: task.name,
-      reason: retryHold.reason ?? 'orphaned_running_run',
-      nextRunAt: retryHold.hold ? null : retryAt.toISOString(),
+      runId: run.id,
+      sessionId,
+      durableState: durableRun.state,
     });
+    this.requestBackfillTick();
     return retryAt;
   }
 
@@ -7252,11 +7277,8 @@ export class TaskSchedulerService {
         status: 'completed',
       });
     } finally {
-      // Provider ownership ends at the terminal handoff boundary even if persistence fails.
-      // Durable timeline evidence can be reconciled on the next supervisor pass; retaining the
-      // process cannot repair storage and only leaks admission capacity. Cleanup stays scoped to
-      // this task's provider invocation, preserving deploy and tunnel process independence.
-      this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
+      // The provider exits naturally after its terminal handoff. Never kill Codex from scheduler
+      // bookkeeping; that races final persistence and supervised generation adoption.
     }
   }
 
@@ -7814,7 +7836,6 @@ export class TaskSchedulerService {
       console.error('⚠️ [TaskScheduler] Failed to update nextRunAt:', error);
     }
 
-    this.terminateTaskProviderInvocations(task, { markSessionCancelled: false });
     return runStatus;
   }
 
