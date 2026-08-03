@@ -45,9 +45,7 @@ describe('authenticated mobile shell layout', () => {
   it('keeps the internal WebView debug overlay disabled outside explicit dev opt-in', () => {
     const appSource = fs.readFileSync(path.resolve(__dirname, 'App.tsx'), 'utf8');
 
-    expect(appSource).toContain(
-      "const SHOW_WEBVIEW_DEBUG_OVERLAY =\n  __DEV__ && process.env.EXPO_PUBLIC_MOBILE_WEBVIEW_DEBUG_OVERLAY === '1';"
-    );
+    expect(appSource).toContain('const SHOW_WEBVIEW_DEBUG_OVERLAY = false;');
   });
 
   it('keeps the authenticated web shell cache enabled for fast cold restores', () => {
@@ -73,5 +71,18 @@ describe('authenticated mobile shell layout', () => {
 
     expect(appSource).toContain('baseUrl: resolveRemoteRuntimeBaseUrlForDevice(null)');
     expect(appSource).not.toContain('baseUrl: REMOTE_SURFACE_HOST_URL');
+  });
+
+  it('does not disable an already-rendered WebView when only the chat target changes', () => {
+    const appSource = fs.readFileSync(path.resolve(__dirname, 'App.tsx'), 'utf8');
+
+    expect(appSource).not.toContain(
+      'setIsMobileWebViewRenderReady(false);\n  }, [mobileWebChatStableTargetKey, webViewReloadKey]);'
+    );
+    expect(appSource).toContain(
+      'onLoadStart={event => {\n          handleMobileWebViewRenderReady(false);'
+    );
+    expect(appSource).toContain('onLoadEnd={event => {');
+    expect(appSource).toContain('handleMobileWebViewRenderReady(true);');
   });
 });

@@ -1112,9 +1112,6 @@ function AppContent(): React.JSX.Element {
     isWaitingForManagedWorkspaceSelection,
     mobileWebChatDeviceId,
   ]);
-  useEffect(() => {
-    setIsMobileWebViewRenderReady(false);
-  }, [mobileWebChatStableTargetKey, webViewReloadKey]);
   const mobileWebRemoteSession = mobileWebChatDeviceId
     ? (remoteSessionByDevice[mobileWebChatDeviceId] ??
       remoteSessionByDeviceRef.current[mobileWebChatDeviceId])
