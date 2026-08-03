@@ -4,11 +4,24 @@ import * as path from 'path';
 
 import {
   canReusePersistentDesktopPublisher,
+  isPersistentDesktopPublisherPeerCapacityFailure,
   isPersistentDesktopPublisherReadyStatus,
   resolvePersistentDesktopPublisherArtifact,
 } from './persistent-desktop-publisher-process';
 
 describe('persistent desktop publisher process readiness', () => {
+  it('recognizes process-wide PeerConnection capacity exhaustion', () => {
+    expect(
+      isPersistentDesktopPublisherPeerCapacityFailure({
+        state: 'failed',
+        message: "Failed to construct 'RTCPeerConnection': Cannot create so many PeerConnections",
+      })
+    ).toBe(true);
+    expect(
+      isPersistentDesktopPublisherPeerCapacityFailure({ state: 'failed', message: 'viewer gone' })
+    ).toBe(false);
+  });
+
   it('does not treat an intermediate connected/ready state without a publisher session as published', () => {
     expect(isPersistentDesktopPublisherReadyStatus({ state: 'publishing' })).toBe(false);
     expect(isPersistentDesktopPublisherReadyStatus({ state: 'reconnecting' })).toBe(false);

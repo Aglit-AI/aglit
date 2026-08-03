@@ -20,6 +20,12 @@ export const isPersistentDesktopPublisherReadyStatus = (
   typeof status.publisherSessionId === 'string' &&
   status.publisherSessionId.trim().length > 0;
 
+export const isPersistentDesktopPublisherPeerCapacityFailure = (
+  status: PersistentDesktopPublisherStatus
+): boolean =>
+  status.state === 'failed' &&
+  /cannot create so many peerconnections/i.test(status.message?.trim() ?? '');
+
 export const canReusePersistentDesktopPublisher = (
   current: PersistentDesktopPublisherOrchestration | null,
   next: PersistentDesktopPublisherOrchestration
@@ -90,6 +96,7 @@ export const resolvePersistentDesktopPublisherArtifact = (
 
 class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
   private booted = false;
+  private peerConnectionCapacityExhausted = false;
   private published = false;
   private desired: PersistentDesktopPublisherOrchestration | null = null;
   private readonly requests = new Map<string, PersistentDesktopPublisherOrchestration>();
@@ -112,6 +119,9 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
       this.window.webContents.isCrashed?.() !== true &&
       this.pid !== undefined
     );
+  }
+  isPeerConnectionCapacityExhausted() {
+    return this.peerConnectionCapacityExhausted;
   }
   isReady() {
     return this.published;
@@ -195,6 +205,12 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
       this.booted = true;
       if (this.desired) this.window.webContents.send(channels.orchestrate, this.desired);
       this.settleRequest('boot');
+    }
+    if (isPersistentDesktopPublisherPeerCapacityFailure(status)) {
+      // Viewer requests are supersedable, but capacity exhaustion is process-wide. Retain the
+      // signal even if this viewer is already stale so the next orchestration replaces the
+      // hidden renderer instead of retrying forever in the exhausted Chromium process.
+      this.peerConnectionCapacityExhausted = true;
     }
     // Readiness is leased by the currently published Cloudflare session. A peer
     // reconnect invalidates the previous session immediately; retaining `true`

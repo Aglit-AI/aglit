@@ -22,6 +22,7 @@ export type PersistentDesktopPublisherOrchestration = {
 export type PersistentDesktopPublisherProcess = {
   readonly pid?: number;
   isAlive(): boolean;
+  isPeerConnectionCapacityExhausted?(): boolean;
   isReady?(): boolean;
   updateRelease(release: PersistentDesktopPublisherRelease): void | Promise<void>;
   orchestrate?(request: PersistentDesktopPublisherOrchestration): void | Promise<void>;
@@ -231,7 +232,11 @@ export class PersistentDesktopPublisherLifecycle {
       if (!current) {
         throw new Error('Persistent desktop publisher process is unavailable');
       }
-      if (!current.process.isAlive() || !current.process.orchestrate) {
+      if (
+        !current.process.isAlive() ||
+        current.process.isPeerConnectionCapacityExhausted?.() === true ||
+        !current.process.orchestrate
+      ) {
         await this.replaceCurrent(current.release, request);
         return null;
       }

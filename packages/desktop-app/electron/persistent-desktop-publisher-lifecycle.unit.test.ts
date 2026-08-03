@@ -233,6 +233,42 @@ describe('PersistentDesktopPublisherLifecycle', () => {
     expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 626, alive: true });
   });
 
+  it('replaces a renderer when a superseded viewer left process-wide capacity exhausted', async () => {
+    const events: string[] = [];
+    const exhausted = makeProcess(630, events);
+    exhausted.isPeerConnectionCapacityExhausted = () => true;
+    exhausted.orchestrate = async request => {
+      events.push(`orchestrate:630:${request.viewerSessionId}`);
+    };
+    const replacement = makeProcess(631, events);
+    replacement.orchestrate = async request => {
+      events.push(`orchestrate:631:${request.viewerSessionId}`);
+    };
+    let attempt = 0;
+    const lifecycle = new PersistentDesktopPublisherLifecycle(() =>
+      attempt++ === 0 ? exhausted : replacement
+    );
+
+    await lifecycle.reconcile(release('publisher-v1'));
+    await lifecycle.orchestrate({
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      streamId: 'display-1',
+      streamType: 'desktop',
+      sessionId: 'chat-1',
+      workspaceId: 'workspace-1',
+      viewerSessionId: 'viewer-current',
+    });
+
+    expect(events).toEqual([
+      'ready:630',
+      'orchestrate:631:viewer-current',
+      'ready:631',
+      'stop:630',
+    ]);
+    expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 631, alive: true });
+  });
+
   it('supersedes a hung viewer orchestration with the newest control session', async () => {
     const events: string[] = [];
     const process = makeProcess(650, events);
