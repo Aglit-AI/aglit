@@ -4,6 +4,8 @@ export interface AutomaticProviderOwnership {
   priority?: 'p0' | 'p1' | 'p2';
 }
 
+export type AutomaticProviderCapacityScope = 'all' | 'task';
+
 export interface AutomaticProviderReservation {
   id: string;
   release: () => void;
@@ -98,6 +100,7 @@ export class AutomaticProviderAdmissionController {
     reservationId: string;
     ownership: AutomaticProviderOwnership;
     activeOwnerships: readonly AutomaticProviderOwnership[];
+    capacityScope?: AutomaticProviderCapacityScope;
     maxConcurrent?: number;
     now?: number;
     reservationTtlMs?: number;
@@ -115,13 +118,18 @@ export class AutomaticProviderAdmissionController {
       ...options.activeOwnerships,
       ...reservationOwnerships,
     ]);
+    const isCapacityOwner = (ownership: AutomaticProviderOwnership): boolean =>
+      options.capacityScope !== 'task' || (ownership.taskIds?.length ?? 0) > 0;
+    const capacityActiveOwnerships = options.activeOwnerships.filter(isCapacityOwner);
+    const capacityActiveGroups = deduplicateAutomaticProviderOwnerships(capacityActiveOwnerships);
     const unownedReservationCount = reservationOwnerships.filter(reservation => {
+      if (!isCapacityOwner(reservation)) return false;
       const reservationKeys = ownershipKeys(reservation);
-      return !activeGroups.some(group => overlaps(group, reservationKeys));
+      return !capacityActiveGroups.some(group => overlaps(group, reservationKeys));
     }).length;
     // Resource capacity counts every resident provider tree, including duplicate trees for the
     // same session. Only a reservation already represented by a live owner is de-duplicated.
-    const activeCount = options.activeOwnerships.length + unownedReservationCount;
+    const activeCount = capacityActiveOwnerships.length + unownedReservationCount;
     const candidateKeys = ownershipKeys(options.ownership);
     if (groups.some(group => overlaps(group, candidateKeys))) {
       return { accepted: false, activeCount, reason: 'already_active' };

@@ -54,6 +54,40 @@ describe('AutomaticProviderAdmissionController', () => {
     expect(second).toMatchObject({ accepted: true, activeCount: 1 });
   });
 
+  it('admits five task providers without counting an interactive root session', () => {
+    const controller = new AutomaticProviderAdmissionController();
+    const activeOwnerships = [
+      { sessionIds: ['interactive-root'] },
+      ...Array.from({ length: 4 }, (_, index) => ({
+        sessionIds: [`task-session-${index}`],
+        taskIds: [`AGLE-${index}`],
+      })),
+    ];
+
+    expect(
+      controller.reserve({
+        reservationId: 'fifth-task',
+        ownership: { sessionIds: ['task-session-5'], taskIds: ['AGLE-5'] },
+        activeOwnerships,
+        capacityScope: 'task',
+        maxConcurrent: 5,
+      })
+    ).toMatchObject({ accepted: true, activeCount: 4 });
+
+    expect(
+      controller.reserve({
+        reservationId: 'sixth-task',
+        ownership: { sessionIds: ['task-session-6'], taskIds: ['AGLE-6'] },
+        activeOwnerships: [
+          ...activeOwnerships,
+          { sessionIds: ['task-session-5'], taskIds: ['AGLE-5'] },
+        ],
+        capacityScope: 'task',
+        maxConcurrent: 5,
+      })
+    ).toMatchObject({ accepted: false, activeCount: 5, reason: 'max_concurrency' });
+  });
+
   it('rejects overlapping task ownership even when session ids differ', () => {
     const controller = new AutomaticProviderAdmissionController();
     expect(

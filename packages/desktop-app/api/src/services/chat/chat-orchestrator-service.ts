@@ -657,6 +657,7 @@ export const reserveAutomaticProviderStart = (options: {
       priority: options.priority,
     },
     activeOwnerships: getActiveAutomaticProviderOwnerships(p0TaskIds),
+    capacityScope: options.source === 'task-scheduler' ? 'task' : 'all',
     maxConcurrent: getAutomaticProviderConcurrencyLimit(),
   });
   if (!result.accepted && options.suppressRejectionLog !== true) {
