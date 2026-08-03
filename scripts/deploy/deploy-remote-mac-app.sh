@@ -3065,11 +3065,10 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
-    if delta_unpacked_runtime_only:
-        # Runtime-only rollouts use a unique stage and must not recursively delete
-        # old app clones on the promotion critical path. Successful rollouts schedule
-        # the same cleanup in the background after releasing the guest deploy lock.
-        return
+    # Prune abandoned stages before every rollout, including runtime-only deploys.
+    # Running generations are protected below by both current markers and process checks.
+    # Skipping this on the fast path lets repeated candidates fill the guest before the
+    # next promotion, which can make the otherwise healthy serving app appear offline.
     generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
     tart_shell(
         vm_name,
@@ -4568,10 +4567,13 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
                 )
             active_generation_id = supervisor.get('activeGenerationId')
             active = (supervisor.get('generations') or {}).get(active_generation_id) or {}
+            health = active.get('lastHealth') or {}
             if (
-                active_generation_id
+                active_generation_id == expected_active_id
                 and reported_fingerprint == expected_fingerprint
                 and process_status.get('standby') is not True
+                and health.get('mainOk') is True
+                and health.get('remoteOk') is True
                 and (
                     active.get('desktopCaptureReady') is True
                     or skip_desktop_capture_ready_gate
@@ -4580,7 +4582,9 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
                 return status
             last_error = RuntimeError(
                 f'identity/continuity mismatch: pid={process_status.get("pid")}, '
-                f'build={reported_fingerprint}, active={supervisor.get("activeGenerationId")}, '
+                f'build={reported_fingerprint}, expectedActive={expected_active_id}, '
+                f'active={supervisor.get("activeGenerationId")}, '
+                f'mainOk={health.get("mainOk")}, remoteOk={health.get("remoteOk")}, '
                 f'desktopCaptureReady={active.get("desktopCaptureReady")}'
             )
         except Exception as error:
@@ -5787,14 +5791,11 @@ try:
                     print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or delta_unpacked_runtime_only
-                if (
-                    free_kib < guest_full_bundle_min_free_kib
-                    and not use_asar_patch
-                ):
-                    print(
-                        f'guest free space is low ({free_kib} KiB), but this is a managed '
-                        'full-bundle rollout; continuing with supervised staged promotion '
-                        'instead of falling back to unsafe in-place delta deploy'
+                if free_kib < guest_full_bundle_min_free_kib:
+                    raise RuntimeError(
+                        f'guest free space is too low for an isolated managed rollout '
+                        f'({free_kib} KiB available; {guest_full_bundle_min_free_kib} KiB required); '
+                        'preserving the serving generation and refusing to create a candidate stage'
                     )
             if use_asar_patch:
                 print('cloning the canonical guest app and applying the runtime delta to an isolated stage')
@@ -6008,6 +6009,10 @@ done''',
                     print('supervisor build is unchanged; promoting the isolated stage without restart')
                 supervised_promote_attempted = True
                 requested_generation_id = generation_id
+                expected_promoted_supervisor_fingerprint = (
+                    (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                    or (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                )
                 result = promote_supervised_generation(
                     vm_name,
                     promotion_app_path,
@@ -6132,40 +6137,94 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                 except Exception:
                     pass
             if supervised_promote_attempted:
-                # The tart exec for promote can exit non-zero because the injected Python client script
-                # had a post-success exception (e.g. in the retry logic or response parsing), even though
-                # the supervisor actually performed the promote (the stdout contains the success JSON with
-                # the new generation ready + remoteOk true). In that case we still want to treat the guest
-                # step as success so the overall deploy doesn't fail and the new gen becomes active for
-                # desktop-remote.
-                # The supervisor already logged the success and switched the active gen.
-                stdout_text = getattr(locals().get('result', None), 'stdout', b'') or b''
-                if b'"success": true' in stdout_text or b'success":true' in stdout_text:
-                    print('supervised promotion reported success in stdout (client script had a post-success exception); treating as successful for desktop-remote handoff')
-                else:
-                    print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
-                    if recovered_canonical_generation_is_ready(
+                # A supervisor handoff can close the client transport after promotion has already
+                # committed. Never infer success from stale stdout or from any healthy generation:
+                # verify the exact requested generation, controller fingerprint, runtime health,
+                # desktop capture, and stable alias before recovering the rollout as successful.
+                try:
+                    recovered_status = verify_managed_supervisor_handoff(
                         vm_name,
                         supervisor_port,
-                        target_app,
-                        stage_app,
+                        requested_generation_id,
+                        expected_promoted_supervisor_fingerprint,
+                    )
+                    if not supervisor_supports_safe_promotion(
+                        vm_name, supervisor_port, status=recovered_status
                     ):
-                        elapsed_ms = int((time.time() - started_at) * 1000)
-                        print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
-                        if guest_lock_acquired:
-                            release_guest_deploy_lock(vm_name, slug)
-                            guest_lock_acquired = False
-                        try:
-                            schedule_guest_deploy_cache_prune(vm_name)
-                        except Exception as cleanup_exc:
-                            print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
-                        results.append({
-                            'deviceId': device_id,
-                            'deviceName': device_name,
-                            'vmName': vm_name,
-                            'elapsedMs': elapsed_ms,
-                        })
-                        continue
+                        raise RuntimeError(
+                            'recovered supervisor does not report the safe-promotion contract'
+                        )
+                    recovered_supervisor = (recovered_status or {}).get('supervisor') or {}
+                    recovered_generation = (
+                        (recovered_supervisor.get('generations') or {}).get(requested_generation_id)
+                        or {}
+                    )
+                    generation_app_path = recovered_generation.get('appPath')
+                    if not generation_app_path:
+                        raise RuntimeError(
+                            f'recovered generation {requested_generation_id} has no app path'
+                        )
+                    wait_for_public_alias_health(
+                        device_id,
+                        device_name,
+                        vm_name,
+                        requested_generation_id,
+                    )
+                    tart_shell(
+                        vm_name,
+                        f'''set -e
+mkdir -p {q(deploy_root)}/current
+printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+                        ''',
+                        timeout=20,
+                    )
+                    elapsed_ms = int((time.time() - started_at) * 1000)
+                    print(
+                        'supervised promotion transport failed after commit; recovered exact '
+                        f'generation {requested_generation_id} in {elapsed_ms / 1000:.1f}s'
+                    )
+                    if guest_lock_acquired:
+                        release_guest_deploy_lock(vm_name, slug)
+                        guest_lock_acquired = False
+                    try:
+                        schedule_guest_deploy_cache_prune(vm_name)
+                    except Exception as cleanup_exc:
+                        print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
+                    results.append({
+                        'deviceId': device_id,
+                        'deviceName': device_name,
+                        'vmName': vm_name,
+                        'elapsedMs': elapsed_ms,
+                    })
+                    continue
+                except Exception as exact_recovery_error:
+                    print(
+                        'exact promoted-generation recovery failed; preserving the prior active '
+                        f'generation and staged app: {exact_recovery_error}',
+                        file=sys.stderr,
+                    )
+                if recovered_canonical_generation_is_ready(
+                    vm_name,
+                    supervisor_port,
+                    target_app,
+                    stage_app,
+                ):
+                    elapsed_ms = int((time.time() - started_at) * 1000)
+                    print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
+                    if guest_lock_acquired:
+                        release_guest_deploy_lock(vm_name, slug)
+                        guest_lock_acquired = False
+                    try:
+                        schedule_guest_deploy_cache_prune(vm_name)
+                    except Exception as cleanup_exc:
+                        print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
+                    results.append({
+                        'deviceId': device_id,
+                        'deviceName': device_name,
+                        'vmName': vm_name,
+                        'elapsedMs': elapsed_ms,
+                    })
+                    continue
                     # A canonical swap can restart the launchd-owned supervisor and close the
                     # promotion response. Verify that recovery against the new bundle before
                     # restoring the old canonical app; restoring first makes recovery impossible
@@ -7431,11 +7490,10 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
-    if delta_unpacked_runtime_only:
-        # Runtime-only rollouts use a unique stage and must not recursively delete
-        # old app clones on the promotion critical path. Successful rollouts schedule
-        # the same cleanup in the background after releasing the guest deploy lock.
-        return
+    # Prune abandoned stages before every rollout, including runtime-only deploys.
+    # Running generations are protected below by both current markers and process checks.
+    # Skipping this on the fast path lets repeated candidates fill the guest before the
+    # next promotion, which can make the otherwise healthy serving app appear offline.
     generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
     tart_shell(
         vm_name,
@@ -8931,10 +8989,13 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
                 )
             active_generation_id = supervisor.get('activeGenerationId')
             active = (supervisor.get('generations') or {}).get(active_generation_id) or {}
+            health = active.get('lastHealth') or {}
             if (
-                active_generation_id
+                active_generation_id == expected_active_id
                 and reported_fingerprint == expected_fingerprint
                 and process_status.get('standby') is not True
+                and health.get('mainOk') is True
+                and health.get('remoteOk') is True
                 and (
                     active.get('desktopCaptureReady') is True
                     or skip_desktop_capture_ready_gate
@@ -8943,7 +9004,9 @@ def verify_managed_supervisor_handoff(vm_name, remote_port, expected_active_id, 
                 return status
             last_error = RuntimeError(
                 f'identity/continuity mismatch: pid={process_status.get("pid")}, '
-                f'build={reported_fingerprint}, active={supervisor.get("activeGenerationId")}, '
+                f'build={reported_fingerprint}, expectedActive={expected_active_id}, '
+                f'active={supervisor.get("activeGenerationId")}, '
+                f'mainOk={health.get("mainOk")}, remoteOk={health.get("remoteOk")}, '
                 f'desktopCaptureReady={active.get("desktopCaptureReady")}'
             )
         except Exception as error:
@@ -10138,14 +10201,11 @@ try:
                     print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or delta_unpacked_runtime_only
-                if (
-                    free_kib < guest_full_bundle_min_free_kib
-                    and not use_asar_patch
-                ):
-                    print(
-                        f'guest free space is low ({free_kib} KiB), but this is a managed '
-                        'full-bundle rollout; continuing with supervised staged promotion '
-                        'instead of falling back to unsafe in-place delta deploy'
+                if free_kib < guest_full_bundle_min_free_kib:
+                    raise RuntimeError(
+                        f'guest free space is too low for an isolated managed rollout '
+                        f'({free_kib} KiB available; {guest_full_bundle_min_free_kib} KiB required); '
+                        'preserving the serving generation and refusing to create a candidate stage'
                     )
             if use_asar_patch:
                 print('cloning the canonical guest app and applying the runtime delta to an isolated stage')
@@ -10357,6 +10417,10 @@ done''',
                     print('supervisor build is unchanged; promoting the isolated stage without restart')
                 supervised_promote_attempted = True
                 requested_generation_id = generation_id
+                expected_promoted_supervisor_fingerprint = (
+                    (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
+                    or (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
+                )
                 result = promote_supervised_generation(
                     vm_name,
                     promotion_app_path,
@@ -10481,40 +10545,94 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                 except Exception:
                     pass
             if supervised_promote_attempted:
-                # The tart exec for promote can exit non-zero because the injected Python client script
-                # had a post-success exception (e.g. in the retry logic or response parsing), even though
-                # the supervisor actually performed the promote (the stdout contains the success JSON with
-                # the new generation ready + remoteOk true). In that case we still want to treat the guest
-                # step as success so the overall deploy doesn't fail and the new gen becomes active for
-                # desktop-remote.
-                # The supervisor already logged the success and switched the active gen.
-                stdout_text = getattr(locals().get('result', None), 'stdout', b'') or b''
-                if b'"success": true' in stdout_text or b'success":true' in stdout_text:
-                    print('supervised promotion reported success in stdout (client script had a post-success exception); treating as successful for desktop-remote handoff')
-                else:
-                    print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
-                    if recovered_canonical_generation_is_ready(
+                # A supervisor handoff can close the client transport after promotion has already
+                # committed. Never infer success from stale stdout or from any healthy generation:
+                # verify the exact requested generation, controller fingerprint, runtime health,
+                # desktop capture, and stable alias before recovering the rollout as successful.
+                try:
+                    recovered_status = verify_managed_supervisor_handoff(
                         vm_name,
                         supervisor_port,
-                        target_app,
-                        stage_app,
+                        requested_generation_id,
+                        expected_promoted_supervisor_fingerprint,
+                    )
+                    if not supervisor_supports_safe_promotion(
+                        vm_name, supervisor_port, status=recovered_status
                     ):
-                        elapsed_ms = int((time.time() - started_at) * 1000)
-                        print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
-                        if guest_lock_acquired:
-                            release_guest_deploy_lock(vm_name, slug)
-                            guest_lock_acquired = False
-                        try:
-                            schedule_guest_deploy_cache_prune(vm_name)
-                        except Exception as cleanup_exc:
-                            print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
-                        results.append({
-                            'deviceId': device_id,
-                            'deviceName': device_name,
-                            'vmName': vm_name,
-                            'elapsedMs': elapsed_ms,
-                        })
-                        continue
+                        raise RuntimeError(
+                            'recovered supervisor does not report the safe-promotion contract'
+                        )
+                    recovered_supervisor = (recovered_status or {}).get('supervisor') or {}
+                    recovered_generation = (
+                        (recovered_supervisor.get('generations') or {}).get(requested_generation_id)
+                        or {}
+                    )
+                    generation_app_path = recovered_generation.get('appPath')
+                    if not generation_app_path:
+                        raise RuntimeError(
+                            f'recovered generation {requested_generation_id} has no app path'
+                        )
+                    wait_for_public_alias_health(
+                        device_id,
+                        device_name,
+                        vm_name,
+                        requested_generation_id,
+                    )
+                    tart_shell(
+                        vm_name,
+                        f'''set -e
+mkdir -p {q(deploy_root)}/current
+printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+                        ''',
+                        timeout=20,
+                    )
+                    elapsed_ms = int((time.time() - started_at) * 1000)
+                    print(
+                        'supervised promotion transport failed after commit; recovered exact '
+                        f'generation {requested_generation_id} in {elapsed_ms / 1000:.1f}s'
+                    )
+                    if guest_lock_acquired:
+                        release_guest_deploy_lock(vm_name, slug)
+                        guest_lock_acquired = False
+                    try:
+                        schedule_guest_deploy_cache_prune(vm_name)
+                    except Exception as cleanup_exc:
+                        print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
+                    results.append({
+                        'deviceId': device_id,
+                        'deviceName': device_name,
+                        'vmName': vm_name,
+                        'elapsedMs': elapsed_ms,
+                    })
+                    continue
+                except Exception as exact_recovery_error:
+                    print(
+                        'exact promoted-generation recovery failed; preserving the prior active '
+                        f'generation and staged app: {exact_recovery_error}',
+                        file=sys.stderr,
+                    )
+                if recovered_canonical_generation_is_ready(
+                    vm_name,
+                    supervisor_port,
+                    target_app,
+                    stage_app,
+                ):
+                    elapsed_ms = int((time.time() - started_at) * 1000)
+                    print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
+                    if guest_lock_acquired:
+                        release_guest_deploy_lock(vm_name, slug)
+                        guest_lock_acquired = False
+                    try:
+                        schedule_guest_deploy_cache_prune(vm_name)
+                    except Exception as cleanup_exc:
+                        print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
+                    results.append({
+                        'deviceId': device_id,
+                        'deviceName': device_name,
+                        'vmName': vm_name,
+                        'elapsedMs': elapsed_ms,
+                    })
+                    continue
                     # A canonical swap can restart the launchd-owned supervisor and close the
                     # promotion response. Verify that recovery against the new bundle before
                     # restoring the old canonical app; restoring first makes recovery impossible

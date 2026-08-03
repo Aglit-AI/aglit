@@ -432,6 +432,36 @@ test('managed supervisor handoff falls back to Tart when guest SSH is saturated'
   }
 });
 
+test('managed supervisor handoff verifies the exact healthy active generation', () => {
+  const verifications = macDeployScript.match(
+    /def verify_managed_supervisor_handoff[\s\S]*?(?=\ndef supervisor_supports_safe_promotion)/g
+  );
+  assert.equal(verifications?.length, 2);
+  for (const verification of verifications) {
+    assert.match(verification, /active_generation_id == expected_active_id/);
+    assert.match(verification, /health\.get\('mainOk'\) is True/);
+    assert.match(verification, /health\.get\('remoteOk'\) is True/);
+    assert.match(verification, /reported_fingerprint == expected_fingerprint/);
+    assert.doesNotMatch(verification, /\n\s+active_generation_id\n/);
+  }
+});
+
+test('post-commit transport failure recovers only the requested promoted generation', () => {
+  const recoveries = macDeployScript.match(
+    /if supervised_promote_attempted:[\s\S]*?(?=\n\s+if recovered_canonical_generation_is_ready\()/g
+  );
+  assert.equal(recoveries?.length, 2);
+  for (const recovery of recoveries) {
+    assert.match(recovery, /verify_managed_supervisor_handoff\([\s\S]*requested_generation_id/);
+    assert.match(recovery, /expected_promoted_supervisor_fingerprint/);
+    assert.match(recovery, /supervisor_supports_safe_promotion/);
+    assert.match(recovery, /wait_for_public_alias_health\([\s\S]*requested_generation_id/);
+    assert.match(recovery, /results\.append\(/);
+    assert.match(recovery, /continue/);
+    assert.doesNotMatch(recovery, /stdout_text/);
+  }
+});
+
 test('managed guest shell is SSH-first with Tart fallback', () => {
   const shellDefinitions = macDeployScript.match(
     /def tart_shell[\s\S]*?(?=\ndef guest_path_exists)/g
@@ -487,14 +517,20 @@ test('post-deploy readiness accepts healthy stable alias when guest shell is sat
   );
 });
 
-test('runtime-only rollout skips recursive cache pruning on its critical path', () => {
+test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk staging', () => {
   const pruneDefinitions = macDeployScript.match(
     /def prune_guest_deploy_cache[\s\S]*?(?=\ndef sync_host_app_to_guest)/g
   );
   assert.equal(pruneDefinitions?.length, 2);
   for (const definition of pruneDefinitions) {
-    assert.match(definition, /if delta_unpacked_runtime_only:\s*(?:#[^\n]*\n\s*)+return/);
+    assert.doesNotMatch(definition, /if delta_unpacked_runtime_only:\s*(?:#[^\n]*\n\s*)+return/);
+    assert.match(definition, /find "\$deploy_root" -maxdepth 1 -type d/);
   }
+  const lowDiskGuards = macDeployScript.match(
+    /if free_kib < guest_full_bundle_min_free_kib:\s*raise RuntimeError\([\s\S]*?refusing to create a candidate stage/g
+  );
+  assert.equal(lowDiskGuards?.length, 2);
+  assert.doesNotMatch(macDeployScript, /guest free space is low[\s\S]{0,200}continuing with supervised staged promotion/);
 });
 
 test('runtime-only desktop rollout preserves only a healthy source-matching host iOS bridge', () => {
