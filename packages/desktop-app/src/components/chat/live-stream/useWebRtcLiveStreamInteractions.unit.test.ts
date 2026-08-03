@@ -224,6 +224,7 @@ const InteractionHarness = ({
     }),
     createElement('input', {
       'data-testid': 'type-input',
+      ref: interactions.typeInputRef,
       value: interactions.typeInput,
       onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
         interactions.setTypeInput(event.target.value),
@@ -1423,6 +1424,23 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     const marker = 'AGLIT-ATOMIC-TYPE-0802-all-characters-arrive-together';
 
     fireEvent.change(screen.getByTestId('type-input'), { target: { value: marker } });
+    fireEvent.click(screen.getByTestId('type-submit'));
+
+    expect(payloads.filter(payload => payload.type === 'type')).toEqual([
+      expect.objectContaining({
+        type: 'type',
+        text: marker,
+      }),
+    ]);
+  });
+
+  it('submits a native editor value that arrives before React state commits', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const marker = 'AGLIT-ATOMIC-NATIVE-TYPE-0802-C';
+    const input = screen.getByTestId('type-input') as HTMLInputElement;
+
+    input.value = marker;
     fireEvent.click(screen.getByTestId('type-submit'));
 
     expect(payloads.filter(payload => payload.type === 'type')).toEqual([

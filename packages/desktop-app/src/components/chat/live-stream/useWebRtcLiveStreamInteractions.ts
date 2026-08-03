@@ -4732,7 +4732,11 @@ export const useWebRtcLiveStreamInteractions = ({
   ]);
 
   const handleTypeSubmit = useCallback(() => {
-    const value = typeInput;
+    // Native mobile automation and some IME/secure-input paths can update the DOM value
+    // without React committing the controlled-input state before the user taps Send.
+    // Read the focused editor at the submission boundary so the entire visible value is
+    // dispatched once instead of sending stale/empty state or replaying character events.
+    const value = typeInputRef.current?.value || typeInput;
     if (!value || !interaction.isReady) {
       return;
     }
