@@ -134,7 +134,7 @@ describe('cross-generation task process discovery', () => {
     ).not.toBe(first);
   });
 
-  it('continues an explicitly selected failed run in its existing session', async () => {
+  it('restores and continues a missing durable run in its existing session', async () => {
     const service = createService() as any;
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-failed-continuation-'));
     const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
@@ -171,9 +171,19 @@ describe('cross-generation task process discovery', () => {
 
     service.leaseOwnerId = 'test-owner';
     service.pendingUserMessageService.discardMatching = jest.fn();
+    service.taskService.listTaskRuns.mockResolvedValue([persistedRun]);
     service.taskService.getTaskRun = jest.fn(async () => persistedRun);
     service.taskService.recordTaskRun.mockImplementation(async (_taskId: string, run: any) => run);
-    let durableState = 'failed';
+    let durableState: string | null = null;
+    service.taskRunEnqueue = {
+      enqueue: jest.fn(async () => {
+        durableState = 'waiting';
+        return {
+          run: { ...failedRun, state: durableState },
+          deduplicated: false,
+        };
+      }),
+    };
     service.durableRuntime = {
       list: jest.fn(async () => []),
       setState: jest.fn(async () => {
@@ -184,7 +194,9 @@ describe('cross-generation task process discovery', () => {
         durableState = 'running';
         return true;
       }),
-      get: jest.fn(async () => ({ ...failedRun, state: durableState })),
+      get: jest.fn(async () =>
+        durableState === null ? null : { ...failedRun, state: durableState }
+      ),
     };
     service.toolsProviderService.executeTool.mockResolvedValue({ isError: false, content: [] });
     service.tick = jest.fn();
@@ -204,6 +216,16 @@ describe('cross-generation task process discovery', () => {
       expect(service.durableRuntime.setState).toHaveBeenCalledWith(failedRun.id, 'paused');
       expect(service.durableRuntime.resume).toHaveBeenCalledWith(failedRun.id);
       expect(service.durableRuntime.list).not.toHaveBeenCalled();
+      expect(service.taskRunEnqueue.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          taskId: task.id,
+          runId: failedRun.id,
+          sessionId: failedRun.sessionId,
+          trigger: expect.objectContaining({
+            key: `restored-continuation:${failedRun.id}`,
+          }),
+        })
+      );
       expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
         task.id,
         expect.objectContaining({ id: failedRun.id, status: 'running' })

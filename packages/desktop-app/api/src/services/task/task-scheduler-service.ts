@@ -3844,14 +3844,42 @@ export class TaskSchedulerService {
     const agentId = getConfiguredTaskAgentId(task);
     if (!sessionId || !agentId) return null;
 
-    const persistedRuns = input.runId ? [] : await this.taskService.listTaskRuns(task.id);
-    const persistedRunId = persistedRuns.find(
+    const persistedRuns = await this.taskService.listTaskRuns(task.id);
+    const persistedRun = persistedRuns.find(
       candidate =>
-        candidate.chatSessionId === sessionId ||
-        this.getTaskRunProviderSessionIds(candidate).includes(sessionId)
-    )?.id;
-    const selectedRunId = input.runId || persistedRunId;
-    const directlySelectedRun = selectedRunId ? await this.durableRuntime.get(selectedRunId) : null;
+        (!input.runId || candidate.id === input.runId) &&
+        (candidate.chatSessionId === sessionId ||
+          this.getTaskRunProviderSessionIds(candidate).includes(sessionId))
+    );
+    const selectedRunId = input.runId || persistedRun?.id;
+    let directlySelectedRun = selectedRunId ? await this.durableRuntime.get(selectedRunId) : null;
+    if (!directlySelectedRun && selectedRunId && persistedRun?.id === selectedRunId) {
+      const restored = await this.taskRunEnqueue.enqueue({
+        taskId: task.id,
+        runId: selectedRunId,
+        sessionId,
+        priority: task.priority === 'p0' || task.priority === 'p1' ? task.priority : 'p2',
+        trigger: {
+          kind: 'manual',
+          key: `restored-continuation:${selectedRunId}`,
+          occurredAt: Date.parse(persistedRun.startedAt),
+          payload: { recoveredFromPersistedProjection: true },
+        },
+      });
+      if (restored.run.id !== selectedRunId) return null;
+      if (
+        restored.run.state === 'waiting' &&
+        !(await this.durableRuntime.setState(selectedRunId, 'paused'))
+      ) {
+        return null;
+      }
+      directlySelectedRun = await this.durableRuntime.get(selectedRunId);
+      appendTaskSchedulerDebugLog('durable_runtime.missing_continuation_restored', {
+        taskId: task.id,
+        runId: selectedRunId,
+        sessionId,
+      });
+    }
     const run = selectedRunId
       ? directlySelectedRun?.taskId === task.id && directlySelectedRun.sessionId === sessionId
         ? directlySelectedRun
