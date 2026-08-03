@@ -905,6 +905,48 @@ describe('TaskService email trigger runtime state', () => {
     expect((await taskService.getTask(second.id))?.status).toBe('active');
   });
 
+  it('uses the durable task binding when several tasks share the session', async () => {
+    const first = await taskService.createTask({
+      name: 'Historical shared-session objective',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    const current = await taskService.createTask({
+      name: 'Current shared-session objective',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    for (const task of [first, current]) {
+      await taskService.ensureTaskForChatSession({
+        taskId: task.id,
+        sessionId: 'durably-bound-shared-session',
+        agentId: 'aglit-agle-agent',
+        workspaceId: 'ws_aglit',
+        title: task.name,
+      });
+    }
+    const sessionDir = path.join(tempRoot, 'sessions', 'durably-bound-shared-session');
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'session-config.json'),
+      JSON.stringify({ taskId: current.id }),
+      'utf8'
+    );
+
+    const resolved = await taskService.resolveTaskBySessionId('durably-bound-shared-session');
+    const completed = await taskService.applyChatSessionTaskLifecycleEvent(
+      'durably-bound-shared-session',
+      'session_stopped',
+      'Current objective stopped.'
+    );
+
+    expect(resolved?.id).toBe(current.id);
+    expect(completed?.id).toBe(current.id);
+    expect(completed?.status).toBe('completed');
+    expect((completed as any)?.resolution).toBe('cancelled');
+    expect((await taskService.getTask(first.id))?.status).toBe('active');
+  });
+
   it('keeps ordinary list and get reads free of storage mutations and sync log writes', async () => {
     const task = await taskService.createTask({
       name: 'Read-only lifecycle projection',

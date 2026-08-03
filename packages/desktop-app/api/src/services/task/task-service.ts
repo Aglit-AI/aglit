@@ -1657,11 +1657,30 @@ export class TaskService {
       includeSessionMetadata: false,
     });
     const matches = tasks.filter(task => getTaskChatSessionId(task) === normalizedSessionId);
+    if (matches.length === 1) {
+      return matches[0];
+    }
+    if (matches.length > 1) {
+      try {
+        const sessionPath = resolveSessionPath(this.storageManager, {
+          sessionId: normalizedSessionId,
+        });
+        const sessionConfig = JSON.parse(
+          fs.readFileSync(path.join(sessionPath, SESSION_CONFIG_FILENAME), 'utf8')
+        ) as Record<string, unknown>;
+        const configuredTaskId = toTrimmedString(sessionConfig.taskId);
+        if (configuredTaskId) {
+          return matches.find(task => task.id === configuredTaskId) ?? null;
+        }
+      } catch {
+        // Historical shared sessions may not have a durable current-task binding.
+      }
+    }
     // Session ids are not task ids. Long-lived native sessions may legitimately be reused by
     // several task objectives, so mutating the first match would make lifecycle events from one
-    // task rename, pause, complete, or cancel another task. Ambiguous callers must provide a
-    // task-scoped path instead of guessing ownership from shared chat state.
-    return matches.length === 1 ? matches[0] : null;
+    // task rename, pause, complete, or cancel another task. Only the session's explicit durable
+    // taskId may disambiguate ownership; otherwise callers must provide a task-scoped path.
+    return null;
   }
 
   private readChatSessionConfigForTask(task: Task): Record<string, unknown> | null {
