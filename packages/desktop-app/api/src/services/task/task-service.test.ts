@@ -527,6 +527,39 @@ describe('TaskService email trigger runtime state', () => {
     expect(attachLatestRun).not.toHaveBeenCalled();
   });
 
+  it('repairs an auto-generated chat objective from the current task record before execution', async () => {
+    const task = await taskService.createTask({
+      name: 'Validate mobile notifications',
+      description: 'Confirm the physical iPhone receives task progression updates.',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+      trigger: [{ type: 'manual' }],
+      sequence: {
+        tool: {
+          id: 'task-chat-stale-objective',
+          type: 'call-tool',
+          label: 'Continue task',
+          description: 'Send the task objective to the owning agent.',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'root-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Push an unrelated old commit.',
+              create_session_id: '{{workflow.sessionId}}',
+            },
+          },
+        },
+      },
+    } as any);
+
+    const executable = await taskService.getTaskForExecution(task.id);
+
+    expect((executable as any)?.sequence.tool.config.arguments.message).toBe(
+      'Validate mobile notifications\n\nConfirm the physical iPhone receives task progression updates.'
+    );
+  });
+
   it('reads an exact bundled task directly without waiting for a workspace snapshot', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-bundled-execution-task-'));
     writeBundledWorkspace(bundleRoot, {

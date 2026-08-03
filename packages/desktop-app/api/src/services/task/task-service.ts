@@ -229,6 +229,39 @@ const isPlaceholderChatTaskSequence = (sequence: unknown): boolean => {
   );
 };
 
+const synchronizeGeneratedChatTaskObjective = (task: Task): Task => {
+  const root = asRecord(task.sequence);
+  const tool = asRecord(root?.tool);
+  const config = asRecord(tool?.config);
+  const args = asRecord(config?.arguments);
+  if (
+    tool?.type !== 'call-tool' ||
+    tool.label !== 'Continue task' ||
+    tool.description !== 'Send the task objective to the owning agent.' ||
+    config?.toolId !== TOOL_IDS.chat ||
+    args?.action !== 'send_message'
+  ) {
+    return task;
+  }
+
+  const name = toTrimmedString(task.name) ?? 'Task';
+  const description = toTrimmedString(task.description);
+  const objective = description ? `${name}\n\n${description}` : name;
+  if (args.message === objective) {
+    return task;
+  }
+
+  const repaired = cloneBundledTaskDefinition(task) as Task;
+  const repairedRoot = asRecord(repaired.sequence);
+  const repairedTool = asRecord(repairedRoot?.tool);
+  const repairedConfig = asRecord(repairedTool?.config);
+  const repairedArgs = asRecord(repairedConfig?.arguments);
+  if (repairedArgs) {
+    repairedArgs.message = objective;
+  }
+  return repaired;
+};
+
 const getLatestRunToolResult = (
   run: TaskRunDetail | null | undefined
 ): Record<string, unknown> | null => {
@@ -2906,7 +2939,9 @@ export class TaskService {
   async getTaskForExecution(taskId: string, workspaceId?: string): Promise<Task | null> {
     const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
     if (bundledTask) {
-      const admission = validateTaskDefinition(bundledTask, { persisted: false });
+      const admission = validateTaskDefinition(synchronizeGeneratedChatTaskObjective(bundledTask), {
+        persisted: false,
+      });
       if (!admission.accepted) {
         throw new Error(`Bundled task definition rejected: ${JSON.stringify(admission.rejection)}`);
       }
@@ -2918,7 +2953,9 @@ export class TaskService {
     if (managed) {
       const runtimeState = await this.getManagedTaskRuntimeState(canonicalTaskId);
       const admission = validateTaskDefinition(
-        this.applyManagedTaskRuntimeState(managed.task, runtimeState),
+        synchronizeGeneratedChatTaskObjective(
+          this.applyManagedTaskRuntimeState(managed.task, runtimeState)
+        ),
         { persisted: false }
       );
       if (!admission.accepted) {
@@ -2937,7 +2974,8 @@ export class TaskService {
       if (isTaskExpired(local)) {
         return null;
       }
-      const admission = migrateAndValidatePersistedTaskDefinition(local);
+      const objectiveSynchronized = synchronizeGeneratedChatTaskObjective(local);
+      const admission = migrateAndValidatePersistedTaskDefinition(objectiveSynchronized);
       if (!admission.accepted) {
         appendTaskServiceDebugLog('task_definition.execution_rejected', {
           taskId: canonicalTaskId,
@@ -2945,7 +2983,7 @@ export class TaskService {
         });
         return null;
       }
-      if (admission.migrated) {
+      if (admission.migrated || objectiveSynchronized !== local) {
         await this.storageManager.put(
           TASK_DATABASE,
           this.getTaskKey(canonicalTaskId),
