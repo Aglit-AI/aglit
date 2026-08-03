@@ -132,6 +132,19 @@ test('Root agent delegation prompt inherits provider settings by default', () =>
   assert.doesNotMatch(systemPrompt, /Prefer `provider: "aglit"`/i);
 });
 
+test('Root agent prompt foregrounds the exact blocked input surface before asking the user', () => {
+  assert.match(
+    systemPrompt,
+    /before requesting a genuinely unavailable credential, MFA code, CAPTCHA/i
+  );
+  assert.match(
+    systemPrompt,
+    /foreground the exact browser tab, native dialog, app window, or device stream/i
+  );
+  assert.match(systemPrompt, /focus the intended input control/i);
+  assert.match(systemPrompt, /Do not leave the user hunting for the blocked surface/i);
+});
+
 test('Root agent prompt keeps architecture documentation current during implementation', () => {
   assert.match(
     systemPrompt,
