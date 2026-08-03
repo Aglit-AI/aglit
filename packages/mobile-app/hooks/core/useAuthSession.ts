@@ -9,6 +9,7 @@ import {
   buildNativeFacebookOAuthAuthorizeUrl,
   createNativeFacebookOAuthState,
 } from '../../auth/mobileOAuth';
+import { classifyMobileRefreshFailure } from '../../auth/mobileRefreshFailurePolicy';
 import { resolveRuntimeGoogleLoginPolicy } from '../../auth/googleLoginRuntimePolicy';
 import {
   API_BASE_URL,
@@ -49,6 +50,7 @@ const X_OAUTH_REQUEST_STORAGE_KEY = 'aglit_x_oauth_request';
 
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000;
 const REFRESH_MARGIN_MS = 60 * 1000;
+const TRANSIENT_REFRESH_RETRY_MS = 30 * 1000;
 const mobilePublicApiClient = createMobilePublicApiClient(API_BASE_URL);
 
 const clampExpiryToFallbackWindow = (expiresAt: number | null): number | null => {
@@ -418,6 +420,16 @@ export function useAuthSession(props: any) {
     ]
   );
 
+  const scheduleTransientRefreshRetry = useCallback(() => {
+    clearRefreshTimer();
+    refreshTimeoutRef.current = setTimeout(() => {
+      const fn = refreshAccessTokenRef.current;
+      if (fn) {
+        void fn();
+      }
+    }, TRANSIENT_REFRESH_RETRY_MS);
+  }, [clearRefreshTimer, refreshAccessTokenRef, refreshTimeoutRef]);
+
   const refreshAccessToken = useCallback(async () => {
     const refreshToken = refreshTokenRef.current;
     if (!refreshToken) {
@@ -465,12 +477,26 @@ export function useAuthSession(props: any) {
       const response = await Promise.race([fetchPromise, timeout]);
 
       if (!response.ok) {
-        if (response.status === 400 || response.status === 401 || response.status === 403) {
+        if (classifyMobileRefreshFailure(response.status) === 'invalid_credentials') {
           if (!hasMatchingAuthContext()) {
             console.warn('[auth] Ignoring stale refresh auth failure after auth context changed', {
               providerAtStart,
               currentProvider: oauthProviderRef.current,
             });
+            setIsRestoringSession(false);
+            return;
+          }
+          if (publicSessionIdRef.current) {
+            console.warn(
+              '[auth] Refresh token is no longer valid; preserving cookie-backed session'
+            );
+            refreshTokenRef.current = null;
+            accessExpiryRef.current = null;
+            clearRefreshTimer();
+            await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
+            updateAccessToken(null);
+            setHasSession(true);
+            setAuthError(null);
             setIsRestoringSession(false);
             return;
           }
@@ -513,22 +539,15 @@ export function useAuthSession(props: any) {
       scheduleRefresh(accessExpiryRef.current);
       setIsRestoringSession(false);
     } catch (error) {
-      console.warn('Failed to refresh access token', error);
+      console.warn('[auth] Transient access-token refresh failure; preserving session', error);
       if (!hasMatchingAuthContext()) {
         setIsRestoringSession(false);
         return;
       }
-      refreshTokenRef.current = null;
-      accessExpiryRef.current = null;
-      publicSessionIdRef.current = null;
-      csrfTokenRef.current = null;
-      await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
-      await SecureStore.deleteItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY);
-      await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
-      updateAccessToken(null);
-      setHasSession(false);
-      setAuthError('We could not refresh your sign-in. Please sign in again.');
+      setHasSession(true);
+      setAuthError(null);
       setIsRestoringSession(false);
+      scheduleTransientRefreshRetry();
     }
   }, [
     accessExpiryRef,
@@ -536,6 +555,7 @@ export function useAuthSession(props: any) {
     applyAuthPayload,
     buildAuthHeaders,
     clearAuthState,
+    clearRefreshTimer,
     clampExpiryToFallbackWindow,
     csrfTokenRef,
     FALLBACK_ACCESS_TOKEN_TTL_MS,
@@ -547,6 +567,7 @@ export function useAuthSession(props: any) {
     refreshTokenRef,
     refreshAccessTokenRef,
     scheduleRefresh,
+    scheduleTransientRefreshRetry,
     setHasSession,
     setIsRestoringSession,
     updateAccessToken,
