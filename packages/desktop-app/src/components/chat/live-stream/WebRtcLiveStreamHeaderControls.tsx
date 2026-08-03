@@ -759,7 +759,14 @@ export function WebRtcLiveStreamHeaderControls({
                     className={typePanelInputClass}
                   />
                   <button
-                    onClick={typeInput.length > 0 ? handleTypeSubmit : handleReturnKeySubmit}
+                    onClick={() => {
+                      const submittedValue = typeInputRef.current?.value || typeInput;
+                      if (submittedValue.length > 0) {
+                        handleTypeSubmit();
+                      } else {
+                        handleReturnKeySubmit();
+                      }
+                    }}
                     className={panelActionButtonClass}
                   >
                     {typeInput.length > 0 ? sendPreviewLabel : 'Return'}

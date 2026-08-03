@@ -191,4 +191,30 @@ describe('WebRtcLiveStreamHeaderControls', () => {
     expect(document.querySelector('[data-testid="webrtc-quick-type-panel"]')).toBeNull();
     expect(document.body.textContent).not.toContain('F1');
   });
+
+  it('submits the visible DOM value when native automation has not updated React state', () => {
+    Object.defineProperty(navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: 1,
+    });
+    const handleTypeSubmit = jest.fn();
+    const handleReturnKeySubmit = jest.fn();
+    renderControls({
+      handleReturnKeySubmit,
+      handleTypeSubmit,
+      showTypePanel: true,
+      typeInput: '',
+    });
+
+    const input = document.querySelector(
+      '[data-testid="webrtc-keyboard-panel"] input[placeholder="liveStream.visualWindow.typeTextPlaceholder"]'
+    ) as HTMLInputElement;
+    expect(input).toBeInstanceOf(HTMLInputElement);
+    input.value = 'atomic secure input';
+
+    getButtonByName('Return').click();
+
+    expect(handleTypeSubmit).toHaveBeenCalledTimes(1);
+    expect(handleReturnKeySubmit).not.toHaveBeenCalled();
+  });
 });

@@ -496,6 +496,17 @@ private func rememberInputAuthorization(at point: CGPoint) {
     if hitResult == .success, let hitElement {
         var targetPid: pid_t = 0
         if AXUIElementGetPid(hitElement, &targetPid) == .success, targetPid > 0 {
+            if hasSecureTextFieldSubrole(hitElement) || isEditableAXElement(hitElement) {
+                let focusResult = AXUIElementSetAttributeValue(
+                    hitElement,
+                    kAXFocusedAttribute as CFString,
+                    kCFBooleanTrue
+                )
+                sckLog(
+                    "Focused authorized input element pid=\(targetPid) result=\(focusResult.rawValue)",
+                    force: true
+                )
+            }
             rememberInputAuthorization(for: Int32(targetPid))
             return
         }
