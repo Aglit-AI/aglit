@@ -1732,6 +1732,12 @@ export class TaskSchedulerService {
     const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || null;
     const activeGeneration = await getActiveRuntimeGenerationIdentity();
     const activeGenerationId = activeGeneration?.generationId ?? null;
+    const configuredSupervisorPort = Number.parseInt(
+      process.env.AGLIT_RUNTIME_SUPERVISOR_PORT ?? '',
+      10
+    );
+    const hasConfiguredSupervisor =
+      Number.isFinite(configuredSupervisorPort) && configuredSupervisorPort > 0;
     // A bundled/HMR runtime can share the packaged app's production user-data directory while
     // still lacking a supervised generation identity. Treating that unnamed process as an
     // ordinary local scheduler lets it claim durable runs that the stable supervisor routes to
@@ -1741,7 +1747,8 @@ export class TaskSchedulerService {
     // may own the shared scheduler lease.
     if (
       !currentGenerationId &&
-      (Boolean(activeGenerationId) ||
+      (hasConfiguredSupervisor ||
+        Boolean(activeGenerationId) ||
         process.env.AGLIT_RUNTIME_MODE?.trim().toLowerCase() === 'bundled')
     ) {
       await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);

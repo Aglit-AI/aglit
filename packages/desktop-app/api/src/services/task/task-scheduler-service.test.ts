@@ -714,6 +714,21 @@ describe('TaskSchedulerService polling interval', () => {
     delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
   });
 
+  it('keeps an unnamed local scheduler fenced when supervisor state is temporarily unavailable', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-scheduler-local-fail-closed-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    delete process.env.AGLIT_DEPLOY_GENERATION_ID;
+    delete process.env.AGLIT_RUNTIME_MODE;
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+    jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('controller unavailable'));
+    const service = createConstructedService() as any;
+
+    await expect(service.tryOwnSchedulerLease('Scheduled')).resolves.toBe(false);
+    expect(fs.existsSync(service.leasePath)).toBe(false);
+
+    delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
+  });
+
   it('does not overlap ticks when a previous poll is still running', async () => {
     jest.useFakeTimers();
     delete process.env.AGLIT_TASK_POLL_INTERVAL_MS;
