@@ -82,12 +82,13 @@ never execute after the recovery boundary.
 
 Each viewer input subscription uses a dedicated publisher-side peer. SCTP channel ids are scoped to
 one peer connection, so the viewer's local channel id is discovery metadata only and must never be
-reused as the publisher id. The publisher first asks Cloudflare to attach the remote viewer channel,
-uses the returned publisher-local id to create its negotiated channel, and only then creates the
-browser-authored offer. That real application channel supplies the offer's data m-line; adding a
-second bootstrap channel can collide with the reserved id and is prohibited on this path. A missing
-or invalid target-side id fails closed and rebuilds the control peer rather than silently
-negotiating a mismatched channel or switching transports.
+reused as the publisher id. The publisher first establishes the peer's SCTP association with a
+browser-authored offer and bootstrap channel. It then asks Cloudflare to attach the remote viewer
+channel without waiting for subscriber acknowledgement, uses the returned publisher-local id to
+create its negotiated reliable channel, and starts the control handshake on that existing SCTP
+m-line without another SDP exchange. Asking `/datachannels/new` for the remote descriptor before
+establishing SCTP can return no numeric id; that response fails closed rather than retrying until
+Chromium exhausts its PeerConnection limit or silently switching transports.
 
 ```mermaid
 sequenceDiagram
@@ -95,6 +96,10 @@ sequenceDiagram
   participant SFU as Cloudflare control channel
   participant P as Persistent publisher
   participant API as Runtime input dispatch
+  P->>SFU: establish SCTP (browser offer + bootstrap channel)
+  P->>SFU: attach viewer input (no waitForAck)
+  SFU-->>P: publisher-local negotiated channel id
+  P->>P: create reliable negotiated channel on existing SCTP
   V->>SFU: inputControlHello(protocolVersion=2)
   SFU->>P: capability request
   P-->>V: inputControlReady(protocolVersion=2)

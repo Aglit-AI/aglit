@@ -1,7 +1,7 @@
 import { CloudflareRealtimePublisher } from './cloudflareRealtimePublisher';
 
 describe('CloudflareRealtimePublisher', () => {
-  it('negotiates the subscriber before acknowledging an already-open input channel', async () => {
+  it('establishes SCTP before subscribing and acknowledging an open input channel', async () => {
     const offer = { type: 'offer' as const, sdp: 'offer-sdp' };
     const answer = { type: 'answer' as const, sdp: 'answer-sdp' };
     const send = jest.fn();
@@ -53,6 +53,15 @@ describe('CloudflareRealtimePublisher', () => {
         },
       ],
     });
+    expect(api.establishDataChannelTransport.mock.invocationCallOrder[0]).toBeLessThan(
+      api.addDataChannels.mock.invocationCallOrder[0]
+    );
+    expect(inputPeer.createDataChannel).toHaveBeenNthCalledWith(1, 'server-events');
+    expect(inputPeer.createDataChannel).toHaveBeenNthCalledWith(
+      2,
+      'aglit-remote-desktop-input-v1',
+      { negotiated: true, id: 7, ordered: true }
+    );
     expect(channel.addEventListener).not.toHaveBeenCalledWith(
       'open',
       expect.any(Function),

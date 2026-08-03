@@ -324,12 +324,13 @@ export class CloudflareRealtimePublisher {
     });
     let transport: ViewerInputTransport | null = null;
     try {
-      // Reserve the remote subscription first so Cloudflare returns the SCTP id for this
-      // publisher peer. The viewer/source id belongs to a different peer connection and cannot
-      // be reused here. Creating the negotiated browser channel with the target-side id before
-      // the offer ensures the only offer already contains the real input channel. Do not ask the
-      // provider to wait for subscriber acknowledgement here: this peer cannot acknowledge until
-      // the descriptor id is returned and its negotiated channel is included in the first offer.
+      // Establish the SCTP association before adding the remote subscription. Cloudflare does not
+      // return a negotiated id from /datachannels/new for a brand-new publisher peer whose data
+      // transport has not been established yet. Once the shared SCTP m-line exists, negotiated
+      // channels can be created by id without another SDP exchange. Do not ask the provider to
+      // wait for subscriber acknowledgement here: the viewer cannot acknowledge until this
+      // subscription returns the id used to create the publisher-side negotiated channel.
+      await establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId);
       const response = await this.options.api.addDataChannels({
         sessionId: session.sessionId,
         dataChannels: [
@@ -375,9 +376,6 @@ export class CloudflareRealtimePublisher {
         negotiated: true,
         id: negotiatedId,
         ordered: true,
-      });
-      await establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId, {
-        createBootstrapChannel: false,
       });
       transport = { channel, peer, sessionId: session.sessionId };
       this.inputTransports.set(viewerSessionId, transport);
