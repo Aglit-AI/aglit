@@ -68,6 +68,7 @@ import {
   REMOTE_SURFACE_HOST_URL,
   WEB_GA_MEASUREMENT_ID,
   resolveRemoteAccessApiUrlForDevice,
+  resolveRemoteRuntimeBaseUrlForDevice,
 } from './config/mobileRuntimeConfig';
 import { fetchWithRetry } from './hooks/core/fetchWithRetry';
 import { useAuthSession } from './hooks/core/useAuthSession';
@@ -114,7 +115,7 @@ import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepa
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
 const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
 const remoteRuntimeClient = createRuntimeApiClient({
-  baseUrl: REMOTE_SURFACE_HOST_URL,
+  baseUrl: resolveRemoteRuntimeBaseUrlForDevice(null),
   context: 'remote',
 });
 const mobilePublicApiClient = createMobilePublicApiClient(API_BASE_URL);

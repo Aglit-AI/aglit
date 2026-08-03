@@ -67,4 +67,11 @@ describe('authenticated mobile shell layout', () => {
     expect(appSource).toContain('haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)');
     expect(appSource).toContain('const sessionSyncSource = haveSameOrigin');
   });
+
+  it('repairs remote sessions through the signed public API rather than the UI surface host', () => {
+    const appSource = fs.readFileSync(path.resolve(__dirname, 'App.tsx'), 'utf8');
+
+    expect(appSource).toContain('baseUrl: resolveRemoteRuntimeBaseUrlForDevice(null)');
+    expect(appSource).not.toContain('baseUrl: REMOTE_SURFACE_HOST_URL');
+  });
 });

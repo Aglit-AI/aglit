@@ -1044,6 +1044,13 @@ const buildUrlForContext = (
   const baseUrl = getBaseUrlForContext(context, scopedPath).replace(/\/$/, '');
 
   if (scopedPath.startsWith('/remote-access/')) {
+    if (context === 'remote' && /^https?:\/\//i.test(baseUrl)) {
+      try {
+        return `${new URL(baseUrl).origin}${scopedPath}`;
+      } catch {
+        // Fall through to the current page origin when the injected base is malformed.
+      }
+    }
     if (
       context === 'remote' &&
       typeof window !== 'undefined' &&

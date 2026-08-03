@@ -8,7 +8,7 @@ import {
   CONNECTION_LOST,
   DESKTOP_UNREACHABLE,
   TWO_FACTOR_REQUEST_TIMEOUT_MS,
-  REMOTE_SURFACE_HOST_URL,
+  resolveRemoteRuntimeBaseUrlForDevice,
 } from '../config/mobileRuntimeConfig';
 import { deriveECDHPublicKeyBase64 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
@@ -58,7 +58,7 @@ const isDesktopUnavailableResponse = (payload: any, status?: number): boolean =>
 };
 
 const remoteRuntimeClient = createRuntimeApiClient({
-  baseUrl: REMOTE_SURFACE_HOST_URL,
+  baseUrl: resolveRemoteRuntimeBaseUrlForDevice(null),
   context: 'remote',
 });
 

@@ -14,6 +14,7 @@ jest.mock('../config/api', () => ({
     return deviceIndex >= 0 ? (parts[deviceIndex + 1] ?? null) : null;
   },
   getRemoteSessionClientId: () => 'test-client-id',
+  getRemotePublicApiAuthHeaders: () => ({}),
   getRemoteSessionToken: () => null,
   getRemoteWorkspaceIdFromLocation: () => {
     const queryWorkspaceId = new URLSearchParams(window.location.search).get('workspaceId');
@@ -184,6 +185,7 @@ describe('RuntimeAPI remote routing', () => {
     await api.checkAuth();
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toMatch(/^https:\/\/example\.com\/remote-access\/api\/auth/);
     expect(String(url)).toContain('/remote-access/api/auth');
     expect(String(url)).toContain('workspaceId=ws_demo_123');
   });
