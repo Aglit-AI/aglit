@@ -3312,7 +3312,10 @@ const normalizeCustomOauthRedirectUri = (parsed: URL): string =>
 const isAllowedOauthRedirectUri = (redirectUri: string): boolean => {
   try {
     const parsed = new URL(redirectUri);
-    if (ALLOWED_OAUTH_REDIRECT_ORIGINS.has(parsed.origin)) {
+    const matchesAllowedOrigin = Array.from(ALLOWED_OAUTH_REDIRECT_ORIGINS).some(
+      allowedOrigin => new URL(allowedOrigin).origin === parsed.origin
+    );
+    if (matchesAllowedOrigin) {
       return true;
     }
     if (parsed.protocol === 'aglit-ai:' || parsed.protocol === 'aglit-ai-dev:') {

@@ -87,6 +87,10 @@ can preserve that form during an OAuth callback. Both forms are the same
 explicit unauthenticated bootstrap exception; adjacent or suffix-matching paths
 remain behind the deny-by-default authentication boundary.
 
+OAuth redirect validation compares a canonicalized `URL.origin` against the exact
+origin allowlist. Callback paths remain intact for the provider exchange, while
+origin authorization is independent of trailing-slash formatting.
+
 #### Get Current User Profile
 ```http
 GET /api/users/me

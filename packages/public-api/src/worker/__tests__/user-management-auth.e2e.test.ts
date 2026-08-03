@@ -1428,7 +1428,7 @@ describe('User management auth routes', () => {
     expect(payload.message).toBe('Invalid Apple identity token');
   });
 
-  it('creates a user with the Google OAuth code flow and sets auth cookies', async () => {
+  it('creates a user from the production Google OAuth callback and sets auth cookies', async () => {
     authState.tokenResult = {
       accessToken: 'access-token',
       refreshToken: 'refresh-token',
@@ -1467,7 +1467,7 @@ describe('User management auth routes', () => {
         body: JSON.stringify({
           provider: 'google',
           authorizationCode: 'auth-code',
-          redirectUri: 'http://localhost:6173/auth/callback',
+          redirectUri: 'https://app.aglit.ai/oauth/callback',
           oauthClientId: 'client',
         }),
       },
@@ -1497,7 +1497,7 @@ describe('User management auth routes', () => {
       'auth-code',
       'client',
       'secret',
-      'http://localhost:6173/auth/callback'
+      'https://app.aglit.ai/oauth/callback'
     );
   });
 
