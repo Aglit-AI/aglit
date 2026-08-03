@@ -607,13 +607,13 @@ function resolveDeployWorkspaceDir() {
   }
 
   if (canWriteWithinDir(REPO_ROOT)) {
-    warn(
+    console.warn(
       `Unable to use external deploy work dir ${DEFAULT_DEPLOY_WORKSPACE_DIR}; falling back to repo root.`
     );
     return REPO_ROOT;
   }
 
-  warn(
+  console.warn(
     `Unable to use external deploy work dir ${DEFAULT_DEPLOY_WORKSPACE_DIR} or repo root; falling back to desktop package dir.`
   );
   return DESKTOP_APP_DIR;
