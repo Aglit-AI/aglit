@@ -190,7 +190,11 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
 // Create Hono app with type safety
 export type WorkerContext = Context<{ Bindings: Env; Variables: Variables }>;
 
-const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+// Hono's non-strict router lets explicitly authorized routes serve both their
+// canonical form and a trailing-slash variant. The deny-by-default middleware
+// remains authoritative: public trailing-slash variants must still be listed
+// explicitly in USER_WORKER_ROOT_PUBLIC_ROUTES before any handler can run.
+const app = new Hono<{ Bindings: Env; Variables: Variables }>({ strict: false });
 app.use('*', async (c, next) => {
   initializeInfoLogging(c.env as Env);
   await next();
@@ -3262,7 +3266,7 @@ const USER_WORKER_ROOT_PUBLIC_ROUTES = [
   buildRouteMatcher('HEAD', /^\/api\/workspace-branding\/logo$/),
   buildRouteMatcher('OPTIONS', /^\/session\/sync$/),
   buildRouteMatcher('POST', /^\/session\/sync$/),
-  buildRouteMatcher('POST', /^\/create-with-oauth$/),
+  buildRouteMatcher('POST', /^\/create-with-oauth\/?$/),
   buildRouteMatcher('POST', /^\/auth\/email\/demo-eligibility$/),
   buildRouteMatcher('POST', /^\/auth\/email\/request-code$/),
   buildRouteMatcher('POST', /^\/auth\/email\/verify-code$/),

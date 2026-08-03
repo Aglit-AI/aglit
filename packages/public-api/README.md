@@ -81,6 +81,12 @@ Content-Type: application/json
 }
 ```
 
+The canonical path is shown above. The worker also accepts the trailing-slash
+form (`/api/users/create-with-oauth/`) because browser and edge normalization
+can preserve that form during an OAuth callback. Both forms are the same
+explicit unauthenticated bootstrap exception; adjacent or suffix-matching paths
+remain behind the deny-by-default authentication boundary.
+
 #### Get Current User Profile
 ```http
 GET /api/users/me

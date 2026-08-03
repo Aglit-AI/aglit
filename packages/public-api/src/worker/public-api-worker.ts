@@ -102,7 +102,10 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
 }
 
 // Create main Hono app
-const app = new Hono<{ Bindings: Env; Variables: RemoteAccessApiVariables }>();
+// Route authorization remains exact and deny-by-default, but the router must
+// preserve equivalent trailing-slash requests long enough for an explicitly
+// authorized mounted route to reach its handler.
+const app = new Hono<{ Bindings: Env; Variables: RemoteAccessApiVariables }>({ strict: false });
 const pushNotificationManagementApp = createPushNotificationManagementWorker(
   createPushNotificationManagementWorkerDependencies()
 );

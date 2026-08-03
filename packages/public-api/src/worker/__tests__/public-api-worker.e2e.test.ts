@@ -170,10 +170,13 @@ describe('Public API worker security and CORS', () => {
     expect(response.headers.get('location')).toBe('https://app.aglit.ai/remote-access');
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
-  it('allows the canonical mounted OAuth bootstrap through the parent boundary', async () => {
+  it.each([
+    'https://app.aglit.ai/api/users/create-with-oauth',
+    'https://app.aglit.ai/api/users/create-with-oauth/',
+  ])('allows the mounted OAuth bootstrap through the parent boundary at %s', async url => {
     const env = createEnv();
     const response = await app.request(
-      'https://app.aglit.ai/api/users/create-with-oauth',
+      url,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

@@ -16,13 +16,15 @@ describe('default deny auth policy', () => {
       return c.json({ error: 'Unauthorized' }, 401);
     };
 
-    const subApp = new Hono();
+    const subApp = new Hono({ strict: false });
     subApp.use(
       '*',
       createDefaultDenyAuthMiddleware(
         [
-          buildRouteMatcher('POST', /^\/create-with-oauth$/),
-          ...mountRouteMatchers('/api/users', [buildRouteMatcher('POST', /^\/create-with-oauth$/)]),
+          buildRouteMatcher('POST', /^\/create-with-oauth\/?$/),
+          ...mountRouteMatchers('/api/users', [
+            buildRouteMatcher('POST', /^\/create-with-oauth\/?$/),
+          ]),
         ],
         authMiddleware
       )
@@ -30,11 +32,15 @@ describe('default deny auth policy', () => {
     subApp.post('/create-with-oauth', c => c.json({ success: true }));
     subApp.get('/me', c => c.json({ success: true }));
 
-    const app = new Hono();
+    const app = new Hono({ strict: false });
     app.route('/api/users', subApp);
 
     const publicResponse = await app.request('/api/users/create-with-oauth', { method: 'POST' });
     expect(publicResponse.status).toBe(200);
+    const trailingSlashPublicResponse = await app.request('/api/users/create-with-oauth/', {
+      method: 'POST',
+    });
+    expect(trailingSlashPublicResponse.status).toBe(200);
 
     const protectedDenied = await app.request('/api/users/me', { method: 'GET' });
     expect(protectedDenied.status).toBe(401);
@@ -59,7 +65,7 @@ describe('default deny auth policy', () => {
     app.use(
       '*',
       createDefaultDenyAuthMiddleware(
-        mountRouteMatchers('/api/users', [buildRouteMatcher('POST', /^\/create-with-oauth$/)]),
+        mountRouteMatchers('/api/users', [buildRouteMatcher('POST', /^\/create-with-oauth\/?$/)]),
         authMiddleware
       )
     );
@@ -69,6 +75,9 @@ describe('default deny auth policy', () => {
       200
     );
     expect((await app.request('/api/admin/create-with-oauth', { method: 'POST' })).status).toBe(
+      401
+    );
+    expect((await app.request('/api/admin/create-with-oauth/', { method: 'POST' })).status).toBe(
       401
     );
   });
