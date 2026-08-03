@@ -60,10 +60,6 @@ export const mobileAppStyles = StyleSheet.create({
     gap: 12,
     backgroundColor: TRANSPARENT_BACKGROUND,
   },
-  mobileWebShellLoadingOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: APP_SURFACE_TOP_BACKGROUND,
-  },
   mobileWebShellLoadingText: {
     color: '#475569',
     fontSize: 13,

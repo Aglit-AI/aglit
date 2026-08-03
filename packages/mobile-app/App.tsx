@@ -2060,7 +2060,6 @@ function AppContent(): React.JSX.Element {
         bridgeScript={mobileWebBridgeScript}
         reloadKey={webViewReloadKey}
         loadingLabel="Opening chat"
-        isReady={isMobileWebViewRenderReady}
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
         safeAreaInsets={authenticatedWebContentInset}
         onMessage={handleWebViewMessage}

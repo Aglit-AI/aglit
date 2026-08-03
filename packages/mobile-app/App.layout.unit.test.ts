@@ -37,6 +37,9 @@ describe('authenticated mobile shell layout', () => {
     );
     expect(webViewSource).not.toContain('padding-bottom: var(--aglit-native-safe-area-bottom)');
     expect(webViewSource).toContain('touch-action: manipulation');
+    expect(webViewSource).toContain('pointerEvents="auto"');
+    expect(webViewSource).not.toContain("pointerEvents={isReady ? 'auto' : 'none'}");
+    expect(webViewSource).not.toContain('mobileWebShellLoadingOverlay');
     expect(webViewSource).toContain("safeLeft > safeRight ? 'left'");
     expect(webViewSource).toContain("data-aglit-native-cutout-side='right'");
     expect(webViewSource).toContain('data-aglit-landscape-action-rail');
