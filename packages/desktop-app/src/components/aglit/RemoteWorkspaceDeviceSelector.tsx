@@ -91,7 +91,9 @@ const mergeCanonicalDeviceOptions = (
 
     const managedWorkspaces = [...(existing.managedWorkspaces ?? [])];
     const workspaceKeys = new Set(
-      managedWorkspaces.map(workspace => workspace.workspaceId?.trim() || workspace.slug?.trim() || '')
+      managedWorkspaces.map(
+        workspace => workspace.workspaceId?.trim() || workspace.slug?.trim() || ''
+      )
     );
     for (const workspace of device.managedWorkspaces ?? []) {
       const workspaceKey = workspace.workspaceId?.trim() || workspace.slug?.trim() || '';
@@ -104,7 +106,9 @@ const mergeCanonicalDeviceOptions = (
 
     const agentEmailBoxes = [...(existing.agentEmailBoxes ?? [])];
     const emailBoxKeys = new Set(
-      agentEmailBoxes.map(box => box.agentId?.trim() || box.actualEmail?.trim() || box.emailAlias?.trim() || '')
+      agentEmailBoxes.map(
+        box => box.agentId?.trim() || box.actualEmail?.trim() || box.emailAlias?.trim() || ''
+      )
     );
     for (const box of device.agentEmailBoxes ?? []) {
       const boxKey = box.agentId?.trim() || box.actualEmail?.trim() || box.emailAlias?.trim() || '';
@@ -791,6 +795,13 @@ export function RemoteWorkspaceDeviceSelector({
   useEscapeToClose(isOpen, () => setIsOpen(false), 1000);
 
   useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    setFailedDevicePreviewKeys(current => (current.size === 0 ? current : new Set()));
+  }, [isOpen]);
+
+  useEffect(() => {
     if (!isOpen || typeof document === 'undefined') {
       return;
     }
@@ -821,10 +832,7 @@ export function RemoteWorkspaceDeviceSelector({
     };
   }, []);
 
-  const normalizedDevices = useMemo(
-    () => mergeCanonicalDeviceOptions(devices),
-    [devices]
-  );
+  const normalizedDevices = useMemo(() => mergeCanonicalDeviceOptions(devices), [devices]);
 
   const deviceSections = useMemo<DeviceSection[]>(() => {
     const definitions: Array<Pick<DeviceSection, 'key' | 'label'>> = [

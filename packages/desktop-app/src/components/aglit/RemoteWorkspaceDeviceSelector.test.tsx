@@ -261,6 +261,72 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     await cleanup();
   });
 
+  it('retries a failed latest-frame preview when the selector reopens', async () => {
+    const workspace = createWorkspace({
+      id: 'eb57420296775912feb0cb28e0d54daf',
+      label: 'Thrshld AI',
+      slug: 'thrshld-ai',
+      companyId: 'thrshld.ai',
+      companyName: 'Thrshld AI',
+      primaryAssistantName: 'Iris',
+    });
+    const iris = createManagedDevice({
+      deviceId: '7ff0961a4b103a28',
+      deviceName: 'Iris',
+      platform: 'win',
+      lastDesktopFrameUrl:
+        '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent',
+      lastDesktopFrameUpdatedAt: undefined,
+      managedWorkspaces: [
+        {
+          workspaceId: workspace.id,
+          slug: workspace.slug,
+          companyId: 'thrshld.ai',
+          companyName: 'Thrshld AI',
+        },
+      ],
+    });
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [iris],
+      workspaces: [workspace],
+      selectedDeviceId: iris.deviceId,
+      selectedWorkspaceId: workspace.id,
+    });
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]');
+
+    await act(async () => {
+      toggle?.click();
+    });
+
+    const findPreview = () =>
+      host.querySelector<HTMLImageElement>(
+        'img[src*="/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png"]'
+      );
+    const initialPreview = findPreview();
+    expect(initialPreview).not.toBeNull();
+
+    await act(async () => {
+      initialPreview?.dispatchEvent(new Event('error'));
+    });
+    expect(findPreview()).toBeNull();
+
+    await act(async () => {
+      toggle?.click();
+    });
+    await act(async () => {
+      toggle?.click();
+    });
+
+    const retriedPreview = findPreview();
+    expect(retriedPreview).not.toBeNull();
+    const url = new URL(retriedPreview?.getAttribute('src') ?? '', 'http://localhost/');
+    expect(url.searchParams.get('deviceId')).toBe(iris.deviceId);
+    expect(url.searchParams.get('workspaceId')).toBe(workspace.id);
+
+    await cleanup();
+  });
+
   it('shows the managed device employee without workspace assistant aliases', async () => {
     const yelpWorkspace = createWorkspace({
       id: '7dff83de916199e88e4d507284eba0d8',
@@ -829,14 +895,11 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     expect(host.querySelector('[aria-label="Milly workspaces"]')).toBeTruthy();
 
     await act(async () => {
-      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
-        button => button.textContent === 'Meridian AI'
-      )?.click();
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+        .find(button => button.textContent === 'Meridian AI')
+        ?.click();
     });
-    expect(onSelectDeviceWorkspace).toHaveBeenCalledWith(
-      millyAglit.deviceId,
-      meridianWorkspace.id
-    );
+    expect(onSelectDeviceWorkspace).toHaveBeenCalledWith(millyAglit.deviceId, meridianWorkspace.id);
 
     await cleanup();
   });
