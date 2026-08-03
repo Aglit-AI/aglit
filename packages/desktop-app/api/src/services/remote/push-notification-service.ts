@@ -2196,9 +2196,16 @@ export class PushNotificationService {
 
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const todoLabel = notificationFallbackBody(options.todoContent, 'Todo completed');
+    const completionLabel = notificationFallbackBody(
+      options.completionSummary,
+      'Step completed'
+    );
     const taskTicketId = options.taskTicketId?.trim();
     const title = `✅ ${agentLabel} finished todo${taskTicketId ? ` (${taskTicketId})` : ''}`;
-    const body = todoLabel;
+    const body =
+      todoLabel.trim().toLowerCase() === completionLabel.trim().toLowerCase()
+        ? todoLabel
+        : `${todoLabel}: ${completionLabel}`;
     const notificationDeviceId = resolveNotificationRemoteDeviceId(
       options.deviceId,
       options.workspaceId

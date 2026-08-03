@@ -115,7 +115,7 @@ test('recurring completed tasks use the recurring icon and respond-to-user body'
   expect(payload.imageUrl).toBe('/session-assets/aglit-agle-agent/session-1/proofs/frame.png');
 });
 
-test('todo completion uses the compact task id title and todo name body', async () => {
+test('todo completion uses the compact task id title and explains the finished step', async () => {
   const { service, calls } = createService();
   await service.sendTodoCompletedNotification('token', 'aglit-agle-agent', 'session-1', {
     agentName: 'Agle',
@@ -128,7 +128,9 @@ test('todo completion uses the compact task id title and todo name body', async 
 
   const payload = calls[0]?.[1] as any;
   expect(payload.title).toBe('✅ Agle finished todo (AGLE-902)');
-  expect(payload.body).toBe('Verify approval on the physical iPhone');
+  expect(payload.body).toBe(
+    'Verify approval on the physical iPhone: Verified approval on the physical iPhone.'
+  );
   expect(payload.imageUrl).toBe('/session-assets/aglit-agle-agent/session-1/proofs/frame.png');
 });
 

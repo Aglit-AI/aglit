@@ -1407,7 +1407,8 @@ describe('PushNotificationService todo completed notifications', () => {
         expect(payload).toMatchObject({
           type: 'todo_completed',
           title: '✅ Agle finished todo (AGLE-902)',
-          body: 'Verify desktop stream reconnects',
+          body:
+            'Verify desktop stream reconnects: Verified the desktop stream reconnects in the browser.',
           imageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           proofImageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           data: {
@@ -1420,7 +1421,8 @@ describe('PushNotificationService todo completed notifications', () => {
         expect(sensitivePayload).toMatchObject({
           type: 'todo_completed',
           title: '✅ Agle finished todo (AGLE-902)',
-          body: 'Verify desktop stream reconnects',
+          body:
+            'Verify desktop stream reconnects: Verified the desktop stream reconnects in the browser.',
           agentId: 'aglit-agle-agent',
           sessionId: 'session-1',
           deepLink: 'aglit-ai://session/aglit-agle-agent/session-1?ticketId=AGLE-902',
