@@ -2463,7 +2463,7 @@ export class TaskSchedulerService {
   }
 
   private async rebindRecoveredDelegatedChatSession(run: DurableTaskRun): Promise<DurableTaskRun> {
-    if (!run.sessionId || !isSyntheticTaskSessionId(run.sessionId) || run.providerPid) return run;
+    if (!run.sessionId || run.providerPid) return run;
 
     const persistedRun = await this.taskService.getTaskRun(run.taskId, run.id).catch(() => null);
     const delegatedSessionId = this.getTaskRunNodeSessionId(persistedRun);

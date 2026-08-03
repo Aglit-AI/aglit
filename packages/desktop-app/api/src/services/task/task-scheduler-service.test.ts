@@ -6385,16 +6385,17 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
-  it('rebinds a providerless recovered wrapper run to its delegated chat session', async () => {
+  it('rebinds a providerless recovered legacy UUID wrapper run to its delegated chat session', async () => {
     const service = createService() as any;
+    const legacyWrapperSessionId = '791c37b2-f35d-45f6-a8d6-b3a803496bf9';
     const persistedRun = {
       id: 'run-delegated-recovery',
       taskId: 'task-delegated-recovery',
       status: 'running',
-      chatSessionId: 'task-task-delegated-recovery-run-delegated-recovery',
+      chatSessionId: legacyWrapperSessionId,
       actionSnapshot: {
         workflowContext: {
-          sessionId: 'task-task-delegated-recovery-run-delegated-recovery',
+          sessionId: legacyWrapperSessionId,
           nodes: {
             delegated: {
               metadata: { chatSessionId: 'real-delegated-recovery-session' },
