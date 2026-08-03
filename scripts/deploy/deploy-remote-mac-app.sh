@@ -6041,18 +6041,47 @@ done''',
                     vm_name, generation_app_path, supervisor_port, generation_id
                 )
                 if handoff.get('updateRequired'):
+                    previous_supervisor_app = handoff['currentAppPath']
                     previous_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # Keep the stable listener alive during ordinary managed rollouts. Launchd now
-                    # points at the promoted immutable generation, so the new supervisor is picked
-                    # up on the next natural supervisor start without taking chat/MCP/task routing
-                    # offline for Electron startup. A supervisor code update is not permission to
-                    # interrupt healthy generations or their public origin.
+                    # A changed controller must become active in the same rollout. Deferring it to
+                    # an unspecified "natural" restart leaves the old supervisor owning the stable
+                    # listener indefinitely, so startup reconciliation and orphan cleanup never run.
+                    # The restart endpoint durably preserves the promoted generation before launchd
+                    # rotates the controller; verify both that exact generation and the new controller
+                    # fingerprint before declaring the rollout complete.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
+                    try:
+                        restart_supervisor(vm_name, supervisor_port)
+                        handoff_status = verify_managed_supervisor_handoff(
+                            vm_name,
+                            supervisor_port,
+                            generation_id,
+                            candidate_fingerprint,
+                        )
+                    except Exception as handoff_error:
+                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
+                        reload_managed_supervisor_launch_agent(vm_name)
+                        verify_managed_supervisor_handoff(
+                            vm_name,
+                            supervisor_port,
+                            generation_id,
+                            previous_fingerprint,
+                        )
+                        raise RuntimeError(
+                            'post-promotion supervisor handoff failed and the controller was '
+                            f'rolled back: {handoff_error}'
+                        ) from handoff_error
+                    if not supervisor_supports_safe_promotion(
+                        vm_name, supervisor_port, status=handoff_status
+                    ):
+                        raise RuntimeError(
+                            'updated supervisor did not report the current safe-promotion '
+                            'readiness contract after handoff'
+                        )
                     print(
-                        'supervisor update staged for the next natural supervisor start; '
-                        'preserving the live stable listener during this rollout '
-                        f'({previous_fingerprint} -> {candidate_fingerprint})'
+                        'activated changed supervisor after promotion while preserving generation '
+                        f'{generation_id} ({previous_fingerprint} -> {candidate_fingerprint})'
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
@@ -10361,18 +10390,47 @@ done''',
                     vm_name, generation_app_path, supervisor_port, generation_id
                 )
                 if handoff.get('updateRequired'):
+                    previous_supervisor_app = handoff['currentAppPath']
                     previous_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # Keep the stable listener alive during ordinary managed rollouts. Launchd now
-                    # points at the promoted immutable generation, so the new supervisor is picked
-                    # up on the next natural supervisor start without taking chat/MCP/task routing
-                    # offline for Electron startup. A supervisor code update is not permission to
-                    # interrupt healthy generations or their public origin.
+                    # A changed controller must become active in the same rollout. Deferring it to
+                    # an unspecified "natural" restart leaves the old supervisor owning the stable
+                    # listener indefinitely, so startup reconciliation and orphan cleanup never run.
+                    # The restart endpoint durably preserves the promoted generation before launchd
+                    # rotates the controller; verify both that exact generation and the new controller
+                    # fingerprint before declaring the rollout complete.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
+                    try:
+                        restart_supervisor(vm_name, supervisor_port)
+                        handoff_status = verify_managed_supervisor_handoff(
+                            vm_name,
+                            supervisor_port,
+                            generation_id,
+                            candidate_fingerprint,
+                        )
+                    except Exception as handoff_error:
+                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
+                        reload_managed_supervisor_launch_agent(vm_name)
+                        verify_managed_supervisor_handoff(
+                            vm_name,
+                            supervisor_port,
+                            generation_id,
+                            previous_fingerprint,
+                        )
+                        raise RuntimeError(
+                            'post-promotion supervisor handoff failed and the controller was '
+                            f'rolled back: {handoff_error}'
+                        ) from handoff_error
+                    if not supervisor_supports_safe_promotion(
+                        vm_name, supervisor_port, status=handoff_status
+                    ):
+                        raise RuntimeError(
+                            'updated supervisor did not report the current safe-promotion '
+                            'readiness contract after handoff'
+                        )
                     print(
-                        'supervisor update staged for the next natural supervisor start; '
-                        'preserving the live stable listener during this rollout '
-                        f'({previous_fingerprint} -> {candidate_fingerprint})'
+                        'activated changed supervisor after promotion while preserving generation '
+                        f'{generation_id} ({previous_fingerprint} -> {candidate_fingerprint})'
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
