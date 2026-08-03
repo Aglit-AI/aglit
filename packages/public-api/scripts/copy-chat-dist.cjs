@@ -492,8 +492,16 @@ const syncChatBootstrapAssetRefs = outputDir => {
     )
     .replace(/\$\{assetBase\}[A-Za-z0-9_.-]+\.js/g, `\${assetBase}${entryMatch[1]}`);
   if (rewrittenChatHtml === originalChatHtml) {
-    console.error('[copy-chat-dist] Chat bootstrap asset references were not updated');
-    process.exit(1);
+    const hasCurrentEntry = originalChatHtml.includes(`\${assetBase}${entryMatch[1]}`);
+    const hasCurrentStylesheets = stylesheetMatches.every(match =>
+      originalChatHtml.includes(`./assets/${match[1]}`)
+    );
+    if (!hasCurrentEntry || !hasCurrentStylesheets) {
+      console.error('[copy-chat-dist] Chat bootstrap asset references were not updated');
+      process.exit(1);
+    }
+    console.log('[copy-chat-dist] Chat bootstrap asset references are already current');
+    return;
   }
   writeFileSync(chatPath, rewrittenChatHtml, 'utf8');
 };
