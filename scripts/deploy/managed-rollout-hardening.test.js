@@ -66,3 +66,13 @@ test('managed public API recovery skips guest packaging after committed-source h
     /await runManagedRolloutFromCommittedSource\(\{ args, managedBundleMetadata \}\);[\s\S]*?if \(managedPublicApiOnly\) \{[\s\S]*?deployPublicApiRemoteAccessBundle\(\{ isDryRun \}\);[\s\S]*?return;[\s\S]*?tryReuseManagedMacBundle/
   );
 });
+
+test('public deploy materializes standalone and enterprise workspace exports', () => {
+  const prerequisite = deployScript.match(
+    /function ensurePublicApiRemoteAccessBuildDependencies[\s\S]*?(?=\nfunction getNewestMtimeMs)/
+  )?.[0];
+  assert.ok(prerequisite, 'Public API prerequisite helper must exist');
+  assert.match(prerequisite, /@aglit-ai\/aglit-workspace/);
+  assert.match(prerequisite, /@aglit-ai\/enterprise-workspace/);
+  assert.match(prerequisite, /metadata\.json/);
+});
