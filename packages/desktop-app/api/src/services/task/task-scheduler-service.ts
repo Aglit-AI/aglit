@@ -7313,10 +7313,10 @@ export class TaskSchedulerService {
         : now.toISOString();
     try {
       if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
+        const { finishedAt: _discardedFinishedAt, ...waitingRun } = reconciledRun;
         await this.taskService.recordTaskRun(task.id, {
-          ...reconciledRun,
-          status: 'succeeded',
-          finishedAt,
+          ...waitingRun,
+          status: 'running',
           summary: `Task "${task.name || task.id}" is awaiting user clarification.`,
         });
         await this.taskService.updateTask(task.id, {

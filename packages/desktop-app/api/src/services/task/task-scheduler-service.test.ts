@@ -2542,7 +2542,7 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
-  it('pauses a task awaiting clarification and releases its running admission slot', async () => {
+  it('pauses a task awaiting clarification without falsely completing its run', async () => {
     const service = createService();
     const task = { id: 'task-needs-login', name: 'Deploy mobile app' } as any;
     const run = {
@@ -2565,8 +2565,7 @@ describe('TaskSchedulerService polling interval', () => {
 
     expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(task.id, {
       ...run,
-      status: 'succeeded',
-      finishedAt: '2026-07-10T08:01:00.000Z',
+      status: 'running',
       summary: 'Task "Deploy mobile app" is awaiting user clarification.',
     });
     expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
