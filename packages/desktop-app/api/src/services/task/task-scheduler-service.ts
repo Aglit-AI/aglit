@@ -2084,7 +2084,10 @@ export class TaskSchedulerService {
       // service itself. Running the full avatar/TTS tool here couples a durable scheduler heartbeat
       // to audio generation and tool soft timeouts; the push could be healthy while the fallback
       // was repeatedly recorded as undelivered.
-      const fallbackBody = `${task.name} is still running. The agent has not emitted a detailed checkpoint yet and is continuing the current acceptance gate.`;
+      const todoProgress = this.readTaskRunTodoProgress(run);
+      const fallbackBody = todoProgress?.pendingStep
+        ? `${task.name}: ${todoProgress.completed}/${todoProgress.total} steps complete. Now working on “${todoProgress.pendingStep}”.`
+        : `${task.name} is still running. The agent has not emitted a detailed checkpoint yet and is continuing the current acceptance gate.`;
       const ticketId = (task as Task & { ticketId?: string }).ticketId?.trim() || undefined;
       const contentEventKey = buildTaskProgressContentEventKey({
         taskId: run.taskId,
@@ -7100,6 +7103,52 @@ export class TaskSchedulerService {
       }
     }
     return false;
+  }
+
+  private readTaskRunTodoProgress(
+    run: TaskRunDetail | DurableTaskRun
+  ): { completed: number; total: number; pendingStep?: string } | null {
+    for (const sessionId of this.getTaskRunSessionIds(run as TaskRunDetail)) {
+      for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
+        const todoPath = path.join(sessionPath, 'todo-list.json');
+        let parsed: { items?: unknown; todos?: unknown } | unknown[];
+        try {
+          parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as
+            | { items?: unknown; todos?: unknown }
+            | unknown[];
+        } catch {
+          continue;
+        }
+        const items = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed.items)
+            ? parsed.items
+            : Array.isArray(parsed.todos)
+              ? parsed.todos
+              : [];
+        const todos = items.filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            ((item as Record<string, unknown>).type === undefined ||
+              (item as Record<string, unknown>).type === 'todo')
+        );
+        if (todos.length === 0) {
+          continue;
+        }
+        const completed = todos.filter(isTodoResolvedForTaskCompletion).length;
+        const pending = todos.find(todo => !isTodoResolvedForTaskCompletion(todo));
+        const pendingStep = ['content', 'name', 'title']
+          .map(key => pending?.[key])
+          .find(value => typeof value === 'string' && value.trim().length > 0);
+        return {
+          completed,
+          total: todos.length,
+          ...(typeof pendingStep === 'string' ? { pendingStep: pendingStep.trim() } : {}),
+        };
+      }
+    }
+    return null;
   }
 
   private readTaskRunTodosUnresolved(run: TaskRunDetail): boolean {

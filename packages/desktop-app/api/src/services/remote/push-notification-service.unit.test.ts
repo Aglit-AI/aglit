@@ -1642,7 +1642,9 @@ describe('PushNotificationService todo completed notifications', () => {
       any,
       Record<string, unknown>,
     ];
-    expect(payload.title).toBe('Task update (AGLE-1534): Send Periodic Task Status Notifications');
+    expect(payload.title).toBe(
+      'Agle task update (AGLE-1534): Send Periodic Task Status Notifications'
+    );
     expect(payload.title.match(/AGLE-1534/g)).toHaveLength(1);
     expect(payload.body).toBe(
       'The notification contract is deployed and physical-device validation is running.'

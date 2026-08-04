@@ -1586,6 +1586,39 @@ describe('TaskSchedulerService polling interval', () => {
     );
   });
 
+  it('summarizes the current persisted todo step for progress notifications', () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-progress-step-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const sessionId = 'task-progress-step-session';
+    const sessionPath = path.join(tempUserData, 'agents', 'aglit-agle-agent', 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'todo-list.json'),
+      JSON.stringify({
+        items: [
+          { type: 'todo', content: 'Diagnose the failure', status: 'completed' },
+          { type: 'todo', content: 'Verify iPhone notification delivery', status: 'pending' },
+          { type: 'todo', content: 'Record deployment evidence', status: 'pending' },
+        ],
+      })
+    );
+    const service = createService();
+
+    expect(
+      (service as any).readTaskRunTodoProgress({
+        id: 'run-progress-step',
+        taskId: 'task-progress-step',
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        chatSessionId: sessionId,
+      })
+    ).toEqual({
+      completed: 1,
+      total: 3,
+      pendingStep: 'Verify iPhone notification delivery',
+    });
+  });
+
   it('does not treat the synthetic task session marker as an active provider', async () => {
     const service = createService();
     const now = new Date();

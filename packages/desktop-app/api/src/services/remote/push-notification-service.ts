@@ -1986,7 +1986,7 @@ export class PushNotificationService {
     const title = isCompleted
       ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskPublicId ? ` (${taskPublicId})` : ''}`
       : progressMessage
-        ? `Task update${taskPublicId ? ` (${taskPublicId})` : ''}: ${taskTitle}`
+        ? `${agentLabel} task update${taskPublicId ? ` (${taskPublicId})` : ''}: ${taskTitle}`
         : taskLabel;
     const body = isCompleted
       ? completionMessage
