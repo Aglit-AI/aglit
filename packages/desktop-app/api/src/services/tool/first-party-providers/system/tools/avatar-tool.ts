@@ -75,6 +75,7 @@ const emitTaskProgressNotification = async (
     const contentEventKey = buildTaskProgressContentEventKey({
       taskId: checkpoint.taskId,
       runId: checkpoint.runId,
+      interval: checkpoint.interval,
       body,
     });
     const claimed = await runtime.claimProgressUpdate({

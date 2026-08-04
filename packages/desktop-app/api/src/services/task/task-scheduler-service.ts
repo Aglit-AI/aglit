@@ -2115,6 +2115,7 @@ export class TaskSchedulerService {
       const contentEventKey = buildTaskProgressContentEventKey({
         taskId: run.taskId,
         runId: run.id,
+        interval,
         body: fallbackBody,
       });
       const claimedProgress = await this.durableRuntime.claimProgressUpdate({

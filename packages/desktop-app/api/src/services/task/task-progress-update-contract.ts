@@ -91,9 +91,10 @@ export const buildTaskProgressHint = (checkpoint: TaskProgressCheckpoint): strin
 export const buildTaskProgressContentEventKey = (input: {
   taskId: string;
   runId: string;
+  interval: number;
   body: string;
 }): string => {
   const normalizedBody = input.body.trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
   const fingerprint = createHash('sha256').update(normalizedBody).digest('hex').slice(0, 24);
-  return `task-progress-content:${input.taskId}:${input.runId}:${fingerprint}`;
+  return `task-progress-content:${input.taskId}:${input.runId}:${input.interval}:${fingerprint}`;
 };

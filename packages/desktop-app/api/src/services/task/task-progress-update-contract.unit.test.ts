@@ -4,30 +4,51 @@ import {
 } from './task-progress-update-contract';
 
 describe('task progress content fingerprint', () => {
-  it('deduplicates cosmetic variations of the same update within a durable run', () => {
+  it('deduplicates cosmetic variations of the same update within one interval', () => {
     const first = buildTaskProgressContentEventKey({
       taskId: 'task-1',
       runId: 'run-1',
+      interval: 1,
       body: 'Consolidated Desktop Stream Input is still running.',
     });
     const repeated = buildTaskProgressContentEventKey({
       taskId: 'task-1',
       runId: 'run-1',
+      interval: 1,
       body: '  consolidated   desktop stream input IS STILL RUNNING.  ',
     });
 
     expect(repeated).toBe(first);
   });
 
+  it('allows matching text in a later progress interval', () => {
+    const first = buildTaskProgressContentEventKey({
+      taskId: 'task-1',
+      runId: 'run-1',
+      interval: 1,
+      body: 'Still validating the physical iPhone acceptance gate.',
+    });
+    const later = buildTaskProgressContentEventKey({
+      taskId: 'task-1',
+      runId: 'run-1',
+      interval: 2,
+      body: 'Still validating the physical iPhone acceptance gate.',
+    });
+
+    expect(later).not.toBe(first);
+  });
+
   it('allows a materially different progress update for the same run', () => {
     const waiting = buildTaskProgressContentEventKey({
       taskId: 'task-1',
       runId: 'run-1',
+      interval: 1,
       body: 'Waiting for the physical iPhone validation gate.',
     });
     const validated = buildTaskProgressContentEventKey({
       taskId: 'task-1',
       runId: 'run-1',
+      interval: 1,
       body: 'Physical iPhone validation passed; deployment is starting.',
     });
 
@@ -38,11 +59,13 @@ describe('task progress content fingerprint', () => {
     const firstRun = buildTaskProgressContentEventKey({
       taskId: 'task-1',
       runId: 'run-1',
+      interval: 1,
       body: 'Validating the current acceptance gate.',
     });
     const laterRun = buildTaskProgressContentEventKey({
       taskId: 'task-1',
       runId: 'run-2',
+      interval: 1,
       body: 'Validating the current acceptance gate.',
     });
 
