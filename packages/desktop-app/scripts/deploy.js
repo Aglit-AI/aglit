@@ -5123,13 +5123,14 @@ function deployPublicApiRemoteAccessBundle({ isDryRun = false } = {}) {
 
 function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}) {
   const requiredWorkspaceOutputs = [
+    path.join(REPO_ROOT, 'packages', 'sdk', 'dist', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'aglit-workspace', 'dist', 'defaults', 'metadata.json'),
     path.join(REPO_ROOT, 'packages', 'enterprise-workspace', 'dist', 'defaults', 'workspaces'),
   ];
   if (requiredWorkspaceOutputs.some(outputPath => !fs.existsSync(outputPath))) {
     log('Materializing workspace exports required by the Public API build...');
     runManagedWorkspacePackageBuilds({
-      projects: ['@aglit-ai/aglit-workspace', '@aglit-ai/enterprise-workspace'],
+      projects: ['@aglit-ai/sdk', '@aglit-ai/aglit-workspace', '@aglit-ai/enterprise-workspace'],
       env,
     });
   }
