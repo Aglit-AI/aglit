@@ -3445,14 +3445,13 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.activeGenerationId).toBe('previous');
     expect(supervisor.state.generations.previous.status).toBe('ready');
     expect(supervisor.state.generations.active.status).toBe('failed');
+    expect(supervisor.recoverActiveGenerationAfterExit).toHaveBeenCalledWith(
+      supervisor.state.generations.active
+    );
   });
 
-  it('restarts a failed immutable generation while keeping the live fallback active', async () => {
+  it('keeps the live fallback active without spawning a replacement after child exit', async () => {
     const supervisor = makeSupervisor();
-    let resolveReady!: () => void;
-    const ready = new Promise<void>(resolve => {
-      resolveReady = resolve;
-    });
     const immutableAppPath = '/Applications/.aglit-deploys/generations/candidate/Aglit AI.app';
     supervisor.state = {
       activeGenerationId: 'candidate',
@@ -3494,25 +3493,18 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       status: 'starting',
       startedAt: Date.now(),
     });
-    supervisor.waitForGenerationReady = jest.fn().mockReturnValue(ready);
+    supervisor.waitForGenerationReady = jest.fn().mockResolvedValue(undefined);
     supervisor.verifyDesktopCaptureReadyBeforePromotion = jest.fn().mockResolvedValue(undefined);
     supervisor.promoteGeneration = jest.fn().mockResolvedValue(undefined);
 
     supervisor.handleGenerationExit('candidate', 1, null);
     await Promise.resolve();
 
-    expect(supervisor.spawnGeneration).toHaveBeenCalledWith({
-      id: expect.stringMatching(/^gen-.+-recovery$/),
-      appPath: immutableAppPath,
-    });
+    expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
     expect(supervisor.state.activeGenerationId).toBe('fallback');
     expect(supervisor.state.generations.fallback.status).toBe('ready');
     expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
-
-    resolveReady();
-    await supervisor.activeRecoveryPromise;
-
-    expect(supervisor.promoteGeneration).toHaveBeenCalledWith('replacement');
+    expect(supervisor.activeRecoveryPromise).toBeNull();
   });
 
   it('restarts the active generation when health checks fail but the child stays alive', async () => {

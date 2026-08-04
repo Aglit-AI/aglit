@@ -3136,6 +3136,15 @@ export class RuntimeGenerationSupervisor {
       return this.activeRecoveryPromise;
     }
 
+    const activatedFallback = this.getActiveGeneration();
+    if (activatedFallback && activatedFallback.id !== failedGeneration.id) {
+      console.warn(
+        `[DeploySupervisor] Active generation ${failedGeneration.id} ${reason}; ` +
+          `keeping already-activated fallback ${activatedFallback.id}`
+      );
+      return;
+    }
+
     // Prefer an already-running, healthy generation over spawning another Electron runtime. This
     // restores task scheduling and request routing atomically while preserving the wedged process
     // as draining, including any provider children that still need to finish.
