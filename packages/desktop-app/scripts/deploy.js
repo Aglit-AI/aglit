@@ -5112,10 +5112,11 @@ function deployPublicApiRemoteAccessBundle({ isDryRun = false } = {}) {
   );
   run('pnpm --filter @aglit-ai/public-api run deploy:production', {
     cwd: REPO_ROOT,
-    env: {
-      ...process.env,
-      AGLIT_SKIP_DESKTOP_CHAT_BUILD: '1',
-    },
+    // A committed-source rollout intentionally excludes gitignored Vite assets. Let the Public
+    // API prepare step rebuild chat-dist so tracked HTML can never reference missing assets.
+    // with-heavy-deploy-lease reuses the ancestor desktop lease, so this build remains serialized
+    // with the parent rollout instead of acquiring a second heavy-deploy slot.
+    env: process.env,
   });
 }
 

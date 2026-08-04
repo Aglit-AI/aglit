@@ -41,3 +41,13 @@ test('continuous stable health sampling spans build and managed promotion', () =
   assert.match(deployScript, /timestamp,[\s\S]*?buildFingerprint/);
   assert.match(deployScript, /observed \$\{failures\.length\} unapproved outage sample/);
 });
+
+test('committed-source public deploy rebuilds omitted chat assets under the parent lease', () => {
+  const deployment = deployScript.match(
+    /function deployPublicApiRemoteAccessBundle[\s\S]*?(?=\nfunction ensurePublicApiRemoteAccessBuildDependencies)/
+  )?.[0];
+  assert.ok(deployment, 'managed Public API deployment helper must exist');
+  assert.match(deployment, /pnpm --filter @aglit-ai\/public-api run deploy:production/);
+  assert.match(deployment, /env: process\.env/);
+  assert.doesNotMatch(deployment, /AGLIT_SKIP_DESKTOP_CHAT_BUILD/);
+});
