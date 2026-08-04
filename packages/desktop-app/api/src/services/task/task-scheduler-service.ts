@@ -2395,14 +2395,13 @@ export class TaskSchedulerService {
 
   private getRecoveredTaskProviderRestartEventKey(_task: Task, run: DurableTaskRun): string {
     const generationKey = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || `pid-${process.pid}`;
-    // Recovery is idempotent for one durable claim attempt in one runtime generation. The previous
-    // minute bucket relaunched the same attempt once per minute when attachment was slow, producing
-    // hundreds of repeated continuation turns. Scoping only to the generation fixed that spam but
-    // permanently stranded a run when its successfully attached provider later died: requeueing
-    // increments `attempt`, yet every later maintenance pass still found the old generation event.
-    // One key per attempt lets a genuine provider death make exactly one forward-progress request,
-    // while overlapping ticks for that attempt still converge on the same request.
-    return `${run.id}:provider-restart-requested:${generationKey}:attempt-${run.attempt}`;
+    // Recovery is idempotent for one durable waiting-row version in one runtime generation.
+    // `attempt` alone is insufficient: a restart request can fail to attach before claim, leaving
+    // the row on the same attempt after lease recovery. A permanent event for that attempt then
+    // makes every later maintenance tick skip the row forever. `updatedAt` changes when the durable
+    // lease is recovered/requeued, so each real recovery transition gets exactly one new request
+    // while overlapping ticks against the same row version still converge without continue spam.
+    return `${run.id}:provider-restart-requested:${generationKey}:attempt-${run.attempt}:recovery-${run.updatedAt}`;
   }
 
   private async repairRecoveredTaskSessionScope(run: DurableTaskRun): Promise<void> {
@@ -3573,19 +3572,28 @@ export class TaskSchedulerService {
     );
   }
 
+  private getTaskSessionConfigPaths(sessionId: string): string[] {
+    const userDataPath = PathManager.getUserDataPath();
+    const paths = [path.join(userDataPath, 'sessions', sessionId, 'session-config.json')];
+    const agentsPath = path.join(userDataPath, 'agents');
+    try {
+      for (const entry of fs.readdirSync(agentsPath, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        paths.push(
+          path.join(agentsPath, entry.name, 'sessions', sessionId, 'session-config.json')
+        );
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn('[TaskSchedulerService] Failed to enumerate agent session roots:', error);
+      }
+    }
+    return paths;
+  }
+
   private readActiveTaskSessionIdentityKeys(sessionId: string): Set<string> {
     const keys = new Set<string>();
-    const sessionConfigPaths = [
-      path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'session-config.json'),
-      path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        'aglit-agle-agent',
-        'sessions',
-        sessionId,
-        'session-config.json'
-      ),
-    ];
+    const sessionConfigPaths = this.getTaskSessionConfigPaths(sessionId);
 
     for (const configPath of sessionConfigPaths) {
       try {
@@ -3836,17 +3844,7 @@ export class TaskSchedulerService {
   }
 
   private isScheduledTaskSession(sessionId: string): boolean {
-    const sessionConfigPaths = [
-      path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'session-config.json'),
-      path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        'aglit-agle-agent',
-        'sessions',
-        sessionId,
-        'session-config.json'
-      ),
-    ];
+    const sessionConfigPaths = this.getTaskSessionConfigPaths(sessionId);
 
     for (const configPath of sessionConfigPaths) {
       try {

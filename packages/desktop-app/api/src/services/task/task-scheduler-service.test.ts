@@ -117,20 +117,57 @@ describe('cross-generation task process discovery', () => {
     expect(Array.from(extractLiveProviderSessionIds(output))).toEqual(['task-recovery-session-1']);
   });
 
-  it('deduplicates provider restart requests for one durable attempt', () => {
+  it('recognizes task sessions owned by any registered agent', () => {
+    const service = createService();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-agent-session-'));
+    const sessionId = 'root-agent-task-session';
+    const sessionPath = path.join(
+      tempUserData,
+      'agents',
+      'root-agent',
+      'sessions',
+      sessionId
+    );
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ taskId: 'task-root-agent', ticketId: 'AGLE-1814' })
+    );
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+
+    try {
+      expect((service as any).isScheduledTaskSession(sessionId)).toBe(true);
+      expect(Array.from((service as any).readActiveTaskSessionIdentityKeys(sessionId))).toEqual([
+        'task-root-agent',
+        'AGLE-1814',
+      ]);
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+    }
+  });
+
+  it('deduplicates provider restart requests for one durable recovery transition', () => {
     const service = createService();
     const task = { id: 'task-restart-dedupe' } as any;
-    const run = { id: 'run-restart-dedupe', attempt: 2 } as any;
+    const run = { id: 'run-restart-dedupe', attempt: 2, updatedAt: 1234 } as any;
     const first = (service as any).getRecoveredTaskProviderRestartEventKey(task, run);
     const second = (service as any).getRecoveredTaskProviderRestartEventKey(task, run);
 
     expect(first).toBe(second);
     expect(first).toContain('run-restart-dedupe:provider-restart-requested:');
     expect(first).toContain(':attempt-2');
+    expect(first).toContain(':recovery-1234');
     expect(
       (service as any).getRecoveredTaskProviderRestartEventKey(task, {
         ...run,
         attempt: 3,
+      })
+    ).not.toBe(first);
+    expect(
+      (service as any).getRecoveredTaskProviderRestartEventKey(task, {
+        ...run,
+        updatedAt: 5678,
       })
     ).not.toBe(first);
   });
@@ -1590,7 +1627,13 @@ describe('TaskSchedulerService polling interval', () => {
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-progress-step-'));
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     const sessionId = 'task-progress-step-session';
-    const sessionPath = path.join(tempUserData, 'agents', 'aglit-agle-agent', 'sessions', sessionId);
+    const sessionPath = path.join(
+      tempUserData,
+      'agents',
+      'aglit-agle-agent',
+      'sessions',
+      sessionId
+    );
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
       path.join(sessionPath, 'todo-list.json'),
