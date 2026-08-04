@@ -51,3 +51,14 @@ test('committed-source public deploy rebuilds omitted chat assets under the pare
   assert.match(deployment, /env: process\.env/);
   assert.doesNotMatch(deployment, /AGLIT_SKIP_DESKTOP_CHAT_BUILD/);
 });
+
+test('managed public API recovery skips guest packaging after committed-source handoff', () => {
+  assert.match(
+    deployScript,
+    /const managedPublicApiOnly = args\.includes\('--managed-public-api-only'\)/
+  );
+  assert.match(
+    deployScript,
+    /await runManagedRolloutFromCommittedSource\(\{ args, managedBundleMetadata \}\);[\s\S]*?if \(managedPublicApiOnly\) \{[\s\S]*?deployPublicApiRemoteAccessBundle\(\{ isDryRun \}\);[\s\S]*?return;[\s\S]*?tryReuseManagedMacBundle/
+  );
+});

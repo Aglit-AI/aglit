@@ -9903,6 +9903,7 @@ async function main() {
     args.includes('--runtime-assets-only') || args.includes('--models-only');
   const runtimeToolsOnly = args.includes('--runtime-tools-only');
   const managedRollout = args.includes('--managed-rollout');
+  const managedPublicApiOnly = args.includes('--managed-public-api-only');
   const managedAll = args.includes('--managed-all');
   const managedHostIndex = args.indexOf('--managed-host');
   const managedHostId =
@@ -9965,6 +9966,16 @@ async function main() {
   }
   if (managedUnpackedRuntimeOnly && !managedRollout) {
     error('--managed-unpacked-runtime-only requires --managed-rollout.');
+    process.exit(1);
+  }
+  if (managedPublicApiOnly && !managedRollout) {
+    error('--managed-public-api-only requires --managed-rollout.');
+    process.exit(1);
+  }
+  if (managedPublicApiOnly && skipPublicApiRemoteAccessDeploy) {
+    error(
+      '--managed-public-api-only cannot be combined with --skip-public-api-remote-access-deploy.'
+    );
     process.exit(1);
   }
   if (managedFullBundle && !managedRollout) {
@@ -10150,6 +10161,11 @@ async function main() {
         (committedSourceRequested || hasTrackedWorkingTreeChanges())
       ) {
         await runManagedRolloutFromCommittedSource({ args, managedBundleMetadata });
+        return;
+      }
+      if (managedPublicApiOnly) {
+        deployPublicApiRemoteAccessBundle({ isDryRun });
+        success('Managed Public API recovery deploy complete; managed guest rollout was skipped.');
         return;
       }
       precomputedReusableManagedBundle = tryReuseManagedMacBundle({

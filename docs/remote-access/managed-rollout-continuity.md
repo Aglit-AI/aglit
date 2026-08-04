@@ -78,3 +78,7 @@ Operational invariants:
   throttled build into an avoidable eight-minute timeout.
 - Canary continuity validation samples the stable `/health` listener throughout build and
   promotion; deploy completion alone is not continuity proof.
+- If guest promotion succeeds but the nested Public API publish fails, rerun the managed command
+  with `--managed-public-api-only` and `AGLIT_DEPLOY_SOURCE_REVISION` set to the pushed commit. The
+  parent command materializes committed source and retains the heavy-deploy lease; the child
+  rebuilds and publishes the remote-access bundle without packaging or promoting the guest again.
