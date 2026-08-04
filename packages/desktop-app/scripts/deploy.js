@@ -5125,6 +5125,7 @@ function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}
   const requiredWorkspaceOutputs = [
     path.join(REPO_ROOT, 'packages', 'crypto', 'dist', 'esm', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'sdk', 'dist', 'index.js'),
+    path.join(REPO_ROOT, 'packages', 'public-api-client', 'dist', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'aglit-workspace', 'dist', 'defaults', 'metadata.json'),
     path.join(REPO_ROOT, 'packages', 'enterprise-workspace', 'dist', 'defaults', 'workspaces'),
   ];
@@ -5134,6 +5135,7 @@ function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}
       projects: [
         '@aglit-ai/crypto',
         '@aglit-ai/sdk',
+        '@aglit-ai/public-api-client',
         '@aglit-ai/aglit-workspace',
         '@aglit-ai/enterprise-workspace',
       ],

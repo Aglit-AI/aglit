@@ -90,6 +90,8 @@ test('public deploy materializes standalone and enterprise workspace exports', (
   assert.match(prerequisite, /packages', 'crypto', 'dist', 'esm', 'index\.js/);
   assert.match(prerequisite, /@aglit-ai\/sdk/);
   assert.match(prerequisite, /packages', 'sdk', 'dist', 'index\.js/);
+  assert.match(prerequisite, /@aglit-ai\/public-api-client/);
+  assert.match(prerequisite, /packages', 'public-api-client', 'dist', 'index\.js/);
   assert.match(prerequisite, /@aglit-ai\/aglit-workspace/);
   assert.match(prerequisite, /@aglit-ai\/enterprise-workspace/);
   assert.match(prerequisite, /metadata\.json/);
