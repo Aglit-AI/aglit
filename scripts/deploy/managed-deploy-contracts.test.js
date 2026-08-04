@@ -808,6 +808,19 @@ test('managed runtime delta carries the standalone SQLite storage worker', () =>
   );
 });
 
+test('managed runtime delta recovers its signed helper from the canonical guest install', () => {
+  assert.match(deployScript, /const canonicalGuestAppPath = '\/Applications\/Aglit AI\.app'/);
+  assert.match(deployScript, /tartGuestAgentPaths\.some\(agentPath =>/);
+  assert.match(
+    deployScript,
+    /const baselineRuntimeRoot = reusableBundleRuntimeRoot \?\? canonicalGuestRuntimeRoot/
+  );
+  assert.match(
+    deployScript,
+    /Using the managed guest canonical production install as the signed native-helper baseline/
+  );
+});
+
 test('managed fast-build reuse fingerprints dirty and untracked working-tree inputs', () => {
   assert.match(deployScript, /git diff --name-only --diff-filter=ACDMRTUXB HEAD/);
   assert.match(deployScript, /git ls-files --others --exclude-standard/);

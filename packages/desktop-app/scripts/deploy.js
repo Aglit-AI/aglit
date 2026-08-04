@@ -5932,7 +5932,7 @@ async function prepareManagedMacFastPayload({
     ) {
       const payloadBinDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'bin');
       const reusableBundle = tryReuseManagedMacBundle({ allowDirtyWorkingTree: true });
-      const baselineRuntimeRoot = reusableBundle
+      const reusableBundleRuntimeRoot = reusableBundle
         ? [
             path.join(reusableBundle.appPath, 'Contents', 'Resources', 'app.asar.unpacked'),
             path.join(reusableBundle.appPath, 'Contents', 'Resources', 'app'),
@@ -5942,6 +5942,32 @@ async function prepareManagedMacFastPayload({
             )
           )
         : null;
+      // A public-API-only committed-source rollout has no packaged desktop bundle. Do not let it
+      // poison the next runtime delta: when the deploy is running inside the managed Tart guest,
+      // the canonical production install is the authoritative signed native-helper baseline.
+      const tartGuestAgentPaths = [
+        '/opt/homebrew/bin/tart-guest-agent',
+        '/usr/local/bin/tart-guest-agent',
+      ];
+      const canonicalGuestAppPath = '/Applications/Aglit AI.app';
+      const canonicalGuestRuntimeRoot = tartGuestAgentPaths.some(agentPath =>
+        fs.existsSync(agentPath)
+      )
+        ? [
+            path.join(canonicalGuestAppPath, 'Contents', 'Resources', 'app.asar.unpacked'),
+            path.join(canonicalGuestAppPath, 'Contents', 'Resources', 'app'),
+          ].find(candidate =>
+            fs.existsSync(
+              path.join(candidate, 'dist-electron', 'desktop-app', 'bin', 'screen-capture-helper')
+            )
+          )
+        : null;
+      const baselineRuntimeRoot = reusableBundleRuntimeRoot ?? canonicalGuestRuntimeRoot;
+      if (!reusableBundleRuntimeRoot && canonicalGuestRuntimeRoot) {
+        log(
+          'Using the managed guest canonical production install as the signed native-helper baseline.'
+        );
+      }
       if (!baselineRuntimeRoot) {
         throw new Error(
           'Managed macOS runtime delta requires a packaged native-helper baseline; refusing an incomplete candidate.'
