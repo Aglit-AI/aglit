@@ -517,6 +517,19 @@ test('post-deploy readiness accepts healthy stable alias when guest shell is sat
   );
 });
 
+test('managed supervisor watchdog recovers a running process with an unavailable control endpoint', () => {
+  const watchdogDefinitions = macDeployScript.match(
+    /cat > "\$watchdog_script" <<'WATCHDOG'[\s\S]*?\nWATCHDOG/g
+  );
+  assert.equal(watchdogDefinitions?.length, 2);
+  for (const definition of watchdogDefinitions) {
+    assert.match(definition, /for attempt in 1 2 3/);
+    assert.match(definition, /http:\/\/127\.0\.0\.1:49118\/__aglit\/deploy\/status/);
+    assert.match(definition, /process is running but its control endpoint is unavailable/);
+    assert.match(definition, /launchctl kickstart -k/);
+  }
+});
+
 test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk staging', () => {
   const pruneDefinitions = macDeployScript.match(
     /def prune_guest_deploy_cache[\s\S]*?(?=\ndef sync_host_app_to_guest)/g

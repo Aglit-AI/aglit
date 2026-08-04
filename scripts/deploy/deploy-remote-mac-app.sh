@@ -5305,6 +5305,19 @@ fi
 service_state="$(launchctl print "gui/$uid/$label" 2>/dev/null | /usr/bin/sed -n 's/.*state = //p' | /usr/bin/head -1)"
 case "$service_state" in
   running|xpcproxy|"spawn scheduled")
+    supervisor_healthy=0
+    for attempt in 1 2 3; do
+      if /usr/bin/curl --silent --show-error --fail --max-time 3 \
+        "http://127.0.0.1:49118/__aglit/deploy/status" >/dev/null 2>&1; then
+        supervisor_healthy=1
+        break
+      fi
+      /bin/sleep 2
+    done
+    if [ "$supervisor_healthy" -ne 1 ]; then
+      audit "managed supervisor process is running but its control endpoint is unavailable; kickstarting"
+      launchctl kickstart -k "gui/$uid/$label" >> "$log_file" 2>&1 || true
+    fi
     ;;
   *)
     audit "managed LaunchAgent state is $service_state; kickstarting"
@@ -9741,6 +9754,19 @@ fi
 service_state="$(launchctl print "gui/$uid/$label" 2>/dev/null | /usr/bin/sed -n 's/.*state = //p' | /usr/bin/head -1)"
 case "$service_state" in
   running|xpcproxy|"spawn scheduled")
+    supervisor_healthy=0
+    for attempt in 1 2 3; do
+      if /usr/bin/curl --silent --show-error --fail --max-time 3 \
+        "http://127.0.0.1:49118/__aglit/deploy/status" >/dev/null 2>&1; then
+        supervisor_healthy=1
+        break
+      fi
+      /bin/sleep 2
+    done
+    if [ "$supervisor_healthy" -ne 1 ]; then
+      audit "managed supervisor process is running but its control endpoint is unavailable; kickstarting"
+      launchctl kickstart -k "gui/$uid/$label" >> "$log_file" 2>&1 || true
+    fi
     ;;
   *)
     audit "managed LaunchAgent state is $service_state; kickstarting"
