@@ -533,13 +533,17 @@ test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk s
     );
   }
   const lowDiskRecovery = macDeployScript.match(
-    /if free_kib < guest_full_bundle_min_free_kib:\s*print\([\s\S]*?generations_keep_override=0\)[\s\S]*?free_kib = guest_free_kib\(vm_name\)/g
+    /required_free_kib = \([\s\S]*?guest_runtime_delta_min_free_kib[\s\S]*?delta_unpacked_runtime_only[\s\S]*?guest_full_bundle_min_free_kib[\s\S]*?if free_kib < required_free_kib:\s*print\([\s\S]*?generations_keep_override=0\)[\s\S]*?free_kib = guest_free_kib\(vm_name\)/g
   );
   assert.equal(lowDiskRecovery?.length, 2);
   const lowDiskGuards = macDeployScript.match(
-    /if free_kib < guest_full_bundle_min_free_kib:\s*raise RuntimeError\([\s\S]*?refusing to create a candidate stage/g
+    /if free_kib < required_free_kib:\s*raise RuntimeError\([\s\S]*?refusing to create a candidate stage/g
   );
   assert.equal(lowDiskGuards?.length, 2);
+  assert.equal(
+    macDeployScript.match(/guest_runtime_delta_min_free_kib = 4 \* 1024 \* 1024/g)?.length,
+    2
+  );
   assert.doesNotMatch(macDeployScript, /guest free space is low[\s\S]{0,200}continuing with supervised staged promotion/);
 });
 

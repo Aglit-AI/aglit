@@ -1935,6 +1935,10 @@ managed_macos_tcc_script_b64 = os.environ.get('HOST_FANOUT_MANAGED_MACOS_TCC_SCR
 managed_macos_tcc_script_bytes = base64.b64decode(managed_macos_tcc_script_b64) if managed_macos_tcc_script_b64 else b''
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
+# Runtime-only candidates clone the serving bundle with APFS copy-on-write and
+# replace a small runtime payload. Keep a separate safety reserve so the full
+# physical bundle size does not block an otherwise isolated delta promotion.
+guest_runtime_delta_min_free_kib = 4 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -5797,17 +5801,22 @@ try:
                     print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or delta_unpacked_runtime_only
-                if free_kib < guest_full_bundle_min_free_kib:
+                required_free_kib = (
+                    guest_runtime_delta_min_free_kib
+                    if delta_unpacked_runtime_only
+                    else guest_full_bundle_min_free_kib
+                )
+                if free_kib < required_free_kib:
                     print(
                         f'guest free space remains low after normal cache pruning '
                         f'({free_kib} KiB available); pruning all unreferenced, stopped generations'
                     )
                     prune_guest_deploy_cache(vm_name, stage_dir, generations_keep_override=0)
                     free_kib = guest_free_kib(vm_name)
-                if free_kib < guest_full_bundle_min_free_kib:
+                if free_kib < required_free_kib:
                     raise RuntimeError(
                         f'guest free space is too low for an isolated managed rollout '
-                        f'({free_kib} KiB available; {guest_full_bundle_min_free_kib} KiB required); '
+                        f'({free_kib} KiB available; {required_free_kib} KiB required); '
                         'preserving the serving generation and refusing to create a candidate stage'
                     )
             if use_asar_patch:
@@ -6381,6 +6390,10 @@ managed_macos_tcc_script_b64 = os.environ.get('HOST_FANOUT_MANAGED_MACOS_TCC_SCR
 managed_macos_tcc_script_bytes = base64.b64decode(managed_macos_tcc_script_b64) if managed_macos_tcc_script_b64 else b''
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
+# Runtime-only candidates clone the serving bundle with APFS copy-on-write and
+# replace a small runtime payload. Keep a separate safety reserve so the full
+# physical bundle size does not block an otherwise isolated delta promotion.
+guest_runtime_delta_min_free_kib = 4 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -10221,17 +10234,22 @@ try:
                     print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or delta_unpacked_runtime_only
-                if free_kib < guest_full_bundle_min_free_kib:
+                required_free_kib = (
+                    guest_runtime_delta_min_free_kib
+                    if delta_unpacked_runtime_only
+                    else guest_full_bundle_min_free_kib
+                )
+                if free_kib < required_free_kib:
                     print(
                         f'guest free space remains low after normal cache pruning '
                         f'({free_kib} KiB available); pruning all unreferenced, stopped generations'
                     )
                     prune_guest_deploy_cache(vm_name, stage_dir, generations_keep_override=0)
                     free_kib = guest_free_kib(vm_name)
-                if free_kib < guest_full_bundle_min_free_kib:
+                if free_kib < required_free_kib:
                     raise RuntimeError(
                         f'guest free space is too low for an isolated managed rollout '
-                        f'({free_kib} KiB available; {guest_full_bundle_min_free_kib} KiB required); '
+                        f'({free_kib} KiB available; {required_free_kib} KiB required); '
                         'preserving the serving generation and refusing to create a candidate stage'
                     )
             if use_asar_patch:
