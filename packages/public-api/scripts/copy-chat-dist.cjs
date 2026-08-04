@@ -69,6 +69,25 @@ function parsePositiveInt(value, fallback) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function ensureMinimumOldSpace(nodeOptions, minimumMb) {
+  let configuredMb = 0;
+  const withoutOldSpace = String(nodeOptions ?? '')
+    .replace(
+      /(^|\s)--max[-_]old[-_]space[-_]size(?:=(\d+)|\s+(\d+))(?=\s|$)/gi,
+      (_match, prefix, equalsValue, spacedValue) => {
+        configuredMb = Math.max(
+          configuredMb,
+          Number.parseInt(equalsValue || spacedValue || '0', 10) || 0
+        );
+        return prefix;
+      }
+    )
+    .trim()
+    .replace(/\s+/g, ' ');
+  const oldSpaceMb = Math.max(minimumMb, configuredMb);
+  return `${withoutOldSpace}${withoutOldSpace ? ' ' : ''}--max-old-space-size=${oldSpaceMb}`;
+}
+
 function getFileMtime(filePath) {
   try {
     return statSync(filePath).mtimeMs;
@@ -321,14 +340,15 @@ const shouldBuildDesktopBundle =
 if (shouldBuildDesktopBundle) {
   const buildScript = args.has('--dev') ? 'build:ui:dev' : 'build:ui';
   console.log(`[copy-chat-dist] Building desktop chat bundle (${buildScript})...`);
+  const minimumOldSpaceMb = parsePositiveInt(
+    process.env.AGLIT_REMOTE_CHAT_BUILD_MAX_OLD_SPACE_MB,
+    3072
+  );
   const buildEnv = {
     ...process.env,
-    NODE_OPTIONS:
-      process.env.NODE_OPTIONS ||
-      `--max-old-space-size=${parsePositiveInt(
-        process.env.AGLIT_REMOTE_CHAT_BUILD_MAX_OLD_SPACE_MB,
-        3072
-      )}`,
+    // The outer managed rollout intentionally uses a small heap. The Vite chat build has a
+    // higher measured floor, so inherit unrelated Node flags while raising any lower heap cap.
+    NODE_OPTIONS: ensureMinimumOldSpace(process.env.NODE_OPTIONS, minimumOldSpaceMb),
   };
   const buildCommand = process.platform === 'win32' ? 'pnpm' : 'nice';
   const buildArgs =

@@ -12,6 +12,10 @@ const lowResourceRunner = fs.readFileSync(
   path.join(repoRoot, 'scripts/dev/low-resource-run.js'),
   'utf8'
 );
+const copyChatDist = fs.readFileSync(
+  path.join(repoRoot, 'packages/public-api/scripts/copy-chat-dist.cjs'),
+  'utf8'
+);
 
 test('managed rollouts keep memory admission as an explicit opt-in guard', () => {
   assert.match(deployScript, /AGLIT_DEPLOY_GUARD_RESOURCES === '1'/);
@@ -54,6 +58,16 @@ test('committed-source public deploy rebuilds omitted chat assets under the pare
   assert.match(deployment, /pnpm --filter @aglit-ai\/public-api run deploy:production/);
   assert.match(deployment, /env: process\.env/);
   assert.doesNotMatch(deployment, /AGLIT_SKIP_DESKTOP_CHAT_BUILD/);
+});
+
+test('committed-source chat rebuild raises an inherited low Node heap cap', () => {
+  assert.match(copyChatDist, /function ensureMinimumOldSpace\(nodeOptions, minimumMb\)/);
+  assert.match(copyChatDist, /Math\.max\(minimumMb, configuredMb\)/);
+  assert.match(
+    copyChatDist,
+    /NODE_OPTIONS: ensureMinimumOldSpace\(process\.env\.NODE_OPTIONS, minimumOldSpaceMb\)/
+  );
+  assert.doesNotMatch(copyChatDist, /process\.env\.NODE_OPTIONS \|\|\s*`--max-old-space-size=/);
 });
 
 test('managed public API recovery skips guest packaging after committed-source handoff', () => {
