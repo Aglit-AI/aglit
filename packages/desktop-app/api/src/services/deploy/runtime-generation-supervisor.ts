@@ -305,7 +305,11 @@ const MCP_CANARY_VERIFY_TIMEOUT_MS =
     ? configuredMcpCanaryVerifyTimeoutMs
     : 120_000;
 const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
-const GENERATION_SWAP_GRACE_MS = 15_000;
+// Keep the immediately retired generation alive long enough to recover from failures that only
+// surface after the candidate has passed promotion health checks (for example, a late Electron
+// exit or a tool/runtime handoff failure). Fifteen seconds was shorter than the audited failure
+// journey itself and could leave the supervisor with no live fallback.
+const GENERATION_SWAP_GRACE_MS = 60_000;
 const PROVIDER_IDLE_HANDOFF_GRACE_MS = 15_000;
 const STALE_STARTING_GENERATION_REAP_MS = 2 * 60_000;
 const ORPHAN_GENERATION_PROFILE_MIN_AGE_MS = 30 * 60_000;

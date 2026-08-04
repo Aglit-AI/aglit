@@ -2946,7 +2946,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     });
   });
 
-  it('stops the previous generation after fixed grace without consulting public alias health', async () => {
+  it('retains the previous generation for the post-promotion failure window', async () => {
     const supervisor = makeSupervisor();
     await supervisor.stateLoadPromise;
     supervisor.state = {
@@ -2961,7 +2961,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           remotePort: 49218,
           status: 'draining',
           startedAt: Date.now() - 120_000,
-          drainingSince: Date.now() - 1_000,
+          drainingSince: Date.now() - 30_000,
         },
         next: {
           id: 'next',
@@ -2997,7 +2997,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.getDrainStatus).not.toHaveBeenCalled();
     expect(supervisor.state.generations.old.status).toBe('draining');
 
-    supervisor.state.generations.old.drainingSince = Date.now() - 20_000;
+    supervisor.state.generations.old.drainingSince = Date.now() - 65_000;
 
     await supervisor.reapDrainedGenerations();
 
