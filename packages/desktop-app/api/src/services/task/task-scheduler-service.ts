@@ -469,10 +469,15 @@ interface ActiveRuntimeGenerationIdentity {
   pid: number | null;
 }
 
-async function getActiveRuntimeGenerationIdentity(): Promise<ActiveRuntimeGenerationIdentity | null> {
+interface ActiveRuntimeGenerationLookup {
+  reachable: boolean;
+  identity: ActiveRuntimeGenerationIdentity | null;
+}
+
+async function lookupActiveRuntimeGenerationIdentity(): Promise<ActiveRuntimeGenerationLookup> {
   const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT ?? '', 10);
   if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
-    return null;
+    return { reachable: true, identity: null };
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2_000);
@@ -485,7 +490,7 @@ async function getActiveRuntimeGenerationIdentity(): Promise<ActiveRuntimeGenera
       signal: controller.signal,
     });
     if (!response.ok) {
-      return null;
+      return { reachable: false, identity: null };
     }
     const parsed = (await response.json()) as {
       supervisor?: {
@@ -495,19 +500,22 @@ async function getActiveRuntimeGenerationIdentity(): Promise<ActiveRuntimeGenera
     };
     const activeGenerationId = parsed.supervisor?.activeGenerationId;
     if (typeof activeGenerationId !== 'string' || !activeGenerationId.trim()) {
-      return null;
+      return { reachable: true, identity: null };
     }
     const generationId = activeGenerationId.trim();
     const generationPid = parsed.supervisor?.generations?.[generationId]?.pid;
     return {
-      generationId,
-      pid:
-        typeof generationPid === 'number' && Number.isInteger(generationPid) && generationPid > 0
-          ? generationPid
-          : null,
+      reachable: true,
+      identity: {
+        generationId,
+        pid:
+          typeof generationPid === 'number' && Number.isInteger(generationPid) && generationPid > 0
+            ? generationPid
+            : null,
+      },
     };
   } catch {
-    return null;
+    return { reachable: false, identity: null };
   } finally {
     clearTimeout(timer);
   }
@@ -1654,6 +1662,7 @@ export class TaskSchedulerService {
   private dependencyBlockedDurableRunIds = new Set<string>();
   private includeFailedDurableRecoveryCandidates = true;
   private inactiveGenerationLogAt = 0;
+  private lastVerifiedActiveGeneration: ActiveRuntimeGenerationIdentity | null = null;
   private liveTaskProcessSessionIds = new Set<string>();
   private liveTaskProcessPidBySessionId = new Map<string, number>();
   private liveTaskProcessScanStartedAt = 0;
@@ -1735,7 +1744,7 @@ export class TaskSchedulerService {
 
   private async tryOwnSchedulerLease(source: string): Promise<boolean> {
     const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || null;
-    const activeGeneration = await getActiveRuntimeGenerationIdentity();
+    const activeGeneration = await this.resolveActiveRuntimeGenerationIdentity();
     const activeGenerationId = activeGeneration?.generationId ?? null;
     const configuredSupervisorPort = Number.parseInt(
       process.env.AGLIT_RUNTIME_SUPERVISOR_PORT ?? '',
@@ -1841,6 +1850,20 @@ export class TaskSchedulerService {
       this.runDurableMaintenanceIfIdle(source);
     }
     return acquired;
+  }
+
+  private async resolveActiveRuntimeGenerationIdentity(): Promise<ActiveRuntimeGenerationIdentity | null> {
+    const lookup = await lookupActiveRuntimeGenerationIdentity();
+    if (lookup.reachable) {
+      this.lastVerifiedActiveGeneration = lookup.identity;
+      return lookup.identity;
+    }
+    // A transient supervisor/control-plane stall must not stop the already-verified scheduler
+    // owner. Every generation caches the same last verified identity, so retired generations stay
+    // fenced while the canonical process keeps renewing the one durable scheduler lease. A
+    // reachable supervisor response (including an explicit no-active-generation response) always
+    // replaces this cache, and a cold process still fails closed until it verifies ownership.
+    return this.lastVerifiedActiveGeneration;
   }
 
   private runDurableMaintenanceIfIdle(source: string): void {
@@ -3335,7 +3358,7 @@ export class TaskSchedulerService {
   private async runTaskProgressCadence(source: 'Initial' | 'Scheduled'): Promise<void> {
     const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || null;
     if (currentGenerationId) {
-      const activeGeneration = await getActiveRuntimeGenerationIdentity();
+      const activeGeneration = await this.resolveActiveRuntimeGenerationIdentity();
       if (
         activeGeneration?.generationId !== currentGenerationId ||
         (activeGeneration.pid !== null && activeGeneration.pid !== process.pid)
@@ -3579,9 +3602,7 @@ export class TaskSchedulerService {
     try {
       for (const entry of fs.readdirSync(agentsPath, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
-        paths.push(
-          path.join(agentsPath, entry.name, 'sessions', sessionId, 'session-config.json')
-        );
+        paths.push(path.join(agentsPath, entry.name, 'sessions', sessionId, 'session-config.json'));
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {

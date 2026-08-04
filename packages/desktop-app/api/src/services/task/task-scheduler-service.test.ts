@@ -121,13 +121,7 @@ describe('cross-generation task process discovery', () => {
     const service = createService();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-agent-session-'));
     const sessionId = 'root-agent-task-session';
-    const sessionPath = path.join(
-      tempUserData,
-      'agents',
-      'root-agent',
-      'sessions',
-      sessionId
-    );
+    const sessionPath = path.join(tempUserData, 'agents', 'root-agent', 'sessions', sessionId);
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
       path.join(sessionPath, 'session-config.json'),
@@ -756,6 +750,36 @@ describe('TaskSchedulerService polling interval', () => {
       'http://127.0.0.1:49118/__aglit/deploy/status',
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     );
+
+    service.stop();
+    delete process.env.AGLIT_SUPERVISED_GENERATION;
+    delete process.env.AGLIT_DEPLOY_GENERATION_ID;
+    delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
+  });
+
+  it('keeps the last verified active scheduler running during a supervisor outage', async () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-scheduler-active-outage-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    process.env.AGLIT_SUPERVISED_GENERATION = '1';
+    process.env.AGLIT_DEPLOY_GENERATION_ID = 'active-generation';
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          supervisor: {
+            activeGenerationId: 'active-generation',
+            generations: { 'active-generation': { pid: process.pid } },
+          },
+        }),
+      } as any)
+      .mockRejectedValueOnce(new Error('controller unavailable'));
+    const service = createConstructedService() as any;
+
+    await expect(service.tryOwnSchedulerLease('Initial')).resolves.toBe(true);
+    await expect(service.tryOwnSchedulerLease('Scheduled')).resolves.toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
 
     service.stop();
     delete process.env.AGLIT_SUPERVISED_GENERATION;
