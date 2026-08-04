@@ -6834,10 +6834,18 @@ export class TaskSchedulerService {
       typeof runRecord.chatSessionId === 'string' && runRecord.chatSessionId.trim()
         ? runRecord.chatSessionId.trim()
         : undefined;
+    const durableSessionId =
+      typeof runRecord.sessionId === 'string' && runRecord.sessionId.trim()
+        ? runRecord.sessionId.trim()
+        : undefined;
     const nodeSessionId = this.getTaskRunNodeSessionId(run);
-    const candidates = [run.id, chatSessionId, workflowContext?.sessionId, nodeSessionId].filter(
-      (value): value is string => typeof value === 'string' && value.trim().length > 0
-    );
+    const candidates = [
+      run.id,
+      durableSessionId,
+      chatSessionId,
+      workflowContext?.sessionId,
+      nodeSessionId,
+    ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
     return Array.from(new Set(candidates.map(value => value.trim())));
   }
 

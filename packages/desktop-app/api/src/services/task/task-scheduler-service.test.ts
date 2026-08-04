@@ -1684,6 +1684,20 @@ describe('TaskSchedulerService polling interval', () => {
       total: 3,
       pendingStep: 'Verify iPhone notification delivery',
     });
+
+    expect(
+      (service as any).readTaskRunTodoProgress({
+        id: 'durable-run-progress-step',
+        taskId: 'task-progress-step',
+        state: 'running',
+        sessionId,
+        startedAt: Date.now(),
+      })
+    ).toEqual({
+      completed: 1,
+      total: 3,
+      pendingStep: 'Verify iPhone notification delivery',
+    });
   });
 
   it('does not treat the synthetic task session marker as an active provider', async () => {
