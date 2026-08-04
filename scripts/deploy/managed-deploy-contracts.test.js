@@ -539,6 +539,10 @@ test('successful managed promotion refreshes watchdog without restarting the sup
     /if \[ \{q\('1' if preserve_running_supervisor else '0'\)\} = "1" \]; then\n  exit 0\nfi/g
   );
   assert.equal(preserveGuards?.length, 2);
+  const preservedSupervisorAssertions = macDeployScript.match(
+    /if not preserve_running_supervisor:\n        assert_guest_managed_launch_agent\(vm_name\)/g
+  );
+  assert.equal(preservedSupervisorAssertions?.length, 2);
 });
 
 test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk staging', () => {

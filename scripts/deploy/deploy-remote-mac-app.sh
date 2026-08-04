@@ -5516,7 +5516,8 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=40,
     )
-    assert_guest_managed_launch_agent(vm_name)
+    if not preserve_running_supervisor:
+        assert_guest_managed_launch_agent(vm_name)
 
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
@@ -9978,7 +9979,8 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=40,
     )
-    assert_guest_managed_launch_agent(vm_name)
+    if not preserve_running_supervisor:
+        assert_guest_managed_launch_agent(vm_name)
 
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
