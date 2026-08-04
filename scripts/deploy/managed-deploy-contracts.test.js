@@ -530,6 +530,17 @@ test('managed supervisor watchdog recovers a running process with an unavailable
   }
 });
 
+test('successful managed promotion refreshes watchdog without restarting the supervisor', () => {
+  const refreshCalls = macDeployScript.match(
+    /install_guest_managed_launch_agent\([\s\S]*?preserve_running_supervisor=True,[\s\S]*?\)/g
+  );
+  assert.equal(refreshCalls?.length, 2);
+  const preserveGuards = macDeployScript.match(
+    /if \[ \{q\('1' if preserve_running_supervisor else '0'\)\} = "1" \]; then\n  exit 0\nfi/g
+  );
+  assert.equal(preserveGuards?.length, 2);
+});
+
 test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk staging', () => {
   const pruneDefinitions = macDeployScript.match(
     /def prune_guest_deploy_cache[\s\S]*?(?=\ndef sync_host_app_to_guest)/g

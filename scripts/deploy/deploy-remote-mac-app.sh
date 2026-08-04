@@ -5202,7 +5202,7 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
         timeout=75,
     )
 
-def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
+def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, preserve_running_supervisor=False):
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
@@ -5347,6 +5347,9 @@ launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog
 # RunAtLoad starts the watchdog during bootstrap. Do not synchronously kickstart it
 # here: the watchdog may kickstart the managed supervisor, which can deadlock the
 # deploy handoff while this bootstrap shell is still waiting for it to return.
+if [ {q('1' if preserve_running_supervisor else '0')} = "1" ]; then
+  exit 0
+fi
 AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY={q(os.environ.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY', ''))} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
@@ -6149,6 +6152,16 @@ mkdir -p {q(deploy_root)}/current
 printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
                     ''',
                     timeout=20,
+                )
+                install_guest_managed_launch_agent(
+                    vm_name,
+                    generation_app_path,
+                    device_id,
+                    device_name,
+                    require_two_factor,
+                    email_task_triggers_enabled,
+                    guest.get('managedWorkspaceIds') or [],
+                    preserve_running_supervisor=True,
                 )
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
@@ -9651,7 +9664,7 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
         timeout=75,
     )
 
-def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
+def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, preserve_running_supervisor=False):
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
@@ -9796,6 +9809,9 @@ launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog
 # RunAtLoad starts the watchdog during bootstrap. Do not synchronously kickstart it
 # here: the watchdog may kickstart the managed supervisor, which can deadlock the
 # deploy handoff while this bootstrap shell is still waiting for it to return.
+if [ {q('1' if preserve_running_supervisor else '0')} = "1" ]; then
+  exit 0
+fi
 AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY={q(os.environ.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY', ''))} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
@@ -10593,6 +10609,16 @@ mkdir -p {q(deploy_root)}/current
 printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
                     ''',
                     timeout=20,
+                )
+                install_guest_managed_launch_agent(
+                    vm_name,
+                    generation_app_path,
+                    device_id,
+                    device_name,
+                    require_two_factor,
+                    email_task_triggers_enabled,
+                    guest.get('managedWorkspaceIds') or [],
+                    preserve_running_supervisor=True,
                 )
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
