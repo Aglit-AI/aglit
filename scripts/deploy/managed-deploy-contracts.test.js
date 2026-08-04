@@ -527,6 +527,10 @@ test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk s
     assert.match(definition, /find "\$deploy_root" -maxdepth 1 -type d/);
     assert.match(definition, /generations_keep_override=None/);
     assert.match(definition, /if generations_keep_override is not None/);
+    assert.match(
+      definition,
+      /if \[ "\$generations_keep" -gt 0 \]; then[\s\S]*?head -n "\$generations_keep"/
+    );
   }
   const lowDiskRecovery = macDeployScript.match(
     /if free_kib < guest_full_bundle_min_free_kib:\s*print\([\s\S]*?generations_keep_override=0\)[\s\S]*?free_kib = guest_free_kib\(vm_name\)/g

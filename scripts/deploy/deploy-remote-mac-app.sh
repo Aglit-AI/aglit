@@ -3098,9 +3098,11 @@ if [ -d "$deploy_root/generations" ]; then
         fi
       done
   fi
-  find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
-    sort -r |
-    head -n "$generations_keep" >> "$keep_file"
+  if [ "$generations_keep" -gt 0 ]; then
+    find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
+      sort -r |
+      head -n "$generations_keep" >> "$keep_file"
+  fi
   find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
     while IFS= read -r generation_dir; do
       if grep -Fxq "$generation_dir" "$keep_file"; then
@@ -7535,9 +7537,11 @@ if [ -d "$deploy_root/generations" ]; then
         fi
       done
   fi
-  find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
-    sort -r |
-    head -n "$generations_keep" >> "$keep_file"
+  if [ "$generations_keep" -gt 0 ]; then
+    find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
+      sort -r |
+      head -n "$generations_keep" >> "$keep_file"
+  fi
   find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
     while IFS= read -r generation_dir; do
       if grep -Fxq "$generation_dir" "$keep_file"; then
