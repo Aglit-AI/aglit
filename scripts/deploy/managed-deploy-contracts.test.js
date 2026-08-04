@@ -525,7 +525,13 @@ test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk s
   for (const definition of pruneDefinitions) {
     assert.doesNotMatch(definition, /if delta_unpacked_runtime_only:\s*(?:#[^\n]*\n\s*)+return/);
     assert.match(definition, /find "\$deploy_root" -maxdepth 1 -type d/);
+    assert.match(definition, /generations_keep_override=None/);
+    assert.match(definition, /if generations_keep_override is not None/);
   }
+  const lowDiskRecovery = macDeployScript.match(
+    /if free_kib < guest_full_bundle_min_free_kib:\s*print\([\s\S]*?generations_keep_override=0\)[\s\S]*?free_kib = guest_free_kib\(vm_name\)/g
+  );
+  assert.equal(lowDiskRecovery?.length, 2);
   const lowDiskGuards = macDeployScript.match(
     /if free_kib < guest_full_bundle_min_free_kib:\s*raise RuntimeError\([\s\S]*?refusing to create a candidate stage/g
   );

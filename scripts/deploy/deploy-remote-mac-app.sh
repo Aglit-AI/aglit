@@ -3064,12 +3064,16 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/
         timeout=30,
     )
 
-def prune_guest_deploy_cache(vm_name, current_stage_dir):
+def prune_guest_deploy_cache(vm_name, current_stage_dir, generations_keep_override=None):
     # Prune abandoned stages before every rollout, including runtime-only deploys.
     # Running generations are protected below by both current markers and process checks.
     # Skipping this on the fast path lets repeated candidates fill the guest before the
     # next promotion, which can make the otherwise healthy serving app appear offline.
-    generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
+    generations_keep = (
+        str(generations_keep_override)
+        if generations_keep_override is not None
+        else os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
+    )
     tart_shell(
         vm_name,
         f'''
@@ -5792,6 +5796,13 @@ try:
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or delta_unpacked_runtime_only
                 if free_kib < guest_full_bundle_min_free_kib:
+                    print(
+                        f'guest free space remains low after normal cache pruning '
+                        f'({free_kib} KiB available); pruning all unreferenced, stopped generations'
+                    )
+                    prune_guest_deploy_cache(vm_name, stage_dir, generations_keep_override=0)
+                    free_kib = guest_free_kib(vm_name)
+                if free_kib < guest_full_bundle_min_free_kib:
                     raise RuntimeError(
                         f'guest free space is too low for an isolated managed rollout '
                         f'({free_kib} KiB available; {guest_full_bundle_min_free_kib} KiB required); '
@@ -7490,12 +7501,16 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit
         timeout=30,
     )
 
-def prune_guest_deploy_cache(vm_name, current_stage_dir):
+def prune_guest_deploy_cache(vm_name, current_stage_dir, generations_keep_override=None):
     # Prune abandoned stages before every rollout, including runtime-only deploys.
     # Running generations are protected below by both current markers and process checks.
     # Skipping this on the fast path lets repeated candidates fill the guest before the
     # next promotion, which can make the otherwise healthy serving app appear offline.
-    generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
+    generations_keep = (
+        str(generations_keep_override)
+        if generations_keep_override is not None
+        else os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
+    )
     tart_shell(
         vm_name,
         f'''
@@ -10202,6 +10217,13 @@ try:
                     print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or delta_unpacked_runtime_only
+                if free_kib < guest_full_bundle_min_free_kib:
+                    print(
+                        f'guest free space remains low after normal cache pruning '
+                        f'({free_kib} KiB available); pruning all unreferenced, stopped generations'
+                    )
+                    prune_guest_deploy_cache(vm_name, stage_dir, generations_keep_override=0)
+                    free_kib = guest_free_kib(vm_name)
                 if free_kib < guest_full_bundle_min_free_kib:
                     raise RuntimeError(
                         f'guest free space is too low for an isolated managed rollout '
