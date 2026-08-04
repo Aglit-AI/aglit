@@ -47,6 +47,10 @@ test('committed-source public deploy rebuilds omitted chat assets under the pare
     /function deployPublicApiRemoteAccessBundle[\s\S]*?(?=\nfunction ensurePublicApiRemoteAccessBuildDependencies)/
   )?.[0];
   assert.ok(deployment, 'managed Public API deployment helper must exist');
+  assert.match(
+    deployment,
+    /ensurePublicApiRemoteAccessBuildDependencies\(\{ env: process\.env \}\)/
+  );
   assert.match(deployment, /pnpm --filter @aglit-ai\/public-api run deploy:production/);
   assert.match(deployment, /env: process\.env/);
   assert.doesNotMatch(deployment, /AGLIT_SKIP_DESKTOP_CHAT_BUILD/);

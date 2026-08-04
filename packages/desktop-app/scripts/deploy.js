@@ -5110,6 +5110,7 @@ function deployPublicApiRemoteAccessBundle({ isDryRun = false } = {}) {
   log(
     'Deploying public API remote-access bundle so stable /devices/... aliases serve the rebuilt desktop UI...'
   );
+  ensurePublicApiRemoteAccessBuildDependencies({ env: process.env });
   run('pnpm --filter @aglit-ai/public-api run deploy:production', {
     cwd: REPO_ROOT,
     // A committed-source rollout intentionally excludes gitignored Vite assets. Let the Public
