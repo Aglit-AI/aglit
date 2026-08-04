@@ -70,6 +70,19 @@ test('committed-source chat rebuild raises an inherited low Node heap cap', () =
   assert.doesNotMatch(copyChatDist, /process\.env\.NODE_OPTIONS \|\|\s*`--max-old-space-size=/);
 });
 
+test('committed-source dependency reuse prefers completed trees over interrupted caches', () => {
+  const selection = deployScript.match(
+    /function findReusableCommittedSourceDependencies[\s\S]*?(?=\nfunction seedCommittedSourceDependencies)/
+  )?.[0];
+  assert.ok(selection, 'committed-source dependency selection helper must exist');
+  assert.match(selection, /manifest\?\.dependenciesStatus === 'completed'/);
+  assert.match(
+    selection,
+    /Number\(right\.completed\) - Number\(left\.completed\) \|\| right\.mtimeMs - left\.mtimeMs/
+  );
+  assert.match(selection, /completed: candidate\.completed/);
+});
+
 test('managed public API recovery skips guest packaging after committed-source handoff', () => {
   assert.match(
     deployScript,

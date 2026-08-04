@@ -9246,11 +9246,14 @@ function findReusableCommittedSourceDependencies({
     .filter(entry => entry.isDirectory() && entry.name.startsWith('cache-'))
     .map(entry => {
       const stageRoot = path.join(committedSourceRoot, entry.name);
+      const manifest = readCommittedSourceManifest(
+        path.join(stageRoot, 'committed-source-manifest.json')
+      );
       return {
         stageRoot,
-        manifest: readCommittedSourceManifest(
-          path.join(stageRoot, 'committed-source-manifest.json')
-        ),
+        manifest,
+        completed:
+          manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed',
         mtimeMs: fs.statSync(stageRoot).mtimeMs,
       };
     })
@@ -9272,12 +9275,15 @@ function findReusableCommittedSourceDependencies({
         sha256Path(path.join(candidateSourceRoot, 'pnpm-lock.yaml')) === sourceLockfileSha256
       );
     })
-    .sort((left, right) => right.mtimeMs - left.mtimeMs);
-  const candidate = candidates[0]?.manifest;
+    .sort(
+      (left, right) =>
+        Number(right.completed) - Number(left.completed) || right.mtimeMs - left.mtimeMs
+    );
+  const candidate = candidates[0];
   return candidate
     ? {
-        sourceRoot: candidate.sourceRoot,
-        completed: candidate.status === 'completed' || candidate.dependenciesStatus === 'completed',
+        sourceRoot: candidate.manifest.sourceRoot,
+        completed: candidate.completed,
       }
     : null;
 }
