@@ -2534,29 +2534,17 @@ export class SystemToolsProvider {
             console.log(
               `âš ï¸ [SystemTools] respond_to_user ignored for prewarm session awaiting user message: ${sessionId}`
             );
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text: 'Previous message already responded to. This session is awaiting a new user message. Only call respond_to_user after handling the next user input.',
-                },
-              ],
-              isError: false,
-            };
+            return this.createErrorResult(
+              'Previous message already responded to. This session is awaiting a new user message. Only call respond_to_user after handling the next user input.'
+            );
           }
         }
         console.log(
           `âš ï¸ [SystemTools] respond_to_user ignored for already finalized message in session ${sessionId}`
         );
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Previous message already responded to. Do not call respond_to_user again for the same turn. If the user sends a new follow-up message, respond to it normally and then call respond_to_user once when done.',
-            },
-          ],
-          isError: false,
-        };
+        return this.createErrorResult(
+          'Previous message already responded to. Do not call respond_to_user again for the same turn. If the user sends a new follow-up message, respond to it normally and then call respond_to_user once when done.'
+        );
       }
 
       const {
