@@ -29,13 +29,22 @@ const waitFor = async (predicate: () => boolean, timeoutMs = 10_000): Promise<vo
   throw new Error(`Condition did not pass within ${timeoutMs}ms`);
 };
 
-const withTimeout = async <T>(promise: Promise<T>, label: string, timeoutMs = 10_000): Promise<T> =>
-  Promise.race([
-    promise,
-    new Promise<T>((_, reject) => {
-      setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
-    }),
-  ]);
+const withTimeout = async <T>(promise: Promise<T>, label: string, timeoutMs = 10_000): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
 
 type TestIpcServer = {
   close: () => Promise<void>;
@@ -250,7 +259,10 @@ test('completes a real p1_task list call over IPC during generation promotion', 
   const client = new Client({ name: 'mcp-ipc-promotion-test', version: '1.0.0' });
 
   try {
-    await withTimeout(client.connect(transport), 'MCP connect');
+    // Loading the production MCP bridge can take close to a minute on a resource-constrained
+    // managed dev box before the promotion scenario begins. Keep startup independently bounded
+    // without consuming the stricter timeout used for the cross-generation tool call below.
+    await withTimeout(client.connect(transport), 'MCP connect', 90_000);
     mcpPid = transport.pid ?? null;
     const result = await withTimeout(
       client.callTool({
