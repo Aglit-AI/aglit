@@ -18,7 +18,9 @@ import {
 
 import {
   clearUserCancelledFlag,
+  extractLatestCodexSessionIdFromLog,
   getResidentProviderInvocations,
+  invokeSession,
   isResidentProviderCapacityBlocking,
   recordSessionActivity,
   reserveAutomaticProviderStart,
@@ -254,7 +256,9 @@ const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS = 2 * 60_000;
 const DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS = 60_000;
 const TASK_PROGRESS_NOTIFICATION_FALLBACK_GRACE_MS = 2 * 60_000;
-const TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX = 'The task provider was interrupted.';
+// Remove recovery turns written by older builds. Current recovery starts the provider directly
+// and never places a synthetic "continue" message in the pending-user queue.
+const LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX = 'The task provider was interrupted.';
 const TASK_PROGRESS_MESSAGE_PREFIX = 'A scheduled task progress update is due.';
 // Token resolution and provider bootstrap can exceed 20 seconds under deploy/build pressure.
 // Keep the claimed owner long enough for a legitimately launched provider to attach, while
@@ -2053,7 +2057,7 @@ export class TaskSchedulerService {
         const discarded = await this.sessionTodoService.discardMessagesMatchingPrefixes(
           agentId,
           run.sessionId,
-          [TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX, TASK_PROGRESS_MESSAGE_PREFIX]
+          [LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX, TASK_PROGRESS_MESSAGE_PREFIX]
         );
         this.compactedLegacyTodoScaffoldSessions.add(run.sessionId);
         if (discarded > 0) {
@@ -2296,40 +2300,41 @@ export class TaskSchedulerService {
     let dispatchFailure: string | null = null;
     try {
       this.pendingUserMessageService.discardMatching(run.sessionId, {
-        messagePrefix: TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
+        messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
       });
-      // queue_message resumes an inactive provider through an SSE request whose promise remains
-      // open until the resumed task reaches a terminal handoff. Recovery only needs dispatch and
-      // PID attachment; awaiting the whole tool promise serializes durable maintenance behind the
-      // task itself and can strand every later waiting row for hours.
-      void this.toolsProviderService
-        .executeTool(
-          TOOL_IDS.chat,
-          {
-            action: 'queue_message',
-            agent_id: agentId,
-            session_id: run.sessionId,
-            message: `${TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX} Resume this exact task and session from its durable state. Inspect the existing timeline and todos, continue only unfinished work, and do not create a replacement task or session.`,
-            resume_inactive_session: true,
-            hidden: true,
-            focus: false,
-          },
-          {
-            id: eventKey,
-            agentId,
-            sessionId: run.sessionId,
-            hiddenFromConversation: true,
-            metadata: {
-              taskId: run.taskId,
-              taskRunId: run.id,
-              taskRunOwnerId: this.leaseOwnerId,
-              recoveredProviderRestart: true,
-            },
-          }
-        )
-        .then(result => {
-          if (result.isError) {
-            dispatchFailure = 'queue_message returned an error';
+      const sessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        run.sessionId
+      );
+      const taskLabel = task.ticketId ? `${task.name} (${task.ticketId})` : task.name || task.id;
+      // Start the provider through the canonical invocation path. queue_message is user-message
+      // orchestration and may intentionally leave work pending when its session-resolution or
+      // invocation-state checks do not admit an inactive resume. Durable recovery already owns
+      // that decision; invokeSession owns launch, registration, PID attachment, and native Codex
+      // resume directly.
+      void invokeSession({
+        agentId,
+        sessionId: run.sessionId,
+        query: `Resume durable task ${JSON.stringify(taskLabel)} from its persisted timeline and todos. Complete every unfinished acceptance criterion in this same task and session; do not create a replacement task or session.`,
+        suppressUserMessageLog: true,
+        recordUserMessage: false,
+        isSubInvocation: true,
+        isRecoverySession: true,
+        taskRunIdentity: {
+          taskId: run.taskId,
+          runId: run.id,
+          ownerId: this.leaseOwnerId,
+        },
+        codexResumeSessionId: extractLatestCodexSessionIdFromLog(
+          path.join(sessionPath, 'codex-cli.log')
+        ),
+      })
+        .then(started => {
+          if (!started) {
+            dispatchFailure = 'provider invocation did not start';
           }
         })
         .catch(error => {
@@ -2612,7 +2617,7 @@ export class TaskSchedulerService {
       }
       const discardedRecoveryMessages = this.pendingUserMessageService.discardMatching(
         run.sessionId,
-        { messagePrefix: TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX }
+        { messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX }
       );
       const discardedProgressMessages = this.pendingUserMessageService.discardMatching(
         run.sessionId,
@@ -3936,7 +3941,7 @@ export class TaskSchedulerService {
 
     for (const sessionId of sessionIds) {
       this.pendingUserMessageService.discardMatching(sessionId, {
-        messagePrefix: TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
+        messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
       });
       clearUserCancelledFlag(sessionId);
       resumePausedSession(sessionId);
@@ -4189,7 +4194,7 @@ export class TaskSchedulerService {
     if (!run) return null;
     if (run.sessionId) {
       this.pendingUserMessageService.discardMatching(run.sessionId, {
-        messagePrefix: TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
+        messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
       });
       clearUserCancelledFlag(run.sessionId);
       resumePausedSession(run.sessionId);

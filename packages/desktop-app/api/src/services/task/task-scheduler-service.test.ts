@@ -166,6 +166,100 @@ describe('cross-generation task process discovery', () => {
     ).not.toBe(first);
   });
 
+  it('launches a provider directly for a providerless recovered run without queuing continue', async () => {
+    const service = createService() as any;
+    const task = {
+      id: 'task-direct-recovery',
+      name: 'Finish task recovery',
+      ticketId: 'AGLE-2001',
+      status: 'active',
+      trigger: [],
+      sequence: {
+        tool: {
+          type: 'call-tool',
+          config: { toolId: 'p1_chat', agentId: 'root-agent' },
+        },
+      },
+    };
+    const run = {
+      id: 'run-direct-recovery',
+      taskId: task.id,
+      sessionId: 'session-direct-recovery',
+      state: 'starting',
+      ownerId: 'recovery-owner',
+      providerPid: null,
+      attempt: 7,
+      updatedAt: Date.now(),
+    };
+    const invokeSpy = jest.spyOn(chatOrchestratorModule, 'invokeSession').mockResolvedValue(true);
+    service.leaseOwnerId = 'recovery-owner';
+    service.prepareRecoveredTaskProviderSession = jest.fn(async () => {});
+    service.isManagedProviderProcessAlive = jest.fn((pid: number) => pid === 424_242);
+    service.durableRuntime = {
+      getEvent: jest.fn(async () => null),
+      appendEvent: jest.fn(async () => ({})),
+      get: jest.fn(async () => ({ ...run, providerPid: 424_242 })),
+    };
+
+    await expect(service.restartRecoveredTaskProvider(task, run)).resolves.toEqual({
+      providerPid: 424_242,
+      dispatched: true,
+    });
+
+    expect(invokeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: 'root-agent',
+        sessionId: run.sessionId,
+        isRecoverySession: true,
+        suppressUserMessageLog: true,
+        recordUserMessage: false,
+        taskRunIdentity: {
+          taskId: task.id,
+          runId: run.id,
+          ownerId: 'recovery-owner',
+        },
+      })
+    );
+    expect(invokeSpy.mock.calls[0]?.[0].query).toContain('Finish task recovery (AGLE-2001)');
+    expect(invokeSpy.mock.calls[0]?.[0].query.toLowerCase()).not.toBe('continue');
+    expect(service.toolsProviderService.executeTool).not.toHaveBeenCalled();
+    expect(service.pendingUserMessageService.queue).not.toHaveBeenCalled();
+  });
+
+  it('does not launch a second provider while the recovery event is pending', async () => {
+    const service = createService() as any;
+    const task = {
+      id: 'task-pending-recovery',
+      sequence: {
+        tool: {
+          type: 'call-tool',
+          config: { toolId: 'p1_chat', agentId: 'root-agent' },
+        },
+      },
+    };
+    const run = {
+      id: 'run-pending-recovery',
+      taskId: task.id,
+      sessionId: 'session-pending-recovery',
+      state: 'starting',
+      providerPid: null,
+      attempt: 3,
+      updatedAt: Date.now(),
+    };
+    const invokeSpy = jest.spyOn(chatOrchestratorModule, 'invokeSession').mockResolvedValue(true);
+    service.prepareRecoveredTaskProviderSession = jest.fn(async () => {});
+    service.durableRuntime = {
+      getEvent: jest.fn(async () => ({ type: 'run.provider_restart_requested' })),
+    };
+
+    await expect(service.restartRecoveredTaskProvider(task, run)).resolves.toEqual({
+      providerPid: null,
+      dispatched: false,
+    });
+    expect(invokeSpy).not.toHaveBeenCalled();
+    expect(service.toolsProviderService.executeTool).not.toHaveBeenCalled();
+  });
+
   it('restores and continues a missing durable run in its existing session', async () => {
     const service = createService() as any;
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-failed-continuation-'));
