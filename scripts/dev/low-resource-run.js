@@ -143,7 +143,17 @@ let healthGuardArmed = false;
 let healthProbeTimer = null;
 
 function signalChildGroup(signal) {
-  if (isWin || alreadyActive || !child.pid) {
+  if (!child.pid) {
+    return;
+  }
+  if (isWin || alreadyActive) {
+    try {
+      child.kill(signal);
+    } catch (error) {
+      if (error?.code !== 'ESRCH' && process.env.AGLIT_LOW_RESOURCE_DEBUG === '1') {
+        console.error(`[low-resource-run] Failed to send ${signal} to child: ${error.message}`);
+      }
+    }
     return;
   }
   try {
@@ -264,8 +274,15 @@ function scheduleHealthProbe(delayMs = healthPollMs) {
 
 scheduleHealthProbe(0);
 
+let shutdownSignal = null;
+let forcedShutdownTimer = null;
+
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
+    if (shutdownSignal) {
+      return;
+    }
+    shutdownSignal = signal;
     if (governorTimer) {
       clearTimeout(governorTimer);
     }
@@ -277,13 +294,19 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
       childStopped = false;
     }
     signalChildGroup(signal);
-    const signalNumber = os.constants.signals?.[signal] || 1;
-    process.exit(128 + signalNumber);
+    forcedShutdownTimer = setTimeout(() => {
+      signalChildGroup('SIGKILL');
+      const signalNumber = os.constants.signals?.[signal] || 1;
+      process.exit(128 + signalNumber);
+    }, 5_000);
   });
 }
 
 child.on('exit', (code, signal) => {
   childExited = true;
+  if (forcedShutdownTimer) {
+    clearTimeout(forcedShutdownTimer);
+  }
   if (governorTimer) {
     clearTimeout(governorTimer);
   }
@@ -294,8 +317,9 @@ child.on('exit', (code, signal) => {
     signalChildGroup('SIGCONT');
     childStopped = false;
   }
-  if (signal) {
-    const signalNumber = os.constants.signals?.[signal] || 1;
+  const terminalSignal = shutdownSignal || signal;
+  if (terminalSignal) {
+    const signalNumber = os.constants.signals?.[terminalSignal] || 1;
     process.exit(128 + signalNumber);
   }
   process.exit(code ?? 1);
