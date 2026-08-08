@@ -31,6 +31,7 @@ export const persistSessionPausedByUser = async (
   sessionId: string,
   agentId?: string | null
 ): Promise<boolean> => {
+  let updated = false;
   for (const configPath of getSessionConfigPaths(sessionId, agentId)) {
     try {
       const parsed = JSON.parse(await fs.promises.readFile(configPath, 'utf8')) as Record<
@@ -44,14 +45,14 @@ export const persistSessionPausedByUser = async (
         pausedAt: Date.now(),
         updatedAt: new Date().toISOString(),
       });
-      return true;
+      updated = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn(`[SessionPauseState] Failed to persist stop state ${configPath}:`, error);
       }
     }
   }
-  return false;
+  return updated;
 };
 
 export const clearSessionPausedByUser = async (
@@ -59,6 +60,7 @@ export const clearSessionPausedByUser = async (
   agentId?: string | null,
   explicitSessionPath?: string | null
 ): Promise<boolean> => {
+  let updated = false;
   for (const configPath of getSessionConfigPaths(sessionId, agentId, explicitSessionPath)) {
     try {
       const parsed = JSON.parse(await fs.promises.readFile(configPath, 'utf8')) as Record<
@@ -72,14 +74,14 @@ export const clearSessionPausedByUser = async (
         pausedAt: null,
         updatedAt: new Date().toISOString(),
       });
-      return true;
+      updated = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn(`[SessionPauseState] Failed to clear stop state ${configPath}:`, error);
       }
     }
   }
-  return false;
+  return updated;
 };
 
 export const isSessionPersistentlyPausedByUser = (
