@@ -34,6 +34,7 @@ describe('resolveNotificationSessionScope', () => {
       JSON.stringify({ workspaceId: 'workspace-1' })
     );
     const storageManager = {
+      peek: () => undefined,
       getFullFilePath: (segments: string[]) => path.join(userData, ...segments),
     };
 
@@ -47,6 +48,7 @@ describe('resolveNotificationSessionScope', () => {
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userData);
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'device-1';
     const storageManager = {
+      peek: () => undefined,
       getFullFilePath: (segments: string[]) => path.join(userData, ...segments),
     };
 
@@ -76,6 +78,7 @@ describe('resolveNotificationSessionScope', () => {
       })
     );
     const storageManager = {
+      peek: () => undefined,
       getFullFilePath: (segments: string[]) => path.join(userData, ...segments),
     };
 
@@ -86,6 +89,35 @@ describe('resolveNotificationSessionScope', () => {
       workspaceId: 'workspace-1',
       allowedNotificationRecipientEmails: ['requester@example.com', 'teammate@example.com'],
     });
+  });
+
+  it('recovers the scoped notification workspace from the linked task', () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'notification-task-workspace-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userData);
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'device-1';
+    const sessionPath = path.join(userData, 'agents', 'agent-1', 'sessions', 'session-1');
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ taskId: 'task-1' })
+    );
+    fs.writeFileSync(
+      path.join(userData, 'tasks.json'),
+      JSON.stringify({
+        'task:task-1': {
+          id: 'task-1',
+          workspaceId: 'workspace-from-task',
+        },
+      })
+    );
+    const storageManager = {
+      peek: () => undefined,
+      getFullFilePath: (segments: string[]) => path.join(userData, ...segments),
+    };
+
+    expect(
+      resolveNotificationSessionScope(storageManager as any, 'agent-1', 'session-1')
+    ).toEqual({ deviceId: 'device-1', workspaceId: 'workspace-from-task' });
   });
 
   it('fails closed when explicit recipients exist without a requester identity', () => {
@@ -108,6 +140,7 @@ describe('resolveNotificationSessionScope', () => {
       })
     );
     const storageManager = {
+      peek: () => undefined,
       getFullFilePath: (segments: string[]) => path.join(userData, ...segments),
     };
 

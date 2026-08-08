@@ -138,12 +138,13 @@ export function resolveNotificationSessionScope(
     ? exactAgentPath
     : resolveSessionPath(storageManager, { sessionId });
   const config = readSessionConfig(sessionPath);
-  const workspaceId =
-    typeof config?.workspaceId === 'string' && config.workspaceId.trim()
-      ? config.workspaceId.trim()
-      : undefined;
   const configRecord = asRecord(config);
   const linkedTaskRecord = readLinkedTaskRecord(storageManager, readLinkedTaskId(configRecord));
+  const workspaceId =
+    readNonEmptyString(configRecord?.workspaceId) ??
+    readNonEmptyString(linkedTaskRecord?.workspaceId) ??
+    readNonEmptyString(asRecord(linkedTaskRecord?.metadata)?.workspaceId) ??
+    readNonEmptyString(asRecord(linkedTaskRecord?.taskMetadata)?.workspaceId);
   const requestedByEmail =
     readRequestedByEmail(configRecord) ?? readRequestedByEmail(linkedTaskRecord);
   const explicitRecipients = [
