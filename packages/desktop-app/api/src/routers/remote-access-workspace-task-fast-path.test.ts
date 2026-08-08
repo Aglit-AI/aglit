@@ -207,7 +207,6 @@ describe('remote-access-workspace-task-fast-path', () => {
     expect(mockTaskService.createTask).toHaveBeenCalledWith(
       expect.objectContaining({
         workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
-        chatSessionId: 'creating-session',
         requestedByEmail: 'allen@aglit.ai',
         allowedNotificationRecipientEmails: ['allen@aglit.ai'],
         sequence: expect.objectContaining({
@@ -224,9 +223,18 @@ describe('remote-access-workspace-task-fast-path', () => {
       'Verify rich notification routing',
       expect.objectContaining({
         workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
-        sessionId: 'creating-session',
         allowedNotificationRecipientEmails: ['allen@aglit.ai'],
       })
+    );
+    expect(mockTaskService.createTask).toHaveBeenCalledWith(
+      expect.not.objectContaining({ chatSessionId: expect.anything() })
+    );
+    expect(mockAgentManagementService.sendTaskCreatedPushNotification).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      expect.any(String),
+      expect.any(String),
+      expect.not.objectContaining({ sessionId: expect.anything() })
     );
   });
 

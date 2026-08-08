@@ -158,7 +158,10 @@ const applyTaskImagePreview = (
   const nonImageAttachments = Array.isArray(existingArguments.attachments)
     ? existingArguments.attachments.filter(attachment => {
         const record = asRecord(attachment);
-        return !record || (record.kind !== 'image' && !String(record.mimeType ?? '').startsWith('image/'));
+        return (
+          !record ||
+          (record.kind !== 'image' && !String(record.mimeType ?? '').startsWith('image/'))
+        );
       })
     : [];
 
@@ -186,8 +189,7 @@ const applyTaskImagePreview = (
             ...existingPreview,
             imageUrl: primaryImage.imageAssetUri,
             title: parseOptionalNonEmptyString(existingPreview.title) ?? params.name,
-            subtitle:
-              parseOptionalNonEmptyString(existingPreview.subtitle) ?? params.description,
+            subtitle: parseOptionalNonEmptyString(existingPreview.subtitle) ?? params.description,
           },
         },
       },
@@ -484,9 +486,6 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
         categories: parseStringList(args.categories),
         status: parseTaskStatus(args.status) ?? 'draft',
         ...(defaultWorkspaceId ? { workspaceId: defaultWorkspaceId } : {}),
-        ...(parseOptionalNonEmptyString(origin?.sessionId)
-          ? { chatSessionId: parseOptionalNonEmptyString(origin?.sessionId) }
-          : {}),
         requestedByEmail: parseOptionalNonEmptyString(args.requestedByEmail)?.toLowerCase(),
         allowedNotificationRecipientEmails: (
           parseStringList(args.allowedNotificationRecipientEmails) ?? []
@@ -516,7 +515,6 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             {
               ticketId: task.ticketId,
               workspaceId: task.workspaceId,
-              sessionId: task.chatSessionId,
               imageUrl: task.imageAttachments?.[0]?.imageAssetUri,
               toolReason: parseOptionalNonEmptyString(args.x_aglit_ai_tool_reason),
               allowedNotificationRecipientEmails: task.requestedByEmail
