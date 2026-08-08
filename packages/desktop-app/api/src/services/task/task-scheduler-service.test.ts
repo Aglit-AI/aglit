@@ -1901,7 +1901,7 @@ describe('TaskSchedulerService polling interval', () => {
     );
   });
 
-  it('marks an orphaned running one-time task retryable instead of leaving it stuck', async () => {
+  it('queues an orphaned running one-time task for exact durable recovery without scheduling a new run', async () => {
     const service = createService();
     const now = new Date();
     const task = {
@@ -1929,30 +1929,47 @@ describe('TaskSchedulerService polling interval', () => {
       status: 'running',
       actionSnapshot: { workflowContext: { sessionId: 'task-task-orphaned-running-run-orphaned' } },
     };
-    service.taskService.listTasks.mockResolvedValue([task]);
-    service.taskService.listTaskRuns.mockResolvedValue([runningRun]);
-    jest.spyOn(service as any, 'isTaskRunProviderActive').mockReturnValue(false);
+    const durableRun = {
+      id: runningRun.id,
+      taskId: task.id,
+      sessionId: 'task-task-orphaned-running-run-orphaned',
+      state: 'cancelled',
+    };
+    (service as any).durableRuntime = {
+      get: jest.fn(async () => durableRun),
+      resume: jest.fn(async () => true),
+    };
+    const requestBackfillTick = jest
+      .spyOn(service as any, 'requestBackfillTick')
+      .mockImplementation(() => undefined);
     (service as any).startTaskExecution = jest.fn().mockResolvedValue({
       runId: 'run-duplicate',
       sessionId: 'session-duplicate',
       completion: Promise.resolve(),
     });
 
-    await (service as any).tick();
+    await expect(
+      (service as any).recordOrphanedRunningTaskRun(task, runningRun, now)
+    ).resolves.toBeNull();
 
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect((service as any).durableRuntime.resume).toHaveBeenCalledWith(
+      runningRun.id,
+      now.getTime()
+    );
     expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
       task.id,
       expect.objectContaining({
         id: runningRun.id,
-        status: 'failed',
-        errorDetails: 'Task run was marked running but no active provider invocation was found.',
+        status: 'running',
+        summary: expect.stringContaining('recovering its provider'),
       })
     );
     expect(service.taskService.updateTask).toHaveBeenCalledWith(
       task.id,
-      expect.objectContaining({ nextRunAt: expect.any(String) })
+      expect.objectContaining({ nextRunAt: null, status: 'active' })
     );
+    expect(requestBackfillTick).toHaveBeenCalledTimes(1);
   });
 
   it('never terminates a live provider merely because its session artifacts are quiet', async () => {
@@ -4385,17 +4402,18 @@ describe('TaskSchedulerService chat task session routing', () => {
       logs: [],
     } as any;
 
-    await (service as any).executeTask(task, context, startedAt);
+    await expect((service as any).executeTask(task, context, startedAt)).resolves.toBe('running');
 
     expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
       task.id,
       expect.objectContaining({
         id: 'run-agle-continue',
-        status: 'failed',
+        status: 'running',
         chatSessionId: 'task-task-agle-continue-run-agle-continue',
-        errorDetails: expect.stringContaining('unresolved todos'),
+        summary: expect.stringContaining('awaiting assistant execution'),
       })
     );
+    expect(service.toolsProviderService.executeTool).toHaveBeenCalledTimes(2);
     expect(service.taskService.updateTask).toHaveBeenLastCalledWith(
       task.id,
       expect.objectContaining({
@@ -6845,15 +6863,15 @@ describe('TaskSchedulerService chat task session routing', () => {
       resume: jest.fn(async () => true),
     };
     service.taskService.getTaskForExecution.mockResolvedValue(task);
-    service.taskService.listTaskRuns.mockResolvedValue([
-      {
-        id: durableRun.id,
-        taskId: durableRun.taskId,
-        chatSessionId: durableRun.sessionId,
-        status: 'running',
-        startedAt: new Date().toISOString(),
-      },
-    ]);
+    const persistedRun = {
+      id: durableRun.id,
+      taskId: durableRun.taskId,
+      chatSessionId: durableRun.sessionId,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+    };
+    service.taskService.listTaskRuns.mockResolvedValue([persistedRun]);
+    service.taskService.getTaskRun = jest.fn(async () => persistedRun);
     service.requestBackfillTick = jest.fn();
 
     await service.reconcileRecoveredDurableRuns();

@@ -459,6 +459,46 @@ describe('durable task runtime SQLite worker integration', () => {
     });
   });
 
+  it('explicitly resumes a cancelled provider run without replacing its run or session', async () => {
+    const backend = await createBackend();
+    await enqueue(backend, 'cancelled-provider-run', 1);
+    await backend.taskRuntime('run.claim-id', {
+      runId: 'cancelled-provider-run',
+      ownerId: 'retired-generation',
+      now: 2_000,
+      expiresAt: 5_000,
+    });
+    expect(
+      await backend.taskRuntime<{ changed: boolean }>('run.finish', {
+        runId: 'cancelled-provider-run',
+        ownerId: 'retired-generation',
+        state: 'cancelled',
+        eventKey: 'cancelled-provider-run:cancelled',
+        now: 2_100,
+      })
+    ).toMatchObject({ changed: true });
+
+    expect(
+      await backend.taskRuntime<boolean>('run.resume', {
+        runId: 'cancelled-provider-run',
+        now: 2_200,
+        availableAt: 2_200,
+      })
+    ).toBe(true);
+    const resumed = await backend.taskRuntime<RunRow>('run.claim-id', {
+      runId: 'cancelled-provider-run',
+      ownerId: 'active-generation',
+      now: 2_201,
+      expiresAt: 6_000,
+    });
+    expect(resumed).toMatchObject({
+      id: 'cancelled-provider-run',
+      state: 'starting',
+      owner_id: 'active-generation',
+      session_id: 'session:cancelled-provider-run',
+    });
+  });
+
   it('serializes claims and notification idempotency across real child processes', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-durable-shared-'));
     roots.push(root);

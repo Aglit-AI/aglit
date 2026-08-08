@@ -6695,11 +6695,10 @@ export class TaskSchedulerService {
     task: Task,
     run: TaskRunDetail,
     now: Date
-  ): Promise<Date> {
+  ): Promise<null> {
     // A missing provider is runtime recovery state, not a task failure. Keep the exact persisted
     // run/session identity open and make its durable owner launchable again. This avoids both the
     // false failed notification and the replacement-run/"continue" loop after a deploy.
-    const retryAt = new Date(now.getTime());
     const sessionId = this.getTaskRunResumeSessionId(run);
     let durableRun = await this.durableRuntime.get(run.id).catch(() => null);
     if (!durableRun) {
@@ -6749,7 +6748,13 @@ export class TaskSchedulerService {
       durableState: durableRun.state,
     });
     this.requestBackfillTick();
-    return retryAt;
+    // Durable maintenance now owns the exact recovered run. Returning a due timestamp here also
+    // sends the task through normal time-trigger scheduling in this same tick. For one-time tasks,
+    // enqueue deduplication can then resolve to an older completed trigger row instead of the run
+    // we just resumed, producing repeated launch records without ever attaching a provider to the
+    // recovered session. Keep it out of ordinary scheduling and let the requested backfill claim
+    // the durable row by run ID.
+    return null;
   }
 
   private getTaskRunSessionIds(run: TaskRunDetail): string[] {

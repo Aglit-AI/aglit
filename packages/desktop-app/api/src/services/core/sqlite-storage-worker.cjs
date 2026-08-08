@@ -834,7 +834,7 @@ function executeTaskRuntime(action, payload) {
         `UPDATE task_runtime_runs SET state = 'waiting', available_at = ?, owner_id = NULL,
           lease_expires_at = NULL, provider_pid = NULL, finished_at = NULL,
           wait_reason = NULL, wait_condition = NULL, updated_at = ?
-         WHERE id = ? AND state IN ('paused', 'failed')`
+         WHERE id = ? AND state IN ('paused', 'failed', 'cancelled')`
       )
       .run(Number(payload.availableAt || now), now, String(payload.runId));
     return Number(result.changes) > 0;
