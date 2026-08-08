@@ -1291,6 +1291,21 @@ function isTaskTerminalForAutomaticScheduling(task: Task): boolean {
   return status === 'completed' || status === 'cancelled';
 }
 
+export function isCompletedTaskRunOwnedBySession(
+  task: { status: Task['status']; chatSessionId?: string },
+  run: Pick<DurableTaskRun, 'sessionId'>,
+  persistedRun: { status: TaskRunDetail['status']; chatSessionId?: string } | null
+): boolean {
+  return Boolean(
+    task.status === 'completed' &&
+    run.sessionId &&
+    persistedRun &&
+    (persistedRun.status === 'running' || persistedRun.status === 'succeeded') &&
+    persistedRun.chatSessionId === run.sessionId &&
+    (!task.chatSessionId || task.chatSessionId === run.sessionId)
+  );
+}
+
 function collectToolResultText(value: unknown, output: string[] = []): string[] {
   if (typeof value === 'string') {
     output.push(value);
@@ -2873,21 +2888,21 @@ export class TaskSchedulerService {
           .getTaskRun(run.taskId, run.id)
           .catch(() => null);
         if (task && isTaskTerminalForAutomaticScheduling(task)) {
-          const completedByOwningSession = Boolean(
-            task.status === 'completed' &&
-            run.sessionId &&
-            persistedRun?.status === 'running' &&
-            persistedRun.chatSessionId === run.sessionId &&
-            (!task.chatSessionId || task.chatSessionId === run.sessionId)
+          const completedByOwningSession = isCompletedTaskRunOwnedBySession(
+            task,
+            run,
+            persistedRun
           );
           if (completedByOwningSession && persistedRun) {
-            const finishedAt = new Date().toISOString();
-            await this.taskService.recordTaskRun(task.id, {
-              ...persistedRun,
-              status: 'succeeded',
-              finishedAt,
-              summary: `Task "${task.name || task.id}" was completed by its owning session.`,
-            });
+            if (persistedRun.status !== 'succeeded') {
+              const finishedAt = new Date().toISOString();
+              await this.taskService.recordTaskRun(task.id, {
+                ...persistedRun,
+                status: 'succeeded',
+                finishedAt,
+                summary: `Task "${task.name || task.id}" was completed by its owning session.`,
+              });
+            }
             await this.durableRuntime.finish({
               runId: run.id,
               state: 'succeeded',
