@@ -155,6 +155,7 @@ import {
   getActiveToolCount,
   hasProviderInvocationOwnerForSession,
   getProviderInvocationEntry,
+  markSessionAsFinalized,
   ProviderInvocationHandle,
   resumePausedSession,
   registerProviderInvocation,
@@ -197,7 +198,11 @@ import {
 } from './provider-session-launch-claim';
 import type { ProviderPlanInfo } from './adapters/base-adapter';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
-import { shouldCompleteQueuedMessageOnProviderExit } from './provider-exit-finalization';
+import {
+  buildProviderExitAutoFinalizationEvent,
+  shouldAutoFinalizeProviderExit,
+  shouldCompleteQueuedMessageOnProviderExit,
+} from './provider-exit-finalization';
 import {
   buildCodexNativeRecoveryResumePrompt,
   isLivePrewarmWaiterForAgent,
@@ -6511,6 +6516,24 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   observedProviderClarificationRequested ||
                   wasSessionClarificationRequested(actualSessionId) ||
                   observedProviderNaturalYield;
+                const hasUnresolvedTodosAtProviderExit =
+                  currentTodos.some(todo => {
+                    const status =
+                      typeof todo.status === 'string' ? todo.status.trim().toLowerCase() : '';
+                    return status !== 'completed' && status !== 'cancelled';
+                  }) || hasUnresolvedSessionTodos(sessionPath);
+                const autoFinalizeProviderAnswer = shouldAutoFinalizeProviderExit({
+                  success,
+                  assistantResponse: trimmedAssistantResponse,
+                  providerEventType: providerEventPayload?.type,
+                  alreadyFinalized:
+                    observedProviderSessionFinalized || wasSessionFinalized(actualSessionId),
+                  clarificationRequested:
+                    observedProviderClarificationRequested ||
+                    wasSessionClarificationRequested(actualSessionId) ||
+                    observedProviderNaturalYield,
+                  hasUnresolvedTodos: hasUnresolvedTodosAtProviderExit,
+                });
 
                 if (
                   trimmedAssistantResponse &&
@@ -6520,6 +6543,8 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   const providerEventType = providerEventPayload?.type;
                   const providerEventMetadata: Record<string, unknown> = {
                     messageType: 'message',
+                    fromProviderFinalAnswer: true,
+                    ...(autoFinalizeProviderAnswer ? { providerExitAutoFinalized: true } : {}),
                   };
                   if (
                     providerEventType === 'provider_quota_exceeded' ||
@@ -6544,10 +6569,17 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                       messageType: 'message',
                       metadata: {
                         ...providerEventMetadata,
-                        fromProviderFinalAnswer: true,
                       },
                     },
                   });
+                  if (autoFinalizeProviderAnswer) {
+                    const finalizationEvent =
+                      buildProviderExitAutoFinalizationEvent(trimmedAssistantResponse);
+                    if (finalizationEvent) {
+                      markSessionAsFinalized(actualSessionId);
+                      safeWrite(finalizationEvent);
+                    }
+                  }
                 } else if (
                   trimmedAssistantResponse &&
                   trimmedAssistantResponse.trim() &&

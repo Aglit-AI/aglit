@@ -2846,6 +2846,55 @@ describe('TaskSchedulerService polling interval', () => {
     expect(service.durableRuntime.finish).not.toHaveBeenCalled();
   });
 
+  it('finishes a durable run from a clean provider-exit final answer', async () => {
+    const service = createService() as any;
+    const task = { id: 'task-final-answer', name: 'Return exact phrase' } as any;
+    const run = {
+      id: 'run-final-answer',
+      taskId: task.id,
+      sessionId: 'session-final-answer',
+      state: 'running',
+      ownerId: 'test-owner',
+    } as any;
+    const persistedRun = {
+      id: run.id,
+      taskId: task.id,
+      chatSessionId: run.sessionId,
+      status: 'running',
+      startedAt: '2026-08-08T04:00:00.000Z',
+    } as any;
+
+    service.leaseOwnerId = 'test-owner';
+    service.taskService.getTask.mockResolvedValue(task);
+    service.taskService.getTaskRun = jest.fn(async () => persistedRun);
+    service.readTaskRunUserHandoffState = jest.fn(() => ({
+      handoff: null,
+      latestUserMessageAtMs: Date.parse('2026-08-08T04:01:00.000Z'),
+      finalAssistantMessageAtMs: Date.parse('2026-08-08T04:01:01.000Z'),
+    }));
+    service.recordUserHandoffRunningTaskRun = jest.fn(async () => {});
+    service.durableRuntime = {
+      finish: jest.fn(async () => ({ changed: true, run })),
+      appendEvent: jest.fn(async () => ({})),
+    };
+
+    await expect(service.reconcileDurableRunTerminalHandoff(run, 'test')).resolves.toBe(true);
+
+    expect(service.recordUserHandoffRunningTaskRun).toHaveBeenCalledWith(
+      task,
+      persistedRun,
+      { type: 'final_message' },
+      expect.any(Date)
+    );
+    expect(service.durableRuntime.finish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: run.id,
+        state: 'succeeded',
+        payload: expect.objectContaining({ terminalReason: 'final_message' }),
+      })
+    );
+  });
+
   it('does not treat persisted active-provider records without a live process as fresh forever', () => {
     const service = createService();
     const now = Date.now();

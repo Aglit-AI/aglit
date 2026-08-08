@@ -6872,9 +6872,11 @@ export class TaskSchedulerService {
       timestamp?: string;
     } | null;
     latestUserMessageAtMs: number | null;
+    finalAssistantMessageAtMs: number | null;
   } {
     const runStartedAtMs = Date.parse(run.startedAt ?? '');
     let latestUserMessageAtMs: number | null = null;
+    let finalAssistantMessageAtMs: number | null = null;
     const handoffs: Array<{
       action: 'respond_to_user' | 'request_clarification';
       timestamp: string;
@@ -6887,13 +6889,20 @@ export class TaskSchedulerService {
         const entries = readRecentSessionTimelineEntries(sessionPath, {
           limit: 200,
           newestFirst: true,
-          roles: ['user', 'tool'],
+          roles: ['user', 'assistant', 'tool'],
           // A busy task can emit hundreds of screenshots, waits, and tool updates between asking
           // for clarification and the provider exiting. Count only user turns and terminal
           // handoffs toward this bounded tail; otherwise unrelated tool traffic evicts the
           // clarification marker and durable recovery immediately relaunches the blocked task.
           predicate: event => {
             if (event.role === 'user') return true;
+            if (
+              event.role === 'assistant' &&
+              (event.metadata as Record<string, unknown> | undefined)?.providerExitAutoFinalized ===
+                true
+            ) {
+              return true;
+            }
             if (event.role !== 'tool' || event.tool_name !== 'p1_system') return false;
             const args =
               event.arguments && typeof event.arguments === 'object'
@@ -6910,6 +6919,16 @@ export class TaskSchedulerService {
             (!Number.isFinite(runStartedAtMs) || eventTimestampMs >= runStartedAtMs)
           ) {
             latestUserMessageAtMs = Math.max(latestUserMessageAtMs ?? 0, eventTimestampMs);
+            continue;
+          }
+          if (
+            event.role === 'assistant' &&
+            (event.metadata as Record<string, unknown> | undefined)?.providerExitAutoFinalized ===
+              true &&
+            Number.isFinite(eventTimestampMs) &&
+            (!Number.isFinite(runStartedAtMs) || eventTimestampMs >= runStartedAtMs)
+          ) {
+            finalAssistantMessageAtMs = Math.max(finalAssistantMessageAtMs ?? 0, eventTimestampMs);
             continue;
           }
           if (
@@ -6951,6 +6970,7 @@ export class TaskSchedulerService {
         ? { action: latestHandoff.action, timestamp: latestHandoff.timestamp }
         : null,
       latestUserMessageAtMs,
+      finalAssistantMessageAtMs,
     };
   }
 
@@ -6981,10 +7001,14 @@ export class TaskSchedulerService {
     const handoff = handoffState.handoff;
     const terminalReason = handoff
       ? ({ type: 'handoff', ...handoff } as const)
-      : handoffState.latestUserMessageAtMs === null &&
-          this.readTaskRunFinalMessageCompletion(persistedRun)
+      : handoffState.finalAssistantMessageAtMs !== null &&
+          (handoffState.latestUserMessageAtMs === null ||
+            handoffState.finalAssistantMessageAtMs >= handoffState.latestUserMessageAtMs)
         ? ({ type: 'final_message' } as const)
-        : null;
+        : handoffState.latestUserMessageAtMs === null &&
+            this.readTaskRunFinalMessageCompletion(persistedRun)
+          ? ({ type: 'final_message' } as const)
+          : null;
     if (!terminalReason) return false;
 
     try {

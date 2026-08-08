@@ -1488,9 +1488,8 @@ describe('ChatTool', () => {
     });
 
     it('should queue follow-up in background when await_response is false', async () => {
-      const { clearClarificationFlag, clearFinalizedFlag, invokeSession } = await import(
-        '../../../../chat/chat-orchestrator-service'
-      );
+      const { clearClarificationFlag, clearFinalizedFlag, invokeSession } =
+        await import('../../../../chat/chat-orchestrator-service');
       const { loadConversationHistory } = await import('./chat-history-service');
 
       const loadHistoryMock = loadConversationHistory as jest.Mock;
@@ -2716,6 +2715,8 @@ describe('ChatTool', () => {
     });
 
     it('should queue a message successfully', async () => {
+      const { clearClarificationFlag, clearFinalizedFlag } =
+        await import('../../../../chat/chat-orchestrator-service');
       const result: CallToolResult = await chatTool.execute(
         {
           action: 'queue_message',
@@ -2735,6 +2736,8 @@ describe('ChatTool', () => {
           source: 'queued_user_message',
         }
       );
+      expect(clearFinalizedFlag).toHaveBeenCalledWith('test-session-123');
+      expect(clearClarificationFlag).toHaveBeenCalledWith('test-session-123');
       expect(result.content[0]).toMatchObject({
         type: 'text',
         text: expect.stringContaining('queued'),

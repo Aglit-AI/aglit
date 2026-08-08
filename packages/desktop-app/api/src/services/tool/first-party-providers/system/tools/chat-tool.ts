@@ -428,6 +428,13 @@ export class ChatTool extends ChatInvocationTool {
         : 'hidden_queued_user_message'
       : 'queued_user_message';
 
+    // A queued message is a real user turn even when it is delivered through
+    // the next in-flight tool result. Reset the previous turn before enqueueing
+    // so respond_to_user can finalize this turn instead of being rejected and
+    // triggering another durable recovery invocation.
+    clearFinalizedFlag(sessionId);
+    clearClarificationFlag(sessionId);
+
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
       let resumedInactiveSession = false;
