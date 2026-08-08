@@ -104,7 +104,7 @@ public class AppDelegate: ExpoAppDelegate {
         options: []),
       UNNotificationCategory(
         identifier: "session_reply",
-        actions: [reply, viewSession],
+        actions: [reply],
         intentIdentifiers: [],
         options: []),
       UNNotificationCategory(

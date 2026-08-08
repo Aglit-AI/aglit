@@ -49,10 +49,7 @@ test('approval notifications keep only Approve and Reject as background actions'
   assert.match(setupSource, /setNotificationCategoryAsync\('tool_approval'/);
   assert.match(entrySource, /configureMobileNotificationSetup\(\)/);
   assert.match(iosSource, /registerNativeNotificationCategories\(\)/);
-  assert.match(
-    iosSource,
-    /identifier: "tool_approval"[\s\S]*actions: \[approve, reject\]/
-  );
+  assert.match(iosSource, /identifier: "tool_approval"[\s\S]*actions: \[approve, reject\]/);
   const approvalCategorySource = setupSource.match(
     /setNotificationCategoryAsync\('tool_approval', \[([\s\S]*?)\]\);/
   )?.[1];
@@ -111,6 +108,11 @@ test('task and todo actions execute natively without foreground navigation', () 
   assert.match(setupSource, /setNotificationCategoryAsync\('session_reply'/);
   assert.match(setupSource, /identifier: 'reply'[\s\S]*textInput:/);
   assert.match(setupSource, /identifier: 'reply'[\s\S]*opensAppToForeground: false/);
+  const sessionReplyCategory = setupSource.slice(
+    setupSource.indexOf("setNotificationCategoryAsync('session_reply'"),
+    setupSource.indexOf("setNotificationCategoryAsync('task_actions'")
+  );
+  assert.doesNotMatch(sessionReplyCategory, /identifier: 'view_session'/);
   assert.match(setupSource, /setNotificationCategoryAsync\('task_actions'/);
   assert.match(setupSource, /identifier: 'add_todo'[\s\S]*buttonTitle: 'Add Todo'/);
   assert.match(
@@ -134,6 +136,7 @@ test('task and todo actions execute natively without foreground navigation', () 
   assert.match(androidSource, /Idempotency-Key/);
   assert.match(androidSource, /action == "reopen_todo" && input\.isEmpty\(\)/);
   assert.match(iosSource, /beginBackgroundTask\(withName: "notification-action"\)/);
+  assert.match(iosSource, /identifier: "session_reply",\s*actions: \[reply\]/);
   assert.match(iosSource, /"Idempotency-Key"/);
   assert.match(iosSource, /removeResolvedNotification/);
 });

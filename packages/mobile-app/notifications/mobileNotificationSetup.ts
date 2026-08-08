@@ -56,13 +56,6 @@ export function configureMobileNotificationSetup(): void {
         placeholder: 'Type your reply...',
       },
     },
-    {
-      identifier: 'view_session',
-      buttonTitle: 'View Session',
-      options: {
-        opensAppToForeground: true,
-      },
-    },
   ]);
 
   void Notifications.setNotificationCategoryAsync('task_actions', [

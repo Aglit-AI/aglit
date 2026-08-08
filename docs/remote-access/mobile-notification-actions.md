@@ -10,7 +10,7 @@ sequenceDiagram
   participant Notify as Notification capability worker
   participant Desktop as Scoped desktop runtime
 
-  OS->>App: Tap notification / View Session
+  OS->>App: Tap notification
   App->>App: Decrypt payload and restore device session
   App->>App: Render notification snapshot immediately
   App->>API: Open canonical device/workspace/chat route
@@ -40,6 +40,15 @@ For chat navigation, the native app uses the notification's explicit `deviceId`,
 snapshot so the user never remains behind an indefinite “Opening chat” overlay while remote auth
 and persisted history recover. The snapshot is replaced by the real timeline through the normal
 device-scoped runtime path.
+
+Input-needed notifications expose only the native `Reply` text action. Tapping the notification
+body opens the exact scoped chat, so a redundant `View Session` action is intentionally omitted.
+This keeps the compact iOS action presentation readable and lets the operating system render its
+native monochrome controls without an oversized two-action sheet.
+
+Notification attribution comes from the persisted owner of the session that produced the event.
+A task's assigned agent is a fallback only, because delegated task records can continue to
+reference the parent/orchestrating agent after a specialist session has been launched.
 
 ## Managed physical-iPhone bridge
 
