@@ -184,6 +184,30 @@ const persistPushNotificationAuditRecord = async (
 const isAPNsEnvironment = (value: unknown): value is APNsEnvironment =>
   value === 'development' || value === 'production';
 
+const getInstallationDeviceId = async (
+  deps: PushNotificationManagementWorkerDependencies,
+  userId: string,
+  platform: DeviceRegistrationRequest['platform'],
+  installationId: string
+): Promise<string> =>
+  `installation-${encodeURIComponent(
+    await deps.hashToken(`${userId}:${platform}:${installationId}`)
+  )}`;
+
+const deleteTokenIndexIfOwnedByDevice = async (
+  pushDevices: KVNamespace,
+  deps: PushNotificationManagementWorkerDependencies,
+  userId: string,
+  device: RegisteredPushDevice
+): Promise<void> => {
+  const tokenHash = await deps.hashToken(device.pushToken);
+  const tokenKey = `${deps.pushTokenToDevicePrefix}${tokenHash}`;
+  const mapping = await pushDevices.get(tokenKey);
+  if (mapping === `${userId}:${device.deviceId}`) {
+    await pushDevices.delete(tokenKey);
+  }
+};
+
 type PushInstallationIdentitySource =
   | 'installation_id'
   | 'device_fingerprint'
@@ -420,15 +444,47 @@ export const createPushNotificationManagementWorker = (
 
       const tokenHash = await deps.hashToken(body.pushToken);
       const tokenKey = `${deps.pushTokenToDevicePrefix}${tokenHash}`;
-      const existingMapping = await (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES.get(
-        tokenKey
-      );
+      const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
+      const existingMapping = await pushDevices.get(tokenKey);
+
+      const now = new Date().toISOString();
+      const service =
+        body.service ??
+        (body.platform === 'ios' ? 'apns' : body.platform === 'web' ? 'webpush' : 'fcm');
+      const userDevicesKey = `${deps.pushUserDevicesPrefix}${userId}`;
+      const existingDevices = await pushDevices.get(userDevicesKey);
+      const storedDeviceIds: string[] = existingDevices ? JSON.parse(existingDevices) : [];
+      const deviceIds: string[] = [];
+      const storedDevices = new Map<string, RegisteredPushDevice>();
+      for (const storedDeviceId of storedDeviceIds) {
+        const storedDeviceData = await pushDevices.get(
+          `${deps.pushDevicePrefix}${userId}:${storedDeviceId}`
+        );
+        if (!storedDeviceData) {
+          continue;
+        }
+        try {
+          const storedDevice = JSON.parse(storedDeviceData) as RegisteredPushDevice;
+          if (!storedDevices.has(storedDeviceId)) {
+            storedDevices.set(storedDeviceId, storedDevice);
+            deviceIds.push(storedDeviceId);
+          }
+        } catch (error) {
+          console.warn('⚠️ [Push] Failed to parse stored device record:', error);
+        }
+      }
 
       let deviceId: string;
       let isUpdate = false;
       let existingDevice: RegisteredPushDevice | null = null;
 
-      if (existingMapping) {
+      if (body.installationId) {
+        // A stable installation identity produces one stable storage key. This makes concurrent
+        // token refreshes converge on the same record instead of creating multiple active devices.
+        deviceId = await getInstallationDeviceId(deps, userId, body.platform, body.installationId);
+        existingDevice = storedDevices.get(deviceId) ?? null;
+        isUpdate = existingDevice !== null;
+      } else if (existingMapping) {
         const [existingUserId, existingDeviceId] = existingMapping.split(':');
         if (existingUserId !== userId) {
           deviceId = deps.generateDeviceId();
@@ -440,15 +496,9 @@ export const createPushNotificationManagementWorker = (
         deviceId = deps.generateDeviceId();
       }
 
-      const now = new Date().toISOString();
-      const service =
-        body.service ??
-        (body.platform === 'ios' ? 'apns' : body.platform === 'web' ? 'webpush' : 'fcm');
-      if (isUpdate) {
+      if (isUpdate && !existingDevice) {
         const deviceKey = `${deps.pushDevicePrefix}${userId}:${deviceId}`;
-        const deviceData = await (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES.get(
-          deviceKey
-        );
+        const deviceData = await pushDevices.get(deviceKey);
         if (deviceData) {
           try {
             existingDevice = JSON.parse(deviceData) as RegisteredPushDevice;
@@ -458,36 +508,48 @@ export const createPushNotificationManagementWorker = (
         }
       }
 
-      const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
-      const userDevicesKey = `${deps.pushUserDevicesPrefix}${userId}`;
-      const existingDevices = await pushDevices.get(userDevicesKey);
-      const deviceIds: string[] = existingDevices ? JSON.parse(existingDevices) : [];
+      const obsoleteDevices: RegisteredPushDevice[] = [];
+      if (body.installationId) {
+        for (const [candidateId, candidate] of storedDevices) {
+          if (candidateId === deviceId) {
+            continue;
+          }
+          if (
+            candidate.platform === body.platform &&
+            candidate.installationId === body.installationId
+          ) {
+            obsoleteDevices.push(candidate);
+          }
+        }
+      } else {
+        const hasIncomingFallbackIdentity = Boolean(
+          body.deviceFingerprint || body.encryptionPublicKey
+        );
+        for (const [candidateId, candidate] of storedDevices) {
+          if (candidateId === deviceId || !hasIncomingFallbackIdentity) {
+            continue;
+          }
+          const isSameInstallation =
+            candidate.platform === body.platform &&
+            candidate.service === service &&
+            ((body.deviceFingerprint && candidate.deviceFingerprint === body.deviceFingerprint) ||
+              (body.encryptionPublicKey &&
+                candidate.encryptionPublicKey === body.encryptionPublicKey));
+          if (isSameInstallation) {
+            obsoleteDevices.push(candidate);
+          }
+        }
+      }
 
-      const hasIncomingInstallationIdentity = Boolean(
-        body.installationId || body.deviceFingerprint || body.encryptionPublicKey
-      );
-      for (const candidateId of deviceIds) {
-        if (candidateId === deviceId || !hasIncomingInstallationIdentity) {
+      if (existingDevice?.pushToken && existingDevice.pushToken !== body.pushToken) {
+        await deleteTokenIndexIfOwnedByDevice(pushDevices, deps, userId, existingDevice);
+      }
+      for (const obsoleteDevice of obsoleteDevices) {
+        if (obsoleteDevice.deviceId === deviceId) {
           continue;
         }
-        const candidateKey = `${deps.pushDevicePrefix}${userId}:${candidateId}`;
-        const candidateData = await pushDevices.get(candidateKey);
-        if (!candidateData) {
-          continue;
-        }
-        const candidate = JSON.parse(candidateData) as RegisteredPushDevice;
-        const isSameInstallation =
-          candidate.platform === body.platform &&
-          candidate.service === service &&
-          ((body.installationId && candidate.installationId === body.installationId) ||
-            (body.deviceFingerprint && candidate.deviceFingerprint === body.deviceFingerprint) ||
-            (body.encryptionPublicKey &&
-              candidate.encryptionPublicKey === body.encryptionPublicKey));
-        if (isSameInstallation && candidate.status === 'active') {
-          candidate.status = 'revoked';
-          candidate.updatedAt = now;
-          await pushDevices.put(candidateKey, JSON.stringify(candidate));
-        }
+        await deleteTokenIndexIfOwnedByDevice(pushDevices, deps, userId, obsoleteDevice);
+        await pushDevices.delete(`${deps.pushDevicePrefix}${userId}:${obsoleteDevice.deviceId}`);
       }
 
       const device: RegisteredPushDevice = {
@@ -510,7 +572,7 @@ export const createPushNotificationManagementWorker = (
         webPushKeys: body.webPushKeys ?? existingDevice?.webPushKeys ?? null,
         appVersion: body.appVersion ?? null,
         osVersion: body.osVersion ?? null,
-        createdAt: isUpdate ? ((await deps.getExistingCreatedAt(c, userId, deviceId)) ?? now) : now,
+        createdAt: existingDevice?.createdAt ?? now,
         updatedAt: now,
         lastNotificationAt: null,
         status: 'active',
@@ -520,10 +582,12 @@ export const createPushNotificationManagementWorker = (
       await pushDevices.put(deviceKey, JSON.stringify(device));
       await pushDevices.put(tokenKey, `${userId}:${deviceId}`);
 
-      if (!deviceIds.includes(deviceId)) {
-        deviceIds.push(deviceId);
-        await pushDevices.put(userDevicesKey, JSON.stringify(deviceIds));
-      }
+      const obsoleteDeviceIds = new Set(obsoleteDevices.map(candidate => candidate.deviceId));
+      const updatedDeviceIds = deviceIds.filter(
+        candidateId => candidateId !== deviceId && !obsoleteDeviceIds.has(candidateId)
+      );
+      updatedDeviceIds.push(deviceId);
+      await pushDevices.put(userDevicesKey, JSON.stringify(updatedDeviceIds));
 
       return c.json({ success: true, deviceId });
     } catch (error) {

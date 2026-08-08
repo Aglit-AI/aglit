@@ -501,9 +501,12 @@ describe('createPushNotificationManagementWorker', () => {
     });
   });
 
-  it('revokes an older active record when the same installation registers a new token', async () => {
+  it('atomically replaces the record and token index for the same installation', async () => {
     const app = createTestApp();
-    await env.PUSH_DEVICES.put('push-user-devices:user-1', JSON.stringify(['device-old']));
+    await env.PUSH_DEVICES.put(
+      'push-user-devices:user-1',
+      JSON.stringify(['device-old', 'device-old', 'device-missing'])
+    );
     await env.PUSH_DEVICES.put(
       'push-device:user-1:device-old',
       JSON.stringify({
@@ -520,6 +523,7 @@ describe('createPushNotificationManagementWorker', () => {
         status: 'active',
       })
     );
+    await env.PUSH_DEVICES.put('push-token:hash-token-old', 'user-1:device-old');
 
     const response = await app.request(
       '/me/push/devices',
@@ -539,8 +543,70 @@ describe('createPushNotificationManagementWorker', () => {
     );
 
     expect(response.status).toBe(200);
-    const oldDevice = await env.PUSH_DEVICES.get('push-device:user-1:device-old', 'json');
-    expect(oldDevice.status).toBe('revoked');
+    const payload = (await response.json()) as { deviceId: string };
+    expect(await env.PUSH_DEVICES.get('push-device:user-1:device-old')).toBeNull();
+    expect(await env.PUSH_DEVICES.get('push-token:hash-token-old')).toBeNull();
+    expect(await env.PUSH_DEVICES.get('push-token:hash-token-new')).toBe(
+      `user-1:${payload.deviceId}`
+    );
+    expect(await env.PUSH_DEVICES.get('push-user-devices:user-1', 'json')).toEqual([
+      payload.deviceId,
+    ]);
+    await expect(
+      env.PUSH_DEVICES.get(`push-device:user-1:${payload.deviceId}`, 'json')
+    ).resolves.toMatchObject({
+      deviceId: payload.deviceId,
+      pushToken: 'token-new',
+      platform: 'ios',
+      installationId: 'stable-installation-id',
+      status: 'active',
+    });
+  });
+
+  it('reuses one device record across token refreshes and retains other installations', async () => {
+    const app = createTestApp();
+    const register = async (pushToken: string, installationId: string) => {
+      const response = await app.request(
+        '/me/push/devices',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pushToken,
+            platform: 'ios',
+            service: 'apns',
+            deviceLabel: 'iPhone',
+            installationId,
+            apnsEnvironment: 'production',
+          }),
+        },
+        env
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as { deviceId: string };
+    };
+
+    const first = await register('token-first', 'installation-one');
+    const secondInstallation = await register('token-other', 'installation-two');
+    const refreshed = await register('token-refreshed', 'installation-one');
+
+    expect(refreshed.deviceId).toBe(first.deviceId);
+    expect(secondInstallation.deviceId).not.toBe(first.deviceId);
+    expect(await env.PUSH_DEVICES.get('push-token:hash-token-first')).toBeNull();
+    expect(await env.PUSH_DEVICES.get('push-token:hash-token-refreshed')).toBe(
+      `user-1:${first.deviceId}`
+    );
+    expect(await env.PUSH_DEVICES.get('push-user-devices:user-1', 'json')).toEqual([
+      secondInstallation.deviceId,
+      first.deviceId,
+    ]);
+    await expect(
+      env.PUSH_DEVICES.get(`push-device:user-1:${secondInstallation.deviceId}`, 'json')
+    ).resolves.toMatchObject({
+      pushToken: 'token-other',
+      installationId: 'installation-two',
+      status: 'active',
+    });
   });
 
   it.each([
