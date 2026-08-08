@@ -2706,6 +2706,54 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
+  it('pauses the durable run for clarification instead of succeeding and restarting it', async () => {
+    const service = createService() as any;
+    const task = { id: 'task-needs-user-input', name: 'Verify physical device' } as any;
+    const run = {
+      id: 'run-needs-user-input',
+      taskId: task.id,
+      sessionId: 'session-needs-user-input',
+      state: 'running',
+      ownerId: 'test-owner',
+    } as any;
+    const persistedRun = {
+      id: run.id,
+      taskId: task.id,
+      chatSessionId: run.sessionId,
+      status: 'running',
+      startedAt: '2026-08-08T04:00:00.000Z',
+    } as any;
+
+    service.leaseOwnerId = 'test-owner';
+    service.taskService.getTask.mockResolvedValue(task);
+    service.taskService.getTaskRun = jest.fn(async () => persistedRun);
+    service.readTaskRunUserHandoffState = jest.fn(() => ({
+      handoff: {
+        action: 'request_clarification',
+        timestamp: '2026-08-08T04:01:00.000Z',
+      },
+      latestUserMessageAtMs: null,
+    }));
+    service.recordUserHandoffRunningTaskRun = jest.fn(async () => {});
+    service.durableRuntime = {
+      pause: jest.fn(async () => true),
+      setState: jest.fn(async () => true),
+      appendEvent: jest.fn(async () => ({})),
+      finish: jest.fn(async () => ({ changed: true, run })),
+    };
+
+    await expect(service.reconcileDurableRunTerminalHandoff(run, 'test')).resolves.toBe(true);
+
+    expect(service.durableRuntime.pause).toHaveBeenCalledWith(run.id, 'test-owner');
+    expect(service.durableRuntime.appendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: run.id,
+        type: 'run.paused_for_input',
+      })
+    );
+    expect(service.durableRuntime.finish).not.toHaveBeenCalled();
+  });
+
   it('does not treat persisted active-provider records without a live process as fresh forever', () => {
     const service = createService();
     const now = Date.now();

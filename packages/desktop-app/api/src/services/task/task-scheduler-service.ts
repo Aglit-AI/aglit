@@ -7075,6 +7075,36 @@ export class TaskSchedulerService {
 
     try {
       await this.recordUserHandoffRunningTaskRun(task, persistedRun, terminalReason, new Date());
+      if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
+        // Clarification is an awaiting-user state, not successful completion. Keep the same
+        // durable run/session paused so it releases its provider slot exactly once and can be
+        // resumed in place when the user replies. Marking this row succeeded made the task-run
+        // projection disagree with the durable runtime, which in turn caused maintenance to
+        // repeatedly recover the same session, resend clarification notifications, and consume
+        // provider quota without advancing any todo.
+        const paused =
+          run.ownerId === this.leaseOwnerId
+            ? await this.durableRuntime.pause(run.id, this.leaseOwnerId)
+            : await this.durableRuntime.setState(run.id, 'paused');
+        if (!paused) return false;
+        await this.durableRuntime.appendEvent({
+          runId: run.id,
+          type: 'run.paused_for_input',
+          idempotencyKey: `${run.id}:paused-for-input:${terminalReason.timestamp ?? 'handoff'}`,
+          payload: {
+            taskId: run.taskId,
+            sessionId: run.sessionId,
+            terminalReason: terminalReason.action,
+          },
+        });
+        appendTaskSchedulerDebugLog('durable_runtime.clarification_handoff_paused', {
+          source,
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+        });
+        return true;
+      }
       const finished = await this.durableRuntime.finish({
         runId: run.id,
         ...(run.ownerId === this.leaseOwnerId ? { ownerId: this.leaseOwnerId } : {}),
