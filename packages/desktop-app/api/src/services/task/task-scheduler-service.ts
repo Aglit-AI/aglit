@@ -66,6 +66,10 @@ import {
 } from './task-provider-limit-cooldown';
 import { PathManager } from '../../utils/path-manager';
 import { getFetch } from '../../utils/fetch';
+import {
+  isAppBundleExecutableDirectory,
+  resolveAglitWorkspaceRoot,
+} from '../../utils/workspace-root';
 
 type WorkflowContext = {
   taskId: string;
@@ -2320,6 +2324,44 @@ export class TaskSchedulerService {
     await updateSessionAgentMode(sessionPath, {
       autoApproveTools: taskExecution.autoApproveTools,
     });
+    const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+    try {
+      const parsed = JSON.parse(await fs.promises.readFile(sessionConfigPath, 'utf8')) as unknown;
+      if (isRecord(parsed)) {
+        const configuredWorkingDirectory =
+          coerceOptionalString(parsed.workingDirectory) ?? coerceOptionalString(parsed.project);
+        const configuredPathIsUsable = Boolean(
+          configuredWorkingDirectory &&
+            !isAppBundleExecutableDirectory(configuredWorkingDirectory) &&
+            fs.existsSync(configuredWorkingDirectory)
+        );
+        if (!configuredPathIsUsable) {
+          const workspaceRoot = resolveAglitWorkspaceRoot();
+          if (workspaceRoot) {
+            await writeSessionConfigFile(sessionConfigPath, {
+              ...parsed,
+              project: workspaceRoot,
+              workingDirectory: workspaceRoot,
+              updatedAt: new Date().toISOString(),
+            });
+            appendTaskSchedulerDebugLog('durable_runtime.recovered_session_workspace_repaired', {
+              taskId: task.id,
+              sessionId,
+              agentId,
+              priorWorkingDirectory: configuredWorkingDirectory ?? null,
+              workingDirectory: workspaceRoot,
+            });
+          }
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(
+          `[TaskSchedulerService] Failed to repair recovered task workspace ${sessionConfigPath}:`,
+          error
+        );
+      }
+    }
     appendTaskSchedulerDebugLog('durable_runtime.recovered_session_mode_restored', {
       taskId: task.id,
       sessionId,
@@ -5862,7 +5904,7 @@ export class TaskSchedulerService {
             ? `time:once:${onceTriggerIdentity}`
             : `time:${task.nextRunAt ?? startedAt.toISOString()}`
           : `${triggerSource}:${runId}`;
-    const { run: durableRun, deduplicated } = await this.taskRunEnqueue.enqueue({
+    let { run: durableRun, deduplicated } = await this.taskRunEnqueue.enqueue({
       taskId: task.id,
       runId,
       sessionId: taskSessionId,
@@ -5896,7 +5938,20 @@ export class TaskSchedulerService {
       },
     });
     if (deduplicated) {
-      if (durableRun.state !== 'waiting') {
+      if (durableRun.state === 'paused') {
+        // An active scheduled task can retain a paused durable row after its provider disappears.
+        // Returning a completed wrapper here makes every scheduler tick "launch" the same run
+        // without ever claiming it or attaching a provider. Reopen the exact run/session before
+        // continuing through the normal claim path; explicit user-paused tasks never reach this
+        // branch because automatic scheduling excludes task.status=paused.
+        const resumedRun = await this.resumeTaskRun(task, durableRun.id, { deferTick: true });
+        if (!resumedRun) {
+          throw new Error(`Durable paused run ${durableRun.id} could not be resumed in place`);
+        }
+        durableRun = resumedRun;
+        runId = durableRun.id;
+        taskSessionId = durableRun.sessionId ?? taskSessionId;
+      } else if (durableRun.state !== 'waiting') {
         appendTaskSchedulerDebugLog('durable_runtime.single_flight_reused', {
           taskId: task.id,
           requestedRunId: runId,

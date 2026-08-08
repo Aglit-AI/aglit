@@ -6872,6 +6872,72 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
+  it('resumes a deduplicated paused run before claiming its existing session', async () => {
+    const service = createService() as any;
+    const task = {
+      id: 'task-paused-single-flight',
+      name: 'Resume existing task session',
+      status: 'active',
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-paused-single-flight',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: { action: 'send_message', message: 'Finish the task' },
+          },
+        },
+      },
+    };
+    const pausedRun = {
+      id: 'run-paused-single-flight',
+      taskId: task.id,
+      sessionId: 'session-paused-single-flight',
+      state: 'paused',
+    };
+    const waitingRun = { ...pausedRun, state: 'waiting' };
+    const startingRun = { ...pausedRun, state: 'starting', ownerId: 'test-owner' };
+    service.leaseOwnerId = 'test-owner';
+    service.taskService.listTaskRuns.mockResolvedValue([]);
+    service.taskRunEnqueue = {
+      enqueue: jest.fn(async () => ({ run: pausedRun, deduplicated: true })),
+    };
+    service.resumeTaskRun = jest.fn(async () => waitingRun);
+    service.durableRuntime = {
+      claim: jest.fn(async () => startingRun),
+      appendEvent: jest.fn(async () => ({})),
+      finish: jest.fn(async () => true),
+    };
+    service.executeTask = jest.fn(async () => 'running');
+
+    const result = await service.startTaskExecution(task, { triggerSource: 'time' });
+    await result.completion;
+
+    expect(service.resumeTaskRun).toHaveBeenCalledWith(task, pausedRun.id, {
+      deferTick: true,
+    });
+    expect(service.durableRuntime.claim).toHaveBeenCalledWith(
+      pausedRun.id,
+      'test-owner',
+      expect.any(Number)
+    );
+    expect(service.executeTask).toHaveBeenCalledWith(
+      task,
+      expect.objectContaining({
+        runId: pausedRun.id,
+        sessionId: pausedRun.sessionId,
+      }),
+      expect.any(Date),
+      expect.anything()
+    );
+    expect(result).toMatchObject({
+      runId: pausedRun.id,
+      sessionId: pausedRun.sessionId,
+    });
+  });
+
   it('rebinds a providerless recovered legacy UUID wrapper run to its delegated chat session', async () => {
     const service = createService() as any;
     const legacyWrapperSessionId = '791c37b2-f35d-45f6-a8d6-b3a803496bf9';
@@ -6969,7 +7035,15 @@ describe('TaskSchedulerService chat task session routing', () => {
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
       path.join(sessionPath, 'session-config.json'),
-      JSON.stringify({ sessionId, agentId: 'root-agent', autoApproveTools: false })
+      JSON.stringify({
+        sessionId,
+        agentId: 'root-agent',
+        autoApproveTools: false,
+        project:
+          '/Applications/.aglit-deploys/generations/retired/Aglit AI.app/Contents/MacOS',
+        workingDirectory:
+          '/Applications/.aglit-deploys/generations/retired/Aglit AI.app/Contents/MacOS',
+      })
     );
     const task = {
       id: 'task-recovery-agent-mode',
@@ -6992,10 +7066,12 @@ describe('TaskSchedulerService chat task session routing', () => {
 
     await service.prepareRecoveredTaskProviderSession(task, sessionId, 'root-agent');
 
-    expect(
-      JSON.parse(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8'))
-        .autoApproveTools
-    ).toBe(true);
+    const repairedConfig = JSON.parse(
+      fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8')
+    );
+    expect(repairedConfig.autoApproveTools).toBe(true);
+    expect(repairedConfig.project).toBe(PathManager.findWorkspaceRoot());
+    expect(repairedConfig.workingDirectory).toBe(PathManager.findWorkspaceRoot());
   });
 
   it('resumes an existing persisted chat when a manual task uses create_session_id', async () => {
