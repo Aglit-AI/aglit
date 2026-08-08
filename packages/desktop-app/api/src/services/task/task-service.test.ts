@@ -995,19 +995,19 @@ describe('TaskService email trigger runtime state', () => {
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect((await storageManager.list('tasks', 'task:legacy-')).length).toBe(10);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v7')).toEqual(
       expect.objectContaining({ legacyProcessed: 10 })
     );
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect((await storageManager.list('tasks', 'task:legacy-')).length).toBe(20);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v7')).toEqual(
       expect.objectContaining({ legacyProcessed: 20 })
     );
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect((await storageManager.list('tasks', 'task:legacy-')).length).toBe(25);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v7')).toEqual(
       expect.objectContaining({
         legacyProcessed: 25,
         legacyCompletedAt: expect.any(String),
@@ -1016,7 +1016,7 @@ describe('TaskService email trigger runtime state', () => {
   });
 
   it('checkpoints orphan runtime pruning in bounded batches', async () => {
-    await storageManager.put('task-maintenance', 'truth-reconciliation:v4', {
+    await storageManager.put('task-maintenance', 'truth-reconciliation:v7', {
       version: 3,
       legacyCompletedAt: new Date().toISOString(),
     });
@@ -1028,25 +1028,111 @@ describe('TaskService email trigger runtime state', () => {
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect((await storageManager.list('managed-task-runtime', 'runtime:')).length).toBe(15);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v7')).toEqual(
       expect.objectContaining({ runtimeProcessed: 10 })
     );
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect((await storageManager.list('managed-task-runtime', 'runtime:')).length).toBe(5);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v7')).toEqual(
       expect.objectContaining({ runtimeProcessed: 20 })
     );
 
     await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
     expect(await storageManager.list('managed-task-runtime', 'runtime:')).toHaveLength(0);
-    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v4')).toEqual(
+    expect(await storageManager.get<any>('task-maintenance', 'truth-reconciliation:v7')).toEqual(
       expect.objectContaining({
         runtimeProcessed: 25,
         runtimePrunedAt: expect.any(String),
       })
     );
   });
+
+  it('reopens code-backed managed task runs with unresolved agent-scoped todos', async () => {
+    const taskId = 'managed-unresolved-task';
+    const sessionId = 'task-managed-unresolved-task-existing-run';
+    const bundleRoot = path.join(tempRoot, 'managed-truth-workspaces');
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'aglit-workspace',
+      workspaceId: 'ws_aglit',
+      taskId,
+      taskIdPrefix: 'AGLE',
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+    invalidateManagedResourcesSnapshotCache(storageManager);
+    await taskService.updateTask(taskId, { status: 'active' });
+    await storageManager.put('managed-task-runtime', `runtime:${taskId}`, {
+      status: 'active',
+      updatedAt: new Date().toISOString(),
+    });
+
+    const sessionDir = path.join(tempRoot, 'agents', 'assistant', 'sessions', sessionId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'todo-list.json'),
+      JSON.stringify({ items: [{ id: 'todo-pending', type: 'todo', status: 'pending' }] }),
+      'utf8'
+    );
+    await taskService.recordTaskRun(taskId, {
+      id: 'managed-existing-run',
+      taskId,
+      chatSessionId: sessionId,
+      status: 'succeeded',
+      startedAt: '2026-08-03T17:18:24.259Z',
+      finishedAt: '2026-08-03T18:46:09.225Z',
+      summary: 'Closed its provider turn with unresolved todos.',
+      actionSnapshot: {
+        workflowContext: {
+          nodes: {
+            chat: {
+              result: {
+                _meta: {
+                  agentId: 'assistant',
+                  sessionId,
+                  awaitFinalMessageBlockedByUnresolvedTodos: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    } as any);
+
+    const beforeMaintenance = await taskService.getTask(taskId);
+    expect(beforeMaintenance).toEqual(
+      expect.objectContaining({
+        id: taskId,
+        status: 'active',
+        latestRunStatus: 'succeeded',
+        todoSummary: expect.objectContaining({ allResolved: false }),
+      })
+    );
+
+    let maintenance = { processed: 0, reconciled: 0, completed: false };
+    for (let pass = 0; pass < 10 && !maintenance.completed; pass += 1) {
+      const result = await taskService.runTaskTruthReconciliationMaintenance({ limit: 10 });
+      maintenance = {
+        processed: maintenance.processed + result.processed,
+        reconciled: maintenance.reconciled + result.reconciled,
+        completed: result.completed,
+      };
+    }
+    const [run] = await taskService.listTaskRuns(taskId);
+
+    expect(maintenance).toEqual(
+      expect.objectContaining({ processed: 1, reconciled: 1, completed: true })
+    );
+    expect(run).toEqual(
+      expect.objectContaining({
+        id: 'managed-existing-run',
+        status: 'running',
+        summary: 'Task "managed-unresolved-task" is recovering its unresolved todos.',
+      })
+    );
+    expect(run.finishedAt).toBeUndefined();
+  }, 30_000);
 
   it('backfills every running run whose workflow already ended in failure', async () => {
     const task = await taskService.createTask({

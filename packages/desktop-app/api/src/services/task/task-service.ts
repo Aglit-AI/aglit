@@ -77,7 +77,7 @@ const TASK_LIST_CACHE_TTL_MS = 60_000;
 const TASK_LIST_CACHE_STALE_MS = 60_000;
 const TASK_LIST_CACHE_REFRESH_TIMEOUT_MS = 15_000;
 const TASK_FAST_RUN_STATE_CONCURRENCY = 8;
-const TASK_TRUTH_RECONCILIATION_VERSION = 6;
+const TASK_TRUTH_RECONCILIATION_VERSION = 7;
 const TASK_TRUTH_RECONCILIATION_BATCH_SIZE = 10;
 const TASK_MAINTENANCE_DATABASE = 'task-maintenance';
 const TASK_TRUTH_RECONCILIATION_KEY = `truth-reconciliation:v${TASK_TRUTH_RECONCILIATION_VERSION}`;
@@ -2264,6 +2264,45 @@ export class TaskService {
     });
   }
 
+  private async reopenBlockedSucceededTaskRun(
+    task: Task,
+    sessionUseCount: ReadonlyMap<string, number>
+  ): Promise<number> {
+    if (isTaskExpired(task) || task.status !== 'active') {
+      return 0;
+    }
+    const hydrated = await this.attachLatestRun(task);
+    const hydratedRecord = hydrated as Record<string, unknown>;
+    const latestRun = asRecord(hydratedRecord.latestRun) as TaskRunDetail | null;
+    const todoSummary = asRecord(hydratedRecord.todoSummary);
+    const latestRunSessionId =
+      toTrimmedString(hydratedRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
+    const resultMetadata = getTaskRunResultMetadata(latestRun);
+    const hasTaskScopedSession = Boolean(latestRunSessionId?.startsWith(`task-${task.id}-`));
+    const blockedByUnresolvedTodos = Boolean(
+      resultMetadata?.awaitFinalMessageBlockedByUnresolvedTodos === true ||
+      resultMetadata?.await_final_message_blocked_by_unresolved_todos === true ||
+      readNonEmptyString(latestRun?.summary)?.toLowerCase().includes('unresolved todos')
+    );
+    if (
+      latestRun?.status !== 'succeeded' ||
+      todoSummary?.allResolved !== false ||
+      !blockedByUnresolvedTodos ||
+      (latestRunSessionId &&
+        !hasTaskScopedSession &&
+        (sessionUseCount.get(latestRunSessionId) ?? 0) > 1)
+    ) {
+      return 0;
+    }
+    const { finishedAt: _discardedFinishedAt, ...runningRun } = latestRun;
+    await this.recordTaskRun(task.id, {
+      ...runningRun,
+      status: 'running',
+      summary: `Task "${task.name || task.id}" is recovering its unresolved todos.`,
+    });
+    return 1;
+  }
+
   async runTaskTruthReconciliationMaintenance(options?: { limit?: number }): Promise<{
     processed: number;
     reconciled: number;
@@ -2282,6 +2321,8 @@ export class TaskService {
         runtimeLastKey?: string;
         runtimeProcessed?: number;
         lastTaskKey?: string;
+        managedLastTaskId?: string;
+        managedProcessed?: number;
         processed?: number;
         reconciled?: number;
         runtimePrunedAt?: string;
@@ -2394,10 +2435,22 @@ export class TaskService {
         task => task.id
       )
     );
+    const managedRuntimeStates = await this.getManagedTaskRuntimeStates();
+    const managedTasksForMaintenance = managedSnapshot.tasks.map(entry =>
+      normalizeTask(
+        this.applyManagedTaskRuntimeState(
+          entry.task,
+          managedRuntimeStates.get(entry.task.id) ?? null
+        )
+      )
+    );
     const startAfter = checkpoint.lastTaskKey ?? '';
     const batch = entries.filter(([key]) => key > startAfter).slice(0, limit);
     const sessionUseCount = new Map<string, number>();
-    for (const [, task] of entries) {
+    for (const task of [
+      ...entries.map(([, localTask]) => localTask),
+      ...managedTasksForMaintenance,
+    ]) {
       const sessionId = getTaskChatSessionId(task);
       if (sessionId) {
         sessionUseCount.set(sessionId, (sessionUseCount.get(sessionId) ?? 0) + 1);
@@ -2447,34 +2500,7 @@ export class TaskService {
         dedupedSystemTaskIds.has(task.id) &&
         task.status === 'active'
       ) {
-        const hydrated = await this.attachLatestRun(task);
-        const hydratedRecord = hydrated as Record<string, unknown>;
-        const latestRun = asRecord(hydratedRecord.latestRun) as TaskRunDetail | null;
-        const todoSummary = asRecord(hydratedRecord.todoSummary);
-        const latestRunSessionId =
-          toTrimmedString(hydratedRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
-        const resultMetadata = getTaskRunResultMetadata(latestRun);
-        const blockedByUnresolvedTodos = Boolean(
-          resultMetadata?.awaitFinalMessageBlockedByUnresolvedTodos === true ||
-          resultMetadata?.await_final_message_blocked_by_unresolved_todos === true ||
-          readNonEmptyString(latestRun?.summary)
-            ?.toLowerCase()
-            .includes('unresolved todos')
-        );
-        if (
-          latestRun?.status === 'succeeded' &&
-          todoSummary?.allResolved === false &&
-          blockedByUnresolvedTodos &&
-          (!latestRunSessionId || (sessionUseCount.get(latestRunSessionId) ?? 0) <= 1)
-        ) {
-          const { finishedAt: _discardedFinishedAt, ...runningRun } = latestRun;
-          await this.recordTaskRun(task.id, {
-            ...runningRun,
-            status: 'running',
-            summary: `Task "${task.name || task.id}" is recovering its unresolved todos.`,
-          });
-          reconciled += 1;
-        }
+        reconciled += await this.reopenBlockedSucceededTaskRun(task, sessionUseCount);
       }
       if (
         !isTaskExpired(task) &&
@@ -2564,7 +2590,7 @@ export class TaskService {
       });
     }
 
-    const completed = batch.length < limit || lastTaskKey === entries[entries.length - 1]?.[0];
+    const localCompleted = batch.length < limit || lastTaskKey === entries[entries.length - 1]?.[0];
     await this.storageManager.put(TASK_MAINTENANCE_DATABASE, TASK_TRUTH_RECONCILIATION_KEY, {
       version: TASK_TRUTH_RECONCILIATION_VERSION,
       lastTaskKey,
@@ -2572,10 +2598,41 @@ export class TaskService {
       reconciled: (checkpoint.reconciled ?? 0) + reconciled,
       runtimePrunedAt: checkpoint.runtimePrunedAt,
       updatedAt: new Date().toISOString(),
-      ...(completed ? { completedAt: new Date().toISOString() } : {}),
+    });
+    if (!localCompleted || batch.length > 0) {
+      if (reconciled > 0) this.clearTaskListCache();
+      return { processed: batch.length, reconciled, completed: false };
+    }
+
+    // Code-backed workspace tasks are not duplicated into TASK_DATABASE. Reconcile their durable
+    // runs as a separate bounded phase while keeping bundled task definitions immutable.
+    const managedTasks = managedTasksForMaintenance.sort((left, right) =>
+      left.id.localeCompare(right.id)
+    );
+    const managedBatch = managedTasks
+      .filter(task => task.id > (checkpoint.managedLastTaskId ?? ''))
+      .slice(0, limit);
+    let managedReconciled = 0;
+    for (const task of managedBatch) {
+      managedReconciled += await this.reopenBlockedSucceededTaskRun(task, sessionUseCount);
+    }
+    reconciled += managedReconciled;
+    const managedLastTaskId = managedBatch.at(-1)?.id ?? checkpoint.managedLastTaskId;
+    const managedCompleted =
+      managedBatch.length < limit || managedLastTaskId === managedTasks.at(-1)?.id;
+    await this.storageManager.put(TASK_MAINTENANCE_DATABASE, TASK_TRUTH_RECONCILIATION_KEY, {
+      version: TASK_TRUTH_RECONCILIATION_VERSION,
+      lastTaskKey,
+      processed: checkpoint.processed ?? 0,
+      reconciled: (checkpoint.reconciled ?? 0) + managedReconciled,
+      runtimePrunedAt: checkpoint.runtimePrunedAt,
+      managedLastTaskId,
+      managedProcessed: (checkpoint.managedProcessed ?? 0) + managedBatch.length,
+      updatedAt: new Date().toISOString(),
+      ...(managedCompleted ? { completedAt: new Date().toISOString() } : {}),
     });
     if (reconciled > 0) this.clearTaskListCache();
-    return { processed: batch.length, reconciled, completed };
+    return { processed: managedBatch.length, reconciled, completed: managedCompleted };
   }
 
   private sortTasks(tasks: Task[]): Task[] {
