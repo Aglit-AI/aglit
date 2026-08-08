@@ -654,7 +654,12 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     const startCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
       String(url).includes('/remote-access/api/chats/session-test/live-streams/desktop/start')
     );
+    const authCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/auth')
+    );
     expect(startCalls).toHaveLength(2);
+    expect(authCalls).toHaveLength(1);
+    expect(authCalls[0][1].headers['X-Aglit-Runtime-Session-Id']).toBe('session-test');
     expect(startCalls[0][1].headers['X-Aglit-Remote-Session']).toBe('initial-token');
     expect(startCalls[1][1].headers['X-Aglit-Remote-Session']).toBe('token-1');
     expect(JSON.parse(startCalls[0][1].body).nonce).toBe('nonce-initial-token');

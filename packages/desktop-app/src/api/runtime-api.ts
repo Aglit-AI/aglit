@@ -1206,11 +1206,19 @@ const extractSessionIdFromPath = (path: string): string | null => {
         ? new URL(path).searchParams
         : new URLSearchParams(path.includes('?') ? path.slice(path.indexOf('?') + 1) : '');
     const raw = query.get('sessionId');
-    if (typeof raw !== 'string') {
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+
+    const chatPathMatch = normalizeRequestPath(path).match(/\/chats\/([^/?#]+)(?:\/|$)/);
+    if (!chatPathMatch?.[1]) {
       return null;
     }
-    const trimmed = raw.trim();
-    return trimmed.length > 0 ? trimmed : null;
+    const decoded = decodeURIComponent(chatPathMatch[1]).trim();
+    return decoded.length > 0 ? decoded : null;
   } catch {
     return null;
   }
@@ -1448,6 +1456,7 @@ const repairRemoteSessionAuth = async (
     const workspaceId = getScopedAglitReferenceId();
     const deviceId = getRemoteDeviceId();
     const clientInstanceId = getRemoteSessionClientId();
+    const runtimeSessionId = extractSessionIdFromPath(sourcePath);
 
     console.warn('[RuntimeAPI] Repairing remote session auth binding', {
       reason,
@@ -1474,6 +1483,13 @@ const repairRemoteSessionAuth = async (
       'X-Aglit-Remote-Session': '',
       'X-Requested-With': 'XMLHttpRequest',
     };
+    if (runtimeSessionId) {
+      // Keep auth repair on the same supervisor generation as the protected
+      // request. A draining generation may still own an active chat session;
+      // repairing against the active generation would mint credentials that
+      // the pinned generation cannot validate on the immediate retry.
+      headers['X-Aglit-Runtime-Session-Id'] = runtimeSessionId;
+    }
     if (deviceId) {
       headers['X-Aglit-Device-Label'] = `remote-device:${deviceId}`;
     }
