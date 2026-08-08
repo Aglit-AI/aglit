@@ -32,6 +32,13 @@ test('managed rollouts keep memory admission as an explicit opt-in guard', () =>
   );
 });
 
+test('resource-governed UI builds do not expire on wall-clock time', () => {
+  assert.match(
+    deployScript,
+    /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 0/
+  );
+});
+
 test('continuous stable health sampling spans build and managed promotion', () => {
   const samplerStart = deployScript.indexOf('const continuousHealthSampler = watchCanaryHealth');
   const managedPromotion = deployScript.indexOf(

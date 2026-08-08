@@ -66,7 +66,7 @@ test('managed fast deploys use low priority without enabling the SIGSTOP guard b
   assert.match(lowResourceRunner, /signalChildGroup\('SIGSTOP'\)/);
   assert.match(lowResourceRunner, /signalChildGroup\('SIGCONT'\)/);
   assert.match(lowResourceRunner, /const loadRatio = os\.loadavg\(\)\[0\] \/ cpuCount/);
-  assert.match(deployScript, /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 45 \* 60 \* 1000/);
+  assert.match(deployScript, /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 0/);
   assert.match(
     deployScript,
     /AGLIT_VITE_MAX_PARALLEL_FILE_OPS\s*=\s*\n\s*process\.env\.AGLIT_VITE_MAX_PARALLEL_FILE_OPS \|\| '4'/
