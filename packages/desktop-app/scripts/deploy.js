@@ -9841,26 +9841,39 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       log('Reusing completed same-lockfile dependencies for the committed source.');
     } else {
       log(`Installing committed-source dependencies for ${process.platform}-${process.arch}.`);
-      execFileSync(
-        pnpmExecutable,
-        [
-          'install',
-          '--prefer-offline',
-          '--frozen-lockfile',
-          '--filter',
-          '@aglit-ai/desktop-app...',
-          '--filter',
-          '@aglit-ai/public-api...',
-          ...installPlatformArgs,
-          '--network-concurrency',
-          '4',
-        ],
-        {
-          cwd: sourceRoot,
-          env: deployCommandEnv(process.env),
-          stdio: 'inherit',
-        }
-      );
+      // Keep cold-install downloads out of the user's shared pnpm store. pnpm can fetch optional
+      // artifacts for incompatible platforms while resolving this large filtered workspace; the
+      // shared store previously retained more than 10 GiB of those unused artifacts indefinitely.
+      // Installed files are hard-linked into node_modules, so removing this disposable store after
+      // the frozen install preserves the dependency tree while bounding persistent disk usage.
+      const disposableStoreRoot = path.join(stageRoot, '.pnpm-install-store');
+      fs.rmSync(disposableStoreRoot, { recursive: true, force: true });
+      try {
+        execFileSync(
+          pnpmExecutable,
+          [
+            'install',
+            '--prefer-offline',
+            '--frozen-lockfile',
+            '--filter',
+            '@aglit-ai/desktop-app...',
+            '--filter',
+            '@aglit-ai/public-api...',
+            ...installPlatformArgs,
+            '--store-dir',
+            disposableStoreRoot,
+            '--network-concurrency',
+            '4',
+          ],
+          {
+            cwd: sourceRoot,
+            env: deployCommandEnv(process.env),
+            stdio: 'inherit',
+          }
+        );
+      } finally {
+        fs.rmSync(disposableStoreRoot, { recursive: true, force: true });
+      }
     }
     manifest.dependenciesStatus = 'completed';
     manifest.dependenciesCompletedAt = new Date().toISOString();
