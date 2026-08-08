@@ -332,7 +332,7 @@ test('mac delta stages from a complete canonical bundle without stopping the liv
   }
 });
 
-test('successful promotion activates a changed supervisor with a verified rollback', () => {
+test('successful promotion defers changed supervisor activation without interrupting traffic', () => {
   assert.match(macDeployScript, /"promotionResponseRecovered": True/);
   assert.match(macDeployScript, /snapshot\.get\("activeGenerationId"\) == requested_id/);
   const prePromotionSupervisorVersionChecks = macDeployScript.match(
@@ -360,19 +360,12 @@ test('successful promotion activates a changed supervisor with a verified rollba
       changedSupervisorBranch,
       /set_managed_supervisor_app_path\(vm_name, generation_app_path\)/
     );
-    assert.match(changedSupervisorBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
     assert.match(
       changedSupervisorBranch,
-      /verify_managed_supervisor_handoff\([\s\S]*generation_id,[\s\S]*candidate_fingerprint/
+      /deferred changed supervisor activation until the next natural LaunchAgent/
     );
-    assert.match(
-      changedSupervisorBranch,
-      /except Exception as handoff_error:[\s\S]*set_managed_supervisor_app_path\(vm_name, previous_supervisor_app\)[\s\S]*reload_managed_supervisor_launch_agent\(vm_name\)[\s\S]*verify_managed_supervisor_handoff\([\s\S]*generation_id,[\s\S]*previous_fingerprint/
-    );
-    assert.match(
-      changedSupervisorBranch,
-      /activated changed supervisor after promotion while preserving generation/
-    );
+    assert.doesNotMatch(changedSupervisorBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
+    assert.doesNotMatch(changedSupervisorBranch, /reload_managed_supervisor_launch_agent\(vm_name\)/);
     assert.match(
       section,
       /else:[\s\S]*supervisor build is unchanged; preserving the current supervisor process/

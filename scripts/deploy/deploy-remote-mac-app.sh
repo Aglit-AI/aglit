@@ -6085,47 +6085,17 @@ done''',
                     vm_name, generation_app_path, supervisor_port, generation_id
                 )
                 if handoff.get('updateRequired'):
-                    previous_supervisor_app = handoff['currentAppPath']
-                    previous_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # A changed controller must become active in the same rollout. Deferring it to
-                    # an unspecified "natural" restart leaves the old supervisor owning the stable
-                    # listener indefinitely, so startup reconciliation and orphan cleanup never run.
-                    # The restart endpoint durably preserves the promoted generation before launchd
-                    # rotates the controller; verify both that exact generation and the new controller
-                    # fingerprint before declaring the rollout complete.
+                    # Promotion changes generation-owned app/API bytes. The launchd supervisor owns
+                    # the stable listener, tunnel connector, persistent publisher, and provider
+                    # processes, so rotating it as part of an otherwise healthy deploy creates a
+                    # real public outage and interrupts active work. Point the LaunchAgent at the
+                    # promoted bundle for its next natural start without reloading the running job.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    try:
-                        restart_supervisor(vm_name, supervisor_port)
-                        handoff_status = verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            generation_id,
-                            candidate_fingerprint,
-                        )
-                    except Exception as handoff_error:
-                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                        reload_managed_supervisor_launch_agent(vm_name)
-                        verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            generation_id,
-                            previous_fingerprint,
-                        )
-                        raise RuntimeError(
-                            'post-promotion supervisor handoff failed and the controller was '
-                            f'rolled back: {handoff_error}'
-                        ) from handoff_error
-                    if not supervisor_supports_safe_promotion(
-                        vm_name, supervisor_port, status=handoff_status
-                    ):
-                        raise RuntimeError(
-                            'updated supervisor did not report the current safe-promotion '
-                            'readiness contract after handoff'
-                        )
                     print(
-                        'activated changed supervisor after promotion while preserving generation '
-                        f'{generation_id} ({previous_fingerprint} -> {candidate_fingerprint})'
+                        'deferred changed supervisor activation until the next natural LaunchAgent '
+                        f'start; preserving the live controller and generation {generation_id} '
+                        f'(next supervisor fingerprint {candidate_fingerprint})'
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
@@ -10543,47 +10513,17 @@ done''',
                     vm_name, generation_app_path, supervisor_port, generation_id
                 )
                 if handoff.get('updateRequired'):
-                    previous_supervisor_app = handoff['currentAppPath']
-                    previous_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # A changed controller must become active in the same rollout. Deferring it to
-                    # an unspecified "natural" restart leaves the old supervisor owning the stable
-                    # listener indefinitely, so startup reconciliation and orphan cleanup never run.
-                    # The restart endpoint durably preserves the promoted generation before launchd
-                    # rotates the controller; verify both that exact generation and the new controller
-                    # fingerprint before declaring the rollout complete.
+                    # Promotion changes generation-owned app/API bytes. The launchd supervisor owns
+                    # the stable listener, tunnel connector, persistent publisher, and provider
+                    # processes, so rotating it as part of an otherwise healthy deploy creates a
+                    # real public outage and interrupts active work. Point the LaunchAgent at the
+                    # promoted bundle for its next natural start without reloading the running job.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    try:
-                        restart_supervisor(vm_name, supervisor_port)
-                        handoff_status = verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            generation_id,
-                            candidate_fingerprint,
-                        )
-                    except Exception as handoff_error:
-                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app)
-                        reload_managed_supervisor_launch_agent(vm_name)
-                        verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            generation_id,
-                            previous_fingerprint,
-                        )
-                        raise RuntimeError(
-                            'post-promotion supervisor handoff failed and the controller was '
-                            f'rolled back: {handoff_error}'
-                        ) from handoff_error
-                    if not supervisor_supports_safe_promotion(
-                        vm_name, supervisor_port, status=handoff_status
-                    ):
-                        raise RuntimeError(
-                            'updated supervisor did not report the current safe-promotion '
-                            'readiness contract after handoff'
-                        )
                     print(
-                        'activated changed supervisor after promotion while preserving generation '
-                        f'{generation_id} ({previous_fingerprint} -> {candidate_fingerprint})'
+                        'deferred changed supervisor activation until the next natural LaunchAgent '
+                        f'start; preserving the live controller and generation {generation_id} '
+                        f'(next supervisor fingerprint {candidate_fingerprint})'
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
