@@ -128,6 +128,13 @@ test('shared dev ports do not overlap the managed generation pool', () => {
   assert.match(desktopOnlyScript, /devEnv\.REMOTE_CHAT_PORT \|\|= '55219'/);
   assert.match(desktopOnlyScript, /devEnv\.REMOTE_WEBHOOK_PORT \|\|= '55220'/);
   assert.match(desktopOnlyScript, /devEnv\.ELECTRON_BRIDGE_PORT \|\|= '55221'/);
+  assert.match(desktopOnlyScript, /AGLIT_CODEX_SIGNED_PROXY_PORT \|\| '49281'/);
+  assert.match(desktopOnlyScript, /devEnv\.AGLIT_LOCAL_MODEL_PROXY_BASE_URL \|\|=/);
+  assert.match(desktopOnlyScript, /configuredPublicProxyIsUnstartedLocalWorker/);
+  assert.match(
+    desktopOnlyScript,
+    /devEnv\.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL = signedModelProxyBaseUrl/
+  );
   assert.match(tmuxScript, /Replacing stale tmux dev session/);
   assert.match(tmuxScript, /lsof -tiTCP:"\$SERVER_PORT"/);
 });

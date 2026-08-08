@@ -23,6 +23,34 @@ devEnv.REMOTE_WEBHOOK_PORT ||= '55220';
 devEnv.ELECTRON_BRIDGE_PORT ||= '55221';
 devEnv.VITE_REMOTE_ACCESS_SERVER_PORT ||= devEnv.REMOTE_ACCESS_SERVER_PORT;
 
+// Desktop-only dev deliberately does not start the local Public API worker. A tmux shell can
+// retain its old localhost Public API URL after switching from dev:all, which sends every Codex
+// request to a dead port and makes task providers restart forever. Route both provider modes
+// through the already supervised signed relay unless the caller supplied another live target.
+const signedModelProxyBaseUrl = `http://127.0.0.1:${
+  devEnv.AGLIT_CODEX_SIGNED_PROXY_PORT || '49281'
+}/backend-api/codex`;
+devEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL ||= signedModelProxyBaseUrl;
+const localPublicApiPorts = new Set([
+  devEnv.AGLIT_LOCAL_PUBLIC_API_PORT || '8787',
+  devEnv.PUBLIC_API_PORT || '8787',
+]);
+let configuredPublicModelProxyUrl;
+try {
+  configuredPublicModelProxyUrl = devEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL
+    ? new URL(devEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL)
+    : null;
+} catch {
+  configuredPublicModelProxyUrl = null;
+}
+const configuredPublicProxyIsUnstartedLocalWorker =
+  configuredPublicModelProxyUrl &&
+  ['127.0.0.1', 'localhost', '::1'].includes(configuredPublicModelProxyUrl.hostname) &&
+  localPublicApiPorts.has(configuredPublicModelProxyUrl.port || '80');
+if (!configuredPublicModelProxyUrl || configuredPublicProxyIsUnstartedLocalWorker) {
+  devEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL = signedModelProxyBaseUrl;
+}
+
 // A managed VM has one device identity even when packaged prod and local dev
 // run side by side. Keep their state/session directories isolated, but seed
 // dev with the same routing id and signing key so a scoped local route does
