@@ -471,6 +471,7 @@ interface ChatOrchestratorHMRState {
   persistedInvocationRecordsFullRefreshNeeded?: boolean;
   persistedInvocationRecordsLastIncrementalRefreshAt?: number;
   persistedInvocationRecordsLastFullRefreshAt?: number;
+  persistedInvocationRecordsRefreshPromise?: Promise<void>;
   persistedInvocationRecordsWatcher?: fs.FSWatcher;
 }
 
@@ -1565,20 +1566,76 @@ const readPersistedInvocationFile = (filename: string): PersistedInvocationEntry
   }
 };
 
-const refreshAllPersistedInvocationRecords = (now: number): void => {
-  const nextCache = new Map<string, PersistedInvocationEntry>();
-  const files = fs.readdirSync(ACTIVE_INVOCATIONS_DIR);
-  for (const filename of files) {
-    if (!filename.endsWith('.json')) continue;
-    const record = readPersistedInvocationFile(filename);
-    if (record) nextCache.set(filename, record);
+const readPersistedInvocationFileAsync = async (
+  filename: string
+): Promise<PersistedInvocationEntry | null> => {
+  const fullPath = path.join(ACTIVE_INVOCATIONS_DIR, filename);
+  try {
+    const contents = await fs.promises.readFile(fullPath, 'utf8');
+    const parsed = JSON.parse(contents) as PersistedInvocationEntry;
+    return parsed && typeof parsed.streamId === 'string' && parsed.streamId.trim().length > 0
+      ? parsed
+      : null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(
+        `⚠️ [ProviderInvocationRegistry] Failed to parse persisted invocation record ${filename}:`,
+        error
+      );
+    }
+    return null;
   }
-  hmrState.persistedInvocationRecordsCache = nextCache;
-  hmrState.persistedInvocationRecordsCacheReady = true;
-  hmrState.persistedInvocationRecordsFullRefreshNeeded = false;
-  hmrState.persistedInvocationRecordsDirtyFiles?.clear();
-  hmrState.persistedInvocationRecordsLastFullRefreshAt = now;
-  hmrState.persistedInvocationRecordsLastIncrementalRefreshAt = now;
+};
+
+const refreshAllPersistedInvocationRecords = (): void => {
+  if (hmrState.persistedInvocationRecordsRefreshPromise) return;
+
+  // Provider history can contain hundreds of tiny records. On pressured APFS volumes, opening
+  // those files synchronously can take tens of milliseconds each and freeze Electron's main
+  // thread long enough to fail runtime health, input, stream, and task requests. Refresh through
+  // libuv instead; callers use the last complete snapshot while the coalesced scan is in flight.
+  const refreshStartedAt = Date.now();
+  const refresh = (async () => {
+    const files = (await fs.promises.readdir(ACTIVE_INVOCATIONS_DIR)).filter(filename =>
+      filename.endsWith('.json')
+    );
+    const records = await Promise.all(
+      files.map(async filename => ({
+        filename,
+        record: await readPersistedInvocationFileAsync(filename),
+      }))
+    );
+    const nextCache = new Map<string, PersistedInvocationEntry>();
+    for (const { filename, record } of records) {
+      if (record) nextCache.set(filename, record);
+    }
+
+    // Writes that raced the scan are already reflected in the in-memory cache and are also kept
+    // dirty for the normal incremental refresh. Preserve that newer view when swapping snapshots.
+    for (const filename of hmrState.persistedInvocationRecordsDirtyFiles ?? []) {
+      const current = hmrState.persistedInvocationRecordsCache?.get(filename);
+      if (current) nextCache.set(filename, current);
+      else nextCache.delete(filename);
+    }
+    hmrState.persistedInvocationRecordsCache = nextCache;
+    hmrState.persistedInvocationRecordsCacheReady = true;
+    hmrState.persistedInvocationRecordsFullRefreshNeeded = false;
+    hmrState.persistedInvocationRecordsLastFullRefreshAt = Date.now();
+    hmrState.persistedInvocationRecordsLastIncrementalRefreshAt = refreshStartedAt;
+  })()
+    .catch(error => {
+      hmrState.persistedInvocationRecordsFullRefreshNeeded = true;
+      console.warn(
+        '⚠️ [ProviderInvocationRegistry] Failed to refresh persisted invocation directory:',
+        error
+      );
+    })
+    .finally(() => {
+      if (hmrState.persistedInvocationRecordsRefreshPromise === refresh) {
+        hmrState.persistedInvocationRecordsRefreshPromise = undefined;
+      }
+    });
+  hmrState.persistedInvocationRecordsRefreshPromise = refresh;
 };
 
 const refreshChangedPersistedInvocationRecords = (now: number): void => {
@@ -1606,7 +1663,7 @@ const readPersistedInvocationRecords = (): PersistedInvocationEntry[] => {
       now - (hmrState.persistedInvocationRecordsLastFullRefreshAt ?? 0) >=
         PERSISTED_INVOCATION_FULL_REFRESH_INTERVAL_MS;
     if (fullRefreshDue) {
-      refreshAllPersistedInvocationRecords(now);
+      refreshAllPersistedInvocationRecords();
     } else if (
       (hmrState.persistedInvocationRecordsDirtyFiles?.size ?? 0) > 0 &&
       now - (hmrState.persistedInvocationRecordsLastIncrementalRefreshAt ?? 0) >=

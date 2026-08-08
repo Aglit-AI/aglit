@@ -141,6 +141,57 @@ describe('chat-orchestrator resumePausedSession', () => {
   });
 });
 
+describe('chat-orchestrator persisted invocation refresh', () => {
+  beforeAll(async () => {
+    orchestrator = await import('./chat-orchestrator-service');
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('returns the last snapshot while a full directory refresh runs asynchronously', async () => {
+    const state = (globalThis as any).__aglit_chat_orchestrator_hmr_state__;
+    state.persistedInvocationRecordsCache = new Map();
+    state.persistedInvocationRecordsCacheReady = false;
+    state.persistedInvocationRecordsDirtyFiles = new Set();
+    state.persistedInvocationRecordsFullRefreshNeeded = true;
+    state.persistedInvocationRecordsRefreshPromise = undefined;
+
+    let releaseDirectoryRead: (files: string[]) => void = () => {};
+    const directoryRead = new Promise<string[]>(resolve => {
+      releaseDirectoryRead = resolve;
+    });
+    jest.spyOn(fs.promises, 'readdir').mockReturnValue(directoryRead as never);
+    const readFile = jest.spyOn(fs.promises, 'readFile').mockResolvedValue(
+      JSON.stringify({
+        streamId: 'persisted-async-stream',
+        agentId: 'root-agent',
+        sessionId: 'persisted-async-session',
+        startTime: Date.now(),
+        pid: process.pid,
+        status: 'active',
+        provider: 'codex',
+      }) as never
+    );
+
+    expect(orchestrator.getResidentProviderInvocations()).toEqual([]);
+    expect(readFile).not.toHaveBeenCalled();
+
+    releaseDirectoryRead(['persisted-async-stream.json']);
+    await state.persistedInvocationRecordsRefreshPromise;
+
+    expect(readFile).toHaveBeenCalledTimes(1);
+    expect(orchestrator.getResidentProviderInvocations()).toEqual([
+      expect.objectContaining({
+        streamId: 'persisted-async-stream',
+        sessionId: 'persisted-async-session',
+        pid: process.pid,
+      }),
+    ]);
+  });
+});
+
 describe('chat-orchestrator duplicate provider ownership', () => {
   beforeAll(async () => {
     orchestrator = await import('./chat-orchestrator-service');
