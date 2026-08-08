@@ -849,6 +849,7 @@ true;
           return true;
         };
         const storedProviderUsesOAuthRefresh =
+          storedProvider === 'email' ||
           storedProvider === 'google' ||
           storedProvider === 'apple' ||
           storedProvider === 'facebook' ||
@@ -869,10 +870,6 @@ true;
         };
         const canRestoreCookieBackedSession = Boolean(publicSessionIdRef.current);
 
-        if (storedRefreshToken && storedProvider === 'email') {
-          refreshTokenRef.current = null;
-          await SecureStore.deleteItemAsync(refreshTokenStorageKey);
-        }
         if (canRestoreWithStoredRefreshToken && !canRestoreCookieBackedSession) {
           await restoreWithStoredRefreshToken();
         } else if (canRestoreCookieBackedSession) {

@@ -437,20 +437,6 @@ export function useAuthSession(props: any) {
       return;
     }
     const providerAtStart = oauthProviderRef.current;
-    if (providerAtStart === 'email') {
-      refreshTokenRef.current = null;
-      accessExpiryRef.current = null;
-      publicSessionIdRef.current = null;
-      csrfTokenRef.current = null;
-      await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
-      await SecureStore.deleteItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY);
-      await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
-      updateAccessToken(null);
-      setHasSession(false);
-      setAuthError('Please sign in again.');
-      setIsRestoringSession(false);
-      return;
-    }
     const userEmailAtStart = userEmail ?? undefined;
     const hasMatchingAuthContext = (): boolean =>
       refreshTokenRef.current === refreshToken && oauthProviderRef.current === providerAtStart;

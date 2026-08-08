@@ -205,6 +205,12 @@ const mockAuthService = {
   refreshAppleToken: jest.fn(async () => null),
   refreshXToken: jest.fn(async () => null),
   refreshAccessToken: jest.fn(async () => null),
+  createEmailSessionRefreshToken: jest.fn(async () => ({
+    refreshToken: 'aglit_email_refresh_test',
+    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+  })),
+  rotateEmailSessionRefreshToken: jest.fn(async () => null),
+  invalidateEmailSessionRefreshToken: jest.fn(async () => undefined),
   storeSessionTokens: jest.fn(async () => undefined),
   getSessionTokens: jest.fn(async () => null),
   createSpoofToken: jest.fn(
@@ -1675,9 +1681,11 @@ describe('User management auth routes', () => {
       expect(verifyCodeResponse.status).toBe(201);
       const payload = (await verifyCodeResponse.json()) as {
         user?: { id?: string; email?: string };
+        refreshToken?: string;
       };
       expect(payload.user?.id).toBe('google_existing-1');
       expect(payload.user?.email).toBe('linked@example.com');
+      expect(payload.refreshToken).toBe('aglit_email_refresh_test');
       expect(mockAuthService.createSession).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'google_existing-1', email: 'linked@example.com' })
       );
@@ -2137,6 +2145,67 @@ describe('User management auth routes', () => {
     expect(response.status).toBe(400);
     const payload = (await response.json()) as { message?: string };
     expect(payload.message).toBe('refreshToken is required');
+  });
+
+  it('rotates email refresh credentials into a new authenticated session', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'user:email_email-user-1',
+      JSON.stringify({
+        id: 'email_email-user-1',
+        userId: 'public-email-user-1',
+        email: 'email-user@example.com',
+        firstName: 'Email',
+        lastName: 'User',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'email',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('email-user@example.com', 'email_email-user-1');
+    (mockAuthService.rotateEmailSessionRefreshToken as any).mockResolvedValueOnce({
+      record: {
+        userId: 'email_email-user-1',
+        email: 'email-user@example.com',
+        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      },
+      refreshToken: 'aglit_email_refresh_rotated',
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+
+    const response = await app.request(
+      '/refresh-token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'email',
+          refreshToken: 'aglit_email_refresh_original',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      success?: boolean;
+      sessionId?: string;
+      csrfToken?: string;
+      refreshToken?: string;
+    };
+    expect(payload).toMatchObject({
+      success: true,
+      sessionId: 'session-123',
+      csrfToken: 'csrf-token',
+      refreshToken: 'aglit_email_refresh_rotated',
+    });
+    expect(mockAuthService.storeSessionTokens).toHaveBeenCalledWith(
+      'session-123',
+      expect.objectContaining({ refreshToken: 'aglit_email_refresh_rotated' })
+    );
   });
 
   it('rejects Apple refresh requests when the private key is missing', async () => {

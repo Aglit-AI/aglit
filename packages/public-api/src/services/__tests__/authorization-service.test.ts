@@ -211,6 +211,37 @@ describe('AuthorizationService', () => {
     expect(stored).toBeNull();
   });
 
+  it('stores hashed rotating refresh credentials for email sessions', async () => {
+    const issued = await service.createEmailSessionRefreshToken({
+      id: 'email-user-1',
+      email: 'Email.User@Example.com',
+    });
+
+    expect(issued.refreshToken).toMatch(/^aglit_email_refresh_[a-f0-9]{64}$/);
+    expect(await kv.get(`email-session-refresh:${issued.refreshToken}`, 'text')).toBeNull();
+
+    const rotated = await service.rotateEmailSessionRefreshToken(issued.refreshToken);
+    expect(rotated).toMatchObject({
+      record: { userId: 'email-user-1', email: 'email.user@example.com' },
+    });
+    expect(rotated?.refreshToken).not.toBe(issued.refreshToken);
+    await expect(service.rotateEmailSessionRefreshToken(issued.refreshToken)).resolves.toBeNull();
+    await expect(
+      service.rotateEmailSessionRefreshToken(rotated?.refreshToken ?? '')
+    ).resolves.toMatchObject({
+      record: { userId: 'email-user-1', email: 'email.user@example.com' },
+    });
+
+    const revocable = await service.createEmailSessionRefreshToken({
+      id: 'email-user-1',
+      email: 'email.user@example.com',
+    });
+    await service.invalidateEmailSessionRefreshToken(revocable.refreshToken);
+    await expect(
+      service.rotateEmailSessionRefreshToken(revocable.refreshToken)
+    ).resolves.toBeNull();
+  });
+
   it('uses Gmail profile as identity fallback for Gmail-scoped Google tokens', async () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
       Response.json({

@@ -4378,6 +4378,11 @@ app.post('/auth/email/verify-code', async c => {
     }
 
     const session = await authService.createSession(user);
+    const emailRefresh = await authService.createEmailSessionRefreshToken(user);
+    await authService.storeSessionTokens(session.sessionId, {
+      refreshToken: emailRefresh.refreshToken,
+      expiresAt: emailRefresh.expiresAt,
+    });
     const isSecure = isSecureRequest(c.req.url);
     const hostSessionOptions = authService.getSecureCookieOptions({
       secure: isSecure,
@@ -4397,6 +4402,7 @@ app.post('/auth/email/verify-code', async c => {
         user,
         sessionId: session.sessionId,
         csrfToken: session.csrfToken,
+        refreshToken: emailRefresh.refreshToken,
         message: 'User authenticated successfully',
         authMethod: 'email_code',
       },
@@ -5627,7 +5633,7 @@ app.post('/refresh-token', async c => {
     const { refreshToken, provider, userEmail, oauthClientId, oauthCredentialSource } =
       (await c.req.json()) as {
         refreshToken?: string;
-        provider?: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft';
+        provider?: 'email' | 'google' | 'apple' | 'facebook' | 'x' | 'microsoft';
         userEmail?: string;
         oauthClientId?: string;
         oauthCredentialSource?: string;
@@ -5660,6 +5666,44 @@ app.post('/refresh-token', async c => {
 
     const authService = c.get('authService');
     const userService = c.get('userService');
+
+    if (authProvider === 'email') {
+      const rotated = await authService.rotateEmailSessionRefreshToken(refreshToken);
+      if (!rotated) {
+        return c.json({ error: 'Unauthorized', message: 'Invalid or expired refresh token' }, 401);
+      }
+      const user = await userService.getUserByEmail(rotated.record.email);
+      if (!user || user.id !== rotated.record.userId) {
+        await authService.invalidateEmailSessionRefreshToken(rotated.refreshToken);
+        return c.json(
+          { error: 'Unauthorized', message: 'Refresh token user no longer exists' },
+          401
+        );
+      }
+      const session = await authService.createSession(user);
+      await authService.storeSessionTokens(session.sessionId, {
+        refreshToken: rotated.refreshToken,
+        expiresAt: rotated.expiresAt,
+      });
+      const isSecure = isSecureRequest(c.req.url);
+      c.header(
+        'Set-Cookie',
+        `${authService.getSessionCookieName()}=${session.sessionId}; ${authService.getSecureCookieOptions({ secure: isSecure, sameSite: 'Lax' })}`
+      );
+      c.header(
+        'Set-Cookie',
+        `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${authService.getCsrfCookieOptions({ secure: isSecure, sameSite: 'Lax' })}`,
+        { append: true }
+      );
+      return c.json({
+        success: true,
+        sessionId: session.sessionId,
+        csrfToken: session.csrfToken,
+        refreshToken: rotated.refreshToken,
+        expiresIn: 24 * 60 * 60,
+        user,
+      });
+    }
 
     let result: {
       accessToken: string;
@@ -6261,6 +6305,10 @@ app.post('/me/logout', requireAuth, async c => {
     const sessionId = c.get('sessionId') as string | null;
 
     if (sessionId) {
+      const tokens = await authService.getSessionTokens(sessionId);
+      if (tokens?.refreshToken?.startsWith('aglit_email_refresh_')) {
+        await authService.invalidateEmailSessionRefreshToken(tokens.refreshToken);
+      }
       await authService.invalidateSession(sessionId);
     }
 

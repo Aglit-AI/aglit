@@ -1379,7 +1379,8 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [id, type, title, body, createdAt, outcome, deliveredCount, attempts]
+                      required:
+                        [id, type, title, body, createdAt, outcome, deliveredCount, attempts]
                       properties:
                         id:
                           type: string
@@ -2987,6 +2988,7 @@ components:
         - user
         - sessionId
         - csrfToken
+        - refreshToken
         - message
         - authMethod
       properties:
@@ -2995,6 +2997,8 @@ components:
         sessionId:
           type: string
         csrfToken:
+          type: string
+        refreshToken:
           type: string
         message:
           type: string
@@ -3138,6 +3142,7 @@ components:
         provider:
           type: string
           enum:
+            - email
             - google
             - apple
             - facebook
@@ -3156,10 +3161,13 @@ components:
     PublicApiRefreshTokenResponse:
       type: object
       required:
-        - accessToken
         - success
       properties:
         accessToken:
+          type: string
+        sessionId:
+          type: string
+        csrfToken:
           type: string
         refreshToken:
           type: string

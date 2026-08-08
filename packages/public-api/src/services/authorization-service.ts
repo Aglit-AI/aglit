@@ -38,6 +38,12 @@ export interface SpoofTokenRecord {
   expiresAt: string;
 }
 
+export interface EmailSessionRefreshRecord {
+  userId: string;
+  email: string;
+  expiresAt: string;
+}
+
 type SessionValidationCacheEntry = {
   session: AuthSession;
   cachedAt: number;
@@ -431,6 +437,8 @@ export class AuthorizationService {
   private readonly SESSION_COOKIE_NAME = 'aglit_session_id';
   private readonly CSRF_COOKIE_NAME = 'aglit_csrf_token';
   private readonly SESSION_TOKEN_PREFIX = 'session-token:';
+  private readonly EMAIL_SESSION_REFRESH_PREFIX = 'email-session-refresh:';
+  private readonly EMAIL_SESSION_REFRESH_DURATION = 30 * 24 * 60 * 60 * 1000;
   private readonly SPOOF_TOKEN_PREFIX = 'spoof-token:';
   private readonly SPOOF_TOKEN_DURATION = 8 * 60 * 60 * 1000; // 8 hours
 
@@ -1645,6 +1653,74 @@ export class AuthorizationService {
       await this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${sessionId}`);
       return null;
     }
+  }
+
+  private emailSessionRefreshStorageKey(token: string): string {
+    return `${this.EMAIL_SESSION_REFRESH_PREFIX}${createHash('sha256').update(token).digest('hex')}`;
+  }
+
+  async createEmailSessionRefreshToken(
+    user: Pick<User, 'id' | 'email'>
+  ): Promise<{ refreshToken: string; expiresAt: string }> {
+    const refreshToken = `aglit_email_refresh_${randomBytes(32).toString('hex')}`;
+    const expiresAt = new Date(Date.now() + this.EMAIL_SESSION_REFRESH_DURATION).toISOString();
+    const record: EmailSessionRefreshRecord = {
+      userId: user.id,
+      email: user.email.trim().toLowerCase(),
+      expiresAt,
+    };
+    await this.sessions.put(
+      this.emailSessionRefreshStorageKey(refreshToken),
+      JSON.stringify(record),
+      { expirationTtl: Math.floor(this.EMAIL_SESSION_REFRESH_DURATION / 1000) }
+    );
+    return { refreshToken, expiresAt };
+  }
+
+  async rotateEmailSessionRefreshToken(refreshToken: string): Promise<{
+    record: EmailSessionRefreshRecord;
+    refreshToken: string;
+    expiresAt: string;
+  } | null> {
+    const normalized = refreshToken.trim();
+    if (!normalized.startsWith('aglit_email_refresh_')) {
+      return null;
+    }
+    const storageKey = this.emailSessionRefreshStorageKey(normalized);
+    const raw = await this.sessions.get(storageKey, 'text');
+    if (!raw) {
+      return null;
+    }
+    let record: EmailSessionRefreshRecord;
+    try {
+      record = JSON.parse(raw) as EmailSessionRefreshRecord;
+    } catch {
+      await this.sessions.delete(storageKey);
+      return null;
+    }
+    if (
+      !record.userId ||
+      !record.email ||
+      !Number.isFinite(Date.parse(record.expiresAt)) ||
+      Date.parse(record.expiresAt) <= Date.now()
+    ) {
+      await this.sessions.delete(storageKey);
+      return null;
+    }
+    await this.sessions.delete(storageKey);
+    const rotated = await this.createEmailSessionRefreshToken({
+      id: record.userId,
+      email: record.email,
+    });
+    return { record, ...rotated };
+  }
+
+  async invalidateEmailSessionRefreshToken(refreshToken: string): Promise<void> {
+    const normalized = refreshToken.trim();
+    if (!normalized.startsWith('aglit_email_refresh_')) {
+      return;
+    }
+    await this.sessions.delete(this.emailSessionRefreshStorageKey(normalized));
   }
 
   private hashSpoofToken(token: string): string {
