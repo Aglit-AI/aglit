@@ -1,6 +1,15 @@
 const LATEST_NOTIFICATION_URL = '/api/users/me/push/notifications/latest';
 const DEFAULT_ICON_URL = '/logo-icon.png';
 
+const buildScopedChatUrl = (deviceId, workspaceId, sessionId, search = '') => {
+  if (!deviceId || !workspaceId || !sessionId) {
+    return '';
+  }
+  return `/devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(
+    workspaceId
+  )}/chats/${encodeURIComponent(sessionId)}${search}`;
+};
+
 const buildNotificationUrl = data => {
   if (!data || typeof data !== 'object') {
     return '/';
@@ -13,8 +22,40 @@ const buildNotificationUrl = data => {
   ) {
     return deepLink;
   }
+  if (deepLink.startsWith('aglit-ai://')) {
+    try {
+      const parsed = new URL(deepLink);
+      const pathParts = parsed.pathname
+        .split('/')
+        .filter(Boolean)
+        .map(part => decodeURIComponent(part));
+      if (
+        parsed.hostname === 'devices' &&
+        pathParts[1] === 'workspaces' &&
+        pathParts[3] === 'chats'
+      ) {
+        const scopedUrl = buildScopedChatUrl(
+          pathParts[0],
+          pathParts[2],
+          pathParts[4],
+          parsed.search
+        );
+        if (scopedUrl) {
+          return scopedUrl;
+        }
+      }
+    } catch (error) {
+      console.warn('[AglitWebPush] Ignoring malformed notification deep link', error);
+    }
+  }
+  const deviceId = typeof data.deviceId === 'string' ? data.deviceId.trim() : '';
+  const workspaceId = typeof data.workspaceId === 'string' ? data.workspaceId.trim() : '';
   const agentId = typeof data.agentId === 'string' ? data.agentId : '';
-  const sessionId = typeof data.sessionId === 'string' ? data.sessionId : '';
+  const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
+  const scopedUrl = buildScopedChatUrl(deviceId, workspaceId, sessionId);
+  if (scopedUrl) {
+    return scopedUrl;
+  }
   if (agentId && sessionId) {
     return `/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(sessionId)}`;
   }
