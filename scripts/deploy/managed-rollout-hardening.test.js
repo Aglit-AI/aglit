@@ -12,6 +12,10 @@ const lowResourceRunner = fs.readFileSync(
   path.join(repoRoot, 'scripts/dev/low-resource-run.js'),
   'utf8'
 );
+const heavyDeployLease = fs.readFileSync(
+  path.join(repoRoot, 'scripts/deploy/with-heavy-deploy-lease.js'),
+  'utf8'
+);
 const copyChatDist = fs.readFileSync(
   path.join(repoRoot, 'packages/public-api/scripts/copy-chat-dist.cjs'),
   'utf8'
@@ -36,6 +40,17 @@ test('resource-governed UI builds do not expire on wall-clock time', () => {
   assert.match(
     deployScript,
     /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 0/
+  );
+});
+
+test('managed deploy priority refresh is absolute instead of cumulative', () => {
+  assert.match(
+    heavyDeployLease,
+    /spawnSync\('\/usr\/bin\/renice', \[String\(niceValue\), '-g', String\(rootPid\)\]/
+  );
+  assert.doesNotMatch(
+    heavyDeployLease,
+    /spawnSync\('\/usr\/bin\/renice', \['-n', String\(niceValue\)/
   );
 });
 

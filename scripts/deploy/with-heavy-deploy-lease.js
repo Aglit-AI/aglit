@@ -85,7 +85,10 @@ function stopPriorityRefresh() {
 
 function enforceManagedDeployProcessGroupPriority(rootPid, niceValue) {
   if (!Number.isInteger(rootPid) || rootPid <= 0 || process.platform !== 'darwin') return;
-  spawnSync('/usr/bin/renice', ['-n', String(niceValue), '-g', String(rootPid)], {
+  // BSD renice treats `-n` as a relative increment. The child already starts at +10, so using
+  // `-n 10` here compounded it to Darwin's +20 floor and starved builds behind Chrome. Pass the
+  // desired priority positionally so every refresh is idempotently absolute.
+  spawnSync('/usr/bin/renice', [String(niceValue), '-g', String(rootPid)], {
     stdio: 'ignore',
   });
 }
