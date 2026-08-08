@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { SqliteStorageBackend } from './sqlite-storage-backend';
 
@@ -55,6 +56,44 @@ describe('SqliteStorageBackend', () => {
     await expect(first.list('tasks', 'task:')).resolves.toHaveLength(50);
     await expect(second.get('tasks', 'task:49')).resolves.toEqual({ index: 49 });
   });
+
+  it('retries a durable transaction when a draining generation outlives busy_timeout', async () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-storage-busy-'));
+    const databasePath = path.join(userData, 'storage-v2.sqlite');
+    const backend = createBackend(userData);
+    await expect(backend.health()).resolves.toBe(true);
+
+    const drainingWriter = new DatabaseSync(databasePath);
+    drainingWriter.exec('BEGIN IMMEDIATE');
+    let writerReleased = false;
+    const releaseWriter = setTimeout(() => {
+      drainingWriter.exec('COMMIT');
+      writerReleased = true;
+    }, 5_200);
+    try {
+      await expect(
+        backend.taskRuntime('run.enqueue', {
+          id: 'run-after-busy-timeout',
+          taskId: 'task-after-busy-timeout',
+          sessionId: 'session-after-busy-timeout',
+          triggerKind: 'manual',
+          triggerKey: 'manual:run-after-busy-timeout',
+          priority: 1,
+          now: Date.now(),
+        })
+      ).resolves.toEqual(
+        expect.objectContaining({
+          id: 'run-after-busy-timeout',
+          task_id: 'task-after-busy-timeout',
+          state: 'waiting',
+        })
+      );
+    } finally {
+      clearTimeout(releaseWriter);
+      if (!writerReleased) drainingWriter.exec('ROLLBACK');
+      drainingWriter.close();
+    }
+  }, 15_000);
 
   it('migrates legacy task-run arrays into run-keyed entries', async () => {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-task-runs-'));

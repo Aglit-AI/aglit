@@ -36,7 +36,30 @@ try {
 
 database.exec('PRAGMA busy_timeout = 5000');
 
-const sqliteStartupWait = new Int32Array(new SharedArrayBuffer(4));
+const sqliteBusyWait = new Int32Array(new SharedArrayBuffer(4));
+function runWithSqliteBusyRetry(operation, attempts = 3) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return operation();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/database is (?:locked|busy)/i.test(message) || attempt >= attempts) throw error;
+      // A promoted generation and its provider-owning predecessor legitimately share the WAL
+      // during a drain. busy_timeout covers the common short writer overlap; retry the complete
+      // atomic transaction when that overlap outlives one timeout instead of dropping a durable
+      // task claim or heartbeat. This worker thread may block without freezing Electron's main
+      // event loop, and every failed transaction has already rolled back before this wait.
+      Atomics.wait(sqliteBusyWait, 0, 0, Math.min(25 * attempt, 100));
+    }
+  }
+}
+
+const createTransaction = runTransaction;
+runTransaction = fn => {
+  const transaction = createTransaction(fn);
+  return (...args) => runWithSqliteBusyRetry(() => transaction(...args));
+};
+
 function runSqliteStartup(sql, attempts = 20) {
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -47,7 +70,7 @@ function runSqliteStartup(sql, attempts = 20) {
       // Multiple API generations can open the same WAL database concurrently.
       // SQLite's busy handler is not consistently applied to schema/journal
       // initialization, so bound startup contention explicitly in this worker.
-      Atomics.wait(sqliteStartupWait, 0, 0, Math.min(25 * attempt, 250));
+      Atomics.wait(sqliteBusyWait, 0, 0, Math.min(25 * attempt, 250));
     }
   }
 }
