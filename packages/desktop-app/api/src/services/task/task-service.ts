@@ -77,7 +77,7 @@ const TASK_LIST_CACHE_TTL_MS = 60_000;
 const TASK_LIST_CACHE_STALE_MS = 60_000;
 const TASK_LIST_CACHE_REFRESH_TIMEOUT_MS = 15_000;
 const TASK_FAST_RUN_STATE_CONCURRENCY = 8;
-const TASK_TRUTH_RECONCILIATION_VERSION = 5;
+const TASK_TRUTH_RECONCILIATION_VERSION = 6;
 const TASK_TRUTH_RECONCILIATION_BATCH_SIZE = 10;
 const TASK_MAINTENANCE_DATABASE = 'task-maintenance';
 const TASK_TRUTH_RECONCILIATION_KEY = `truth-reconciliation:v${TASK_TRUTH_RECONCILIATION_VERSION}`;
@@ -311,6 +311,11 @@ const getTaskRunResultText = (run: TaskRunDetail | null | undefined): string | u
     }
   }
   return undefined;
+};
+
+const getTaskRunAgentId = (run: TaskRunDetail | null | undefined): string | undefined => {
+  const metadata = getTaskRunResultMetadata(run);
+  return readNonEmptyString(metadata?.agentId ?? metadata?.agent_id);
 };
 
 const didTaskRunReceiveFinalResponse = (run: TaskRunDetail | null | undefined): boolean => {
@@ -2088,28 +2093,31 @@ export class TaskService {
     const latestRunSessionId = getLatestRunSessionId(effectiveLatestRun);
     const latestRunFinalResponse = didTaskRunReceiveFinalResponse(effectiveLatestRun);
     const latestRunText = getTaskRunResultText(effectiveLatestRun);
-    const attached = this.attachSessionTodoSummary({
-      ...task,
-      latestRun: effectiveLatestRun,
-      latestRunStatus: effectiveLatestRun.status,
-      latestRunStartedAt: effectiveLatestRun.startedAt,
-      ...(getTaskRunActivityAt(effectiveLatestRun)
-        ? { lastRunAt: getTaskRunActivityAt(effectiveLatestRun) }
-        : {}),
-      ...(effectiveLatestRun.finishedAt
-        ? { latestRunFinishedAt: effectiveLatestRun.finishedAt }
-        : { latestRunFinishedAt: undefined }),
-      ...(effectiveLatestRun.summary ? { latestRunSummary: effectiveLatestRun.summary } : {}),
-      ...(latestRunText ? { recentPreviewLatestMessage: latestRunText } : {}),
-      ...(latestRunFinalResponse ? { recentPreviewLatestKind: 'respond_to_user' } : {}),
-      ...(latestRunSessionId && !getTaskChatSessionId(task)
-        ? { chatSessionId: latestRunSessionId }
-        : {}),
-      ...(latestRunSessionId ? { latestRunChatSessionId: latestRunSessionId } : {}),
-      ...(typeof latestRunRecord.recentPreviewFramePath === 'string'
-        ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
-        : {}),
-    } as Task);
+    const attached = this.attachSessionTodoSummary(
+      {
+        ...task,
+        latestRun: effectiveLatestRun,
+        latestRunStatus: effectiveLatestRun.status,
+        latestRunStartedAt: effectiveLatestRun.startedAt,
+        ...(getTaskRunActivityAt(effectiveLatestRun)
+          ? { lastRunAt: getTaskRunActivityAt(effectiveLatestRun) }
+          : {}),
+        ...(effectiveLatestRun.finishedAt
+          ? { latestRunFinishedAt: effectiveLatestRun.finishedAt }
+          : { latestRunFinishedAt: undefined }),
+        ...(effectiveLatestRun.summary ? { latestRunSummary: effectiveLatestRun.summary } : {}),
+        ...(latestRunText ? { recentPreviewLatestMessage: latestRunText } : {}),
+        ...(latestRunFinalResponse ? { recentPreviewLatestKind: 'respond_to_user' } : {}),
+        ...(latestRunSessionId && !getTaskChatSessionId(task)
+          ? { chatSessionId: latestRunSessionId }
+          : {}),
+        ...(latestRunSessionId ? { latestRunChatSessionId: latestRunSessionId } : {}),
+        ...(typeof latestRunRecord.recentPreviewFramePath === 'string'
+          ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
+          : {}),
+      } as Task,
+      getTaskRunAgentId(effectiveLatestRun)
+    );
     return this.attachDelegatedRepairMonitor(attached);
   }
 
@@ -2151,7 +2159,9 @@ export class TaskService {
         ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
         : {}),
     } as Task;
-    return this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(attached));
+    return this.attachDelegatedRepairMonitor(
+      this.attachSessionTodoSummary(attached, getTaskRunAgentId(effectiveLatestRun))
+    );
   }
 
   private async attachFastRunStates(tasks: Task[]): Promise<Task[]> {
@@ -2191,7 +2201,7 @@ export class TaskService {
     return results;
   }
 
-  private attachSessionTodoSummary(task: Task): Task {
+  private attachSessionTodoSummary(task: Task, runAgentId?: string): Task {
     const taskRecord = task as Record<string, unknown>;
     const sessionId =
       toTrimmedString(taskRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
@@ -2200,7 +2210,7 @@ export class TaskService {
     }
     const sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
-      agentId: getTaskDefinitionAgentId(task),
+      agentId: runAgentId ?? getTaskDefinitionAgentId(task),
     });
     const todoSummary = readTodoSummaryForSessionPath(sessionPath);
     if (!todoSummary) {
