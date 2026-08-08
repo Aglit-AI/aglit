@@ -386,13 +386,15 @@ describe('RuntimeGenerationSupervisor process handoff', () => {
       process.env.AGLIT_USER_DATA_PATH = tempRoot;
       const profileRoot = path.join(tempRoot, 'deploy', 'electron-profiles');
       const staleOrphan = path.join(profileRoot, 'gen-stale-orphan');
+      const staleManagedOrphan = path.join(profileRoot, 'deploy-stale-managed-orphan');
       const tracked = path.join(profileRoot, 'gen-tracked');
       const recentOrphan = path.join(profileRoot, 'gen-recent-orphan');
-      for (const profilePath of [staleOrphan, tracked, recentOrphan]) {
+      for (const profilePath of [staleOrphan, staleManagedOrphan, tracked, recentOrphan]) {
         fs.mkdirSync(profilePath, { recursive: true });
       }
       const staleTime = new Date(Date.now() - 60 * 60_000);
       fs.utimesSync(staleOrphan, staleTime, staleTime);
+      fs.utimesSync(staleManagedOrphan, staleTime, staleTime);
       fs.utimesSync(tracked, staleTime, staleTime);
 
       const supervisor = new RuntimeGenerationSupervisor({
@@ -411,8 +413,9 @@ describe('RuntimeGenerationSupervisor process handoff', () => {
         },
       };
 
-      await expect(supervisor.reapOrphanGenerationProfiles()).resolves.toBe(1);
+      await expect(supervisor.reapOrphanGenerationProfiles()).resolves.toBe(2);
       expect(fs.existsSync(staleOrphan)).toBe(false);
+      expect(fs.existsSync(staleManagedOrphan)).toBe(false);
       expect(fs.existsSync(tracked)).toBe(true);
       expect(fs.existsSync(recentOrphan)).toBe(true);
     } finally {

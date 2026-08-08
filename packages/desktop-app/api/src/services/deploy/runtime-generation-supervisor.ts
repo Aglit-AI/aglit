@@ -5870,7 +5870,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (
         removed >= ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT ||
         !entry.isDirectory() ||
-        !entry.name.startsWith('gen-') ||
+        (!entry.name.startsWith('gen-') && !entry.name.startsWith('deploy-')) ||
         retainedGenerationIds.has(entry.name)
       ) {
         continue;
