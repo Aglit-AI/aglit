@@ -1,6 +1,6 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 
-import { getTaskPriority, isTaskRunActive } from './taskMetadata';
+import { getTaskPriority, getTaskTodoProgress, isTaskRunActive } from './taskMetadata';
 
 type TaskSummaryOverrides = Partial<Omit<P1ChatConversationSummary, 'sessionContext'>> & {
   sessionContext?: Record<string, unknown>;
@@ -99,5 +99,32 @@ describe('isTaskRunActive', () => {
         })
       )
     ).toBe(false);
+  });
+});
+
+describe('getTaskTodoProgress', () => {
+  it('counts cancelled todos as resolved for terminal task progress', () => {
+    expect(
+      getTaskTodoProgress(
+        makeSummary({
+          status: 'completed',
+          sessionContext: {
+            taskId: 'task-completed-with-cancellations',
+            status: 'completed',
+            todoSummary: {
+              total: 4,
+              pending: 0,
+              inProgress: 0,
+              processing: 0,
+              completed: 1,
+              cancelled: 3,
+              allResolved: true,
+              unresolvedIds: [],
+            },
+            task: { id: 'task-completed-with-cancellations', status: 'completed' },
+          },
+        })
+      )
+    ).toEqual({ completed: 4, total: 4, percent: 100 });
   });
 });

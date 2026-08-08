@@ -45,6 +45,7 @@ import { isTaskSummaryFocused } from './taskFocus';
 import {
   type TaskPriority,
   getTaskPriority,
+  getTaskTodoProgress,
   getTaskWaitingReason,
   isTaskRunActive,
 } from './taskMetadata';
@@ -177,12 +178,6 @@ const getTaskLastAgentUpdateMs = (
   return getLastActivityMs(summary);
 };
 
-type TaskTodoProgress = {
-  completed: number;
-  total: number;
-  percent: number;
-};
-
 type TaskCardPreviewParts = {
   description: string;
   agentUpdate: string;
@@ -289,13 +284,6 @@ const readStringList = (value: unknown): string[] => {
     return [];
   }
   return value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
-};
-
-const readNonNegativeCount = (value: unknown): number | null => {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    return null;
-  }
-  return Math.floor(value);
 };
 
 const getChatSessionId = (summary: P1ChatConversationSummary): string => {
@@ -509,44 +497,6 @@ const getTaskCardTitle = (
     return previewParts.agentUpdate;
   }
   return title || summary.id;
-};
-
-const getTaskTodoProgress = (
-  summary: P1ChatConversationSummary,
-  conversation?: SessionConversation
-): TaskTodoProgress | null => {
-  const context = getSummaryContext(summary);
-  const task = asRecord(context?.task);
-  const conversationContext = asRecord(conversation?.sessionContext);
-  const candidates = [
-    asRecord(conversationContext?.todoSummary),
-    asRecord(context?.todoSummary),
-    asRecord(task?.todoSummary),
-  ].filter((candidate): candidate is Record<string, unknown> => Boolean(candidate));
-  const todoSummary = candidates[0];
-  if (!todoSummary) {
-    return null;
-  }
-
-  const completed = readNonNegativeCount(todoSummary.completed) ?? 0;
-  const fallbackTotal = [
-    todoSummary.pending,
-    todoSummary.inProgress,
-    todoSummary.processing,
-    todoSummary.completed,
-    todoSummary.cancelled,
-  ].reduce<number>((sum, value) => sum + (readNonNegativeCount(value) ?? 0), 0);
-  const total = readNonNegativeCount(todoSummary.total) ?? fallbackTotal;
-  if (total <= 0) {
-    return null;
-  }
-
-  const boundedCompleted = Math.min(completed, total);
-  return {
-    completed: boundedCompleted,
-    total,
-    percent: Math.round((boundedCompleted / total) * 100),
-  };
 };
 
 const getBlockedReason = (summary: P1ChatConversationSummary): string | null => {

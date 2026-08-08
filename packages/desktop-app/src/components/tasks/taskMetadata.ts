@@ -2,6 +2,12 @@ import type { P1ChatConversationSummary } from '@aglit-ai/types';
 
 export type TaskPriority = 'p0' | 'p1' | 'p2';
 
+export type TaskTodoProgress = {
+  completed: number;
+  total: number;
+  percent: number;
+};
+
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
     ? (summary.sessionContext as Record<string, unknown>)
@@ -12,6 +18,55 @@ const asRecord = (value: unknown): Record<string, unknown> | null => {
     return null;
   }
   return value as Record<string, unknown>;
+};
+
+const readNonNegativeCount = (value: unknown): number | null => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  return Math.floor(value);
+};
+
+export const getTaskTodoProgress = (
+  summary: P1ChatConversationSummary,
+  conversation?: { sessionContext?: unknown }
+): TaskTodoProgress | null => {
+  const context = getSummaryContext(summary);
+  const task = asRecord(context?.task);
+  const conversationContext = asRecord(conversation?.sessionContext);
+  const candidates = [
+    asRecord(conversationContext?.todoSummary),
+    asRecord(context?.todoSummary),
+    asRecord(task?.todoSummary),
+  ].filter((candidate): candidate is Record<string, unknown> => Boolean(candidate));
+  const todoSummary = candidates[0];
+  if (!todoSummary) {
+    return null;
+  }
+
+  const completed = readNonNegativeCount(todoSummary.completed) ?? 0;
+  const cancelled = readNonNegativeCount(todoSummary.cancelled) ?? 0;
+  const fallbackTotal = [
+    todoSummary.pending,
+    todoSummary.inProgress,
+    todoSummary.processing,
+    todoSummary.completed,
+    todoSummary.cancelled,
+  ].reduce<number>((sum, value) => sum + (readNonNegativeCount(value) ?? 0), 0);
+  const total = readNonNegativeCount(todoSummary.total) ?? fallbackTotal;
+  if (total <= 0) {
+    return null;
+  }
+
+  // Cancelled todos are terminal/resolved work items in the backend summary. Counting only the
+  // literal completed bucket made a terminal task with valid cancellations render as 1/4 and
+  // forced it back into the In Progress column even though both the task and run were complete.
+  const boundedCompleted = Math.min(completed + cancelled, total);
+  return {
+    completed: boundedCompleted,
+    total,
+    percent: Math.round((boundedCompleted / total) * 100),
+  };
 };
 
 const normalizeTaskPriority = (value: unknown): TaskPriority | null => {
