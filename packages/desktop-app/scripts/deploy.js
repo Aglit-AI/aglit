@@ -9252,8 +9252,7 @@ function findReusableCommittedSourceDependencies({
       return {
         stageRoot,
         manifest,
-        completed:
-          manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed',
+        completed: manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed',
         mtimeMs: fs.statSync(stageRoot).mtimeMs,
       };
     })
@@ -9830,16 +9829,16 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     const canUseScopedRuntimeOnlyBuild =
       args.includes('--managed-unpacked-runtime-only') &&
       isManagedUnpackedRuntimeOnlyEligible(changedFiles);
-    // This checkout only builds the managed bundle for the current macOS host. The architecture
-    // fence controls package linking. Runtime-only deltas can reuse a completed dependency tree
-    // with the exact same lockfile because the cloned pnpm links are relative to the isolated
-    // source root. Avoid rerunning pnpm with --no-optional here: pnpm 11 filters required package
-    // snapshots before validating their optional platform children and can incorrectly report a
-    // present lockfile entry as missing. A cold cache performs the normal frozen install once;
-    // later runtime-only revisions clone and reuse that completed dependency tree.
+    // This checkout only builds the managed bundle for the current macOS host. A completed
+    // dependency tree with the exact same lockfile is valid for every committed-source revision,
+    // not only a runtime-only delta: the cloned pnpm links are relative to the isolated source
+    // root, while source files and workspace package contents remain in that new root. Re-running
+    // pnpm against that clone made pnpm 11 fetch incompatible optional binaries for every OS/CPU,
+    // briefly consumed several GiB of RAM, and could exhaust disk during an otherwise small deploy.
+    // A genuinely cold lockfile still performs one normal frozen, platform-fenced install.
     const installPlatformArgs = ['--os', process.platform, '--cpu', process.arch];
-    if (canUseScopedRuntimeOnlyBuild && reusedDependencyTree) {
-      log('Reusing completed same-lockfile dependencies for the runtime-only committed source.');
+    if (reusedDependencyTree) {
+      log('Reusing completed same-lockfile dependencies for the committed source.');
     } else {
       log(`Installing committed-source dependencies for ${process.platform}-${process.arch}.`);
       execFileSync(
