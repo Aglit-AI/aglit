@@ -83,6 +83,15 @@ test('committed-source dependency reuse prefers completed trees over interrupted
   assert.match(selection, /completed: candidate\.completed/);
 });
 
+test('committed-source retention keeps one reusable tree beside the active rollout', () => {
+  assert.match(deployScript, /const COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP = 1;/);
+  const pruning = deployScript.match(
+    /function pruneCommittedSourcePayloads[\s\S]*?(?=\nfunction pruneCommittedSourceCacheForDiskPressure)/
+  )?.[0];
+  assert.ok(pruning, 'committed-source pruning helper must exist');
+  assert.match(pruning, /retainedSources\.add\(activeStageId\)/);
+});
+
 test('managed public API recovery skips guest packaging after committed-source handoff', () => {
   assert.match(
     deployScript,

@@ -9231,7 +9231,11 @@ function extractCommittedSource(sourceCommit, sourceRoot) {
 const COMMITTED_SOURCE_CACHE_SCHEMA_VERSION = 2;
 const COMMITTED_SOURCE_CACHE_LOCK_STALE_MS = 30 * 60 * 1000;
 const COMMITTED_SOURCE_CACHE_LOCK_WAIT_MS = 10 * 60 * 1000;
-const COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP = 3;
+// A prepared entry is currently about 5-6 GiB. Retaining three can consume the
+// entire free-space reserve on managed VMs before the isolated guest stage is
+// created. One completed tree is sufficient for exact-lock dependency reuse;
+// the active stage is retained separately below while its rollout is running.
+const COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP = 1;
 
 function findReusableCommittedSourceDependencies({
   committedSourceRoot,
