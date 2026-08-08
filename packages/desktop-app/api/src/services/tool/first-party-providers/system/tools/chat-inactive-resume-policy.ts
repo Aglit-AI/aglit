@@ -17,3 +17,9 @@ export const shouldResumeInactiveChatSession = ({
   manuallyStopped,
 }: InactiveChatResumeState): boolean =>
   (explicitInactiveResume || resolvedSessionExists) && !hasRunningInvocation && !manuallyStopped;
+
+/**
+ * Inactive-session recovery is owned by the persisted Aglit timeline. Reusing a native provider
+ * thread can stall before the provider emits its first event after the original process exits.
+ */
+export const resolveInactiveChatCodexResumeSessionId = (): null => null;

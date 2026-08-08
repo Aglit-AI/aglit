@@ -195,7 +195,6 @@ import { PendingUserMessageService } from '../../../../chat/pending-user-message
 import {
   ChatOrchestratorService,
   emitEventToSession,
-  extractLatestCodexSessionIdFromLog,
   getActiveProviderInvocations,
   hasProviderInvocationOwnerForSession,
   isSessionActive,
@@ -242,7 +241,10 @@ import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task
 import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
 import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
-import { shouldResumeInactiveChatSession } from './chat-inactive-resume-policy';
+import {
+  resolveInactiveChatCodexResumeSessionId,
+  shouldResumeInactiveChatSession,
+} from './chat-inactive-resume-policy';
 
 const getTaskDispatchVisibilityMetadata = (
   context?: ToolExecutionContext
@@ -498,14 +500,11 @@ export class ChatTool extends ChatInvocationTool {
                 resolvedAgentProviderSettings.chatModel ??
                 systemDefaults.model ??
                 null;
-              // `aglit` is a routing provider, not a native conversation runtime. It commonly
-              // resolves to Codex after this tool has already built the provider request. Preserve
-              // an existing native Codex thread for both direct Codex and Aglit-routed follow-ups;
-              // non-Codex route candidates ignore this field downstream.
-              const codexResumeSessionId =
-                provider === 'codex' || provider === 'aglit'
-                  ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
-                  : null;
+              // Restart the provider from the persisted Aglit timeline. Native Codex thread
+              // resume can stall before emitting `thread.started` after the owning process has
+              // exited or the managed runtime generation has changed, which leaves the queued
+              // follow-up persisted but never answered.
+              const codexResumeSessionId = resolveInactiveChatCodexResumeSessionId();
               if (!hasConversationHistory) {
                 console.log(
                   `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`

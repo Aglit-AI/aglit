@@ -219,6 +219,7 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   invokeSessionHidden: (...args: unknown[]) => mockInvokeSessionHidden(...args),
   invokeSession: jest.fn().mockResolvedValue(true),
   getActiveProviderInvocations: jest.fn().mockReturnValue([]),
+  hasProviderInvocationOwnerForSession: jest.fn().mockReturnValue(false),
   hasLiveInvocationForSession: jest.fn().mockReturnValue(false),
   emitEventToSession: (sessionId: string, event: Record<string, unknown>) =>
     emitGlobalSessionEvent(sessionId, undefined, event),
@@ -3009,15 +3010,13 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
-    it('uses native Codex resume when restarting an inactive queued session', async () => {
+    it('restarts an inactive Codex session from the persisted Aglit timeline', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       (invokeSession as jest.Mock).mockResolvedValueOnce(true);
       mockAgentService.getAgent.mockResolvedValueOnce({
         ...mockAgentConfig,
         providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5' },
       });
-      mockResolveCodexNativeSessionId.mockReturnValueOnce('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
-
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
       const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
@@ -3036,16 +3035,16 @@ describe('ChatTool', () => {
           action: 'queue_message',
           agent_id: 'test-agent',
           session_id: 'codex-queued-session',
-          message: 'Continue natively.',
+          message: 'Continue from the timeline.',
         } as any,
         { agentId: 'root-agent', sessionId: 'codex-queued-session' }
       );
 
       expect(invokeSession).toHaveBeenCalledWith(
         expect.objectContaining({
-          query: 'Continue natively.',
+          query: 'Continue from the timeline.',
           provider: 'codex',
-          codexResumeSessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+          codexResumeSessionId: null,
         })
       );
       expect(result._meta?.resumedInactiveSession).toBe(true);
