@@ -382,7 +382,6 @@ const shouldForceAglitCodexModelProvider = (env?: Record<string, string | undefi
     return Boolean(
       env?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() ||
       env?.AGLIT_PROXY_DUMMY_TOKEN?.trim() ||
-      process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() ||
       process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim()
     );
   }
@@ -943,12 +942,8 @@ export class CodexAdapter implements ProviderAdapter {
     // adapter normalizes it here instead of relying on every caller to forward
     // the same env map.
     const env: Record<string, string | undefined> = { ...(params.env || {}) };
-    const processPublicModelProxyToken = process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
     const processLocalProxyDummyToken = process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
     const processLocalModelProxyBaseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
-    if (!env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() && processPublicModelProxyToken) {
-      env.AGLIT_PUBLIC_API_ACCESS_TOKEN = processPublicModelProxyToken;
-    }
     if (!env.AGLIT_PROXY_DUMMY_TOKEN?.trim() && processLocalProxyDummyToken) {
       env.AGLIT_PROXY_DUMMY_TOKEN = processLocalProxyDummyToken;
     }

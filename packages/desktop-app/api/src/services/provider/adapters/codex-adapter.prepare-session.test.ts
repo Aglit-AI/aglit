@@ -797,6 +797,31 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).not.toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
   });
 
+  it('does not leak a process-global public API token into an unscoped invocation', () => {
+    const previousToken = process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+    process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN = 'process-user-token';
+    try {
+      const adapter = new CodexAdapter();
+      const config = adapter.buildConfig({
+        agentId: 'agent-test',
+        sessionId: 'session-test',
+        commandPath: '/tmp/mcp-stdio-server.js',
+        projectPath: '/tmp/project',
+        env: {},
+      });
+
+      expect(config).not.toContain('model_provider = "aglit"');
+      expect(config).not.toContain('process-user-token');
+      expect(config).not.toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
+    } finally {
+      if (previousToken === undefined) {
+        delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+      } else {
+        process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN = previousToken;
+      }
+    }
+  });
+
   it('uses canonical codex config keys for disabling native built-ins', () => {
     delete process.env.AGLIT_CODEX_SERVICE_TIER;
     const adapter = new CodexAdapter();
