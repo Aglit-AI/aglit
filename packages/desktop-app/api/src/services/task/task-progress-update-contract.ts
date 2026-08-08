@@ -96,5 +96,9 @@ export const buildTaskProgressContentEventKey = (input: {
 }): string => {
   const normalizedBody = input.body.trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
   const fingerprint = createHash('sha256').update(normalizedBody).digest('hex').slice(0, 24);
-  return `task-progress-content:${input.taskId}:${input.runId}:${input.interval}:${fingerprint}`;
+  // Interval is intentionally excluded. A new wall-clock interval is not progress, and including
+  // it caused the same static todo snapshot to be pushed every 15 minutes for days. Scope the
+  // fingerprint to the durable run so users only receive another update when its content changes;
+  // a later run may still report the same meaningful checkpoint independently.
+  return `task-progress-content:${input.taskId}:${input.runId}:${fingerprint}`;
 };

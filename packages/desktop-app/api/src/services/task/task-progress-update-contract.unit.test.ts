@@ -21,7 +21,7 @@ describe('task progress content fingerprint', () => {
     expect(repeated).toBe(first);
   });
 
-  it('allows matching text in a later progress interval', () => {
+  it('suppresses matching static text in later progress intervals', () => {
     const first = buildTaskProgressContentEventKey({
       taskId: 'task-1',
       runId: 'run-1',
@@ -35,7 +35,7 @@ describe('task progress content fingerprint', () => {
       body: 'Still validating the physical iPhone acceptance gate.',
     });
 
-    expect(later).not.toBe(first);
+    expect(later).toBe(first);
   });
 
   it('allows a materially different progress update for the same run', () => {
