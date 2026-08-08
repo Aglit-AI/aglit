@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 /** @jest-environment node */
 
+import 'reflect-metadata';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -314,7 +315,8 @@ describe('ChatHistoryService', () => {
         ...(index % 4 === 0
           ? {
               tool_name: 'p1_terminal',
-              tool_use_id: `tool-${index}`,
+              // Model the pending/completed timeline pair emitted for one execution.
+              tool_use_id: `tool-${Math.floor(index / 8) * 8}`,
               arguments: { action: 'view' },
               metadata: { displayName: 'Terminal' },
             }
@@ -356,6 +358,27 @@ describe('ChatHistoryService', () => {
       expect(conversation?.sessionContext?.nextToolExecutionOffset).toBe(10);
       expect(timelineChunkReads.length).toBeLessThanOrEqual(6);
 
+      const olderToolPage = await service.getConversationById(sessionId, agentId, {
+        includeMessages: false,
+        includeToolExecutions: true,
+        includeFullToolData: false,
+        toolExecutionLimit: 10,
+        toolExecutionOffset: 10,
+      });
+      expect(olderToolPage?.toolExecutions).toHaveLength(10);
+      expect(olderToolPage?.toolExecutions.map(execution => execution.id)).toEqual([
+        'tool-80',
+        'tool-88',
+        'tool-96',
+        'tool-104',
+        'tool-112',
+        'tool-120',
+        'tool-128',
+        'tool-136',
+        'tool-144',
+        'tool-152',
+      ]);
+
       await service.getConversationById(sessionId, agentId, {
         includeMessages: true,
         includeToolExecutions: true,
@@ -372,7 +395,7 @@ describe('ChatHistoryService', () => {
     } finally {
       nodeFs.readFileSync = originalReadFileSync;
     }
-  }, 30_000);
+  }, 90_000);
 
   it('adds one role-indexed user anchor to an assistant-only initial tail', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));

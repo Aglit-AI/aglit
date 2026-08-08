@@ -3018,13 +3018,19 @@ export class ChatHistoryService {
       hasPagedRequest && options.includeMessages && options.messageLimit !== undefined
         ? toNonNegativeInt(options.messageOffset, 0) + Math.max(0, options.messageLimit) + 1
         : undefined;
+    const toolExecutionOffset = toNonNegativeInt(options.toolExecutionOffset, 0);
+    // Tool timeline entries are deduplicated by execution id after reading (for example,
+    // PENDING_EXECUTION followed by the completed result). A raw read bound based on a
+    // non-zero projected offset can therefore contain fewer unique executions than the
+    // offset itself, causing the projected page to be empty. Keep the fast bounded read
+    // for the initial page, but hydrate the full tool timeline before applying older-page
+    // offsets so pagination remains correct.
     const toolExecutionWindowLimit =
       hasPagedRequest &&
+      toolExecutionOffset === 0 &&
       (options.includeToolExecutions || hasToolUseData) &&
       options.toolExecutionLimit !== undefined
-        ? toNonNegativeInt(options.toolExecutionOffset, 0) +
-          Math.max(0, options.toolExecutionLimit) +
-          1
+        ? (Math.max(0, options.toolExecutionLimit) + 1) * 2
         : hasPagedRequest && !options.includeToolExecutions && hasToolUseData
           ? SESSION_DETAIL_TOOL_STATE_SCAN_LIMIT
           : undefined;
@@ -3396,7 +3402,6 @@ export class ChatHistoryService {
     const toolExecutions = options.includeToolExecutions
       ? this.stripFullToolDataForProjection(pagedToolExecutions.items, options.includeFullToolData)
       : [];
-    const toolExecutionOffset = toNonNegativeInt(options.toolExecutionOffset, 0);
     const loadedToolExecutionCount = toolExecutions.length;
     const hasOlderToolExecutions =
       options.includeToolExecutions &&
