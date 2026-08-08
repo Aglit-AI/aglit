@@ -198,6 +198,46 @@ describe('ChatHistoryService', () => {
     }
   });
 
+  it('prefers the requested agent session over a canonical mirror', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'agent-session-over-canonical-mirror';
+    const canonicalPath = path.join(tmpRoot, 'sessions', sessionId);
+    const agentPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+
+    for (const sessionPath of [canonicalPath, agentPath]) {
+      fs.mkdirSync(sessionPath, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify({ agentId, providerSettings: { chatProvider: 'codex' } }),
+        'utf-8'
+      );
+    }
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(canonicalPath);
+    appendSessionTimelineEntry(canonicalPath, {
+      role: 'assistant',
+      content: 'Canonical mirror content',
+      timestamp: '2026-06-08T16:00:00.000Z',
+      metadata: { messageType: 'message' },
+    });
+    ensureSessionTimeline(agentPath);
+    appendSessionTimelineEntry(agentPath, {
+      role: 'assistant',
+      content: 'Agent-owned content',
+      timestamp: '2026-06-08T16:00:01.000Z',
+      metadata: { messageType: 'message' },
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId);
+
+    expect(conversation?.sessionPath).toBe(agentPath);
+    expect(conversation?.messages.map(message => message.content)).toEqual(['Agent-owned content']);
+  }, 90_000);
+
   it('hides legacy synthetic history-replay prompts while preserving real follow-ups', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'aglit-agle-agent';

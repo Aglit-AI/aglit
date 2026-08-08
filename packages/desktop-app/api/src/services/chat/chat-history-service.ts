@@ -2251,7 +2251,10 @@ export class ChatHistoryService {
       toolExecutionOffset: options.toolExecutionOffset,
     };
     const requestedAgentId = agentId?.trim() || null;
-    const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+    const sessionPath = resolveSessionPath(this.storageManager, {
+      sessionId,
+      ...(requestedAgentId ? { agentId: requestedAgentId } : {}),
+    });
     const resolvedAgentId = readSessionAgentIdFromPath(sessionPath) ?? requestedAgentId;
 
     logRecentChatHistoryDebug('getConversationById request', {
