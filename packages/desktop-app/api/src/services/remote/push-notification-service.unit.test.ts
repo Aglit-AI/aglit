@@ -656,6 +656,39 @@ describe('PushNotificationService clarification notifications', () => {
 
     expect(sendToUser).toHaveBeenCalledTimes(1);
   });
+
+  it('deduplicates one task clarification across conflicting agent attribution', async () => {
+    const userDataRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'aglit-push-clarification-agent-dedupe-')
+    );
+    const storageManager = createMockStorageManager(userDataRoot);
+    const service = new PushNotificationService(storageManager as any);
+    const sendToUser = jest.fn<SendToUserMock>(async () => [
+      {
+        deviceId: 'device-1',
+        success: true,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    (service as any).sendToUser = sendToUser;
+
+    await service.sendTaskClarificationRequiredNotification(
+      'access-token',
+      'root-agent',
+      'parent-session',
+      'Which account should I use?',
+      { taskId: 'task-deploy' }
+    );
+    await service.sendTaskClarificationRequiredNotification(
+      'access-token',
+      'iris-accountant',
+      'delegated-session',
+      'Please choose an account.',
+      { taskId: 'task-deploy' }
+    );
+
+    expect(sendToUser).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('PushNotificationService session completed notifications', () => {

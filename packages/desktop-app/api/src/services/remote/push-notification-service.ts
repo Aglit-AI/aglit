@@ -1733,7 +1733,7 @@ export class PushNotificationService {
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const dedupeKey = options?.taskId?.trim()
-      ? `${agentId.trim()}:task:${options.taskId.trim()}`
+      ? `task:${options.taskId.trim()}`
       : `${agentId.trim()}:session:${sessionId.trim()}`;
     const clarificationDedupe = await this.reserveNotificationDedupe(
       'clarification',
