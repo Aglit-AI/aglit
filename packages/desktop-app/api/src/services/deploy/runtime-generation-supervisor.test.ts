@@ -1069,9 +1069,9 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       lastHealth: {
         ok: false,
         mainOk: false,
-        remoteOk: true,
+        remoteOk: false,
         checkedAt: Date.now(),
-        error: 'main health probe timed out',
+        error: 'main and remote health probes timed out',
       },
     };
     supervisor.state = {

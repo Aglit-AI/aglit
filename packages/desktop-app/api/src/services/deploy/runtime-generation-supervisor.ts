@@ -4782,6 +4782,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       healthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS
     ) {
       this.refreshActiveGenerationHealthInBackground(generation);
+      // One overloaded event-loop interval must not make the stable supervisor
+      // reject new chats/streams while the promoted runtime is still alive and
+      // routable. Recovery already requires repeated failures; keep routing the
+      // ready active generation during that same bounded uncertainty window.
+      if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
+        console.warn(
+          `[DeploySupervisor] Routing to active generation ${generation.id} during transient dual-surface health failure: ${lastHealth.error || 'health check failed'}`
+        );
+        return true;
+      }
       return false;
     }
     if (lastHealth && isRemoteAccessHealthAvailable(lastHealth)) {
