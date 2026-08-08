@@ -950,6 +950,37 @@ describe('TaskSchedulerService polling interval', () => {
     delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
   });
 
+  it('lets isolated desktop dev recover its own tasks beside a packaged generation', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'task-scheduler-isolated-dev-'));
+    const tempUserData = path.join(tempRoot, 'Aglit AI (Dev)');
+    fs.mkdirSync(tempUserData, { recursive: true });
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const priorNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    delete process.env.AGLIT_DEPLOY_GENERATION_ID;
+    delete process.env.AGLIT_RUNTIME_MODE;
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT = '49118';
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        supervisor: {
+          activeGenerationId: 'packaged-generation',
+          generations: {
+            'packaged-generation': { id: 'packaged-generation', pid: 4242 },
+          },
+        },
+      }),
+    } as any);
+    const service = createConstructedService() as any;
+
+    await expect(service.tryOwnSchedulerLease('Scheduled')).resolves.toBe(true);
+
+    service.stop();
+    if (priorNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = priorNodeEnv;
+    delete process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
+  });
+
   it('keeps an unnamed local scheduler fenced when supervisor state is temporarily unavailable', async () => {
     const tempUserData = fs.mkdtempSync(
       path.join(os.tmpdir(), 'task-scheduler-local-fail-closed-')
