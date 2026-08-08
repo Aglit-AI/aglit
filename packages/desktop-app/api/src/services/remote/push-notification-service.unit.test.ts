@@ -551,6 +551,7 @@ describe('PushNotificationService clarification notifications', () => {
       category: 'session_reply',
       autoDismiss: false,
       title: '⚠️ Agle needs your input (AGLE-816: Deploy the mobile app)',
+      body: 'Sign in to Google Cloud to continue',
       imageUrl: '/session-assets/aglit-agle-agent/session-login/proofs/latest.png',
       data: {
         urgent: true,
@@ -558,14 +559,19 @@ describe('PushNotificationService clarification notifications', () => {
         taskId: 'task-deploy',
         taskName: 'Deploy the mobile app',
         ticketId: 'AGLE-816',
+        deviceId: 'device-1',
+        workspaceId: 'workspace-1',
       },
     });
     expect(sensitivePayload).toMatchObject({
       type: 'task_clarification_required',
       urgent: true,
+      notificationActionAllowed: ['reply'],
       taskId: 'task-deploy',
       taskName: 'Deploy the mobile app',
       taskTicketId: 'AGLE-816',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
       proofImageUrl: '/session-assets/aglit-agle-agent/session-login/proofs/latest.png',
       deepLink:
         'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-login?taskId=task-deploy&ticketId=AGLE-816',
@@ -1440,8 +1446,7 @@ describe('PushNotificationService todo completed notifications', () => {
         expect(payload).toMatchObject({
           type: 'todo_completed',
           title: '✅ Agle finished todo (AGLE-902)',
-          body:
-            'Verify desktop stream reconnects: Verified the desktop stream reconnects in the browser.',
+          body: 'Verify desktop stream reconnects: Verified the desktop stream reconnects in the browser.',
           imageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           proofImageUrl: '/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.png',
           data: {
@@ -1454,8 +1459,7 @@ describe('PushNotificationService todo completed notifications', () => {
         expect(sensitivePayload).toMatchObject({
           type: 'todo_completed',
           title: '✅ Agle finished todo (AGLE-902)',
-          body:
-            'Verify desktop stream reconnects: Verified the desktop stream reconnects in the browser.',
+          body: 'Verify desktop stream reconnects: Verified the desktop stream reconnects in the browser.',
           agentId: 'aglit-agle-agent',
           sessionId: 'session-1',
           deepLink: 'aglit-ai://session/aglit-agle-agent/session-1?ticketId=AGLE-902',

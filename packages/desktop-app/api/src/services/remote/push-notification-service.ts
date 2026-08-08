@@ -1752,8 +1752,13 @@ export class PushNotificationService {
       ? `${taskIdentity}${taskName ? `: ${taskName}` : ''}`
       : taskName;
     const title = `⚠️ ${agentLabel} needs your input${taskContext ? ` (${taskContext})` : ''}`;
+    const notificationDeviceId = resolveNotificationRemoteDeviceId(
+      options?.deviceId,
+      options?.workspaceId
+    );
     const deepLink = buildSessionNotificationDeepLink(agentId, sessionId, {
       ...options,
+      deviceId: notificationDeviceId,
       ticketId: options?.taskTicketId,
     });
     const followUpSuggestions = (options?.followUpSuggestions ?? [])
@@ -1763,16 +1768,13 @@ export class PushNotificationService {
     const followUpData = Object.fromEntries(
       followUpSuggestions.map((suggestion, index) => [`followUp${index + 1}`, suggestion])
     ) as { followUp1?: string; followUp2?: string; followUp3?: string };
-    const actionCredential = await this.issueNotificationActionCredential(
-      ['send_clarification', 'add_todo'],
-      {
-        agentId,
-        sessionId,
-        taskId: options?.taskId,
-        deviceId: options?.deviceId,
-        workspaceId: options?.workspaceId,
-      }
-    );
+    const actionCredential = await this.issueNotificationActionCredential(['reply'], {
+      agentId,
+      sessionId,
+      taskId: options?.taskId,
+      deviceId: notificationDeviceId,
+      workspaceId: options?.workspaceId,
+    });
     const sensitivePayload = {
       type: 'task_clarification_required',
       title,
@@ -1783,7 +1785,7 @@ export class PushNotificationService {
       taskId: options?.taskId,
       taskName: options?.taskName,
       taskTicketId: options?.taskTicketId,
-      deviceId: options?.deviceId,
+      deviceId: notificationDeviceId,
       workspaceId: options?.workspaceId,
       allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
       deepLink,
@@ -1796,7 +1798,7 @@ export class PushNotificationService {
       {
         type: 'task_clarification_required',
         title,
-        body: 'Finish or complete the requested action, or send clarification here',
+        body,
         actionable: true,
         category: 'session_reply',
         autoDismiss: false,
@@ -1806,6 +1808,8 @@ export class PushNotificationService {
           taskId: options?.taskId,
           taskName: options?.taskName,
           ticketId: options?.taskTicketId,
+          deviceId: notificationDeviceId,
+          workspaceId: options?.workspaceId,
           deepLink,
           urgent: true,
           preferenceCategory: 'clarifications',
@@ -2196,10 +2200,7 @@ export class PushNotificationService {
 
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const todoLabel = notificationFallbackBody(options.todoContent, 'Todo completed');
-    const completionLabel = notificationFallbackBody(
-      options.completionSummary,
-      'Step completed'
-    );
+    const completionLabel = notificationFallbackBody(options.completionSummary, 'Step completed');
     const taskTicketId = options.taskTicketId?.trim();
     const title = `✅ ${agentLabel} finished todo${taskTicketId ? ` (${taskTicketId})` : ''}`;
     const body =

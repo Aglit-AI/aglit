@@ -451,7 +451,7 @@ describe('AgentManagementService approval resume handling', () => {
     );
   });
 
-  it('attributes delegated clarification notifications to the launched session agent', async () => {
+  it('scopes delegated clarification notifications to the executing child agent', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
     const sendTaskClarificationRequiredNotification = jest.fn().mockResolvedValue([]);
@@ -466,16 +466,18 @@ describe('AgentManagementService approval resume handling', () => {
       assignedAgentId: 'root-agent',
     });
     jest.spyOn(service, 'resolveNotificationSessionOwner').mockReturnValue({
-      agentId: 'iris-accountant',
-      agentName: 'Iris',
+      agentId: 'root-agent',
+      agentName: 'Lucas',
     });
-    jest
+    const resolveNotificationRecipientEmails = jest
       .spyOn(service, 'resolveNotificationRecipientEmails')
       .mockResolvedValue(['owner@example.com']);
-    jest.spyOn(service, 'resolveNotificationSessionScope').mockReturnValue({
-      workspaceId: 'aglit-workspace',
-      deviceId: 'device-1',
-    });
+    const resolveNotificationSessionScope = jest
+      .spyOn(service, 'resolveNotificationSessionScope')
+      .mockReturnValue({
+        workspaceId: 'aglit-workspace',
+        deviceId: 'device-1',
+      });
     jest.spyOn(service, 'getManagedSnapshotSafely').mockResolvedValue({
       references: [],
       agents: [],
@@ -487,8 +489,8 @@ describe('AgentManagementService approval resume handling', () => {
     });
 
     await service.sendTaskClarificationRequiredPushNotification(
-      'root-agent',
-      'Lucas',
+      'iris-accountant',
+      'Iris',
       'delegated-session',
       'Need input'
     );
@@ -499,6 +501,14 @@ describe('AgentManagementService approval resume handling', () => {
       'delegated-session',
       'Need input',
       expect.objectContaining({ agentName: 'Iris' })
+    );
+    expect(resolveNotificationRecipientEmails).toHaveBeenCalledWith(
+      'iris-accountant',
+      'delegated-session'
+    );
+    expect(resolveNotificationSessionScope).toHaveBeenCalledWith(
+      'iris-accountant',
+      'delegated-session'
     );
   });
 });

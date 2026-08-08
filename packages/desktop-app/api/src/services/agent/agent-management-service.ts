@@ -10028,14 +10028,17 @@ export class AgentManagementService {
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
-      const notificationAgentId = sessionOwner.agentId || taskContext.assignedAgentId || agentId;
+      // The request_clarification caller passes the executing provider's agent identity.
+      // Persisted session/task metadata may still describe the parent that launched it, so
+      // it is fallback presentation context only and must never override the live agent.
+      const notificationAgentId = agentId;
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
         notificationAgentId,
         sessionId
       );
       const fallbackNotificationAgentName =
+        agentName ||
         (sessionOwner.agentId === notificationAgentId ? sessionOwner.agentName : undefined) ||
-        (notificationAgentId === agentId ? agentName : undefined) ||
         notificationAgentId;
       const notificationAgentName = await this.resolveNotificationAgentName(
         notificationAgentId,
