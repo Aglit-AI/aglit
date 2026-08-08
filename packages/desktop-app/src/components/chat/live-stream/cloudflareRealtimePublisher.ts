@@ -377,6 +377,13 @@ export class CloudflareRealtimePublisher {
         id: negotiatedId,
         ordered: true,
       });
+      // The bootstrap offer establishes SCTP so Cloudflare can allocate the publisher-local
+      // stream id, but it cannot advertise a negotiated channel that did not exist yet. Publish
+      // one follow-up offer after creating the real channel; otherwise both endpoints can report
+      // `open` while control hellos are never routed to the publisher.
+      await establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId, {
+        createBootstrapChannel: false,
+      });
       transport = { channel, peer, sessionId: session.sessionId };
       this.inputTransports.set(viewerSessionId, transport);
     } catch (error) {

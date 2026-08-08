@@ -56,6 +56,7 @@ describe('CloudflareRealtimePublisher', () => {
     expect(api.establishDataChannelTransport.mock.invocationCallOrder[0]).toBeLessThan(
       api.addDataChannels.mock.invocationCallOrder[0]
     );
+    expect(api.establishDataChannelTransport).toHaveBeenCalledTimes(2);
     expect(inputPeer.createDataChannel).toHaveBeenNthCalledWith(1, 'server-events');
     expect(inputPeer.createDataChannel).toHaveBeenNthCalledWith(
       2,
