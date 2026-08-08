@@ -12,6 +12,8 @@ import { FileStorageManager } from '../core/file-storage-manager';
 export class LiveStreamEventStore {
   private static readonly MAX_CACHED_EVENTS_PER_SESSION = 500;
   private static readonly MAX_EVENT_SERIALIZED_BYTES = 64 * 1024;
+  private static readonly MAX_EVENT_LOG_BYTES = 8 * 1024 * 1024;
+  private static readonly COMPACTED_EVENT_LOG_TARGET_BYTES = 4 * 1024 * 1024;
   private static readonly MAX_STRING_CHARS = 8_192;
   private static readonly MAX_HEAVY_STRING_CHARS = 1_536;
 
@@ -34,7 +36,7 @@ export class LiveStreamEventStore {
 
     const logPath = this.getEventLogPath(agentId, sessionId);
     const serialized = this.serializeEventWithinBudget(eventToPersist);
-    await this.enqueueWrite(logPath, `${serialized}\n`);
+    await this.enqueueWrite(logPath, `${serialized}\n`, this.serializeCompactedLog(events));
   }
 
   loadEvents(agentId: string, sessionId: string): LiveStream[] {
@@ -50,7 +52,7 @@ export class LiveStreamEventStore {
     }
 
     try {
-      const raw = fs.readFileSync(logPath, 'utf-8');
+      const raw = this.readEventLogTail(logPath);
       const lines = raw.split(/\r?\n/).filter(Boolean);
       const parsed = lines
         .map(line => {
@@ -123,7 +125,7 @@ export class LiveStreamEventStore {
     return fullPath;
   }
 
-  private async enqueueWrite(filePath: string, data: string): Promise<void> {
+  private async enqueueWrite(filePath: string, data: string, compactedData: string): Promise<void> {
     const previous = this.writeQueues.get(filePath) ?? Promise.resolve();
     const next = previous
       .catch(() => {
@@ -132,7 +134,24 @@ export class LiveStreamEventStore {
       .then(async () => {
         try {
           await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-          await fs.promises.appendFile(filePath, data, 'utf-8');
+          const currentBytes = await fs.promises
+            .stat(filePath)
+            .then(stat => stat.size)
+            .catch(() => 0);
+          if (
+            currentBytes + Buffer.byteLength(data, 'utf8') >
+            LiveStreamEventStore.MAX_EVENT_LOG_BYTES
+          ) {
+            const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+            try {
+              await fs.promises.writeFile(temporaryPath, compactedData, 'utf8');
+              await fs.promises.rename(temporaryPath, filePath);
+            } finally {
+              await fs.promises.rm(temporaryPath, { force: true }).catch(() => undefined);
+            }
+          } else {
+            await fs.promises.appendFile(filePath, data, 'utf-8');
+          }
         } catch (error) {
           console.warn(`⚠️ [LiveStreamEventStore] Failed to append to ${filePath}:`, error);
           throw error;
@@ -147,6 +166,43 @@ export class LiveStreamEventStore {
         this.writeQueues.delete(filePath);
       }
     }
+  }
+
+  private readEventLogTail(filePath: string): string {
+    const stat = fs.statSync(filePath);
+    const bytesToRead = Math.min(stat.size, LiveStreamEventStore.MAX_EVENT_LOG_BYTES);
+    const start = Math.max(0, stat.size - bytesToRead);
+    const buffer = Buffer.allocUnsafe(bytesToRead);
+    const descriptor = fs.openSync(filePath, 'r');
+    try {
+      const bytesRead = fs.readSync(descriptor, buffer, 0, bytesToRead, start);
+      let raw = buffer.subarray(0, bytesRead).toString('utf8');
+      if (start > 0) {
+        const firstCompleteLine = raw.indexOf('\n');
+        raw = firstCompleteLine >= 0 ? raw.slice(firstCompleteLine + 1) : '';
+      }
+      return raw;
+    } finally {
+      fs.closeSync(descriptor);
+    }
+  }
+
+  private serializeCompactedLog(events: LiveStream[]): string {
+    const selected: string[] = [];
+    let selectedBytes = 0;
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const line = `${this.serializeEventWithinBudget(events[index])}\n`;
+      const lineBytes = Buffer.byteLength(line, 'utf8');
+      if (
+        selected.length > 0 &&
+        selectedBytes + lineBytes > LiveStreamEventStore.COMPACTED_EVENT_LOG_TARGET_BYTES
+      ) {
+        break;
+      }
+      selected.push(line);
+      selectedBytes += lineBytes;
+    }
+    return selected.reverse().join('');
   }
 
   private limitEventList(events: LiveStream[]): LiveStream[] {
