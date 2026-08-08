@@ -191,6 +191,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
           bounds: { x: 100, y: 50, width: 1440, height: 900 },
         },
       ]),
+      getWindows: jest.fn(async () => []),
     };
 
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
@@ -326,7 +327,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       getDisplays: jest.fn(async () => [
         { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
       ]),
-      getFrontmostWindow: jest.fn(async () => selectedWindow),
+      getWindows: jest.fn(async () => [selectedWindow]),
     };
 
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
@@ -372,9 +373,10 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       text: 'hello',
       pid: 4242,
       windowNumber: 72,
+      forceHid: true,
     });
     expect(dispatchMacWebRtcInput).toHaveBeenCalledTimes(2);
-    expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
+    expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
   });
 
   it('waits for native type completion per stream while independent streams continue', async () => {
@@ -439,12 +441,14 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       text: 'first-a',
       pid: 5101,
       windowNumber: 101,
+      forceHid: true,
     });
     expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(2, {
       type: 'type',
       text: 'second-a',
       pid: 5202,
       windowNumber: 202,
+      forceHid: true,
     });
 
     releaseFirst?.();
@@ -454,6 +458,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       text: 'first-b',
       pid: 5101,
       windowNumber: 101,
+      forceHid: true,
     });
   });
 
@@ -473,7 +478,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       getDisplays: jest.fn(async () => [
         { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
       ]),
-      getFrontmostWindow: jest.fn(async () => selectedWindow),
+      getWindows: jest.fn(async () => [selectedWindow]),
     };
 
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
@@ -513,8 +518,10 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       key: 'enter',
       modifiers: { shift: true },
       pid: 4343,
+      windowNumber: 73,
+      forceHid: true,
     });
-    expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
+    expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
   });
 
   it('does not hold click completion behind slow desktop binding discovery', async () => {
@@ -527,7 +534,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       getDisplays: jest.fn(async () => [
         { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
       ]),
-      getFrontmostWindow: jest.fn(() => windowLookup),
+      getWindows: jest.fn(async () => [await windowLookup]),
     };
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
       if (token === BrowserService) return {};
@@ -581,6 +588,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       text: 'after click',
       pid: 4848,
       windowNumber: 78,
+      forceHid: true,
     });
   });
 
@@ -598,10 +606,10 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       getDisplays: jest.fn(async () => [
         { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
       ]),
-      getFrontmostWindow: jest
+      getWindows: jest
         .fn()
-        .mockImplementationOnce(() => firstLookup)
-        .mockImplementationOnce(() => secondLookup),
+        .mockImplementationOnce(async () => [await firstLookup])
+        .mockImplementationOnce(async () => [await secondLookup]),
     };
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
       if (token === BrowserService) return {};
@@ -632,6 +640,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       appId: 'com.apple.TextEdit',
       ownerName: 'TextEdit',
       ownerProcessId: 5050,
+      bounds: { x: 0, y: 0, width: 800, height: 600 },
     });
     await Promise.resolve();
     resolveFirst?.({
@@ -639,6 +648,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       appId: 'com.apple.Notes',
       ownerName: 'Notes',
       ownerProcessId: 4949,
+      bounds: { x: 0, y: 0, width: 800, height: 600 },
     });
     await Promise.resolve();
     await dispatchWebRtcInput('agent-1', 'session-1', {
@@ -652,6 +662,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       text: 'newest target',
       pid: 5050,
       windowNumber: 80,
+      forceHid: true,
     });
   });
 
@@ -670,7 +681,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       getDisplays: jest.fn(async () => [
         { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
       ]),
-      getFrontmostWindow: jest.fn(async () => selectedWindow),
+      getWindows: jest.fn(async () => [selectedWindow]),
     };
 
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
@@ -694,11 +705,9 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       clickType: 'left',
       coordinateSystem: 'display',
     });
-    expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
+    expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
 
-    desktopService.getFrontmostWindow.mockRejectedValue(
-      new Error('typing must not enumerate windows')
-    );
+    desktopService.getWindows.mockRejectedValue(new Error('typing must not enumerate windows'));
     await dispatchWebRtcInput('agent-1', 'session-1', {
       type: 'type',
       target,
@@ -710,18 +719,21 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       key: 'enter',
     });
 
-    expect(desktopService.getFrontmostWindow).toHaveBeenCalledTimes(1);
+    expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
     expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
       type: 'type',
       text: 'fast path',
       pid: 4444,
       windowNumber: 74,
+      forceHid: true,
     });
     expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
       type: 'key',
       key: 'enter',
       modifiers: undefined,
       pid: 4444,
+      windowNumber: 74,
+      forceHid: true,
     });
   });
 
@@ -756,15 +768,17 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       getDisplays: jest.fn(async () => [
         { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
       ]),
-      getFrontmostWindow: jest.fn(async () => ({
-        id: 75,
-        title: 'Scoped routing target',
-        appId: 'com.apple.TextEdit',
-        ownerName: 'TextEdit',
-        ownerProcessId: 4545,
-        bounds: { x: 0, y: 0, width: 800, height: 600 },
-        isFrontmost: true,
-      })),
+      getWindows: jest.fn(async () => [
+        {
+          id: 75,
+          title: 'Scoped routing target',
+          appId: 'com.apple.TextEdit',
+          ownerName: 'TextEdit',
+          ownerProcessId: 4545,
+          bounds: { x: 0, y: 0, width: 800, height: 600 },
+          isFrontmost: true,
+        },
+      ]),
     };
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
       if (token === BrowserService) return {};
@@ -812,15 +826,17 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       getDisplays: jest.fn(async () => [
         { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
       ]),
-      getFrontmostWindow: jest.fn(async () => ({
-        id: 76,
-        title: 'Initial routing target',
-        appId: 'com.apple.TextEdit',
-        ownerName: 'TextEdit',
-        ownerProcessId: 4646,
-        bounds: { x: 0, y: 0, width: 800, height: 600 },
-        isFrontmost: true,
-      })),
+      getWindows: jest.fn(async () => [
+        {
+          id: 76,
+          title: 'Initial routing target',
+          appId: 'com.apple.TextEdit',
+          ownerName: 'TextEdit',
+          ownerProcessId: 4646,
+          bounds: { x: 0, y: 0, width: 800, height: 600 },
+          isFrontmost: true,
+        },
+      ]),
     };
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
       if (token === BrowserService) return {};
@@ -844,7 +860,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       coordinateSystem: 'display' as const,
     };
     await dispatchWebRtcInput('agent-1', 'session-1', click);
-    desktopService.getFrontmostWindow.mockRejectedValueOnce(new Error('window lookup failed'));
+    desktopService.getWindows.mockRejectedValueOnce(new Error('window lookup failed'));
     await dispatchWebRtcInput('agent-1', 'session-1', click);
     (dispatchMacWebRtcInput as jest.Mock).mockClear();
 
@@ -864,15 +880,17 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       getDisplays: jest.fn(async () => [
         { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
       ]),
-      getFrontmostWindow: jest.fn(async () => ({
-        id: 99,
-        title: 'Root agent chat',
-        appId: 'ai.aglit.desktop',
-        ownerName: 'Aglit AI',
-        ownerProcessId: 9999,
-        bounds: { x: 0, y: 0, width: 800, height: 600 },
-        isFrontmost: true,
-      })),
+      getWindows: jest.fn(async () => [
+        {
+          id: 99,
+          title: 'Root agent chat',
+          appId: 'ai.aglit.desktop',
+          ownerName: 'Aglit AI',
+          ownerProcessId: 9999,
+          bounds: { x: 0, y: 0, width: 800, height: 600 },
+          isFrontmost: true,
+        },
+      ]),
     };
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
       if (token === BrowserService) return {};

@@ -113,40 +113,48 @@ const invalidateDesktopInputBinding = (
 const startDesktopInputBindingCapture = (
   sessionId: string,
   target: WebRtcInputTarget,
-  invalidation: { key: string; generation: number }
+  invalidation: { key: string; generation: number },
+  clickedPoint: { x: number; y: number }
 ): void => {
   const startedAt = Date.now();
   const capture: Promise<void> = (async () => {
-    const deadline = startedAt + DESKTOP_INPUT_BINDING_WAIT_MS;
-    do {
-      const window = await getDesktopService().getFrontmostWindow();
-      if (desktopInputBindingGenerations.get(invalidation.key) !== invalidation.generation) {
-        return;
-      }
-      const processId = window?.ownerProcessId;
-      if (
-        window &&
+    // Resolve ownership from the click coordinate and the CGWindowList z-order,
+    // not from whichever window happens to be frontmost while macOS is still
+    // processing the click. The old frontmost lookup could bind typing to the
+    // previously active window during an immediate click-then-type sequence.
+    const windows = await getDesktopService().getWindows();
+    const window = windows.find(candidate => {
+      const processId = candidate.ownerProcessId;
+      const bounds = candidate.bounds;
+      return (
         typeof processId === 'number' &&
         processId > 0 &&
-        !isAglitDesktopWindow(window.appId)
-      ) {
-        desktopInputBindings.set(invalidation.key, {
-          appId: window.appId,
-          windowId: window.id,
-          processId,
-          ownerName: window.ownerName || window.appId,
-        });
-        target.resolvedAppId = window.appId;
-        target.resolvedWindowId = window.id;
-        target.resolvedProcessId = processId;
-        return;
-      }
-      // HID click delivery completes before macOS necessarily commits the new
-      // frontmost window. Keep the binding capture alive for the same bounded
-      // interval that a following type packet already waits, so an immediate
-      // click-then-type cannot race and silently lose keyboard ownership.
-      await new Promise<void>(resolve => setTimeout(resolve, 50));
-    } while (Date.now() < deadline);
+        !isAglitDesktopWindow(candidate.appId) &&
+        !!bounds &&
+        clickedPoint.x >= bounds.x &&
+        clickedPoint.x < bounds.x + bounds.width &&
+        clickedPoint.y >= bounds.y &&
+        clickedPoint.y < bounds.y + bounds.height
+      );
+    });
+    if (desktopInputBindingGenerations.get(invalidation.key) !== invalidation.generation) {
+      return;
+    }
+    const processId = window?.ownerProcessId;
+    if (!window || typeof processId !== 'number' || processId <= 0) {
+      throw new Error(
+        `No exact input window exists at ${Math.round(clickedPoint.x)},${Math.round(clickedPoint.y)}`
+      );
+    }
+    desktopInputBindings.set(invalidation.key, {
+      appId: window.appId,
+      windowId: window.id,
+      processId,
+      ownerName: window.ownerName || window.appId,
+    });
+    target.resolvedAppId = window.appId;
+    target.resolvedWindowId = window.id;
+    target.resolvedProcessId = processId;
   })()
     .catch(error => {
       console.warn('[remote-desktop-webrtc-input] could not bind clicked desktop window', {
@@ -1697,13 +1705,17 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       case 'mouseDrag':
       case 'mouseUp': {
         const point = await pointFor(message);
-        await dispatchMacWebRtcInput({
-          type: message.type,
-          x: point.x,
-          y: point.y,
-          clickType: message.clickType ?? 'left',
-          pid: target.processId,
-        });
+        await dispatchMacWebRtcInput(
+          {
+            type: message.type,
+            x: point.x,
+            y: point.y,
+            clickType: message.clickType ?? 'left',
+            pid: target.processId,
+          },
+          undefined,
+          message.type === 'mouseDrag' ? { waitForResponse: false } : undefined
+        );
         return true;
       }
       case 'drag': {
@@ -1743,6 +1755,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           text: message.text,
           pid: target.processId,
           windowNumber: target.windowId,
+          forceHid: true,
         });
         return true;
       case 'key':
@@ -1751,6 +1764,8 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           key: message.key,
           modifiers: message.modifiers,
           pid: target.processId,
+          windowNumber: target.windowId,
+          forceHid: true,
         });
         return true;
       case 'clipboard':
@@ -1850,7 +1865,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         forceHid: true,
       });
       if (bindingInvalidation) {
-        startDesktopInputBindingCapture(sessionId, message.target, bindingInvalidation);
+        startDesktopInputBindingCapture(sessionId, message.target, bindingInvalidation, point);
       }
       return true;
     } catch (error) {
@@ -1873,12 +1888,16 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       });
     }
     try {
-      await dispatchMacWebRtcInput({
-        type: message.type,
-        x: point.x,
-        y: point.y,
-        clickType: message.clickType ?? 'left',
-      });
+      await dispatchMacWebRtcInput(
+        {
+          type: message.type,
+          x: point.x,
+          y: point.y,
+          clickType: message.clickType ?? 'left',
+        },
+        undefined,
+        message.type === 'mouseDrag' ? { waitForResponse: false } : undefined
+      );
       return true;
     } catch (error) {
       console.warn(
@@ -1970,6 +1989,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         key: message.key,
         modifiers: message.modifiers,
         pid: binding.processId,
+        windowNumber: binding.windowId,
         forceHid: true,
       });
       return true;

@@ -439,15 +439,23 @@ private let processInputElementLock = NSLock()
 private var processInputElements: [ProcessWindowKey: AXUIElement] = [:]
 private struct InputAuthorization {
     let pid: Int32
+    let windowNumber: UInt32
     let authorizedAt: Date
 }
 private let inputAuthorizationLock = NSLock()
 private var inputAuthorization: InputAuthorization?
-private let inputAuthorizationLifetime: TimeInterval = 30
+private let inputAuthorizationLifetime: TimeInterval = 5 * 60
 
-private func rememberInputAuthorization(for pid: Int32?) {
-    let authorization = pid.flatMap { targetPid in
-        targetPid > 0 ? InputAuthorization(pid: targetPid, authorizedAt: Date()) : nil
+private func rememberInputAuthorization(for pid: Int32?, windowNumber: UInt32?) {
+    let authorization: InputAuthorization?
+    if let targetPid = pid, targetPid > 0, let windowNumber, windowNumber > 0 {
+        authorization = InputAuthorization(
+            pid: targetPid,
+            windowNumber: windowNumber,
+            authorizedAt: Date()
+        )
+    } else {
+        authorization = nil
     }
     inputAuthorizationLock.lock()
     inputAuthorization = authorization
@@ -507,18 +515,22 @@ private func rememberInputAuthorization(at point: CGPoint) {
                     force: true
                 )
             }
-            rememberInputAuthorization(for: Int32(targetPid))
+            rememberInputAuthorization(
+                for: Int32(targetPid),
+                windowNumber: copyAXWindowNumber(hitElement)
+            )
             return
         }
     }
-    rememberInputAuthorization(for: nil)
+    rememberInputAuthorization(for: nil, windowNumber: nil)
 }
 
-private func hasRecentInputAuthorization(for pid: Int32) -> Bool {
+private func hasRecentInputAuthorization(for pid: Int32, windowNumber: UInt32) -> Bool {
     inputAuthorizationLock.lock()
     defer { inputAuthorizationLock.unlock() }
     guard let authorization = inputAuthorization,
           authorization.pid == pid,
+          authorization.windowNumber == windowNumber,
           Date().timeIntervalSince(authorization.authorizedAt) <= inputAuthorizationLifetime else {
         inputAuthorization = nil
         return false
@@ -780,6 +792,10 @@ private func clickMouse(
                pid: pid,
                windowNumber: windowNumber
            ) != nil {
+            // The caller supplied an exact PID/window and the editable element
+            // was resolved inside that same window. Preserve that identity for
+            // secure HID typing; never authorize only the process.
+            rememberInputAuthorization(for: pid, windowNumber: windowNumber)
             return
         }
         throw HelperError.inputFailed(
@@ -933,6 +949,9 @@ private func typeText(_ text: String, pid: Int32? = nil, forceHid: Bool = false)
 }
 
 private func isSecureTextInputTarget(pid: Int32?, windowNumber: UInt32?) -> Bool {
+    guard let pid, pid > 0, let windowNumber, windowNumber > 0 else {
+        return false
+    }
     let systemWide = AXUIElementCreateSystemWide()
     var systemFocusedValue: CFTypeRef?
     if AXUIElementCopyAttributeValue(
@@ -945,32 +964,30 @@ private func isSecureTextInputTarget(pid: Int32?, windowNumber: UInt32?) -> Bool
             var focusedPid: pid_t = 0
             if AXUIElementGetPid(focusedElement, &focusedPid) == .success, focusedPid > 0 {
                 let normalizedFocusedPid = Int32(focusedPid)
-                if normalizedFocusedPid == pid
-                    || hasRecentInputAuthorization(for: normalizedFocusedPid) {
+                if normalizedFocusedPid == pid,
+                   copyAXWindowNumber(focusedElement) == windowNumber,
+                   hasRecentInputAuthorization(for: pid, windowNumber: windowNumber) {
                     return true
                 }
             }
         }
     }
 
-    guard let pid, pid > 0 else { return false }
-    let app = AXUIElementCreateApplication(pid)
-    var processFocusedValue: CFTypeRef?
-    let focused = AXUIElementCopyAttributeValue(
-        app,
-        kAXFocusedUIElementAttribute as CFString,
-        &processFocusedValue
-    ) == .success ? processFocusedValue as! AXUIElement? : nil
-    let candidate = focused
-        ?? windowNumber.flatMap { rememberedProcessInputElement(pid: pid, windowNumber: $0) }
-    return hasSecureTextFieldSubrole(candidate)
+    // Secure fields cannot be mutated through Accessibility, so delivery must
+    // use global HID events. Never infer permission from a process-local
+    // focused element: HID goes to the system-focused window, which may now be
+    // a different app or a sibling window owned by the same process.
+    return false
 }
 
 private func isRecentlyAuthorizedFocusedEditableInputTarget(
     pid: Int32?,
     windowNumber: UInt32?
 ) -> Bool {
-    guard let pid, pid > 0, hasRecentInputAuthorization(for: pid) else {
+    guard let pid, pid > 0,
+          let windowNumber,
+          windowNumber > 0,
+          hasRecentInputAuthorization(for: pid, windowNumber: windowNumber) else {
         return false
     }
 
@@ -990,12 +1007,7 @@ private func isRecentlyAuthorizedFocusedEditableInputTarget(
           isEditableAXElement(focusedElement) else {
         return false
     }
-    if let windowNumber, let focusedWindowNumber = copyAXWindowNumber(focusedElement) {
-        guard focusedWindowNumber == windowNumber else {
-            return false
-        }
-    }
-    return true
+    return copyAXWindowNumber(focusedElement) == windowNumber
 }
 
 private func isFrontmostExactInputWindow(pid: Int32?, windowNumber: UInt32?) -> Bool {

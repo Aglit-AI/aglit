@@ -1877,6 +1877,7 @@ JSON.stringify(result);
             pid,
             ...(options?.windowNumber ? { windowNumber: options.windowNumber } : {}),
             text: character,
+            forceHid: true,
           });
           await new Promise(resolve => setTimeout(resolve, delayMs));
         }
@@ -1886,6 +1887,7 @@ JSON.stringify(result);
           pid,
           ...(options?.windowNumber ? { windowNumber: options.windowNumber } : {}),
           text,
+          forceHid: true,
         });
       }
       if (options?.pressEnter) {
