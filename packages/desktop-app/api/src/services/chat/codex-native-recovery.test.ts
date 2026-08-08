@@ -74,6 +74,22 @@ describe('Codex native stale invocation recovery', () => {
     fs.rmSync(tempHome, { recursive: true, force: true });
   });
 
+  it('selects the newest substantive native thread for durable recovery', async () => {
+    const { selectLatestSubstantiveCodexThread } = await import('./chat-orchestrator-service');
+
+    expect(
+      selectLatestSubstantiveCodexThread([
+        { id: 'old-thread', first_user_message: 'Implement the task', created_at: 1 },
+        { id: 'recovery-shell', first_user_message: 'continue', created_at: 3 },
+        {
+          id: 'new-thread',
+          first_user_message: 'Finish the persisted acceptance gates',
+          created_at: 2,
+        },
+      ])
+    ).toBe('new-thread');
+  });
+
   it('restarts stale Codex records through the normal chat stream with native resume', async () => {
     const sessionPath = path.join(tempHome, 'agents', 'root-agent', 'sessions', 'session-1');
     const activeDir = process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR as string;

@@ -2088,6 +2088,32 @@ const readJsonObjectFile = (filePath: string): Record<string, unknown> | null =>
 
 const CODEX_RECOVERY_ONLY_PROMPT = /^(?:continue|resume|keep going|proceed)[.!\s]*$/i;
 
+export const selectLatestSubstantiveCodexThread = (
+  candidates: Array<{ id?: unknown; first_user_message?: unknown; created_at?: unknown }>
+): string | null => {
+  const ordered = [...candidates].sort((left, right) => {
+    const leftCreatedAt = Number(left.created_at);
+    const rightCreatedAt = Number(right.created_at);
+    return (
+      (Number.isFinite(rightCreatedAt) ? rightCreatedAt : 0) -
+        (Number.isFinite(leftCreatedAt) ? leftCreatedAt : 0) ||
+      String(right.id ?? '').localeCompare(String(left.id ?? ''))
+    );
+  });
+  for (const candidate of ordered) {
+    const { id, first_user_message: prompt } = candidate;
+    if (
+      typeof id === 'string' &&
+      id.trim() &&
+      typeof prompt === 'string' &&
+      !CODEX_RECOVERY_ONLY_PROMPT.test(prompt.trim())
+    ) {
+      return id.trim();
+    }
+  }
+  return null;
+};
+
 const extractOriginalSubstantiveCodexSessionId = (logPath: string): string | null => {
   const sessionPath = path.dirname(logPath);
   const statePath = path.join(sessionPath, '.codex-home', '.codex', 'state_5.sqlite');
@@ -2100,29 +2126,18 @@ const extractOriginalSubstantiveCodexSessionId = (logPath: string): string | nul
     database = new Database(statePath, { readonly: true, fileMustExist: true, timeout: 100 });
     const candidates = database
       .prepare(
-        `SELECT id, first_user_message
+        `SELECT id, first_user_message, created_at
            FROM threads
           WHERE archived = 0
             AND length(trim(first_user_message)) > 0
-          ORDER BY created_at ASC, id ASC`
+          ORDER BY created_at DESC, id DESC
+          LIMIT 256`
       )
-      .iterate();
-    for (const candidate of candidates) {
-      if (!candidate || typeof candidate !== 'object') continue;
-      const { id, first_user_message: prompt } = candidate as {
-        id?: unknown;
-        first_user_message?: unknown;
-      };
-      if (
-        typeof id === 'string' &&
-        id.trim() &&
-        typeof prompt === 'string' &&
-        !CODEX_RECOVERY_ONLY_PROMPT.test(prompt.trim())
-      ) {
-        return id.trim();
-      }
-    }
-    return null;
+      .all() as Array<{ id?: unknown; first_user_message?: unknown; created_at?: unknown }>;
+    // A durable Aglit session can contain several native Codex threads after earlier recovery
+    // attempts. Resuming the oldest thread replays stale task state and can fail before
+    // registration even though a newer, fully persisted thread is available.
+    return selectLatestSubstantiveCodexThread(candidates);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'SQLITE_BUSY') {
       console.warn(
