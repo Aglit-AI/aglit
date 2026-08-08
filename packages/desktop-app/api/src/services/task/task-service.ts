@@ -77,7 +77,7 @@ const TASK_LIST_CACHE_TTL_MS = 60_000;
 const TASK_LIST_CACHE_STALE_MS = 60_000;
 const TASK_LIST_CACHE_REFRESH_TIMEOUT_MS = 15_000;
 const TASK_FAST_RUN_STATE_CONCURRENCY = 8;
-const TASK_TRUTH_RECONCILIATION_VERSION = 4;
+const TASK_TRUTH_RECONCILIATION_VERSION = 5;
 const TASK_TRUTH_RECONCILIATION_BATCH_SIZE = 10;
 const TASK_MAINTENANCE_DATABASE = 'task-maintenance';
 const TASK_TRUTH_RECONCILIATION_KEY = `truth-reconciliation:v${TASK_TRUTH_RECONCILIATION_VERSION}`;
@@ -2411,6 +2411,41 @@ export class TaskService {
             finishedAt: terminalFailure.finishedAt,
             summary: `Task "${task.name || task.id}" ended with a failed workflow node.`,
             errorDetails: terminalFailure.errorDetails,
+          });
+          reconciled += 1;
+        }
+      }
+      if (
+        !isTaskExpired(task) &&
+        retainedLocalTaskIds.has(task.id) &&
+        dedupedSystemTaskIds.has(task.id) &&
+        task.status === 'active'
+      ) {
+        const hydrated = await this.attachLatestRun(task);
+        const hydratedRecord = hydrated as Record<string, unknown>;
+        const latestRun = asRecord(hydratedRecord.latestRun) as TaskRunDetail | null;
+        const todoSummary = asRecord(hydratedRecord.todoSummary);
+        const latestRunSessionId =
+          toTrimmedString(hydratedRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
+        const resultMetadata = getTaskRunResultMetadata(latestRun);
+        const blockedByUnresolvedTodos = Boolean(
+          resultMetadata?.awaitFinalMessageBlockedByUnresolvedTodos === true ||
+          resultMetadata?.await_final_message_blocked_by_unresolved_todos === true ||
+          readNonEmptyString(latestRun?.summary)
+            ?.toLowerCase()
+            .includes('unresolved todos')
+        );
+        if (
+          latestRun?.status === 'succeeded' &&
+          todoSummary?.allResolved === false &&
+          blockedByUnresolvedTodos &&
+          (!latestRunSessionId || (sessionUseCount.get(latestRunSessionId) ?? 0) <= 1)
+        ) {
+          const { finishedAt: _discardedFinishedAt, ...runningRun } = latestRun;
+          await this.recordTaskRun(task.id, {
+            ...runningRun,
+            status: 'running',
+            summary: `Task "${task.name || task.id}" is recovering its unresolved todos.`,
           });
           reconciled += 1;
         }
