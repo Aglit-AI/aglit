@@ -6352,6 +6352,13 @@ export class ChatOrchestratorService {
         configEnv[key] = value;
       }
     }
+    // A process-global user token may exist for the desktop shell, but model-provider auth is
+    // invocation-scoped. Keep Codex config and subprocess env aligned: if this launch did not
+    // receive the token explicitly, neither may reference it.
+    if (!request.additionalEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()) {
+      delete configEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+      delete configEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
+    }
     if (terminalProfileSummary) {
       configEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
     }

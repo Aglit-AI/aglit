@@ -813,6 +813,29 @@ describe('CodexAdapter prepareSession', () => {
       expect(config).not.toContain('model_provider = "aglit"');
       expect(config).not.toContain('process-user-token');
       expect(config).not.toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
+
+      const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
+      const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
+      const workingDirectory = path.join(tempRoot, 'workspace');
+      const sessionPath = path.join(tempRoot, 'session');
+      fs.mkdirSync(appCodexDir, { recursive: true, mode: 0o700 });
+      fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
+      fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(appCodexDir, 'auth.json'), '{"source":"native"}', 'utf8');
+      jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
+      jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
+
+      adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
+        env: {},
+      });
+      expect(
+        JSON.parse(
+          fs.readFileSync(
+            path.join(sessionPath, '.codex-home', '.codex', 'auth.json'),
+            'utf8'
+          )
+        )
+      ).toEqual({ source: 'native' });
     } finally {
       if (previousToken === undefined) {
         delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
