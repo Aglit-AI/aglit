@@ -195,6 +195,7 @@ import { PendingUserMessageService } from '../../../../chat/pending-user-message
 import {
   ChatOrchestratorService,
   emitEventToSession,
+  extractLatestCodexSessionIdFromLog,
   getActiveProviderInvocations,
   hasProviderInvocationOwnerForSession,
   isSessionActive,
