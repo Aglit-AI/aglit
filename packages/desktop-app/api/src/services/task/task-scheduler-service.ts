@@ -56,10 +56,7 @@ import {
   type DurableTaskRun,
 } from './durable-task-runtime-store';
 import { TaskRunEnqueueService } from './task-run-enqueue-service';
-import {
-  buildTaskProgressContentEventKey,
-  getTaskProgressIntervalMs,
-} from './task-progress-update-contract';
+import { getTaskProgressIntervalMs } from './task-progress-update-contract';
 import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
 import { getTaskDefinitionAgentId } from './task-definition-contract';
@@ -2100,138 +2097,27 @@ export class TaskSchedulerService {
         return;
       }
 
-      const fallbackAttempt = Math.max(
-        1,
-        Math.floor(
-          (Date.now() - nudgeEvent.createdAt) / TASK_PROGRESS_NOTIFICATION_FALLBACK_GRACE_MS
-        )
-      );
-      const fallbackAttemptEventKey = `${progressEventKey}:fallback-attempt:${fallbackAttempt}`;
-      const fallbackAttemptType = 'task.progress_notification_fallback_attempt';
-      const claimedFallbackAttempt = await this.durableRuntime.claimEvent({
-        runId: run.id,
-        type: fallbackAttemptType,
-        idempotencyKey: fallbackAttemptEventKey,
-        payload: {
-          taskId: run.taskId,
-          interval,
-          fallbackAttempt,
-          sessionId: run.sessionId,
-        },
-      });
-      if (!claimedFallbackAttempt) return;
-
-      // The live provider gets the first chance to author a useful checkpoint through p1_avatar.
-      // If it misses the grace window, deliver the generic fallback through the notification
-      // service itself. Running the full avatar/TTS tool here couples a durable scheduler heartbeat
-      // to audio generation and tool soft timeouts; the push could be healthy while the fallback
-      // was repeatedly recorded as undelivered.
-      const todoProgress = this.readTaskRunTodoProgress(run);
-      const fallbackBody = todoProgress?.pendingStep
-        ? `${task.name}: ${todoProgress.completed}/${todoProgress.total} steps complete. Now working on “${todoProgress.pendingStep}”.`
-        : `${task.name} is still running. The agent has not emitted a detailed checkpoint yet and is continuing the current acceptance gate.`;
-      const ticketId = (task as Task & { ticketId?: string }).ticketId?.trim() || undefined;
-      const contentEventKey = buildTaskProgressContentEventKey({
-        taskId: run.taskId,
-        runId: run.id,
-        interval,
-        body: fallbackBody,
-      });
-      const claimedProgress = await this.durableRuntime.claimProgressUpdate({
-        runId: run.id,
-        eventKey: contentEventKey,
-        payload: {
-          taskId: run.taskId,
-          runId: run.id,
-          interval,
-          taskName: task.name,
-          ticketId,
-          body: fallbackBody,
-        },
-      });
-      if (!claimedProgress) {
-        await this.durableRuntime.appendEvent({
-          runId: run.id,
-          type: 'task.progress_interval_suppressed',
-          idempotencyKey: progressEventKey,
-          payload: {
-            taskId: run.taskId,
-            interval,
-            reason: 'duplicate_content',
-            contentEventKey,
-          },
-        });
-        appendTaskSchedulerDebugLog('task.progress_notification.duplicate_suppressed', {
-          source,
-          taskId: run.taskId,
-          runId: run.id,
-          sessionId: run.sessionId,
-          interval,
-        });
-        return;
-      }
-
-      let delivered = false;
-      try {
-        const { AgentManagementService } = await import('../agent/agent-management-service');
-        const agentManagementService = container.resolve(AgentManagementService);
-        delivered = await agentManagementService.sendTaskUpdatedPushNotification(
-          agentId,
-          '',
-          run.taskId,
-          task.name,
-          {
-            ticketId,
-            sessionId: run.sessionId,
-            status: 'progress',
-            progressMessage: fallbackBody,
-            taskRunId: run.id,
-            taskUpdateInterval: interval,
-          }
-        );
-      } catch (error) {
-        appendTaskSchedulerDebugLog('task.progress_notification.fallback_send_failed', {
-          source,
-          taskId: run.taskId,
-          runId: run.id,
-          sessionId: run.sessionId,
-          interval,
-          fallbackAttempt,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-      if (!delivered) {
-        await this.durableRuntime.releaseProgressUpdate({
-          eventKey: contentEventKey,
-          nudgeEventKey,
-        });
-        appendTaskSchedulerDebugLog('task.progress_notification.fallback_not_delivered', {
-          source,
-          taskId: run.taskId,
-          runId: run.id,
-          sessionId: run.sessionId,
-          interval,
-          fallbackAttempt,
-        });
-        return;
-      }
+      // No authored checkpoint means there is no user-visible progress to report. A todo count or
+      // an unchanged "still running" sentence is scheduler state, not progress, and sending it on
+      // every interval created noisy notifications while tasks were actually stuck. Close this
+      // interval durably without pushing; a later interval can still deliver a new checkpoint
+      // authored by the live provider through p1_avatar.
       await this.durableRuntime.appendEvent({
         runId: run.id,
-        type: 'task.progress_interval_delivered',
+        type: 'task.progress_interval_suppressed',
         idempotencyKey: progressEventKey,
         payload: {
           taskId: run.taskId,
           interval,
-          contentEventKey,
+          reason: 'no_authored_checkpoint',
         },
       });
-      appendTaskSchedulerDebugLog('task.progress_notification.fallback', {
+      appendTaskSchedulerDebugLog('task.progress_notification.static_suppressed', {
         source,
         taskId: run.taskId,
         runId: run.id,
         sessionId: run.sessionId,
         interval,
-        fallbackAttempt,
       });
       return;
     }
@@ -7181,52 +7067,6 @@ export class TaskSchedulerService {
       }
     }
     return false;
-  }
-
-  private readTaskRunTodoProgress(
-    run: TaskRunDetail | DurableTaskRun
-  ): { completed: number; total: number; pendingStep?: string } | null {
-    for (const sessionId of this.getTaskRunSessionIds(run as TaskRunDetail)) {
-      for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
-        const todoPath = path.join(sessionPath, 'todo-list.json');
-        let parsed: { items?: unknown; todos?: unknown } | unknown[];
-        try {
-          parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as
-            | { items?: unknown; todos?: unknown }
-            | unknown[];
-        } catch {
-          continue;
-        }
-        const items = Array.isArray(parsed)
-          ? parsed
-          : Array.isArray(parsed.items)
-            ? parsed.items
-            : Array.isArray(parsed.todos)
-              ? parsed.todos
-              : [];
-        const todos = items.filter(
-          (item): item is Record<string, unknown> =>
-            Boolean(item) &&
-            typeof item === 'object' &&
-            ((item as Record<string, unknown>).type === undefined ||
-              (item as Record<string, unknown>).type === 'todo')
-        );
-        if (todos.length === 0) {
-          continue;
-        }
-        const completed = todos.filter(isTodoResolvedForTaskCompletion).length;
-        const pending = todos.find(todo => !isTodoResolvedForTaskCompletion(todo));
-        const pendingStep = ['content', 'name', 'title']
-          .map(key => pending?.[key])
-          .find(value => typeof value === 'string' && value.trim().length > 0);
-        return {
-          completed,
-          total: todos.length,
-          ...(typeof pendingStep === 'string' ? { pendingStep: pendingStep.trim() } : {}),
-        };
-      }
-    }
-    return null;
   }
 
   private readTaskRunTodosUnresolved(run: TaskRunDetail): boolean {

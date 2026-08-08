@@ -578,6 +578,50 @@ const createService = (): PrivateTaskSchedulerService => {
   return service;
 };
 
+describe('task progress notification quality', () => {
+  it('suppresses an interval when the provider did not author a checkpoint', async () => {
+    const service = createService() as any;
+    const now = Date.now();
+    const run = {
+      id: 'run-static-progress',
+      taskId: 'task-static-progress',
+      sessionId: 'session-static-progress',
+      startedAt: now - 60 * 60_000,
+    };
+    service.compactedLegacyTodoScaffoldSessions = new Set([run.sessionId]);
+    service.taskService.getTaskForExecution.mockResolvedValue({
+      id: run.taskId,
+      name: 'Finish the real acceptance gate',
+      sequence: {
+        tool: {
+          type: 'call-tool',
+          config: { toolId: 'p1_chat', agentId: 'root-agent' },
+        },
+      },
+    });
+    service.durableRuntime = {
+      getEvent: jest.fn(async (eventKey: string) =>
+        eventKey.includes('task-progress-nudge:') ? { createdAt: now - 3 * 60_000 } : null
+      ),
+      appendEvent: jest.fn(async () => ({})),
+      claimEvent: jest.fn(),
+      claimProgressUpdate: jest.fn(),
+    };
+
+    await service.nudgeOverdueTaskProgress(run, 'test');
+
+    expect(service.durableRuntime.appendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: run.id,
+        type: 'task.progress_interval_suppressed',
+        payload: expect.objectContaining({ reason: 'no_authored_checkpoint' }),
+      })
+    );
+    expect(service.durableRuntime.claimEvent).not.toHaveBeenCalled();
+    expect(service.durableRuntime.claimProgressUpdate).not.toHaveBeenCalled();
+  });
+});
+
 describe('durable provider lease renewal', () => {
   it('rejects a missing provider PID without treating it as live', () => {
     const service = createService() as any;
