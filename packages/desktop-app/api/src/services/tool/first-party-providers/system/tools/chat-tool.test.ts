@@ -221,11 +221,14 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   getActiveProviderInvocations: jest.fn().mockReturnValue([]),
   hasProviderInvocationOwnerForSession: jest.fn().mockReturnValue(false),
   hasLiveInvocationForSession: jest.fn().mockReturnValue(false),
+  replaceMismatchedProviderInvocation: jest.fn().mockResolvedValue(undefined),
   emitEventToSession: (sessionId: string, event: Record<string, unknown>) =>
     emitGlobalSessionEvent(sessionId, undefined, event),
   extractLatestCodexSessionIdFromLog: (...args: unknown[]) =>
     mockResolveCodexNativeSessionId(...args),
   markSessionAsFinalized: jest.fn(),
+  clearFinalizedFlag: jest.fn(),
+  clearClarificationFlag: jest.fn(),
   wasSessionFinalized: jest.fn().mockReturnValue(false),
   wasSessionClarificationRequested: jest.fn().mockReturnValue(false),
   wasSessionUserCancelled: jest.fn().mockReturnValue(false),
@@ -1485,7 +1488,9 @@ describe('ChatTool', () => {
     });
 
     it('should queue follow-up in background when await_response is false', async () => {
-      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      const { clearClarificationFlag, clearFinalizedFlag, invokeSession } = await import(
+        '../../../../chat/chat-orchestrator-service'
+      );
       const { loadConversationHistory } = await import('./chat-history-service');
 
       const loadHistoryMock = loadConversationHistory as jest.Mock;
@@ -1528,6 +1533,8 @@ describe('ChatTool', () => {
         })
       );
       expect(invokeSession).not.toHaveBeenCalled();
+      expect(clearFinalizedFlag).toHaveBeenCalledWith('followup-session');
+      expect(clearClarificationFlag).toHaveBeenCalledWith('followup-session');
       expect(result.isError).toBe(false);
       expect(result.content[0]).toMatchObject({
         type: 'text',

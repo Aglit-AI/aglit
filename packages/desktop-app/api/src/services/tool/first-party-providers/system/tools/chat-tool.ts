@@ -194,6 +194,8 @@ import { SessionManager } from '../../../../core/session-manager';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import {
   ChatOrchestratorService,
+  clearClarificationFlag,
+  clearFinalizedFlag,
   emitEventToSession,
   extractLatestCodexSessionIdFromLog,
   getActiveProviderInvocations,
@@ -1116,6 +1118,12 @@ export class ChatTool extends ChatInvocationTool {
         windowTitle: message,
       }
     );
+    // A persisted user turn starts a new response lifecycle even when it reuses
+    // a durable task session. Leaving the prior turn's finalized flag set makes
+    // respond_to_user reject the new answer and strands the task run in
+    // "running" after the provider has actually finished.
+    clearFinalizedFlag(sessionId);
+    clearClarificationFlag(sessionId);
     // Task metadata enrichment must never block the actual chat dispatch. In particular,
     // task-list hydration can be slow during recovery; persist the user turn first and let
     // provider invocation begin while the existing task/session link resolves concurrently.
@@ -1466,6 +1474,8 @@ export class ChatTool extends ChatInvocationTool {
         windowTitle: message,
       }
     );
+    clearFinalizedFlag(sessionId);
+    clearClarificationFlag(sessionId);
     if (resumedTaskRunIdentity) {
       container.resolve(PendingUserMessageService).queue(sessionId, message, {
         source: 'resumed_task_follow_up',
