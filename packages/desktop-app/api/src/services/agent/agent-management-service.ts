@@ -9962,7 +9962,11 @@ export class AgentManagementService {
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
-      const notificationAgentId = taskContext.assignedAgentId || sessionOwner.agentId || agentId;
+      // The persisted session owner is the agent that actually produced this
+      // completion. A task may still point at the parent/orchestrating agent
+      // after launching a delegated session, so task assignment is fallback
+      // routing context only and must not override the session identity.
+      const notificationAgentId = sessionOwner.agentId || taskContext.assignedAgentId || agentId;
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
         notificationAgentId,
         sessionId
@@ -10024,14 +10028,14 @@ export class AgentManagementService {
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
-      const notificationAgentId = taskContext.assignedAgentId || sessionOwner.agentId || agentId;
+      const notificationAgentId = sessionOwner.agentId || taskContext.assignedAgentId || agentId;
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
         notificationAgentId,
         sessionId
       );
       const fallbackNotificationAgentName =
-        (notificationAgentId === agentId ? agentName : undefined) ||
         (sessionOwner.agentId === notificationAgentId ? sessionOwner.agentName : undefined) ||
+        (notificationAgentId === agentId ? agentName : undefined) ||
         notificationAgentId;
       const notificationAgentName = await this.resolveNotificationAgentName(
         notificationAgentId,

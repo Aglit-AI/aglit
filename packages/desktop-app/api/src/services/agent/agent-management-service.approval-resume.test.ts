@@ -408,9 +408,9 @@ describe('AgentManagementService approval resume handling', () => {
       agentId: 'root-agent',
       agentName: 'Lucas',
     });
-    jest.spyOn(service, 'resolveNotificationRecipientEmails').mockResolvedValue([
-      'owner@example.com',
-    ]);
+    jest
+      .spyOn(service, 'resolveNotificationRecipientEmails')
+      .mockResolvedValue(['owner@example.com']);
     jest.spyOn(service, 'resolveNotificationSessionScope').mockReturnValue({
       workspaceId: 'aglit-workspace',
       deviceId: 'device-1',
@@ -448,6 +448,57 @@ describe('AgentManagementService approval resume handling', () => {
         workspaceId: 'aglit-workspace',
         taskTicketId: 'AGLE-1802',
       })
+    );
+  });
+
+  it('attributes delegated clarification notifications to the launched session agent', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const sendTaskClarificationRequiredNotification = jest.fn().mockResolvedValue([]);
+    service.setPushNotificationService({
+      canUseManagedDeviceIdentity: () => true,
+      sendTaskClarificationRequiredNotification,
+    });
+    jest.spyOn(service, 'getCurrentUserAccessToken').mockResolvedValue(null);
+    jest.spyOn(service, 'resolveNotificationTaskContext').mockResolvedValue({
+      taskId: 'task-1',
+      workspaceId: 'aglit-workspace',
+      assignedAgentId: 'root-agent',
+    });
+    jest.spyOn(service, 'resolveNotificationSessionOwner').mockReturnValue({
+      agentId: 'iris-accountant',
+      agentName: 'Iris',
+    });
+    jest
+      .spyOn(service, 'resolveNotificationRecipientEmails')
+      .mockResolvedValue(['owner@example.com']);
+    jest.spyOn(service, 'resolveNotificationSessionScope').mockReturnValue({
+      workspaceId: 'aglit-workspace',
+      deviceId: 'device-1',
+    });
+    jest.spyOn(service, 'getManagedSnapshotSafely').mockResolvedValue({
+      references: [],
+      agents: [],
+      tasks: [],
+      customTools: [],
+      skills: [],
+      widgets: [],
+      conflicts: [],
+    });
+
+    await service.sendTaskClarificationRequiredPushNotification(
+      'root-agent',
+      'Lucas',
+      'delegated-session',
+      'Need input'
+    );
+
+    expect(sendTaskClarificationRequiredNotification).toHaveBeenCalledWith(
+      null,
+      'iris-accountant',
+      'delegated-session',
+      'Need input',
+      expect.objectContaining({ agentName: 'Iris' })
     );
   });
 });
