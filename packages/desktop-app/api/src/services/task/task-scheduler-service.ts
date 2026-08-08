@@ -7246,15 +7246,14 @@ export class TaskSchedulerService {
         return;
       }
       if (this.readTaskRunTodosUnresolved(reconciledRun)) {
-        // A canonical terminal handoff closes this provider turn even when the session still has
-        // work to resume. Persist the run as finished so durable admission and dependency checks
-        // do not treat a dead provider as a logical running owner; keep the task active so the
-        // same task/session can continue its unresolved todos later.
+        // A blocked respond_to_user is not task completion. Keep the durable run open so provider
+        // recovery can resume this exact session and finish its todos without creating another run
+        // or injecting a synthetic "continue" message.
+        const { finishedAt: _discardedFinishedAt, ...runningRun } = reconciledRun;
         await this.taskService.recordTaskRun(task.id, {
-          ...reconciledRun,
-          status: 'succeeded',
-          finishedAt,
-          summary: `Task "${task.name || task.id}" closed its provider turn with unresolved todos.`,
+          ...runningRun,
+          status: 'running',
+          summary: `Task "${task.name || task.id}" reached a user handoff with unresolved todos.`,
         });
         await this.taskService.updateTask(task.id, {
           nextRunAt: null,
