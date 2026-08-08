@@ -52,6 +52,7 @@ test('managed deploy priority refresh is absolute instead of cumulative', () => 
     heavyDeployLease,
     /spawnSync\('\/usr\/bin\/renice', \['-n', String\(niceValue\)/
   );
+  assert.doesNotMatch(heavyDeployLease, /os\.setPriority\(child\.pid, 10\)/);
 });
 
 test('continuous stable health sampling spans build and managed promotion', () => {

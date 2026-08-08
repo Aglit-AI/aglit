@@ -229,16 +229,9 @@ async function main() {
     shell: process.platform === 'win32',
   });
   if (lowerManagedDesktopPriority && child.pid) {
-    try {
-      os.setPriority(child.pid, 10);
-      console.log(`[HeavyDeployLease] Enforced ${label} child nice +10 (pid=${child.pid}).`);
-    } catch (error) {
-      const message =
-        error?.code === 'EACCES'
-          ? 'child already inherited a lower scheduling priority'
-          : error.message;
-      console.log(`[HeavyDeployLease] ${label}: ${message}.`);
-    }
+    // `/usr/bin/nice -n 10` performs the launch demotion. Setting the wrapper process to +10 here
+    // races with its exec: when setPriority wins first, nice applies another +10 and strands the
+    // deploy at Darwin's +20 floor. Let the wrapper establish +10 exactly once.
     // Build tools can explicitly reset their own nice value after launch. The
     // deploy is detached into its own process group, so periodically applying
     // an absolute lower priority to that group keeps every late descendant
