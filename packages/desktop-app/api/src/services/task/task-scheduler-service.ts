@@ -247,6 +247,7 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 // continuously consume a CPU core while providers already occupy all execution slots.
 const DEFAULT_TASK_POLL_INTERVAL_MS = 30_000;
 const DEFAULT_TASK_TRUTH_MAINTENANCE_INTERVAL_MS = 5 * 60_000;
+const TASK_TRUTH_MAINTENANCE_MAX_BATCHES_PER_TICK = 25;
 const LIVE_TASK_PROCESS_SCAN_TTL_MS = 30_000;
 const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
@@ -3329,11 +3330,29 @@ export class TaskSchedulerService {
     }
 
     this.taskTruthMaintenanceInFlight = this.tryOwnSchedulerLease('Scheduled')
-      .then(ownsLease => {
+      .then(async ownsLease => {
         if (!ownsLease || this.disposed) {
           return null;
         }
-        return reconciliation.call(this.taskService);
+        let processed = 0;
+        let reconciled = 0;
+        let completed = false;
+        let batches = 0;
+        while (
+          !completed &&
+          !this.disposed &&
+          batches < TASK_TRUTH_MAINTENANCE_MAX_BATCHES_PER_TICK
+        ) {
+          const result = await reconciliation.call(this.taskService);
+          processed += result.processed;
+          reconciled += result.reconciled;
+          completed = result.completed;
+          batches += 1;
+          if (!completed) {
+            await new Promise<void>(resolve => setImmediate(resolve));
+          }
+        }
+        return { processed, reconciled, completed, batches };
       })
       .then(result => {
         if (result && (result.processed > 0 || result.reconciled > 0)) {
