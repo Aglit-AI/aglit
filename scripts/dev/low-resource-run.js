@@ -214,6 +214,10 @@ function scheduleGovernorRun() {
   const extreme = memoryExtreme || loadRatio >= extremeLoadRatio;
   const shouldYield = memoryBlocked || alwaysYield || loadRatio >= highLoadRatio;
   if (!shouldYield) {
+    if (childStopped) {
+      signalChildGroup('SIGCONT');
+      childStopped = false;
+    }
     governorTimer = setTimeout(scheduleGovernorRun, 500);
     governorTimer.unref?.();
     return;

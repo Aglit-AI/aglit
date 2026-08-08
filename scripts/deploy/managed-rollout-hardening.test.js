@@ -26,6 +26,10 @@ test('managed rollouts keep memory admission as an explicit opt-in guard', () =>
   assert.match(lowResourceRunner, /evaluateMemoryPressure\(sampleMemoryPressure\(\)/);
   assert.match(lowResourceRunner, /process\.exit\(75\)/);
   assert.match(lowResourceRunner, /previousMemoryBlocked/);
+  assert.match(
+    lowResourceRunner,
+    /if \(!shouldYield\) \{[\s\S]*?if \(childStopped\) \{[\s\S]*?signalChildGroup\('SIGCONT'\);[\s\S]*?childStopped = false;/
+  );
 });
 
 test('continuous stable health sampling spans build and managed promotion', () => {
