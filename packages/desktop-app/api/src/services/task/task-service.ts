@@ -684,8 +684,16 @@ function compactTaskRunLogs(value: unknown): unknown[] {
 }
 
 function compactTaskRunForPersistence(run: TaskRunDetail): TaskRunDetail {
+  // Some older tool schemas allowed agents to write the task status `completed` into a run.
+  // Runs use `succeeded`; normalize the legacy value at the storage boundary so task truth and
+  // durable-runtime reconciliation cannot mistake a successful completion for cancellation.
+  const status =
+    (run as TaskRunDetail & { status: TaskRunDetail['status'] | 'completed' }).status === 'completed'
+      ? 'succeeded'
+      : run.status;
   return {
     ...run,
+    status,
     actionSnapshot: compactTaskRunActionSnapshot(
       run.actionSnapshot
     ) as TaskRunDetail['actionSnapshot'],
@@ -695,7 +703,10 @@ function compactTaskRunForPersistence(run: TaskRunDetail): TaskRunDetail {
 }
 
 function taskRunNeedsStorageCompaction(run: TaskRunDetail): boolean {
-  return (run as Record<string, unknown>).storageVersion !== TASK_RUN_STORAGE_VERSION;
+  return (
+    (run as Record<string, unknown>).storageVersion !== TASK_RUN_STORAGE_VERSION ||
+    (run as Record<string, unknown>).status === 'completed'
+  );
 }
 
 const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;

@@ -181,6 +181,39 @@ describe('TaskService email trigger runtime state', () => {
     jest.restoreAllMocks();
   });
 
+  it('normalizes legacy completed run statuses to succeeded at the storage boundary', async () => {
+    const task = await taskService.createTask({
+      name: 'Normalize completed run',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    const runId = 'legacy-completed-run';
+    const runsDatabase = `task-runs/${task.id}`;
+    await storageManager.put(runsDatabase, `run:${runId}`, {
+      id: runId,
+      taskId: task.id,
+      status: 'completed',
+      startedAt: '2026-08-08T16:00:00.000Z',
+      chatSessionId: 'session-completed',
+      logs: [],
+      storageVersion: 2,
+    });
+
+    await expect(taskService.getTaskRun(task.id, runId)).resolves.toMatchObject({
+      id: runId,
+      status: 'succeeded',
+    });
+    await expect(storageManager.get(runsDatabase, `run:${runId}`)).resolves.toMatchObject({
+      status: 'succeeded',
+    });
+    await expect(
+      taskService.recordTaskRun(task.id, {
+        id: 'new-invalid-completed-run',
+        status: 'completed',
+      } as any)
+    ).resolves.toMatchObject({ status: 'succeeded' });
+  });
+
   it('limits bundled managed workspace tasks to the current device workspace ids', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-workspaces-'));
     writeBundledWorkspace(bundleRoot, {

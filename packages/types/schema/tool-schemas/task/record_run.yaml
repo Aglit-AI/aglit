@@ -20,6 +20,43 @@ $defs:
       run:
         type: object
         description: Task run payload.
+        additionalProperties: false
+        required:
+          - status
+        properties:
+          id:
+            type: string
+          taskId:
+            type: string
+          status:
+            type: string
+            enum:
+              - pending
+              - running
+              - succeeded
+              - failed
+              - cancelled
+          startedAt:
+            type: string
+          finishedAt:
+            type: string
+          summary:
+            type: string
+          errorDetails:
+            type: string
+          chatSessionId:
+            type: string
+          triggerSnapshot:
+            type: object
+            additionalProperties: true
+          actionSnapshot:
+            type: object
+            additionalProperties: true
+          logs:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
   P1TaskRecordRunOutput:
     type: object
     required:

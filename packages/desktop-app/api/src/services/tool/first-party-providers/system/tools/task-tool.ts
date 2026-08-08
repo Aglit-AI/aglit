@@ -2609,6 +2609,11 @@ export class TaskTool extends BaseTool {
     if (!payload.status) {
       return this.createErrorResult('run.status is required for record_run action');
     }
+    if (!['pending', 'running', 'succeeded', 'failed', 'cancelled'].includes(payload.status)) {
+      return this.createErrorResult(
+        'run.status must be one of: pending, running, succeeded, failed, cancelled'
+      );
+    }
 
     const task = await this.resolveAccessibleTask(taskId, args);
     if (!task) {
