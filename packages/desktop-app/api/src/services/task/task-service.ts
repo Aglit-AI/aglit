@@ -140,6 +140,10 @@ function appendTaskServiceDebugLog(event: string, details: Record<string, unknow
 type ManagedTaskRuntimeState = {
   nextRunAt?: string;
   lastRunAt?: string;
+  latestRunStatus?: TaskRunDetail['status'];
+  latestRunStartedAt?: string;
+  latestRunFinishedAt?: string;
+  latestRunSummary?: string;
   chatSessionId?: string;
   latestRunChatSessionId?: string;
   status?: TaskStatus;
@@ -2023,6 +2027,18 @@ export class TaskService {
       ...(runtime.resolutionNote !== undefined ? { resolutionNote: runtime.resolutionNote } : {}),
       ...(runtime.nextRunAt !== undefined ? { nextRunAt: runtime.nextRunAt } : {}),
       ...(runtime.lastRunAt !== undefined ? { lastRunAt: runtime.lastRunAt } : {}),
+      ...(runtime.latestRunStatus !== undefined
+        ? { latestRunStatus: runtime.latestRunStatus }
+        : {}),
+      ...(runtime.latestRunStartedAt !== undefined
+        ? { latestRunStartedAt: runtime.latestRunStartedAt }
+        : {}),
+      ...(runtime.latestRunFinishedAt !== undefined
+        ? { latestRunFinishedAt: runtime.latestRunFinishedAt }
+        : {}),
+      ...(runtime.latestRunSummary !== undefined
+        ? { latestRunSummary: runtime.latestRunSummary }
+        : {}),
       ...(runtime.chatSessionId !== undefined ? { chatSessionId: runtime.chatSessionId } : {}),
       ...(runtime.latestRunChatSessionId !== undefined
         ? { latestRunChatSessionId: runtime.latestRunChatSessionId }
@@ -3915,6 +3931,12 @@ export class TaskService {
       updatedTask = {
         ...task,
         lastRunAt: recordedLastRunAt,
+        latestRunStatus: run.status,
+        latestRunStartedAt: run.startedAt,
+        ...(run.finishedAt
+          ? { latestRunFinishedAt: run.finishedAt }
+          : { latestRunFinishedAt: undefined }),
+        latestRunSummary: run.summary,
         ...(canonicalTaskChatSessionId
           ? {
               chatSessionId: canonicalTaskChatSessionId,
@@ -3933,6 +3955,10 @@ export class TaskService {
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
         lastRunAt: shouldRecordLastRunAt ? (run.finishedAt ?? run.startedAt) : runtime.lastRunAt,
+        latestRunStatus: run.status,
+        latestRunStartedAt: run.startedAt,
+        latestRunFinishedAt: run.finishedAt,
+        latestRunSummary: run.summary,
         ...(canonicalTaskChatSessionId ? { chatSessionId: canonicalTaskChatSessionId } : {}),
         ...(resolvedChatSessionId
           ? { latestRunChatSessionId: resolvedChatSessionId }
