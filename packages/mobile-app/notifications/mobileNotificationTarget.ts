@@ -118,6 +118,25 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
     }
     const deviceId = readNonEmptyString(data, 'deviceId');
     const workspaceId = readNonEmptyString(data, 'workspaceId');
+    if (deviceId && workspaceId && url.hostname === 'session') {
+      const sessionId =
+        readNonEmptyString(data, 'sessionId') ??
+        url.pathname
+          .split('/')
+          .filter(Boolean)
+          .at(1);
+      if (sessionId) {
+        url.searchParams.delete('deviceId');
+        url.searchParams.delete('workspaceId');
+        if (hasProofImage(data) && !url.searchParams.has('audit')) {
+          url.searchParams.set('audit', '1');
+        }
+        const query = url.searchParams.toString();
+        return `aglit-ai://devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(
+          workspaceId
+        )}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
+      }
+    }
     if (deviceId && url.hostname !== 'devices' && !url.searchParams.has('deviceId')) {
       url.searchParams.set('deviceId', deviceId);
     }

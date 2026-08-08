@@ -1772,12 +1772,18 @@ function AppContent(): React.JSX.Element {
         });
         return false;
       }
+      const targetWorkspaceId = target.workspaceId?.trim();
+      if (!targetWorkspaceId) {
+        console.warn('[Notifications] Cannot open session notification without a workspace', {
+          deviceId: targetDeviceId,
+          sessionId: target.sessionId,
+        });
+        return false;
+      }
 
       activeRemoteDeviceIdRef.current = targetDeviceId;
       setActiveRemoteDeviceId(targetDeviceId);
-      if (target.workspaceId) {
-        setSelectedWorkspaceId(target.workspaceId);
-      }
+      setSelectedWorkspaceId(targetWorkspaceId);
 
       const session = remoteSessionByDeviceRef.current[targetDeviceId];
       const hasRemoteMaterial = Boolean(
@@ -1801,7 +1807,7 @@ function AppContent(): React.JSX.Element {
         agentId: target.agentId,
         title: 'Session',
         deviceId: targetDeviceId,
-        workspaceId: target.workspaceId ?? selectedWorkspaceId ?? undefined,
+        workspaceId: targetWorkspaceId,
         sessionId: target.sessionId,
         mode: target.mode,
         audit: target.audit === true,

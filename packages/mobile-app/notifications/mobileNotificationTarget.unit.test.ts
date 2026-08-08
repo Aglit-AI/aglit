@@ -15,7 +15,7 @@ test('preserves an explicit notification deep link without additional context', 
   assert.equal(buildMobileNotificationDeepLink({ deepLink, sessionId: 'ignored' }), deepLink);
 });
 
-test('enriches a legacy session link with remote scope and encrypted proof audit intent', () => {
+test('canonicalizes a legacy session link with explicit remote scope', () => {
   assert.equal(
     buildMobileNotificationDeepLink({
       deepLink: 'aglit-ai://session/agent-1/session-1?mode=chat',
@@ -23,7 +23,7 @@ test('enriches a legacy session link with remote scope and encrypted proof audit
       workspaceId: 'workspace-1',
       proofImageUrl: '/session-assets/agent-1/session-1/proof.png',
     }),
-    'aglit-ai://session/agent-1/session-1?mode=chat&deviceId=device-1&workspaceId=workspace-1&audit=1'
+    'aglit-ai://devices/device-1/workspaces/workspace-1/chats/session-1?mode=chat&audit=1'
   );
 });
 
