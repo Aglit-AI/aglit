@@ -50,11 +50,14 @@ test('unlock tries a verified no-passcode swipe before requiring credentials', (
   const unlockEnd = bridgeSource.indexOf('\nasync function typeWithHidKeyboard', unlockStart);
   const unlockSource = bridgeSource.slice(unlockStart, unlockEnd);
 
-  assert.match(unlockSource, /const noPasscodeUnlock = await unlockWithoutPasscode\(udid\)/);
+  assert.match(
+    unlockSource,
+    /const noPasscodeUnlock = await unlockWithoutPasscode\(udid, bundleId\)/
+  );
   assert.match(unlockSource, /if \(noPasscodeUnlock\.ok\)/);
   assert.match(unlockSource, /if \(!effectivePasscode\)/);
   assert.ok(
-    unlockSource.indexOf('await unlockWithoutPasscode(udid)') <
+    unlockSource.indexOf('await unlockWithoutPasscode(udid, bundleId)') <
       unlockSource.indexOf('if (!effectivePasscode)'),
     'swipe-up unlock must run before passcode lookup becomes a blocker'
   );
@@ -126,6 +129,14 @@ test('indexed text entry preserves visual order across regular and secure fields
     setValueSource,
     /\/\/XCUIElementTypeTextField \| \/\/XCUIElementTypeSecureTextField \| \/\/XCUIElementTypeTextView/
   );
+  assert.match(
+    setValueSource,
+    /if \(bundle_id or expected_bundle_id\) == "com\.apple\.mobilesafari"/
+  );
+  assert.match(
+    setValueSource,
+    /\/\/XCUIElementTypeTextField\[not\(@label='Address'\) and not\(@name='TabBarItemTitle'\)\]/
+  );
   assert.doesNotMatch(setValueSource, /for class_name in/);
   assert.match(setValueSource, /nonlocal element_id/);
   assert.match(setValueSource, /element_id = await find_target\(\)/);
@@ -146,17 +157,22 @@ test('indexed text entry preserves visual order across regular and secure fields
   assert.match(setValueSource, /actual == text/);
   assert.match(
     bridgeSource,
-    /AGLIT_IOS_WDA_TIMEOUT_MS \|\| '5000'/,
-    'interactive WDA actions must finish before the 10s tool soft-timeout'
+    /executionPayload\.expectedBundleId[\s\S]*runnerState\.sessionTarget === sessionTarget/,
+    'indexed entry must not reuse a WDA session bound to another foreground app'
   );
   assert.match(
     bridgeSource,
-    /Math\.min\([\s\S]*configuredWdaTimeoutMs[\s\S]*5000[\s\S]*\)/,
-    'legacy LaunchAgents with a 12s override must also stay below the tool soft-timeout'
+    /AGLIT_IOS_WDA_TIMEOUT_MS \|\| '15000'/,
+    'physical WDA startup must use a bounded request that can safely defer'
+  );
+  assert.match(
+    bridgeSource,
+    /Math\.min\([\s\S]*Math\.max\([\s\S]*configuredWdaTimeoutMs[\s\S]*15000[\s\S]*\)[\s\S]*30000[\s\S]*\)/,
+    'physical WDA startup must remain bounded even when a host override is stale'
   );
   assert.match(bridgeSource, /Promise\.race\(\[/);
   assert.match(bridgeSource, /pending: true/);
-  assert.match(bridgeSource, /if \(!ready\.pending\) stopWdaRunner/);
+  assert.match(bridgeSource, /if \(!ready\.pending\) await stopWdaRunner/);
 });
 
 test('WebView selector taps use the logical element rect instead of XCTest hosted-view scaling', () => {

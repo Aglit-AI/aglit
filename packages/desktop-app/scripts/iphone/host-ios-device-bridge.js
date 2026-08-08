@@ -2442,13 +2442,23 @@ async def main():
                     # A class-by-class query groups all regular fields before secure
                     # fields, so targetIndex can select the wrong visual input (for
                     # example, an OTP field after an email field). A single XPath union
-                    # preserves the accessibility tree's document order.
+                    # preserves the accessibility tree's document order. Safari also
+                    # exposes its address bar as a text field ahead of page content;
+                    # scope indexed actions to the WebView so index 0 remains the first
+                    # input in the loaded page rather than browser chrome.
+                    indexed_input_xpath = (
+                        "//XCUIElementTypeTextField[not(@label='Address') and not(@name='TabBarItemTitle')] | "
+                        "//XCUIElementTypeSecureTextField[not(@label='Address') and not(@name='TabBarItemTitle')] | "
+                        "//XCUIElementTypeTextView[not(@label='Address') and not(@name='TabBarItemTitle')]"
+                        if (bundle_id or expected_bundle_id) == "com.apple.mobilesafari"
+                        else "//XCUIElementTypeTextField | //XCUIElementTypeSecureTextField | //XCUIElementTypeTextView"
+                    )
                     elements = await client._request_json(
                         "POST",
                         f"/session/{session_id}/elements",
                         {
                             "using": "xpath",
-                            "value": "//XCUIElementTypeTextField | //XCUIElementTypeSecureTextField | //XCUIElementTypeTextView",
+                            "value": indexed_input_xpath,
                         },
                     )
                     values = elements.get("value", [])
@@ -2870,16 +2880,16 @@ async function runWdaAction(udid, payload) {
         const sessionTarget =
           executionPayload.systemUi || executionPayload.bundleId === 'com.apple.springboard'
             ? 'com.apple.springboard'
-            : executionPayload.bundleId || '__active_application__';
+            : executionPayload.expectedBundleId ||
+              executionPayload.bundleId ||
+              '__active_application__';
         const canReuseSession =
           payload.forceFreshSession !== true &&
           runnerState.sessionId &&
-          // An attach-only action is deliberately app-neutral. Reusing the live
-          // WDA session avoids deleting/recreating a session merely to tap the
-          // application that is already in front.
-          ((sessionTarget === '__active_application__' &&
-            runnerState.sessionTarget !== 'com.apple.springboard') ||
-            runnerState.sessionTarget === sessionTarget);
+          // A WDA session created for a concrete bundle can foreground that app
+          // when reused. Require exact target identity so an attach-only Safari
+          // action cannot resolve fields against a stale React Native session.
+          runnerState.sessionTarget === sessionTarget;
         const result = await runWdaPythonAction(
           udid,
           {
