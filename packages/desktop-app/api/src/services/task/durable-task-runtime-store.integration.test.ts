@@ -499,6 +499,38 @@ describe('durable task runtime SQLite worker integration', () => {
     });
   });
 
+  it('converges only terminal failure states to successful persisted run truth', async () => {
+    const backend = await createBackend();
+    await enqueue(backend, 'terminal-success-convergence', 1);
+    await backend.taskRuntime('run.set-state', {
+      runId: 'terminal-success-convergence',
+      state: 'cancelled',
+    });
+
+    await expect(
+      backend.taskRuntime<boolean>('run.converge-success', {
+        runId: 'terminal-success-convergence',
+      })
+    ).resolves.toBe(true);
+    await expect(
+      backend.taskRuntime<RunRow>('run.get', { runId: 'terminal-success-convergence' })
+    ).resolves.toMatchObject({ state: 'succeeded' });
+
+    await enqueue(backend, 'paused-success-convergence', 1);
+    await backend.taskRuntime('run.set-state', {
+      runId: 'paused-success-convergence',
+      state: 'paused',
+    });
+    await expect(
+      backend.taskRuntime<boolean>('run.converge-success', {
+        runId: 'paused-success-convergence',
+      })
+    ).resolves.toBe(false);
+    await expect(
+      backend.taskRuntime<RunRow>('run.get', { runId: 'paused-success-convergence' })
+    ).resolves.toMatchObject({ state: 'paused' });
+  });
+
   it('serializes claims and notification idempotency across real child processes', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-durable-shared-'));
     roots.push(root);

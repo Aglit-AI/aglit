@@ -214,6 +214,42 @@ describe('TaskService email trigger runtime state', () => {
     ).resolves.toMatchObject({ status: 'succeeded' });
   });
 
+  it('converges a legacy cancelled durable row after recording successful run truth', async () => {
+    const task = await taskService.createTask({
+      name: 'Converge successful run',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    const runId = 'legacy-cancelled-durable-run';
+    await storageManager.taskRuntime('run.enqueue', {
+      id: runId,
+      taskId: task.id,
+      sessionId: 'session-success',
+      triggerKind: 'manual',
+      triggerKey: runId,
+      priority: 0,
+      availableAt: Date.now(),
+      enqueuedAt: Date.now(),
+    });
+    await storageManager.taskRuntime('run.set-state', { runId, state: 'cancelled' });
+
+    await taskService.recordTaskRun(task.id, {
+      id: runId,
+      taskId: task.id,
+      status: 'succeeded',
+      startedAt: '2026-08-08T16:00:00.000Z',
+      finishedAt: '2026-08-08T16:01:00.000Z',
+      chatSessionId: 'session-success',
+      logs: [],
+    });
+
+    await expect(storageManager.taskRuntime('run.get', { runId })).resolves.toMatchObject({
+      id: runId,
+      state: 'succeeded',
+      session_id: 'session-success',
+    });
+  });
+
   it('limits bundled managed workspace tasks to the current device workspace ids', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-workspaces-'));
     writeBundledWorkspace(bundleRoot, {

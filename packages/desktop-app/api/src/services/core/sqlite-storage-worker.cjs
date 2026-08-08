@@ -889,6 +889,26 @@ function executeTaskRuntime(action, payload) {
       now
     );
   }
+  if (action === 'run.converge-success') {
+    // A successful persisted TaskRun is the terminal source of truth. Older scheduler builds
+    // could classify the paired durable row as cancelled after accepting the legacy run status
+    // `completed`. Repair only terminal failure/cancellation states here: paused and live states
+    // can represent an intentional clarification handoff or an active provider and must never be
+    // finalized as a side effect of projection writes.
+    const runId = String(payload.runId);
+    const result = database
+      .prepare(
+        `UPDATE task_runtime_runs SET state = 'succeeded', owner_id = NULL,
+          lease_expires_at = NULL, provider_pid = NULL,
+          finished_at = COALESCE(finished_at, ?), updated_at = ?
+         WHERE id = ? AND state IN ('failed', 'cancelled')`
+      )
+      .run(now, now, runId);
+    if (Number(result.changes) > 0) {
+      database.prepare('DELETE FROM task_runtime_leases WHERE run_id = ?').run(runId);
+    }
+    return Number(result.changes) > 0;
+  }
   if (action === 'run.set-state') {
     const state = String(payload.state);
     const terminal = state === 'succeeded' || state === 'failed' || state === 'cancelled';

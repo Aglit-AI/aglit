@@ -3985,6 +3985,13 @@ export class TaskService {
 
     await this.storageManager.put(runsDb, this.getRunKey(runId), run);
 
+    if (run.status === 'succeeded') {
+      // Keep the durable scheduler row aligned with the accepted task-run projection. This is a
+      // narrow terminal correction: the storage action repairs only legacy failed/cancelled rows
+      // and intentionally leaves waiting, running, and clarification-paused rows untouched.
+      await this.storageManager.taskRuntime<boolean>('run.converge-success', { runId });
+    }
+
     const shouldRecordLastRunAt =
       run.status === 'running' ||
       run.status === 'succeeded' ||
