@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import { WEBRTC_RETRY_EVENT, getWebRtcLiveStreamKey } from './webRtcLiveStreamState';
+import { shouldKeepWebRtcViewerActive } from './useWebRtcLiveStreamViewerHelpers';
 
 type UseWebRtcViewerStateOptions = {
   sessionId?: string | null;
@@ -9,35 +10,19 @@ type UseWebRtcViewerStateOptions = {
 };
 
 export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerStateOptions) => {
-  const shouldSuspendForBackground = (() => {
-    if (typeof window === 'undefined') {
-      return true;
-    }
-    const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-    if (typeof mobileState === 'string') {
-      return true;
-    }
-    return Boolean((window as { electronAPI?: unknown }).electronAPI);
-  })();
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
   const [webRtcConnected, setWebRtcConnected] = useState(false);
   const [webRtcBootstrapping, setWebRtcBootstrapping] = useState(false);
   const [webRtcUnavailableMessage, setWebRtcUnavailableMessage] = useState<string | null>(null);
   const [webRtcClientActive, setWebRtcClientActive] = useState(() => {
-    if (
-      shouldSuspendForBackground &&
-      typeof document !== 'undefined' &&
-      document.visibilityState === 'hidden'
-    ) {
-      return false;
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return true;
     }
-    if (typeof window !== 'undefined') {
-      const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      if (typeof mobileState === 'string' && mobileState === 'background') {
-        return false;
-      }
-    }
-    return true;
+    const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
+    return shouldKeepWebRtcViewerActive({
+      mobileState: typeof mobileState === 'string' ? mobileState : undefined,
+      visibilityState: document.visibilityState,
+    });
   });
   const [restartNonce, setRestartNonce] = useState(0);
 
@@ -89,13 +74,10 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
 
     const computeIsActive = (): boolean => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      if (typeof mobileState === 'string') {
-        return mobileState !== 'background' && document.visibilityState !== 'hidden';
-      }
-      if (!shouldSuspendForBackground) {
-        return true;
-      }
-      return document.visibilityState !== 'hidden';
+      return shouldKeepWebRtcViewerActive({
+        mobileState: typeof mobileState === 'string' ? mobileState : undefined,
+        visibilityState: document.visibilityState,
+      });
     };
 
     const updateActiveState = () => {
@@ -106,17 +88,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     };
 
     const handlePageHide = () => {
-      const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      if (typeof mobileState === 'string') {
-        if (mobileState === 'background') {
-          setWebRtcClientActive(false);
-        }
-        return;
-      }
-
-      if (shouldSuspendForBackground && Boolean((window as { electronAPI?: unknown }).electronAPI)) {
-        setWebRtcClientActive(false);
-      }
+      setWebRtcClientActive(false);
     };
 
     updateActiveState();

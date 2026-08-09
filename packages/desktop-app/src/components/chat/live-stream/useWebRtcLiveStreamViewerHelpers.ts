@@ -93,6 +93,14 @@ export const shouldRunWebRtcViewerReconnect = ({
   visibilityState: DocumentVisibilityState | undefined;
 }): boolean => visibilityState !== 'hidden';
 
+export const shouldKeepWebRtcViewerActive = ({
+  mobileState,
+  visibilityState,
+}: {
+  mobileState: string | undefined;
+  visibilityState: DocumentVisibilityState | undefined;
+}): boolean => visibilityState !== 'hidden' && mobileState !== 'background';
+
 export const shouldPreserveWebRtcViewerWhenHidden = ({
   streamType,
 }: {

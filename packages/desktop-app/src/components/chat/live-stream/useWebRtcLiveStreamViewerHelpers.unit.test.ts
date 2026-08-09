@@ -5,6 +5,7 @@ import {
   WEBRTC_IDLE_STOP_GRACE_MS,
   getWebRtcViewerStopDelay,
   isWebRtcViewerTransportAuthReady,
+  shouldKeepWebRtcViewerActive,
   shouldPrimeRemoteSessionAuth,
   shouldPreserveWebRtcViewerWhenHidden,
   shouldReconnectWebRtcAfterInputChannelLoss,
@@ -29,6 +30,18 @@ describe('getWebRtcViewerStopDelay', () => {
 });
 
 describe('WebRTC viewer visibility lifecycle', () => {
+  it('deactivates every hidden viewer, including remote web tabs', () => {
+    expect(
+      shouldKeepWebRtcViewerActive({ visibilityState: 'hidden', mobileState: undefined })
+    ).toBe(false);
+    expect(
+      shouldKeepWebRtcViewerActive({ visibilityState: 'visible', mobileState: 'background' })
+    ).toBe(false);
+    expect(
+      shouldKeepWebRtcViewerActive({ visibilityState: 'visible', mobileState: undefined })
+    ).toBe(true);
+  });
+
   it('does not run reconnect work while hidden', () => {
     expect(shouldRunWebRtcViewerReconnect({ visibilityState: 'hidden' })).toBe(false);
   });
