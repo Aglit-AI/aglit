@@ -1230,7 +1230,7 @@ describe('User management auth routes', () => {
     expect(payload.scopes).toEqual(['openid', 'email', 'profile']);
   });
 
-  it('preserves the persisted Google refresh token for native identity token login', async () => {
+  it('keeps Google provider refresh credentials separate from native app session refresh', async () => {
     const env = createEnv();
     const nowIso = new Date().toISOString();
     const email = 'native-existing-login@example.com';
@@ -1301,15 +1301,14 @@ describe('User management auth routes', () => {
     expect(payload.sessionId).toBe('session-google-native-existing');
     expect(payload.csrfToken).toBe('csrf-token');
     expect(payload.accessToken).toBeUndefined();
-    expect(payload.refreshToken).toBe('stale-google-refresh-token');
+    expect(payload.refreshToken).toBe('aglit_email_refresh_test');
     expect(mockAuthService.storeSessionTokens).toHaveBeenCalledWith(
       'session-google-native-existing',
-      {
+      expect.objectContaining({
         accessToken: undefined,
-        refreshToken: 'stale-google-refresh-token',
+        refreshToken: 'aglit_email_refresh_test',
         expiresInSeconds: undefined,
-        expiresAt: undefined,
-      }
+      })
     );
 
     const persistedUser = await env.USER_REGISTRY.get('user:' + userId, 'json');
@@ -1353,6 +1352,12 @@ describe('User management auth routes', () => {
     expect(mockAuthService.verifyGoogleLoginIdentityToken).toHaveBeenCalledWith(
       'native-mobile-id-token',
       ['login-ios-client', 'login-android-client']
+    );
+    const payload = (await response.json()) as { refreshToken?: string };
+    expect(payload.refreshToken).toBe('aglit_email_refresh_test');
+    expect(mockAuthService.storeSessionTokens).toHaveBeenCalledWith(
+      'session-google-native-mobile',
+      expect.objectContaining({ refreshToken: 'aglit_email_refresh_test' })
     );
   });
 
@@ -2206,6 +2211,56 @@ describe('User management auth routes', () => {
       'session-123',
       expect.objectContaining({ refreshToken: 'aglit_email_refresh_rotated' })
     );
+  });
+
+  it('rotates app session refresh credentials independently of the restored provider', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'user:google_google-user-1',
+      JSON.stringify({
+        id: 'google_google-user-1',
+        userId: 'google-user-1',
+        email: 'google-user@example.com',
+        firstName: 'Google',
+        lastName: 'User',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('google-user@example.com', 'google_google-user-1');
+    (mockAuthService.rotateEmailSessionRefreshToken as any).mockResolvedValueOnce({
+      record: {
+        userId: 'google_google-user-1',
+        email: 'google-user@example.com',
+        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      },
+      refreshToken: 'aglit_email_refresh_rotated_google',
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+
+    const response = await app.request(
+      '/refresh-token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'google',
+          refreshToken: 'aglit_email_refresh_original_google',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      success: true,
+      refreshToken: 'aglit_email_refresh_rotated_google',
+    });
+    expect(mockAuthService.refreshAccessToken).not.toHaveBeenCalled();
   });
 
   it('rejects Apple refresh requests when the private key is missing', async () => {

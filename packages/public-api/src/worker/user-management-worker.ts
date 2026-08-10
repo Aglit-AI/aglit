@@ -5373,9 +5373,12 @@ app.post('/create-with-oauth', async c => {
             : provider === 'microsoft'
               ? accessToken || user.microsoftAccessToken
               : accessToken || user.xAccessToken;
+    const nativeGoogleSessionRefresh = usedNativeGoogleLoginIdentityToken
+      ? await authService.createEmailSessionRefreshToken(user)
+      : null;
     const effectiveRefreshToken =
       provider === 'google'
-        ? refreshToken || user.googleRefreshToken
+        ? nativeGoogleSessionRefresh?.refreshToken || refreshToken || user.googleRefreshToken
         : provider === 'apple'
           ? refreshToken || user.appleRefreshToken
           : provider === 'x'
@@ -5526,7 +5529,7 @@ app.post('/create-with-oauth', async c => {
         accessToken: effectiveAccessToken,
         refreshToken: effectiveRefreshToken,
         expiresInSeconds: effectiveExpiresInSeconds,
-        expiresAt: effectiveAccessTokenExpiresAt,
+        expiresAt: nativeGoogleSessionRefresh?.expiresAt || effectiveAccessTokenExpiresAt,
       })
       .catch(error => {
         console.warn('[Hono] Failed to persist session tokens for user', user.email, error);
@@ -5667,7 +5670,7 @@ app.post('/refresh-token', async c => {
     const authService = c.get('authService');
     const userService = c.get('userService');
 
-    if (authProvider === 'email') {
+    if (authProvider === 'email' || refreshToken.startsWith('aglit_email_refresh_')) {
       const rotated = await authService.rotateEmailSessionRefreshToken(refreshToken);
       if (!rotated) {
         return c.json({ error: 'Unauthorized', message: 'Invalid or expired refresh token' }, 401);
