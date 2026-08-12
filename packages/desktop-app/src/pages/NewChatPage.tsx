@@ -1084,6 +1084,7 @@ type NewChatFocusedStreamStageProps = {
   fullscreenLiveStreamId: string | null;
   workspaceId?: string | null;
   deviceId?: string | null;
+  employeeName?: string | null;
   failureSessionId?: string | null;
   allStreams: LiveStream[];
   onToggleFullscreen: (streamId: string) => void;
@@ -1104,6 +1105,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
   fullscreenLiveStreamId,
   workspaceId,
   deviceId,
+  employeeName,
   failureSessionId,
   allStreams,
   onToggleFullscreen,
@@ -1196,6 +1198,8 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             showAppPickerControl={false}
             workspaceId={workspaceId}
             deviceId={deviceId}
+            employeeName={employeeName}
+            onRetryConnection={onRetry}
             className="h-full overflow-hidden border-0 bg-transparent shadow-none"
             onClose={onClose}
             onOpenStream={onOpenStream}
@@ -1277,6 +1281,7 @@ function areEqualNewChatFocusedStreamStageProps(
     previous.fullscreenLiveStreamId === next.fullscreenLiveStreamId &&
     previous.workspaceId === next.workspaceId &&
     previous.deviceId === next.deviceId &&
+    previous.employeeName === next.employeeName &&
     previous.failureSessionId === next.failureSessionId &&
     previous.allStreams === next.allStreams &&
     previous.onToggleFullscreen === next.onToggleFullscreen &&
@@ -2200,8 +2205,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setRemotePrimaryAssistant(null);
       return;
     }
+    let cancelled = false;
     setRemotePrimaryAssistant(null);
-  }, [isDefaultSelectedWorkspace, selectedWorkspace.id]);
+    void runtimeAPI
+      .getAgent(primaryAssistantId)
+      .then(agent => {
+        if (!cancelled) {
+          setRemotePrimaryAssistant(agent);
+        }
+      })
+      .catch(error => {
+        if (!cancelled) {
+          console.warn('[NewChatPage] Failed to load remote primary assistant metadata:', error);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDefaultSelectedWorkspace, primaryAssistantId, selectedWorkspace.id]);
   const workspaceAgents = React.useMemo<WorkspaceAssistantOption[]>(() => {
     const shouldUseWorkspaceResourceAgents =
       !isDefaultSelectedWorkspace ||
@@ -2659,6 +2680,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => agents.find(candidate => candidate.id === agentId) || null,
     [agentId, agents]
   );
+  const primaryAssistantAgentRecord = React.useMemo(
+    () =>
+      agents.find(candidate =>
+        matchesPrimaryAssistantAgentId(primaryAssistantId, { id: candidate.id })
+      ) || null,
+    [agents, primaryAssistantId]
+  );
   const referencePrimaryAgent = React.useMemo(
     () =>
       !isDefaultSelectedWorkspace
@@ -2780,10 +2808,33 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedAssistant?.shortDescription,
     selectedWorkspace.primaryAssistantShortDescription,
   ]);
-  const fallbackWorkspaceExamplePhrases = !isDefaultSelectedWorkspace
-    ? selectedWorkspace.primaryAssistantExamplePhrases
-    : agentId === primaryAssistantId
+  const isResolvedPrimaryAssistant = matchesPrimaryAssistantAgentId(primaryAssistantId, {
+    id: remoteResolvedContext?.resolvedAgentId,
+  });
+  const normalizedPrimaryAssistantName = stripTrailingWorkspaceSuffix(
+    selectedWorkspace.primaryAssistantName ||
+      remotePrimaryAssistant?.name ||
+      referencePrimaryAgentName
+  )?.toLowerCase();
+  const isNamedPrimaryAssistant =
+    Boolean(normalizedPrimaryAssistantName) &&
+    [
+      remoteResolvedContext?.resolvedAgentName,
+      selectedAssistant?.name,
+      selectedAgentRecordName,
+    ].some(
+      name => stripTrailingWorkspaceSuffix(name)?.toLowerCase() === normalizedPrimaryAssistantName
+    );
+  const fallbackWorkspaceExamplePhrases =
+    !isDefaultSelectedWorkspace ||
+    matchesPrimaryAssistantAgentId(primaryAssistantId, { id: agentId }) ||
+    isResolvedPrimaryAssistant ||
+    isNamedPrimaryAssistant
       ? selectedWorkspace.primaryAssistantExamplePhrases
+      : undefined;
+  const fallbackPrimaryAssistantAgentExamplePhrases =
+    fallbackWorkspaceExamplePhrases !== undefined
+      ? primaryAssistantAgentRecord?.examplePhrases
       : undefined;
   const fallbackSessionProvider = React.useMemo<Provider>(
     () => normalizeSessionProvider(selectedAgentRecord?.providerSettings?.chatProvider),
@@ -2795,18 +2846,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
       collectExamplePhraseStrings(
         undefined,
         selectedAssistant?.examplePhrases,
+        selectedAgentRecord?.examplePhrases,
         remoteResolvedContext?.resolvedAgentExamplePhrases,
         remotePrimaryAssistant?.examplePhrases,
         referencePrimaryAgent?.examplePhrases,
         fallbackWorkspaceExamplePhrases,
+        fallbackPrimaryAssistantAgentExamplePhrases,
         detectedCliExamplePhrases
       ),
     [
       fallbackWorkspaceExamplePhrases,
+      fallbackPrimaryAssistantAgentExamplePhrases,
       detectedCliExamplePhrases,
       referencePrimaryAgent?.examplePhrases,
       remoteResolvedContext?.resolvedAgentExamplePhrases,
       remotePrimaryAssistant?.examplePhrases,
+      selectedAgentRecord?.examplePhrases,
       selectedAssistant?.examplePhrases,
     ]
   );
@@ -2817,19 +2872,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const heroPhrases = collectExamplePhraseStrings(
       { tagFilter: 'hero' },
       selectedAssistant?.examplePhrases,
+      selectedAgentRecord?.examplePhrases,
       remoteResolvedContext?.resolvedAgentExamplePhrases,
       remotePrimaryAssistant?.examplePhrases,
       referencePrimaryAgent?.examplePhrases,
-      fallbackWorkspaceExamplePhrases
+      fallbackWorkspaceExamplePhrases,
+      fallbackPrimaryAssistantAgentExamplePhrases
     );
     return heroPhrases.length > 0 ? heroPhrases : agentExamplePhrases;
   }, [
     agentExamplePhrases,
     agentId,
     fallbackWorkspaceExamplePhrases,
+    fallbackPrimaryAssistantAgentExamplePhrases,
     referencePrimaryAgent?.examplePhrases,
     remoteResolvedContext?.resolvedAgentExamplePhrases,
     remotePrimaryAssistant?.examplePhrases,
+    selectedAgentRecord?.examplePhrases,
     selectedAssistant?.examplePhrases,
   ]);
   const rotatingComposerExamplePhrase = useIntervalRotation(
@@ -2852,7 +2911,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       missingWorkspaceAgentsRefreshRef.current = null;
       return;
     }
-    if (workspaceAgents.length > 0) {
+    if (workspaceAgents.length > 0 && primaryAssistantAgentRecord) {
       missingWorkspaceAgentsRefreshRef.current = null;
       return;
     }
@@ -2860,10 +2919,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return;
     }
     missingWorkspaceAgentsRefreshRef.current = selectedWorkspace.id;
-    void refreshAgents().catch(error => {
+    void refreshAgents({ force: true }).catch(error => {
       console.warn('[NewChatPage] Failed to refresh missing workspace agents:', error);
     });
-  }, [isDefaultSelectedWorkspace, refreshAgents, selectedWorkspace.id, workspaceAgents.length]);
+  }, [
+    isDefaultSelectedWorkspace,
+    primaryAssistantAgentRecord,
+    refreshAgents,
+    selectedWorkspace.id,
+    workspaceAgents.length,
+  ]);
   const scopedTasks = React.useMemo(
     () =>
       tasks.filter(task => {
@@ -8102,6 +8167,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   fullscreenLiveStreamId={fullscreenLiveStreamId}
                   workspaceId={embeddedStreamWorkspaceId}
                   deviceId={headerSelectorSelectedDeviceId}
+                  employeeName={selectedAssistant?.name ?? selectedAssistantId}
                   failureSessionId={
                     concreteRouteSessionId ??
                     draftSessionId ??

@@ -152,6 +152,11 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain('role="status" aria-live="polite"');
   });
 
+  it('keeps bottom breathing room around the web chat shell', () => {
+    expect(newChatPageSource).toContain("'px-5 pb-5 pt-4 sm:px-7 sm:pb-7'");
+    expect(newChatPageSource).not.toContain("'px-5 pb-0 pt-4 sm:px-7 sm:pb-0'");
+  });
+
   it('keeps the primary desktop live on compact and mobile surfaces', () => {
     expect(newChatPageSource).toContain('const shouldUseCompactStreamStage = false;');
     expect(newChatPageSource).toContain(
@@ -261,7 +266,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(indexCss).toContain("[data-aglit-remote-stream-media='true']");
   });
 
-  it('keeps standard shell padding until fullscreen stream mode takes over', () => {
+  it('keeps web shell padding until fullscreen stream mode takes over', () => {
     const shellMatches =
       newChatPageSource.match(/aglit-new-chat-main-shell[^\n]+px-5 pb-5 pt-4 sm:px-7 sm:pb-7/g) ??
       [];
@@ -397,9 +402,10 @@ describe('NewChatPage stream and composer layout', () => {
     expect(composerDockRule).toContain('z-index: 20');
   });
 
-  it('uses the horizontal spacing tokens for the bottom edge at each breakpoint', () => {
+  it('keeps the web stream framed while the composer retains its safe-area inset', () => {
     expect(newChatPageSource).toContain('px-5 pb-5 pt-4 sm:px-7 sm:pb-7');
-    expect(newChatPageSource).not.toContain('sm:pb-12');
+    expect(newChatPageSource).not.toContain('px-5 pb-0 pt-4 sm:px-7 sm:pb-0');
+    expect(indexCss).toContain('bottom: max(0.5rem, env(safe-area-inset-bottom))');
   });
 
   it('prefers the stream session for webrtc signaling on new chat streams', () => {
@@ -552,6 +558,7 @@ describe('NewChatPage stream and composer layout', () => {
     );
     expect(webRtcPlayerSource).toContain('width: `calc(100% - ${fullscreenActionRailWidth}px)`');
     expect(webRtcPlayerSource).toContain('data-testid="webrtc-live-stream-expand-button"');
+    expect(webRtcPlayerSource).toContain('onTouchEnd={handleFullscreenButtonEvent}');
     expect(indexCss).toContain('width: calc(100dvw - 92px) !important');
   });
 });

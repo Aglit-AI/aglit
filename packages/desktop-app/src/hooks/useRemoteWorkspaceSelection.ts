@@ -54,6 +54,23 @@ export function useRemoteWorkspaceSelection() {
       if (!managedWorkspace) {
         continue;
       }
+      const codeWorkspace = workspaceState.workspaces.find(workspace => {
+        const ids = [workspace.id, workspace.slug, resolveWorkspaceCanonicalId(workspace)]
+          .filter((value): value is string => typeof value === 'string')
+          .map(value => value.trim().toLowerCase())
+          .filter(Boolean);
+        return ids.includes(normalizedReferenceId);
+      });
+      const codeExamplePhrases = Array.isArray(codeWorkspace?.primaryAssistantExamplePhrases)
+        ? codeWorkspace.primaryAssistantExamplePhrases.filter(
+            (phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0
+          )
+        : [];
+      const managedExamplePhrases = Array.isArray(managedWorkspace.primaryAssistantExamplePhrases)
+        ? managedWorkspace.primaryAssistantExamplePhrases.filter(
+            (phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0
+          )
+        : [];
       const workspaceId = managedWorkspace.workspaceId?.trim() || forcedReferenceId;
       const label =
         managedWorkspace.displayName?.trim() ||
@@ -107,14 +124,12 @@ export function useRemoteWorkspaceSelection() {
           managedWorkspace.primaryAssistantShortDescription?.trim() ||
           remoteResolvedContext?.resolvedAgentShortDescription?.trim() ||
           '',
-        primaryAssistantExamplePhrases: Array.isArray(
-          managedWorkspace.primaryAssistantExamplePhrases
-        )
-          ? managedWorkspace.primaryAssistantExamplePhrases.filter(
-              (phrase): phrase is string =>
-                typeof phrase === 'string' && phrase.trim().length > 0
-            )
-          : remoteResolvedContext?.resolvedAgentExamplePhrases ?? [],
+        primaryAssistantExamplePhrases:
+          codeExamplePhrases.length > 0
+            ? codeExamplePhrases
+            : managedExamplePhrases.length > 0
+              ? managedExamplePhrases
+              : (remoteResolvedContext?.resolvedAgentExamplePhrases ?? []),
       };
     }
     return null;
@@ -125,6 +140,7 @@ export function useRemoteWorkspaceSelection() {
     remoteResolvedContext?.resolvedAgentId,
     remoteResolvedContext?.resolvedAgentName,
     remoteResolvedContext?.resolvedAgentShortDescription,
+    workspaceState.workspaces,
   ]);
   const remoteHeaderWorkspaces = React.useMemo(
     () =>
@@ -171,11 +187,7 @@ export function useRemoteWorkspaceSelection() {
     const matchingWorkspace = effectiveRemoteHeaderWorkspaces.find(
       workspace => workspace.id === selectedWorkspace.id
     );
-    return (
-      matchingWorkspace?.id ??
-      effectiveRemoteHeaderWorkspaces[0]?.id ??
-      selectedWorkspace.id
-    );
+    return matchingWorkspace?.id ?? effectiveRemoteHeaderWorkspaces[0]?.id ?? selectedWorkspace.id;
   }, [effectiveRemoteHeaderWorkspaces, forcedReferenceId, selectedWorkspace.id]);
   const headerWorkspaces = React.useMemo(
     () =>
