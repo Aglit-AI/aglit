@@ -1358,7 +1358,7 @@ export const MessageItem = memo(function MessageItem({
                 {formattedPreviewTool ? (
                   <div
                     data-prevent-assistant-dialog
-                    className="mt-3 w-full rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm"
+                    className="mt-3 max-h-[min(32rem,60vh)] w-full max-w-[56rem] overflow-auto rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm"
                   >
                     <FormattedToolRequestAndResponse
                       execution={formattedPreviewTool}

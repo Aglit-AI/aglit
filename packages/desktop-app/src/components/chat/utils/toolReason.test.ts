@@ -57,14 +57,12 @@ describe('toolReason utilities', () => {
     expect(resolvePendingToolReason(pending)).toBe('from args');
   });
 
-  it('sanitizes approval requests that use tool IDs', () => {
+  it('preserves explicit approval request text without rewriting it', () => {
     const pending = {
-      approvalRequest: 'I need to p1_browser to do this. May I proceed?',
+      approvalRequest: 'Can I open Chrome to check this?',
       tool: { displayName: 'Browser' },
     } as any;
-    expect(resolvePendingApprovalRequest(pending)).toBe(
-      'I need to use the browser to do this. May I proceed?'
-    );
+    expect(resolvePendingApprovalRequest(pending)).toBe('Can I open Chrome to check this?');
   });
 
   it('keeps human approval requests intact', () => {

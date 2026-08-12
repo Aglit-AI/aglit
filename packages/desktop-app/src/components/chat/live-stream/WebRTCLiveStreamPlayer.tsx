@@ -1852,7 +1852,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               data-aglit-mobile-remote-stream-media={mobileClient ? 'true' : undefined}
               className={`pointer-events-none relative z-10 select-none bg-black transition-opacity duration-150 ${streamSurfaceRadiusClass} ${
                 useStableDesktopMediaSurface
-                  ? 'h-full w-full object-fill'
+                  ? 'h-full w-full object-contain'
                   : shouldUseTinyLandscapeStreamLayout
                     ? streamType === 'desktop'
                       ? 'h-full w-full object-contain'

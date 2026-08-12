@@ -3102,35 +3102,34 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleStream,
     queueMessageToSession,
   });
-  const { handleExamplePhraseClick, abortStreaming, reconnectSession } =
-    useChatSessionControls({
-      agentId,
-      resolvedAgent: agent,
-      currentSession,
-      sessionId,
-      storeSessionKey,
-      sessionIdRef,
-      isOpen,
-      errorBanner,
-      setErrorBanner,
-      hydrateSession,
-      setMessage,
-      handleStream,
-      storeMarkSessionStoppedLocally,
-      clearPausedAction,
-      setPendingToolApproval,
-      setApprovingToolId,
-      setRejectingToolId,
-      setCurrentSession,
-      setLocallyAborted,
-      activeStreamControllerRef,
-      setLoading,
-      setSlowTextFillerPending,
-      setSlowTextFillerText,
-      setStreamingOutput,
-      syntheticFillerTextRef,
-      clearStopLatch,
-    });
+  const { handleExamplePhraseClick, abortStreaming, reconnectSession } = useChatSessionControls({
+    agentId,
+    resolvedAgent: agent,
+    currentSession,
+    sessionId,
+    storeSessionKey,
+    sessionIdRef,
+    isOpen,
+    errorBanner,
+    setErrorBanner,
+    hydrateSession,
+    setMessage,
+    handleStream,
+    storeMarkSessionStoppedLocally,
+    clearPausedAction,
+    setPendingToolApproval,
+    setApprovingToolId,
+    setRejectingToolId,
+    setCurrentSession,
+    setLocallyAborted,
+    activeStreamControllerRef,
+    setLoading,
+    setSlowTextFillerPending,
+    setSlowTextFillerText,
+    setStreamingOutput,
+    syntheticFillerTextRef,
+    clearStopLatch,
+  });
   const chatActiveSessionKey = sessionId ?? currentSession?.id ?? null;
   const chatActiveSessionEntry = useSessionStreamingStore(state =>
     chatActiveSessionKey ? state.activeSessions[chatActiveSessionKey] : undefined
@@ -6725,7 +6724,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
         <div
           className={`flex flex-1 min-h-0 min-w-0 flex-col ${
-            useUniversalWindowedSizing ? 'px-1 pt-1 pb-1' : 'px-1 pt-3 pb-3 sm:px-3 sm:pb-3'
+            useUniversalWindowedSizing ? 'px-1 pt-1 pb-3' : 'px-1 pt-3 pb-3 sm:px-3 sm:pb-3'
           }`}
         >
           <div

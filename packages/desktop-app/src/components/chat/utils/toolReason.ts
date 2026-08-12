@@ -2,36 +2,6 @@ import { getToolSchema, type SessionPausedAction, type ToolExecutionRecord } fro
 
 const TOOL_REASON_KEYS = ['x_aglit_ai_tool_reason', 'toolReason', 'description', 'note'];
 const TOOL_REASON_CHILD_SEPARATOR = ' | ';
-const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
-
-const resolveToolDisplayLabel = (
-  toolId: string,
-  pendingToolApproval?: SessionPausedAction | null
-): string | null => {
-  const schemaDisplayName = getToolSchema(toolId)?.displayName?.trim();
-  if (schemaDisplayName) {
-    return schemaDisplayName;
-  }
-  const fallbackDisplay = pendingToolApproval?.tool?.presentation?.displayName?.trim();
-  return fallbackDisplay || null;
-};
-
-const normalizeToolIdText = (
-  value: string,
-  pendingToolApproval?: SessionPausedAction | null
-): string | null => {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (!TOOL_ID_APPROVAL_PATTERN.test(trimmed)) {
-    return trimmed;
-  }
-  return trimmed.replace(TOOL_ID_APPROVAL_PATTERN, match => {
-    const toolId = match.toLowerCase();
-    return resolveToolDisplayLabel(toolId, pendingToolApproval) ?? match;
-  });
-};
 
 const toRecord = (value: unknown): Record<string, unknown> | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -190,17 +160,17 @@ export const resolvePendingToolReason = (
   // Check approvalRequest first (natural language from LLM)
   const approvalRequest = pendingToolApproval.approvalRequest;
   if (typeof approvalRequest === 'string' && approvalRequest.trim().length > 0) {
-    return normalizeToolIdText(approvalRequest, pendingToolApproval);
+    return approvalRequest.trim();
   }
   const pendingArgs = pendingToolApproval.tool?.arguments;
   if (pendingArgs && typeof pendingArgs === 'object') {
     const fromArgs = extractReasonFromRecord(pendingArgs as Record<string, unknown>);
     if (fromArgs) {
-      return normalizeToolIdText(fromArgs, pendingToolApproval);
+      return fromArgs;
     }
   }
   const fallback = extractReasonString(pendingToolApproval.message);
-  return fallback ? normalizeToolIdText(fallback, pendingToolApproval) : null;
+  return fallback;
 };
 
 export const resolvePendingApprovalRequest = (
@@ -211,18 +181,18 @@ export const resolvePendingApprovalRequest = (
   }
   const approvalRequest = pendingToolApproval.approvalRequest;
   if (typeof approvalRequest === 'string') {
-    const normalized = normalizeToolIdText(approvalRequest, pendingToolApproval);
-    if (normalized) {
-      return normalized;
+    const trimmedApprovalRequest = approvalRequest.trim();
+    if (trimmedApprovalRequest) {
+      return trimmedApprovalRequest;
     }
   }
   const pendingArgs = pendingToolApproval.tool?.arguments;
   if (pendingArgs && typeof pendingArgs === 'object') {
     const argsApproval = (pendingArgs as Record<string, unknown>).x_aglit_ai_approval_request;
     if (typeof argsApproval === 'string') {
-      const normalized = normalizeToolIdText(argsApproval, pendingToolApproval);
-      if (normalized) {
-        return normalized;
+      const trimmedApprovalRequest = argsApproval.trim();
+      if (trimmedApprovalRequest) {
+        return trimmedApprovalRequest;
       }
     }
   }
@@ -268,9 +238,7 @@ export const resolveParallelToolReasonSummariesFromArgs = (
         toNonEmptyString(parameters.toolName) ??
         'tool';
       const reason =
-        extractReasonFromRecord(toolRecord) ??
-        extractReasonFromRecord(parameters) ??
-        normalizeToolIdText(childToolName, pendingToolApproval);
+        extractReasonFromRecord(toolRecord) ?? extractReasonFromRecord(parameters) ?? childToolName;
       const approvalRequestCandidate =
         toNonEmptyString(toolRecord.x_aglit_ai_approval_request) ??
         toNonEmptyString(toolRecord.x_aglit_approval_request) ??
@@ -279,10 +247,8 @@ export const resolveParallelToolReasonSummariesFromArgs = (
 
       return {
         toolName: childToolName,
-        reason: reason ? normalizeToolIdText(reason, pendingToolApproval) : null,
-        approvalRequest: approvalRequestCandidate
-          ? normalizeToolIdText(approvalRequestCandidate, pendingToolApproval)
-          : null,
+        reason,
+        approvalRequest: approvalRequestCandidate,
       } satisfies ParallelToolReasonSummary;
     })
     .filter((summary): summary is ParallelToolReasonSummary => summary !== null);
@@ -309,11 +275,11 @@ export const resolvePendingToolReasonOnly = (
   if (pendingArgs && typeof pendingArgs === 'object') {
     const fromArgs = extractReasonFromRecord(pendingArgs as Record<string, unknown>);
     if (fromArgs) {
-      return normalizeToolIdText(fromArgs, pendingToolApproval);
+      return fromArgs;
     }
   }
   const fallback = extractReasonString(pendingToolApproval.message);
-  return fallback ? normalizeToolIdText(fallback, pendingToolApproval) : null;
+  return fallback;
 };
 
 export default resolveToolReason;
