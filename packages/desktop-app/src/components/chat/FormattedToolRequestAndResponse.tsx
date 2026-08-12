@@ -395,6 +395,10 @@ const renderFallbackGrid = (
   );
 };
 
+const renderFallbackSummary = (title: string, isError = false): React.ReactElement => (
+  <ToolPreviewHeader title={title} tone={isError ? 'error' : 'default'} />
+);
+
 const toTrimmedString = (value: unknown): string | null => {
   if (typeof value === 'string') {
     const trimmed = value.trim();
@@ -850,16 +854,23 @@ function FormattedToolRequestAndResponseComponent({
       : undefined) ??
     (args.previewDiff as string | undefined) ??
     (args.diff as string | undefined);
+  const fallbackTitle =
+    toTrimmedString(previewMeta?.actionLabel) ??
+    toTrimmedString(previewMeta?.displayName) ??
+    normalizedToolId ??
+    toolId ??
+    execution.toolName ??
+    'Tool';
   const fallbackRequest = developerModeEnabled
-    ? renderFallbackGrid(`${normalizedToolId || toolId} Request`, argsRecord, execution.isError)
-    : null;
+    ? renderFallbackGrid(`${fallbackTitle} Request`, argsRecord, execution.isError)
+    : renderFallbackSummary(fallbackTitle, execution.isError);
   const fallbackResponse = developerModeEnabled
     ? renderFallbackGrid(
-        `${normalizedToolId || toolId} Response`,
+        `${fallbackTitle} Response`,
         previewMeta?.result ?? result ?? {},
         execution.isError
       )
-    : null;
+    : renderFallbackSummary(fallbackTitle, execution.isError);
 
   const legacyFileActionByToolId: Record<string, string> = {
     p1_file_view: 'view',
@@ -2751,8 +2762,8 @@ function FormattedToolRequestAndResponseComponent({
         }
         return <UnpublishPublicChatRequest args={args} />;
       }
-      // For send_message/send_messages, use BaseToolPreview
-      return null;
+      // Keep the timeline card non-empty for actions without a specialized renderer.
+      return showResponse ? fallbackResponse : fallbackRequest;
     }
 
     // System - Task (unified: create, update, delete, clone, list, get)
