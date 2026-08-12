@@ -1,3 +1,4 @@
+/* eslint-disable no-control-regex -- intentionally strips unsafe control characters from rendered diffs */
 import { useTypedTranslation } from '@/i18n';
 
 import { memo, useMemo } from 'react';
@@ -8,16 +9,16 @@ interface SplitDiffPreviewProps {
 }
 
 const PATCH_BOUNDARY_LINE = /^\*{3}\s+(?:Begin|End)\s+Patch\s*$/iu;
-const PATCH_FILE_HEADER_LINE =
-  /^\*{3}\s+(?:Update|Add|Delete)\s+File:\s*(?<path>.+?)\s*$/iu;
+const PATCH_FILE_HEADER_LINE = /^\*{3}\s+(?:Update|Add|Delete)\s+File:\s*(?<path>.+?)\s*$/iu;
 const PATCH_MOVE_HEADER_LINE = /^\*{3}\s+Move to:\s*.+?\s*$/iu;
-const INVISIBLE_OR_CONTROL_CHARACTERS =
-  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu;
+// Control characters are intentionally removed before rendering untrusted diff text.
+const INVISIBLE_OR_CONTROL_CHARACTERS = new RegExp(
+  '[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufeff]',
+  'gu'
+);
 
 export const sanitizeDiffDisplayText = (value: string): string =>
-  value
-    .replace(INVISIBLE_OR_CONTROL_CHARACTERS, '')
-    .replace(/[\u00a0\u202f]/gu, ' ');
+  value.replace(INVISIBLE_OR_CONTROL_CHARACTERS, '').replace(/[\u00a0\u202f]/gu, ' ');
 
 export const extractPatchFilePath = (diffText: string | undefined): string | undefined => {
   if (!diffText) return undefined;
@@ -81,62 +82,62 @@ const parseDiffRows = (diffText: string): DiffRow[] => {
   sanitizePatchDiffText(diffText)
     .split('\n')
     .forEach((line, index) => {
-    const trimmed = line.replace(/\r$/u, '');
+      const trimmed = line.replace(/\r$/u, '');
 
-    if (trimmed.startsWith('@@')) {
+      if (trimmed.startsWith('@@')) {
+        pendingRemovalRow = null;
+        pushRow({
+          key: `sep-${index}`,
+          leftText: trimmed,
+          rightText: trimmed,
+          leftType: 'separator',
+          rightType: 'separator',
+        });
+        return;
+      }
+
+      if (trimmed.startsWith('-')) {
+        const row: DiffRow = {
+          key: `rm-${index}`,
+          leftText: trimmed.slice(1),
+          rightText: null,
+          leftType: 'removed',
+          rightType: 'empty',
+        };
+        pushRow(row);
+        return;
+      }
+
+      if (trimmed.startsWith('+')) {
+        const additionText = trimmed.slice(1);
+        if (
+          pendingRemovalRow &&
+          pendingRemovalRow.rightType === 'empty' &&
+          !pendingRemovalRow.rightText
+        ) {
+          pendingRemovalRow.rightText = additionText;
+          pendingRemovalRow.rightType = 'added';
+          pendingRemovalRow = null;
+        } else {
+          pushRow({
+            key: `add-${index}`,
+            leftText: null,
+            rightText: additionText,
+            leftType: 'empty',
+            rightType: 'added',
+          });
+        }
+        return;
+      }
+
       pendingRemovalRow = null;
       pushRow({
-        key: `sep-${index}`,
-        leftText: trimmed,
-        rightText: trimmed,
-        leftType: 'separator',
-        rightType: 'separator',
+        key: `ctx-${index}`,
+        leftText: trimmed.startsWith(' ') ? trimmed.slice(1) : trimmed,
+        rightText: trimmed.startsWith(' ') ? trimmed.slice(1) : trimmed,
+        leftType: 'context',
+        rightType: 'context',
       });
-      return;
-    }
-
-    if (trimmed.startsWith('-')) {
-      const row: DiffRow = {
-        key: `rm-${index}`,
-        leftText: trimmed.slice(1),
-        rightText: null,
-        leftType: 'removed',
-        rightType: 'empty',
-      };
-      pushRow(row);
-      return;
-    }
-
-    if (trimmed.startsWith('+')) {
-      const additionText = trimmed.slice(1);
-      if (
-        pendingRemovalRow &&
-        pendingRemovalRow.rightType === 'empty' &&
-        !pendingRemovalRow.rightText
-      ) {
-        pendingRemovalRow.rightText = additionText;
-        pendingRemovalRow.rightType = 'added';
-        pendingRemovalRow = null;
-      } else {
-        pushRow({
-          key: `add-${index}`,
-          leftText: null,
-          rightText: additionText,
-          leftType: 'empty',
-          rightType: 'added',
-        });
-      }
-      return;
-    }
-
-    pendingRemovalRow = null;
-    pushRow({
-      key: `ctx-${index}`,
-      leftText: trimmed.startsWith(' ') ? trimmed.slice(1) : trimmed,
-      rightText: trimmed.startsWith(' ') ? trimmed.slice(1) : trimmed,
-      leftType: 'context',
-      rightType: 'context',
-    });
     });
 
   return rows;
@@ -168,9 +169,7 @@ function SplitDiffPreviewComponent({ diffText, className }: SplitDiffPreviewProp
 
   if (rows.length === 0) {
     return (
-      <div
-        className={`rounded-2xl border border-border/70 bg-card/60 p-4 ${className ?? ''}`}
-      >
+      <div className={`rounded-2xl border border-border/70 bg-card/60 p-4 ${className ?? ''}`}>
         <p className="text-sm text-muted-foreground">{t('liveStream.splitDiff.noChanges')}</p>
       </div>
     );

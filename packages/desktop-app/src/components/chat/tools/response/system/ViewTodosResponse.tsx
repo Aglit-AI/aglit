@@ -70,7 +70,7 @@ export const parseTodoItemsFromToolText = (text: string): TodoItem[] =>
     .split('\n')
     .map(line => {
       const match = line.match(
-        /^\s*\d+\.\s+(?:[^\[]+\s+)?\[[^\]]+\]\s+\[([^\]]+)\]\s+(.+?)(?:\s+\(id:\s*([^)]+)\))?\s*$/u
+        /^\s*\d+\.\s+(?:[^[]+\s+)?\[[^\]]+\]\s+\[([^\]]+)\]\s+(.+?)(?:\s+\(id:\s*([^)]+)\))?\s*$/u
       );
       if (!match) return null;
       const content = match[2].replace(/\s+\(id:\s*[^)]+\)\s*$/u, '').trim();
@@ -109,7 +109,8 @@ export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => 
   }
   const todos = nextTodos.length > 0 ? nextTodos : retainedTodosRef.current;
   const completed = todos.filter(todo => todo.status === 'completed').length;
-  const summary = typedResult?.summary ?? (todos.length > 0 ? { total: todos.length, completed } : null);
+  const summary =
+    typedResult?.summary ?? (todos.length > 0 ? { total: todos.length, completed } : null);
 
   return (
     <div className="space-y-1.5">

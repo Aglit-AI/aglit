@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
 import { useTypedTranslation } from '@/i18n';

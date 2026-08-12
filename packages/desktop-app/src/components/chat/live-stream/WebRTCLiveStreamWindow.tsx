@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';

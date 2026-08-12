@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { SecureImage } from '@/components/shared/SecureMedia';
 import { buildRemoteAccessViewPath, resolveWorkspaceIconUrl } from '@/config/api';
