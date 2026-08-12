@@ -24,6 +24,9 @@ describe('tool reason schema helpers', () => {
     expect(schema.properties.x_aglit_ai_approval_request).toMatchObject({
       type: 'string',
     });
+    expect(schema.properties.x_aglit_ai_tool_approval_image).toMatchObject({
+      type: 'string',
+    });
   });
 
   it('can require risk score for intelligent approval descriptors', () => {
@@ -45,6 +48,7 @@ describe('tool reason schema helpers', () => {
       expect.arrayContaining(['action', 'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score'])
     );
     expect(schema.properties.x_aglit_ai_approval_request).toBeUndefined();
+    expect(schema.properties.x_aglit_ai_tool_approval_image).toBeUndefined();
   });
 
   it('adds optional risk score alongside optional reason', () => {
