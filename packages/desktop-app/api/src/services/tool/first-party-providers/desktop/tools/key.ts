@@ -264,11 +264,7 @@ export class DesktopKeyTool extends BaseDesktopTool {
   }
 
   validateArgs(args: any): void {
-    if (
-      args.allowFocus !== undefined ||
-      args.focus !== undefined ||
-      args.skipFocus !== undefined
-    ) {
+    if (args.allowFocus !== undefined || args.focus !== undefined || args.skipFocus !== undefined) {
       throw new Error(
         'Key input cannot request or configure focus; use the explicit desktop focus action first only when the user requested activation'
       );
@@ -346,7 +342,10 @@ export class DesktopKeyTool extends BaseDesktopTool {
         }
       }
 
+      // These flags intentionally stay mutable beside the conditional focus workflow.
+      // eslint-disable-next-line prefer-const
       let focusAttempted = false;
+      // eslint-disable-next-line prefer-const
       let focusSucceeded = false;
       const targetPid =
         typeof targetWindow?.ownerProcessId === 'number' && targetWindow.ownerProcessId > 0

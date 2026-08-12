@@ -3,6 +3,7 @@ import tseslint from '@typescript-eslint/eslint-plugin';
 import tsparser from '@typescript-eslint/parser';
 import path from 'path';
 import { fileURLToPath } from 'url';
+
 import restrictedImports from '../../../tools/eslint/restricted-imports.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -25,6 +26,28 @@ export default [
         setTimeout: 'readonly',
         clearTimeout: 'readonly',
       },
+    },
+  },
+  {
+    files: ['api/src/**/*.cjs'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'commonjs',
+      globals: {
+        console: 'readonly',
+        process: 'readonly',
+        Buffer: 'readonly',
+        __dirname: 'readonly',
+        __filename: 'readonly',
+        module: 'readonly',
+        require: 'readonly',
+        exports: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+      },
+    },
+    rules: {
+      'no-empty': 'off',
     },
   },
   {
@@ -129,13 +152,13 @@ export default [
         },
         {
           selector:
-            "MethodDefinition[key.name='escapeShellArg'] > FunctionExpression > BlockStatement > ReturnStatement:first-child > TemplateLiteral[quasis.length=2][quasis.0.value.raw=\"'\"][quasis.1.value.raw=\"'\"]",
+            'MethodDefinition[key.name=\'escapeShellArg\'] > FunctionExpression > BlockStatement > ReturnStatement:first-child > TemplateLiteral[quasis.length=2][quasis.0.value.raw="\'"][quasis.1.value.raw="\'"]',
           message:
             'Avoid single-quote shell wrapping in cross-platform helpers. Use platform-aware quoting (double quotes on Windows cmd/PowerShell).',
         },
         {
           selector:
-            "VariableDeclarator[id.name='escapeShellArg'] > ArrowFunctionExpression > TemplateLiteral[quasis.length=2][quasis.0.value.raw=\"'\"][quasis.1.value.raw=\"'\"]",
+            'VariableDeclarator[id.name=\'escapeShellArg\'] > ArrowFunctionExpression > TemplateLiteral[quasis.length=2][quasis.0.value.raw="\'"][quasis.1.value.raw="\'"]',
           message:
             'Avoid single-quote shell wrapping in cross-platform helpers. Use platform-aware quoting (double quotes on Windows cmd/PowerShell).',
         },
@@ -151,6 +174,8 @@ export default [
       '**/*.test.ts',
       '**/*.spec.ts',
       '**/*.e2e.test.ts',
+      '**/*.process-harness.cjs',
+      '**/*.process-harness.ts',
       '**/testing/**',
     ],
   },

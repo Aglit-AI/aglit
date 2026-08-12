@@ -2332,8 +2332,8 @@ export class TaskSchedulerService {
           coerceOptionalString(parsed.workingDirectory) ?? coerceOptionalString(parsed.project);
         const configuredPathIsUsable = Boolean(
           configuredWorkingDirectory &&
-            !isAppBundleExecutableDirectory(configuredWorkingDirectory) &&
-            fs.existsSync(configuredWorkingDirectory)
+          !isAppBundleExecutableDirectory(configuredWorkingDirectory) &&
+          fs.existsSync(configuredWorkingDirectory)
         );
         if (!configuredPathIsUsable) {
           const workspaceRoot = resolveAglitWorkspaceRoot();
@@ -5904,6 +5904,8 @@ export class TaskSchedulerService {
             ? `time:once:${onceTriggerIdentity}`
             : `time:${task.nextRunAt ?? startedAt.toISOString()}`
           : `${triggerSource}:${runId}`;
+    // durableRun is updated after queue reconciliation; deduplicated remains stable.
+    // eslint-disable-next-line prefer-const
     let { run: durableRun, deduplicated } = await this.taskRunEnqueue.enqueue({
       taskId: task.id,
       runId,

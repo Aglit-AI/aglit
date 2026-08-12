@@ -1,7 +1,6 @@
 'use strict';
 
 const fs = require('node:fs');
-const path = require('node:path');
 const { parentPort, workerData } = require('node:worker_threads');
 
 // The packaged API runs on the bundled Node runtime while Electron's main
