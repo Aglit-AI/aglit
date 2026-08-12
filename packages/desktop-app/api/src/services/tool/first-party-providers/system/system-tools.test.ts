@@ -2042,7 +2042,7 @@ describe('SystemToolsProvider approval gating', () => {
     expect(toolText(result)).toContain('Repair and retry recoverable auth');
   });
 
-  it('speaks email-backed respond_to_user once when the session is not already in voice mode', async () => {
+  it('does not generate audio for email-backed respond_to_user outside voice mode', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-email-speak-${Date.now()}-`));
     const agentId = 'agent-respond-email';
     const sessionId = 'session-respond-email';
@@ -2094,15 +2094,7 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(speakSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: 'speak',
-          text: 'Validation complete.',
-        }),
-        expect.objectContaining({
-          sessionId,
-        })
-      );
+      expect(speakSpy).not.toHaveBeenCalled();
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -2486,7 +2478,7 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
-  it('skips mirrored email speak when the session is already in voice mode', async () => {
+  it('generates audio for email-backed respond_to_user in voice mode', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-email-voice-${Date.now()}-`));
     const agentId = 'agent-respond-voice';
     const sessionId = 'session-respond-voice';
@@ -2538,7 +2530,10 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(speakSpy).not.toHaveBeenCalled();
+      expect(speakSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'speak', text: 'All set.' }),
+        expect.objectContaining({ sessionId })
+      );
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });

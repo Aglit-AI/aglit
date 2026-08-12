@@ -7378,25 +7378,28 @@ export class SystemToolsProvider {
       return;
     }
 
-    if (context?.agentId && context?.sessionId) {
-      try {
-        const sessionPath = path.join(
-          PathManager.getUserDataPath(),
-          'agents',
-          context.agentId,
-          'sessions',
-          context.sessionId
-        );
-        const sessionConfig = readSessionConfig(sessionPath);
-        if (sessionConfig?.voiceMode === true) {
-          return;
-        }
-      } catch (error) {
-        console.warn(
-          '[SystemTools] Failed to inspect session voice mode before email relay speak:',
-          error
-        );
+    if (!context?.agentId || !context?.sessionId) {
+      return;
+    }
+
+    try {
+      const sessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        context.agentId,
+        'sessions',
+        context.sessionId
+      );
+      const sessionConfig = readSessionConfig(sessionPath);
+      if (sessionConfig?.voiceMode !== true) {
+        return;
       }
+    } catch (error) {
+      console.warn(
+        '[SystemTools] Failed to confirm session voice mode before speech generation:',
+        error
+      );
+      return;
     }
 
     try {
