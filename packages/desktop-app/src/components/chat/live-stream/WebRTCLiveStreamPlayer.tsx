@@ -732,9 +732,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   ]);
 
   useEffect(() => {
-    if (!webRtcRemoteStream) {
-      setHasRenderableVideo(false);
-    }
+    // A replacement MediaStream can expose a live video track before it has
+    // decoded a frame. Reset readiness for every stream identity change so a
+    // previously-renderable stream cannot make the new (still blank) video
+    // opaque and cover the preserved/snapshot fallback underneath it.
+    setHasRenderableVideo(false);
   }, [webRtcRemoteStream]);
 
   useEffect(() => {
