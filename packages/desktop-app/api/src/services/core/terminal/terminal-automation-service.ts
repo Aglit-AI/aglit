@@ -173,6 +173,8 @@ export interface TerminalSession {
   sessionId: string;
   process?: ChildProcess;
   pty?: PtyProcess;
+  /** True after the currently attached PTY has emitted its first non-empty chunk. */
+  initialPtyOutputSeen?: boolean;
   containerSession?: ContainerSession;
   workingDirectory: string;
   executionMode: 'container' | 'unrestricted';
@@ -198,6 +200,8 @@ export interface TerminalSession {
   activeCommandEntryId?: string;
   activeCommandStarted?: boolean;
   activeCommandCreatedAt?: number;
+  /** Logical command whose immediate PTY echo may arrive split across chunks. */
+  pendingCommandEcho?: string;
   streamParser: TerminalStreamParser;
   backlogPersistTimer?: NodeJS.Timeout | null;
   backlogDirty?: boolean;
@@ -2914,7 +2918,8 @@ This README is generated once per session and provides guidance for analyzing te
     windowId: string,
     input: string,
     waitForOutput: boolean = false,
-    sessionId?: string
+    sessionId?: string,
+    options?: { clearPendingLine?: boolean }
   ): Promise<{ output?: string; duration: number }> {
     const startTime = Date.now();
     const session = this.getSession(windowId);
@@ -2946,9 +2951,18 @@ This README is generated once per session and provides guidance for analyzing te
         const entry = shouldRecordCommand
           ? await this.addToTerminalBuffer(windowId, input, '')
           : undefined;
+        if (shouldRecordCommand) {
+          session.pendingCommandEcho = input.replace(/\r/g, '').split('\n')[0]?.trimEnd();
+        }
 
-        // Write the input directly to the PTY
-        // The PTY handles buffering and the shell will process it correctly
+        // Keep the clear-line prelude and logical input in one synchronous dispatch section, but
+        // use separate PTY writes. Real zsh PTYs can duplicate the first printable byte when
+        // Ctrl+U and text share one node-pty write (`echo` -> `eecho`, `for` -> `ffor`). There is no
+        // await between these writes, so scheduler/livestream work still cannot interleave. History
+        // and resource checks intentionally continue to use `input`, not the control prelude.
+        if (options?.clearPendingLine) {
+          pty.write('\u0015');
+        }
         pty.write(input);
 
         // Wait for output if requested
@@ -3021,6 +3035,9 @@ This README is generated once per session and provides guidance for analyzing te
         session.process.stderr?.on('data', stderrHandler);
 
         // Send to existing process
+        if (options?.clearPendingLine) {
+          session.process.stdin.write('\u0015');
+        }
         session.process.stdin.write(input);
 
         let output = '';
@@ -3131,7 +3148,7 @@ This README is generated once per session and provides guidance for analyzing te
 
         // Send the input immediately
         console.log(`📥 [TerminalService] Sending input: ${JSON.stringify(input)}`);
-        shellProcess.stdin.write(input);
+        shellProcess.stdin.write(options?.clearPendingLine ? `\u0015${input}` : input);
 
         // Wait for output if requested
         let output = '';
@@ -3192,6 +3209,10 @@ This README is generated once per session and provides guidance for analyzing te
         } else {
           // No newline, just send the text literally
           tmuxCommand = `tmux send-keys -t "${tmuxSessionName}" -l "${input.replace(/"/g, '\\"')}"`;
+        }
+
+        if (options?.clearPendingLine) {
+          tmuxCommand = `tmux send-keys -t "${tmuxSessionName}" C-u && ${tmuxCommand}`;
         }
 
         console.log(`🔍 [TerminalService] Sending to tmux (${tmuxSessionName}): ${tmuxCommand}`);
@@ -3659,6 +3680,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
   private attachPtyToSession(session: TerminalSession, pty: PtyProcess): PtyProcess {
     session.isActive = true;
     session.pty = pty;
+    session.initialPtyOutputSeen = false;
     session.ptyBacklog = session.ptyBacklog || '';
     pty.onData(data => {
       // BUGFIX: Add validation to prevent processing empty or invalid data
@@ -3667,7 +3689,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
         return;
       }
 
-      this.notifyRawStreamSubscribers(session.windowId, data);
+      session.initialPtyOutputSeen = true;
 
       // Detect alternate screen mode (vim, emacs, less, htop, nano, etc.)
       // Enter: \x1b[?1049h or \x1b[?47h  Exit: \x1b[?1049l or \x1b[?47l
@@ -3690,10 +3712,62 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       }
 
       // Normalize once and pass to both methods to avoid duplicate processing
-      const normalized = this.normalizeTerminalChunk(data);
+      let rawForStream = data;
+      let normalized = this.normalizeTerminalChunk(data);
       if (!normalized) {
         return;
       }
+
+      // Some real zsh/node-pty combinations split command echo into a one-byte chunk followed by
+      // the complete command. Appending both produces `ffor`/`eecho` visually even though the shell
+      // executes the logical command once. Suppress only that pending command's orphan first byte.
+      const pendingCommandEcho = session.pendingCommandEcho;
+      if (pendingCommandEcho) {
+        const normalizedText = normalized.replace(/\r/g, '').trim();
+        if (normalizedText === pendingCommandEcho[0]) {
+          return;
+        }
+        if (normalizedText === '\b') {
+          return;
+        }
+
+        // The orphan byte can share a PTY chunk with the already-rendered shell prompt. Remove
+        // only a trailing first byte when the full pending command is not present, preserving the
+        // prompt portion and keeping the pending echo armed for the following complete chunk.
+        if (
+          !normalized.includes(pendingCommandEcho) &&
+          normalizedText.endsWith(pendingCommandEcho[0])
+        ) {
+          const orphanIndex = normalized.lastIndexOf(pendingCommandEcho[0]);
+          if (orphanIndex >= 0 && normalized.slice(orphanIndex + 1).trim().length === 0) {
+            normalized = `${normalized.slice(0, orphanIndex)}${normalized.slice(orphanIndex + 1)}`;
+            rawForStream = normalized;
+            if (!normalized) {
+              return;
+            }
+          }
+        }
+
+        const leadingBackspaceEcho = `\b${pendingCommandEcho}`;
+        const backspacedEcho = `${pendingCommandEcho[0]}\b${pendingCommandEcho}`;
+        const duplicatedEcho = `${pendingCommandEcho[0]}${pendingCommandEcho}`;
+        if (normalized.includes(leadingBackspaceEcho)) {
+          normalized = normalized.replace(leadingBackspaceEcho, pendingCommandEcho);
+          rawForStream = rawForStream.replace(leadingBackspaceEcho, pendingCommandEcho);
+          session.pendingCommandEcho = undefined;
+        } else if (normalized.includes(backspacedEcho)) {
+          normalized = normalized.replace(backspacedEcho, pendingCommandEcho);
+          rawForStream = rawForStream.replace(backspacedEcho, pendingCommandEcho);
+          session.pendingCommandEcho = undefined;
+        } else if (normalized.includes(duplicatedEcho)) {
+          normalized = normalized.replace(duplicatedEcho, pendingCommandEcho);
+          rawForStream = rawForStream.replace(duplicatedEcho, pendingCommandEcho);
+          session.pendingCommandEcho = undefined;
+        } else if (normalized.includes(pendingCommandEcho)) {
+          session.pendingCommandEcho = undefined;
+        }
+      }
+      this.notifyRawStreamSubscribers(session.windowId, rawForStream);
       const sequence = this.appendToBacklog(session, normalized, true);
       session.lastActivity = new Date();
       this.broadcastToSubscribers(session, normalized, true, sequence, data);
@@ -3760,6 +3834,10 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       );
       return false;
     }
+  }
+
+  hasInitialPtyOutput(windowId: string): boolean {
+    return this.getSession(windowId)?.initialPtyOutputSeen === true;
   }
 
   private emitVirtualTerminalChunk(session: TerminalSession, chunk: string) {
@@ -4023,8 +4101,22 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       return null;
     }
     const existingBacklog = session.ptyBacklog ?? '';
-    const combined =
+    let combined =
       existingBacklog && existingBacklog.length > 0 ? existingBacklog + normalized : normalized;
+    if (normalized.includes('\b')) {
+      const rendered = Array.from(existingBacklog);
+      for (const char of normalized) {
+        if (char === '\b') {
+          const renderedText = rendered.join('');
+          if (!/\x1b\[[0-9;?]*[ -/]*[@-~]$/.test(renderedText)) {
+            rendered.pop();
+          }
+        } else {
+          rendered.push(char);
+        }
+      }
+      combined = rendered.join('');
+    }
 
     // BUGFIX: Actually assign the combined backlog back to the session!
     // Without this, ptyBacklog stays empty and terminal streams are blank.
@@ -4203,7 +4295,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
           const isExplicitCommandEnd = event.raw?.includes('\x1b]133;D;') === true;
           if (
             !session.activeCommandEntryId ||
-            (isExplicitCommandEnd && session.activeCommandStarted)
+            (session.activeCommandStarted && (isExplicitCommandEnd || event.raw?.trim().length > 0))
           ) {
             session.activeCommandEntryId = undefined;
             session.activeCommandStarted = false;

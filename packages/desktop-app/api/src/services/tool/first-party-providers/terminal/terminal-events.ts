@@ -138,6 +138,12 @@ export class TerminalStreamParser {
       return true;
     }
 
+    // Defensive compatibility for persisted/raw PTY echoes from zsh/node-pty variants that repeat
+    // only the first printable byte while executing the logical command once.
+    if (normalizedCommand && normalizedLine === `${normalizedCommand[0]}${normalizedCommand}`) {
+      return true;
+    }
+
     // Prompt + command (e.g. "➜ repo git status")
     if (PROMPT_REGEX.test(normalizedLine)) {
       const promptless = normalizedLine.replace(PROMPT_REGEX, '').trim();

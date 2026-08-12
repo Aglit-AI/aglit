@@ -243,12 +243,18 @@ export class OpenTerminalTool {
         durationMs: Date.now() - getOrCreateStartMs,
       });
 
-      // Wait for terminal to be fully active before returning (fixes race condition)
-      const maxWaitMs = 3000; // Wait up to 3 seconds
+      // A live PTY is not yet safe for input: the interactive shell still has to finish its
+      // bootstrap and emit the first prompt/output chunk. Returning before that point lets an
+      // immediate type action race shell initialization, which can duplicate the first command
+      // character (`echo` -> `eecho`, `for` -> `ffor`).
+      const maxWaitMs = 5000;
       const startWait = Date.now();
       let readyDetected = false;
       while (Date.now() - startWait < maxWaitMs) {
-        if (terminalService.hasLiveSession(session.windowId)) {
+        if (
+          terminalService.hasLiveSession(session.windowId) &&
+          terminalService.hasInitialPtyOutput(session.windowId)
+        ) {
           console.log(`✅ [OpenTerminalTool] Terminal ${session.windowId} is active and ready`);
           readyDetected = true;
           break;
@@ -266,6 +272,11 @@ export class OpenTerminalTool {
       // Final check after wait loop
       if (!terminalService.hasLiveSession(session.windowId)) {
         throw new Error(`Terminal ${session.windowId} was created but no live PTY was attached.`);
+      }
+      if (!readyDetected) {
+        throw new Error(
+          `Terminal ${session.windowId} attached a PTY but did not emit initial shell output.`
+        );
       }
 
       // Flush terminal session backlog to ensure persistence after terminal creation

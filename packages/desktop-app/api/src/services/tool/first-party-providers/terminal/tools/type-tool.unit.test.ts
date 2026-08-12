@@ -1,0 +1,102 @@
+/// <reference types="jest" />
+/** @jest-environment node */
+
+import 'reflect-metadata';
+
+import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
+
+(globalThis as any).ReadableStream ??= ReadableStream;
+(globalThis as any).WritableStream ??= WritableStream;
+(globalThis as any).TransformStream ??= TransformStream;
+(globalThis as any).MessagePort ??= MessagePort;
+(globalThis as any).MessageChannel ??= MessageChannel;
+
+const { TypeTool } = require('./type-tool') as typeof import('./type-tool');
+const { TerminalService } =
+  require('../../../../core/terminal/terminal-automation-service') as typeof import('../../../../core/terminal/terminal-automation-service');
+const { TerminalStreamParser } =
+  require('../terminal-events') as typeof import('../terminal-events');
+
+describe('TypeTool atomic command input', () => {
+  it('clears pending input and submits the command in one terminal dispatch', async () => {
+    const session = {
+      isActive: true,
+      activeCommandEntryId: undefined,
+      agentId: 'root-agent',
+    };
+    const terminalService = {
+      getSession: jest.fn().mockReturnValue(session),
+      sendInput: jest.fn().mockResolvedValue({
+        output: 'AGLE_1817_ATOMIC_MARKER_CLEAN',
+        duration: 1,
+      }),
+    };
+
+    const result = await new TypeTool().execute(
+      terminalService as any,
+      {
+        text: 'echo AGLE_1817_ATOMIC_MARKER_CLEAN',
+        windowId: 'terminal-1',
+        submit_command: true,
+        x_aglit_ai_tool_reason: 'Verify atomic input',
+      },
+      { sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(terminalService.sendInput).toHaveBeenCalledTimes(1);
+    expect(terminalService.sendInput).toHaveBeenCalledWith(
+      'terminal-1',
+      'echo AGLE_1817_ATOMIC_MARKER_CLEAN\r',
+      true,
+      'session-1',
+      { clearPendingLine: true }
+    );
+  });
+
+  it('writes the clear-line prelude and command synchronously in separate PTY writes', async () => {
+    const pty = { write: jest.fn() };
+    const session = {
+      isActive: true,
+      pty,
+      ptyBacklog: '',
+      privacyMode: 'private',
+      commandHistory: [],
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: 'terminal-1',
+    };
+    const service = Object.create(TerminalService.prototype) as any;
+    service.getSession = jest.fn().mockReturnValue(session);
+    service.ensurePty = jest.fn().mockReturnValue(pty);
+    service.assertCommandResourceSafe = jest.fn();
+    service.addToTerminalBuffer = jest.fn().mockResolvedValue(undefined);
+    service.flushSessionBacklog = jest.fn().mockResolvedValue(undefined);
+
+    await TerminalService.prototype.sendInput.call(
+      service,
+      'terminal-1',
+      'echo AGLE_1817_ATOMIC_MARKER_CLEAN\r',
+      false,
+      'session-1',
+      { clearPendingLine: true }
+    );
+
+    expect(pty.write).toHaveBeenCalledTimes(2);
+    expect(pty.write).toHaveBeenNthCalledWith(1, '\u0015');
+    expect(pty.write).toHaveBeenNthCalledWith(2, 'echo AGLE_1817_ATOMIC_MARKER_CLEAN\r');
+    expect(service.addToTerminalBuffer).toHaveBeenCalledWith(
+      'terminal-1',
+      'echo AGLE_1817_ATOMIC_MARKER_CLEAN\r',
+      ''
+    );
+  });
+
+  it('suppresses a PTY command echo with only its first byte duplicated', () => {
+    const parser = new TerminalStreamParser();
+    parser.setLastCommand('echo AGLE_1817_ATOMIC_MARKER_CLEAN');
+
+    expect(parser.processChunk('eecho AGLE_1817_ATOMIC_MARKER_CLEAN\r\n', 'command-1')).toEqual([]);
+  });
+});
