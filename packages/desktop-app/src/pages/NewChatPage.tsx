@@ -989,12 +989,11 @@ const upsertLiveStreamMetadata = async ({
         stream_id: streamId,
         display_name: displayName,
         ...(alias ? { alias } : {}),
-        appId,
-        appName,
-        windowId,
-        windowName,
-        streamType,
-        type: streamType,
+        app_id: appId,
+        app_name: appName,
+        window_id: windowId,
+        window_name: windowName,
+        stream_type: streamType,
         status: 'running',
         ...(tabId ? { tabId } : {}),
         ...(tabName ? { tabName } : {}),
@@ -2808,9 +2807,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedAssistant?.shortDescription,
     selectedWorkspace.primaryAssistantShortDescription,
   ]);
-  const isResolvedPrimaryAssistant = matchesPrimaryAssistantAgentId(primaryAssistantId, {
-    id: remoteResolvedContext?.resolvedAgentId,
-  });
+  const isResolvedPrimaryAssistant = Boolean(
+    remoteResolvedContext?.resolvedAgentId &&
+    matchesPrimaryAssistantAgentId(primaryAssistantId, {
+      id: remoteResolvedContext.resolvedAgentId,
+    })
+  );
   const normalizedPrimaryAssistantName = stripTrailingWorkspaceSuffix(
     selectedWorkspace.primaryAssistantName ||
       remotePrimaryAssistant?.name ||

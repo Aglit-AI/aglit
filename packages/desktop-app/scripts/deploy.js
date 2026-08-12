@@ -3752,10 +3752,19 @@ async function runChecks({ managedRollout = false, changedFiles = null } = {}) {
         },
       ]
     : [
-        { name: 'TypeScript (frontend)', command: 'pnpm exec tsc --noEmit' },
+        {
+          name: 'TypeScript (frontend)',
+          command: buildNxRunCommand({
+            project: NX_DESKTOP_PROJECT,
+            target: 'typecheck-ui',
+          }),
+        },
         {
           name: 'TypeScript (electron/API)',
-          command: 'pnpm exec tsc -p tsconfig.electron.json --noEmit',
+          command: buildNxRunCommand({
+            project: NX_DESKTOP_PROJECT,
+            target: 'typecheck-electron',
+          }),
         },
         {
           name: 'ESLint (frontend)',

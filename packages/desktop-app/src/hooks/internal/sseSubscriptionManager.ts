@@ -1437,7 +1437,11 @@ class SSESubscriptionManager {
       // Normalize 'completed' to 'ended' for backward compatibility with old persisted data
       // Cast to string to allow comparison with legacy 'completed' status that might exist in runtime data
       const normalizedStatus =
-        (snapshot.status as string) === 'completed' ? 'ended' : snapshot.status;
+        (snapshot.status as string) === 'completed'
+          ? 'ended'
+          : snapshot.status === 'starting'
+            ? 'active'
+            : snapshot.status;
 
       // Check for local stop override - ignore stale active snapshots for user-stopped sessions
       if (this.localStoppedSessions.has(sessionId)) {

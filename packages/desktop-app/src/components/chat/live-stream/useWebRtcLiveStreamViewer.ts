@@ -1072,9 +1072,7 @@ export const useWebRtcLiveStreamViewer = ({
           const auth = await getRuntimeAPI().checkAuth(sessionId, workspaceId ?? undefined);
           if (auth.authenticated === false) {
             const authMessage =
-              typeof (auth as { message?: unknown }).message === 'string'
-                ? String((auth as { message: string }).message).trim()
-                : '';
+              'message' in auth && typeof auth.message === 'string' ? auth.message.trim() : '';
             throw new Error(
               authMessage || 'The selected remote session could not be authenticated.'
             );

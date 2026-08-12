@@ -4295,7 +4295,8 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
           const isExplicitCommandEnd = event.raw?.includes('\x1b]133;D;') === true;
           if (
             !session.activeCommandEntryId ||
-            (session.activeCommandStarted && (isExplicitCommandEnd || event.raw?.trim().length > 0))
+            (session.activeCommandStarted &&
+              (isExplicitCommandEnd || (event.raw?.trim().length ?? 0) > 0))
           ) {
             session.activeCommandEntryId = undefined;
             session.activeCommandStarted = false;

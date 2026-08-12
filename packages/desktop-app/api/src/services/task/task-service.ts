@@ -687,10 +687,9 @@ function compactTaskRunForPersistence(run: TaskRunDetail): TaskRunDetail {
   // Some older tool schemas allowed agents to write the task status `completed` into a run.
   // Runs use `succeeded`; normalize the legacy value at the storage boundary so task truth and
   // durable-runtime reconciliation cannot mistake a successful completion for cancellation.
-  const status =
-    (run as TaskRunDetail & { status: TaskRunDetail['status'] | 'completed' }).status === 'completed'
-      ? 'succeeded'
-      : run.status;
+  const persistedStatus = run.status as string;
+  const status: TaskRunDetail['status'] =
+    persistedStatus === 'completed' ? 'succeeded' : run.status;
   return {
     ...run,
     status,

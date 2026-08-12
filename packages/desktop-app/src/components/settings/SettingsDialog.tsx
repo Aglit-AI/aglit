@@ -18,6 +18,7 @@ import {
   type P1SystemInput,
   type Provider,
   type PushNotificationAuditRecord,
+  type PushNotificationType,
   getProviderLogoFile,
   normalizeProviderInput,
   providerDisplayLabel,
@@ -278,6 +279,17 @@ const NOTIFICATION_AUDIT_OUTCOME_LABELS: Record<PushNotificationAuditRecord['out
   no_devices: 'No devices',
 };
 
+const PUSH_NOTIFICATION_TYPES = new Set<PushNotificationType>([
+  'tool_approval_required',
+  'task_clarification_required',
+  'task_created',
+  'task_updated',
+  'session_completed',
+  'session_error',
+  'todo_completed',
+  'todo_cancelled',
+]);
+
 const NotificationPreferencesSettingsCard = memo(function NotificationPreferencesSettingsCard() {
   const [preferences, setPreferences] = useState(DEFAULT_USER_NOTIFICATION_PREFERENCES);
   const [auditRecords, setAuditRecords] = useState<PushNotificationAuditRecord[]>([]);
@@ -316,7 +328,19 @@ const NotificationPreferencesSettingsCard = memo(function NotificationPreference
       .invoke('/users/me/push/notifications', {})
       .then(response => {
         if (!cancelled) {
-          setAuditRecords(response?.notifications ?? []);
+          const records = (response?.notifications ?? []).flatMap(record => {
+            if (!PUSH_NOTIFICATION_TYPES.has(record.type as PushNotificationType)) {
+              return [];
+            }
+            return [
+              {
+                ...record,
+                type: record.type as PushNotificationType,
+                imageUrl: typeof record.imageUrl === 'string' ? record.imageUrl : null,
+              },
+            ];
+          });
+          setAuditRecords(records);
         }
       })
       .catch(loadError => {

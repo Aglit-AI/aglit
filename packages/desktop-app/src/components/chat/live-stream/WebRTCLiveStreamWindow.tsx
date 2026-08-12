@@ -704,7 +704,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           workspaceId ?? undefined
         );
         if (auth.authenticated === false) {
-          throw new Error(auth.message || 'The selected device session could not be refreshed.');
+          const authMessage =
+            'message' in auth && typeof auth.message === 'string' ? auth.message : null;
+          throw new Error(authMessage || 'The selected device session could not be refreshed.');
         }
       }
       await onRetryConnection?.();

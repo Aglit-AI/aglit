@@ -383,14 +383,19 @@ export const sanitizeConversationUserMessages = (
       : undefined;
     const matchingUserMessage =
       matchingUserIndex !== undefined ? dedupedMessages[matchingUserIndex] : null;
-    if (matchingUserMessage && shouldDedupeUserMessageEcho(matchingUserMessage, message)) {
+    if (
+      matchingUserIndex !== undefined &&
+      normalizedUserContent &&
+      matchingUserMessage &&
+      shouldDedupeUserMessageEcho(matchingUserMessage, message)
+    ) {
       const mergedMessage = mergeDuplicateUserMessages(matchingUserMessage, message);
       dedupedMessages[matchingUserIndex] = mergedMessage;
       const mergedClientId = getClientMessageId(mergedMessage);
       if (mergedClientId) {
         clientMessageIndexes.set(mergedClientId, matchingUserIndex);
       }
-      latestUserMessageIndexesByContent.set(normalizedUserContent!, matchingUserIndex);
+      latestUserMessageIndexesByContent.set(normalizedUserContent, matchingUserIndex);
       mutated = true;
       return;
     }

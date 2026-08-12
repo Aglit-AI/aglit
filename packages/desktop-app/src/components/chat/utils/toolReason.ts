@@ -1,4 +1,4 @@
-import { getToolSchema, type SessionPausedAction, type ToolExecutionRecord } from '@aglit-ai/types';
+import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 
 const TOOL_REASON_KEYS = ['x_aglit_ai_tool_reason', 'toolReason', 'description', 'note'];
 const TOOL_REASON_CHILD_SEPARATOR = ' | ';
@@ -207,7 +207,7 @@ export interface ParallelToolReasonSummary {
 
 export const resolveParallelToolReasonSummariesFromArgs = (
   toolArguments: Record<string, unknown> | null | undefined,
-  pendingToolApproval?: SessionPausedAction | null
+  _pendingToolApproval?: SessionPausedAction | null
 ): ParallelToolReasonSummary[] => {
   if (!toolArguments) {
     return [];
@@ -224,7 +224,7 @@ export const resolveParallelToolReasonSummariesFromArgs = (
       ? toolArguments.tools
       : [];
   return childTools
-    .map(tool => {
+    .map((tool): ParallelToolReasonSummary | null => {
       const toolRecord = toRecord(tool);
       if (!toolRecord) {
         return null;
