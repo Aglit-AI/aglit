@@ -190,6 +190,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     showAppPickerControl = true,
     workspaceId,
     deviceId,
+    employeeName,
+    onRetryConnection,
     attachmentSessionId,
     signalingSessionId,
   } = props;
@@ -692,6 +694,36 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcStartingRef,
   ]);
 
+  const handleRetryWebRtcConnection = useCallback(async () => {
+    setWebRtcUnavailableMessage(null);
+    setWebRtcBootstrapping(true);
+    try {
+      if (isScopedRemoteChat() && webRtcSignalingSessionId) {
+        const auth = await getRuntimeAPI().checkAuth(
+          webRtcSignalingSessionId,
+          workspaceId ?? undefined
+        );
+        if (auth.authenticated === false) {
+          throw new Error(auth.message || 'The selected device session could not be refreshed.');
+        }
+      }
+      await onRetryConnection?.();
+      setRestartNonce(value => value + 1);
+    } catch (error) {
+      setWebRtcBootstrapping(false);
+      setWebRtcUnavailableMessage(
+        error instanceof Error ? error.message : 'Unable to refresh the selected stream session.'
+      );
+    }
+  }, [
+    onRetryConnection,
+    setRestartNonce,
+    setWebRtcBootstrapping,
+    setWebRtcUnavailableMessage,
+    webRtcSignalingSessionId,
+    workspaceId,
+  ]);
+
   const pendingModifierLabel = useMemo(() => {
     if (!pendingModifier) return null;
     return keyPanelRows.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
@@ -1143,6 +1175,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         speakerAudioEnabled={speakerAudioEnabled}
         webRtcBootstrapping={webRtcBootstrapping}
         webRtcUnavailableMessage={webRtcUnavailableMessage}
+        unavailableContext={{
+          deviceId,
+          employeeName,
+          sessionId: webRtcSignalingSessionId,
+          workspaceId,
+        }}
+        onRetryConnection={handleRetryWebRtcConnection}
         webRtcVideoRef={webRtcVideoRef}
         onLoadedMetadata={handleVideoLoadedMetadata}
         onRenderableVideo={handleRenderableWebRtcVideo}

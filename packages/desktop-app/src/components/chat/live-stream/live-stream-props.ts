@@ -74,6 +74,8 @@ export interface LiveStreamWindowBaseProps {
   workspaceId?: string | null;
   /** Explicit device scope for remote runtime requests */
   deviceId?: string | null;
+  /** Human-readable employee/agent selected for this remote stream */
+  employeeName?: string | null;
   /** Disable direct interaction while another modal owns input focus */
   interactionBlocked?: boolean;
   /** Hide the interaction-blocked overlay while still disabling direct input */
@@ -125,6 +127,8 @@ export interface LiveStreamWindowBaseProps {
   suppressInternalLandscapeRotation?: boolean;
   /** Hide the player's connection-status overlay when the parent page owns loading UI */
   suppressStatusOverlay?: boolean;
+  /** Retry the exact selected stream after repairing scoped auth when possible */
+  onRetryConnection?: () => void | Promise<void>;
   /** Optional stream switch callback for header controls */
   onOpenStream?: (sessionId: string, streamId: string, source: string) => void;
   /** Optional list of available visual streams for stream switch controls */

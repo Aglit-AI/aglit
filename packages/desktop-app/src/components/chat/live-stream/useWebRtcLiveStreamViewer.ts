@@ -1069,13 +1069,24 @@ export const useWebRtcLiveStreamViewer = ({
         })
       ) {
         try {
-          await getRuntimeAPI().checkAuth(sessionId, workspaceId ?? undefined);
+          const auth = await getRuntimeAPI().checkAuth(sessionId, workspaceId ?? undefined);
+          if (auth.authenticated === false) {
+            const authMessage =
+              typeof (auth as { message?: unknown }).message === 'string'
+                ? String((auth as { message: string }).message).trim()
+                : '';
+            throw new Error(
+              authMessage || 'The selected remote session could not be authenticated.'
+            );
+          }
           viewerAuthPrimedSessionRef.current = sessionId;
         } catch (error) {
           console.warn(
             '[WebRTCLiveStreamWindow] Failed to prime scoped auth before WebRTC create:',
             error
           );
+          viewerAuthPrimedSessionRef.current = null;
+          throw error;
         }
       }
       const createChatScopedSession = shouldCreateChatScopedWebRtcSession(sessionId);

@@ -1,5 +1,7 @@
 /// <reference types="jest" />
 
+export {};
+
 const { ReadableStream } = require('node:stream/web');
 const { MessageChannel, MessagePort } = require('node:worker_threads');
 const fs = require('fs');
@@ -39,6 +41,11 @@ const { dispatchWebRtcInput, tryDispatchDirectDesktopWebRtcInput } =
   require('./remote-desktop-webrtc-input-dispatch') as typeof import('./remote-desktop-webrtc-input-dispatch');
 
 const originalPlatform = process.platform;
+const defaultWebRtcTargetIdentity = {
+  chatSessionId: 'session-1',
+  streamId: 'stream-1',
+  webrtcSessionId: 'webrtc-session-1',
+} as const;
 
 const setProcessPlatform = (platform: NodeJS.Platform): void => {
   Object.defineProperty(process, 'platform', {
@@ -83,6 +90,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     await dispatchWebRtcInput('agent-1', 'session-1', {
       type: 'focus',
       target: {
+        ...defaultWebRtcTargetIdentity,
         streamType: 'browser',
         tabId: 42,
         windowId: 'window-1',
@@ -115,6 +123,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       await dispatchWebRtcInput('agent-1', 'session-1', {
         type: 'fileDrop',
         target: {
+          ...defaultWebRtcTargetIdentity,
           streamType: 'browser',
           tabId: 42,
           windowId: 'window-1',
@@ -136,8 +145,9 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
           timeoutMs: 15_000,
         }
       );
-      expect(browserService.executeJavaScript.mock.calls[0][1]).toContain('resume.pdf');
-      expect(browserService.executeJavaScript.mock.calls[0][1]).toContain('dragenter');
+      const injectedScript = (browserService.executeJavaScript as jest.Mock).mock.calls[0][1];
+      expect(injectedScript).toContain('resume.pdf');
+      expect(injectedScript).toContain('dragenter');
       expect(fs.existsSync(path.join(tempRoot, 'Desktop', 'Aglit-Transfers', 'resume.pdf'))).toBe(
         true
       );
@@ -171,6 +181,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     await dispatchWebRtcInput('agent-1', 'session-1', {
       type: 'focus',
       target: {
+        ...defaultWebRtcTargetIdentity,
         streamType: 'app',
         appId: 'com.apple.Notes',
         windowId: '123',
@@ -207,6 +218,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     await dispatchWebRtcInput('agent-1', 'session-1', {
       type: 'click',
       target: {
+        ...defaultWebRtcTargetIdentity,
         streamType: 'desktop',
         chatSessionId: 'session-1',
         streamId: 'display-1',
@@ -245,6 +257,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     await dispatchWebRtcInput('agent-1', 'session-1', {
       type: 'click',
       target: {
+        ...defaultWebRtcTargetIdentity,
         streamType: 'desktop',
         chatSessionId: 'session-1',
         streamId: 'display-1',
@@ -289,6 +302,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     await dispatchWebRtcInput('agent-1', 'session-1', {
       type: 'drag',
       target: {
+        ...defaultWebRtcTargetIdentity,
         streamType: 'desktop',
         chatSessionId: 'session-1',
         streamId: 'display-1',
@@ -750,6 +764,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       dispatchWebRtcInput('agent-1', 'session-1', {
         type: 'type',
         target: {
+          ...defaultWebRtcTargetIdentity,
           streamType: 'desktop',
           chatSessionId: 'session-2',
           streamId: 'display-1',
@@ -933,6 +948,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     const handled = await tryDispatchDirectDesktopWebRtcInput('session-1', {
       type: 'click',
       target: {
+        ...defaultWebRtcTargetIdentity,
         streamType: 'desktop',
         displayId: 1,
       },
@@ -971,6 +987,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     const handled = await tryDispatchDirectDesktopWebRtcInput('session-1', {
       type: 'move',
       target: {
+        ...defaultWebRtcTargetIdentity,
         streamType: 'desktop',
         displayId: 1,
       },
@@ -1014,6 +1031,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'mouseDrag',
         target: {
+          ...defaultWebRtcTargetIdentity,
           streamType: 'desktop',
           displayId: 1,
         },
@@ -1058,6 +1076,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     const handled = await tryDispatchDirectDesktopWebRtcInput('session-1', {
       type: 'scroll',
       target: {
+        ...defaultWebRtcTargetIdentity,
         streamType: 'desktop',
         displayId: 1,
       },
@@ -1103,6 +1122,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'gesture',
         target: {
+          ...defaultWebRtcTargetIdentity,
           streamType: 'desktop',
           displayId: 1,
         },
@@ -1150,6 +1170,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       await dispatchWebRtcInput('agent-1', 'session-1', {
         type: 'click',
         target: {
+          ...defaultWebRtcTargetIdentity,
           streamType: 'browser',
           tabId: 42,
           windowId: 'window-1',
@@ -1161,9 +1182,11 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         inputDebugId: 'click-latency-proof-1',
       } as any);
 
-      await new Promise(resolve => setTimeout(resolve, 1800));
-
       const userActionsPath = path.join(tempRoot, 'sessions', 'session-1', 'user-actions.json');
+      const persistenceDeadline = Date.now() + 5_000;
+      while (!fs.existsSync(userActionsPath) && Date.now() < persistenceDeadline) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
       const legacyUserActionsPath = path.join(
         tempRoot,
         'agents',
@@ -1182,6 +1205,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         clientSentAtEpochMs,
         inputDebugId: 'click-latency-proof-1',
         target: {
+          ...defaultWebRtcTargetIdentity,
           streamType: 'browser',
           tabId: 42,
           windowId: 'window-1',
@@ -1226,6 +1250,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       await dispatchWebRtcInput('agent-1', 'session-1', {
         type: 'move',
         target: {
+          ...defaultWebRtcTargetIdentity,
           streamType: 'browser',
           tabId: 42,
           windowId: 'window-1',
@@ -1276,7 +1301,12 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     try {
       await dispatchWebRtcInput('agent-1', 'session-1', {
         type: 'click',
-        target: { streamType: 'browser', tabId: 42, windowId: 'window-1' },
+        target: {
+          ...defaultWebRtcTargetIdentity,
+          streamType: 'browser',
+          tabId: 42,
+          windowId: 'window-1',
+        },
         x: 10,
         y: 20,
       });
