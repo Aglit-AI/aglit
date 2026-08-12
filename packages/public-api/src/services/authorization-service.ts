@@ -52,7 +52,24 @@ type SessionValidationCacheEntry = {
 const SESSION_VALIDATION_CACHE_TTL_MS = 1_000;
 const SESSION_VALIDATION_CACHE_MAX_ENTRIES = 256;
 const AUTHORIZATION_KV_METRIC_SAMPLE_RATE = 0.01;
+const GOOGLE_TOKEN_CACHE_TTL_MS = 5 * 60 * 1_000;
+const GOOGLE_TOKEN_CACHE_MAX_ENTRIES = 256;
 const sessionValidationCaches = new WeakMap<object, Map<string, SessionValidationCacheEntry>>();
+const googleTokenCache = new Map<string, { userInfo: GoogleUserInfo; expiresAt: number }>();
+const googleTokenVerifications = new Map<string, Promise<GoogleUserInfo | null>>();
+
+const googleTokenCacheKey = (accessToken: string): string =>
+  createHash('sha256').update(accessToken).digest('hex');
+
+const cacheGoogleTokenVerification = (key: string, userInfo: GoogleUserInfo): void => {
+  googleTokenCache.delete(key);
+  googleTokenCache.set(key, { userInfo, expiresAt: Date.now() + GOOGLE_TOKEN_CACHE_TTL_MS });
+  while (googleTokenCache.size > GOOGLE_TOKEN_CACHE_MAX_ENTRIES) {
+    const oldestKey = googleTokenCache.keys().next().value as string | undefined;
+    if (!oldestKey) break;
+    googleTokenCache.delete(oldestKey);
+  }
+};
 
 type SharedSessionValidationCache = {
   match(request: Request): Promise<Response | undefined>;
@@ -1229,6 +1246,26 @@ export class AuthorizationService {
    * Verify Google OAuth access token and get user info
    */
   async verifyGoogleApiAccessToken(accessToken: string): Promise<GoogleUserInfo | null> {
+    const cacheKey = googleTokenCacheKey(accessToken);
+    const cached = googleTokenCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      googleTokenCache.delete(cacheKey);
+      googleTokenCache.set(cacheKey, cached);
+      return cached.userInfo;
+    }
+    googleTokenCache.delete(cacheKey);
+    const inFlight = googleTokenVerifications.get(cacheKey);
+    if (inFlight) return inFlight;
+
+    const verification = this.fetchGoogleApiUserInfo(accessToken, cacheKey);
+    googleTokenVerifications.set(cacheKey, verification);
+    return verification.finally(() => googleTokenVerifications.delete(cacheKey));
+  }
+
+  private async fetchGoogleApiUserInfo(
+    accessToken: string,
+    cacheKey: string
+  ): Promise<GoogleUserInfo | null> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
     try {
@@ -1252,6 +1289,7 @@ export class AuthorizationService {
         return null;
       }
 
+      cacheGoogleTokenVerification(cacheKey, userInfo);
       return userInfo;
     } catch (error) {
       console.error('Error verifying Google token:', error);

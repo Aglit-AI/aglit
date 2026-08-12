@@ -11,6 +11,16 @@ export interface RequestObservabilityOptions {
 }
 
 const shouldTrackMetrics = (method: string) => method.toUpperCase() !== 'OPTIONS';
+const DEFAULT_SUCCESS_METRIC_SAMPLE_RATE = 0.001;
+
+const resolveSuccessMetricSampleRate = (env: DatadogMetricsEnv): number => {
+  const raw = (env as Record<string, string | undefined>).AGLIT_DATADOG_REQUEST_SAMPLE_RATE;
+  if (!raw) return DEFAULT_SUCCESS_METRIC_SAMPLE_RATE;
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1
+    ? parsed
+    : DEFAULT_SUCCESS_METRIC_SAMPLE_RATE;
+};
 
 const sanitizePathSegment = (segment: string): string => {
   if (!segment) return segment;
@@ -76,18 +86,23 @@ export const createRequestObservabilityMiddleware = (
     if (shouldTrackMetrics(c.req.method)) {
       const durationMs = Date.now() - start;
       const route = getRouteLabel(c);
+      const env = (c.env ?? {}) as DatadogMetricsEnv & DatadogLogsEnv;
+      const successSampleRate = resolveSuccessMetricSampleRate(env);
+      const isError = status >= 400;
+      const shouldSendMetrics = isError || Math.random() < successSampleRate;
       const tags = buildMetricTags({
         method: c.req.method,
         route,
         status,
         source: options.source,
       });
-      const metrics = [
+      const sampleWeight = isError ? 1 : 1 / successSampleRate;
+      const metrics = shouldSendMetrics ? [
         {
           metric: 'aglit.public_api.request.count',
           type: 'count' as const,
-          value: 1,
-          tags,
+          value: sampleWeight,
+          tags: isError ? tags : tags.concat(`sample_rate:${successSampleRate}`),
         },
         {
           metric: 'aglit.public_api.request.latency_ms',
@@ -95,8 +110,8 @@ export const createRequestObservabilityMiddleware = (
           value: durationMs,
           tags,
         },
-      ];
-      if (isCreateChatRoute(route)) {
+      ] : [];
+      if (shouldSendMetrics && isCreateChatRoute(route)) {
         metrics.push({
           metric: 'aglit.public_api.chat.create',
           type: 'count' as const,
@@ -104,7 +119,7 @@ export const createRequestObservabilityMiddleware = (
           tags,
         });
       }
-      if (status >= 400) {
+      if (shouldSendMetrics && status >= 400) {
         metrics.push({
           metric: 'aglit.public_api.request.error',
           type: 'count' as const,
@@ -136,7 +151,6 @@ export const createRequestObservabilityMiddleware = (
         }
       }
 
-      const env = (c.env ?? {}) as DatadogMetricsEnv & DatadogLogsEnv;
       const sendPromise = sendDatadogMetrics(env, metrics);
       const logPromise =
         status >= 500

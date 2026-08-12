@@ -11143,6 +11143,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
 
       const allowedOriginsForCookie = parseAllowedOrigins(env);
+      if (
+        /\/session-assets\/sessions\/[^/]+\/.+\/(?:frame-[^/]+|[^/]+-[0-9]{10,}-[^/]+)\.(?:png|jpe?g|webp|gif|avif)$/i.test(
+          url.pathname
+        )
+      ) {
+        // Captured frames have unique names and never mutate. Let the browser reuse
+        // them when React renders the same frame in multiple previews or rerenders.
+        mutableHeaders.set('cache-control', 'private, max-age=31536000, immutable');
+      }
       applySecurityHeaders(mutableHeaders, nonce, allowedOriginsForCookie);
       applyCorsHeaders(mutableHeaders, requestOrigin, env);
       if (agentIdFromQuery) {
