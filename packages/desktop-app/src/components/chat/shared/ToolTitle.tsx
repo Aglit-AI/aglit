@@ -3,7 +3,8 @@ import { memo } from 'react';
 import type { ToolPresentationModel } from '../../../stores/toolPresentationStore';
 
 type ToolTitleProps = {
-  presentation: Pick<ToolPresentationModel, 'operationLabel' | 'actionTitle' | 'label'>;
+  presentation: Pick<ToolPresentationModel, 'operationLabel' | 'actionTitle' | 'label'> &
+    Partial<Pick<ToolPresentationModel, 'reason'>>;
   maxLength?: number;
   className?: string;
   isPending?: boolean;
@@ -63,12 +64,17 @@ export const ToolTitle = memo(function ToolTitle({
   className = 'font-medium',
   isPending = false,
 }: ToolTitleProps) {
-  const rawLabelCandidate = presentation.operationLabel
+  const canonicalOperation = /^(Add Todos|View Todos|Mark Todo Done)$/i.test(
+    presentation.operationLabel ?? ''
+  );
+  const rawLabelCandidate = canonicalOperation
     ? presentation.actionTitle
-    : presentation.label;
+    : presentation.reason ||
+      (presentation.operationLabel ? presentation.actionTitle : presentation.label);
   const fallbackLabel = presentation.actionTitle || presentation.label || 'Tool';
   const rawLabel = rawLabelCandidate?.trim() || fallbackLabel.trim() || 'Tool';
-  const displayLabel = isPending ? formatPendingToolTitle(rawLabel) : rawLabel;
+  const displayLabel =
+    isPending && !canonicalOperation ? formatPendingToolTitle(rawLabel) : rawLabel;
   const label = maxLength > 0 ? truncate(displayLabel, maxLength) : displayLabel;
   return <span className={className}>{label}</span>;
 });

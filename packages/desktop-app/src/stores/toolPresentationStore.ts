@@ -369,14 +369,16 @@ export const resolveToolPresentationModel = ({
     ? resolveToolAppIcon(ensuredExecution, pendingApproval)
     : (presentation.appIcon ?? normalizeOptionalString(schemaRecord?.appIcon));
 
-  const actionGlyph = isWaitSystemAction(rawToolName, executionArgs)
-    ? '⏳'
-    : isViewAction(rawToolName, executionArgs)
-      ? '👀'
-      : null;
+  const actionGlyph = isWaitSystemAction(rawToolName, executionArgs) ? '⏳' : null;
   const glyph =
     actionGlyph ??
-    (icon ? null : resolveCoreToolPillGlyph(rawToolName, 'h-3.5 w-3.5 shrink-0 text-current'));
+    (icon
+      ? null
+      : resolveCoreToolPillGlyph(
+          rawToolName,
+          'h-3.5 w-3.5 shrink-0 text-current',
+          normalizeOptionalString(executionArgs?.action)
+        ));
   const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
   const reason = pendingApproval
     ? resolvePendingToolReason(pendingApproval)

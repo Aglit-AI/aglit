@@ -1,14 +1,18 @@
 import React from 'react';
 
 import {
+  AppWindow,
   Bug,
   CalendarClock,
+  Camera,
+  Eye,
   FilePenLine,
   Image,
   Layers,
   ListChecks,
   MessageCircle,
   Monitor,
+  MonitorUp,
   Settings,
   Terminal,
   Wrench,
@@ -19,13 +23,15 @@ import { isTaskToolName, isTodoToolName } from './toolPresentationModel';
 
 export const resolveCoreToolPillGlyph = (
   toolName?: string | null,
-  className = 'h-3.5 w-3.5 text-white'
+  className = 'h-3.5 w-3.5 text-white',
+  action?: string | null
 ): React.ReactNode | null => {
   if (!toolName || typeof toolName !== 'string') {
     return null;
   }
 
   const normalized = normalizeToolIdentifier(toolName) || toolName.trim().toLowerCase();
+  const normalizedAction = action?.trim().toLowerCase();
   if (!normalized || !normalized.startsWith('p1_')) {
     return null;
   }
@@ -35,6 +41,9 @@ export const resolveCoreToolPillGlyph = (
   }
   if (isTaskToolName(normalized)) {
     return <CalendarClock className={className} aria-hidden="true" />;
+  }
+  if (normalizedAction === 'view') {
+    return <Eye className={className} aria-hidden="true" />;
   }
   if (normalized === 'p1_file' || normalized.startsWith('p1_file_')) {
     return <FilePenLine className={className} aria-hidden="true" />;
@@ -57,6 +66,15 @@ export const resolveCoreToolPillGlyph = (
     return <Terminal className={className} aria-hidden="true" />;
   }
   if (normalized.startsWith('p1_desktop_') || normalized === 'p1_desktop') {
+    if (normalizedAction === 'screenshot') {
+      return <Camera className={className} aria-hidden="true" />;
+    }
+    if (normalizedAction === 'get_displays') {
+      return <MonitorUp className={className} aria-hidden="true" />;
+    }
+    if (normalizedAction === 'list_apps' || normalizedAction === 'list') {
+      return <AppWindow className={className} aria-hidden="true" />;
+    }
     return <Monitor className={className} aria-hidden="true" />;
   }
   if (normalized.startsWith('p1_photos') || normalized === 'p1_photos') {

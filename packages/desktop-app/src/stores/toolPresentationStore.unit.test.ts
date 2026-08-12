@@ -29,8 +29,8 @@ jest.mock('../components/chat/shared/toolPresentationModel', () => ({
 }));
 
 jest.mock('../components/chat/shared/ToolPillGlyph', () => ({
-  resolveCoreToolPillGlyph: (_toolName: string, className?: string) =>
-    `GEAR_GLYPH:${className ?? ''}`,
+  resolveCoreToolPillGlyph: (_toolName: string, className?: string, action?: string) =>
+    `GEAR_GLYPH:${className ?? ''}:${action ?? ''}`,
 }));
 
 jest.mock('../components/chat/utils/toolReason', () => ({
@@ -98,7 +98,7 @@ describe('resolveToolPresentationModel wait glyph', () => {
     );
   });
 
-  it('prefers action glyph for view even when an icon is available', () => {
+  it('prefers an available app icon over the action glyph', () => {
     mockedResolveToolAppIcon.mockReturnValueOnce('file-icon');
     const presentation = resolveToolPresentationModel({
       execution: {
@@ -109,7 +109,7 @@ describe('resolveToolPresentationModel wait glyph', () => {
     });
 
     expect(presentation.icon).toBe('file-icon');
-    expect(presentation.glyph).toBe('👀');
+    expect(presentation.glyph).toBeNull();
   });
 
   it('uses hourglass glyph for p1_system wait action', () => {
@@ -147,10 +147,12 @@ describe('resolveToolPresentationModel wait glyph', () => {
       } as any,
     });
 
-    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current');
+    expect(presentation.glyph).toBe(
+      'GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view_tool_result'
+    );
   });
 
-  it('uses eye glyph for view actions', () => {
+  it('passes view actions to the core glyph resolver', () => {
     const presentation = resolveToolPresentationModel({
       execution: {
         toolName: 'p1_file',
@@ -159,7 +161,7 @@ describe('resolveToolPresentationModel wait glyph', () => {
       } as any,
     });
 
-    expect(presentation.glyph).toBe('👀');
+    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view');
   });
 
   it('keeps todo view actions on the core tool glyph', () => {
@@ -171,7 +173,7 @@ describe('resolveToolPresentationModel wait glyph', () => {
       } as any,
     });
 
-    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current');
+    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view');
   });
 
   it.each([

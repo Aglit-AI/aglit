@@ -33,7 +33,7 @@ describe('ToolTitle', () => {
     expect(screen.getByText('Super Lon...')).toBeTruthy();
   });
 
-  it('renders clear progressive labels with an ellipsis while pending', () => {
+  it('keeps canonical todo labels and renders other actions progressively while pending', () => {
     const { rerender } = render(
       <ToolTitle
         presentation={{
@@ -45,7 +45,7 @@ describe('ToolTitle', () => {
       />
     );
 
-    expect(screen.getByText('Adding todos…')).toBeTruthy();
+    expect(screen.getByText('Add Todos')).toBeTruthy();
 
     rerender(
       <ToolTitle
@@ -59,6 +59,21 @@ describe('ToolTitle', () => {
     );
 
     expect(screen.getByText('Searching files…')).toBeTruthy();
+  });
+
+  it('prefers the audited tool reason over generic get and view action labels', () => {
+    render(
+      <ToolTitle
+        presentation={{
+          operationLabel: 'View',
+          actionTitle: 'View',
+          label: 'Desktop',
+          reason: 'Inspecting restored frame',
+        }}
+      />
+    );
+
+    expect(screen.getByText('Inspecting restored frame')).toBeTruthy();
   });
 
   it('never renders an empty title', () => {

@@ -1,6 +1,6 @@
 import { memo } from 'react';
 
-import { List, XCircle } from 'lucide-react';
+import { AppWindow, XCircle } from 'lucide-react';
 
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
@@ -54,31 +54,37 @@ export const DesktopListOpenApplicationsResponse = memo(
         .values()
     );
     return (
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <ToolPreviewHeader
-          icon={isError ? <XCircle size={12} /> : <List size={12} />}
-          title={isError ? 'Open apps unavailable' : 'Open apps'}
+          icon={isError ? <XCircle size={12} /> : <AppWindow size={12} />}
+          title={isError ? 'Opened apps unavailable' : `Opened apps · ${applications.length}`}
           tone={isError ? 'error' : 'default'}
         />
         {applications.length > 0 ? (
-          <ul className="space-y-1 text-[10px] text-foreground">
+          <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {applications.map(application => (
-              <li key={application.name} className="flex min-w-0 gap-1.5">
-                <span aria-hidden="true" className="text-muted-foreground">
-                  •
-                </span>
-                <span className="min-w-0">
-                  <span className="font-medium">{application.name}</span>
+              <li
+                key={application.name}
+                className="min-w-0 rounded-lg border border-border/70 bg-muted/35 px-2 py-1.5"
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <AppWindow size={11} className="shrink-0 text-muted-foreground" />
+                  <span className="truncate text-[11px] font-medium text-foreground">
+                    {application.name}
+                  </span>
+                </div>
+                <div className="mt-0.5 truncate pl-[17px] text-[9px] text-muted-foreground">
                   {application.windows.length > 0 ? (
-                    <span className="text-muted-foreground">
-                      {' — '}
+                    <>
                       {application.windows.slice(0, 3).join(', ')}
                       {application.windows.length > 3
                         ? ` (+${application.windows.length - 3} more)`
                         : ''}
-                    </span>
-                  ) : null}
-                </span>
+                    </>
+                  ) : (
+                    'No titled windows'
+                  )}
+                </div>
               </li>
             ))}
           </ul>
