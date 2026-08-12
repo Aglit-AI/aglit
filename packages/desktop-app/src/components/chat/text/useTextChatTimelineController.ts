@@ -11,6 +11,10 @@ import type { SessionPausedAction } from '@aglit-ai/types';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 
+const asPendingApproval = (
+  approval: SessionPausedAction | null | undefined
+): SessionPausedAction | null => (approval?.status === 'pending' ? approval : null);
+
 export interface TextChatTimelineControllerState {
   isStreaming: boolean;
   pendingToolApproval: SessionPausedAction | null;
@@ -48,17 +52,18 @@ export function useTextChatTimelineController(
 
   const pendingToolApproval = useMemo((): SessionPausedAction | null => {
     if (pendingToolApprovalOverride !== undefined) {
-      return pendingToolApprovalOverride;
+      return asPendingApproval(pendingToolApprovalOverride);
     }
     if (!sessionId) {
       return null;
     }
     const voiceState = getSessionState(sessionId);
-    if (voiceState.pendingApproval) {
-      return voiceState.pendingApproval;
+    const voiceApproval = asPendingApproval(voiceState.pendingApproval);
+    if (voiceApproval) {
+      return voiceApproval;
     }
     const session = activeSessions[sessionId];
-    return session?.pausedAction ?? null;
+    return asPendingApproval(session?.pausedAction);
   }, [activeSessions, getSessionState, pendingToolApprovalOverride, sessionId]);
 
   const approvingToolId = useMemo(() => {
@@ -69,7 +74,7 @@ export function useTextChatTimelineController(
       return null;
     }
     const voiceState = getSessionState(sessionId);
-    if (voiceState.isApproving && voiceState.pendingApproval) {
+    if (voiceState.isApproving && voiceState.pendingApproval?.status === 'pending') {
       return voiceState.pendingApproval.id;
     }
     return null;
