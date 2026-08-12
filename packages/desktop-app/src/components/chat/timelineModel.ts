@@ -236,6 +236,9 @@ export const mergeTimelineToolExecutions = (
     if (hasAuthoritativeValue(value)) merged[key] = value;
   }
   merged.metadata = mergeToolRecordObject(current.metadata, incoming.metadata);
+  merged.presentation = (mergeToolRecordObject(current.presentation, incoming.presentation) ??
+    current.presentation ??
+    incoming.presentation) as ToolExecutionRecord['presentation'];
   merged.toolExecutionContext = mergeToolRecordObject(
     current.toolExecutionContext,
     incoming.toolExecutionContext

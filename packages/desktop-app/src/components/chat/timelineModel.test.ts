@@ -46,7 +46,13 @@ describe('dedupeTimelineTools', () => {
       metadata: {
         appIcon: '/browser-icon.png',
         title: 'Authoritative title',
+        toolReason: 'Inspect the current browser page',
         afterFrame: { path: '/session-assets/frame.png' },
+      },
+      presentation: {
+        resolvedToolId: 'p1_browser',
+        displayName: 'Browser',
+        actionLabel: 'Inspect browser page',
       },
     } as unknown as ToolExecutionRecord;
     const sparse = {
@@ -54,6 +60,7 @@ describe('dedupeTimelineTools', () => {
       toolName: 'p1_todo',
       result: {},
       metadata: { isExecuting: false },
+      presentation: { resolvedToolId: 'p1_browser' },
       toolExecutionContext: { status: 'completed' },
     } as unknown as ToolExecutionRecord;
 
@@ -63,8 +70,14 @@ describe('dedupeTimelineTools', () => {
     expect(merged.metadata).toMatchObject({
       appIcon: '/browser-icon.png',
       title: 'Authoritative title',
+      toolReason: 'Inspect the current browser page',
       afterFrame: { path: '/session-assets/frame.png' },
       isExecuting: false,
+    });
+    expect(merged.presentation).toMatchObject({
+      resolvedToolId: 'p1_browser',
+      displayName: 'Browser',
+      actionLabel: 'Inspect browser page',
     });
     expect(merged.toolExecutionContext?.status).toBe('completed');
   });

@@ -50,6 +50,7 @@ import {
   compareToolsByTimelineAsc,
   compareToolsByTimelineDesc,
   isToolHiddenFromConversation,
+  mergeTimelineToolExecutions as mergeTimelineToolExecutionRecord,
   resolveToolTimelineTimestamp,
   sortTimelineRecordsByTimestamp,
   toTimelineTimestampValue as toTimestampValue,
@@ -1451,7 +1452,8 @@ export const mergeTimelineToolExecutions = (
   const merged = previous.map((tool, index) => {
     const key = createToolKey(tool, `timeline-tool-${index}`);
     seen.add(key);
-    return currentByKey.get(key) ?? tool;
+    const incoming = currentByKey.get(key);
+    return incoming ? mergeTimelineToolExecutionRecord(tool, incoming) : tool;
   });
   current.forEach((tool, index) => {
     const key = createToolKey(tool, `timeline-tool-${index}`);

@@ -955,12 +955,10 @@ export const MessageItem = memo(function MessageItem({
   }, []);
   const toolPillEntries = useMemo(
     () =>
-      isFinalMessage
-        ? []
-        : buildToolPillExecutions(toolDisplayList, item.timestamp, {
-            hideFromPill: isToolExecutionHiddenFromPill,
-          }),
-    [isFinalMessage, item.timestamp, toolDisplayList]
+      buildToolPillExecutions(toolDisplayList, item.timestamp, {
+        hideFromPill: isToolExecutionHiddenFromPill,
+      }),
+    [item.timestamp, toolDisplayList]
   );
   const toolPillDisplayTargets = useMemo(
     () => toolPillEntries.map(entry => entry.pillTool),
@@ -1304,9 +1302,10 @@ export const MessageItem = memo(function MessageItem({
                     ];
                   })()
                 : [];
-            const renderedPillEntries = isFinalMessage
-              ? []
-              : [...toolPillEntries, ...syntheticToolPillEntries];
+            const renderedPillEntries = [
+              ...toolPillEntries,
+              ...(isFinalMessage ? [] : syntheticToolPillEntries),
+            ];
             const showToolsSection =
               renderedPillEntries.length > 0 || Boolean(formattedPreviewTool);
 

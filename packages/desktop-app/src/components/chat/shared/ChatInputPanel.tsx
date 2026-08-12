@@ -179,6 +179,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const audioLevel = voiceState.micAudioLevel;
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
+  const sessionHasStopped = useSessionStreamingStore(state =>
+    state.getActivityState(sessionId).isStopped
+  );
+  const sessionHasEnded = useSessionStreamingStore(state =>
+    Boolean(state.endedSessions[sessionId])
+  );
   const activeSessionCanShowRunControls = useSessionStreamingStore(
     state =>
       state.getActivityState(sessionId, { optimisticRunActive: isLoadingOverride === true })
@@ -436,7 +442,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
   const shouldShowSpeakAction =
-    !hasContent && !hasAttachment && !onAbort && !activeSessionCanShowRunControls;
+    !hasContent &&
+    !hasAttachment &&
+    !onAbort &&
+    !activeSessionCanShowRunControls &&
+    !sessionHasStopped &&
+    !sessionHasEnded;
   const primaryActionMode = resolveChatInputPrimaryActionMode({
     hasAbortAction: Boolean(onAbort),
     canEnqueueMessage: shouldShowEnqueueButton,

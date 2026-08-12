@@ -627,7 +627,7 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
-  it('hides tool pills attached to a respond_to_user final message', async () => {
+  it('preserves completed tool pills attached to a respond_to_user final message', async () => {
     const session = {
       id: 'session-1',
       agentId: 'test-agent',
@@ -668,7 +668,7 @@ describe('ChatTimeline', () => {
     );
 
     expect(host.textContent).toContain('Text-only reply verified.');
-    expect(host.textContent).not.toContain('p1_browser');
+    expect(host.textContent).toContain('p1_browser');
 
     await cleanup();
   });
@@ -886,12 +886,21 @@ describe('ChatTimeline', () => {
     });
   });
 
-  it('retains tool pills across partial hydration and replaces them on completion', async () => {
+  it('retains rich tool pills and backend reason metadata across completion hydration', async () => {
     const pendingTool = {
       id: 'browser-view-1',
       toolName: 'p1_browser',
       toolId: 'p1_browser',
       arguments: { action: 'view' },
+      metadata: {
+        toolReason: 'Inspect the current browser page',
+        appIcon: '/icons/browser.svg',
+      },
+      presentation: {
+        resolvedToolId: 'p1_browser',
+        displayName: 'Browser',
+        actionLabel: 'Inspect browser page',
+      },
       status: 'running',
       timestamp: new Date('2026-02-25T16:52:20.000Z'),
     };
@@ -922,14 +931,36 @@ describe('ChatTimeline', () => {
     await rerender(<ChatTimeline {...baseProps()} sessionProp={createSession([]) as any} />);
     expect(host.textContent).toContain('p1_browser');
 
-    const completedTool = { ...pendingTool, status: 'completed', result: { success: true } };
+    const completedTool = {
+      id: pendingTool.id,
+      toolName: pendingTool.toolName,
+      toolId: pendingTool.toolId,
+      status: 'completed',
+      result: { success: true },
+      metadata: { isExecuting: false },
+      presentation: { resolvedToolId: 'p1_browser' },
+      timestamp: pendingTool.timestamp,
+    };
     await rerender(
       <ChatTimeline {...baseProps()} sessionProp={createSession([completedTool]) as any} />
     );
     expect(host.textContent).toContain('p1_browser');
-    expect(mergeTimelineToolExecutions([pendingTool] as any, [completedTool] as any)[0]).toBe(
-      completedTool
-    );
+    expect(
+      mergeTimelineToolExecutions([pendingTool] as any, [completedTool] as any)[0]
+    ).toMatchObject({
+      status: 'completed',
+      result: { success: true },
+      metadata: {
+        toolReason: 'Inspect the current browser page',
+        appIcon: '/icons/browser.svg',
+        isExecuting: false,
+      },
+      presentation: {
+        resolvedToolId: 'p1_browser',
+        displayName: 'Browser',
+        actionLabel: 'Inspect browser page',
+      },
+    });
 
     await cleanup();
   });
