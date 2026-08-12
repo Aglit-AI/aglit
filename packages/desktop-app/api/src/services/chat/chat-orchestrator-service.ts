@@ -6647,8 +6647,13 @@ export class ChatOrchestratorService {
       const clarificationRequested = wasSessionClarificationRequested(sessionId);
       const providerNaturallyYielded = wasSessionNaturallyYielded(sessionId);
       const finalizedWithoutTodos = isFinalized && !hasUnresolvedTodos;
+      // A natural provider yield is only a safe handoff when no task work remains.
+      // Otherwise the provider can exit after emitting status prose and strand the
+      // session even though its persisted todos still require recovery.
       const hasSafeHandoff =
-        finalizedWithoutTodos || clarificationRequested || providerNaturallyYielded;
+        finalizedWithoutTodos ||
+        clarificationRequested ||
+        (providerNaturallyYielded && !hasUnresolvedTodos);
       const stopContext = hasUnresolvedTodos
         ? { hasUnresolvedTodos: true, unresolvedMessage: unresolvedMessage ?? undefined }
         : {};

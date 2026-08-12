@@ -201,6 +201,20 @@ describe('Session Recovery Mechanism', () => {
       ).toBe(false);
     });
 
+    it('restarts a naturally yielded session while unresolved todos remain', () => {
+      expect(
+        shouldRestartProviderExitForFinalization({
+          sessionId: testSessionId,
+          code: 0,
+          isGuardTermination: false,
+          isUnexpectedSigtermTermination: false,
+          hasSafeHandoff: false,
+          userCancelled: false,
+          hasUnresolvedTodos: true,
+        })
+      ).toBe(true);
+    });
+
     it('should keep unresolved todo sessions recovery-eligible for the longer todo budget', () => {
       expect(shouldRestartForFinalization(testSessionId, { hasUnresolvedTodos: true })).toBe(true);
 

@@ -8,7 +8,11 @@ describe('automatic spoken replies feature switch', () => {
   it('defaults to message-only reply delivery', () => {
     expect(areAutomaticSpokenRepliesEnabled({})).toBe(false);
     expect(buildAutomaticSpokenReplyInstruction({})).toContain(
-      'deliver the assistant reply only through p1_system respond_to_user'
+      'Do not call p1_avatar merely for an automatic acknowledgement'
+    );
+    expect(buildAutomaticSpokenReplyInstruction({})).toContain('complete intended text');
+    expect(buildAutomaticSpokenReplyInstruction({})).toContain(
+      'complete final reply through p1_system respond_to_user'
     );
     expect(buildAutomaticSpokenReplyInstruction({})).toContain(
       'normal reply notifications remain intact'
