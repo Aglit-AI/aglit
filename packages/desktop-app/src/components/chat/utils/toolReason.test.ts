@@ -27,8 +27,7 @@ describe('toolReason utilities', () => {
     expect(extractReasonFromRecord({ x_aglit_ai_tool_reason: 'UI: demo' })).toBe('UI: demo');
   });
 
-  it('resolves completed tool reasons from backend presentation metadata only', () => {
-    // Raw model arguments can contain implementation detail and must not become pill copy.
+  it('prefers backend presentation metadata and preserves the audited argument fallback', () => {
     const execution = {
       arguments: { x_aglit_ai_tool_reason: 'from args' },
       metadata: { toolReason: 'from backend metadata' },
@@ -37,9 +36,10 @@ describe('toolReason utilities', () => {
     expect(resolveToolReason(execution)).toBe('from backend result');
     expect(
       resolveToolReason({
-        arguments: { x_aglit_ai_tool_reason: 'raw model detail' },
+        arguments: { x_aglit_ai_tool_reason: 'audited tool reason' },
       } as any)
-    ).toBeNull();
+    ).toBe('audited tool reason');
+    expect(resolveToolReason({ arguments: { description: 'raw model detail' } } as any)).toBeNull();
   });
 
   it('formats reason text for display', () => {

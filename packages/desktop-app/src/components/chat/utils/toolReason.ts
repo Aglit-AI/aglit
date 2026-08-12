@@ -157,6 +157,16 @@ export const resolveToolReason = (execution: ToolExecutionRecord): string | null
       return reason;
     }
   }
+  // The audited reason is a required MCP argument. Older and provider-native
+  // execution records can reach the client before the backend has promoted it
+  // into presentation metadata, so preserve the exact dedicated reason field as
+  // a compatibility fallback. Do not fall back to generic description/note args.
+  const argumentReason = extractReasonString(
+    (execution.arguments as Record<string, unknown> | null | undefined)?.x_aglit_ai_tool_reason
+  );
+  if (argumentReason) {
+    return argumentReason;
+  }
   return null;
 };
 

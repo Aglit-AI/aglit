@@ -656,9 +656,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const shouldUseMetadataSurfaceBeforeVideo =
     streamType === 'desktop' && renderSurfaceSize == null && metadataSurfaceSize != null;
   const shouldRenderInMetadataAspect =
-    streamType === 'desktop' &&
-    !hasRenderableVideo &&
-    aspectRatioMismatch(renderSurfaceSize, metadataSurfaceSize);
+    streamType === 'desktop' && aspectRatioMismatch(renderSurfaceSize, metadataSurfaceSize);
   const effectiveRenderSurfaceSize =
     (shouldUseMetadataSurfaceBeforeVideo || shouldRenderInMetadataAspect) && metadataSurfaceSize
       ? metadataSurfaceSize
@@ -1854,7 +1852,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               data-aglit-mobile-remote-stream-media={mobileClient ? 'true' : undefined}
               className={`pointer-events-none relative z-10 select-none bg-black transition-opacity duration-150 ${streamSurfaceRadiusClass} ${
                 useStableDesktopMediaSurface
-                  ? 'h-full w-full object-contain'
+                  ? 'h-full w-full object-fill'
                   : shouldUseTinyLandscapeStreamLayout
                     ? streamType === 'desktop'
                       ? 'h-full w-full object-contain'
