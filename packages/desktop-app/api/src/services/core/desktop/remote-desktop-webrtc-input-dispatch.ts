@@ -1960,6 +1960,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         pid: binding.processId,
         windowNumber: binding.windowId,
         forceHid: true,
+        clickAuthorized: true,
       });
       return true;
     } catch (error) {

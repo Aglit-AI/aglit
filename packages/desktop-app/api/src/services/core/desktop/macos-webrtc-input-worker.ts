@@ -28,6 +28,7 @@ type MacWebRtcInputCommand = {
   gestureType?: 'touchpad_expand' | 'show_desktop';
   clickType?: 'left' | 'right' | 'double';
   forceHid?: boolean;
+  clickAuthorized?: boolean;
   pid?: number;
   windowNumber?: number;
   text?: string;

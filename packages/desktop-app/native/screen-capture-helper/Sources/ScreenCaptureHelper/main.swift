@@ -151,6 +151,7 @@ struct InputCommand: Decodable {
     let gestureType: String?
     let clickType: String?
     let forceHid: Bool?
+    let clickAuthorized: Bool?
     let text: String?
     let key: String?
     let keyCode: UInt16?
@@ -1564,14 +1565,19 @@ private func dispatchInput(_ command: InputCommand) throws {
         } else {
             recentlyAuthorizedTarget = false
         }
+        let dispatcherAuthorizedTarget = command.clickAuthorized == true
+            && command.pid.map { $0 > 0 } == true
+            && command.windowNumber.map { $0 > 0 } == true
         let forceHid = command.forceHid == true
-            && (secureTarget || focusedEditableTarget || frontmostExactWindow || recentlyAuthorizedTarget)
+            && (secureTarget || focusedEditableTarget || frontmostExactWindow || recentlyAuthorizedTarget || dispatcherAuthorizedTarget)
         if forceHid {
             let targetKind = secureTarget
                 ? "secure"
                 : focusedEditableTarget
                     ? "focused editable"
-                    : frontmostExactWindow ? "frontmost exact-window" : "recently click-authorized"
+                    : frontmostExactWindow
+                        ? "frontmost exact-window"
+                        : recentlyAuthorizedTarget ? "recently click-authorized" : "dispatcher click-authorized"
             sckLog("Delivering authorized \(targetKind) text through HID system events", force: true)
             typeText(text, forceHid: true)
             break

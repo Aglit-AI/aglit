@@ -388,6 +388,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       pid: 4242,
       windowNumber: 72,
       forceHid: true,
+      clickAuthorized: true,
     });
     expect(dispatchMacWebRtcInput).toHaveBeenCalledTimes(2);
     expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
@@ -603,6 +604,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       pid: 4848,
       windowNumber: 78,
       forceHid: true,
+      clickAuthorized: true,
     });
   });
 
@@ -677,6 +679,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       pid: 5050,
       windowNumber: 80,
       forceHid: true,
+      clickAuthorized: true,
     });
   });
 
@@ -740,6 +743,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       pid: 4444,
       windowNumber: 74,
       forceHid: true,
+      clickAuthorized: true,
     });
     expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
       type: 'key',
