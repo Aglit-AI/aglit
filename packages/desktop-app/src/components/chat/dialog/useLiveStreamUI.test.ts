@@ -783,6 +783,15 @@ describe('useLiveStreamUI helper logic', () => {
         isRemoteScopedWorkspaceStreamSurface: false,
         isRemoteScopedWorkspaceChatSurface: true,
         isExistingRouteChatSession: true,
+        hasVisibleChatMessages: false,
+        hasExplicitStreamSelection: false,
+      })
+    ).toBe(true);
+    expect(
+      shouldAllowPublicSidebarStreamPane({
+        isRemoteScopedWorkspaceStreamSurface: false,
+        isRemoteScopedWorkspaceChatSurface: true,
+        isExistingRouteChatSession: true,
         hasVisibleChatMessages: true,
         hasExplicitStreamSelection: false,
       })

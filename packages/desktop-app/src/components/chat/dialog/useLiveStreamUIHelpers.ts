@@ -412,6 +412,12 @@ export function shouldAllowPublicSidebarStreamPane({
   // explicitly opens a preview, reveal the real stream pane; leaving these chats permanently in
   // thumbnail mode makes the WebRTC surface non-interactive because the preview is itself a
   // selection button.
+  // A concrete stream-only chat has no timeline messages, so it has no
+  // collapsed preview to click. Render its stream pane immediately; otherwise
+  // the route is a permanently blank composer despite having a live desktop.
+  if (isExistingRouteChatSession && !hasVisibleChatMessages) {
+    return true;
+  }
   if (isExistingRouteChatSession || hasVisibleChatMessages) {
     return hasExplicitStreamSelection;
   }
