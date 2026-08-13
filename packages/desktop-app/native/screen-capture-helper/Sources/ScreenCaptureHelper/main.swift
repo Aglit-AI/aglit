@@ -539,11 +539,17 @@ private func hasRecentInputAuthorization(for pid: Int32, windowNumber: UInt32) -
 }
 
 private func copyAXWindowNumber(_ element: AXUIElement) -> UInt32? {
-    var windowID: CGWindowID = 0
-    guard _AXUIElementGetWindow(element, &windowID) == .success, windowID > 0 else {
-        return nil
+    var current: AXUIElement? = element
+    var depth = 0
+    while let candidate = current, depth < 12 {
+        var windowID: CGWindowID = 0
+        if _AXUIElementGetWindow(candidate, &windowID) == .success, windowID > 0 {
+            return windowID
+        }
+        current = copyAXElementAttribute(candidate, kAXParentAttribute as CFString)
+        depth += 1
     }
-    return windowID
+    return nil
 }
 
 private func exactAXWindow(pid: Int32, windowNumber: UInt32) -> AXUIElement? {
