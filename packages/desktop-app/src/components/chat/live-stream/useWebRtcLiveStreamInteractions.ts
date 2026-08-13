@@ -418,6 +418,14 @@ export const useWebRtcLiveStreamInteractions = ({
   const panOffsetRef = useRef({ x: 0, y: 0 });
   const interactiveContainerRef = useRef<HTMLDivElement | null>(null);
   const keyboardCaptureInputRef = useRef<HTMLInputElement | null>(null);
+  const focusKeyboardCapture = useCallback(() => {
+    const keyboardCapture = keyboardCaptureInputRef.current;
+    if (keyboardCapture) {
+      keyboardCapture.focus({ preventScroll: true });
+      return;
+    }
+    interactiveContainerRef.current?.focus({ preventScroll: true });
+  }, []);
   const typeInputRef = useRef<HTMLInputElement | null>(null);
   const activeTouchGestureRef = useRef<ActiveTouchGestureState | null>(null);
   const nativePinchGestureRef = useRef<{
@@ -1841,6 +1849,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!isInteractive || !interaction.isReady) {
         return;
       }
+      focusKeyboardCapture();
       if (event.detail >= 2) {
         return;
       }
@@ -1904,6 +1913,7 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [
       convertToVideoCoordinates,
+      focusKeyboardCapture,
       interaction,
       isInteractive,
       resolveInteractionPoints,
@@ -1935,7 +1945,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!isInteractive || event.button !== 0) {
         return;
       }
-      event.currentTarget.focus();
+      focusKeyboardCapture();
       lastPointerActivityRef.current = Date.now();
       logInputDebug('mouseDown', {
         button: event.button,
@@ -1964,7 +1974,13 @@ export const useWebRtcLiveStreamInteractions = ({
         coordinateSystem,
       };
     },
-    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
+    [
+      convertToVideoCoordinates,
+      focusKeyboardCapture,
+      interaction,
+      isInteractive,
+      resolveInteractionPoints,
+    ]
   );
 
   const handleMouseMove = useCallback(
