@@ -436,7 +436,9 @@ export interface InitSessionResponse {
 }
 
 export interface GetChatResponse {
+  success?: boolean;
   chat?: Chat;
+  conversation?: Chat;
   messages?: any[];
   sessionId?: string;
   error?: string;

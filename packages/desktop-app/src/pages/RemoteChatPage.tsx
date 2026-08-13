@@ -5252,7 +5252,11 @@ export function RemoteChatPage({
             },
             effectiveWorkspaceId
           );
-          return ((result as any)?.conversation as SessionConversation | undefined) ?? null;
+          return (
+            ((result as any)?.conversation as SessionConversation | undefined) ??
+            ((result as any)?.chat as SessionConversation | undefined) ??
+            null
+          );
         };
 
         const maxAttempts = isRemoteAccessPagePath(pathname) ? 5 : 8;
@@ -5389,7 +5393,9 @@ export function RemoteChatPage({
           effectiveWorkspaceId
         );
         const conversation =
-          ((result as any)?.conversation as SessionConversation | undefined) ?? null;
+          ((result as any)?.conversation as SessionConversation | undefined) ??
+          ((result as any)?.chat as SessionConversation | undefined) ??
+          null;
         if (cancelled || !conversation) {
           return;
         }
