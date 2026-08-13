@@ -14,7 +14,7 @@ import {
 } from './tool-provider-types';
 import { normalizeSampleUtterances } from './sample-utterance-matching-service';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from './tool-response-size';
-import { buildDefaultToolReason } from './tool-reason';
+import { buildPresentationToolReason } from './tool-reason';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
@@ -731,7 +731,8 @@ export class ToolsProviderService {
       // audit data, but completed user-facing presentation must be bounded and deterministic.
       // Apply this at the shared return boundary so individual providers cannot leak internal
       // implementation detail by writing their own `_meta.toolReason`.
-      const presentationToolReason = buildDefaultToolReason(
+      const presentationToolReason = buildPresentationToolReason(
+        args?.x_aglit_ai_tool_reason,
         typeof args?.action === 'string' && args.action.trim().length > 0
           ? args.action
           : toolNameForMetrics,

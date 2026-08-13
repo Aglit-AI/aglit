@@ -160,6 +160,69 @@ describe('ToolsProviderService Integration', () => {
   });
 
   describe('executeTool', () => {
+    it('preserves a bounded model-supplied tool reason for file actions', async () => {
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        {
+          id: 'p1',
+          displayName: 'File',
+          originalId: 'file',
+          type: 'first-party',
+        },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'match' }],
+        isError: false,
+      });
+
+      const explicitReason = `Finding where tool reasons are rendered\n${'x'.repeat(200)}`;
+      const result = await service.executeTool(
+        'p1_file',
+        {
+          action: 'search_content',
+          pattern: 'toolReason',
+          x_aglit_ai_tool_reason: explicitReason,
+        },
+        {
+          id: 'exec-file-reason',
+          sessionId: 'session-file-reason',
+          agentId: 'root-agent',
+        } as any
+      );
+
+      expect(result._meta?.toolReason).toBe(
+        `Finding where tool reasons are rendered ${'x'.repeat(120)}`
+      );
+      expect(result.metadata?.toolReason).toBe(result._meta?.toolReason);
+    });
+
+    it('falls back to the generic file reason when no explicit reason is supplied', async () => {
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        {
+          id: 'p1',
+          displayName: 'File',
+          originalId: 'file',
+          type: 'first-party',
+        },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'match' }],
+        isError: false,
+      });
+
+      const result = await service.executeTool(
+        'p1_file',
+        { action: 'search_content', pattern: 'toolReason' },
+        {
+          id: 'exec-file-fallback',
+          sessionId: 'session-file-fallback',
+          agentId: 'root-agent',
+        } as any
+      );
+
+      expect(result._meta?.toolReason).toBe('Searching files');
+      expect(result.metadata?.toolReason).toBe('Searching files');
+    });
+
     it('preserves oversized payloads for non-MCP callers', async () => {
       mockFirstParty.getProviderDescriptors.mockResolvedValue([
         {

@@ -59,7 +59,28 @@ const TOOL_ACTION_REASONS: Record<string, Record<string, string>> = {
   },
 };
 
-/** Build a bounded presentation label from the canonical action only. */
+const MAX_EXPLICIT_TOOL_REASON_LENGTH = 160;
+
+/** Preserve a model-supplied presentation reason when present, with a bounded single-line value. */
+export function buildPresentationToolReason(
+  explicitReason: unknown,
+  actionType: string,
+  meta: Record<string, any> = {}
+): string {
+  if (typeof explicitReason === 'string') {
+    const normalized = explicitReason
+      .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (normalized.length > 0) {
+      return normalized.slice(0, MAX_EXPLICIT_TOOL_REASON_LENGTH).trimEnd();
+    }
+  }
+
+  return buildDefaultToolReason(actionType, meta);
+}
+
+/** Build a bounded presentation label from the canonical action. */
 export function buildDefaultToolReason(actionType: string, meta: Record<string, any> = {}): string {
   const pickString = (...candidates: Array<unknown>): string | null => {
     for (const candidate of candidates) {
